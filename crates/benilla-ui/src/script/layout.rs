@@ -760,21 +760,23 @@ fn node_inputs(model: &Model, id: u32) -> String {
 /// `WOW_LAYOUT_PROF=1`: the per-solve `[layout-prof]` and `[layout-pre]` lines on stderr.
 fn layout_prof_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("WOW_LAYOUT_PROF").as_deref() == Ok("1"))
+    *ON.get_or_init(|| crate::platform_env::var("WOW_LAYOUT_PROF").as_deref() == Ok("1"))
 }
 
 /// `WOW_LAYOUT_VERIFY=1`, on in this crate's tests: every shortcut of the resolve (a gate skip, a
 /// tier-1-quiet frame, an incremental pass, the measure ledger) is checked against the full answer.
 pub(super) fn layout_verify_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| cfg!(test) || std::env::var("WOW_LAYOUT_VERIFY").as_deref() == Ok("1"))
+    *ON.get_or_init(|| {
+        cfg!(test) || crate::platform_env::var("WOW_LAYOUT_VERIFY").as_deref() == Ok("1")
+    })
 }
 
 /// `WOW_LAYOUT_PROF=1`'s `[layout-pre]` line: µs per preamble phase, per resolve past tier 1.
 #[derive(Default)]
 struct PreambleProf {
     on: bool,
-    last: Option<std::time::Instant>,
+    last: Option<web_time::Instant>,
     /// The GameTooltip cursor pre-pass (`anchor_cursor_tooltips`).
     tooltip: u128,
     /// `OnSizeChanged`'s "before" snapshot.
@@ -799,7 +801,7 @@ impl PreambleProf {
     fn new(on: bool) -> Self {
         Self {
             on,
-            last: on.then(std::time::Instant::now),
+            last: on.then(web_time::Instant::now),
             ..Default::default()
         }
     }
@@ -809,7 +811,7 @@ impl PreambleProf {
         if !self.on {
             return 0;
         }
-        let now = std::time::Instant::now();
+        let now = web_time::Instant::now();
         self.last
             .replace(now)
             .map_or(0, |t| now.duration_since(t).as_micros())
@@ -1408,7 +1410,7 @@ impl UiScript {
         };
         for round in 0..round_cap {
             *layout_rounds += 1;
-            let t_round = prof.then(std::time::Instant::now);
+            let t_round = prof.then(web_time::Instant::now);
             let mut changed = false;
 
             // Seed the screen root and every read rect this pass does not recompute.
@@ -1493,7 +1495,7 @@ impl UiScript {
             if let Some(t) = t_round {
                 t_frames += t.elapsed();
             }
-            let t_reg = prof.then(std::time::Instant::now);
+            let t_reg = prof.then(web_time::Instant::now);
             let mut scratch = LayoutInput::default();
             for &ri in &sweep_regions {
                 let RegionRow {

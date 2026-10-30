@@ -89,7 +89,7 @@ impl Census {
 /// Append `kind n test site` to the file `BENILLA_SEND_CENSUS` names, if it names one.
 fn survey(kind: &str, n: usize, site: &str) {
     use std::io::Write;
-    let Some(path) = std::env::var_os("BENILLA_SEND_CENSUS") else {
+    let Some(path) = crate::platform_env::var_os("BENILLA_SEND_CENSUS") else {
         return;
     };
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -97,7 +97,7 @@ fn survey(kind: &str, n: usize, site: &str) {
         .append(true)
         .open(path)
     {
-        let test = std::env::var("NEXTEST_TEST_NAME")
+        let test = crate::platform_env::var("NEXTEST_TEST_NAME")
             .ok()
             .or_else(|| std::thread::current().name().map(str::to_string))
             .unwrap_or_default();
@@ -123,7 +123,7 @@ fn site() -> String {
 /// register one. A test that counts frames or registrations may fail under it: the survey is not a
 /// verdict.
 pub(crate) fn survey_listener(lua: &mlua::Lua) {
-    if std::env::var_os("BENILLA_SEND_CENSUS").is_none() {
+    if crate::platform_env::var_os("BENILLA_SEND_CENSUS").is_none() {
         return;
     }
     let _ = lua
@@ -154,7 +154,8 @@ impl Drop for WriteWatch {
 
 /// Whether the host's lends are watched: asked for ([`watch_writes`]), or a survey is running.
 pub fn watching_writes() -> bool {
-    CENSUS.with(|c| c.borrow().watching) || std::env::var_os("BENILLA_SEND_CENSUS").is_some()
+    CENSUS.with(|c| c.borrow().watching)
+        || crate::platform_env::var_os("BENILLA_SEND_CENSUS").is_some()
 }
 
 /// Count sends with `probe`, the number sent so far on this thread's channel.
@@ -223,7 +224,8 @@ pub(crate) fn held() {
         let mut c = c.borrow_mut();
         let sent = c.sent();
         if let Some(apply) = c.applying.last_mut() {
-            if apply.mark.is_none() && std::env::var_os("BENILLA_SEND_CENSUS").is_some() {
+            if apply.mark.is_none() && crate::platform_env::var_os("BENILLA_SEND_CENSUS").is_some()
+            {
                 apply.site = site();
             }
             apply.mark.get_or_insert(sent);

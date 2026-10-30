@@ -674,8 +674,11 @@ version = "0.2.0"
 dependencies = [
  "benilla-mlua",
  "benilla-movie",
+ "js-sys",
  "libc",
  "roxmltree",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]

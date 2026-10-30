@@ -201,9 +201,12 @@ fn spans_of(at: impl Fn(i64) -> (i64, bool), end: i64) -> Vec<Span> {
 
 /// Reads the zone now, on a thread of its own, so the first `date` does not wait for it.
 pub fn warm() {
+    #[cfg(not(target_arch = "wasm32"))]
     let _ = std::thread::Builder::new()
         .name("zone".into())
         .spawn(|| drop(zone()));
+    #[cfg(target_arch = "wasm32")]
+    drop(zone());
 }
 
 /// The epoch second a broken-down time names, read as UTC.
@@ -324,10 +327,78 @@ mod platform {
     }
 }
 
+/// Browser-local timezone source. The shared Zone retains the same first-read
+/// latch, span sampling and 32-bit epoch rules as the native implementation.
+#[cfg(target_arch = "wasm32")]
+mod platform {
+    use js_sys::Date;
+    use wasm_bindgen::JsValue;
+
+    pub(super) fn tzset() {}
+
+    pub(super) fn localtime(secs: i64) -> Option<(i64, bool)> {
+        let date = Date::new(&JsValue::from_f64(secs as f64 * 1000.0));
+        if !date.get_time().is_finite() {
+            return None;
+        }
+        let year = date.get_full_year();
+        let january = Date::new_with_year_month_day(year, 0, 1).get_timezone_offset();
+        let july = Date::new_with_year_month_day(year, 6, 1).get_timezone_offset();
+        let west = date.get_timezone_offset();
+        Some(((-west * 60.0) as i64, west < january.max(july)))
+    }
+
+    pub(super) fn biases(spans: &[super::Span]) -> (i32, i32) {
+        let year = super::from_unix(super::unix_seconds()).year;
+        let offsets = [1, 7].map(|month| {
+            let t = super::days_from_civil(year, month, 1) * 86_400;
+            let i = spans.partition_point(|s| s.start <= t).saturating_sub(1);
+            (spans[i].east, spans[i].dst)
+        });
+        let east = |dst: bool| offsets.iter().find(|o| o.1 == dst).map(|o| o.0);
+        let standard = east(false)
+            .or_else(|| offsets.iter().map(|o| o.0).min())
+            .unwrap_or(0);
+        let daylight = east(true).map_or(0, |d| d - standard);
+        (-standard as i32, -daylight as i32)
+    }
+
+    pub(super) fn name(isdst: bool) -> Vec<u8> {
+        let year = Date::new_0().get_full_year();
+        let january = Date::new_with_year_month_day(year, 0, 1).get_timezone_offset();
+        let july = Date::new_with_year_month_day(year, 6, 1).get_timezone_offset();
+        let wanted = if isdst {
+            january.min(july)
+        } else {
+            january.max(july)
+        };
+        let date = [0, 6]
+            .into_iter()
+            .map(|month| Date::new_with_year_month_day(year, month, 1))
+            .find(|date| date.get_timezone_offset() == wanted)
+            .unwrap_or_else(Date::new_0);
+        let text = String::from(date.to_time_string());
+        if let Some(name) = text
+            .rsplit_once('(')
+            .and_then(|(_, name)| name.strip_suffix(')'))
+        {
+            return name.as_bytes().to_vec();
+        }
+        let east = -(wanted as i32) * 60;
+        format!(
+            "GMT{}{:02}{:02}",
+            if east < 0 { '-' } else { '+' },
+            east.abs() / 3600,
+            (east.abs() / 60) % 60
+        )
+        .into_bytes()
+    }
+}
+
 /// Wall-clock seconds since the Unix epoch; a clock set before 1970 reads 0 rather than raising.
 pub fn unix_seconds() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
@@ -372,6 +443,23 @@ impl Drop for ZoneGuard {
 /// Drops the zone the process read, so the next use reads the one a test set.
 #[cfg(any(test, feature = "test-support"))]
 fn reread_zone() {
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        let key: Vec<u16> = "TZ".encode_utf16().chain(Some(0)).collect();
+        let value: Vec<u16> = std::env::var_os("TZ")
+            .unwrap_or_default()
+            .encode_wide()
+            .chain(Some(0))
+            .collect();
+        // Rust updates the OS environment; the CRT keeps its own copy for `_tzset`.
+        // SAFETY: both arguments are live, NUL-terminated UTF-16 strings.
+        assert_eq!(
+            unsafe { libc::wputenv_s(key.as_ptr(), value.as_ptr()) },
+            0,
+            "set test CRT TZ"
+        );
+    }
     *ZONE.write().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
@@ -424,17 +512,34 @@ mod tests {
     /// A zone with daylight time: each change of offset found to the second.
     #[test]
     fn the_zone_changes_at_its_second() {
-        let _zone = ZoneGuard::set("CET-1CEST,M3.5.0,M10.5.0/3");
-        // 2024-03-31 01:00 UTC, when 02:00 CET becomes 03:00 CEST.
-        let at = 1_711_846_800;
+        let (zone, at, standard, daylight, zero) = if cfg!(windows) {
+            // The CRT's supported TZ form: 2024-03-10 07:00 UTC, 02:00 EST -> 03:00 EDT.
+            (
+                "EST5EDT",
+                1_710_054_000,
+                Some(25200),
+                Some(21600),
+                Some(18000),
+            )
+        } else {
+            // 2024-03-31 01:00 UTC, when 02:00 CET becomes 03:00 CEST.
+            (
+                "CET-1CEST,M3.5.0,M10.5.0/3",
+                1_711_846_800,
+                Some(3600),
+                Some(0),
+                None,
+            )
+        };
+        let _zone = ZoneGuard::set(zone);
         assert_eq!(local(at - 1).0.hour, 1);
         assert!(!local(at - 1).1);
         assert_eq!(local(at).0.hour, 3);
         assert!(local(at).1);
-        // `_timezone` -3600 and `_dstbias` -3600.
-        assert_eq!(local_seconds(7200, false), Some(3600));
-        assert_eq!(local_seconds(7200, true), Some(0));
-        assert_eq!(local_seconds(0, false), None);
+        // The zone's standard offset and daylight bias; epoch zero may fall before UTC zero.
+        assert_eq!(local_seconds(7200, false), standard);
+        assert_eq!(local_seconds(7200, true), daylight);
+        assert_eq!(local_seconds(0, false), zero);
     }
 
     /// Two changes in one sampled day, and one back the next day, each found at its second.

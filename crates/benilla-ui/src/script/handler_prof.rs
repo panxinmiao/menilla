@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Instant;
+use web_time::Instant;
 
 use mlua::Lua;
 
@@ -28,7 +28,7 @@ pub(super) fn armed() -> bool {
 fn env_period() -> Option<f32> {
     static PERIOD: std::sync::OnceLock<Option<f32>> = std::sync::OnceLock::new();
     *PERIOD.get_or_init(|| {
-        std::env::var("WOW_UI_HANDLERS")
+        crate::platform_env::var("WOW_UI_HANDLERS")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|secs| *secs > 0.0)

@@ -759,7 +759,11 @@ fn load_saved_variables(lua: &Lua, i: usize) {
     };
     for dir in [account, character].into_iter().flatten() {
         let path = dir.join(format!("{name}.lua"));
-        let bytes = match std::fs::read(&path) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let loaded = std::fs::read(&path);
+        #[cfg(target_arch = "wasm32")]
+        let loaded = crate::web_saved::read(&path);
+        let bytes = match loaded {
             Ok(bytes) => bytes,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue, // the first-run case
             Err(e) => {
@@ -884,7 +888,11 @@ fn read_under(root: &std::path::Path, rel: &str) -> Option<Vec<u8>> {
     {
         return None;
     }
-    std::fs::read(root.join(rel)).ok()
+    #[cfg(not(target_arch = "wasm32"))]
+    let loaded = std::fs::read(root.join(rel));
+    #[cfg(target_arch = "wasm32")]
+    let loaded = crate::web_saved::read(&root.join(rel));
+    loaded.ok()
 }
 
 /// Run a chunk read off disk, BOM stripped: [`crate::script::UiScript::run_chunk`] for the

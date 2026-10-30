@@ -4,6 +4,9 @@
 // Every `mlua::` path in this crate resolves to benilla's own interpreter, and dependents name
 // the same API through `benilla_ui::mlua`.
 pub extern crate benilla_mlua as mlua;
+mod platform_env;
+#[cfg(target_arch = "wasm32")]
+pub mod web_saved;
 
 pub mod auction_sort;
 pub mod bindings_xml;

@@ -14,6 +14,7 @@ workspace = true
 test-support = []
 
 [dependencies]
+web-time = "1.1"
 roxmltree = "0.20"
 # The script host's Lua: benilla's own interpreter, through a crate that answers to the name
 # `mlua` (`src/lib.rs`).
@@ -23,6 +24,10 @@ benilla-movie = { path = "../benilla-movie" }
 # `date` and `time`'s local zone: `localtime_r`, `mktime` and `tzname` on unix, the CRT's
 # `localtime_s` and zone globals on Windows (`civil`).
 libc = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "=0.3.99"
+wasm-bindgen = "=0.2.122"
 
 [dev-dependencies]
 # The synthetic movie the movie frame's tests open.
