@@ -25,7 +25,11 @@ pub fn load_wmo(chain: &mut Chain, raw_path: &str) -> Result<Vec<super::RenderSu
         let Ok(gbytes) = chain.read_file(&group_path) else {
             continue;
         };
-        out.extend(wmo_group_submeshes(&gbytes, &root)?);
+        let mut batches = wmo_group_submeshes(&gbytes, &root)?;
+        for batch in &mut batches {
+            batch.wmo_group = Some(gi as u16);
+        }
+        out.extend(batches);
     }
     Ok(out)
 }

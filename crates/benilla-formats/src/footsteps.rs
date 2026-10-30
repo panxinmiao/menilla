@@ -17,6 +17,7 @@ use benilla_dbc::{FieldType, Schema, SchemaField};
 use crate::dbc::{parse, str_at, u32_at};
 
 /// The joined footstep tables, resolvable from `(footstep class, ground effect id)`.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct FootstepCatalog {
     /// `GroundEffectTexture` id → `TerrainType` id (every row, including doodad-less ones).
     effect_terrain: HashMap<u32, u32>,
@@ -29,6 +30,13 @@ pub struct FootstepCatalog {
 }
 
 impl FootstepCatalog {
+    /// Cold prewarm enumeration; playback still resolves the actual ground type.
+    pub fn kits_for_class(&self, class: u32) -> impl Iterator<Item = (u32, u32)> + '_ {
+        self.lookup
+            .iter()
+            .filter_map(move |(&(c, _), &kits)| (class != 0 && c == class).then_some(kits))
+    }
+
     /// The `(dry, splash)` `SoundEntries` kits for a footstep class on a ground-effect layer;
     /// `None`, silence, for no layer or no row.
     pub fn resolve(&self, footstep_class: u32, effect_id: Option<u32>) -> Option<(u32, u32)> {

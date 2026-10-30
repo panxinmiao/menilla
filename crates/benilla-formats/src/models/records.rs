@@ -8,7 +8,7 @@ use benilla_bytes::ByteExt;
 /// with the fixed attenuation `1 / (0.7·d + 0.03·d²)`, diffuse only; the glue scenes light their
 /// ambient through an ambient-only light, so both pairs are read. Colour and intensity are each
 /// track's first value, where the reference animates them; the attenuation range is a cull hint.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct M2Light {
     pub light_type: u16,
     pub bone: i16,
@@ -43,7 +43,7 @@ impl M2Light {
 /// A WMO MOLT light (`SMOLight`, stride `0x30`), in WMO model space. The 1.12 client commits them
 /// to the scene's dynamic lights every frame for every visible WMO (`0x695c00`, `0x71b650`), as
 /// `colour × intensity` point lights at the fixed 0/0.7/0.03 falloff over the baked MOCV.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoLight {
     pub light_type: u8,
     pub use_atten: bool,

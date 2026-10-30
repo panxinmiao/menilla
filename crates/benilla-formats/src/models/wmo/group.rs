@@ -82,7 +82,7 @@ pub fn wmo_group_header(group_bytes: &[u8]) -> Option<WmoGroupHeader> {
 /// An interior group's render triangles, per-vertex MOCV and per-triangle MOPY: the faces a game
 /// object's light attach (`0x6717d0` → `0x69e4c0`) down-rays, taking the hit's barycentric MOCV
 /// (floor 168, cap 96) as its light.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct FootprintTris {
     /// Vertex positions, WMO model space.
     pub positions: Vec<[f32; 3]>,

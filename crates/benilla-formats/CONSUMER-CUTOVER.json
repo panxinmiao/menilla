@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "consumer_base": "cd9d388783f81dc3436b973d36ee8b80f635e6d5",
+  "previous_formats_upstream": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "provider_upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "scope": "Direct benilla-formats and one shared raw-parser closure from menilla; no alternate formats crate or forwarding layer.",
+  "accepted_upstream_runtime_fixes": [
+    {
+      "path": "src/durability.rs",
+      "behavior": "DurabilityQuality multipliers use file row position 2q+1, not a row-ID lookup; upstream repair cost correction. Current survivor gameplay does not call this repair calculator."
+    },
+    {
+      "path": "src/spells/tokens.rs",
+      "behavior": "A missing home area for $z resolves HOME_INN through the text callback instead of retaining the literal token. Current survivor gameplay does not call this formatter."
+    },
+    {
+      "path": "../benilla-blp/src/lib.rs",
+      "behavior": "Non-paletted DXT/raw BLPs do not require the palette window. Paletted files still require their complete palette; short addon DXT icons can decode. This is the only raw-parser behavior change from 7a403d0; the ADT change is a reference-address comment."
+    }
+  ],
+  "unchanged_active_algorithms": [
+    "src/models/anim.rs",
+    "src/models/key_anim.rs",
+    "src/models/mat_anim.rs",
+    "src/terrain.rs",
+    "src/emit_timing.rs",
+    "src/value_track.rs",
+    "src/ribbons.rs",
+    "src/spell_visual/chain_effects.rs"
+  ],
+  "browser_transport": {
+    "files": [
+      "src/web.rs",
+      "src/chain_web.rs"
+    ],
+    "normalized_byte_identical_to_consumer_base": true,
+    "notes": "Keep existing Worker/cache/read-set callback boundaries; no scheduler, fetch policy, HTTP scheme, cache limit or main-thread fallback change."
+  },
+  "additive_metadata": "wmo_group is not used for current Game rendering/culling decisions, but it DOES enter DecodedModel.meshes and its serde/bincode Worker payload. This node changes the same-build binary payload shape; old and new encoders/decoders are not wire-compatible.",
+  "consumer_compile_adjustment": {
+    "path": "crates/wow_import/src/model/native.rs",
+    "function": "empty_mesh",
+    "change": "Initialize the added optional wmo_group field to None; all other external RenderSubmesh literals use Default."
+  },
+  "different_common_files_excluding_provenance": [
+    "Cargo.toml",
+    "src/area_poi.rs",
+    "src/area_trigger.rs",
+    "src/chain.rs",
+    "src/chr_classes.rs",
+    "src/cinematics.rs",
+    "src/creature_families.rs",
+    "src/durability.rs",
+    "src/elevators.rs",
+    "src/factions.rs",
+    "src/footsteps.rs",
+    "src/garble.rs",
+    "src/itembagfamily.rs",
+    "src/itemsets.rs",
+    "src/languages.rs",
+    "src/lib.rs",
+    "src/light.rs",
+    "src/light/tables.rs",
+    "src/liquid.rs",
+    "src/maps.rs",
+    "src/material.rs",
+    "src/models/bounds.rs",
+    "src/models/mod.rs",
+    "src/models/records.rs",
+    "src/models/types.rs",
+    "src/models/wmo/group.rs",
+    "src/models/wmo/mod.rs",
+    "src/models/wmo/root.rs",
+    "src/particles.rs",
+    "src/pet_stats.rs",
+    "src/skill_lines/mod.rs",
+    "src/spells/dispel_types.rs",
+    "src/spells/mod.rs",
+    "src/spells/tokens.rs",
+    "src/stable_slot_prices.rs",
+    "src/tga.rs",
+    "src/transports/mod.rs",
+    "src/transports/tests.rs",
+    "src/wdl.rs",
+    "src/weapon_impact.rs",
+    "src/wow_ini.rs"
+  ],
+  "other_differences": "Fixture constructors and derivations, comments, the equivalent LanguageWords::from_rows extraction, shared texture-size predicate, additive prewarm/sorted queries, serde/validation and unused extra modules. No active animation/material/particle algorithm is switched.",
+  "validation_policy": "Existing scoped headless tests, Native/WASM builds and background Web checks; no new tests or performance run required for this ownership node.",
+  "worker_payload_compatibility": {
+    "changed": true,
+    "serde_skip": false,
+    "path": [
+      "benilla-formats/src/models/types.rs::RenderSubmesh (Serialize/Deserialize, ordinary Option<u16>)",
+      "wow_import/src/model/native.rs::DecodedModel.meshes (Vec<RenderSubmesh>)",
+      "survivors_client/src/assets/web_worker.rs::asset_worker_next (wire::encode model)",
+      "survivors_client/src/assets/web_worker.rs::MapAssembly::receive (wire::decode model)"
+    ],
+    "same_build_enforcement": [
+      "web/boot.js passes one compiled WebAssembly.Module to both bindings.default and installAssetWorkers",
+      "web/asset-bridge.js posts that same module to the Worker",
+      "web/asset-worker.js init uses data.module",
+      "Build-Web.ps1 content-hashes WASM/JS and gives module-relative Worker imports the same release URL directory"
+    ],
+    "persisted_cache": "myth_wow_assets/src/wire.rs explicitly defines same-build CPU payloads, not a disk cache. Decoded model/region caches are process/page memory; persistent read-set hints contain asset path strings, while HTTP caches contain raw source assets.",
+    "manual_schema_or_cache_version_bump_required": false,
+    "requirement": "Rebuild and deliver one matched complete Web release; do not combine old/new JS, WASM or Worker modules. No old decoded bincode payload is read across releases, so no saved-data or raw-asset cache migration is required."
+  },
+  "existing_test_compatibility": {
+    "path": "tests/m2_billboard_card_face.rs",
+    "function": "card",
+    "change": "Initialize the existing full RenderSubmesh literal wmo_group field to None. No new test, assertion or algorithm added."
+  }
+}

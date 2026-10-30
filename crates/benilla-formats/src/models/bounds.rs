@@ -13,7 +13,7 @@ use super::model_name;
 
 /// An M2's authored bounds and the reads sized from them, in model-local yards before the
 /// placement scale.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct M2Bounds {
     /// The authored bounding-sphere radius; times the placement scale it is the reference's
     /// doodad radius `rec+0x68` (`0x6952a0`).

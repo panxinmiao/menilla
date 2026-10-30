@@ -12,7 +12,7 @@ use crate::BoneSpin;
 
 /// A rest-skeleton bone, raw WoW model space. Vanilla M2 has no inverse bind matrices: the rest
 /// pose is identity and the pivot is the bind position (`0x714260`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct SkeletonBone {
     pub parent: i16,
     pub pivot: [f32; 3],
@@ -26,7 +26,7 @@ pub struct SkeletonBone {
 }
 
 /// A model's bones in M2 file order, which a vertex's `joints` index.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Skeleton {
     pub bones: Vec<SkeletonBone>,
 }
@@ -69,7 +69,7 @@ pub fn parse_m2_skeleton(bytes: &[u8]) -> Result<Skeleton> {
 }
 
 /// One attachment point (`0` shield, `1`/`2` right/left hand), position in raw WoW model space.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct M2Attachment {
     pub id: u16,
     pub bone: u16,
@@ -97,7 +97,7 @@ pub fn parse_m2_attachments(bytes: &[u8]) -> Result<Vec<M2Attachment>> {
 
 /// An event record's position half, looked up by 4CC, first match (`0x7130e0`/`0x7131b0`): the
 /// cast-release points `$CSL`/`$CSR`/`$CST` (`0x60c9b0`) and the ranged release `$BWR`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct EventMarker {
     /// The identifier 4CC, stored forward (`*b"$CSL"`).
     pub ident: [u8; 4],
@@ -123,7 +123,7 @@ pub fn parse_m2_event_markers(bytes: &[u8]) -> Result<Vec<EventMarker>> {
 
 /// A bow's `$WTT`/`$WTB` event records, `(bone, position)`, which the string drawer `0x611ff0`
 /// spans top to bottom, each posed by its limb-tip bone (`0x7131b0`).
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct StringAnchors {
     pub top: (u16, [f32; 3]),
     pub bottom: (u16, [f32; 3]),
@@ -184,7 +184,7 @@ pub fn parse_m2_cch_marker(b: &[u8]) -> Option<(u16, [f32; 3])> {
 }
 
 /// One row of the M2's PlayableAnimationLookup, the resolution of a clip the model lacks.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct PlayableAnim {
     /// The `AnimationData.dbc` id this model actually plays for the row's requested id.
     pub resolved_id: u16,
@@ -257,7 +257,7 @@ pub fn m2_bone_spins(bytes: &[u8]) -> HashMap<u16, BoneSpin> {
 
 /// One bone's keys for a sequence, raw WoW model space, seconds from its start, rotations
 /// `[x, y, z, w]`; a bone absent from [`ModelAnimation::bones`] holds its bind pose.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BoneKeys {
     pub bone: u16,
     pub translation: Vec<(f32, [f32; 3])>,
@@ -267,14 +267,14 @@ pub struct BoneKeys {
 
 /// A bone channel on a global sequence, sampled at the scene clock less the instance's attach
 /// time, mod `period_ms` (`0x714352`). Keys are absolute ms, ascending.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GlobalSeqChannel<T> {
     pub period_ms: u32,
     pub keys: Vec<(u32, T)>,
 }
 
 /// A bone's global-sequence channels, composed over the sequence pose at runtime.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct GlobalSeqBone {
     pub bone: u16,
     pub translation: Option<GlobalSeqChannel<[f32; 3]>>,
@@ -283,7 +283,7 @@ pub struct GlobalSeqBone {
 }
 
 /// One animation event key: a 4CC-tagged trigger on the sequence timeline.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct AnimEvent {
     /// Seconds from the sequence start, as the bone keys.
     pub time: f32,
@@ -301,7 +301,7 @@ pub struct AnimEvent {
 
 /// One sequence's per-bone keyframes. Stand is `anim_id` 0 (`0x70ebd0`) but not always record 0,
 /// so consumers select by `anim_id`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ModelAnimation {
     /// `AnimationData.dbc` id, the selection key (0 Stand, 4 Walk, 5 Run, 13 WalkBackwards, …).
     pub anim_id: u16,

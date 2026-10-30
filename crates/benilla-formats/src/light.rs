@@ -132,6 +132,7 @@ fn weather_slot(ghost: bool, stormy: bool, underwater: bool) -> usize {
 /// nothing to blend. Deeprun Tram (369) is the one shipped map reachable in play that needs it.
 const FALLBACK_LIGHT_ID: u32 = 1;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Light {
     /// The `Light.dbc` ID column, not the row index: the zero-match fallback names a record by id.
     id: u32,
@@ -158,6 +159,7 @@ fn dbc_to_world(x: f32, y: f32, z: f32) -> [f32; 3] {
 }
 
 /// Parsed lighting tables; query with [`LightCatalog::sample`].
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct LightCatalog {
     lights: Vec<Light>,
     int_bands: HashMap<u32, Band<u32>>,
@@ -229,6 +231,57 @@ fn blend_alpha(dist: f32, start: f32, end: f32) -> f32 {
 }
 
 impl LightCatalog {
+    pub fn validate_transport(&self) -> Result<()> {
+        const MAX_ROWS: usize = 262_144;
+        let rows = [
+            self.lights.len(),
+            self.int_bands.len(),
+            self.float_bands.len(),
+            self.light_params_glow.len(),
+            self.light_params_highlight.len(),
+            self.light_params_water_alpha.len(),
+            self.light_params_skybox.len(),
+            self.skyboxes.len(),
+        ]
+        .into_iter()
+        .try_fold(0usize, usize::checked_add);
+        anyhow::ensure!(
+            rows.is_some_and(|n| n <= MAX_ROWS),
+            "lighting catalog row limit exceeded"
+        );
+        anyhow::ensure!(
+            self.lights
+                .iter()
+                .all(|l| l.pos.iter().all(|x| x.is_finite())
+                    && l.falloff_start.is_finite()
+                    && l.falloff_end.is_finite()),
+            "non-finite light position or radius"
+        );
+        for band in self.int_bands.values() {
+            band.validate_transport(|_| true)?;
+        }
+        for band in self.float_bands.values() {
+            band.validate_transport(|v| v.is_finite())?;
+        }
+        anyhow::ensure!(
+            self.light_params_glow
+                .values()
+                .chain(self.light_params_highlight.values())
+                .all(|v| v.is_finite())
+                && self
+                    .light_params_water_alpha
+                    .values()
+                    .flatten()
+                    .all(|v| v.is_finite()),
+            "non-finite lighting parameter"
+        );
+        anyhow::ensure!(
+            self.skyboxes.values().all(|path| path.len() <= 1024),
+            "lighting skybox path exceeds limit"
+        );
+        Ok(())
+    }
+
     /// Read the lighting DBCs off the patch chain.
     pub fn load(chain: &mut Chain) -> Result<Self> {
         let lights = {

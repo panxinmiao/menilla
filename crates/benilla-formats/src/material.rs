@@ -14,6 +14,7 @@ use crate::dbc::{parse, u32_at};
 use crate::Chain;
 
 /// `Material.dbc` keyed by id.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct MaterialCatalog {
     foley: HashMap<u32, u32>,
     /// The `Flags` column: the metal or wood side of a weapon impact and a chest's armor slot.
@@ -21,6 +22,11 @@ pub struct MaterialCatalog {
 }
 
 impl MaterialCatalog {
+    /// Cold preload only; playback still resolves the actual worn material.
+    pub fn foley_kits(&self) -> impl Iterator<Item = u32> + '_ {
+        self.foley.values().copied().filter(|kit| *kit != 0)
+    }
+
     /// The foley kit for a material id; `None` for no foley or no row, where the reference's
     /// negative and past-the-end misses (`0x4584e6`, `0x4584ea`) land too.
     pub fn foley_kit(&self, material: u32) -> Option<u32> {

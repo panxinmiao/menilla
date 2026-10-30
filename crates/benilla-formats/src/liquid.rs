@@ -10,7 +10,7 @@ use benilla_adt::MclqChunk;
 use crate::terrain::{snap_to_lattice, UNIT_SIZE};
 
 /// A liquid's animated texture set and render path; ADT liquid is only Still, Ocean or Magma.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum LiquidKind {
     /// Still water, `XTextures\river\lake_a.*` (30 frames): lakes, ponds, slow rivers, WMO canals.
     Still,
@@ -66,7 +66,7 @@ impl LiquidKind {
 /// coords and the triangles over its wet cells. Queries read the grid, as the reference samples
 /// liquid height bilinearly over the containing cell's corners (`0x6b7500`). Drawn two-sided, as
 /// every reference liquid pass turns culling off (`0x6851da`, `0x6b6302`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct LiquidMesh {
     /// Vertex counts `[cols, rows]`, cols fastest: `[9, 9]` for MCLQ, the header's
     /// `xverts`/`yverts` for MLIQ. Every per-vertex array is this grid, row-major.

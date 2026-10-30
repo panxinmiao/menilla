@@ -137,9 +137,12 @@ impl Chain {
     /// Read a file by internal path (`/` or `\`) from its winning archive.
     pub fn read(&self, name: &str) -> Result<Vec<u8>> {
         let archive = self.archive_for(name)?;
-        archive
+        let bytes = archive
             .read_file(name)
-            .with_context(|| format!("reading {name} from {}", archive.path().display()))
+            .with_context(|| format!("reading {name} from {}", archive.path().display()))?;
+        #[cfg(feature = "asset-trace")]
+        crate::web::trace_native_read(name);
+        Ok(bytes)
     }
 
     /// The archive `name` reads from, as a cheap handle: a caller holding the chain behind a lock

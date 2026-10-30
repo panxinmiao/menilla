@@ -68,7 +68,7 @@ fn track_first<T>(
 }
 
 /// One M2 ribbon emitter, as the renderer needs it.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RibbonEmitterDef {
     pub bone: u16,
     /// The origin in the host bone's frame, times the bone matrix every frame (`0x718960`).
@@ -103,7 +103,7 @@ pub struct RibbonEmitterDef {
 
 /// The `+0xc0` enable track per `AnimationData.dbc` id: step keys in band-local seconds, the
 /// first being the value the band opens on.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RibbonVisibility {
     by_anim: std::collections::HashMap<u16, Vec<(f32, bool)>>,
 }

@@ -11,7 +11,7 @@ use crate::models::{bake_track, ScalarAnim, SeqSlot};
 /// is 0 while the gate is off (`0x717d90`, `0x718f32`). A looping slot wraps its band, a clamped
 /// one holds its tail, a gseq-tagged track runs on its own clock; `None` or an unknown `seq` is
 /// slot 0.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct EmitTiming {
     /// Per file slot; `None` where the track keys nothing (rate 0).
     rate: Vec<Option<ScalarAnim>>,
@@ -190,7 +190,7 @@ impl Default for ParamsNow {
 
 /// The nine parameter tracks, baked per file sequence slot under [`EmitTiming`]'s law; sampled
 /// once per frame on the emitter's clock.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct EmitParams {
     /// Per channel in [`ParamsNow`] field order, per slot; `None` holds the channel default.
     channels: [Vec<Option<ScalarAnim>>; 9],

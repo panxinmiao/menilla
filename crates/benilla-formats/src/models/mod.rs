@@ -96,6 +96,7 @@ fn remap_submesh(
             rgb_anim: None,
             rgb_seq: None,
             wmo_batch: None,
+            wmo_group: None,
             env_map: false,
             stage1: None,
             combine: 1,

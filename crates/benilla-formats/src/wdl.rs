@@ -24,6 +24,7 @@ const CHUNK_SIZE: f32 = TILE_SIZE / 16.0;
 const MAP_OFFSET: f64 = 32.0 * (TILE_SIZE as f64);
 
 /// A map's parsed WDL: the present tiles' low-detail heightmaps, indexed by MAOF position.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WdlFile {
     /// 64×64 in MAOF order, `[tile_y * 64 + tile_x]`, with `tile_x`/`tile_y` as in
     /// `Map_<tile_x>_<tile_y>.adt` and `benilla_wdt::world_to_tile`; `None` where the map has none.
@@ -31,9 +32,28 @@ pub struct WdlFile {
 }
 
 /// One tile's absolute heights in yards: 17×17 corners, then 16×16 cell centres, row-major.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct MareTile {
+    #[serde(with = "fixed_heights")]
     outer: [i16; OUTER_N],
+    #[serde(with = "fixed_heights")]
     inner: [i16; INNER_N],
+}
+
+// Transport only: serde has no general fixed-array impl beyond length 32.
+mod fixed_heights {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer, const N: usize>(v: &[i16; N], s: S) -> Result<S::Ok, S::Error> {
+        v.as_slice().serialize(s)
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, const N: usize>(
+        d: D,
+    ) -> Result<[i16; N], D::Error> {
+        let v = Vec::<i16>::deserialize(d)?;
+        v.try_into().map_err(|v: Vec<i16>| {
+            serde::de::Error::custom(format!("WDL height count {} != {N}", v.len()))
+        })
+    }
 }
 
 /// A coarse WDL tile mesh in raw WoW world coordinates, with no normals or UVs: the reference
@@ -51,6 +71,12 @@ fn tile_index(tile_x: u32, tile_y: u32) -> usize {
 }
 
 impl WdlFile {
+    /// Transport shape validation; source queries rely on exactly 64x64 slots.
+    pub fn validate_transport(&self) -> Result<()> {
+        anyhow::ensure!(self.tiles.len() == 4096, "WDL MAOF slot count");
+        Ok(())
+    }
+
     /// Read and parse the map's `.wdl` off the patch chain (`World\Maps\<map>\<map>.wdl`).
     pub fn load(chain: &mut Chain, map: &str) -> Result<Self> {
         let path = format!("World\\Maps\\{map}\\{map}.wdl");

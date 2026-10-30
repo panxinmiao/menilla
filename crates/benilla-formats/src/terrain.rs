@@ -32,7 +32,7 @@ pub const STORMWIND_XY: (f32, f32) = (-8840.56, 489.7);
 pub const TERRAIN_LAYER_TILES: f32 = 8.0;
 
 /// One MCNK as an indexed triangle mesh in raw WoW coords, plus its texturing data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ChunkMesh {
     /// Vertex positions in WoW yards, 145 in stride-17 order.
     pub positions: Vec<[f32; 3]>,
@@ -55,9 +55,11 @@ pub struct ChunkMesh {
     pub shadow: Option<Vec<u8>>,
     /// `predominantTexture` (MCNK `0x40`, 2 bits per cell): the layer whose `effectId` picks each
     /// cell's clutter, `k = row*8 + col`.
+    #[serde(with = "array64")]
     pub pred_tex: [u8; 64],
     /// `noEffectDoodad` (MCNK `0x50`, 1 bit per cell): no clutter on that cell. The ADT header's
     /// names for these two grids mislead; `adt_to_tile_mesh` reassembles them.
+    #[serde(with = "array64")]
     pub no_effect_doodad: [bool; 64],
     /// The chunk's `(IndexX, IndexY)` in its tile, which seeds the reference's clutter PRNG.
     pub index_x: u32,
@@ -858,5 +860,23 @@ mod tests {
             hits > 12000,
             "the sample grid should land on terrain almost everywhere: {hits}"
         );
+    }
+}
+
+// The original MCNK grid stays a fixed array after a checked Worker round trip.
+mod array64 {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<T: Serialize, S: Serializer>(
+        value: &[T; 64],
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        value.as_slice().serialize(s)
+    }
+    pub fn deserialize<'de, T: Deserialize<'de>, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<[T; 64], D::Error> {
+        Vec::<T>::deserialize(d)?
+            .try_into()
+            .map_err(|_| serde::de::Error::custom("Expected 64 MCNK cells"))
     }
 }

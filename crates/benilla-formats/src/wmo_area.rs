@@ -12,7 +12,7 @@ use crate::dbc::{loc_str, parse, u32_at};
 use crate::Chain;
 
 /// One `WMOAreaTable` row's audio fields, `0` for none or inherit.
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct WmoArea {
     /// The row id, the client's indoor dedup key (`[0x86860c]`): while it stays the same, the
     /// zone-text update is skipped.
@@ -34,6 +34,7 @@ pub struct WmoArea {
 }
 
 /// The table keyed for the runtime lookup: exact group rows and whole-WMO defaults.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct WmoAreaCatalog {
     /// `(WMOID, NameSetID, WMOGroupID)` to its group row.
     groups: HashMap<(u32, u32, u32), WmoArea>,

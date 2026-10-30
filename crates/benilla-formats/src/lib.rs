@@ -11,10 +11,21 @@ use benilla_dbc::{DbcParser, FieldType, Schema, SchemaField};
 /// The BLP texel forms, re-exported for [`BlpMipChain::texels`].
 pub use benilla_blp::BlpTexels;
 
+#[cfg(not(target_arch = "wasm32"))]
 mod chain;
+#[cfg(target_arch = "wasm32")]
+#[path = "chain_web.rs"]
+mod chain;
+#[cfg(target_arch = "wasm32")]
+pub use chain::{install_cached_file, take_cached_files};
 pub use chain::{Chain, ChainEntry};
+pub mod doodad_animation;
+pub mod environment;
+pub mod equipment_animation;
+pub mod source_terrain;
 /// Loose `.tga` art, as addon folders ship it.
 mod tga;
+pub mod web;
 pub use tga::{tga_texture_size, tga_to_rgba, TGA_GATE_PREFIX};
 /// Where the WoW install is; [`Chain`] opens it.
 mod install;

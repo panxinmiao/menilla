@@ -42,7 +42,7 @@ impl Lerp for [f32; 4] {
 
 /// The sequence a track bakes against: the file slot that indexes [`M2Track::ranges`], its
 /// absolute `(start_ms, end_ms)` band, and whether it loops (sequence flags bit 0 clear).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct SeqSlot {
     pub index: usize,
     pub band: (u32, u32),
@@ -51,7 +51,7 @@ pub(crate) struct SeqSlot {
 
 /// One baked keyed loop in seconds, holding its end keys outside the keyed span; `period == 0` is
 /// a constant.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct KeyAnim<V> {
     /// Seconds: the global sequence's duration or the band's length, `0.0` for a constant.
     pub period: f32,
@@ -165,7 +165,7 @@ pub(super) fn sample_window<V: Lerp>(
 /// tint lanes share one loop per material, which has no sequence to key on; [`Self::uniform`]
 /// tells whether a batch can stay there. A dead slot 0 beside a live later slot is common (22 of
 /// the 32 multi-slot UV batch-channels, `benilla-extract uvslotscan`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SeqLoops<V> {
     /// One entry per file sequence slot, `None` where that slot's key window moves nothing.
     per_seq: Vec<Option<KeyAnim<V>>>,

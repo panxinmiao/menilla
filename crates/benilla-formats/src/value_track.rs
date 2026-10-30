@@ -35,7 +35,7 @@ impl TrackValue for [f32; 3] {
 /// A keyed M2Track as `(timestamp ms, value)` pairs. Burst emitters key their rate
 /// (`BloodSpurt.m2` goes `0 → 200 → 0` over 133 ms), so the first key alone reads 0. No loop
 /// wrap: the last key holds, and every looping ambient prop in the shipped corpus keys a constant.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct ValueTrack<V = f32> {
     /// `(timestamp ms, value)` keys, in file order (ascending timestamps).
     pub keys: Vec<(u32, V)>,

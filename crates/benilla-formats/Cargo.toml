@@ -14,9 +14,11 @@ workspace = true
 # forwards `dev`, or unification puts the path back into a player build.
 default = ["dev"]
 dev = []
+asset-trace = []
 
 [dependencies]
 anyhow.workspace = true
+serde = { version = "1", features = ["derive", "rc"] }
 clap.workspace = true
 benilla-adt = { path = "../benilla-adt" }
 benilla-bytes = { path = "../benilla-bytes" }
@@ -31,3 +33,9 @@ benilla-wmo = { path = "../benilla-wmo" }
 
 [dev-dependencies]
 glam = "0.31"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "=0.2.122"
+js-sys = "=0.3.99"
+serde_json = "1"
+web-sys = { version = "=0.3.99", features = ["Window", "Document", "Location", "Url", "XmlHttpRequest", "XmlHttpRequestResponseType"] }

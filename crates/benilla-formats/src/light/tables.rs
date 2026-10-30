@@ -13,9 +13,24 @@ use crate::Chain;
 pub(super) const DAY: u32 = 2880;
 
 /// One band row: parallel (time, value) pairs across the day, in file order (not always ascending).
+#[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct Band<T> {
     times: Vec<u32>,
     values: Vec<T>,
+}
+
+impl<T> Band<T> {
+    pub(super) fn validate_transport(&self, valid: impl Fn(&T) -> bool) -> Result<()> {
+        anyhow::ensure!(
+            self.times.len() == self.values.len() && self.times.len() <= 16,
+            "lighting band must retain at most 16 paired source keys"
+        );
+        anyhow::ensure!(
+            self.values.iter().all(valid),
+            "non-finite lighting band value"
+        );
+        Ok(())
+    }
 }
 
 /// The shared band record: `ID, num, time[16], value[16]`, 34 fields, 136 bytes.

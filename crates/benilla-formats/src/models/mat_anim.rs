@@ -30,7 +30,7 @@ impl KeyAnim<[f32; 3]> {
 
 /// A batch's two alpha factors in one sequence, multiplied at sample time; an absent factor is 1
 /// or was folded statically.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AlphaSeq {
     pub color: Option<ScalarAnim>,
     pub weight: Option<ScalarAnim>,
@@ -57,7 +57,7 @@ impl AlphaSeq {
 /// A consumer that passes no sequence reads slot 0; the placed-doodad lane does, on its spawn
 /// clock. The reference reads bone 0's armed sequence, which for a placed doodad is animation id
 /// 0, its variation re-rolled every play window (`0x7121a0`).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AlphaAnim {
     per_seq: Vec<AlphaSeq>,
 }

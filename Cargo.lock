@@ -598,6 +598,11 @@ dependencies = [
  "clap",
  "glam 0.31.1",
  "image",
+ "js-sys",
+ "serde",
+ "serde_json",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]
@@ -4357,6 +4362,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "714098028fe011992e1c3962653c96b2d578c4b4bce9036e15ff220319b1e0e3"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "menilla-ui"
+version = "0.2.0"
+dependencies = [
+ "benilla-mlua",
+ "js-sys",
+ "libc",
+ "roxmltree",
+ "wasm-bindgen",
+ "web-time",
 ]
 
 [[package]]

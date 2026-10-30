@@ -21,7 +21,7 @@ pub const CHAIN_MAX_BEAMS: u32 = 3;
 
 /// One row: the shape and animation of one beam. Fields 4-6 are not what their community names
 /// (`TexCoordScale`, `SegDuration`, `SegDelay`) say.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ChainEffect {
     /// Field 1: the target segment length; a hop gets `trunc(length / this + 2.0)` segments, so
     /// never fewer than two (`0x7af713`).
@@ -46,7 +46,7 @@ pub struct ChainEffect {
 }
 
 /// A kit's chain CharProc, its params read through [`super::char_proc_small_int`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChainProc {
     /// `CharParamZero`, the [`ChainEffect`] id; never 0, as the client no-ops an id with no row
     /// (`0x6ecc0e`).

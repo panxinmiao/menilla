@@ -5,7 +5,7 @@ use super::mat_anim::{AlphaAnim, RgbAnim};
 use super::tex_anim::UvAnim;
 
 /// How a submesh blends: the model's blend mode mapped to the renderer's alpha handling.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ModelBlend {
     Opaque,
     AlphaTest,
@@ -25,7 +25,7 @@ pub enum ModelBlend {
 /// - `Object` (type 2): the item's texture on a weapon or shield, the cape on a body;
 /// - `SkinExtra` (type 8): CharSections `sectionType 0` `TextureName[1]` by skin colour,
 ///   uncomposited (fur).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum CharSkinSlot {
     Body,
     Hair,
@@ -34,7 +34,7 @@ pub enum CharSkinSlot {
 }
 
 /// How a billboard bone tracks the camera (M2 bone flags); a cylindrical kind keeps one axis.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum BillboardKind {
     /// Spherical (`0x08`): faces the camera fully (glow cards, coronae).
     Spherical,
@@ -67,7 +67,7 @@ impl BillboardKind {
 /// `flags & 7` (`0x714961`) the reference rebuilds the parent matrix from the model root, pivot
 /// kept (`0x71496d..0x714d0c`), then billboards as usual. Legs: `0x1` at `0x714c92`, `0x2` at
 /// `0x714bdb`, `0x4` at `0x714a6e` alone and `0x714a18` with `0x2`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ParentArm {
     /// `0x1`: the frame sits at the model root's origin, not the animated parent's pivot.
     pub ignore_translate: bool,
@@ -75,7 +75,7 @@ pub struct ParentArm {
 }
 
 /// The `flags & 0x6` leg: the parent's basis vectors (the reference's row K is our column K).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ParentBasis {
     /// `flags & 6 == 0`: the parent's basis as-is.
     Keep,
@@ -109,7 +109,7 @@ impl ParentArm {
 /// A bone scale track on a global sequence, the pulse a glow card rides (the lamppost's
 /// `0.86..1.04` over 1333 ms), sampled at the scene clock less the instance's attach time, mod the
 /// duration (`0x714352`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct BoneScaleAnim {
     pub duration_ms: u32,
     /// Linear interpolation between keys (`interp != 0`); `false` steps.
@@ -154,7 +154,7 @@ impl BoneScaleAnim {
 /// A parentless bone whose armed sequence keys rotation only: geometry wholly on it turns rigidly,
 /// `T(pivot) · R(t) · T(−pivot)`, with no palette (`CavernsOfTimeSky.m2`'s asteroid belts). Whole
 /// weighting is the caller's check.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct BoneSpin {
     /// The rotation centre, WoW model space.
     pub pivot: [f32; 3],
@@ -227,7 +227,7 @@ fn slerp(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
 }
 
 /// A batch on an M2 billboard bone, turned to the camera about `pivot` (WoW model space).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct Billboard {
     pub pivot: [f32; 3],
     /// The joint the card rides on an animated host (a swinging lamp).
@@ -242,7 +242,7 @@ pub struct Billboard {
 /// A WMO group batch's MOBA section (the TRANS, INT, EXT runs of MOGP `+0x28/+0x2a/+0x2c`). In an
 /// interior group INT draws unlit `tex × MOCV`, TRANS lerps by MOCV alpha from the lit surface to
 /// that bake, and EXT is lit as outdoors, as captures of the reference show.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum WmoBatchClass {
     Trans,
     Int,
@@ -252,7 +252,9 @@ pub enum WmoBatchClass {
 /// The fog colour of the batch state setter (`0x70baf0`, table `DAT_811fc4` at `0x70bddf`): the
 /// scene's, black for Add, white for Mod, grey for Mod2x, off under render flag 0x02 (`0x70bb24`).
 /// Discriminants are the shader encoding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize,
+)]
 pub enum FogPolicy {
     #[default]
     Scene = 0,
@@ -263,7 +265,7 @@ pub enum FogPolicy {
 }
 
 /// One render batch: self-contained geometry and its material.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RenderSubmesh {
     pub positions: Vec<[f32; 3]>,
     /// Authored normals: WoW lights foliage by these soft normals, where flat ones light crossed
@@ -342,6 +344,9 @@ pub struct RenderSubmesh {
     /// The tint counterpart of [`Self::uv_seq`].
     pub rgb_seq: Option<SeqLoops<[f32; 3]>>,
     pub wmo_batch: Option<WmoBatchClass>,
+    /// Original MOGI group index, independent of empty or skipped render batches.
+    /// None for M2 and generated geometry; placement identity belongs to its instance.
+    pub wmo_group: Option<u16>,
     /// The M2 skin section drawn. Two batches on one section rasterize the same triangles (a sheen
     /// over its base); the reference draws both from one vertex array under LEQUAL, the later
     /// winning exactly (`0x70c190`), so consolidators refuse a section they cannot take whole.
@@ -359,7 +364,7 @@ pub struct RenderSubmesh {
 
 /// A texture stage after the first: the reference binds one per texture of the unit
 /// (`0x70b740`-`0x70b823`), each with its own texture, coordinates and combine.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct TextureStage {
     /// The texture through the batch's lookup at `texture_combo_index + k` (`0x70b768`); `None`
     /// for a slot the spawn site fills (skin, character, icon) or no record.
@@ -381,7 +386,7 @@ pub struct TextureStage {
 /// ≤ [`GROUND_HOVER_MAX`]), an axis-aligned XY rectangle wholly on one bone, as ground-ring spells
 /// author them (Battle Shout's crescents). The reference draws them as geometry slopes bury.
 /// Deviation: the fx lane redraws them as projected decals (`ground_fx`) so they drape the terrain.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct GroundQuad {
     /// Posed through the joint's matrix × the bone's inverse bind pose, as a skinned vertex.
     pub bone: u16,
@@ -439,6 +444,7 @@ impl Default for RenderSubmesh {
             rgb_anim: None,
             rgb_seq: None,
             wmo_batch: None,
+            wmo_group: None,
             env_map: false,
             stage1: None,
             combine: 1,

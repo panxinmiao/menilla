@@ -10,7 +10,7 @@ use super::find_wmo_chunk;
 
 /// A placed WMO doodad (an MODD entry): an M2 prop in WMO model space (WoW axes, Z up), composed
 /// with the instance's world transform at spawn (`benilla_assets::coords::wmo_doodad_local`).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WmoDoodad {
     /// The M2 path as authored (`.mdx`/`.mdl`), normalized to `.m2` by the loaders; empty when the
     /// MODN offset does not resolve.
@@ -28,7 +28,7 @@ pub struct WmoDoodad {
 
 /// A doodad set (an MODS entry), the range `[start, start + count)` of [`WmoRoot::doodads`]. Set 0
 /// always shows; a placement's MODF `doodad_set` adds one more.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoDoodadSet {
     pub start: u32,
     pub count: u32,
@@ -37,7 +37,7 @@ pub struct WmoDoodadSet {
 /// A group's MOGI entry: its interior class and loose bounding box, WMO model space. A doodad's
 /// class is its owning group's (the MODR list holding it); a moving entity's is the reference's
 /// down-ray indoor bit, never these boxes, which can float above the group's floor.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoGroupInfo {
     /// `groupFlags & 0x48 == 0`: neither exterior (`0x8`) nor exterior-lit (`0x40`), the test at
     /// `0x6b3f90` and in [`crate::models::RenderSubmesh::interior`].
@@ -238,7 +238,7 @@ pub struct WmoPortals {
 
 /// One MOPT portal, 20 bytes: a run of [`WmoPortals::vertices`] and its plane `[nx, ny, nz, dist]`,
 /// a point's signed distance being `normal·p + dist`.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoPortalInfo {
     pub start_vertex: u16,
     pub count: u16,
@@ -247,7 +247,7 @@ pub struct WmoPortalInfo {
 
 /// One MOPR reference, 8 bytes: `portal` indexes [`WmoPortals::infos`], `group` is the neighbour
 /// behind it, and `side` (±1) is the half-space the camera must be in to enter.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoPortalRef {
     pub portal: u16,
     pub group: u16,
@@ -306,7 +306,7 @@ pub fn parse_wmo_portals(bytes: &[u8]) -> WmoPortals {
 
 /// One MFOG fog record, the v17 on-disk layout at the reference's stride `0x30` (root parser
 /// `0x6c3a60`, `CMapObj+0x158`), read field for field. Position and radii are WMO model space.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct WmoFog {
     pub flags: u32,
     /// Fog sphere centre.

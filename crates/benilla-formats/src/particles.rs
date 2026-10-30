@@ -12,7 +12,7 @@ use crate::emit_timing::{EmitParams, EmitTiming};
 use crate::models::SeqSlot;
 
 /// Emitter spawn shape, file `emitterType` (+0x2a): 1 plane, 2 sphere, 3 spline.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ParticleShape {
     Plane,
     Sphere,
@@ -21,7 +21,7 @@ pub enum ParticleShape {
 
 /// Particle blend, file `blendingType` (+0x28), the M2 blend enum. Mod (5) and mod2x (6) have no
 /// modulate path yet and draw as `Alpha`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ParticleBlend {
     /// `4` Add, `(SRC_ALPHA, ONE)`, and `3` NoAlphaAdd, which the reference draws `(ONE, ONE)`
     /// (EGxBlend 10): no depth write or sort. Flames and glows.
@@ -41,7 +41,7 @@ pub enum ParticleBlend {
 /// One segment's flipbook cell ramp: the authored `(begin, end)` and the `(base, span)` the
 /// reference derives at load (`0x7b9da0` head, `0x7b9de0` tail), `|end − begin| + 1` cells in the
 /// authored direction. A decreasing pair is shipped and plays backwards; nothing swaps or clamps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CellRamp {
     /// The authored pair, stored at `rec+0x3c/+0x40` and never read back by the reference.
     pub begin: u16,
@@ -80,7 +80,7 @@ impl CellRamp {
 /// The over-life ramps (+0x14c..) at normalized age `u = age / lifespan`: colour and size are
 /// 3-key ramps split at [`Self::mid`] into two linear segments, with a [`CellRamp`] per segment
 /// for the head and the tail (built at `0x70ebd0`, evaluated at `0x7b9b10`).
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub struct OverLife {
     /// Normalized age (+0x14c) splitting the segments; only `age > lifespan·mid` enters B.
     pub mid: f32,
@@ -148,7 +148,7 @@ impl OverLife {
 /// walked by normalized arc length, whose knots the reference computes at load (`0x7b9a80` →
 /// `0x4532e0`) for the spawn kernel `0x7b9500`. A segment's length here is a 16-chord sum; the
 /// reference's method (`0x453e50`) is untraced.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct SplineData {
     /// Control points, model-local WoW axes (`3K+1`, from file+0x1d4/+0x1d8).
     pub points: Vec<[f32; 3]>,
@@ -236,7 +236,7 @@ impl SplineData {
 }
 
 /// One vanilla M2 particle emitter, positions and vectors model-local (WoW axes, Z up).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ParticleEmitterDef {
     pub flags: u32,
     pub position: [f32; 3],

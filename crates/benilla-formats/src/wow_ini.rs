@@ -23,6 +23,7 @@ pub fn client_region(chain: &Chain) -> u32 {
 /// The client locale from `[WoW Config]` `Language` and `Country` (`0x4024c2`-`0x402562`). The
 /// default, index 0 and tag 0, when the file is absent (`0x4024a4`) or either key has no value
 /// (`0x4024dd`, `0x4024fe`): both jump past the tag and the index.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn client_locale(chain: &Chain) -> Locale {
     chain
         .read(WOW_INI)
@@ -32,7 +33,7 @@ pub(crate) fn client_locale(chain: &Chain) -> Locale {
 
 /// The locale a `Wow.ini`'s text names. Each value is copied into 16 bytes first (`0x4024c4`,
 /// `0x4024e5`, `SStrCopy` at `0x445612`), a cut the four-byte format below makes moot.
-fn locale_from_ini(text: &[u8]) -> Locale {
+pub(crate) fn locale_from_ini(text: &[u8]) -> Locale {
     match (
         ini_value(text, SECTION, "Language"),
         ini_value(text, SECTION, "Country"),
