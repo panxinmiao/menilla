@@ -4368,18 +4368,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "menilla-ui"
-version = "0.2.0"
-dependencies = [
- "benilla-mlua",
- "js-sys",
- "libc",
- "roxmltree",
- "wasm-bindgen",
- "web-time",
-]
-
-[[package]]
 name = "metal"
 version = "0.32.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
