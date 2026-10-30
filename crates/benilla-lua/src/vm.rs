@@ -95,6 +95,7 @@ struct Frame {
 }
 
 // A call writes one cache line of frame.
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(std::mem::size_of::<Frame>() == 64);
 
 impl Frame {
@@ -343,7 +344,7 @@ pub struct Hook {
 #[derive(Clone, Debug, Default)]
 pub struct Profile {
     pub ns: Vec<u64>,
-    last: Option<(std::time::Instant, u32)>,
+    last: Option<(web_time::Instant, u32)>,
 }
 
 impl Profile {
@@ -353,10 +354,10 @@ impl Profile {
         if self.last.is_some_and(|(_, s)| s == source) {
             return;
         }
-        self.charge(std::time::Instant::now(), Some(source));
+        self.charge(web_time::Instant::now(), Some(source));
     }
 
-    fn charge(&mut self, now: std::time::Instant, next: Option<u32>) {
+    fn charge(&mut self, now: web_time::Instant, next: Option<u32>) {
         if let Some((t, s)) = self.last {
             let s = s as usize;
             if self.ns.len() <= s {
@@ -369,7 +370,7 @@ impl Profile {
 
     /// Close the running segment: execution left Lua.
     fn close(&mut self) {
-        self.charge(std::time::Instant::now(), None);
+        self.charge(web_time::Instant::now(), None);
     }
 }
 

@@ -241,8 +241,8 @@ impl CrtRand {
 
     /// The start-up seed, `OsGetAsyncTimeMs` (`0x42c010`): milliseconds, as a 32-bit integer.
     pub(crate) fn from_clock() -> CrtRand {
-        let ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        let ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
             .map_or(1, |d| d.as_millis() as u32);
         CrtRand(ms)
     }

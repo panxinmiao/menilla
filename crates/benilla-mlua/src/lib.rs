@@ -13,6 +13,8 @@
 //! catch, and resumes as a panic if it reaches Rust, as mlua's does. A Lua error that reaches
 //! Rust is an [`Error::LuaValue`] with that value and its text.
 
+mod object_identity;
+
 use std::any::{Any, TypeId};
 use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell, RefMut};
@@ -1354,13 +1356,13 @@ impl PartialEq for Value {
 fn pointer_of(r: &RefH) -> *const c_void {
     let v = r.get();
     // A synthetic address per object: its type and handle.
-    let (kind, id): (usize, usize) = match v.unpack() {
-        V::Table(t) => (1, t.0 as usize),
-        V::Func(f) => (2, f.0 as usize),
-        V::Str(s) => (3, s.id as usize),
+    let (kind, id) = match v.unpack() {
+        V::Table(t) => (1, t.0),
+        V::Func(f) => (2, f.0),
+        V::Str(s) => (3, s.id),
         _ => (0, 0),
     };
-    ((kind << 40) | (id << 4) | 8) as *const c_void
+    object_identity::bits(kind, id) as *const c_void
 }
 
 // ── tables ───────────────────────────────────────────────────────────────────────────────────

@@ -1,0 +1,63 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "source": "crates/benilla-lua/src",
+  "license": "MIT OR Apache-2.0",
+  "source_hash_scope": "Git blob bytes at the fixed upstream commit",
+  "source_file_count": 21,
+  "original_sha256": {
+    "api.rs": "11b7dda7bf877fdc0b4c500efab63db175def4676aa24c89d3614bb7f75ee087",
+    "cfmt.rs": "cedb8949ab4ba73ce8d78f89c7ef4613f74ea2983bcc471e97f6b87fbf965d77",
+    "cfmt/i10.rs": "ac264c493a34f23c0bf05d8e98ea542df1e4db316472615cf17a3e19a199a76b",
+    "compile.rs": "9e7574cc2a4a73c7459d98c5841a720aaab6577e7d9bef32d6b4f9ff17d1089a",
+    "heap.rs": "48c5ede64021eeeb6bcc805b8766530b150ef97ce2cfa8d2fd28fca7e6113edf",
+    "ld12.rs": "7fcc69460219afe1cbb650063a43544540b365f232ee328fb43b3e77ba8d6aba",
+    "lex.rs": "10fe62e92df2280b2f7df119fc4f9b599c832843ee88d8a313d867795e6fd33a",
+    "lib.rs": "68385af58c19f12c8684c55b2a7616c45a2916cbcd82a857bc965f66d83fa725",
+    "lib_base.rs": "b58be6e0c91ba6e79267e40f73de60df9f442e41e81a7c7183adf22e3026bb0f",
+    "lib_math.rs": "75e7857a7a9c6bacd084da39520d9ce506daf71860d651b6d02b936807701698",
+    "lib_string.rs": "a10c211a7b23918310923e7d19959fbdc89faaa75452ff0ee53dfa196c4e1729",
+    "lib_table.rs": "ff7db8ee65fffb5eaeb85342d31e033c934cf0e070aa8bcd07adf821524d391b",
+    "number.rs": "a4c4d65b377fac08d75e695b90b9ae410505af95a5a572b32bbd27485be34075",
+    "parse.rs": "d833a672ab8d40c7b8613c9307a8c47bacea8455c8a343c103583760525c76f5",
+    "pools.rs": "a77d6a0f85ef0aaa84529452ecdd542b988ff7f6a0f592c65f31f09b90bad9ee",
+    "proto.rs": "0657f27e933e183d29d1e73ddfc3aad45c7d479647539f7c822460b714160f8a",
+    "reload.rs": "13d604e6d36ed202e94877e77c9ba01d3f091aaca1978faee3e9cffa2531d422",
+    "strtod.rs": "e6f4f01a3043e53fdc955ab0ba6434bd02bbf35f8d32236fa06a6284200ab7b3",
+    "table.rs": "8d85d4b95bc8ccfb2ec83d96edcf90e56386ab3eff00d87fc0173b047a30ec8c",
+    "value.rs": "4c2038c74e3ce7376fa90f97a6da5463b6aac71923f126d46cbe387058d3a378",
+    "vm.rs": "87da33e211faf2ebbffba548b257aa30e0b1c4a10695880381658eba375683ea"
+  },
+  "local_changes": [
+    {
+      "path": "Cargo.toml",
+      "upstream_sha256": "c99939b2f408c3a8c0aa4d0e35a0650a6055c1f38ed6a38d56dff8816b5e077a",
+      "adapted_sha256": "fefae5d77344ac9da202ee9dd6c256f168e58f2a0352d0ed5bb23ef0390dc0d6"
+    },
+    {
+      "path": "src/lib_math.rs",
+      "upstream_sha256": "75e7857a7a9c6bacd084da39520d9ce506daf71860d651b6d02b936807701698",
+      "adapted_sha256": "36c7ee735a308d8ac2a7951eb9612cdfd45a4999061a89a1493306b507c73864"
+    },
+    {
+      "path": "src/vm.rs",
+      "upstream_sha256": "87da33e211faf2ebbffba548b257aa30e0b1c4a10695880381658eba375683ea",
+      "adapted_sha256": "9e6c75a48693f36415264067c7eeb29676a3fc10497531920e5d1fd1955dcd45"
+    }
+  ],
+  "platform_policy": "Use web-time for the existing random seed/profiler clocks and restrict the 64-byte frame assertion to native 64-bit targets; retain upstream interpreter algorithms.",
+  "adaptation_origin": {
+    "project": "myth_survivors",
+    "upstream_commit": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+    "recovery_commit": "2ca8645819f7571bad602bd766703fd5d40b19e8",
+    "source_crate": "crates/myth_wow_lua"
+  },
+  "web_reference": {
+    "repository": "https://github.com/Arnesen/wenilla",
+    "recorded_alias": "OutThisLife/wenilla",
+    "commit": "d68dcc539460e8fc5169105c790443489d91ca76"
+  },
+  "consumer_upgrade": "A consumer previously using the 7a403d0 game adapter explicitly upgrades to 03b99f4 semantics; this is not a byte-identical ownership move.",
+  "engine_dependencies": [],
+  "survivors_dependencies": []
+}

@@ -9,6 +9,7 @@ description = "The Lua interpreter benilla's script host runs: 5.1.5 with the 1.
 workspace = true
 
 [dependencies]
+web-time = "1.1"
 
 [dev-dependencies]
 benilla-formats = { path = "../benilla-formats" }

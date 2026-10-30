@@ -1,0 +1,59 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "source": "crates/benilla-mlua/src",
+  "license": "MIT OR Apache-2.0",
+  "source_hash_scope": "Git blob bytes at the fixed upstream commit",
+  "source_file_count": 3,
+  "original_sha256": {
+    "conv.rs": "7cb399a9174041c9bc4d984056fea238535b06599a20fc5d81e907c9809b9b41",
+    "error.rs": "bf917acf7a67c33894d26446b33b2d19fa722fd7d16334f824923207d1cf419a",
+    "lib.rs": "73ec1474fbb1c6905e007914474d950ff9e12d9b84db2c315cb59013d69d6a71"
+  },
+  "local_changes": [
+    {
+      "path": "src/lib.rs",
+      "upstream_sha256": "73ec1474fbb1c6905e007914474d950ff9e12d9b84db2c315cb59013d69d6a71",
+      "adapted_sha256": "3b99ee6c57719f8917ea036f78f929b8e43306340e3a2eafdec3a1f8b63b3756"
+    },
+    {
+      "path": "src/object_identity.rs",
+      "upstream_sha256": null,
+      "adapted_sha256": "c271abfd55ba2cd3077f6283218ae540420e8f66b3045e2ad163b018c9fc331c"
+    },
+    {
+      "path": "tests/pointer_identity.rs",
+      "upstream_sha256": null,
+      "adapted_sha256": "aab5ed03d03af58f6d6b9813bd5fa59cbd85ee4d3bddd0b93d181ada09647c62"
+    }
+  ],
+  "platform_policy": "Use the transferred checked pointer-width object identity encoding; retain upstream facade/interpreter APIs and semantics.",
+  "adaptation_origin": {
+    "project": "myth_survivors",
+    "upstream_commit": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+    "recovery_commit": "2ca8645819f7571bad602bd766703fd5d40b19e8",
+    "source_crate": "crates/myth_wow_mlua"
+  },
+  "web_reference": {
+    "repository": "https://github.com/Arnesen/wenilla",
+    "recorded_alias": "OutThisLife/wenilla",
+    "commit": "d68dcc539460e8fc5169105c790443489d91ca76"
+  },
+  "consumer_upgrade": "A consumer previously using the 7a403d0 game adapter explicitly upgrades to 03b99f4 semantics; this is not a byte-identical ownership move.",
+  "engine_dependencies": [],
+  "survivors_dependencies": [],
+  "transferred_behavioral_evidence": [
+    {
+      "path": "src/object_identity.rs",
+      "source_path": "crates/myth_wow_mlua/src/object_identity.rs",
+      "source_commit": "2ca8645819f7571bad602bd766703fd5d40b19e8",
+      "sha256": "c271abfd55ba2cd3077f6283218ae540420e8f66b3045e2ad163b018c9fc331c"
+    },
+    {
+      "path": "tests/pointer_identity.rs",
+      "source_path": "crates/myth_wow_mlua/tests/pointer_identity.rs",
+      "source_commit": "2ca8645819f7571bad602bd766703fd5d40b19e8",
+      "sha256": "aab5ed03d03af58f6d6b9813bd5fa59cbd85ee4d3bddd0b93d181ada09647c62"
+    }
+  ]
+}
