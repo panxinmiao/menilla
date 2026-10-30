@@ -1,0 +1,107 @@
+{
+  "upstream_repository": "https://github.com/samwhosung/benilla",
+  "workspace_baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "ported_algorithm_baseline": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "license": "MIT OR Apache-2.0",
+  "existing_backend_source": {
+    "project": "myth_survivors",
+    "revision": "83703b0565c829d205fead65fe4e9d03eee62d49"
+  },
+  "adaptations": [
+    "No dependency on survivors_core, game classes, map presets, enemy lists, or game-owned format fork.",
+    "Current workspace benilla-formats reads MPQ, parses M2/WMO/ADT and resolves source keyframes.",
+    "Material selection, source shader arithmetic, light rows, probe table, and terrain array packing reused from the prior Myth backend.",
+    "Resource handles and publication leases use Myth AssetServer.",
+    "Original Bevy source files are retained for readable upstream diffs; this library selects myth_backend/mod.rs.",
+    "Billboard and parent-frame palette phases are reused from the prior backend, with game pose ownership callbacks removed.",
+    "Character appearance uses the pinned current CharSections compositor and CharacterGeosets selector directly, with caller-supplied customization dials and no class loadout.",
+    "Global-sequence bone channels run after normal bone animation and before billboard palette publication; source material clocks read the same frame mixer state.",
+    "A 128-layer CPU LRU bounds decoded terrain layer reuse during free flight; live tile resources own their independent byte copies.",
+    "Geometry-free parsed M2s retain an empty prefab root, skeleton, authored bounds, and full upstream particle/ribbon definitions; emitter simulation and drawing remain explicitly pending rather than decoding as failure or substituting geometry."
+  ],
+  "files": {
+    "material_animation.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/material_animation.rs",
+      "source_sha256": "23d2ebcc89ce5fe5cba3328c70e53b69f40ca36e1f224387b5391fabd7707df5"
+    },
+    "model_lighting.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/model_lighting.rs",
+      "source_sha256": "b3288a4b0b41449f42d43af0dd1f73996bbb7c0da37db2f9b7d6f8c379d46656"
+    },
+    "model_material.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/model_material.rs",
+      "source_sha256": "01bac0e6965ce8e70e20214e4b2720c06fee8b8e1685b48e6effce8321167278"
+    },
+    "source_light_gpu.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/source_light_gpu.rs",
+      "source_sha256": "1088462e7ce5decd87b14c712414242bc4229eb95a97df91c2b03f408e7b4f56"
+    },
+    "source_prop_light.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/source_prop_light.rs",
+      "source_sha256": "64a7f4ebc093b30bd028e8cd42a33b70b1fc976be1b007ad8e3334e7d73e3692"
+    },
+    "source_terrain.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/source_terrain.rs",
+      "source_sha256": "b47c02ee1889de7798f52932c6cc8b2dbecef85ff9cd39063e0c0aba33206145"
+    },
+    "surface_material.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/surface_material.rs",
+      "source_sha256": "678070458d3032c99c985ed4c984cc6f17dca9af962325a6aeb75b32489b186d"
+    },
+    "terrain_data.rs": {
+      "adapted_from": "crates/myth_wow_formats/src/source_terrain.rs",
+      "source_sha256": "7c763387ab1a20b131a9f9973d95c8cd1c3c89c99f1e24e353942e1732603881"
+    },
+    "terrain_packing.rs": {
+      "adapted_from": "crates/wow_import/src/native_region/source_terrain.rs",
+      "source_sha256": "f4b900e0408ba067a186294662eae71871ff80e6eff24902deafcd1fc7cc2f08"
+    },
+    "model_lighting/daynight.rs": {
+      "adapted_from": "crates/myth_wow_assets/src/model_lighting/daynight.rs",
+      "source_sha256": "9ee358c37ace9d3038050c60038df0df708a62c1125b2294e21b75b641797ae8"
+    },
+    "shaders/model_lighting_source.wgsl": {
+      "adapted_from": "crates/myth_wow_assets/src/shaders/model_lighting_source.wgsl",
+      "source_sha256": "ae96e2704c18f52024a52a93cff7b1b3143120c7a8d8d336cfaef153c409fc63"
+    },
+    "shaders/model_point_source.wgsl": {
+      "adapted_from": "crates/myth_wow_assets/src/shaders/model_point_source.wgsl",
+      "source_sha256": "07b89e2f0420eb1acdb3554aa83d5c28a3e892b168c0ac2c2e952d039ea5b60c"
+    },
+    "shaders/model_surface_backend.wgsl": {
+      "adapted_from": "crates/myth_wow_assets/src/shaders/model_surface_backend.wgsl",
+      "source_sha256": "95cfcf23262a4fe16084fbb8cef2c06fd6b58340b78bb5dde8bcdf40e87dd66f"
+    },
+    "shaders/model_surface_source.wgsl": {
+      "adapted_from": "crates/myth_wow_assets/src/shaders/model_surface_source.wgsl",
+      "source_sha256": "04b3bae4604063dcac807c310179f0253d81900bd050aa5a5541a60ed68f1bdb"
+    },
+    "shaders/terrain_source_backend.wgsl": {
+      "adapted_from": "crates/myth_wow_assets/src/shaders/terrain_source_backend.wgsl",
+      "source_sha256": "367f47422bc5299902bda9fa05b63009ec1b1e8afa6441542fdb27413e28cf3f"
+    },
+    "billboard.rs": {
+      "adapted_from": "crates/survivors_client/src/presentation/wow_billboards.rs",
+      "source_sha256": "3c43de727ada418e8930020f0f720d08a1383f68100ad4db90903557b2b564e1"
+    },
+    "billboard_palette.rs": {
+      "adapted_from": "crates/survivors_client/src/presentation/wow_billboards/palette.rs",
+      "source_sha256": "82d7f2960a8fabb4c740ff71e1c3eb2635bb3aa80467a97ba25e52e202e13d1c"
+    },
+    "model_runtime.rs": {
+      "adapted_from": "crates/survivors_client/src/presentation/wow_actor_pose/math.rs",
+      "source_sha256": "dd3a9081a77ce296afc14f9e21eeef29b5b89dacca738065833f73ccf5507329",
+      "mechanisms": [
+        "global_time",
+        "bracket",
+        "global_vec",
+        "quat_at"
+      ],
+      "backend_changes": [
+        "Node-owned AfterAnimation callbacks",
+        "one shared host scene clock",
+        "independent per-instance material gates and Drop cleanup"
+      ]
+    }
+  }
+}

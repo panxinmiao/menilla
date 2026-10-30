@@ -1,0 +1,128 @@
+//! Presentation boundary for a scene whose writers all use authored gamma.
+//!
+//! Models, terrain and transparent blending retain WoW's gamma arithmetic in
+//! Rgba16Float. Decode once after those draws, before the presentation target's
+//! hardware sRGB encode. This is the plain world presentation lane; source FFX
+//! glow/weather/underwater composition has its own migration boundary.
+use myth::{
+    prelude::*,
+    renderer::{
+        graph::{
+            core::{
+                GraphBlackboard, HookStage, RenderPassBuilder, RenderTargetOps,
+                TemplateFullscreenPass, TextureDesc,
+            },
+            FrameComposer,
+        },
+        RenderPath, HDR_TEXTURE_FORMAT,
+    },
+    resources::ToneMappingMode,
+};
+
+const SHADER: &str = r#"
+struct VertexOutput { @builtin(position) position: vec4<f32> };
+@group(0) @binding(0) var gamma_scene: texture_2d<f32>;
+@vertex fn vs_main(@builtin(vertex_index) index:u32)->VertexOutput {
+    let p = array<vec2<f32>,3>(vec2<f32>(-1.,-1.),vec2<f32>(3.,-1.),vec2<f32>(-1.,3.));
+    var out:VertexOutput; out.position=vec4<f32>(p[index],0.,1.); return out;
+}
+@fragment fn fs_main(input:VertexOutput)->@location(0) vec4<f32> {
+    let sample = textureLoad(gamma_scene,vec2<i32>(input.position.xy),0);
+    let gamma = clamp(sample.rgb,vec3<f32>(0.),vec3<f32>(1.));
+    let lo = gamma / 12.92;
+    let hi = pow((gamma+vec3<f32>(0.055))/1.055,vec3<f32>(2.4));
+    return vec4<f32>(select(hi,lo,gamma<=vec3<f32>(0.04045)),sample.a);
+}
+"#;
+
+#[derive(Default)]
+pub struct SourceGammaPresentation {
+    pass: Option<TemplateFullscreenPass>,
+}
+
+impl SourceGammaPresentation {
+    /// Append UI to the returned composer, after the world's one decode.
+    /// The owner is retained across frames; logical texture IDs are not.
+    pub fn compose<'a>(&'a mut self, engine: &'a mut Engine) -> Option<FrameComposer<'a>> {
+        if self.pass.is_none() {
+            let mut settings = engine.renderer.settings().clone();
+            settings.path = RenderPath::HighFidelity;
+            engine.renderer.update_settings(settings);
+            self.pass = Some(
+                RenderPassBuilder::fullscreen("Menilla source gamma decode")
+                    .inline_shader_template("menilla/source_gamma_decode", SHADER)
+                    .bind_texture_2d(0, 0, wgpu::ShaderStages::FRAGMENT, true)
+                    .color_target(wgpu::ColorTargetState {
+                        format: HDR_TEXTURE_FORMAT,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })
+                    .build(&mut engine.renderer),
+            );
+        }
+        if let Some(scene) = engine.scene_manager.active_scene_mut() {
+            // No PBR postprocess may reinterpret the source gamma scene or add
+            // a second display compensation after the explicit decode.
+            scene.tone_mapping.set_mode(ToneMappingMode::Linear);
+            scene.tone_mapping.set_exposure(1.);
+            scene.tone_mapping.set_gamma(1.);
+            scene.tone_mapping.set_contrast(1.);
+            scene.tone_mapping.set_saturation(1.);
+            scene.tone_mapping.set_film_grain(0.);
+            scene.tone_mapping.set_chromatic_aberration(0.);
+            scene.tone_mapping.set_vignette_intensity(0.);
+            scene.tone_mapping.set_lut_texture(None);
+            scene.bloom.set_enabled(false);
+            scene.ssao.set_enabled(false);
+            scene.ssgi.set_enabled(false);
+            scene.ssr.set_enabled(false);
+            scene.ssss.set_enabled(false);
+        }
+        let pass = self.pass.as_ref()?;
+        let composer = engine.compose_frame()?;
+        Some(
+            composer.add_custom_pass(HookStage::BeforePostProcess, move |graph, blackboard| {
+                let Some(input) = blackboard.scene_color else {
+                    return blackboard;
+                };
+                let desc = graph.texture_desc(input);
+                assert_eq!(
+                    desc.format, HDR_TEXTURE_FORMAT,
+                    "source gamma needs an HDR intermediate"
+                );
+                assert_eq!(
+                    desc.sample_count, 1,
+                    "resolve the source scene before gamma decode"
+                );
+                let output = graph.add_pass("Menilla authored gamma decode", |builder| {
+                    builder.read_texture(input);
+                    let output = builder.create_texture(
+                        "Menilla linear presentation",
+                        TextureDesc::new_2d(
+                            desc.size.width,
+                            desc.size.height,
+                            HDR_TEXTURE_FORMAT,
+                            wgpu::TextureUsages::RENDER_ATTACHMENT
+                                | wgpu::TextureUsages::TEXTURE_BINDING,
+                        ),
+                    );
+                    let node = pass.build_node(
+                        builder,
+                        "Menilla authored gamma decode",
+                        output,
+                        RenderTargetOps::DontCare,
+                        Some("Menilla gamma source"),
+                        |bindings| {
+                            bindings.bind_texture(0, 0, input);
+                        },
+                    );
+                    (node, output)
+                });
+                GraphBlackboard {
+                    scene_color: Some(output),
+                    ..blackboard
+                }
+            }),
+        )
+    }
+}

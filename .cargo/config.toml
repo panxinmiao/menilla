@@ -1,5 +1,6 @@
-# `cargo play` — the run loop. Same optimization as `--release`, plus incremental compilation (see
-# `[profile.play]` in the workspace Cargo.toml for why it is a separate profile and not a flip of
-# `release`). Env vars still prefix it: `WOW_USER=<account> WOW_PASS=<password> cargo play`.
+# The default run loop uses the standalone Myth viewer. The Bevy reference viewer
+# remains a separate executable with its upstream WOW_* environment interface.
 [alias]
-play = "run --profile play -p benilla"
+play = "run --release -p menilla-worldview --bin menilla-worldview --"
+viewer = "run --release -p menilla-worldview --bin menilla-worldview --"
+bevy-viewer = "run --release -p benilla-worldview --bin benilla-worldview --"

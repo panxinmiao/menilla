@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "originalSourceCommit": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "originalSourceFiles": [
+    "crates/benilla-world/src/ffx_glow.rs",
+    "crates/benilla-world/src/shaders/ffx_glow.wgsl"
+  ],
+  "reusedMythPort": "[local path]",
+  "frozenGameHead": "83703b0565c829d205fead65fe4e9d03eee62d49",
+  "license": "MIT OR Apache-2.0",
+  "inputs": [
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/gpu.rs",
+      "sha256": "0d1f9db8c8db8a03dab502417c6294330b51153f783303b5104434a44e5b2a8b"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/graph.rs",
+      "sha256": "41234b8453dc1302e318ecb7513495b75a1451127698359d06838ee3c8efb527"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/state.rs",
+      "sha256": "c17e272af657522e3845d4ecb5ea536d109463ccfe5e03622720417be6b7cdfd"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_ffx_glow.wgsl",
+      "sha256": "ab15ad02bf3e38cc6671f73333a93752aadedeb74078eb48a41ecb6ca849cd5f"
+    }
+  ],
+  "boundary": "GPU, Myth render graph, POD frame, quarter sizing and authored wave LUT only. No format parser, game schema, transport, serialization, filesystem or gameplay dependency.",
+  "consumers": [
+    "menilla/benilla-world environment::ffx facade",
+    "myth_survivors/survivors_client presentation::source_ffx facade"
+  ],
+  "validation": "Production and Web checks are owned by the parent integration; this manifest does not assert a passing run."
+}

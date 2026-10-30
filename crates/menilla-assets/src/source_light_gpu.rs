@@ -1,0 +1,205 @@
+//! Myth publication of pinned benilla light rows and source probe lifetimes.
+//!
+//! Row math/selection remains model_lighting and source_prop_light. The backend
+//! splits the original blob into two bindings: 21+512 frequently published rows
+//! and 8192*7 persistent probe rows. No source index or row meaning changes.
+//! Myth currently uploads a complete changed probe buffer, not the source's
+//! partial dirty span. It never republishes that buffer merely for a new frame.
+use std::{collections::HashMap, sync::Arc};
+
+use anyhow::{ensure, Result};
+use glam::Vec3;
+use myth::resources::SharedBuffer;
+
+use crate::{
+    model_lighting::{
+        pack_point_lights, ModelLightHeader, Probe, WorldPointLight, LIGHT_HEADER_ROWS,
+        MAX_POINT_LIGHTS,
+    },
+    source_prop_light::{publish_prop_probes, PropProbeExtract, PropProbeSlot, PropProbes},
+};
+
+pub const SOURCE_FRAME_ROWS: usize = LIGHT_HEADER_ROWS + 2 * MAX_POINT_LIGHTS;
+
+/// One world/view publication domain; materials clone this handle, not its bytes.
+/// Publish before render preparation and keep it fixed across that frame's views.
+#[derive(Debug)]
+pub struct SourceLightBindings {
+    pub frame: SharedBuffer,
+    pub probes: SharedBuffer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SourceLightPublication {
+    pub point_count: usize,
+    pub live_probe_slots: usize,
+    pub peak_probe_slots: usize,
+    pub probe_generation: u64,
+    pub probe_buffer_published: bool,
+    /// Source dirty range; diagnostic only, not a claim of partial GPU upload.
+    pub source_dirty_span: Option<(usize, usize)>,
+}
+
+struct Holder {
+    slot: Option<PropProbeSlot>,
+    owned: bool,
+}
+
+pub struct SourceLightPublisher {
+    bindings: Arc<SourceLightBindings>,
+    probes: PropProbes,
+    extracted: PropProbeExtract,
+    holders: HashMap<String, Holder>,
+    last_probe_generation: u64,
+}
+
+impl Default for SourceLightPublisher {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SourceLightPublisher {
+    pub fn new() -> Self {
+        let mut probes = PropProbes::default();
+        let mut extracted = PropProbeExtract::default();
+        publish_prop_probes(&mut probes, &mut extracted);
+        let bindings = Arc::new(SourceLightBindings {
+            frame: SharedBuffer::new(
+                Arc::new(vec![[0.0f32; 4]; SOURCE_FRAME_ROWS]),
+                Some("source light frame"),
+            ),
+            probes: SharedBuffer::new(extracted.shared_rows(), Some("source light probes")),
+        });
+        Self {
+            bindings,
+            probes,
+            extracted,
+            holders: HashMap::new(),
+            last_probe_generation: 0,
+        }
+    }
+
+    pub fn bindings(&self) -> Arc<SourceLightBindings> {
+        Arc::clone(&self.bindings)
+    }
+
+    /// Narrow access for the source EntityLightState's non-cloneable seat
+    /// owner. It must release its seat through this same table on despawn and
+    /// must not register that seat again under a publisher holder key.
+    /// GPU extraction/publication remains solely in publish_frame.
+    pub fn with_probes<R>(&mut self, f: impl FnOnce(&mut PropProbes) -> R) -> R {
+        f(&mut self.probes)
+    }
+
+    /// Each actual placement gets its own holder, even if its source MODD index
+    /// occurs twice in overlapping selected/default sets. Equal values share a
+    /// source refcounted slot; they do not share lifetime identity.
+    pub fn replace_static_probe(&mut self, key: &str, probe: Probe) -> Option<u16> {
+        let new = self.probes.alloc(probe).map(PropProbeSlot);
+        self.replace_holder(key, new, false)
+    }
+
+    /// Moving units own a distinct mutable slot. Never convert a shared prop's
+    /// slot into an owned slot or update somebody else's reference in place.
+    pub fn update_owned_probe(&mut self, key: &str, probe: Probe) -> Option<u16> {
+        if let Some(holder) = self.holders.get(key).filter(|holder| holder.owned) {
+            if let Some(slot) = &holder.slot {
+                self.probes.update_owned(slot.0, probe);
+                return Some(slot.0);
+            }
+        }
+        let new = self.probes.alloc_owned(probe).map(PropProbeSlot);
+        self.replace_holder(key, new, true)
+    }
+
+    fn replace_holder(
+        &mut self,
+        key: &str,
+        new: Option<PropProbeSlot>,
+        owned: bool,
+    ) -> Option<u16> {
+        let holder = self
+            .holders
+            .entry(key.to_owned())
+            .or_insert(Holder { slot: None, owned });
+        PropProbeSlot::replace(&mut holder.slot, new, &mut self.probes);
+        holder.owned = owned;
+        holder.slot.as_ref().map(|s| s.0)
+    }
+
+    pub fn probe_slot(&self, key: &str) -> Option<u16> {
+        self.holders.get(key)?.slot.as_ref().map(|s| s.0)
+    }
+
+    /// Call on node removal, replacement, map unload and actor law reclamation.
+    pub fn remove_probe(&mut self, key: &str) -> bool {
+        let Some(mut holder) = self.holders.remove(key) else {
+            return false;
+        };
+        PropProbeSlot::replace(&mut holder.slot, None, &mut self.probes);
+        true
+    }
+
+    pub fn clear_probes(&mut self) {
+        for (_, mut holder) in self.holders.drain() {
+            PropProbeSlot::replace(&mut holder.slot, None, &mut self.probes);
+        }
+    }
+
+    /// Absolute source render axes for camera and light positions. The shader
+    /// restores the same absolute space from model local world + source_origin.
+    /// Missing camera/environment is not an empty valid light frame: the host
+    /// must disable its source consumers instead of calling with guessed data.
+    pub fn publish_frame(
+        &mut self,
+        header: &ModelLightHeader,
+        camera: Vec3,
+        lights: &[WorldPointLight],
+    ) -> Result<SourceLightPublication> {
+        ensure!(
+            camera.is_finite() && header.rows.iter().flatten().all(|x| x.is_finite()),
+            "nonfinite source frame"
+        );
+        ensure!(
+            lights.iter().all(|l| l.position.is_finite()
+                && l.color.iter().all(|x| x.is_finite())
+                && l.intensity.is_finite()
+                && l.range.is_finite()),
+            "nonfinite source point light"
+        );
+        let mut header = *header;
+        let points = pack_point_lights(&mut header, camera, lights);
+        let mut rows = vec![[0.0f32; 4]; SOURCE_FRAME_ROWS];
+        rows[..LIGHT_HEADER_ROWS].copy_from_slice(&header.rows);
+        for (i, light) in points.iter().enumerate() {
+            rows[LIGHT_HEADER_ROWS + 2 * i..LIGHT_HEADER_ROWS + 2 * i + 2]
+                .copy_from_slice(&light.rows);
+        }
+        publish_prop_probes(&mut self.probes, &mut self.extracted);
+        let changed = self.last_probe_generation != self.extracted.generation();
+        if changed {
+            ensure!(
+                self.extracted
+                    .rows()
+                    .iter()
+                    .flatten()
+                    .flatten()
+                    .all(|x| x.is_finite()),
+                "nonfinite source probe"
+            );
+            self.bindings.probes.publish(self.extracted.shared_rows());
+            self.last_probe_generation = self.extracted.generation();
+        }
+        self.bindings.frame.publish(Arc::new(rows));
+        let (live, peak) = self.probes.occupancy();
+        Ok(SourceLightPublication {
+            point_count: points.len(),
+            live_probe_slots: live,
+            peak_probe_slots: peak,
+            probe_generation: self.extracted.generation(),
+            probe_buffer_published: changed,
+            source_dirty_span: self.extracted.dirty_span(),
+        })
+    }
+}

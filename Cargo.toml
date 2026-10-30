@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/*"]
+exclude = ["third_party/kira"]
+default-members = ["crates/menilla-worldview"]
 
 [workspace.package]
 version = "0.2.0"
@@ -17,9 +19,9 @@ too_many_arguments = "allow"
 
 [workspace.dependencies]
 anyhow = "1.0.102"
-# bevy's default features spelled out without `audio`: `2d`, `3d` and `ui` each pull `bevy_audio`
-# and `vorbis`, and the client mixes through kira. Add a feature by name, never `2d`/`3d`/`ui`; a
-# plugin that takes bevy with its default features brings the audio stack back too.
+# The original Bevy crates retain upstream's wgpu generation. Myth backend crates
+# declare wgpu 29 directly, matching the sibling engine.
+wgpu = "27"
 bevy = { version = "0.18.1", default-features = false, features = [
     "default_app",
     "default_platform",
@@ -30,20 +32,24 @@ bevy = { version = "0.18.1", default-features = false, features = [
     "scene",
     "picking",
 ] }
-# For the `WOW_GPU_MS` meter's query set, which bevy 0.18 does not wrap; must match bevy's wgpu.
-wgpu = "27"
+myth = { package = "myth-engine", path = "../myth-engine", default-features = false, features = ["winit", "egui"] }
+glam = { version = "0.32.1", features = ["serde"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+bytemuck = { version = "1", features = ["derive"] }
+web-time = "1.1"
+winit = "0.30.13"
+pollster = "0.4"
+env_logger = "0.11"
 clap = { version = "4.6.1", features = ["derive"] }
 sha1 = "0.10.6"
 
 [patch.crates-io]
-# kira 0.12.4, patched to compute spatial gains and the volume tween per output chunk and
-# interpolate them, not per sample frame (`third_party/kira/BENILLA.md`).
+# The pinned upstream backend's patches; version 27 only affects Bevy's wgpu,
+# while Myth continues to resolve registry wgpu 29.
 kira = { path = "third_party/kira" }
-# A lock-only stand-in: bevy_audio's unbuilt cpal 0.15 would otherwise hold `alsa-sys` 0.3 against
-# cpal 0.17's 0.4, and a lock holds one `links = "alsa"` (`third_party/alsa-0.9/BENILLA.md`).
 alsa = { path = "third_party/alsa-0.9" }
-# wgpu-hal 27.0.4, patched so a presentation stall past wgpu-core's 1 s frame timeout is waited out
-# and not turned into a lost device (`third_party/wgpu-hal/BENILLA.md`).
 wgpu-hal = { path = "third_party/wgpu-hal" }
 
 # Dependencies at opt-level 3 in dev: at opt-level 0, avian/parry collision drops a run to <1 fps.

@@ -1,0 +1,613 @@
+//! Pinned equipment/spawn.rs PropPose and ranged_flex.rs on Myth node lifetimes.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
+use super::wow_material_animation::SceneClock;
+use anyhow::{ensure, Context, Result};
+use benilla_formats::equipment_animation::EquipmentAnimation;
+use myth::prelude::*;
+use myth::resources::Input;
+use myth::scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub struct Marker {
+    pub ident: [u8; 4],
+    pub body_animation: u16,
+    pub remaining: Option<f32>,
+}
+#[derive(Clone, Copy, Debug)]
+struct Clock {
+    sequence: usize,
+    time: f32,
+    speed: f32,
+}
+impl Clock {
+    fn idle(source: &EquipmentAnimation) -> Option<Self> {
+        source.idle_clip().map(|c| Self {
+            sequence: c.seq_index,
+            time: 0.,
+            speed: 1.,
+        })
+    }
+    fn advance(&mut self, source: &EquipmentAnimation, dt: f32) {
+        let Some(c) = source.clips.iter().find(|c| c.seq_index == self.sequence) else {
+            return;
+        };
+        self.time += dt * self.speed;
+        self.time = if c.looping && c.duration > 0. {
+            self.time % c.duration
+        } else {
+            self.time.min(c.duration)
+        };
+    }
+    fn arm(&mut self, source: &EquipmentAnimation, marker: Marker, pending: bool) {
+        let requested = match &marker.ident {
+            b"$BWP" if source.owns(160) => 160,
+            b"$BWR" if pending && [46, 105, 109].contains(&marker.body_animation) => 0,
+            b"$BWR" if pending && [49, 106, 110].contains(&marker.body_animation) => 161,
+            _ => return,
+        };
+        let want = if requested == 160 {
+            160
+        } else {
+            source.resolved(requested)
+        };
+        let Some(c) = source.find(want) else { return };
+        let speed = if want == 160 {
+            let Some(left) = marker.remaining.filter(|left| *left > 0.) else {
+                return;
+            };
+            (c.duration / left).clamp(0.05, 20.)
+        } else {
+            1.
+        };
+        *self = Self {
+            sequence: c.seq_index,
+            time: 0.,
+            speed,
+        };
+    }
+    fn unnock(&mut self, source: &EquipmentAnimation) {
+        if source
+            .clips
+            .iter()
+            .any(|c| c.seq_index == self.sequence && c.anim_id == 161)
+        {
+            return;
+        }
+        if let Some(c) = source.find(0) {
+            *self = Self {
+                sequence: c.seq_index,
+                time: 0.,
+                speed: 1.,
+            };
+        }
+    }
+}
+struct Item {
+    index: usize,
+    source: EquipmentAnimation,
+    clock: Option<Clock>,
+    nodes: Vec<NodeHandle>,
+    pose: super::pose::EquipmentPose,
+    models: Vec<Mat4>,
+}
+#[derive(Default)]
+struct State {
+    items: Vec<Item>,
+    error: Option<String>,
+    nocked: bool,
+    unnock_pending: bool,
+    last_instance: Option<u64>,
+    global_time: f32,
+}
+struct Equipment {
+    state: Arc<Mutex<State>>,
+    clock: SceneClock,
+    previous: f64,
+    attached: Option<f64>,
+}
+
+pub fn install(
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &menilla_assets::DecodedModel,
+    clock: &SceneClock,
+) -> Result<()> {
+    let id = format!("source-equipment-{root:?}");
+    if scene.behavior_instances().any(|b| b.metadata().id == id) {
+        return Ok(());
+    }
+    let mut names = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        if let Some(v) = scene.node(n) {
+            stack.extend_from_slice(v.children());
+        }
+        if let Some(name) = scene.name(n) {
+            names.insert(name.to_owned(), n);
+        }
+    }
+    let mut state = State::default();
+    for (index, row) in model.metadata["appearance"]["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+    {
+        let source: EquipmentAnimation =
+            serde_json::from_value(row["source_equipment_animation"].clone())
+                .with_context(|| format!("item {index} source prop data missing"))?;
+        ensure!(
+            source.version == 1,
+            "unsupported equipment animation version {}",
+            source.version
+        );
+        if !source.flexes && !source.poses_emitters {
+            continue;
+        }
+        let nodes = if source.flexes {
+            let start = row["palette_bone_start"]
+                .as_u64()
+                .context("flexing item palette missing")? as usize;
+            (start..start + source.skeleton.bones.len())
+                .map(|i| {
+                    names
+                        .get(&format!("m2_bone_{i}"))
+                        .copied()
+                        .context("flexing item bone missing")
+                })
+                .collect::<Result<Vec<_>>>()?
+        } else {
+            vec![]
+        };
+        state.items.push(Item {
+            index,
+            clock: Clock::idle(&source),
+            source,
+            nodes,
+            pose: Default::default(),
+            models: vec![],
+        });
+    }
+    if state.items.is_empty() {
+        return Ok(());
+    }
+    let mut metadata = BehaviorMetadata::new(id);
+    metadata.owner = BehaviorOwner::Node(root);
+    metadata.phase = BehaviorPhase::AfterAnimation;
+    scene.add_behavior(
+        metadata,
+        Equipment {
+            state: Arc::new(Mutex::new(state)),
+            clock: clock.clone(),
+            previous: clock.now(),
+            attached: None,
+        },
+    )?;
+    Ok(())
+}
+fn state(scene: &Scene, root: NodeHandle) -> Option<Arc<Mutex<State>>> {
+    scene
+        .behavior_instances()
+        .find(|b| b.metadata().id == format!("source-equipment-{root:?}"))
+        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Equipment>())
+        .map(|b| b.state.clone())
+}
+pub fn sequence(scene: &Scene, root: NodeHandle, index: usize) -> Option<(usize, f32)> {
+    state(scene, root)?
+        .lock()
+        .ok()?
+        .items
+        .iter()
+        .find(|i| i.index == index)?
+        .clock
+        .map(|c| (c.sequence, c.time))
+}
+/// Raw model-space posed joints with each authored inverse pivot once. Caller
+/// composes the actual live attachment root and source coordinate basis.
+pub fn emitter_pose(scene: &Scene, root: NodeHandle, index: usize) -> Option<Vec<Mat4>> {
+    let state = state(scene, root)?;
+    let state = state.lock().ok()?;
+    let item = state.items.iter().find(|i| i.index == index)?;
+    Some(
+        item.models
+            .iter()
+            .zip(&item.source.skeleton.bones)
+            .map(|(m, b)| *m * Mat4::from_translation(-Vec3::from(b.pivot)))
+            .collect(),
+    )
+}
+/// The source flex pass runs before pending missiles drain. Only this real queue
+/// result opens BWR; receiving a Cast event alone never does.
+pub fn markers(
+    scene: &mut Scene,
+    root: NodeHandle,
+    instance: u64,
+    events: &[Marker],
+    pending: bool,
+    ended: bool,
+) {
+    let Some(state) = state(scene, root) else {
+        return;
+    };
+    let mut state = state.lock().expect("equipment state poisoned");
+    let reset = state.nocked && (ended || state.last_instance.is_some_and(|v| v != instance));
+    if reset {
+        for item in &mut state.items {
+            if item.source.flexes {
+                if let Some(c) = &mut item.clock {
+                    c.unnock(&item.source);
+                }
+            }
+        }
+        state.nocked = false;
+    }
+    for &event in events {
+        for item in &mut state.items {
+            if item.source.flexes {
+                if let Some(c) = &mut item.clock {
+                    c.arm(&item.source, event, pending);
+                }
+            }
+        }
+        if event.ident == *b"$BWP" {
+            state.nocked = true;
+        }
+        if event.ident == *b"$BWR" {
+            state.unnock_pending |= state.nocked;
+            state.nocked = false;
+        }
+    }
+    state.last_instance = Some(instance);
+    if let Err(e) = write(&mut state, scene) {
+        state.error = Some(e.to_string())
+    }
+}
+fn write(state: &mut State, scene: &mut Scene) -> Result<()> {
+    let basis = Mat4::from_cols(
+        Vec3::NEG_Z.extend(0.),
+        Vec3::NEG_X.extend(0.),
+        Vec3::Y.extend(0.),
+        Vec3::ZERO.extend(1.),
+    );
+    for item in &mut state.items {
+        let Some(clock) = item.clock else { continue };
+        let Some(clip) = item
+            .source
+            .clips
+            .iter()
+            .find(|c| c.seq_index == clock.sequence)
+        else {
+            continue;
+        };
+        let models = item.pose.sample(
+            &item.source.skeleton,
+            &item.source.globals,
+            clip,
+            clock.time,
+            state.global_time,
+        )?;
+        for (i, &node) in item.nodes.iter().enumerate() {
+            let parent = item.source.skeleton.bones[i].parent;
+            let local = if parent >= 0 {
+                models[parent as usize].inverse() * models[i]
+            } else {
+                models[i]
+            };
+            let matrix = basis * local * basis.inverse();
+            let (scale, rotation, position) = matrix.to_scale_rotation_translation();
+            scene.edit_node_transform(node, |t| {
+                t.position = position;
+                t.rotation = rotation;
+                t.scale = scale;
+            });
+            scene.set_node_local_affine_override(node, Some(Affine3A::from_mat4(matrix)));
+        }
+        item.models = models;
+    }
+    Ok(())
+}
+impl SceneLogic for Equipment {
+    fn update(&mut self, scene: &mut Scene, _: &Input, _dt: f32) {
+        let now = self.clock.now();
+        let dt = (now - self.previous).max(0.) as f32;
+        self.previous = now;
+        let mut state = self.state.lock().expect("equipment state poisoned");
+        // RemovedComponents<NockLatch> is observed on the following source
+        // update, after the BWR arm. A completed 161 still suppresses this reset.
+        if state.unnock_pending {
+            for item in &mut state.items {
+                if item.source.flexes {
+                    if let Some(c) = &mut item.clock {
+                        c.unnock(&item.source);
+                    }
+                }
+            }
+            state.unnock_pending = false;
+        }
+        state.global_time = (now - *self.attached.get_or_insert(now)) as f32;
+        for item in &mut state.items {
+            if let Some(c) = &mut item.clock {
+                c.advance(&item.source, dt);
+            }
+        }
+        if let Err(e) = write(&mut state, scene) {
+            state.error = Some(e.to_string())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn independent_pinned_flex_fixture_matches_all_source_decisions() {
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/fixtures/equipment_animation/source-flex.json"
+        )))
+        .unwrap();
+        assert_eq!(fixture["cases"].as_array().unwrap().len(), 1080);
+        for row in fixture["cases"].as_array().unwrap() {
+            let kind = row["model"].as_u64().unwrap();
+            let mut s = source(kind == 1);
+            if kind == 2 {
+                s.clips.retain(|c| c.anim_id == 0);
+                s.animation_lookup[160] = 0xffff;
+                s.animation_lookup[161] = 0xffff;
+                s.playable_lookup[160].resolved_id = 0;
+                s.playable_lookup[161].resolved_id = 0;
+            }
+            let mut clock = Clock::idle(&s).unwrap();
+            clock.time = 0.123;
+            clock.arm(
+                &s,
+                Marker {
+                    ident: row["tag"].as_str().unwrap().as_bytes().try_into().unwrap(),
+                    body_animation: row["body"].as_u64().unwrap() as u16,
+                    remaining: row["remaining_bits"]
+                        .as_u64()
+                        .map(|v| f32::from_bits(v as u32)),
+                },
+                row["pending"].as_bool().unwrap(),
+            );
+            if let Some(id) = row["arm"].as_u64() {
+                assert_eq!(clock.time, 0., "{row}");
+                assert_eq!(
+                    s.clips
+                        .iter()
+                        .find(|c| c.seq_index == clock.sequence)
+                        .unwrap()
+                        .anim_id,
+                    u16::try_from(id).unwrap(),
+                    "{row}"
+                );
+                assert_eq!(
+                    clock.speed.to_bits(),
+                    row["speed_bits"].as_u64().unwrap() as u32,
+                    "{row}"
+                );
+            } else {
+                assert_eq!(clock.time, 0.123, "{row}");
+            }
+        }
+    }
+    #[test]
+    fn resting_mesh_keeps_bind_while_own_emitter_anchor_poses_and_pauses() {
+        let mut source = source(false);
+        source.flexes = false;
+        source.skeleton.bones.push(benilla_formats::SkeletonBone {
+            parent: -1,
+            pivot: [0.; 3],
+            key_bone: -1,
+            billboard: None,
+            parent_arm: None,
+        });
+        source.clips[0].duration = 1.;
+        source.clips[0].looping = true;
+        source.clips[0].bones.push(benilla_formats::BoneKeys {
+            bone: 0,
+            translation: vec![(0., [0.; 3]), (1., [1., 0., 0.])],
+            rotation: vec![],
+            scale: vec![],
+        });
+        let mut model = menilla_assets::DecodedModel::static_mesh(
+            "source-item",
+            vec![[0.; 3], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0., 0., 1.]; 3],
+            vec![[0.; 2]; 3],
+            vec![0, 1, 2],
+            vec![255; 4],
+            [1, 1],
+        )
+        .unwrap();
+        model.metadata["appearance"] =
+            serde_json::json!({"attachments":[{"source_equipment_animation":source}]});
+        let original = model.meshes[0].positions.clone();
+        let mut scene = Scene::new();
+        let root = scene.create_node();
+        let clock = SceneClock::default();
+        install(&mut scene, root, &model, &clock).unwrap();
+        clock.advance(0.25);
+        scene.update(&Default::default(), 0.25);
+        assert_eq!(emitter_pose(&scene, root, 0).unwrap()[0].w_axis.x, 0.25);
+        clock.advance(0.25);
+        scene.update(&Default::default(), 0.25);
+        assert_eq!(emitter_pose(&scene, root, 0).unwrap()[0].w_axis.x, 0.5);
+        scene.update(&Default::default(), 10.);
+        assert_eq!(
+            emitter_pose(&scene, root, 0).unwrap()[0].w_axis.x,
+            0.5,
+            "paused scene clock never ages props"
+        );
+        assert_eq!(
+            model.meshes[0].positions, original,
+            "emitter pose must not bake into ordinary item geometry"
+        );
+        scene.remove_node(root);
+        scene.update(&Default::default(), 0.1);
+        assert!(sequence(&scene, root, 0).is_none());
+    }
+    fn source(gun: bool) -> EquipmentAnimation {
+        let clips = if gun {
+            vec![(0, 0.333, true), (161, 2., false)]
+        } else {
+            vec![(0, 0.033, false), (160, 1., false), (161, 0.166, false)]
+        };
+        let clips = clips
+            .into_iter()
+            .enumerate()
+            .map(
+                |(i, (id, duration, looping))| benilla_formats::ModelAnimation {
+                    anim_id: id,
+                    seq_index: i,
+                    start_ms: 0,
+                    end_ms: (duration * 1000.) as u32,
+                    duration,
+                    looping,
+                    move_speed: 0.,
+                    blend_time: 0.,
+                    bounds_center: [0.; 3],
+                    bounds_radius: 0.,
+                    bounds_min: [0.; 3],
+                    bounds_max: [0.; 3],
+                    frequency: 0,
+                    min_replay: 0,
+                    max_replay: 0,
+                    bones: vec![],
+                    events: vec![],
+                },
+            )
+            .collect::<Vec<_>>();
+        let mut lookup = vec![0xffff; 162];
+        let mut playable = vec![
+            benilla_formats::PlayableAnim {
+                resolved_id: 0,
+                dir_flags: 0
+            };
+            162
+        ];
+        for c in &clips {
+            lookup[c.anim_id as usize] = c.seq_index as u16;
+            playable[c.anim_id as usize].resolved_id = c.anim_id;
+        }
+        EquipmentAnimation {
+            version: 1,
+            skeleton: Default::default(),
+            globals: vec![],
+            clips,
+            animation_lookup: lookup,
+            playable_lookup: playable,
+            ranged_slot: true,
+            flexes: true,
+            poses_emitters: true,
+        }
+    }
+    #[test]
+    fn source_body_family_and_real_pending_queue_gate_the_prop_arm() {
+        for (gun, body, want) in [
+            (true, 49, 161),
+            (true, 106, 161),
+            (true, 110, 161),
+            (false, 46, 0),
+            (false, 105, 0),
+            (false, 109, 0),
+        ] {
+            let s = source(gun);
+            let mut c = Clock::idle(&s).unwrap();
+            c.time = 0.02;
+            c.arm(
+                &s,
+                Marker {
+                    ident: *b"$BWR",
+                    body_animation: body,
+                    remaining: Some(0.),
+                },
+                false,
+            );
+            assert_eq!(c.time, 0.02, "empty pending queue must not rearm");
+            c.arm(
+                &s,
+                Marker {
+                    ident: *b"$BWR",
+                    body_animation: body,
+                    remaining: Some(0.),
+                },
+                true,
+            );
+            assert_eq!(s.clips[c.sequence].anim_id, want);
+            assert_eq!(c.time, 0.);
+            c.unnock(&s);
+            assert_eq!(
+                s.clips[c.sequence].anim_id, want,
+                "release 161 survives un-nock"
+            );
+        }
+        let s = source(true);
+        let mut c = Clock::idle(&s).unwrap();
+        c.time = 0.1;
+        c.arm(
+            &s,
+            Marker {
+                ident: *b"$BWR",
+                body_animation: 107,
+                remaining: Some(1.),
+            },
+            true,
+        );
+        assert_eq!(c.time, 0.1, "thrown/wand never arm a prop");
+    }
+    #[test]
+    fn pull_owns_test_rate_remaining_clamp_and_unnock_follow_source() {
+        for (remaining, speed) in [(0.566, 1. / 0.566), (100., 0.05), (0.001, 20.)] {
+            let s = source(false);
+            let mut c = Clock::idle(&s).unwrap();
+            c.arm(
+                &s,
+                Marker {
+                    ident: *b"$BWP",
+                    body_animation: 105,
+                    remaining: Some(remaining),
+                },
+                false,
+            );
+            assert_eq!(s.clips[c.sequence].anim_id, 160);
+            assert_eq!(c.speed, speed);
+            c.advance(&s, 100.);
+            assert_eq!(c.time, 1., "clamp holds until next key");
+            c.unnock(&s);
+            assert_eq!(s.clips[c.sequence].anim_id, 0);
+        }
+        for (gun, remaining) in [(true, 0.5), (false, 0.), (false, -1.)] {
+            let s = source(gun);
+            let mut c = Clock::idle(&s).unwrap();
+            c.time = 0.01;
+            c.arm(
+                &s,
+                Marker {
+                    ident: *b"$BWP",
+                    body_animation: 105,
+                    remaining: Some(remaining),
+                },
+                true,
+            );
+            assert_eq!(c.time, 0.01);
+        }
+    }
+    #[test]
+    fn loader_idle_uses_lookup_not_first_sequence_or_literal_stand() {
+        let mut s = source(false);
+        s.playable_lookup[0].resolved_id = 160;
+        assert_eq!(Clock::idle(&s).unwrap().sequence, 1);
+        s.playable_lookup[0].resolved_id = 999;
+        assert_eq!(Clock::idle(&s).unwrap().sequence, 0);
+        let wire = serde_json::to_vec(&s).unwrap();
+        let out: EquipmentAnimation = serde_json::from_slice(&wire).unwrap();
+        assert_eq!(out.animation_lookup, s.animation_lookup);
+        assert_eq!(out.clips.len(), 3);
+        assert!(out.flexes);
+    }
+}

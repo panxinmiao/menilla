@@ -1,0 +1,77 @@
+{
+  "repository": "local:myth_survivors",
+  "revision": "83703b0565c829d205fead65fe4e9d03eee62d49",
+  "license": "MIT OR Apache-2.0",
+  "source_crate": "crates/myth_audio",
+  "files": [
+    {
+      "source": "src/lib.rs",
+      "sha256": "9cf1b26f7942b3a9aaae5c5001f03aa327298c4deeed388b76d6fd9d1c2edd89"
+    },
+    {
+      "source": "src/output.rs",
+      "sha256": "acd385558d3632accd57136c10098b52b0c3138c9326070a2e05a9b98e70fdf3"
+    },
+    {
+      "source": "src/tests.rs",
+      "sha256": "4a2932722be6905232cde02d44d273e975bf7437bd7305825d80baf5a99d242b"
+    },
+    {
+      "source": "src/web_remote.rs",
+      "sha256": "4f26218099efad90e87fc644e4ac8108d4fb25d8a8986ba0744fd634384edfe8"
+    },
+    {
+      "source": "src/web_worker.rs",
+      "sha256": "c3cb4e8ef52e06e05ee99cbee87ed981066b567a0b8d28034711336ed0719299"
+    }
+  ],
+  "backend_change": "Incubated in menilla/crates/menilla-audio as package menilla-audio; Kira resolves to menilla-local ../../third_party/kira; runtime sources unchanged",
+  "relocation": {
+    "from": "myth-engine/crates/myth_audio",
+    "to": "menilla/crates/menilla-audio",
+    "previous_package": "myth_audio",
+    "current_package": "menilla-audio",
+    "reason": "User requested continued incubation outside Myth Engine core",
+    "runtime_source_files_unchanged": true,
+    "prior_backend_change": "moved into Myth Engine; package identity preserved; Kira points to engine-local ../../third_party/kira",
+    "moved_runtime_files": [
+      {
+        "path": "src/lib.rs",
+        "sha256": "ebda6653f8b7fc5150eda70f5d0772a51e7e0a136c528135b01d5e3f82e36694",
+        "original_source_sha256": "9cf1b26f7942b3a9aaae5c5001f03aa327298c4deeed388b76d6fd9d1c2edd89",
+        "matches_original_source": false
+      },
+      {
+        "path": "src/output.rs",
+        "sha256": "e8e70d6a4c6d3eea35fc5d6cfb85045ac5a3f63aee2f485a66eaa16b6f0faeb8",
+        "original_source_sha256": "acd385558d3632accd57136c10098b52b0c3138c9326070a2e05a9b98e70fdf3",
+        "matches_original_source": false
+      },
+      {
+        "path": "src/tests.rs",
+        "sha256": "4a2932722be6905232cde02d44d273e975bf7437bd7305825d80baf5a99d242b",
+        "original_source_sha256": "4a2932722be6905232cde02d44d273e975bf7437bd7305825d80baf5a99d242b",
+        "matches_original_source": true
+      },
+      {
+        "path": "src/web_remote.rs",
+        "sha256": "4f26218099efad90e87fc644e4ac8108d4fb25d8a8986ba0744fd634384edfe8",
+        "original_source_sha256": "4f26218099efad90e87fc644e4ac8108d4fb25d8a8986ba0744fd634384edfe8",
+        "matches_original_source": true
+      },
+      {
+        "path": "src/web_worker.rs",
+        "sha256": "b9dc07300b3ee6c88fc81bf646a1748badbf954cb1deb35c25312ff8d8c5c157",
+        "original_source_sha256": "c3cb4e8ef52e06e05ee99cbee87ed981066b567a0b8d28034711336ed0719299",
+        "matches_original_source": false
+      }
+    ],
+    "provenance_note": "Original source hashes identify frozen game inputs; relocated runtime hashes preserve the prior port as received and were byte-verified unchanged by this relocation."
+  },
+  "vendored_kira_source": {
+    "repository": "https://github.com/samwhosung/benilla",
+    "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "path": "third_party/kira",
+    "copied_files_sha256_verified": true
+  }
+}

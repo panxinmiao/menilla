@@ -1,0 +1,86 @@
+//! Myth resource backend for the pinned benilla format parsers.
+//! Source WoW coordinates, material selection and keyframe order remain upstream-owned.
+pub mod billboard;
+pub mod effects;
+pub mod environment;
+pub mod environment_data;
+pub mod environment_extract;
+pub mod material_animation;
+mod model;
+mod model_runtime;
+pub mod source_entity_light;
+pub mod source_liquid;
+pub mod source_wmo_fog;
+pub mod source_wmo_portal;
+pub mod source_world_lights;
+pub use model_runtime::{InstanceAdmission, SharedSceneClock};
+pub mod model_lighting;
+pub mod model_material;
+pub mod source_light_gpu;
+pub mod source_prop_light;
+pub mod source_terrain;
+pub mod surface_material;
+mod terrain_data;
+pub mod terrain_packing;
+pub use model::{
+    decode_model, load_character_model, load_doodad_model_with_lighting, load_model, load_model_with_lighting,
+    load_model_with_skins, publish_model, publish_model_scoped, publish_model_scoped_source,
+    publish_appearance, publish_decoded_model, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
+};
+pub use source_terrain::PublishedTerrainTile;
+pub use terrain_packing::LayerCache;
+
+use anyhow::Result;
+use benilla_formats::{Chain, ChunkMesh};
+use glam::Vec3;
+use myth::assets::AssetServer;
+use std::sync::Arc;
+
+/// WoW yards into Myth's Y-up render space. The determinant is +1.
+pub fn wow_to_myth(p: [f32; 3]) -> Vec3 {
+    Vec3::new(-p[1], p[2], -p[0])
+}
+pub fn myth_to_wow(p: Vec3) -> [f32; 3] {
+    [-p.z, -p.x, p.y]
+}
+
+/// Publish the original MCNK meshes and authored layer/alpha/shadow arrays.
+pub fn publish_terrain_tile(
+    chain: &mut Chain,
+    chunks: &[ChunkMesh],
+    source_path: &str,
+    assets: &AssetServer,
+    origin: Vec3,
+    lights: Arc<source_light_gpu::SourceLightBindings>,
+) -> Result<PublishedTerrainTile> {
+    let tile = terrain_packing::build_tile(chain, source_path, chunks)?;
+    source_terrain::publish_tile(assets, &tile, origin, lights)
+}
+
+pub fn publish_terrain_tile_cached(
+    chain: &mut Chain,
+    chunks: &[ChunkMesh],
+    source_path: &str,
+    assets: &AssetServer,
+    origin: Vec3,
+    lights: Arc<source_light_gpu::SourceLightBindings>,
+    cache: &mut LayerCache,
+) -> Result<PublishedTerrainTile> {
+    let tile = terrain_packing::build_tile_cached(chain, source_path, chunks, cache)?;
+    source_terrain::publish_tile(assets, &tile, origin, lights)
+}
+
+pub mod source_creature_animation;
+pub mod source_auras;
+pub mod source_pick;
+pub mod source_blob_shadow;
+pub mod material_contract;
+
+pub mod decoded;
+pub mod wire;
+pub use decoded::{DecodedModel, DecodedTexture, DecodedBone, DecodedBoneTrack, DecodedClip, NativeAppearance, ModelRig, PreparedRig, decode_model_meshes, decode_model_meshes_with_diagnostic_tracks, set_model_source_rig};
+
+pub mod appearance;
+pub use appearance::CharacterAppearanceRequest;
+
+pub mod source_model_bounds;

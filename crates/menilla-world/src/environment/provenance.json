@@ -1,0 +1,181 @@
+{
+  "schema": 1,
+  "baseline": "https://github.com/samwhosung/benilla",
+  "baselineCommit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "reusedBackendRepository": "[local path]",
+  "reusedBackendHead": "83703b0565c829d205fead65fe4e9d03eee62d49",
+  "license": "MIT OR Apache-2.0",
+  "reusedBackendPorts": [
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky.rs",
+      "sha256": "81c9bad5bf7458d29202a31261b7846dbd1f52bda6f59d256c67900bdbe0ed48",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/mod.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/celestial_math.rs",
+      "sha256": "f6aafd5b4ee33ff480937297363dcf88b665e81c51caf8229fc13d4cbe662742",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/celestial_math.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/celestial.rs",
+      "sha256": "97c6863da11b48cc02fd4761a105acba9567a11d4cf5290618f5b88ed2bf72be",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/celestial.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/cloud_kernel.rs",
+      "sha256": "c675025fd43cf373cc9df77b64ae9429499cec0ebd6445acc0d9df593d35bdc9",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/cloud_kernel.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/cloud_tables.rs",
+      "sha256": "099816d3d81e3f5ca23097d3ebe2545e73610cf99daf4dadcf24f5636efd20dc",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/cloud_tables.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/clouds.rs",
+      "sha256": "ed4fde11be350d41d867cccdc713c57a58a4776105e21cfb6abde8730b8431bd",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/clouds.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/material.rs",
+      "sha256": "939a7ff5aa25080256c04b6703bebfdb48f3154ce6be4e289dd3dce7227082a9",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/material.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/resources.rs",
+      "sha256": "565eb32c8072558d3f6d8cfc443166d5af401d50d3393643ef4004399fa09bf1",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/resources.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/scene.rs",
+      "sha256": "3b5b009b9c2bbe3b0700e641b186155a9bdd48aab309394e1d0297d262273595",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/scene.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/skyboxes.rs",
+      "sha256": "3d072bfac5fde3ae5e4eedad51b5ac4ab546ad880d36b70528a5dcc823d57b1e",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/skyboxes.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_sky/wdl.rs",
+      "sha256": "c09b8062af39689c66f3d67706ca4b03a95802ffda2c76e039c679c46bf42150",
+      "target": "crates/benilla-world/src/myth_backend/environment/sky/wdl.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx.rs",
+      "sha256": "debe112a67daac0a9a7104320de3603dc318ce005edfe72569f74f8a7bd5e383",
+      "target": "crates/benilla-world/src/myth_backend/environment/ffx/mod.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/gpu.rs",
+      "sha256": "0d1f9db8c8db8a03dab502417c6294330b51153f783303b5104434a44e5b2a8b",
+      "target": "crates/benilla-world/src/myth_backend/environment/ffx/gpu.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/graph.rs",
+      "sha256": "41234b8453dc1302e318ecb7513495b75a1451127698359d06838ee3c8efb527",
+      "target": "crates/benilla-world/src/myth_backend/environment/ffx/graph.rs"
+    },
+    {
+      "source": "crates/survivors_client/src/presentation/source_ffx/state.rs",
+      "sha256": "c17e272af657522e3845d4ecb5ea536d109463ccfe5e03622720417be6b7cdfd",
+      "target": "crates/benilla-world/src/myth_backend/environment/ffx/state.rs"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/source_sky_assets.rs",
+      "sha256": "26e31481a54abc6a2ad1bb0240b5942e11ee812c3ed98fc455e8f8e1ff73adcf",
+      "target": "crates/benilla-assets/src/myth_backend/environment/sky_assets.rs"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/source_liquid_assets.rs",
+      "sha256": "262d9157e3a4fa4f6772f4c7534478eb6a962a0eafe6e6815ebd905a45e48179",
+      "target": "crates/benilla-assets/src/myth_backend/environment/liquid_assets.rs"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/source_liquid_gpu.rs",
+      "sha256": "63d47484f73ef38792ed2d5b39992a6af4c9a342e8258099977f6edfcb2f9c98",
+      "target": "crates/benilla-assets/src/myth_backend/environment/liquid_gpu.rs"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/liquid_source_backend.wgsl",
+      "sha256": "3de4761285995a957442ec18d8581c1c864038558b9b6e4443f5d69a4015a573",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/liquid_source_backend.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_celestial_backend.wgsl",
+      "sha256": "8c8e3b645b3573fb0e9d206136d0cf1ddef772d25e5ac389b68109b5f65722ba",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/source_celestial_backend.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_cloud_backend.wgsl",
+      "sha256": "3d82ad0bf591bb8e5df8a1a76afb8a5ea3df14798a461b4081bc2d6b1d87c5ce",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/source_cloud_backend.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_ffx_glow.wgsl",
+      "sha256": "ab15ad02bf3e38cc6671f73333a93752aadedeb74078eb48a41ecb6ca849cd5f",
+      "target": "crates/menilla-ffx/src/shaders/source_ffx_glow.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_sky_backend.wgsl",
+      "sha256": "189b7e3a95576da908187a98852209f41b4ff5b63fc9585dae5553b7bb260925",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/source_sky_backend.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_sky.wgsl",
+      "sha256": "6d29352375f0c412dfe633b4aef5c8c9e4ce5dd117f2c644cdb6932b3f5b4f9c",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/source_sky.wgsl"
+    },
+    {
+      "source": "crates/myth_wow_assets/src/shaders/source_wdl_backend.wgsl",
+      "sha256": "89060a05771b236711583727f91e2df94b104e5f3672d75f4144ebc012e543f7",
+      "target": "crates/benilla-assets/src/myth_backend/environment/shaders/source_wdl_backend.wgsl"
+    }
+  ],
+  "fixedUpstreamWeatherPorts": [
+    {
+      "source": "crates/benilla-world/src/weather/precip/pool.rs",
+      "sha256": "a38462b360061317dcd6d19c85ffa6c463a7c50cb895f41be44b486418ba5238",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/pool.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/weather/precip/render.rs",
+      "sha256": "123d4078448fc0df325f3783c651efc62fa572629c896902d67b69acd3a17f57",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/render.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/weather/precip/mist.rs",
+      "sha256": "91b058bd7d32650417d57ff374f0fd0ab870309022b8387fe03d4b60c5645919",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/mist.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/weather/precip/wind.rs",
+      "sha256": "bbafe8bda4d58715b3e3733fdfe8a5a4eed89db6065dd8aebd269ef726296250",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/wind.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/weather/mod.rs",
+      "sha256": "f13322865e527ea7d999140ed5b79cef3ae4f0ba0c695e64a767932939521f6b",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/state.rs; crates/benilla-world/src/myth_backend/environment/weather/mod.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/weather/precip/mod.rs",
+      "sha256": "2ab55442e719a8977ddf522e466f4804777f94ad3aaf69f93c1924b8ccee1f71",
+      "target": "crates/benilla-world/src/myth_backend/environment/weather/constants.rs; crates/benilla-world/src/myth_backend/environment/weather/mod.rs"
+    },
+    {
+      "source": "crates/benilla-world/src/liquid/drift.rs",
+      "sha256": "6f5b1f4c7d9be27884ee4b01c3914d4af22674e04126cacbcdfa88bd11071770",
+      "target": "crates/benilla-world/src/myth_backend/environment/drift.rs"
+    }
+  ],
+  "boundedDeltaCheck": "7a403d0506fc4958f9aedb1f358d8032e3720240 to 03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3: selected sky/sun/cloud/liquid/ffx/weather paths, no environment arithmetic changes; weather ordering adopts Present-before-WeatherTick",
+  "adaptations": [
+    "Import paths and explicit Myth inputs replace Bevy ECS resources and game schemas.",
+    "MPQ image parsing remains in benilla-formats. No parser fork or survivors crate dependency.",
+    "Source glare moves from scene transparency to an explicit effects pass after weather.",
+    "Source ground collision oracle is supplied by the host and preserves cache/spawn laws.",
+    "Source known deviations remain documented in their original comments."
+  ],
+  "validation": "Rustfmt passed; Cargo/GPU/native acceptance is owned by the unified viewer integration and is not asserted by this manifest."
+}

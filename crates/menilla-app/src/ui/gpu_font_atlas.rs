@@ -1,0 +1,79 @@
+//! Pinned ui_text/engine/gpu.rs backend: one stable sheet, framed sub-rect writes.
+//! Uses Myth's prepare-phase queue, never uploads through Scene or a new texture per glyph.
+use super::super::source_text::{CellUpload, SHEET_SIZE};
+use super::{Gpu, GpuTexture};
+use myth::renderer::graph::core::PrepareContext;
+impl Gpu {
+    pub(super) fn publish_font_cells(
+        &mut self,
+        ctx: &mut PrepareContext<'_>,
+        cells: &mut Vec<CellUpload>,
+        needed: bool,
+    ) {
+        if self.font_atlas.is_none() && (needed || !cells.is_empty()) {
+            let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("Source WoW font atlas"),
+                size: wgpu::Extent3d {
+                    width: SHEET_SIZE,
+                    height: SHEET_SIZE,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                // This pass composes directly in authored gamma bytes. The source
+                // samples sRGB then encodes; using raw bytes is that exact identity.
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            let view = texture.create_view(&Default::default());
+            let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("Source WoW font atlas group"),
+                layout: &self.texture_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.map_sampler),
+                    },
+                ],
+            });
+            self.font_atlas = Some(GpuTexture {
+                _texture: texture,
+                group,
+            });
+        }
+        let Some(atlas) = &self.font_atlas else {
+            return;
+        };
+        for cell in cells.drain(..) {
+            ctx.queue_writes.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &atlas._texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: cell.x,
+                        y: cell.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &cell.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(cell.w * 4),
+                    rows_per_image: Some(cell.h),
+                },
+                wgpu::Extent3d {
+                    width: cell.w,
+                    height: cell.h,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+}

@@ -24,3 +24,27 @@ instruments, `third_party/` vendored code.
 ## Local migration validation
 
 Use scoped headless and background checks. Test substantial rendering changes in the native viewer.
+
+## Menilla fork contract
+
+This checkout is the user-authorized Myth backend fork, pinned by `UPSTREAM.json`.
+Read `docs/MENILLA.md` for the fork's active boundary and commands.
+
+- Keep engine-independent upstream crates byte-for-byte unless a demonstrated
+  backend requirement actually needs a separately documented change.
+- Put Myth bindings in the `menilla-*` crates. Keep shared formats, Lua and UI engine-independent.
+- Preserve source coordinates, units, algorithms, clocks, sampling and execution
+  order. Record incomplete mechanisms explicitly; do not add guessed substitutes.
+- No Survivors skill data, auto attacks, cards, waves, unlocks, accounts or saves.
+  Do not depend on `survivors_core`, `survivors_client` or `wow_import`.
+- Generic engine capability gaps belong in the sibling Myth Engine. WoW schemas,
+  source behavior and client bindings belong here. Preserve user-owned engine work.
+- Keep MPQs and the installation read-only; write all output to the repo's `out/`
+  or an explicit path outside the installation. Never bundle original assets.
+- First deliver a standalone native world viewer. Its MPQ decoding, animation,
+  actual GPU image and input must be checked before changing the working game's
+  dependency graph. A partial viewer is not full engine/backend parity.
+- Run scoped checks once per completed change. Do not grow an open-ended reverse
+  engineering or fixture project. Report build, CPU, GPU and OS-input separately.
+- Tautological and change-detector unit tests are not useful. Add behavioral tests
+  only for a real observable contract missing coverage.

@@ -1,0 +1,197 @@
+//! Source model selection without Bevy graph handles. `node` is an adapter key
+//! for one real sequence/track, never an animation clock.
+use anyhow::{ensure, Context, Result};
+use benilla_formats::{AnimDataCatalog, PlayableAnim};
+use serde_json::Value;
+
+#[derive(Clone, Debug)]
+pub struct ModelClip {
+    pub anim_id: u16,
+    pub seq_index: usize,
+    pub node: usize,
+    pub upper_node: Option<usize>,
+    pub looping: bool,
+    pub duration: f32,
+    pub move_speed: f32,
+    pub blend_time: f32,
+    pub frequency: u16,
+    pub replay: (u32, u32),
+    pub clip_name: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ResolvedAnim {
+    pub id: u16,
+    pub dir_flags: u16,
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelAnimations {
+    pub clips: Vec<ModelClip>,
+    pub playable_animation_lookup: Vec<PlayableAnim>,
+}
+
+pub struct PreparedAnimations {
+    pub animations: ModelAnimations,
+    pub catalog: Option<AnimDataCatalog>,
+    pub catalog_diagnostic: Option<String>,
+}
+
+impl PreparedAnimations {
+    /// Consumes cold-decoded source policy. The complete sequence directory is
+    /// retained, even for a future request whose tracks were not published.
+    pub fn from_metadata(metadata: &Value, upper_available: bool) -> Result<Self> {
+        let value = &metadata["source_animation_selection"];
+        ensure!(
+            value["version"].as_u64() == Some(1) && value["status"].as_str() == Some("ready"),
+            "source animation selection unavailable"
+        );
+        let lookup: Vec<PlayableAnim> =
+            serde_json::from_value(value["playable_animation_lookup"].clone())?;
+        let rows = value["sequences"]
+            .as_array()
+            .context("source animation directory missing")?;
+        let mut clips = Vec::with_capacity(rows.len());
+        for row in rows {
+            let u = |key: &str| {
+                row[key]
+                    .as_u64()
+                    .with_context(|| format!("source animation {key} missing"))
+            };
+            let number = |key: &str| -> Result<f32> {
+                let n = row[key]
+                    .as_f64()
+                    .with_context(|| format!("source animation {key} missing"))?
+                    as f32;
+                ensure!(n.is_finite(), "nonfinite source animation {key}");
+                Ok(n)
+            };
+            let seq_index = usize::try_from(u("sequence_index")?)?;
+            let node = seq_index
+                .checked_mul(2)
+                .context("animation node index overflow")?;
+            let replay = row["replay"].as_array().context("source replay missing")?;
+            ensure!(replay.len() == 2, "source replay must have two bounds");
+            clips.push(ModelClip {
+                anim_id: u16::try_from(u("animation_id")?)?,
+                seq_index,
+                node,
+                upper_node: upper_available.then_some(node + 1),
+                looping: row["looping"].as_bool().context("source looping missing")?,
+                duration: number("duration")?,
+                move_speed: number("move_speed")?,
+                blend_time: number("blend_time")?,
+                frequency: u16::try_from(u("frequency")?)?,
+                replay: (
+                    u32::try_from(replay[0].as_u64().context("replay min missing")?)?,
+                    u32::try_from(replay[1].as_u64().context("replay max missing")?)?,
+                ),
+                clip_name: row["clip_name"].as_str().unwrap_or("").to_owned(),
+            });
+        }
+        let catalog = if value["catalog_available"].as_bool() == Some(true) {
+            Some(AnimDataCatalog::from_rows(
+                value["policy"]
+                    .as_array()
+                    .context("source animation policy missing")?
+                    .iter()
+                    .map(|row| {
+                        Ok((
+                            u16::try_from(
+                                row["id"].as_u64().context("animation policy id missing")?,
+                            )?,
+                            benilla_formats::AnimEntry {
+                                fallback: u16::try_from(
+                                    row["fallback"].as_u64().context("fallback missing")?,
+                                )?,
+                                weapon_flags: u32::try_from(
+                                    row["weapon_flags"]
+                                        .as_u64()
+                                        .context("weapon flags missing")?,
+                                )?,
+                            },
+                        ))
+                    })
+                    .collect::<Result<Vec<_>>>()?,
+            ))
+        } else {
+            None
+        };
+        Ok(Self {
+            animations: ModelAnimations {
+                clips,
+                playable_animation_lookup: lookup,
+            },
+            catalog,
+            catalog_diagnostic: value["catalog_error"].as_str().map(str::to_owned),
+        })
+    }
+}
+
+impl ModelAnimations {
+    pub fn find(&self, anim_id: u16) -> Option<&ModelClip> {
+        self.clips.iter().find(|c| c.anim_id == anim_id)
+    }
+
+    /// Exact source weighted chain: exhausted/zero-weight tails retain head.
+    pub fn pick_variation(&self, anim_id: u16, roll: u16) -> Option<&ModelClip> {
+        let mut roll = i32::from(roll);
+        let mut head = None;
+        for c in self.clips.iter().filter(|c| c.anim_id == anim_id) {
+            head.get_or_insert(c);
+            if roll < i32::from(c.frequency) {
+                return Some(c);
+            }
+            roll -= i32::from(c.frequency);
+        }
+        head
+    }
+
+    pub fn resolve(&self, requested: u16, catalog: &AnimDataCatalog) -> ResolvedAnim {
+        if let Some(row) = self.playable_animation_lookup.get(requested as usize) {
+            return ResolvedAnim {
+                id: row.resolved_id,
+                dir_flags: row.dir_flags,
+            };
+        }
+        if self.playable_animation_lookup.is_empty() {
+            return ResolvedAnim {
+                id: requested,
+                dir_flags: 0,
+            };
+        }
+        self.resolve_path2(requested, catalog)
+    }
+
+    fn resolve_path2(&self, requested: u16, catalog: &AnimDataCatalog) -> ResolvedAnim {
+        const STAND: ResolvedAnim = ResolvedAnim {
+            id: 0,
+            dir_flags: 0,
+        };
+        let mut visited = [false; 208];
+        let mut id = requested;
+        loop {
+            if self.find(id).is_some() {
+                return ResolvedAnim { id, dir_flags: 0 };
+            }
+            match visited.get_mut(id as usize) {
+                Some(seen) if !*seen => *seen = true,
+                _ => return STAND,
+            }
+            match catalog.fallback(id) {
+                Some(next) => id = next,
+                None => return STAND,
+            }
+        }
+    }
+}
+
+/// Same optional-catalog boundary as creature_anim::find_resolved. Until the
+/// AnimationData catalog exists, source does not apply even the baked table.
+pub fn find_resolved<'a>(
+    anims: &'a ModelAnimations,
+    id: u16,
+    catalog: Option<&AnimDataCatalog>,
+) -> Option<&'a ModelClip> {
+    anims.find(catalog.map_or(id, |cat| anims.resolve(id, cat).id))
+}

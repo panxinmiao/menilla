@@ -1,0 +1,29 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "commit_time_utc": "2026-10-29T17:47:06Z",
+  "baseline_branch": "upstream/main",
+  "fork_branch": "myth-backend",
+  "license": "MIT OR Apache-2.0",
+  "backend": "Myth Engine",
+  "engine_path": "../myth-engine",
+  "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
+  "upstream_binding_crates": [
+    "benilla-assets",
+    "benilla-world",
+    "benilla-app"
+  ],
+  "engine_binding_crates": [
+    "menilla-assets",
+    "menilla-world",
+    "menilla-app"
+  ],
+  "default_viewer": "menilla-worldview",
+  "reference_viewer": "benilla-worldview",
+  "game_data": "Read-only user-provided WoW 1.12.1 MPQ archives; never redistributed",
+  "gameplay": "No Survivors combat, balance, waves, cards or account progression",
+  "web_reference": {
+    "repository": "https://github.com/Arnesen/wenilla",
+    "commit": "d68dcc539460e8fc5169105c790443489d91ca76"
+  }
+}

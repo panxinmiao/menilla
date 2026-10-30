@@ -1,0 +1,222 @@
+//! Myth binding for pinned benilla model surfaces. The default publication lane
+//! remains fullbright; explicit source publication binds a world/view light owner.
+//! Output is authored gamma in both cases, independently of scene composition.
+use crate::source_light_gpu::SourceLightBindings;
+use glam::Vec4;
+use myth::resources::texture::TextureSource;
+use myth::resources::{
+    material::{MaterialPublicationGate, MaterialSettings},
+    myth_material,
+    uniforms::Mat3Uniform,
+    BufferRef, MaterialTrait, RenderableMaterialTrait, ResourceBuilder, ShaderDefines,
+    WgslStructName,
+};
+use std::{any::Any, ops::Deref, sync::Arc};
+
+/// Fullbright M2 surfaces use the source program. The client installs the
+/// per-instance material-clock adapter after each model instantiation; callers
+/// rendering a frozen asset can retain the authored initial values.
+/// WMO/interior and lit M2 scene-light routes are diagnosed separately.
+pub fn uses_source_surface(mesh: &benilla_formats::RenderSubmesh) -> bool {
+    let contract =
+        crate::model_material::ModelMaterialContract::from_mesh(mesh, Default::default());
+    mesh.wmo_batch.is_none() && contract.fullbright()
+}
+
+/// Source surface/light functions without point bindings or stage entries.
+pub const SURFACE_LIGHTING_KERNEL: &str = concat!(
+    include_str!("shaders/model_surface_source.wgsl"),
+    include_str!("shaders/model_lighting_source.wgsl")
+);
+
+pub const SURFACE_SHADER: &str = concat!(
+    include_str!("shaders/model_surface_source.wgsl"),
+    include_str!("shaders/model_lighting_source.wgsl"),
+    include_str!("shaders/model_point_source.wgsl"),
+    include_str!("shaders/model_surface_backend.wgsl")
+);
+
+#[myth_material(
+    shader = "wow/model_surface",
+    shader_template_src = SURFACE_SHADER,
+    depth_shader_template_src = SURFACE_SHADER,
+    crate_path = "myth::resources"
+)]
+pub struct WowSurfaceUniforms {
+    #[uniform(default = "Vec4::ONE")]
+    pub color: Vec4,
+    #[uniform(default = "Vec4::ONE")]
+    pub tint: Vec4,
+    /// Source marker bits, stage1 enabled, stage1 preset, stage0 preset+1.
+    #[uniform]
+    pub modes: Vec4,
+    #[uniform]
+    pub uv_offset: Vec4,
+    /// Source affine row: [cos-1, sin, scale.x-1, scale.y-1].
+    #[uniform]
+    pub uv_affine: Vec4,
+    /// Instance body tint RGB and fade alpha, independent of coverage alpha.
+    #[uniform(default = "Vec4::ONE")]
+    pub instance: Vec4,
+    #[uniform]
+    pub highlight: Vec4,
+    #[uniform]
+    pub alpha_test: f32,
+    #[uniform]
+    pub model_flags: Vec4,
+    #[uniform]
+    pub sun_scale: Vec4,
+    #[uniform]
+    pub sidn: Vec4,
+    #[uniform]
+    pub clutter_fade: Vec4,
+    #[uniform]
+    pub source_origin: Vec4,
+    /// Absolute source-render instance anchor; w=0 derives it from model TRS.
+    #[uniform]
+    pub source_anchor: Vec4,
+    #[uniform]
+    pub source_tag: u32,
+    #[uniform]
+    pub source_enabled: u32,
+    #[texture]
+    pub map: TextureSlot,
+    #[texture]
+    pub stage1_map: TextureSlot,
+}
+
+/// Generated uniforms retain their independent publication gate; the extra
+/// storage sources use the generic material recipe, never a canonical stamp.
+#[derive(Clone, Debug, Default)]
+pub struct WowSurfaceMaterial {
+    base: WowSurfaceUniforms,
+    lights: Option<Arc<SourceLightBindings>>,
+    sort_bias: f32,
+}
+impl Deref for WowSurfaceMaterial {
+    type Target = WowSurfaceUniforms;
+    fn deref(&self) -> &Self::Target {
+        &self.base
+    }
+}
+impl MaterialTrait for WowSurfaceMaterial {
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+impl RenderableMaterialTrait for WowSurfaceMaterial {
+    fn shader_name(&self) -> &'static str {
+        self.base.shader_name()
+    }
+    fn shader_template(&self) -> Option<&'static str> {
+        self.base.shader_template()
+    }
+    fn depth_shader_template(&self) -> Option<&'static str> {
+        self.base.depth_shader_template()
+    }
+    fn publication_gate(&self) -> &MaterialPublicationGate {
+        self.base.publication_gate()
+    }
+    fn version(&self) -> u64 {
+        self.base.version()
+    }
+    fn shader_defines(&self) -> ShaderDefines {
+        let mut defines = self.base.shader_defines();
+        if self.lights.is_some() {
+            defines.set("WOW_SOURCE_LIGHTING", "1");
+        }
+        defines
+    }
+    fn settings(&self) -> MaterialSettings {
+        self.base.settings()
+    }
+    fn pipeline_overrides(&self) -> myth::resources::material::MaterialPipelineOverrides {
+        myth::resources::material::MaterialPipelineOverrides {
+            transparent_sort_bias: Some(self.sort_bias),
+            ..self.base.pipeline_overrides()
+        }
+    }
+    fn visit_textures(&self, visitor: &mut dyn FnMut(&TextureSource)) {
+        self.base.visit_textures(visitor);
+    }
+    fn define_bindings<'a>(&'a self, builder: &mut ResourceBuilder<'a>) {
+        self.base.define_bindings(builder);
+        if let Some(lights) = &self.lights {
+            let frame = lights.frame.snapshot();
+            let probes = lights.probes.snapshot();
+            for (name, snapshot) in [("source_frame", &frame), ("source_probes", &probes)] {
+                builder.add_shared_storage_buffer(
+                    name,
+                    snapshot,
+                    true,
+                    wgpu::ShaderStages::VERTEX_FRAGMENT,
+                    Some(WgslStructName::Name("vec4<f32>".into())),
+                );
+            }
+        }
+    }
+    fn uniform_buffer(&self) -> BufferRef {
+        self.base.uniform_buffer()
+    }
+    fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
+        self.base.with_uniform_bytes(f);
+    }
+}
+
+impl WowSurfaceMaterial {
+    /// Bind before publishing the material asset. Clones keep this world owner
+    /// but own a fresh material gate; preview/world domains must not share it.
+    pub fn with_source_lighting(mut self, lights: Arc<SourceLightBindings>) -> Self {
+        self.lights = Some(lights);
+        self.set_source_enabled(true);
+        self
+    }
+    /// Availability switch only; it does not select a framebuffer colour domain.
+    /// Unavailable source models discard instead of inventing neutral lighting.
+    pub fn set_source_enabled(&self, enabled: bool) {
+        self.base.set_source_enabled(u32::from(enabled));
+    }
+    pub fn source_lighting_bindings(&self) -> Option<&Arc<SourceLightBindings>> {
+        self.lights.as_ref()
+    }
+    pub fn from_contract(contract: &crate::model_material::ModelMaterialContract) -> Self {
+        let material = Self {
+            sort_bias: contract.transparent_sort_bias,
+            ..Default::default()
+        };
+        let source = &contract.uniforms;
+        material.set_modes(Vec4::new(
+            source.clutter_fade[2],
+            source.stage1[0],
+            source.stage1[1],
+            source.stage1[2],
+        ));
+        material.set_tint(Vec4::from_array(source.tint));
+        material.set_model_flags(Vec4::from_array(source.model_flags));
+        material.set_sun_scale(Vec4::from_array(source.sun_scale));
+        material.set_sidn(Vec4::from_array(source.sidn));
+        material.set_clutter_fade(Vec4::from_array(source.clutter_fade));
+        material.set_uv_offset(Vec4::new(source.sun_scale[2], source.sun_scale[3], 0., 0.));
+        material.set_alpha_test(contract.alpha_reference.unwrap_or(0.));
+        *material.settings_mut() = myth::resources::material::MaterialSettings {
+            alpha_mode: match contract.alpha_lane {
+                crate::model_material::AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
+                crate::model_material::AlphaLane::Mask => myth::resources::AlphaMode::Mask,
+                crate::model_material::AlphaLane::Blend => myth::resources::AlphaMode::Blend,
+            },
+            blend_state: contract.blend.gpu_state(),
+            alpha_to_coverage: false,
+            depth_write: contract.depth_write,
+            depth_test: contract.depth_test,
+            side: if contract.two_sided {
+                myth::resources::Side::Double
+            } else {
+                myth::resources::Side::Front
+            },
+        };
+        material
+    }
+}

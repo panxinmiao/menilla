@@ -1,0 +1,11 @@
+[package]
+name = "menilla-web-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+benilla-formats = { path = "../benilla-formats", default-features = false }
+serde_json.workspace = true
+sha2 = "0.10.9"

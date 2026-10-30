@@ -1,0 +1,379 @@
+//! Winit transport for pinned `ui_script/input.rs`, not a second UI dispatcher.
+//! UiScript retains hit order, clipping, capture, key focus and drag lifetime.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+mod key_names;
+mod keymap;
+use benilla_ui::script::{KeyWalk, UiScript, WheelWalk};
+use std::collections::{HashMap, HashSet};
+use winit::{
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    keyboard::{Key, KeyCode, ModifiersState, PhysicalKey},
+};
+
+#[derive(Clone, Copy)]
+enum KeyName {
+    Char(char),
+    Word(&'static str),
+}
+impl std::fmt::Display for KeyName {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Char(c) => write!(f, "{c}"),
+            Self::Word(s) => f.write_str(s),
+        }
+    }
+}
+
+/// The platform supplies clipboard IO; the VM alone decides which selection or
+/// focused box can read/write it. No private in-game clipboard substitutes it.
+pub enum ClipboardRequest {
+    Write(String),
+    Read,
+}
+
+#[derive(Default)]
+pub(super) struct InputFeed {
+    pointer: Option<(f32, f32)>,
+    over: bool,
+    held: HashSet<&'static str>,
+    keys: HashMap<KeyCode, String>,
+    binding_latches: Vec<(KeyCode, String)>,
+    errors: Vec<String>,
+    mods: ModifiersState,
+    wheel: WheelNotches,
+    to_world: i32,
+    clipboard: Vec<ClipboardRequest>,
+}
+
+/// Verbatim arithmetic from `bindings.rs::WheelNotches` (Resource derive removed).
+#[derive(Default)]
+struct WheelNotches {
+    carry: f32,
+}
+impl WheelNotches {
+    fn feed(&mut self, lines: f32) -> i32 {
+        if lines == 0. || !lines.is_finite() {
+            return 0;
+        }
+        if self.carry != 0. && self.carry.signum() != lines.signum() {
+            self.carry = 0.;
+        }
+        self.carry += lines;
+        let whole = self.carry.trunc();
+        self.carry -= whole;
+        whole as i32
+    }
+}
+
+fn ui_point(pixel: [f32; 2], size: (u32, u32)) -> Option<(f32, f32)> {
+    if size.0 == 0 || size.1 == 0 || !pixel.iter().all(|v| v.is_finite()) {
+        return None;
+    }
+    let seam = size.1 as f32 / 768.;
+    Some((pixel[0] / seam, 768. - pixel[1] / seam))
+}
+pub(super) fn hit(script: &UiScript, pixel: [f32; 2], size: (u32, u32)) -> bool {
+    ui_point(pixel, size)
+        .and_then(|(x, y)| script.hit_test(x, y))
+        .is_some_and(|id| !script.is_world_frame(id))
+}
+
+impl InputFeed {
+    pub fn take_errors(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.errors)
+    }
+    pub fn hovered_name(&self, s: &UiScript) -> Option<String> {
+        self.pointer.and_then(|(x, y)| s.hit_test_name(x, y))
+    }
+    pub fn over(&self) -> bool {
+        self.over || !self.held.is_empty()
+    }
+    pub fn take_world_wheel(&mut self) -> i32 {
+        std::mem::take(&mut self.to_world)
+    }
+    pub fn take_clipboard(&mut self) -> Vec<ClipboardRequest> {
+        std::mem::take(&mut self.clipboard)
+    }
+    /// Feed a stationary pointer after layout/data changed, as source feed_ui_input
+    /// does every frame. A modal/egui takeover clears pointer first, so no re-enter.
+    pub fn refresh(&mut self, s: &mut UiScript) {
+        if let Some((x, y)) = self.pointer {
+            s.resolve();
+            self.over = s.mouse_move(x, y).is_some_and(|id| !s.is_world_frame(id));
+        }
+    }
+    pub fn leave(&mut self, s: &mut UiScript) {
+        s.pointer_left_hover();
+        s.pointer_left_window();
+        self.pointer = None;
+        self.over = false;
+        self.held.clear();
+    }
+    pub fn suspend(&mut self, s: &mut UiScript) {
+        self.leave(s);
+        for (_, command) in self.binding_latches.drain(..) {
+            if let Err(e) = s.execute_binding(&command, false) {
+                self.errors.push(format!("binding release {command}: {e}"));
+            }
+        }
+        for (_, name) in self.keys.drain() {
+            s.key_up(&name);
+        }
+        self.mods = ModifiersState::empty();
+        s.set_modifiers(false, false, false);
+        s.set_alt_down(false);
+        self.wheel = WheelNotches::default();
+        self.to_world = 0;
+    }
+    pub fn event(&mut self, s: &mut UiScript, event: &WindowEvent, size: (u32, u32)) -> bool {
+        match event {
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = ui_point([position.x as f32, position.y as f32], size);
+                self.refresh(s);
+                self.over()
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                let name = match button {
+                    MouseButton::Left => "LeftButton",
+                    MouseButton::Right => "RightButton",
+                    MouseButton::Middle => "MiddleButton",
+                    MouseButton::Forward => "Button4",
+                    MouseButton::Back => "Button5",
+                    _ => return false,
+                };
+                let Some((x, y)) = self.pointer else {
+                    return false;
+                };
+                self.refresh(s);
+                let down = *state == ElementState::Pressed;
+                let held = self.held.contains(name);
+                let consumed = s.mouse_button(x, y, name, down);
+                if down {
+                    if consumed {
+                        self.held.insert(name);
+                    }
+                } else {
+                    self.held.remove(name);
+                }
+                consumed || held
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.mods = modifiers.state();
+                s.set_modifiers(
+                    self.mods.shift_key(),
+                    self.mods.control_key(),
+                    self.mods.alt_key(),
+                );
+                s.set_alt_down(self.mods.alt_key());
+                false
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y, pixel) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => (*x, *y, false),
+                    MouseScrollDelta::PixelDelta(p) => (p.x as f32, p.y as f32, true),
+                };
+                // Source notch_travel: only macOS undoes Shift's horizontal remap.
+                let travel = if cfg!(target_os = "macos") && self.mods.shift_key() && y == 0. {
+                    x
+                } else {
+                    y
+                };
+                // Bevy 0.18.1 MouseScrollUnit::SCROLL_UNIT_CONVERSION_FACTOR.
+                let whole = self.wheel.feed(if pixel { travel / 100. } else { travel });
+                self.wheel_notches(s, whole);
+                // The raw event is replaced by the exact source leftover notches.
+                true
+            }
+            WindowEvent::KeyboardInput { event, .. } => {
+                let PhysicalKey::Code(code) = event.physical_key else {
+                    return false;
+                };
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                let logical = {
+                    use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
+                    event.key_without_modifiers()
+                };
+                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                let logical = event.logical_key.clone();
+                self.key(
+                    s,
+                    code,
+                    &logical,
+                    event.state == ElementState::Pressed,
+                    event.text.as_deref(),
+                )
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => s.char_input(text),
+            WindowEvent::Focused(false) => {
+                self.suspend(s);
+                false
+            }
+            WindowEvent::CursorLeft { .. } => {
+                self.leave(s);
+                false
+            }
+            _ => false,
+        }
+    }
+    fn wheel_notches(&mut self, s: &mut UiScript, whole: i32) {
+        s.resolve();
+        let step = whole.signum();
+        for _ in 0..whole.unsigned_abs() {
+            let world = self.pointer.map_or(true, |(x, y)| {
+                s.mouse_wheel_bound(x, y, step as f32, !self.mods.super_key()) == WheelWalk::World
+            });
+            if world {
+                self.to_world += step;
+            }
+        }
+    }
+    fn key(
+        &mut self,
+        s: &mut UiScript,
+        code: KeyCode,
+        logical: &Key,
+        down: bool,
+        text: Option<&str>,
+    ) -> bool {
+        let code = if code == KeyCode::NumpadEnter {
+            KeyCode::Enter
+        } else {
+            code
+        };
+        let token = key_names::fixed_name(code).or_else(|| match logical {
+            Key::Character(text) => {
+                let mut chars = text.chars();
+                let first = chars.next()?;
+                (chars.next().is_none()).then_some(KeyName::Char(first.to_ascii_uppercase()))
+            }
+            _ => None,
+        });
+        let name = token.map(|n| n.to_string()).or_else(|| {
+            Some(
+                match code {
+                    KeyCode::ShiftLeft | KeyCode::ShiftRight => "SHIFT",
+                    KeyCode::ControlLeft | KeyCode::ControlRight => "CTRL",
+                    KeyCode::AltLeft | KeyCode::AltRight => "ALT",
+                    KeyCode::ScrollLock | KeyCode::Pause => "UNKNOWN",
+                    _ => return None,
+                }
+                .to_owned(),
+            )
+        });
+        if !down {
+            // Source key_leg/release runs the press-time command's up half
+            // before delivering the release to the key's UI consumer.
+            let command = self
+                .binding_latches
+                .iter()
+                .position(|(key, _)| *key == code)
+                .map(|index| self.binding_latches.remove(index).1);
+            if let Some(command) = &command {
+                if let Err(e) = s.execute_binding(command, false) {
+                    self.errors.push(format!("binding release {command}: {e}"));
+                }
+            }
+            let name = self.keys.remove(&code).or(name);
+            let delivered = name.is_some_and(|name| s.key_up(&name).taken());
+            return command.is_some() || delivered;
+        }
+        let Some(name) = name else {
+            return false;
+        };
+        // KeyDownList's actual pressed set, not the platform repeat flag.
+        let repeat = self.keys.insert(code, name.clone()).is_some();
+        let walk = if repeat {
+            s.key_repeat(&name)
+        } else {
+            s.key_down(&name)
+        };
+        let mut consumed = walk != KeyWalk::Declined;
+        // Frame/EditBox walk then WorldFrame binding are separate source legs.
+        // Dispatch the original registered body once per physical press.
+        if walk == KeyWalk::Declined && !repeat && !self.mods.super_key() {
+            if let Some(token) = token {
+                let prefix = format!(
+                    "{}{}{}",
+                    if self.mods.alt_key() { "ALT-" } else { "" },
+                    if self.mods.control_key() { "CTRL-" } else { "" },
+                    if self.mods.shift_key() { "SHIFT-" } else { "" }
+                );
+                let chord = format!("{prefix}{token}");
+                let keys = s.binding_keys();
+                let command = keys
+                    .iter()
+                    .find(|(key, _)| key == &chord)
+                    .or_else(|| {
+                        // ExecuteBinding retries exactly once, dropping the
+                        // leftmost modifier: ALT, then CTRL, then SHIFT.
+                        let fallback = if self.mods.alt_key() {
+                            chord.strip_prefix("ALT-")
+                        } else if self.mods.control_key() {
+                            chord.strip_prefix("CTRL-")
+                        } else if self.mods.shift_key() {
+                            chord.strip_prefix("SHIFT-")
+                        } else {
+                            None
+                        }?;
+                        keys.iter().find(|(key, _)| key == fallback)
+                    })
+                    .map(|(_, command)| command.clone());
+                if let Some(command) = command {
+                    s.note_world_key(&name);
+                    if let Err(e) = s.execute_binding(&command, true) {
+                        self.errors.push(format!("binding press {command}: {e}"));
+                    }
+                    self.binding_latches.push((code, command));
+                    consumed = true;
+                }
+            }
+        }
+        if matches!(code, KeyCode::Enter | KeyCode::Escape | KeyCode::Tab) {
+            return consumed;
+        }
+        let editing = matches!(
+            code,
+            KeyCode::Backspace
+                | KeyCode::Delete
+                | KeyCode::ArrowLeft
+                | KeyCode::ArrowRight
+                | KeyCode::ArrowUp
+                | KeyCode::ArrowDown
+                | KeyCode::Home
+                | KeyCode::End
+        );
+        if walk == KeyWalk::Frame && editing {
+            return consumed;
+        }
+        let mods = keymap::Mods {
+            shift: self.mods.shift_key(),
+            ctrl: self.mods.control_key(),
+            alt: self.mods.alt_key(),
+            sup: self.mods.super_key(),
+        };
+        let chord = keymap::chord(code, token, mods, cfg!(target_os = "macos"));
+        if let Some(chord) = chord.filter(|_| walk == KeyWalk::Box) {
+            match chord {
+                keymap::Chord::Edit(action) => {
+                    s.editbox_action(action);
+                }
+                keymap::Chord::Copy => {
+                    if let Some(text) = s.editbox_copy() {
+                        self.clipboard.push(ClipboardRequest::Write(text));
+                    }
+                }
+                keymap::Chord::Cut => {
+                    if let Some(text) = s.editbox_cut() {
+                        self.clipboard.push(ClipboardRequest::Write(text));
+                    }
+                }
+                keymap::Chord::Paste => self.clipboard.push(ClipboardRequest::Read),
+            }
+        } else if chord.is_none() && !(mods.sup || (mods.ctrl && !mods.alt)) {
+            if let Some(text) = text {
+                s.char_input(text);
+            }
+        }
+        consumed
+    }
+}

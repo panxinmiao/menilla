@@ -1,0 +1,76 @@
+{
+  "upstream": "benilla",
+  "revision": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "license": "MIT OR Apache-2.0",
+  "source": "crates/benilla-app/src/creature_anim/driver/wound.rs",
+  "git_blob": "d885b14c0624b08517a500c254fc85920d5ffa6a",
+  "sha256": "02c68658b8d1f7f1956feda74949a73560c1367c955ec3d953839a5d0751f62f",
+  "functions": [
+    "wound_upkeep",
+    "wound_evict",
+    "wound_trigger"
+  ],
+  "adapter": "crates/myth_wow_assets/src/source_creature_animation/wound.rs",
+  "substitutions": [
+    "Bevy Entity/node/actions -> source backend actual mixer observations",
+    "RNG type path and trace sink",
+    "public impact request value; source driver phase and entry gates preserved"
+  ],
+  "host": "SourceCreatureAnimation::queue_wound; victim impact facts, source spell flinch, no HP-delta inference",
+  "known_boundary": "Mounted input remains false because this game has no mounted-play route; unavailable CreatureTemplate/no-wound flag follows original false lookup. Source itself lacks attached-spell-effect gate.",
+  "host_source_files": [
+    {
+      "path": "crates/benilla-app/src/creature_anim/driver.rs",
+      "git_blob": "bb7ecedb13ace9b096b7eef0427be7e9e63deccb",
+      "sha256": "28f6b57a221adda8fff1231b1cfff9def6e915a9abd01eb4deb404d562eb2ad3",
+      "symbols": [
+        "pending_wound",
+        "no_wound_anim",
+        "proc-11 gate"
+      ]
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "git_blob": "02b8231a72f22c34ffd55cb6b8dd7c15bf3fd237",
+      "sha256": "5557bec379606ed7ca8a137a7abbc7e668c39970f673fe3709134d33467f96cb",
+      "symbols": [
+        "play_kit",
+        "play_impact",
+        "instant GO hostility"
+      ]
+    },
+    {
+      "path": "crates/benilla-app/src/entities/missile.rs",
+      "git_blob": "bab57521a473a3fa37c5466787a8e2152f5761ac",
+      "sha256": "5b7a40ac9a693364dcae8c47fef2fcd5536deae54db3320242b6b1266dcea72d",
+      "symbols": [
+        "arrival_handoff"
+      ]
+    },
+    {
+      "path": "crates/benilla-formats/src/spells/display.rs",
+      "git_blob": "8f25fd27d8e90d667b3bd30be6a27b920aa172b1",
+      "sha256": "9972b4b533203b660b7dc28d90618299ebf5b58afa41218b17afeb27ec081d5c",
+      "symbols": [
+        "SpellDisplay::is_harmful"
+      ]
+    }
+  ],
+  "host_adapters": [
+    "crates/survivors_client/src/presentation/wow_world/source_wounds.rs",
+    "crates/survivors_client/src/presentation/source_creature_animation.rs",
+    "crates/survivors_client/src/presentation/benilla_effects.rs",
+    "crates/survivors_client/src/presentation/benilla_view.rs",
+    "crates/survivors_client/src/app/runtime.rs"
+  ],
+  "offline_contract": {
+    "melee": "Real MeleeAttackResolved positive contact / EnemyMeleeResolved health_damage > 0 && !immune supplies affected-contact 0x2, hero confirmed critical supplies source 0x80. This is an explicit offline adaptation, not recovered original Survivors wire HitInfo. Only actual $CAH/$AH0..3 on the latest accepted clip produces wound; old tick/instance is text_only. Fully absorbed/immune outcomes do not infer bit2.",
+    "spell": "Nonperiodic confirmed hits and initial DotApplied use actual SpellDisplay hostility / unit missile gate / impact kit anim8..10. Arcane uses existing GO visual arrival; its .12 index delayed core Hit does not retrigger. Actual cast/precast kit8..10 queues caster secondary wound, not Emote. No source rule or damage changes.",
+    "missing_inputs": "No CreatureTemplate.type_flags record or source proc11 rate-node record exists in current offline actors. Both use pinned absent-record false. HeroHurt lacks spell/target identity; no guessed wound from school or HP delta."
+  },
+  "verification": {
+    "pure_reference": "wound_contract compares migrated phase ordering and mixer observations against pinned wound functions; isolated source test backend, not complete Bevy ECS",
+    "real_myth": "real_myth_wound_uses_mixer_clock_preserves_cast_and_never_fires_primary_events",
+    "host": "three source_wound_host tests cover latest tick/instance, actual markers, no audio dependency, actual nonimmune health fact, periodic distinction and hostile/kit/missile predicates"
+  }
+}

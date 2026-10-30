@@ -1,0 +1,344 @@
+//! Raw source pose evaluation over the same actual Myth actions used by the
+//! pinned creature state machine. No parallel cast or landing timer.
+use super::*;
+use crate::runtime::source_creature_animation::{CreatureUpdate, OwnedEventTrack};
+
+struct Binding {
+    action: String,
+    sequence: usize,
+    masked: bool,
+}
+pub(super) struct SourceState {
+    bindings: Vec<Binding>,
+    markers: [NativeAttackEvents; 2],
+    event_tracks: Vec<OwnedEventTrack>,
+    identities: BTreeMap<String, (String, u64, u64)>,
+    action: Option<String>,
+    instance: u64,
+    accepted: u64,
+    requested: u64,
+    time: f64,
+    anchor: Option<f64>,
+    live: bool,
+    ended: bool,
+    ranged: bool,
+    audio: Vec<CastAnimationEvent>,
+    missile: Vec<CastAnimationEvent>,
+    overlays: Vec<(f32, f32)>,
+}
+
+impl ActorPoseHandle {
+    pub fn enable_source_driver(&self, model: &menilla_assets::DecodedModel) -> Result<()> {
+        let mut state = self.state.lock().expect("actor pose state poisoned");
+        if state.source_driver.is_some() {
+            return Ok(());
+        }
+        let prepared =
+            menilla_assets::source_creature_animation::PreparedAnimations::from_metadata(
+                &model.metadata,
+                self.source.upper_root.is_some(),
+            )?;
+        let mut bindings = Vec::new();
+        for clip in prepared.animations.clips {
+            if clip.clip_name.is_empty() {
+                continue;
+            }
+            bindings.push(Binding {
+                action: clip.clip_name,
+                sequence: clip.seq_index,
+                masked: false,
+            });
+            if clip.upper_node.is_some() {
+                bindings.push(Binding {
+                    action: format!("source_upper_seq_{}", clip.seq_index),
+                    sequence: clip.seq_index,
+                    masked: true,
+                });
+            }
+        }
+        bindings.sort_by_key(|b| (b.sequence, b.masked));
+        state.source_driver = Some(SourceState {
+            bindings,
+            markers: std::array::from_fn(|_| NativeAttackEvents::new(model)),
+            event_tracks: Vec::new(),
+            identities: BTreeMap::new(),
+            action: None,
+            instance: 0,
+            accepted: 0,
+            requested: 0,
+            time: 0.,
+            anchor: None,
+            live: false,
+            ended: false,
+            ranged: self.source.clips.contains_key("ranged"),
+            audio: vec![],
+            missile: vec![],
+            overlays: vec![],
+        });
+        Ok(())
+    }
+
+    pub fn source_frame(
+        &self,
+        update: &CreatureUpdate,
+        dt: f32,
+        scene_now: f64,
+        alive: bool,
+        requested: bool,
+        attack: Option<u64>,
+    ) {
+        let mut state = self.state.lock().expect("actor pose state poisoned");
+        state.frame_dt = dt;
+        state.alive = alive;
+        let Some(source) = &mut state.source_driver else {
+            return;
+        };
+        source.time = scene_now - *source.anchor.get_or_insert(scene_now);
+        source.requested += u64::from(requested);
+        source.ended = source.action.is_some() && update.live_one_shot.is_none();
+        let previous_action = std::mem::replace(&mut source.action, update.live_one_shot.clone());
+        source.event_tracks.clone_from(&update.event_tracks);
+        if let Some(accepted) = &update.accepted_one_shot {
+            source.instance = source.instance.wrapping_add(1);
+            source.accepted += 1;
+            let identity = (
+                accepted.clip.clone(),
+                update
+                    .accepted_melee
+                    .as_ref()
+                    .map(|melee| melee.tick)
+                    .or(attack)
+                    .unwrap_or(0),
+                source.instance,
+            );
+            source.identities.insert(accepted.action.clone(), identity);
+        }
+        // A live one-shot may transplant to its masked/full twin without being
+        // re-armed. Its identity follows the clip, but each lane keeps its own seek.
+        if update.accepted_one_shot.is_none() && previous_action != source.action {
+            if let Some(identity) =
+                previous_action.and_then(|action| source.identities.get(&action).cloned())
+            {
+                if let Some(track) = source.event_tracks.iter().find(|track| {
+                    Some(&track.action) == source.action.as_ref() && track.clip == identity.0
+                }) {
+                    source.identities.insert(track.action.clone(), identity);
+                }
+            }
+        }
+        source.live = alive && source.action.is_some();
+        if !alive {
+            source.action = None;
+            source.audio.clear();
+            source.missile.clear();
+            state.yaw_gap = 0.;
+        }
+    }
+    pub fn source_release_animation(&self, name: &str) -> Option<u16> {
+        self.source.clips.get(name).map(|clip| clip.anim_id)
+    }
+}
+
+impl SourceState {
+    pub(super) fn drain_audio(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.audio)
+    }
+    pub(super) fn missile_frame(
+        &mut self,
+        owner: Option<NodeHandle>,
+    ) -> (MissileReleaseFrame, Vec<CastAnimationEvent>) {
+        let events = std::mem::take(&mut self.missile);
+        let frame = MissileReleaseFrame {
+            owner,
+            instance: self.instance,
+            has_animation: self.ranged,
+            live: self.live,
+            ended: self.ended,
+            prop_markers: events
+                .iter()
+                .filter_map(|e| {
+                    let (body_animation, remaining) = e.source_animation?;
+                    [*b"$BWP", *b"$BWR"].contains(&e.ident).then_some(
+                        crate::runtime::source_equipment::Marker {
+                            ident: e.ident,
+                            body_animation,
+                            remaining: Some(remaining),
+                        },
+                    )
+                })
+                .collect(),
+            ..Default::default()
+        };
+        (frame, events)
+    }
+    pub(super) fn stats(&self) -> Value {
+        json!({"driver":"pinned creature mode/play; actual Myth FrameCrossings actions",
+            "accepted_casts":self.accepted,"requests":self.requested,
+            "overlay_active":!self.overlays.is_empty(),"overlay_samples":self.overlays,
+            "one_shot_action":self.action,"live":self.live,"ended":self.ended})
+    }
+}
+
+impl PoseBehavior {
+    /// Return true when this production rig is owned by the source driver.
+    pub(super) fn update_source_driver(&mut self, scene: &mut Scene) -> bool {
+        let mut state = self.state.lock().expect("actor pose state poisoned");
+        let Some(mut source) = state.source_driver.take() else {
+            return false;
+        };
+        let result =
+            (|| -> Result<()> {
+                let mixer = scene
+                    .animation_mixers
+                    .get(self.root)
+                    .context("source hero mixer absent")?;
+                let mut locals = math::rest_locals(&self.source.skeleton);
+                let mut plain = locals.clone();
+                source.overlays.clear();
+                let mut material: Option<(usize, f32, f32, String)> = None;
+                let mut count = 0;
+                for binding in &source.bindings {
+                    let action = mixer
+                        .get_action(&binding.action)
+                        .context("source hero action absent")?;
+                    if !action.enabled || action.weight <= 0. {
+                        continue;
+                    }
+                    let clip = self
+                        .source
+                        .animations
+                        .iter()
+                        .find(|clip| clip.seq_index == binding.sequence)
+                        .context("raw source sequence absent")?;
+                    let sampled = sample_locals(&self.source.skeleton, clip, action.time);
+                    for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
+                        if !binding.masked || self.source.upper_mask[index] {
+                            local.accumulate(sample, action.weight);
+                        }
+                        if !binding.masked {
+                            plain[index].accumulate(sample, action.weight);
+                        }
+                    }
+                    if binding.masked {
+                        source.overlays.push((action.time, action.weight));
+                    } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
+                        material = Some((
+                            binding.sequence,
+                            action.time,
+                            action.weight,
+                            binding.action.clone(),
+                        ));
+                    }
+                    count += 1;
+                }
+                if count == 0 {
+                    return Ok(());
+                }
+                if let Some(previous) = &state.previous_animated {
+                    for ((local, base), previous) in locals.iter_mut().zip(&mut plain).zip(previous)
+                    {
+                        local.keep_unkeyed(previous);
+                        base.keep_unkeyed(previous);
+                    }
+                }
+                math::apply_globals(&mut locals, &self.source.globals, source.time);
+                math::apply_globals(&mut plain, &self.source.globals, source.time);
+                state.previous_animated = Some(locals.clone());
+                math::apply_twist(&self.source.skeleton, &mut locals, state.yaw_gap);
+                let view = if self
+                    .source
+                    .skeleton
+                    .bones
+                    .iter()
+                    .any(|b| b.billboard.is_some())
+                {
+                    Some((
+                        scene
+                            .world_transform(self.root)
+                            .context("source hero root missing")?,
+                        self.camera
+                            .lock()
+                            .expect("actor camera poisoned")
+                            .and_then(|camera| camera.world(scene))
+                            .context("source hero billboard camera missing")?,
+                    ))
+                } else {
+                    None
+                };
+                let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
+                let base_models = math::compose_with_view(&self.source.skeleton, &plain, view)?;
+                state.lower_error = state.lower_error.max(
+                    models
+                        .iter()
+                        .zip(base_models)
+                        .enumerate()
+                        .filter(|(i, _)| !self.source.upper_mask[*i])
+                        .map(|(_, (a, b))| matrix_error(*a, b))
+                        .fold(0., f32::max),
+                );
+                // Source fire_anim_events owns independent base/overlay memories.
+                // A newly accepted base shot must never be sampled on an older upper
+                // shot's clock. Wound blend tracks are intentionally absent here.
+                for track in &source.event_tracks {
+                    let action = mixer
+                        .get_action(&track.action)
+                        .context("source live event action missing")?;
+                    let mut markers = source.markers[usize::from(track.overlay)]
+                        .sample_source_track(&track.clip, &track.action, action, state.alive);
+                    for marker in &mut markers {
+                        if let Some((_, attack, instance)) = source.identities.get(&track.action) {
+                            marker.attack_id = *attack;
+                            marker.instance = *instance;
+                        }
+                    }
+                    source
+                        .audio
+                        .extend(markers.iter().filter(|e| e.attack_id != 0).cloned());
+                    source.missile.extend(markers);
+                }
+                if let Some(action) = source
+                    .action
+                    .as_ref()
+                    .and_then(|name| mixer.get_action(name))
+                {
+                    source.live = state.alive && !action.is_finished();
+                    source.ended |= action.is_finished();
+                }
+                let c = math::basis();
+                let ci = c.inverse();
+                for (i, &node) in self.joints.iter().enumerate() {
+                    let matrix = c * imported_local(&models, self.parents[i], i) * ci;
+                    let (scale, rotation, position) =
+                        decompose_safe(matrix, self.previous_rotations[i]);
+                    ensure!(
+                        scale.is_finite() && rotation.is_finite() && position.is_finite(),
+                        "source hero bone {i} nonfinite"
+                    );
+                    self.previous_rotations[i] = rotation;
+                    state.trs_error = state.trs_error.max(matrix_error(
+                        matrix,
+                        Mat4::from_scale_rotation_translation(scale, rotation, position),
+                    ));
+                    scene.edit_node_transform(node, |t| {
+                        t.position = position;
+                        t.rotation = rotation;
+                        t.scale = scale;
+                    });
+                    scene.set_node_local_affine_override(node, Some(Affine3A::from_mat4(matrix)));
+                }
+                if let Some((sequence, time, _, name)) = material {
+                    state.material_sequence = Some((sequence, time));
+                    state.base = name;
+                }
+                state.frames += 1;
+                state.layered_frames += u64::from(!source.overlays.is_empty());
+                state.frame_dt = 0.;
+                Ok(())
+            })();
+        if let Err(error) = result {
+            state.error = Some(format!("source driver pose: {error:#}"));
+        }
+        state.source_driver = Some(source);
+        true
+    }
+}

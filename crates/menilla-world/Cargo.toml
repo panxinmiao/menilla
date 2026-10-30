@@ -1,0 +1,35 @@
+[package]
+name = "menilla-world"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "WoW world rendering on Myth, with no game attached"
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[features]
+default = ["dev"]
+test-support = []
+dev = ["benilla-formats/dev", "menilla-assets/dev"]
+
+[dependencies]
+anyhow.workspace = true
+myth.workspace = true
+menilla-assets = { path = "../menilla-assets", default-features = false }
+benilla-formats = { path = "../benilla-formats", default-features = false }
+benilla-dbc = { path = "../benilla-dbc" }
+benilla-m2 = { path = "../benilla-m2" }
+serde_json = "1"
+wgpu = "29.0.4"
+bytemuck.workspace = true
+log = "0.4"
+parking_lot = "0.12"
+benilla-blp = { path = "../benilla-blp" }
+menilla-ffx = { path = "../menilla-ffx" }
+serde.workspace = true
+web-time.workspace = true
+parry3d = { version = "=0.26.1", default-features = false, features = ["required-features", "std", "alloc"] }

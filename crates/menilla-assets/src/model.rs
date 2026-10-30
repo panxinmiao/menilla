@@ -1,0 +1,1303 @@
+//! M2/WMO loading keeps benilla's parsers and material state; only publication uses Myth.
+use anyhow::{Context, Result, ensure};
+use benilla_formats::{Chain, ModelAnimation, RenderSubmesh, Skeleton};
+use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
+use myth::{
+    animation::{
+        AnimationClip, AnimationEvent, InterpolationMode, KeyframeTrack, TargetPath, Track,
+        TrackData, TrackMeta,
+    },
+    assets::{AssetServer, AssetStorage, Prefab, PrefabNode, PrefabSkeleton, SharedPrefab},
+    resources::{
+        Attribute, ColorSpace, Geometry, GeometryHandle, Image, ImageDimension, ImageHandle,
+        Material, MaterialHandle, Mesh, PixelFormat, PrefabHandle, Texture, TextureHandle,
+    },
+};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Weak},
+};
+
+use crate::{
+    material_animation::{HostFrame, MaterialAnimation},
+    source_light_gpu::SourceLightBindings,
+    surface_material::WowSurfaceMaterial,
+};
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct ModelSourceInfo {
+    pub batch_groups: Vec<Option<u16>>,
+    pub bounds: Option<benilla_formats::M2Bounds>,
+    pub particles: Arc<[benilla_formats::ParticleEmitterDef]>,
+    pub ribbons: Arc<[benilla_formats::RibbonEmitterDef]>,
+}
+impl ModelSourceInfo {
+    fn from_m2(bytes: &[u8]) -> Result<Self> {
+        Ok(Self {
+            bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
+            particles: benilla_formats::parse_m2_particle_emitters(bytes)?.into(),
+            ribbons: benilla_formats::parse_m2_ribbon_emitters(bytes)?.into(),
+            batch_groups: Vec::new(),
+        })
+    }
+}
+
+/// Metadata keeps file sequence identity independently of Myth's clip names.
+#[derive(Clone, Debug)]
+pub struct ModelClip {
+    pub name: String,
+    pub anim_id: u16,
+    pub sequence: usize,
+    pub duration: f32,
+    pub looping: bool,
+    pub events: Vec<benilla_formats::AnimEvent>,
+}
+
+/// The stock customization dials. Equipment and gameplay classes belong to the host.
+#[derive(Clone, Copy, Debug)]
+pub struct CharacterAppearance {
+    pub race: u8,
+    pub sex: u8,
+    pub skin: u8,
+    pub face: u8,
+    pub hair_style: u8,
+    pub hair_color: u8,
+    pub facial_hair: u8,
+}
+impl Default for CharacterAppearance {
+    fn default() -> Self {
+        Self {
+            race: 1,
+            sex: 0,
+            skin: 0,
+            face: 0,
+            hair_style: 0,
+            hair_color: 0,
+            facial_hair: 0,
+        }
+    }
+}
+
+/// Build a stock body through the current upstream DBC compositor and geoset dispatch.
+pub fn load_character_model(
+    chain: &mut Chain,
+    path: &str,
+    assets: &AssetServer,
+    look: &CharacterAppearance,
+    lights: Option<Arc<SourceLightBindings>>,
+) -> Result<PublishedModel> {
+    let sections = benilla_formats::CharSections::load(chain)?;
+    let geosets = benilla_formats::CharacterGeosets::load(chain)?;
+    let body = sections
+        .composite_body(
+            chain,
+            look.race,
+            look.sex,
+            look.skin,
+            look.face,
+            look.facial_hair,
+            look.hair_style,
+            look.hair_color,
+            [None; 8],
+            None,
+            false,
+        )?
+        .context("character appearance has no base skin row")?;
+    let body_key = format!(
+        "menilla:body/{}/{}/{}/{}/{}/{}/{}",
+        look.race,
+        look.sex,
+        look.skin,
+        look.face,
+        look.hair_style,
+        look.hair_color,
+        look.facial_hair
+    );
+    let visible = geosets.visible_geosets(
+        look.race,
+        look.sex,
+        look.hair_style,
+        look.facial_hair,
+        &Default::default(),
+    );
+    let mut meshes = benilla_formats::load_m2_mesh(chain, path)?;
+    meshes.retain(|mesh| visible.contains(&mesh.geoset_id));
+    for mesh in &mut meshes {
+        match mesh.char_slot {
+            Some(benilla_formats::CharSkinSlot::Body) => mesh.texture = Some(body_key.clone()),
+            Some(benilla_formats::CharSkinSlot::Hair) => {
+                mesh.texture = sections
+                    .hair_mesh_texture(look.race, look.sex, look.hair_style, look.hair_color)
+                    .map(str::to_owned)
+            }
+            Some(benilla_formats::CharSkinSlot::SkinExtra) => {
+                mesh.texture = sections
+                    .skin_extra_texture(look.race, look.sex, look.skin)
+                    .map(str::to_owned)
+            }
+            _ => {}
+        }
+    }
+    let resolved =
+        benilla_formats::m2_file_name(path).context("character path has no M2 extension")?;
+    let bytes = chain.read(&resolved)?;
+    let skeleton = benilla_formats::parse_m2_skeleton(&bytes)?;
+    let animations = benilla_formats::parse_m2_animations(&bytes);
+    let idle = benilla_formats::parse_m2_playable_animation_lookup(&bytes)?
+        .first()
+        .map_or(0, |p| p.resolved_id);
+    publish_source_model(
+        Some(chain),
+        path,
+        assets,
+        &meshes,
+        &skeleton,
+        &animations,
+        idle,
+        true,
+        lights,
+        &HashMap::from([(body_key, body)]),
+        benilla_formats::parse_m2_global_sequence_bones(&bytes),
+        ModelSourceInfo::from_m2(&bytes)?,
+        None,
+    )
+}
+
+/// Retain a publication until its final scene instance has been removed.
+#[derive(Clone)]
+pub struct PublishedModel {
+    /// Source WMO group per original batch; M2 batches have no building group.
+    pub batch_groups: Arc<[Option<u16>]>,
+    pub handle: PrefabHandle,
+    pub clips: Vec<ModelClip>,
+    /// A published live pose hierarchy, distinct from the retained raw skeleton.
+    /// An elided static placement keeps sequence clocks without skin or bone nodes.
+    pub has_rig: bool,
+    /// Loader-idle sequence, after the file's PlayableAnimationLookup resolves id 0.
+    pub idle_sequence: Option<usize>,
+    pub path: String,
+    pub bounds_min: Vec3,
+    pub bounds_max: Vec3,
+    pub drawable_batches: usize,
+    /// Raw WoW-space header/sequence bounds, including on geometry-free effects.
+    pub authored_bounds: Option<benilla_formats::M2Bounds>,
+    /// Preserved source definitions. The viewer has not connected their simulation/draw yet.
+    pub particle_emitters: Arc<[benilla_formats::ParticleEmitterDef]>,
+    pub ribbon_emitters: Arc<[benilla_formats::RibbonEmitterDef]>,
+    pub(super) materials: Vec<(MaterialHandle, Arc<RenderSubmesh>)>,
+    source_batches: Vec<Arc<RenderSubmesh>>,
+    pub(super) global_bones: Vec<benilla_formats::GlobalSeqBone>,
+    pub(super) skeleton: Skeleton,
+    _lease: Arc<ModelLease>,
+}
+
+impl PublishedModel {
+    /// Reuse the positively decoded model skeleton/bounds for static source
+    /// lights. Only the raw light records still need reading from these bytes.
+    pub fn source_light_input(
+        &self,
+        bytes: &[u8],
+    ) -> crate::source_world_lights::StaticM2LightInput {
+        crate::source_world_lights::StaticM2LightInput {
+            bounds: self.authored_bounds.clone(),
+            lights: benilla_formats::parse_m2_lights(bytes)
+                .into_iter()
+                .map(|def| {
+                    let bone_pivot = usize::try_from(def.bone)
+                        .ok()
+                        .and_then(|i| self.skeleton.bones.get(i))
+                        .map_or([0.; 3], |b| b.pivot);
+                    crate::source_world_lights::DecodedModelLight { def, bone_pivot }
+                })
+                .collect(),
+        }
+    }
+    pub fn source_batch_shared(&self, index: usize) -> Option<Arc<RenderSubmesh>> {
+        self.source_batches.get(index).cloned()
+    }
+    pub fn source_batch(&self, index: usize) -> Option<&RenderSubmesh> {
+        self.source_batches.get(index).map(AsRef::as_ref)
+    }
+    pub fn set_source_origin(&self, assets: &AssetServer, origin: Vec3) {
+        for (handle, _) in &self.materials {
+            if let Some(material) = assets.materials.get(*handle) {
+                if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
+                    surface.set_source_origin(origin.extend(0.));
+                }
+            }
+        }
+    }
+
+    /// One caller-owned clock per host; separate hosts must clone materials before diverging.
+    pub fn material_clocks(&self) -> Vec<MaterialAnimation> {
+        self.materials
+            .iter()
+            .map(|(_, mesh)| {
+                MaterialAnimation::for_model(
+                    mesh,
+                    0.,
+                    crate::material_animation::ModelAnimationKind::PlacedDoodad,
+                    !self.clips.is_empty(),
+                    false,
+                )
+            })
+            .collect()
+    }
+
+    pub fn material_clocks_for(
+        &self,
+        kind: crate::material_animation::ModelAnimationKind,
+    ) -> Vec<MaterialAnimation> {
+        self.materials
+            .iter()
+            .map(|(_, mesh)| {
+                MaterialAnimation::for_model(mesh, 0., kind, !self.clips.is_empty(), false)
+            })
+            .collect()
+    }
+
+    pub fn update_materials(
+        &self,
+        assets: &AssetServer,
+        clocks: &mut [MaterialAnimation],
+        seconds: f64,
+        playing: Option<(usize, f32)>,
+    ) {
+        for ((handle, mesh), clock) in self.materials.iter().zip(clocks) {
+            let sample = clock.sample(
+                seconds,
+                HostFrame {
+                    playing,
+                    scene_seconds: Some(seconds),
+                },
+                true,
+                false,
+            );
+            if let Some(material) = assets.materials.get(*handle) {
+                if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
+                    apply_sample(surface, mesh, sample);
+                }
+            }
+        }
+    }
+}
+
+impl std::fmt::Debug for PublishedModel {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublishedModel")
+            .field("handle", &self.handle)
+            .field("path", &self.path)
+            .finish()
+    }
+}
+
+/// CPU Worker payloads enter the same raw-track publisher as direct MPQ loads.
+pub fn publish_model_scoped_source(
+    assets: &AssetServer,
+    model: &crate::DecodedModel,
+    lights: Arc<SourceLightBindings>,
+) -> Result<PublishedModel> {
+    publish_decoded_model(assets, model, Some(lights))
+}
+pub fn publish_model_scoped(
+    assets: &AssetServer,
+    model: &crate::DecodedModel,
+) -> Result<PublishedModel> {
+    publish_decoded_model(assets, model, None)
+}
+pub fn publish_appearance(
+    assets: &AssetServer,
+    appearance: &crate::NativeAppearance,
+) -> Result<PublishedModel> {
+    publish_model_scoped(assets, &appearance.decoded)
+}
+pub fn publish_model(assets: &AssetServer, model: &crate::DecodedModel) -> Result<PrefabHandle> {
+    let mut published = publish_model_scoped(assets, model)?;
+    if let Some(lease) = Arc::get_mut(&mut published._lease) {
+        lease.permanent = true;
+    }
+    Ok(published.handle)
+}
+pub fn publish_decoded_model(
+    assets: &AssetServer,
+    model: &crate::DecodedModel,
+    lights: Option<Arc<SourceLightBindings>>,
+) -> Result<PublishedModel> {
+    let raw = model.source_rig.as_deref();
+    ensure!(
+        model.bones.is_empty() || raw.is_some(),
+        "model has sampled bones without a canonical source rig"
+    );
+    let mut skeleton = raw.map_or_else(Skeleton::default, |r| r.skeleton.clone());
+    let has_rig = model.metadata["menilla_pose_rig"]
+        .as_bool()
+        .unwrap_or(!model.bones.is_empty());
+    if has_rig && skeleton.bones.len() != model.bones.len() {
+        skeleton.bones = model
+            .bones
+            .iter()
+            .enumerate()
+            .map(|(index, bone)| {
+                if let Some(source) = raw.and_then(|r| r.skeleton.bones.get(index)) {
+                    return Ok(source.clone());
+                }
+                let mut pivot = bone.translation;
+                let mut parent = bone.parent;
+                let mut depth = 0;
+                while let Some(p) = parent {
+                    ensure!(
+                        p < model.bones.len() && depth < model.bones.len(),
+                        "invalid decoded bone parent"
+                    );
+                    pivot += model.bones[p].translation;
+                    parent = model.bones[p].parent;
+                    depth += 1;
+                }
+                Ok(benilla_formats::SkeletonBone {
+                    parent: bone.parent.map_or(-1, |p| p as i16),
+                    pivot: crate::myth_to_wow(pivot),
+                    key_bone: -1,
+                    billboard: bone.billboard,
+                    parent_arm: bone.parent_arm,
+                })
+            })
+            .collect::<Result<_>>()?;
+    }
+    let mut meshes = model.meshes.clone();
+    for mesh in &mut meshes {
+        for p in &mut mesh.positions {
+            *p = crate::myth_to_wow(Vec3::from(*p));
+        }
+        for n in &mut mesh.normals {
+            *n = crate::myth_to_wow(Vec3::from(*n));
+        }
+    }
+    let textures = model
+        .textures
+        .iter()
+        .map(|(name, t)| {
+            (
+                name.clone(),
+                benilla_formats::BlpMipChain {
+                    width: t.width,
+                    height: t.height,
+                    texels: benilla_formats::BlpTexels::Rgba8Unorm,
+                    mips: t.mips.clone(),
+                },
+            )
+        })
+        .collect();
+    let path = model.metadata["source_m2"]
+        .as_str()
+        .or_else(|| model.metadata["source"].as_str())
+        .or_else(|| model.metadata["identity"].as_str())
+        .unwrap_or("decoded_model");
+    let animations = raw.map_or(&[][..], |r| r.animations.as_slice());
+    let globals = raw.map_or_else(Vec::new, |r| r.globals.clone());
+    let bounds = model
+        .metadata
+        .get("source_model_bounds")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok());
+    publish_source_model(
+        None,
+        path,
+        assets,
+        &meshes,
+        &skeleton,
+        animations,
+        model.metadata["menilla_idle_animation"]
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok())
+            .unwrap_or_else(|| {
+                let idle = model.metadata["clips"]["idle"].as_str();
+                model.metadata["validation"]["animations"]
+                    .as_array()
+                    .and_then(|rows| rows.iter().find(|row| row["name"].as_str() == idle))
+                    .and_then(|row| row["animation_id"].as_u64())
+                    .map_or(0, |v| v as u16)
+            }),
+        has_rig,
+        lights,
+        &textures,
+        globals,
+        model
+            .source_info
+            .as_deref()
+            .cloned()
+            .unwrap_or_else(|| ModelSourceInfo {
+                bounds,
+                ..Default::default()
+            }),
+        Some(model),
+    )
+}
+
+pub(super) fn apply_sample(
+    surface: &WowSurfaceMaterial,
+    mesh: &RenderSubmesh,
+    sample: crate::material_animation::MaterialSample,
+) {
+    apply_sample_with_pipeline(surface, mesh, sample, true);
+}
+
+pub(super) fn apply_sample_with_pipeline(
+    surface: &WowSurfaceMaterial,
+    mesh: &RenderSubmesh,
+    sample: crate::material_animation::MaterialSample,
+    publish_pipeline: bool,
+) {
+    let mut tint = surface.tint();
+    tint.x = sample.tint[0];
+    tint.y = sample.tint[1];
+    tint.z = sample.tint[2];
+    surface.set_tint(tint);
+    surface.set_instance(Vec3::ONE.extend(sample.alpha));
+    let contract = crate::model_material::ModelMaterialContract::from_mesh(
+        mesh,
+        crate::model_material::MaterialContext {
+            fade_variant: sample.alpha < 1.,
+            ..Default::default()
+        },
+    );
+    let mut modes = surface.modes();
+    modes.x = f32::from(contract.markers());
+    surface.set_modes(modes);
+    if publish_pipeline {
+        let mut settings = surface.settings_mut();
+        settings.alpha_mode = match contract.alpha_lane {
+            crate::model_material::AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
+            crate::model_material::AlphaLane::Mask => myth::resources::AlphaMode::Mask,
+            crate::model_material::AlphaLane::Blend => myth::resources::AlphaMode::Blend,
+        };
+        settings.blend_state = contract.blend.gpu_state();
+        settings.depth_write = contract.depth_write;
+    }
+    surface.set_uv_offset(Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.));
+    surface.set_uv_affine(Vec4::from_array(sample.uv_affine));
+}
+
+struct ModelLease {
+    permanent: bool,
+    prefabs: Weak<AssetStorage<PrefabHandle, SharedPrefab>>,
+    geometries: Weak<AssetStorage<GeometryHandle, Geometry>>,
+    materials: Weak<AssetStorage<MaterialHandle, Material>>,
+    images: Weak<AssetStorage<ImageHandle, Image>>,
+    textures: Weak<AssetStorage<TextureHandle, Texture>>,
+    prefab: Option<PrefabHandle>,
+    geometry_ids: Vec<GeometryHandle>,
+    material_ids: Vec<MaterialHandle>,
+    image_ids: Vec<ImageHandle>,
+    texture_ids: Vec<TextureHandle>,
+}
+impl ModelLease {
+    fn new(assets: &AssetServer) -> Self {
+        Self {
+            permanent: false,
+            prefabs: Arc::downgrade(&assets.prefabs),
+            geometries: Arc::downgrade(&assets.geometries),
+            materials: Arc::downgrade(&assets.materials),
+            images: Arc::downgrade(&assets.images),
+            textures: Arc::downgrade(&assets.textures),
+            prefab: None,
+            geometry_ids: vec![],
+            material_ids: vec![],
+            image_ids: vec![],
+            texture_ids: vec![],
+        }
+    }
+}
+impl Drop for ModelLease {
+    fn drop(&mut self) {
+        if self.permanent {
+            return;
+        }
+        if let (Some(store), Some(handle)) = (self.prefabs.upgrade(), self.prefab) {
+            store.remove(handle);
+        }
+        if let Some(store) = self.geometries.upgrade() {
+            for handle in &self.geometry_ids {
+                store.remove(*handle);
+            }
+        }
+        if let Some(store) = self.materials.upgrade() {
+            for handle in &self.material_ids {
+                store.remove(*handle);
+            }
+        }
+        if let Some(store) = self.textures.upgrade() {
+            for handle in &self.texture_ids {
+                store.remove(*handle);
+            }
+        }
+        if let Some(store) = self.images.upgrade() {
+            for handle in &self.image_ids {
+                store.remove(*handle);
+            }
+        }
+    }
+}
+
+pub fn load_model(chain: &mut Chain, path: &str, assets: &AssetServer) -> Result<PublishedModel> {
+    load_model_with_lighting(chain, path, assets, &[], None)
+}
+
+pub fn load_model_with_skins(
+    chain: &mut Chain,
+    path: &str,
+    assets: &AssetServer,
+    skins: &[Option<String>],
+) -> Result<PublishedModel> {
+    load_model_with_lighting(chain, path, assets, skins, None)
+}
+
+/// The world supplies one source lighting domain. No map or game preset is inferred here.
+pub fn load_model_with_lighting(
+    chain: &Chain,
+    path: &str,
+    assets: &AssetServer,
+    skins: &[Option<String>],
+    lights: Option<Arc<SourceLightBindings>>,
+) -> Result<PublishedModel> {
+    load_model_for_usage(chain, path, assets, skins, lights, false)
+}
+
+/// A placed MDDF/MODD uses the source doodad content gate. Actors and model
+/// previews retain load_model_with_lighting's full rig and selectable clips.
+pub fn load_doodad_model_with_lighting(
+    chain: &Chain,
+    path: &str,
+    assets: &AssetServer,
+    skins: &[Option<String>],
+    lights: Option<Arc<SourceLightBindings>>,
+) -> Result<PublishedModel> {
+    load_model_for_usage(chain, path, assets, skins, lights, true)
+}
+
+type SourceModelInput = (
+    Vec<RenderSubmesh>,
+    Skeleton,
+    Vec<ModelAnimation>,
+    u16,
+    Vec<benilla_formats::GlobalSeqBone>,
+    ModelSourceInfo,
+);
+fn read_model_source(
+    chain: &Chain,
+    path: &str,
+    skins: &[Option<String>],
+) -> Result<SourceModelInput> {
+    let is_wmo = path.to_ascii_lowercase().ends_with(".wmo");
+    let mut batch_groups = Vec::new();
+    let meshes = if is_wmo {
+        let root_path = path.to_ascii_lowercase();
+        let root = benilla_formats::parse_wmo_root(&chain.read(&root_path)?)?;
+        let stem = root_path.strip_suffix(".wmo").unwrap_or(&root_path);
+        let mut meshes = Vec::new();
+        for group in 0..root.group_count() {
+            let group_path = format!("{stem}_{group:03}.wmo");
+            let Ok(bytes) = chain.read(&group_path) else {
+                continue;
+            };
+            let mut parts = benilla_formats::wmo_group_submeshes(&bytes, &root)?;
+            for part in &mut parts {
+                part.wmo_group = Some(group as u16);
+            }
+            batch_groups.extend(std::iter::repeat_n(Some(group as u16), parts.len()));
+            meshes.extend(parts);
+        }
+        meshes
+    } else {
+        let resolved =
+            benilla_formats::m2_file_name(path).context("model path has no M2 extension")?;
+        let directory = resolved
+            .rsplit_once(['\\', '/'])
+            .map_or("", |(parent, _)| parent);
+        benilla_formats::parse_m2_render_submeshes(&chain.read(&resolved)?, directory, skins)?
+    };
+    let (skeleton, animations, idle_animation, global_bones, source) = if is_wmo {
+        (
+            Skeleton::default(),
+            vec![],
+            0,
+            vec![],
+            ModelSourceInfo {
+                batch_groups,
+                ..Default::default()
+            },
+        )
+    } else {
+        let resolved =
+            benilla_formats::m2_file_name(path).context("model path has no M2 extension")?;
+        let bytes = chain.read(&resolved)?;
+        (
+            benilla_formats::parse_m2_skeleton(&bytes)?,
+            benilla_formats::parse_m2_animations(&bytes),
+            benilla_formats::parse_m2_playable_animation_lookup(&bytes)?
+                .first()
+                .map_or(0, |p| p.resolved_id),
+            benilla_formats::parse_m2_global_sequence_bones(&bytes),
+            ModelSourceInfo::from_m2(&bytes)?,
+        )
+    };
+    Ok((
+        meshes,
+        skeleton,
+        animations,
+        idle_animation,
+        global_bones,
+        source,
+    ))
+}
+
+/// Canonical CPU preparation for a loader Worker. It shares the direct viewer loader.
+pub fn decode_model(
+    chain: &Chain,
+    path: &str,
+    skins: &[Option<String>],
+    placed_doodad: bool,
+) -> Result<crate::DecodedModel> {
+    let (meshes, skeleton, animations, idle, globals, source) =
+        read_model_source(chain, path, skins)?;
+    let has_rig = !placed_doodad || doodad_needs_rig(&skeleton, &animations, idle, &globals);
+    let rig = Some(crate::ModelRig {
+        skeleton: &skeleton,
+        globals: &globals,
+        animations: animations
+            .iter()
+            .map(|a| (format!("anim_{}_seq_{}", a.anim_id, a.seq_index), a))
+            .collect(),
+    });
+    let mut decoded = crate::decoded::decode_model_meshes_for_usage(
+        chain,
+        &meshes,
+        rig,
+        &HashMap::new(),
+        has_rig,
+        false,
+    )?;
+    decoded.metadata["menilla_idle_animation"] = serde_json::json!(idle);
+    decoded.metadata["source"] = serde_json::json!(path);
+    decoded.metadata["source_archive"] = serde_json::json!(
+        chain
+            .find_file_archive(path)
+            .map(|p| p.display().to_string())
+    );
+    decoded.source_info = Some(Arc::new(source));
+    let resolved = benilla_formats::m2_file_name(path);
+    if let Some(resolved) = resolved {
+        let bytes = chain.read(&resolved)?;
+        let light = crate::decoded::model_lighting_metadata(&bytes, &skeleton);
+        decoded
+            .metadata
+            .as_object_mut()
+            .expect("model metadata")
+            .extend(light.as_object().expect("source light metadata").clone());
+        let animation = benilla_formats::doodad_animation::DoodadAnimation::read(&bytes)?;
+        crate::source_model_bounds::publish(
+            &mut decoded.metadata,
+            crate::source_model_bounds::source_bound(
+                &animation.clips,
+                &animation.playable_lookup,
+                &meshes,
+            ),
+        );
+        if animation.needs_host() {
+            decoded.metadata["source_doodad_animation"] = serde_json::to_value(animation)?;
+        }
+    } else {
+        crate::source_model_bounds::publish(
+            &mut decoded.metadata,
+            crate::source_model_bounds::source_bound(&[], &[], &meshes),
+        );
+    }
+    Ok(decoded)
+}
+
+fn load_model_for_usage(
+    chain: &Chain,
+    path: &str,
+    assets: &AssetServer,
+    skins: &[Option<String>],
+    lights: Option<Arc<SourceLightBindings>>,
+    placed_doodad: bool,
+) -> Result<PublishedModel> {
+    let (meshes, skeleton, animations, idle_animation, global_bones, source) =
+        read_model_source(chain, path, skins)?;
+    let has_rig =
+        !placed_doodad || doodad_needs_rig(&skeleton, &animations, idle_animation, &global_bones);
+    publish_source_model(
+        Some(chain),
+        path,
+        assets,
+        &meshes,
+        &skeleton,
+        &animations,
+        idle_animation,
+        has_rig,
+        lights,
+        &HashMap::new(),
+        global_bones,
+        source,
+        None,
+    )
+}
+
+/// Pinned m2.rs first_seq / doodad_anim::classify: the loader-idle poses bones,
+/// or a global sequence drives them. Merely having clock-only clips is no rig.
+fn doodad_needs_rig(
+    skeleton: &Skeleton,
+    animations: &[ModelAnimation],
+    idle_animation: u16,
+    global_bones: &[benilla_formats::GlobalSeqBone],
+) -> bool {
+    !skeleton.bones.is_empty()
+        && (animations
+            .iter()
+            .any(|a| a.anim_id == idle_animation && !a.is_rest_pose())
+            || !global_bones.is_empty()
+            // This backend currently expresses camera-facing/parent-frame
+            // batches through palette writers, not the source rigless card
+            // form. Keep those live until that form has its own publication.
+            || skeleton
+                .bones
+                .iter()
+                .any(|b| b.billboard.is_some() || b.parent_arm.is_some()))
+}
+
+fn publish_source_model(
+    chain: Option<&Chain>,
+    path: &str,
+    assets: &AssetServer,
+    meshes: &[RenderSubmesh],
+    skeleton: &Skeleton,
+    animations: &[ModelAnimation],
+    idle_animation: u16,
+    has_rig: bool,
+    lights: Option<Arc<SourceLightBindings>>,
+    overrides: &HashMap<String, benilla_formats::BlpMipChain>,
+    global_bones: Vec<benilla_formats::GlobalSeqBone>,
+    source: ModelSourceInfo,
+    prepared: Option<&crate::DecodedModel>,
+) -> Result<PublishedModel> {
+    let mut lease = ModelLease::new(assets);
+    let mut prefab = Prefab::new();
+    let mut root = PrefabNode::new();
+    root.name = Some("model_root".into());
+    prefab.nodes.push(root);
+    prefab.root_indices.push(0);
+    let mut textures = HashMap::new();
+    let mut materials = Vec::new();
+    let mut bounds_min = Vec3::splat(f32::INFINITY);
+    let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
+    let source_batches: Vec<_> = meshes.iter().cloned().map(Arc::new).collect();
+    for (batch, mesh) in meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| !m.positions.is_empty() && !m.indices.is_empty())
+    {
+        ensure!(
+            mesh.positions.len() == mesh.uvs.len()
+                && mesh
+                    .indices
+                    .iter()
+                    .all(|i| (*i as usize) < mesh.positions.len()),
+            "invalid {path} batch {batch}"
+        );
+        let positions: Vec<_> = mesh
+            .positions
+            .iter()
+            .map(|p| {
+                let p = crate::wow_to_myth(*p);
+                bounds_min = bounds_min.min(p);
+                bounds_max = bounds_max.max(p);
+                p.to_array()
+            })
+            .collect();
+        let mut geometry = Geometry::new();
+        geometry.set_attribute(
+            "position",
+            Attribute::new_planar(&positions, wgpu::VertexFormat::Float32x3),
+        );
+        geometry.set_attribute(
+            "uv",
+            Attribute::new_planar(&mesh.uvs, wgpu::VertexFormat::Float32x2),
+        );
+        geometry.set_indices_u32(&mesh.indices);
+        if mesh.normals.len() == positions.len() {
+            let normals: Vec<_> = mesh
+                .normals
+                .iter()
+                .map(|n| crate::wow_to_myth(*n).to_array())
+                .collect();
+            geometry.set_attribute(
+                "normal",
+                Attribute::new_planar(&normals, wgpu::VertexFormat::Float32x3),
+            );
+        } else {
+            geometry.compute_vertex_normals();
+        }
+        if mesh.vertex_colors.len() == positions.len() {
+            geometry.set_attribute(
+                "color",
+                Attribute::new_planar(&mesh.vertex_colors, wgpu::VertexFormat::Float32x4),
+            );
+        }
+        let skinned = has_rig
+            && !skeleton.bones.is_empty()
+            && mesh.joints.len() == positions.len()
+            && mesh.weights.len() == positions.len();
+        if skinned {
+            ensure!(
+                mesh.joints.iter().zip(&mesh.weights).all(|(j, w)| j
+                    .iter()
+                    .zip(w)
+                    .all(|(j, w)| *w == 0. || (*j as usize) < skeleton.bones.len())),
+                "out-of-range skin joint in {path}"
+            );
+            geometry.set_attribute(
+                "joints",
+                Attribute::new_planar(&mesh.joints, wgpu::VertexFormat::Uint16x4),
+            );
+            geometry.set_attribute(
+                "weights",
+                Attribute::new_planar(&mesh.weights, wgpu::VertexFormat::Float32x4),
+            );
+        }
+        let geometry = assets.geometries.add(geometry);
+        lease.geometry_ids.push(geometry);
+        let contract = crate::model_material::ModelMaterialContract::from_mesh(
+            mesh,
+            crate::model_material::MaterialContext {
+                batch_order: batch.min(u16::MAX as usize) as u16,
+                ..Default::default()
+            },
+        );
+        let mut surface = WowSurfaceMaterial::from_contract(&contract);
+        if let Some(light) = &lights {
+            surface = surface.with_source_lighting(Arc::clone(light));
+        }
+        if let Some(name) = &mesh.texture {
+            surface.set_map(Some(publish_texture(
+                chain,
+                assets,
+                name,
+                mesh.wrap_x,
+                mesh.wrap_y,
+                &mut lease,
+                &mut textures,
+                overrides,
+            )?));
+        }
+        if let Some(stage) = crate::model_material::accepted_stage1(mesh) {
+            if let Some(name) = &stage.texture {
+                surface.set_stage1_map(Some(publish_texture(
+                    chain,
+                    assets,
+                    name,
+                    stage.wrap_x,
+                    stage.wrap_y,
+                    &mut lease,
+                    &mut textures,
+                    overrides,
+                )?));
+            }
+        }
+        let material = assets.materials.add(Material::new_custom(surface));
+        lease.material_ids.push(material);
+        materials.push((material, source_batches[batch].clone()));
+        let mut node = PrefabNode::new();
+        node.name = Some(format!("batch_{batch}_geoset_{}", mesh.geoset_id));
+        node.mesh = Some(Mesh::new(geometry, material));
+        node.skin_index = skinned.then_some(0);
+        node.is_split_primitive = true;
+        let index = prefab.nodes.len();
+        prefab.nodes.push(node);
+        prefab.nodes[0].children_indices.push(index);
+    }
+    // Source effects and invisible helpers can validly have no render batches.
+    // Retain their authored bounds, skeleton and effects without inventing a mesh.
+    if lease.geometry_ids.is_empty() {
+        let (a, b) = source.bounds.map_or((Vec3::ZERO, Vec3::ZERO), |bounds| {
+            (
+                crate::wow_to_myth(bounds.bbox_min),
+                crate::wow_to_myth(bounds.bbox_max),
+            )
+        });
+        ensure!(
+            a.is_finite() && b.is_finite(),
+            "{path} has nonfinite authored bounds"
+        );
+        bounds_min = a.min(b);
+        bounds_max = a.max(b);
+    }
+    let bone_start = prefab.nodes.len();
+    let mut clips = publish_rig(&mut prefab, skeleton, animations, has_rig)?;
+    if let Some(prepared) = prepared {
+        if let Some(skin) = prefab.skeletons.first_mut() {
+            skin.inverse_bind_matrices = prepared
+                .bones
+                .iter()
+                .map(|b| Affine3A::from_mat4(b.inverse_bind))
+                .collect();
+            for (index, bone) in prepared.bones.iter().enumerate() {
+                prefab.nodes[bone_start + index].name = Some(bone.name.clone());
+                prefab.nodes[bone_start + index].transform.position = bone.translation;
+            }
+        }
+        if let Some(rows) = prepared.metadata["validation"]["animations"].as_array() {
+            for (clip, animation) in clips.iter_mut().zip(&mut prefab.animations) {
+                if let Some(name) = rows
+                    .iter()
+                    .find(|row| row["sequence_index"].as_u64() == Some(clip.sequence as u64))
+                    .and_then(|row| row["name"].as_str())
+                {
+                    clip.name = name.to_owned();
+                    animation.name = name.to_owned();
+                }
+            }
+        }
+    }
+    let idle_sequence = clips
+        .iter()
+        .find(|clip| clip.anim_id == idle_animation)
+        .or_else(|| clips.first())
+        .map(|clip| clip.sequence);
+    let handle = assets.prefabs.add(Arc::new(prefab));
+    lease.prefab = Some(handle);
+    Ok(PublishedModel {
+        batch_groups: source.batch_groups.into(),
+        handle,
+        clips,
+        has_rig: has_rig && !skeleton.bones.is_empty(),
+        idle_sequence,
+        path: path.into(),
+        bounds_min,
+        bounds_max,
+        drawable_batches: materials.len(),
+        authored_bounds: source.bounds,
+        particle_emitters: source.particles,
+        ribbon_emitters: source.ribbons,
+        materials,
+        source_batches,
+        global_bones,
+        skeleton: skeleton.clone(),
+        _lease: Arc::new(lease),
+    })
+}
+
+fn publish_texture(
+    chain: Option<&Chain>,
+    assets: &AssetServer,
+    name: &str,
+    wrap_x: bool,
+    wrap_y: bool,
+    lease: &mut ModelLease,
+    cache: &mut HashMap<(String, bool, bool), TextureHandle>,
+    overrides: &HashMap<String, benilla_formats::BlpMipChain>,
+) -> Result<TextureHandle> {
+    let key = (name.to_owned(), wrap_x, wrap_y);
+    if let Some(handle) = cache.get(&key) {
+        return Ok(*handle);
+    }
+    let source = if let Some(composite) = overrides.get(name) {
+        composite.clone()
+    } else {
+        benilla_formats::blp_bytes_to_mip_chain(
+            &chain
+                .context("prepared model texture was not decoded")?
+                .read(name)
+                .with_context(|| format!("reading model texture {name}"))?,
+        )?
+    }
+    .into_rgba8();
+    ensure!(!source.mips.is_empty(), "{name}: no authored mip levels");
+    let mut image = Image::new(
+        source.width,
+        source.height,
+        1,
+        ImageDimension::D2,
+        PixelFormat::Rgba8Unorm,
+        Some(source.mips.concat()),
+    );
+    image.mip_level_count = source.mips.len() as u32;
+    let image = assets.images.add(image);
+    lease.image_ids.push(image);
+    let mut texture = Texture::new_2d(Some(name), image);
+    texture.color_space = ColorSpace::Linear;
+    texture.generate_mipmaps = false;
+    texture.sampler.address_mode_u = if wrap_x {
+        wgpu::AddressMode::Repeat
+    } else {
+        wgpu::AddressMode::ClampToEdge
+    };
+    texture.sampler.address_mode_v = if wrap_y {
+        wgpu::AddressMode::Repeat
+    } else {
+        wgpu::AddressMode::ClampToEdge
+    };
+    let texture = assets.textures.add(texture);
+    lease.texture_ids.push(texture);
+    cache.insert(key, texture);
+    Ok(texture)
+}
+
+fn publish_rig(
+    prefab: &mut Prefab,
+    skeleton: &Skeleton,
+    animations: &[ModelAnimation],
+    has_rig: bool,
+) -> Result<Vec<ModelClip>> {
+    if !has_rig || skeleton.bones.is_empty() {
+        // The sequence still carries material/FX/event time. Empty target
+        // lists create a clock-only mixer, without inventing a pose hierarchy.
+        return Ok(animations
+            .iter()
+            .map(|animation| publish_sequence(prefab, animation, vec![], vec![]))
+            .collect());
+    }
+    let bone_start = prefab.nodes.len();
+    let pivots: Vec<_> = skeleton
+        .bones
+        .iter()
+        .map(|bone| crate::wow_to_myth(bone.pivot))
+        .collect();
+    let mut rest = Vec::new();
+    for (i, bone) in skeleton.bones.iter().enumerate() {
+        let parent = usize::try_from(bone.parent).ok();
+        ensure!(
+            parent.is_none_or(|p| p < skeleton.bones.len() && p != i),
+            "invalid M2 parent"
+        );
+        let offset = pivots[i] - parent.map_or(Vec3::ZERO, |p| pivots[p]);
+        rest.push(offset);
+        let mut node = PrefabNode::new();
+        node.name = Some(format!("m2_bone_{i}"));
+        node.transform.position = offset;
+        prefab.nodes.push(node);
+    }
+    for (i, bone) in skeleton.bones.iter().enumerate() {
+        let parent = usize::try_from(bone.parent)
+            .ok()
+            .map_or(0, |p| bone_start + p);
+        prefab.nodes[parent].children_indices.push(bone_start + i);
+    }
+    // Descriptor nodes carry the source affine palette flags through prefab instantiation.
+    for (i, bone) in skeleton.bones.iter().enumerate() {
+        if bone.billboard.is_none() && bone.parent_arm.is_none() {
+            continue;
+        }
+        let kind = bone
+            .billboard
+            .map_or("None".to_owned(), |k| format!("{k:?}"));
+        let flags = bone.parent_arm.map_or(0, |arm| {
+            u8::from(arm.ignore_translate)
+                | match arm.basis {
+                    benilla_formats::ParentBasis::Keep => 0,
+                    benilla_formats::ParentBasis::UnitNormalize => 2,
+                    benilla_formats::ParentBasis::RootDirection => 4,
+                    benilla_formats::ParentBasis::RootBasis => 6,
+                }
+        });
+        let mut descriptor = PrefabNode::new();
+        descriptor.name = Some(format!("wow_palette_{i}_{kind}_{flags}"));
+        descriptor.transform.position = rest[i];
+        let node = prefab.nodes.len();
+        prefab.nodes.push(descriptor);
+        prefab.nodes[bone_start + i].children_indices.push(node);
+    }
+    prefab.skeletons.push(PrefabSkeleton {
+        name: "M2_rig".into(),
+        root_bone_index: skeleton
+            .bones
+            .iter()
+            .position(|b| b.parent < 0)
+            .unwrap_or(0),
+        bone_indices: (bone_start..bone_start + skeleton.bones.len()).collect(),
+        inverse_bind_matrices: pivots
+            .iter()
+            .map(|p| Affine3A::from_translation(-*p))
+            .collect(),
+    });
+    let basis = Quat::from_mat3(&Mat3::from_cols(-Vec3::Z, -Vec3::X, Vec3::Y));
+    let mut clips = Vec::new();
+    for animation in animations {
+        let mut tracks = Vec::new();
+        let mut targets = Vec::new();
+        for keys in &animation.bones {
+            let bone = keys.bone as usize;
+            ensure!(bone < skeleton.bones.len(), "invalid animated bone");
+            let mut path = vec![format!("m2_bone_{bone}")];
+            let mut parent = skeleton.bones[bone].parent;
+            let mut depth = 0;
+            while let Ok(p) = usize::try_from(parent) {
+                ensure!(depth < skeleton.bones.len(), "cyclic M2 parent chain");
+                path.push(format!("m2_bone_{p}"));
+                parent = skeleton.bones[p].parent;
+                depth += 1;
+            }
+            path.push("model_root".into());
+            path.reverse();
+            let mut add = |target, data| {
+                tracks.push(Track {
+                    meta: TrackMeta {
+                        path: path.clone(),
+                        target,
+                    },
+                    data,
+                });
+                targets.push(bone_start + bone);
+            };
+            if !keys.translation.is_empty() {
+                add(
+                    TargetPath::Translation,
+                    TrackData::Vector3(KeyframeTrack::new(
+                        keys.translation.iter().map(|(t, _)| *t).collect(),
+                        keys.translation
+                            .iter()
+                            .map(|(_, v)| rest[bone] + crate::wow_to_myth(*v))
+                            .collect(),
+                        InterpolationMode::Linear,
+                    )),
+                );
+            }
+            if !keys.rotation.is_empty() {
+                add(
+                    TargetPath::Rotation,
+                    TrackData::Quaternion(KeyframeTrack::new(
+                        keys.rotation.iter().map(|(t, _)| *t).collect(),
+                        keys.rotation
+                            .iter()
+                            .map(|(_, v)| basis * Quat::from_array(*v) * basis.inverse())
+                            .collect(),
+                        InterpolationMode::Linear,
+                    )),
+                );
+            }
+            if !keys.scale.is_empty() {
+                add(
+                    TargetPath::Scale,
+                    TrackData::Vector3(KeyframeTrack::new(
+                        keys.scale.iter().map(|(t, _)| *t).collect(),
+                        keys.scale
+                            .iter()
+                            .map(|(_, v)| Vec3::new(v[1], v[2], v[0]))
+                            .collect(),
+                        InterpolationMode::Linear,
+                    )),
+                );
+            }
+        }
+        clips.push(publish_sequence(prefab, animation, tracks, targets));
+    }
+    Ok(clips)
+}
+
+fn publish_sequence(
+    prefab: &mut Prefab,
+    animation: &ModelAnimation,
+    tracks: Vec<Track>,
+    targets: Vec<usize>,
+) -> ModelClip {
+    let name = format!("anim_{}_seq_{}", animation.anim_id, animation.seq_index);
+    let mut clip = AnimationClip::new(name.clone(), tracks);
+    clip.duration = animation.duration;
+    clip.events = animation
+        .events
+        .iter()
+        .map(|e| AnimationEvent::new(e.time, String::from_utf8_lossy(&e.ident)))
+        .collect();
+    prefab.animations.push(clip);
+    prefab.animation_target_nodes.push(targets);
+    ModelClip {
+        name,
+        anim_id: animation.anim_id,
+        sequence: animation.seq_index,
+        duration: animation.duration,
+        looping: animation.looping,
+        events: animation.events.clone(),
+    }
+}
+
+#[cfg(test)]
+mod doodad_rig_tests {
+    use super::*;
+
+    #[test]
+    fn placed_rest_pose_keeps_event_clock_without_a_rig_and_preserves_live_exceptions() {
+        let mut skeleton = Skeleton {
+            bones: vec![benilla_formats::SkeletonBone {
+                parent: -1,
+                pivot: [0.; 3],
+                key_bone: -1,
+                billboard: None,
+                parent_arm: None,
+            }],
+        };
+        let mut idle = ModelAnimation {
+            anim_id: 0,
+            seq_index: 3,
+            start_ms: 0,
+            end_ms: 1000,
+            duration: 1.,
+            looping: true,
+            move_speed: 0.,
+            blend_time: 0.,
+            bounds_center: [0.; 3],
+            bounds_radius: 1.,
+            bounds_min: [-1.; 3],
+            bounds_max: [1.; 3],
+            frequency: 1,
+            min_replay: 0,
+            max_replay: 0,
+            bones: vec![],
+            events: vec![benilla_formats::AnimEvent {
+                time: 0.25,
+                ident: *b"$SND",
+                data: 7,
+                bone: 0,
+                position: [0.; 3],
+            }],
+        };
+        assert!(!doodad_needs_rig(&skeleton, &[idle.clone()], 0, &[]));
+        let mut prefab = Prefab::new();
+        prefab.nodes.push(PrefabNode::new());
+        let clocks = publish_rig(&mut prefab, &skeleton, &[idle.clone()], false).unwrap();
+        assert_eq!(prefab.nodes.len(), 1);
+        assert!(prefab.skeletons.is_empty());
+        assert_eq!(clocks[0].sequence, 3);
+        assert_eq!(clocks[0].events[0].data, 7);
+        assert_eq!(prefab.animations[0].duration, 1.);
+        assert!(prefab.animations[0].tracks.is_empty());
+        assert!(prefab.animation_target_nodes[0].is_empty());
+
+        // An off-rest constant poses a live rig. Other selectable sequences
+        // do not change the placed model's loader-idle content gate.
+        idle.bones.push(benilla_formats::BoneKeys {
+            bone: 0,
+            translation: vec![(0., [1., 0., 0.])],
+            rotation: vec![],
+            scale: vec![],
+        });
+        assert!(doodad_needs_rig(&skeleton, &[idle.clone()], 0, &[]));
+        assert!(!doodad_needs_rig(&skeleton, &[idle], 4, &[]));
+        let globals = [benilla_formats::GlobalSeqBone {
+            bone: 0,
+            translation: Some(benilla_formats::GlobalSeqChannel {
+                period_ms: 1000,
+                keys: vec![(0, [0.; 3])],
+            }),
+            rotation: None,
+            scale: None,
+        }];
+        assert!(doodad_needs_rig(&skeleton, &[], 0, &globals));
+        skeleton.bones[0].billboard = Some(benilla_formats::BillboardKind::Spherical);
+        assert!(doodad_needs_rig(&skeleton, &[], 0, &[]));
+        skeleton.bones[0].billboard = None;
+        skeleton.bones[0].parent_arm = Some(benilla_formats::ParentArm {
+            ignore_translate: true,
+            basis: benilla_formats::ParentBasis::Keep,
+        });
+        assert!(doodad_needs_rig(&skeleton, &[], 0, &[]));
+    }
+}

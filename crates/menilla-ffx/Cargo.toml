@@ -1,0 +1,15 @@
+[package]
+name = "menilla-ffx"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared source FFX GPU and Myth render-graph backend without WoW transport types"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytemuck.workspace = true
+anyhow.workspace = true
+wgpu = "29.0.4"
+myth.workspace = true

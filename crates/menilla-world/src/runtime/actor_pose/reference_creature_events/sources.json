@@ -1,0 +1,11 @@
+{
+  "pin": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "source": "crates/benilla-app/src/creature_anim/events.rs",
+  "git_blob": "c9b54ef25bf7047f81fdde8ce3b4a95871be7312",
+  "sha256": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+  "functions": {
+    "advance_track": "ca0bda3903e0e5577c4fee94bcb7f1d390baea939e7c08f804fccaa75aceb18d",
+    "scan_events": "75589dbc94531bdcc9170980002b12ca97a8bace7133fa592aeff7981c22224e"
+  },
+  "adaptation": "Algorithm bodies unchanged; test-local storage, point and trace sink. Event selection/window/order are original. World position and ECS schedule excluded."
+}

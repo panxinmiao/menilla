@@ -1,0 +1,97 @@
+{
+  "workspace_baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "semantics": "world portal/liquid source mechanisms unchanged between 7a403d05 and pinned baseline; backend schemas relocated without serialization",
+  "source_revision": "83703b0565c829d205fead65fe4e9d03eee62d49",
+  "files": [
+    {
+      "source": "myth_wow_formats\\src\\environment.rs",
+      "source_sha256": "8243dc6b2eea9b64b7d3363e4e0a125cfc4c1a2617d92ad84fbe2b7c8edc61dd",
+      "target": "environment_data.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\body.rs",
+      "source_sha256": "c8285fb7799bdb6a32758c33b50707789fd917072ac67db8bd786649592551c5",
+      "target": "source_wmo_portal\\body.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\column_grid.rs",
+      "source_sha256": "4940ec7c8509e4a64dbe7af1bfcc660dbe14303da41589957ef061c23fd65d76",
+      "target": "source_wmo_portal\\column_grid.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\frustum.rs",
+      "source_sha256": "2b0ffcec6110a252dc40441db264b103639c3f5cdc750540f967ab75c04837a3",
+      "target": "source_wmo_portal\\frustum.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\lighting.rs",
+      "source_sha256": "3ca09304dd824e29f050dd3c48a07d36ce03ecba04ed65d6a21d4cd03b491a0c",
+      "target": "source_wmo_portal\\lighting.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\mod.rs",
+      "source_sha256": "1e426b05d57b7c35667003cab15cb3d55ee5d6ca24f07f257b8c05cbcebda597",
+      "target": "source_wmo_portal\\mod.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\runtime.rs",
+      "source_sha256": "b38dd0f7f038a01dc551be7b5748ce778fe5f67eee6b4a59368994912015dad3",
+      "target": "source_wmo_portal\\runtime.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\seed.rs",
+      "source_sha256": "4572ae2afc952bb92c270116ce5f030e59b5be6b9a99cabae85cc4d33a9a5846",
+      "target": "source_wmo_portal\\seed.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\terrain.rs",
+      "source_sha256": "870e2b7c384909682b163fe4f65a1d7eb806c1b3f10a34d27b089a649ec1b0f7",
+      "target": "source_wmo_portal\\terrain.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\visibility.rs",
+      "source_sha256": "7ded2d2a374189b1382cc3e2ace4d14e8bc474fc7b5330a790a337b2c2c2dfbb",
+      "target": "source_wmo_portal\\visibility.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\lighting\\tests.rs",
+      "source_sha256": "ddd8753cf34fe0f18004b8e202f8c59d3c02ace22fb19cf33dbffd8a1e00e6e0",
+      "target": "source_wmo_portal\\lighting\\tests.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\runtime\\audio.rs",
+      "source_sha256": "adf93db41ecc6804f06790a1277b2d538141deaea8644649ac2525fb125efe38",
+      "target": "source_wmo_portal\\runtime\\audio.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_portal\\runtime\\audio\\tests.rs",
+      "source_sha256": "21392ed23d2eb1d0bdb506ab81deafaa688dac87252b89dbbfcf13c7e8a1ebb9",
+      "target": "source_wmo_portal\\runtime\\audio\\tests.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_liquid.rs",
+      "source_sha256": "1bc31a8dd55736905cc253c0eb1f0acaeb45f33559881452c5824b5848daad12",
+      "target": "source_liquid.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_wmo_fog.rs",
+      "source_sha256": "c6e5bb80da9065969a834d269f0a4d822c5a432175887ffac1d9e3771ec542c0",
+      "target": "source_wmo_fog.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_entity_light.rs",
+      "source_sha256": "c32b992dea5b0f5d10b3d2c876663f508186887dce36dce189cf103a95868649",
+      "target": "source_entity_light.rs"
+    },
+    {
+      "source": "myth_wow_assets\\src\\source_world_lights.rs",
+      "source_sha256": "a0e42f4958d2c7716022f76f270a9a380cc84105f0e59c09cad3340828d77d01",
+      "target": "source_world_lights.rs"
+    },
+    {
+      "source": "wow_import\\src\\native_region\\environment.rs",
+      "source_sha256": "c2a0accd31ff515f58f3c7220ffdf4247c0735624c55ea04a685bc95ed17e4e0",
+      "target": "environment_extract.rs"
+    }
+  ]
+}

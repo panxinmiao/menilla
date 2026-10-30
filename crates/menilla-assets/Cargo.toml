@@ -1,0 +1,33 @@
+[package]
+name = "menilla-assets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Myth assets over the WoW 1.12.1 MPQ patch chain"
+autobins = false
+autotests = false
+autoexamples = false
+
+[lib]
+path = "src/lib.rs"
+
+[lints]
+workspace = true
+
+[features]
+default = ["dev"]
+dev = ["benilla-formats/dev"]
+
+[dependencies]
+anyhow.workspace = true
+benilla-formats = { path = "../benilla-formats", default-features = false }
+myth.workspace = true
+glam.workspace = true
+wgpu = "29.0.4"
+image.workspace = true
+bytemuck.workspace = true
+log = "0.4"
+parking_lot = "0.12"
+serde_json.workspace = true
+serde.workspace = true
+bincode = "1.3.3"

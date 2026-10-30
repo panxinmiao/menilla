@@ -1,0 +1,466 @@
+use super::*;
+impl ViewerUi {
+    pub(super) fn rebuild(&mut self) {
+        self.draws.clear();
+        self.model_requests.clear();
+        self.minimap_draws.clear();
+        self.pointer_regions.clear();
+        self.character_rect = None;
+        if !self.visible {
+            return;
+        }
+        // Complete source model streaming before layout/extract: the load's
+        // bounds derive implicit minimap-arrow rectangles in the upstream VM.
+        for wanted in self.script.model_facts_wanted() {
+            self.load_model(&wanted.path);
+        }
+        self.script.set_minimap_player_facing(self.facing);
+        // Post-tick snapshot feeds can change anchors, text and status fills.
+        // benilla's extract() reads cached rects; its contract requires this
+        // drain after the final mutation, not only the drain inside tick().
+        self.script.hosted(&mut self.host, |s| s.resolve());
+        self.script
+            .hosted(&mut self.host, |s| self.input.refresh(s));
+        self.script.hosted(&mut self.host, |s| s.resolve()); // OnEnter/OnLeave can mutate anchors.
+        if let Some(req) = self.script.editbox_advances_request() {
+            let (cum, rows, pitch) =
+                source_text::editbox_advances(&mut self.font_atlas.lock(), self.text_seam(), &req);
+            self.script.hosted(&mut self.host, |s| {
+                s.set_editbox_advances(req.id, req.key, cum, rows, pitch)
+            });
+        }
+        let text_ui = self.script.focused_editbox_text_ui();
+        let mut link_spans = Vec::new();
+        let quads = self.script.extract();
+        for q in quads {
+            self.convert(q, text_ui.as_ref(), &mut link_spans);
+        }
+        self.script.set_link_spans(link_spans);
+    }
+    fn convert(
+        &mut self,
+        q: ExtractedQuad,
+        text_ui: Option<&benilla_ui::script::EditBoxTextUi>,
+        link_spans: &mut Vec<(
+            benilla_ui::widget::FrameHandle,
+            benilla_ui::layout::Rect,
+            String,
+            String,
+        )>,
+    ) {
+        let Some(rect) = q.rect else { return };
+        if q.alpha <= 0. {
+            return;
+        }
+        if (rect.width() <= 0. || rect.height() <= 0.)
+            && !matches!(&q.content, QuadContent::Text { .. })
+        {
+            return;
+        }
+        let seam = self.size.1 as f32 / 768.;
+        let r = [
+            rect.left * seam,
+            (768. - rect.top) * seam,
+            rect.right * seam,
+            (768. - rect.bottom) * seam,
+        ];
+        let clip = q
+            .clip
+            .map(|c| {
+                [
+                    c.left * seam,
+                    (768. - c.top) * seam,
+                    c.right * seam,
+                    (768. - c.bottom) * seam,
+                ]
+            })
+            .unwrap_or([0., 0., self.size.0 as f32, self.size.1 as f32]);
+        let owner = self.script.quad_owner_name(q.target).unwrap_or_default();
+        match q.content {
+            QuadContent::Frame => {
+                if matches!(
+                    owner.as_str(),
+                    "PlayerFrame"
+                        | "TargetFrame"
+                        | "MainMenuBar"
+                        | "MinimapCluster"
+                        | "CharacterFrame"
+                ) || owner.starts_with("BuffButton")
+                {
+                    self.pointer_regions.push(egui::Rect::from_min_max(
+                        egui::pos2(r[0], r[1]),
+                        egui::pos2(r[2], r[3]),
+                    ));
+                }
+            }
+            QuadContent::Texture {
+                path,
+                color,
+                gradient,
+                blend,
+                tex_coords,
+                circular,
+                portrait_unit,
+                wrap,
+                desaturated,
+                ..
+            } => {
+                let texture = if let Some(unit) = portrait_unit {
+                    if unit == "target" {
+                        (self.render.has_target_portrait() && self.target_portrait_ready)
+                            .then_some(TARGET_PORTRAIT_TEXTURE)
+                    } else {
+                        (self.render.has_player_portrait() && self.player_portrait_ready)
+                            .then_some(PLAYER_PORTRAIT_TEXTURE)
+                    }
+                } else {
+                    path.as_ref()
+                        .and_then(|p| self.texture_wrapped(p, wrap))
+                        .or_else(|| {
+                            (path.is_none() && (color.is_some() || gradient.is_some())).then_some(0)
+                        })
+                };
+                let Some(texture) = texture else { return };
+                let mut colors = gradient.unwrap_or([color.unwrap_or([1.; 4]); 4]);
+                if gradient.is_some() {
+                    for c in &mut colors {
+                        for (v, t) in c.iter_mut().zip(color.unwrap_or([1.; 4])) {
+                            *v *= t;
+                        }
+                    }
+                }
+                for c in &mut colors {
+                    c[3] *= q.alpha;
+                }
+                let uv = match tex_coords {
+                    Some(TexCoords::Corners(c)) => c,
+                    Some(TexCoords::Rect([l, rr, t, b])) => [[l, t], [rr, t], [rr, b], [l, b]],
+                    None => FULL_UV,
+                };
+                self.quad(r, uv, colors, texture, blend, circular, desaturated, clip);
+            }
+            QuadContent::Text {
+                text: Some(text),
+                color,
+                font,
+                font_height,
+                text_height,
+                justify_h,
+                justify_v,
+                shadow,
+                outline,
+                monochrome,
+                spacing,
+                alpha_gradient,
+                world_seat,
+                edit_line,
+                non_space_wrap,
+                max_lines,
+                link_owner,
+            } => {
+                let dpi = self.font_dpi;
+                let text_rect =
+                    source_text::Rect::new(r[0] / dpi, r[1] / dpi, r[2] / dpi, r[3] / dpi);
+                let text_clip = source_text::Rect::new(
+                    clip[0] / dpi,
+                    clip[1] / dpi,
+                    clip[2] / dpi,
+                    clip[3] / dpi,
+                );
+                let mut glyphs = Vec::new();
+                let text_seam = self.text_seam();
+                source_text::extract::emit(
+                    &mut self.font_atlas,
+                    &text,
+                    source_text::extract::TextStyle {
+                        color,
+                        font,
+                        font_height,
+                        text_height,
+                        justify_h,
+                        justify_v,
+                        shadow,
+                        outline,
+                        monochrome,
+                        spacing,
+                        alpha_gradient,
+                        world_seat,
+                        edit_line,
+                        non_space_wrap,
+                        max_lines,
+                        link_owner,
+                    },
+                    source_text::extract::TextHost {
+                        z: q.z,
+                        alpha: q.alpha,
+                        target: q.target,
+                        rect: text_rect,
+                        clip: Some(text_clip),
+                        ebox: text_ui,
+                        screen_h: self.size.1 as f32 / dpi,
+                        scale: text_seam,
+                        font_scale: q.scale,
+                        caret_pinned: false,
+                    },
+                    &mut glyphs,
+                    link_spans,
+                );
+                for glyph in glyphs {
+                    let p = glyph.rect;
+                    let c = glyph.clip.unwrap_or(text_clip);
+                    self.quad(
+                        [p.min.x * dpi, p.min.y * dpi, p.max.x * dpi, p.max.y * dpi],
+                        glyph.uv.corners,
+                        [glyph.color; 4],
+                        if glyph.texture.is_some() {
+                            FONT_ATLAS_TEXTURE
+                        } else {
+                            0
+                        },
+                        glyph.blend,
+                        false,
+                        false,
+                        [c.min.x * dpi, c.min.y * dpi, c.max.x * dpi, c.max.y * dpi],
+                    );
+                }
+            }
+            QuadContent::Minimap { .. } => self.minimap(r, clip, q.alpha),
+            QuadContent::ModelPane { .. } if owner == "CharacterModelFrame" => {
+                self.character_rect = Some(egui::Rect::from_min_max(
+                    egui::pos2(r[0], r[1]),
+                    egui::pos2(r[2], r[3]),
+                ));
+                if self.render.has_character_preview() {
+                    let preview = character_preview_rect(r);
+                    // Insert at the model's original position in the FrameXML
+                    // draw list. Its child controls and later tooltip strata
+                    // consequently remain above the live model.
+                    self.quad(
+                        preview,
+                        [
+                            [preview::CHARACTER_U_MIN, 0.],
+                            [preview::CHARACTER_U_MAX, 0.],
+                            [preview::CHARACTER_U_MAX, 1.],
+                            [preview::CHARACTER_U_MIN, 1.],
+                        ],
+                        [[1., 1., 1., q.alpha]; 4],
+                        CHARACTER_PREVIEW_TEXTURE,
+                        BlendMode::Blend,
+                        false,
+                        false,
+                        [
+                            clip[0].max(r[0]),
+                            clip[1].max(r[1]),
+                            clip[2].min(r[2]),
+                            clip[3].min(r[3]),
+                        ],
+                    );
+                }
+            }
+            QuadContent::ModelPane {
+                handle,
+                model: Some(model),
+                facing,
+                model_scale,
+                position,
+                own_alpha,
+                camera,
+                light,
+                fog,
+                ..
+            } => {
+                // The shipped HUD file uses the default unlit orthographic pane. A future
+                // camera/custom light requires its actual source scene, never a guessed rig.
+                if camera.is_some() || light.enabled || fog.is_some() {
+                    let key = format!("model scene {model}");
+                    if self.missing.insert(key) {
+                        self.errors.push(format!("UI model {model}: perspective/custom light/fog requires a source scene renderer"));
+                    }
+                    return;
+                }
+                let Some(asset) = self.load_model(&model) else {
+                    return;
+                };
+                let size = [
+                    (r[2] - r[0]).ceil().max(1.) as u32,
+                    (r[3] - r[1]).ceil().max(1.) as u32,
+                ];
+                if size.iter().any(|&n| n > 2048) || self.model_requests.len() >= 512 {
+                    return;
+                }
+                let slot = self.model_requests.len();
+                let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+                self.model_requests.push(source_models::Request {
+                    model: asset,
+                    handle,
+                    size,
+                    px_per_unit: 1280. * model_scale * q.scale * seam,
+                    pos_px_per_unit: 768. * (aspect * aspect + 1.).sqrt() * q.scale * seam,
+                    position: myth::math::Vec3::new(position.0, position.1, position.2),
+                    facing,
+                });
+                self.quad(
+                    r,
+                    FULL_UV,
+                    [[1., 1., 1., own_alpha]; 4],
+                    source_models::TEXTURE_BASE + slot,
+                    BlendMode::Blend,
+                    false,
+                    false,
+                    clip,
+                );
+            }
+            QuadContent::Movie { .. } => {
+                if self.missing.insert("MovieFrame decode".into()) {
+                    self.errors.push("MovieFrame picture needs a movie decoder; no synthetic frame was substituted".into());
+                }
+            }
+            _ => {}
+        }
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn quad(
+        &mut self,
+        r: [f32; 4],
+        uv: [[f32; 2]; 4],
+        colors: [[f32; 4]; 4],
+        texture: usize,
+        blend: BlendMode,
+        circular: bool,
+        desaturated: bool,
+        clip: [f32; 4],
+    ) {
+        if r[0] >= clip[2] || r[2] <= clip[0] || r[1] >= clip[3] || r[3] <= clip[1] {
+            return;
+        }
+        self.draws.push(Draw {
+            corners: [[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]],
+            uv,
+            colors,
+            texture,
+            blend,
+            circular,
+            desaturated,
+            clip,
+            circle_rect: None,
+        });
+    }
+
+    fn minimap(&mut self, r: [f32; 4], clip: [f32; 4], alpha: f32) {
+        if self.minimap_mask_texture().is_none() {
+            return;
+        }
+        let world = minimap::wow_position(self.map_origin, self.player);
+        let map = minimap::grid(world);
+        let radius = self.script.minimap_radius_yd().max(1.);
+        let tile_pixels = (r[2] - r[0]) * minimap::TILE_YARDS / (radius * 2.);
+        let cx = (r[0] + r[2]) * 0.5;
+        let cy = (r[1] + r[3]) * 0.5;
+        if self.minimap_interior.inside() {
+            // Source 256² composite, 1.5-radius target and middle two-thirds blit.
+            // Portal selection/room ordering happens before texture resolution.
+            for tile in self.minimap_interior.tiles(self.minimap_feet, radius) {
+                if !self.minimap_tiles.contains_key(&tile.key) {
+                    let path = self
+                        .minimap_catalog
+                        .get(&tile.key)
+                        .map(|hash| format!("textures\\Minimap\\{hash}"));
+                    let id = path.and_then(|path| self.texture(&path));
+                    self.minimap_tiles.insert(tile.key.clone(), id);
+                }
+                if let Some(texture) = self.minimap_tiles[&tile.key] {
+                    self.minimap_draws.push(Draw {
+                        corners: tile.corners,
+                        uv: FULL_UV,
+                        colors: [[1.; 4]; 4],
+                        texture,
+                        blend: BlendMode::AlphaKey,
+                        circular: false,
+                        desaturated: false,
+                        clip: [0., 0., 256., 256.],
+                        circle_rect: None,
+                    });
+                }
+            }
+            self.quad(
+                r,
+                [
+                    [1. / 6., 1. / 6.],
+                    [5. / 6., 1. / 6.],
+                    [5. / 6., 5. / 6.],
+                    [1. / 6., 5. / 6.],
+                ],
+                [[1., 1., 1., alpha]; 4],
+                MINIMAP_COMPOSITE_TEXTURE,
+                BlendMode::Blend,
+                true,
+                false,
+                clip,
+            );
+            if let Some(draw) = self.draws.last_mut() {
+                draw.circle_rect = Some(r);
+            }
+        } else {
+            for (x, y) in minimap::tiles(world, radius) {
+                let key = minimap::outdoor_key(&self.minimap_directory, x, y);
+                if !self.minimap_tiles.contains_key(&key) {
+                    let path = self
+                        .minimap_catalog
+                        .get(&key)
+                        .map(|file| format!("textures\\Minimap\\{file}"));
+                    let id = path.and_then(|path| self.texture(&path));
+                    self.minimap_tiles.insert(key.clone(), id);
+                }
+                let Some(id) = self.minimap_tiles[&key] else {
+                    continue;
+                };
+                let l = cx + (x as f32 - map[0]) * tile_pixels;
+                let t = cy + (y as f32 - map[1]) * tile_pixels;
+                // Crop each tile to the circle's bounding square; circle UVs are
+                // evaluated against the whole minimap, independent of tile seams.
+                let rr = [
+                    l.max(r[0]),
+                    t.max(r[1]),
+                    (l + tile_pixels).min(r[2]),
+                    (t + tile_pixels).min(r[3]),
+                ];
+                if rr[0] >= rr[2] || rr[1] >= rr[3] {
+                    continue;
+                }
+                let uv = [
+                    [(rr[0] - l) / tile_pixels, (rr[1] - t) / tile_pixels],
+                    [(rr[2] - l) / tile_pixels, (rr[1] - t) / tile_pixels],
+                    [(rr[2] - l) / tile_pixels, (rr[3] - t) / tile_pixels],
+                    [(rr[0] - l) / tile_pixels, (rr[3] - t) / tile_pixels],
+                ];
+                self.quad(
+                    rr,
+                    uv,
+                    [[1., 1., 1., alpha]; 4],
+                    id,
+                    BlendMode::Blend,
+                    false,
+                    false,
+                    clip,
+                );
+                if let Some(draw) = self.draws.last_mut() {
+                    draw.circular = true;
+                    draw.circle_rect = Some(r);
+                }
+            }
+        }
+        // The arrow is the source Minimap ctor's actual Model child, extracted
+        // one level above this hole. Its M2 follows the shared file-pane backend.
+    }
+}
+
+fn character_preview_rect(pane: [f32; 4]) -> [f32; 4] {
+    let width = (pane[2] - pane[0]).max(0.);
+    let height = (pane[3] - pane[1]).max(0.);
+    let scale = (width / 512.).min(height / 640.);
+    let w = 512. * scale;
+    let h = 640. * scale;
+    let left = pane[0] + (width - w) * 0.5;
+    let top = pane[1] + (height - h) * 0.5;
+    [left, top, left + w, top + h]
+}

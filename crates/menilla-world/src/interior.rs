@@ -1,0 +1,1025 @@
+//! Resident source environment, one camera verdict, and Myth instance publication.
+//! Algorithms live in benilla-assets; this adapter owns renderer/node lifetimes only.
+use super::effects::EffectPolicy;
+use anyhow::{Context, Result};
+use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
+use menilla_assets::{
+    environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
+    environment_extract,
+    material_animation::{MaterialAnimation, ModelAnimationKind},
+    model_lighting::{ResolvedModelLighting, WorldPointLight},
+    model_material::{AlphaLane, MaterialContext, ModelMaterialContract, ShadeSelector},
+    source_entity_light::{
+        AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
+    },
+    source_light_gpu::SourceLightPublisher,
+    source_prop_light::{interior_light_up, PropLight},
+    source_wmo_portal::{
+        body::{BodyVisibilityFrame, UnitRoomClaim},
+        visibility::{ExteriorGate, PieceLane, VisibilityFrame},
+        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
+    },
+    source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
+    surface_material::WowSurfaceMaterial,
+    InstanceAdmission, PublishedModel,
+};
+use myth::{
+    assets::AssetServer,
+    prelude::*,
+    resources::MaterialHandle,
+    scene::{BehaviorContext, BehaviorMetadata, BehaviorOwner, BehaviorPhase, BehaviorResult},
+};
+use parking_lot::RwLock;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
+
+#[derive(Clone, Copy, PartialEq)]
+struct PartGate {
+    visible: bool,
+    alpha: f32,
+    interior: Option<bool>,
+    fog: bool,
+    slot: Option<u16>,
+    shade: Option<f32>,
+    shade_byte: u8,
+}
+impl Default for PartGate {
+    fn default() -> Self {
+        Self {
+            visible: true,
+            alpha: 1.,
+            interior: None,
+            fog: false,
+            slot: None,
+            shade: None,
+            shade_byte: 0,
+        }
+    }
+}
+#[derive(Clone)]
+pub struct ModelVisibilityGate(Arc<RwLock<Vec<PartGate>>>);
+struct Part {
+    node: NodeHandle,
+    material: MaterialHandle,
+    source: Arc<RenderSubmesh>,
+    group: Option<u16>,
+    bound: Option<Aabb>,
+    constant: Option<(bool, f32)>,
+    last_published: Option<PartGate>,
+}
+struct GeometryFrame {
+    world: Affine3A,
+    center: Vec3,
+    radius: f32,
+}
+struct PropFrame {
+    recipe: Arc<source_world_lights::StaticPropLight>,
+    generation: u32,
+    world: Option<Affine3A>,
+    light_up: Option<[f32; 3]>,
+}
+struct ModelBinding {
+    root: NodeHandle,
+    model: PublishedModel,
+    probe_key: String,
+    light_input: Option<Arc<StaticM2LightInput>>,
+    parts: Vec<Part>,
+    early_assets: Option<AssetServer>,
+    local_bound: Aabb,
+    local_center: Vec3,
+    source_center: Vec3,
+    source_radius: f32,
+    has_effect_geometry: bool,
+    geometry_frame: Option<GeometryFrame>,
+    gate: ModelVisibilityGate,
+    placement: Option<PlacementId>,
+    groups: Option<Vec<u16>>,
+    prop: Option<(PlacementId, usize)>,
+    prop_light: Option<Arc<source_world_lights::StaticPropLight>>,
+    prop_frame: Option<PropFrame>,
+    entity: bool,
+    body: Option<UnitRoomClaim>,
+    light: EntityLightState,
+    ground: GroundShade,
+    policy: EffectPolicy,
+    probe_registered: bool,
+    admission: Option<InstanceAdmission>,
+}
+struct TerrainBinding {
+    nodes: Vec<TerrainPart>,
+}
+struct TerrainPart {
+    node: NodeHandle,
+    original_visible: bool,
+    bound: Option<Aabb>,
+}
+
+#[derive(Default)]
+pub struct WorldRooms {
+    raw: RegionEnvironment,
+    shared_raw: Option<Arc<RegionEnvironment>>,
+    prepared: Option<PreparedEnvironment>,
+    frame: Option<CameraVerdict>,
+    query: Option<CameraQuery>,
+    generation: u32,
+    forgotten: BTreeSet<PlacementId>,
+    models: BTreeMap<String, u32>,
+    bindings: Vec<ModelBinding>,
+    terrain: Vec<TerrainBinding>,
+    point_lights: Vec<WorldPointLight>,
+    wmo_lights: Vec<source_world_lights::PlacedPointLight>,
+    prop_lights: BTreeMap<(PlacementId, usize), Arc<source_world_lights::StaticPropLight>>,
+    m2: BTreeMap<String, Arc<StaticM2LightInput>>,
+    ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
+}
+impl WorldRooms {
+    #[allow(dead_code)] // Explicit constructor for hosts that do not use Default.
+    pub fn new() -> Self {
+        Self::default()
+    }
+    pub fn source(&self) -> &RegionEnvironment {
+        self.shared_raw.as_deref().unwrap_or(&self.raw)
+    }
+    /// Host-decoded immutable geometry uses the same query kernel without a
+    /// second copy of its terrain and room payload. Residency edits detach it.
+    pub(crate) fn from_environment(raw: Arc<RegionEnvironment>) -> Result<Self> {
+        let prepared = PreparedEnvironment::new(raw.clone())?;
+        Ok(Self {
+            prepared: Some(prepared),
+            shared_raw: Some(raw),
+            ..Self::default()
+        })
+    }
+    fn own_source(&mut self) {
+        if let Some(raw) = self.shared_raw.take() {
+            self.raw = (*raw).clone();
+            self.models = self
+                .raw
+                .wmo_models
+                .iter()
+                .enumerate()
+                .map(|(i, model)| (model.source_path.to_ascii_lowercase(), i as u32))
+                .collect();
+        }
+    }
+    pub(crate) fn clear_frame(&mut self) {
+        self.frame = None;
+        self.query = None;
+        self.point_lights.clear();
+    }
+    pub fn register_m2(&mut self, chain: &Chain, model: &PublishedModel) -> Result<()> {
+        let Some(path) = benilla_formats::m2_file_name(&model.path) else {
+            return Ok(());
+        };
+        let key = path.to_ascii_lowercase();
+        if !self.m2.contains_key(&key) {
+            self.m2
+                .insert(key, Arc::new(model.source_light_input(&chain.read(&path)?)));
+        }
+        Ok(())
+    }
+    pub fn prepared(&self) -> Option<&PreparedEnvironment> {
+        self.prepared.as_ref()
+    }
+    pub fn verdict(&self) -> Option<&CameraVerdict> {
+        self.frame.as_ref()
+    }
+    pub fn load_wmo(
+        &mut self,
+        chain: &mut Chain,
+        path: &str,
+        id: PlacementId,
+        name_set: u16,
+        at: [f32; 3],
+        rotation: [f32; 3],
+    ) -> Result<()> {
+        self.own_source();
+        if self.raw.wmo_placements.iter().any(|p| p.id == id) {
+            return Ok(());
+        }
+        let key = path.to_ascii_lowercase();
+        let model = if let Some(index) = self.models.get(&key) {
+            *index
+        } else {
+            let bytes = chain
+                .read(path)
+                .with_context(|| format!("source WMO {path}"))?;
+            let root = benilla_formats::parse_wmo_root(&bytes)?;
+            let mut model = environment_extract::model(path, &bytes, &root);
+            let stem = path
+                .get(..path.len().saturating_sub(4))
+                .context("invalid WMO path")?;
+            for group in 0..root.group_count() {
+                let group_path = format!("{stem}_{group:03}.wmo");
+                match chain.read(&group_path) {
+                    Ok(bytes) => environment_extract::group(&mut model, group, &bytes),
+                    Err(_) => environment_extract::missing_group(&mut self.raw, group_path),
+                }
+            }
+            environment_extract::finish_model(&mut model);
+            let index = self.raw.wmo_models.len() as u32;
+            self.raw.wmo_models.push(model);
+            self.models.insert(key, index);
+            index
+        };
+        self.raw.wmo_placements.push(WmoPlacement {
+            id,
+            model,
+            name_set,
+            transform: environment_extract::source_transform(at, rotation, 1.),
+        });
+        let placement = self.raw.wmo_placements.last().unwrap();
+        let model = &self.raw.wmo_models[placement.model as usize];
+        let prepared = PreparedWmoLighting::new(model)?;
+        for index in 0..model.doodads.len() {
+            if let Some(prop) = prepared.doodad(placement, index) {
+                self.prop_lights.insert((id, index), Arc::new(prop));
+            }
+        }
+        Ok(())
+    }
+    pub fn add_tile(&mut self, source: &str, chunks: &[ChunkMesh]) {
+        self.own_source();
+        self.remove_tile(source);
+        environment_extract::append_terrain(&mut self.raw, source, chunks);
+    }
+    pub fn remove_tile(&mut self, source: &str) {
+        self.own_source();
+        self.raw.terrain.retain(|c| c.source_path != source);
+        self.raw.adt_liquids.retain(|c| c.source_path != source);
+    }
+    pub fn remove_placement(&mut self, id: PlacementId) {
+        self.own_source();
+        self.raw.wmo_placements.retain(|p| p.id != id);
+        self.forgotten.insert(id);
+        self.prop_lights
+            .retain(|(placement, _), _| *placement != id);
+    }
+    pub fn rebuild(&mut self) -> Result<()> {
+        let raw = self
+            .shared_raw
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.raw.clone()));
+        let mut fresh = PreparedEnvironment::new(raw.clone())?;
+        if let Some(old) = &self.prepared {
+            fresh.inherit_liquid_visits(old);
+        }
+        for id in std::mem::take(&mut self.forgotten) {
+            fresh.reset_liquid_visits(id);
+        }
+        *self.ground.write() = Some(Arc::new(SourceGroundQuery::new(raw)));
+        self.prepared = Some(fresh);
+        self.wmo_lights = source_world_lights::region_wmo_lights(self.source())?;
+        self.generation = self.generation.wrapping_add(1);
+        Ok(())
+    }
+    pub fn sample(&mut self, query: CameraQuery) -> Result<CameraVerdict> {
+        if self.prepared.is_none() {
+            self.rebuild()?;
+        }
+        let frame = self.prepared.as_mut().unwrap().sample(query)?;
+        self.query = Some(query);
+        self.frame = Some(frame.clone());
+        Ok(frame)
+    }
+    /// Absolute render coordinates; exact terrain plus WMO walking faces, never camera-only faces.
+    pub fn ground_callback(&self) -> impl Fn(Vec3) -> Option<f32> + Send + Sync + 'static {
+        let ground = self.ground.clone();
+        move |point| ground.read().as_ref().and_then(|g| g.cast_down(point, 20.))
+    }
+    #[allow(dead_code)] // Optional unbounded query; the viewer's source lanes use bounded rays.
+    pub fn ground_height(&self, point: Vec3) -> Option<f32> {
+        self.ground
+            .read()
+            .as_ref()
+            .and_then(|g| g.cast_down(point, f32::INFINITY))
+    }
+    pub fn ground_query(&self) -> Option<Arc<SourceGroundQuery>> {
+        self.ground.read().clone()
+    }
+    pub fn bind_model(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        model: &PublishedModel,
+        placement: Option<PlacementId>,
+        groups: Option<&[u16]>,
+    ) -> Result<usize> {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            if placement.is_some() {
+                binding.placement = placement;
+            }
+            if let Some(groups) = groups {
+                binding.groups = Some(groups.to_vec());
+            }
+            binding.prop_frame = None;
+            return Ok(0);
+        }
+        let constant_materials = !model.has_rig && !model.has_material_animation();
+        let mut parts = Vec::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if let Some(n) = scene.node(node) {
+                pending.extend_from_slice(n.children());
+            }
+            let Some(index) = scene
+                .name(node)
+                .and_then(|n| n.strip_prefix("batch_"))
+                .and_then(|s| s.split('_').next())
+                .and_then(|s| s.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(mesh) = scene.mesh(node) else {
+                continue;
+            };
+            let Some(source) = model.source_batch_shared(index) else {
+                continue;
+            };
+            let mut bound = mesh_bound(&source.positions);
+            // Source cull_bound unions an animated M2's authored band with each
+            // batch's bind AABB; a WMO keeps the particular batch's own bound.
+            if !model.clips.is_empty() {
+                if let Some(authored) = model.authored_bounds {
+                    let a = menilla_assets::wow_to_myth(authored.bbox_min);
+                    let b = menilla_assets::wow_to_myth(authored.bbox_max);
+                    let (lo, hi) = (a.min(b), a.max(b));
+                    if hi.cmpgt(lo).any() {
+                        bound = Some(if let Some(stat) = bound {
+                            Aabb::from_min_max(
+                                (Vec3::from(stat.center) - Vec3::from(stat.half_extents)).min(lo),
+                                (Vec3::from(stat.center) + Vec3::from(stat.half_extents)).max(hi),
+                            )
+                        } else {
+                            Aabb::from_min_max(lo, hi)
+                        });
+                    }
+                }
+            }
+            let constant = constant_materials.then(|| {
+                (
+                    scene.node(node).is_some_and(|n| n.visible),
+                    MaterialAnimation::for_model(
+                        &source,
+                        0.,
+                        ModelAnimationKind::PlacedDoodad,
+                        !model.clips.is_empty(),
+                        false,
+                    )
+                    .current()
+                    .alpha,
+                )
+            });
+            parts.push(Part {
+                node,
+                material: mesh.material,
+                source,
+                group: model.batch_groups.get(index).copied().flatten(),
+                bound,
+                constant,
+                last_published: None,
+            });
+        }
+        let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
+            PartGate::default();
+            parts.len()
+        ])));
+        if !constant_materials {
+            let handles = parts
+                .iter()
+                .map(|p| (p.node, p.material, p.source.clone(), p.constant))
+                .collect();
+            let mut metadata = BehaviorMetadata::new(format!("menilla-room-publication-{root:?}"));
+            metadata.owner = BehaviorOwner::Node(root);
+            metadata.phase = BehaviorPhase::AfterAnimation;
+            scene.add_behavior(
+                metadata,
+                VisibilityPublication {
+                    gate: gate.clone(),
+                    assets: assets.clone(),
+                    parts: handles,
+                },
+            )?;
+        }
+        let count = parts.len();
+        // WorldView registers immutable M2 light input before binding instances.
+        let light_input = benilla_formats::m2_file_name(&model.path)
+            .and_then(|path| self.m2.get(&path.to_ascii_lowercase()))
+            .cloned();
+        let (source_radius, source_center) =
+            source_world_lights::m2_fade(&model.authored_bounds, 1.);
+        self.bindings.push(ModelBinding {
+            root,
+            model: model.clone(),
+            probe_key: format!("menilla-model-{root:?}"),
+            light_input,
+            parts,
+            early_assets: constant_materials.then(|| assets.clone()),
+            local_bound: Aabb::from_min_max(model.bounds_min, model.bounds_max),
+            local_center: (model.bounds_min + model.bounds_max) * 0.5,
+            source_center,
+            source_radius,
+            has_effect_geometry: !model.particle_emitters.is_empty()
+                || !model.ribbon_emitters.is_empty(),
+            geometry_frame: None,
+            gate,
+            placement,
+            groups: groups.map(<[u16]>::to_vec),
+            prop: None,
+            prop_light: None,
+            prop_frame: None,
+            entity: false,
+            body: None,
+            light: EntityLightState::default(),
+            ground: GroundShade::default(),
+            policy: EffectPolicy::default(),
+            probe_registered: false,
+            admission: None,
+        });
+        Ok(count)
+    }
+    pub fn set_material_admission(&mut self, root: NodeHandle, admission: InstanceAdmission) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            binding.admission = Some(admission);
+        }
+    }
+    /// The caller identifies a real WorldUnit; animation or a filename never infers this role.
+    pub fn set_entity(&mut self, root: NodeHandle) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            binding.entity = true;
+        }
+    }
+    pub fn bind_doodad(&mut self, root: NodeHandle, placement: PlacementId, source_index: usize) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            binding.prop = Some((placement, source_index));
+            binding.prop_light = self.prop_lights.get(&(placement, source_index)).cloned();
+            binding.prop_frame = None;
+        }
+    }
+    #[allow(dead_code)] // Public spelling retained for other hosts; viewer calls bind_doodad.
+    pub fn bind_wmo_doodad(
+        &mut self,
+        root: NodeHandle,
+        placement: PlacementId,
+        source_index: usize,
+    ) {
+        self.bind_doodad(root, placement, source_index);
+    }
+    pub fn bind_terrain(&mut self, scene: &Scene, assets: &AssetServer, root: NodeHandle) {
+        let mut pending = vec![root];
+        let mut nodes = Vec::new();
+        while let Some(node) = pending.pop() {
+            if let Some(n) = scene.node(node) {
+                pending.extend_from_slice(n.children());
+                if let Some(mesh) = scene.mesh(node) {
+                    let bound = assets
+                        .geometries
+                        .get(mesh.geometry)
+                        .map(|g| Aabb::from_min_max(g.bounding_box.min, g.bounding_box.max));
+                    nodes.push(TerrainPart {
+                        node,
+                        original_visible: n.visible,
+                        bound,
+                    });
+                }
+            }
+        }
+        self.terrain.push(TerrainBinding { nodes });
+    }
+    pub fn point_lights(&self) -> &[WorldPointLight] {
+        &self.point_lights
+    }
+    pub fn body_claim(&self, root: NodeHandle) -> Option<UnitRoomClaim> {
+        self.bindings
+            .iter()
+            .find(|b| b.root == root)
+            .and_then(|b| b.body)
+    }
+    pub fn entity_light(
+        &self,
+        root: NodeHandle,
+    ) -> Option<menilla_assets::source_entity_light::EntityLightOutput> {
+        self.bindings
+            .iter()
+            .find(|b| b.root == root)
+            .and_then(|b| b.light.output())
+    }
+    pub fn stats(&self) -> serde_json::Value {
+        serde_json::json!({"placements":self.raw.wmo_placements.len(),"source_models":self.raw.wmo_models.len(),
+            "terrain_chunks":self.raw.terrain.len(),"model_bindings":self.bindings.len(),
+            "terrain_nodes":self.terrain.iter().map(|t|t.nodes.len()).sum::<usize>(),
+            "camera_room":self.frame.as_ref().and_then(|f|f.claim).map(|c|[c.room.instance.0,u64::from(c.room.group)]),
+            "visible_groups":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.visible).filter(|v|**v).count()),
+            "liquid_visited":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.liquid_visited).filter(|v|**v).count()),
+            "typed_m2_light_models":self.m2.len(),"world_point_lights":self.point_lights.len(),"residency_generation":self.generation})
+    }
+    pub fn effect_policies(&self) -> Vec<(NodeHandle, EffectPolicy)> {
+        self.bindings.iter().map(|b| (b.root, b.policy)).collect()
+    }
+    pub fn publish_models(
+        &mut self,
+        scene: &mut Scene,
+        origin: Vec3,
+        dt: f32,
+        lights: &mut SourceLightPublisher,
+        light: &ResolvedModelLighting,
+    ) -> Result<()> {
+        let (Some(environment), Some(frame), Some(query)) =
+            (&self.prepared, &self.frame, self.query)
+        else {
+            return Ok(());
+        };
+        let visibility = VisibilityFrame::new(frame, query.clip_from_world);
+        let body_visibility =
+            BodyVisibilityFrame::new(environment, frame, Some(query.clip_from_world));
+        let exterior = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
+        let eye = menilla_assets::wow_to_myth(query.eye_wow);
+        let mut placed = Vec::new();
+        for binding in &mut self.bindings {
+            let Some(world) = scene.world_transform(binding.root) else {
+                lights.remove_probe(&binding.probe_key);
+                lights.with_probes(|p| binding.light.release(p));
+                continue;
+            };
+            let mut absolute = world;
+            absolute.translation += myth::math::Vec3A::from(origin);
+            if let Some(model) = binding
+                .light_input
+                .as_ref()
+                .filter(|model| !model.lights.is_empty())
+            {
+                let (scale, rotation, translation) = absolute.to_scale_rotation_translation();
+                let transform = menilla_assets::environment_data::SourceTransform {
+                    translation: translation.to_array(),
+                    rotation: rotation.to_array(),
+                    scale: scale.to_array(),
+                };
+                let room =
+                    binding
+                        .placement
+                        .zip(binding.groups.as_deref())
+                        .map(
+                            |(instance, groups)| menilla_assets::source_wmo_portal::WmoGroupVis {
+                                instance,
+                                groups: Arc::from(groups),
+                            },
+                        );
+                placed.extend(source_world_lights::placed_m2_lights(
+                    &model.lights,
+                    &transform,
+                    room.as_ref(),
+                ));
+            }
+            let bound = binding.local_bound;
+            let center = binding.local_center;
+            let source_center = binding.source_center;
+            if binding
+                .geometry_frame
+                .as_ref()
+                .is_none_or(|cached| cached.world != absolute)
+            {
+                binding.geometry_frame = Some(GeometryFrame {
+                    world: absolute,
+                    center: absolute.transform_point3(source_center),
+                    radius: binding.source_radius * absolute.matrix3.x_axis.length(),
+                });
+            }
+            let geometry = binding.geometry_frame.as_ref().unwrap();
+            let world_center = geometry.center;
+            let radius = geometry.radius;
+            let mut alpha = 1.;
+            let mut committed = None;
+            let mut applied = None;
+            let mut slot = None;
+            let mut own_fog = false;
+            let mut entity_visible = true;
+            if binding.entity {
+                let claim = environment.sample_body_room(
+                    &absolute,
+                    Some(&bound),
+                    binding.body.as_ref(),
+                    self.generation,
+                )?;
+                entity_visible = body_visibility
+                    .body(claim.room(), &absolute, Some(&bound))
+                    .unwrap_or(true);
+                binding.body = Some(claim);
+                let first = binding.parts.first().map_or(FirstPart::None, |p| {
+                    if ModelMaterialContract::from_mesh(&p.source, MaterialContext::default())
+                        .fullbright()
+                    {
+                        FirstPart::Matte
+                    } else {
+                        FirstPart::Bake { center }
+                    }
+                });
+                let output = lights.with_probes(|p| {
+                    binding.light.classify(
+                        environment,
+                        &EntityLightFrame {
+                            world_from_local: absolute,
+                            containment: false,
+                            body_center: Some(center),
+                            first_part: first,
+                            has_lit_emitters: binding.model.particle_emitters.iter().any(|p| p.lit),
+                            residency_generation: self.generation,
+                            scene_ambient: light.ambient,
+                            camera: frame,
+                        },
+                        p,
+                        Some(&mut binding.ground),
+                    )
+                })?;
+                binding.ground.advance(absolute.translation.into(), dt, || {
+                    ShadeResolve::Ready(
+                        environment
+                            .sample_ground_shadow(absolute.translation.into())
+                            .unwrap_or(false),
+                    )
+                });
+                if let Some(output) = output {
+                    own_fog = output.interior_fog;
+                    committed = output.particle_light;
+                    applied = Some(output.law);
+                    if let AppliedLaw::Bake(s) = output.law {
+                        slot = Some(s);
+                    }
+                }
+            } else if binding.placement.is_none() || binding.prop.is_some() {
+                let delta = world_center - eye;
+                alpha = doodad_fade(radius, (delta.x * delta.x + delta.z * delta.z).sqrt());
+            }
+            if let Some(prop) = binding.prop_light.as_ref() {
+                if binding.prop_frame.as_ref().is_none_or(|cached| {
+                    cached.generation != self.generation || !Arc::ptr_eq(&cached.recipe, prop)
+                }) {
+                    binding.groups = Some(prop.groups.to_vec());
+                    binding.placement = Some(prop.placement);
+                    binding.prop_frame = Some(PropFrame {
+                        recipe: prop.clone(),
+                        generation: self.generation,
+                        world: None,
+                        light_up: None,
+                    });
+                }
+                if let PropLight::Interior {
+                    ambient,
+                    diffuse,
+                    lights: lobes,
+                } = &prop.light
+                {
+                    let at = world_center;
+                    let cached = binding.prop_frame.as_mut().unwrap();
+                    if cached.world != Some(absolute) {
+                        cached.light_up = Some(interior_light_up(*ambient, *diffuse, at, lobes));
+                        cached.world = Some(absolute);
+                    }
+                    committed = cached.light_up;
+                    if !binding.probe_registered {
+                        slot = lights.replace_static_probe(
+                            &binding.probe_key,
+                            menilla_assets::source_prop_light::fold_interior_probe(
+                                *ambient, *diffuse, at, lobes,
+                            ),
+                        );
+                        binding.probe_registered = true;
+                    } else {
+                        slot = lights.probe_slot(&binding.probe_key);
+                    }
+                    applied = Some(if let Some(s) = slot {
+                        AppliedLaw::Bake(s)
+                    } else {
+                        AppliedLaw::Exterior
+                    });
+                }
+            }
+            if !binding.entity && applied.is_none() && binding.model.authored_bounds.is_some() {
+                binding.ground.advance(absolute.translation.into(), dt, || {
+                    ShadeResolve::Ready(
+                        environment
+                            .sample_ground_shadow(absolute.translation.into())
+                            .unwrap_or(false),
+                    )
+                });
+                applied = Some(AppliedLaw::Exterior);
+            }
+            let mut any = binding.parts.is_empty()
+                && entity_visible
+                && alpha > 0.
+                && visibility
+                    .piece(
+                        binding.placement.zip(binding.groups.as_deref()),
+                        PieceLane::Model,
+                        !binding.entity,
+                        &absolute,
+                        Some(&bound),
+                    )
+                    .visible();
+            let mut gates = binding.gate.0.write();
+            for (part, gate) in binding.parts.iter_mut().zip(gates.iter_mut()) {
+                let single = part.group.map(|g| [g]);
+                let groups = binding
+                    .groups
+                    .as_deref()
+                    .or_else(|| single.as_ref().map(<[u16; 1]>::as_slice));
+                let room = binding.placement.zip(groups);
+                let verdict = visibility.piece(
+                    room,
+                    PieceLane::Model,
+                    !binding.entity,
+                    &absolute,
+                    part.bound.as_ref(),
+                );
+                let visible = verdict.visible() && entity_visible && alpha > 0.;
+                any |= visible;
+                *gate = PartGate {
+                    visible,
+                    alpha,
+                    interior: applied.map(|a| a != AppliedLaw::Exterior),
+                    fog: verdict.interior_fog.unwrap_or(own_fog),
+                    slot,
+                    shade: applied.map(|a| match a {
+                        AppliedLaw::Exterior => ShadeSelector::Lit.value(),
+                        AppliedLaw::Matte => ShadeSelector::Matte.value(),
+                        AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
+                        AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
+                    }),
+                    shade_byte: binding.ground.byte(),
+                };
+                if let Some(assets) = &binding.early_assets {
+                    // This lane has no runtime material writer. Retry missing
+                    // publications and immediately honor any gate/visibility change.
+                    let (original_visible, source_alpha) = part.constant.unwrap();
+                    let visible = original_visible && source_alpha > 0. && gate.visible;
+                    let unchanged = part.last_published == Some(*gate)
+                        && scene
+                            .node(part.node)
+                            .is_some_and(|node| node.visible == visible);
+                    if !unchanged {
+                        part.last_published = publish_part(
+                            scene,
+                            assets,
+                            part.node,
+                            part.material,
+                            &part.source,
+                            part.constant,
+                            *gate,
+                        )
+                        .then_some(*gate);
+                    }
+                }
+            }
+            if let Some(admission) = &binding.admission {
+                admission.set_pose_admitted(any || binding.entity);
+                if binding.early_assets.is_none() {
+                    // Only a live material-clock host consumes per-part admission.
+                    admission.set_many(
+                        binding
+                            .parts
+                            .iter()
+                            .zip(gates.iter())
+                            .map(|(part, gate)| (part.node, gate.visible)),
+                    );
+                }
+            }
+            if let Some(mixer) = scene.animation_mixers.get_mut(binding.root) {
+                // The source parked lane preserves clocks/events, while hidden
+                // doodads do not evaluate or write a palette.
+                mixer.set_pose_evaluation_enabled(any || binding.entity);
+            }
+            drop(gates);
+            // Water routing partitions emitted geometry, not model sound events.
+            let far_side = if binding.has_effect_geometry {
+                let claim =
+                    binding
+                        .body
+                        .map_or(menilla_assets::source_liquid::LiquidClaim::Unknown, |r| {
+                            r.room().map_or(
+                                menilla_assets::source_liquid::LiquidClaim::Outdoors,
+                                |room| {
+                                    let flooded = self
+                                        .raw
+                                        .wmo_placements
+                                        .iter()
+                                        .find(|p| p.id == room.instance)
+                                        .and_then(|p| self.raw.wmo_models.get(p.model as usize))
+                                        .and_then(|m| m.groups.get(usize::from(room.group)))
+                                        .and_then(Option::as_ref)
+                                        .map(|g| g.nav.group_liquid)
+                                        .filter(|kind| *kind != benilla_formats::NO_GROUP_LIQUID)
+                                        .and_then(|kind| {
+                                            benilla_formats::LiquidKind::from_nibble(
+                                                (kind & 0xf) as u8,
+                                            )
+                                        });
+                                    menilla_assets::source_liquid::LiquidClaim::Inside {
+                                        room,
+                                        flooded,
+                                    }
+                                },
+                            )
+                        });
+                let above = environment
+                    .signed_liquid_height(world_center, claim)
+                    .is_none_or(|d| d >= -radius);
+                if frame.liquid.submersion.any() {
+                    above
+                } else {
+                    !above
+                }
+            } else {
+                false
+            };
+            binding.policy = EffectPolicy {
+                visible: any,
+                alpha,
+                committed_light: committed,
+                far_side_of_water: far_side,
+            };
+        }
+        self.bindings.retain(|b| scene.node(b.root).is_some());
+        self.terrain.retain_mut(|t| {
+            t.nodes.retain(|part| scene.node(part.node).is_some());
+            !t.nodes.is_empty()
+        });
+        publish_terrain_visibility(scene, &self.terrain, origin, &exterior);
+        let light_frame = WorldLightFrame::new(frame);
+        self.point_lights = self
+            .wmo_lights
+            .iter()
+            .chain(&placed)
+            .map(|p| light_frame.resolve(p))
+            .collect();
+        Ok(())
+    }
+}
+
+fn publish_terrain_visibility(
+    scene: &mut Scene,
+    terrain: &[TerrainBinding],
+    origin: Vec3,
+    gate: &ExteriorGate,
+) {
+    for binding in terrain {
+        for part in &binding.nodes {
+            let Some(mut world) = scene.world_transform(part.node) else {
+                continue;
+            };
+            world.translation += myth::math::Vec3A::from(origin);
+            // A visibility query must never consult visibility-filtered bounds:
+            // a hidden node retains exactly the same authored cull subject.
+            let visible = part.original_visible && gate.admits(&world, part.bound.as_ref());
+            scene.edit_node(part.node).set_visible(visible);
+        }
+    }
+}
+
+#[cfg(test)]
+mod terrain_visibility_tests {
+    use super::*;
+    #[test]
+    fn a_hidden_terrain_mesh_remains_hidden_on_the_next_closed_room_frame() {
+        let mut scene = Scene::new();
+        let node = scene.add_node(Node::new());
+        let terrain = [TerrainBinding {
+            nodes: vec![TerrainPart {
+                node,
+                original_visible: true,
+                bound: Some(Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE)),
+            }],
+        }];
+        let closed = ExteriorGate::Windows(Vec::new());
+        publish_terrain_visibility(&mut scene, &terrain, Vec3::ZERO, &closed);
+        assert!(!scene.node(node).unwrap().visible);
+        publish_terrain_visibility(&mut scene, &terrain, Vec3::ZERO, &closed);
+        assert!(
+            !scene.node(node).unwrap().visible,
+            "hidden is not an unavailable authored bound"
+        );
+        publish_terrain_visibility(&mut scene, &terrain, Vec3::ZERO, &ExteriorGate::Open);
+        assert!(
+            scene.node(node).unwrap().visible,
+            "opening the source gate restores the authored mesh"
+        );
+    }
+}
+
+/// Pinned model_fade::doodad_fade_alpha, kept with its original bands and horizontal metric.
+fn doodad_fade(radius: f32, distance: f32) -> f32 {
+    if radius > 7. {
+        return 1.;
+    }
+    let (_, start, range) = [(0.5, 40., 10.), (2.5, 100., 25.), (7., 150., 50.)]
+        .into_iter()
+        .find(|(max, _, _)| radius <= *max)
+        .unwrap_or((7., 150., 50.));
+    (1. - ((distance - radius) - start) / range).clamp(0., 1.)
+}
+
+fn mesh_bound(positions: &[[f32; 3]]) -> Option<Aabb> {
+    let (&first, rest) = positions.split_first()?;
+    let first = menilla_assets::wow_to_myth(first);
+    let (mut lo, mut hi) = (first, first);
+    for &point in rest {
+        let point = menilla_assets::wow_to_myth(point);
+        lo = lo.min(point);
+        hi = hi.max(point);
+    }
+    Some(Aabb::from_min_max(lo, hi))
+}
+
+struct VisibilityPublication {
+    gate: ModelVisibilityGate,
+    assets: AssetServer,
+    parts: Vec<(
+        NodeHandle,
+        MaterialHandle,
+        Arc<RenderSubmesh>,
+        Option<(bool, f32)>,
+    )>,
+}
+impl SceneLogic for VisibilityPublication {
+    fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
+        let gates = self.gate.0.read();
+        for ((node, material, source, constant), gate) in self.parts.iter().zip(gates.iter()) {
+            publish_part(
+                context.scene_mut(),
+                &self.assets,
+                *node,
+                *material,
+                source,
+                *constant,
+                *gate,
+            );
+        }
+        Ok(())
+    }
+}
+
+fn publish_part(
+    scene: &mut Scene,
+    assets: &AssetServer,
+    node: NodeHandle,
+    material: MaterialHandle,
+    source: &RenderSubmesh,
+    constant: Option<(bool, f32)>,
+    gate: PartGate,
+) -> bool {
+    let visible = constant.map_or_else(
+        || scene.node(node).is_some_and(|n| n.visible),
+        |(original_visible, alpha)| original_visible && alpha > 0.,
+    ) && gate.visible;
+    if scene.node(node).is_some_and(|node| node.visible != visible) {
+        scene.edit_node(node).set_visible(visible);
+    }
+    if !gate.visible {
+        return true;
+    }
+    let Some(material) = assets.materials.get(material) else {
+        return false;
+    };
+    let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+        return false;
+    };
+    let mut instance = surface.instance();
+    instance.w = constant.map_or(instance.w, |(_, alpha)| alpha) * gate.alpha;
+    surface.set_instance(instance);
+    let contract = ModelMaterialContract::from_mesh(
+        source,
+        MaterialContext {
+            fade_variant: instance.w < 1.,
+            ..Default::default()
+        },
+    );
+    let mut modes = surface.modes();
+    modes.x = f32::from(contract.markers());
+    surface.set_modes(modes);
+    let mut flags = surface.model_flags();
+    flags.y = contract.uniforms.model_flags[1];
+    if let Some(interior) = gate.interior {
+        flags.z = f32::from(interior);
+    }
+    surface.set_model_flags(flags);
+    let mut sun = surface.sun_scale();
+    if let Some(shade) = gate.shade {
+        sun.x = shade;
+    }
+    surface.set_sun_scale(sun);
+    let tag = gate
+        .slot
+        .map_or(u32::from(gate.shade_byte) << 6, |s| u32::from(s) << 6)
+        | if gate.fog { 0x40000000 } else { 0 };
+    surface.set_source_tag(tag);
+    let mut settings = surface.settings_mut();
+    settings.alpha_mode = match contract.alpha_lane {
+        AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
+        AlphaLane::Mask => myth::resources::AlphaMode::Mask,
+        AlphaLane::Blend => myth::resources::AlphaMode::Blend,
+    };
+    settings.blend_state = contract.blend.gpu_state();
+    settings.depth_write = contract.depth_write;
+    true
+}

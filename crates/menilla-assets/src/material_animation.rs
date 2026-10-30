@@ -1,0 +1,510 @@
+//! Material clocks ported from pinned benilla, without its Bevy ECS bindings.
+//!
+//! Source: benilla `7a403d0506fc4958f9aedb1f358d8032e3720240`,
+//! `benilla-world/src/doodad_anim/mat_anim.rs` (`MatAnim`, `playing_seq`,
+//! `UvAnimEntry`, `TintAnimEntry`, registration and ticking),
+//! `benilla-world/src/mat_anim_table.rs::affine_row`, and
+//! `benilla-app/src/entities/spell_fx/mod.rs::tick_fx_tint`.
+//! Copyright and license notices are retained in this crate's upstream notices.
+//!
+//! The already migrated `benilla_formats` evaluates the tracks. This module only
+//! replaces entity/player queries and table writes with explicit inputs/outputs.
+//! Call alpha sampling before visibility, even for hidden batches. Material
+//! instances with different hosts must not share this mutable clock state.
+//!
+//! Preserved upstream deviations: the heaviest base clip wins a crossfade,
+//! rather than blending material samples; shared UV/tint tracks use one scene
+//! phase. Effect RGB uses age, not the host sequence (the pinned effect path
+//! does not consume `rgb_seq`). Neither behavior is silently improved here.
+
+use benilla_formats::{AlphaAnim, RenderSubmesh, RgbAnim, SeqLoops, UvAnim};
+use std::sync::Arc;
+
+/// One active animation, resolved to its original M2 sequence index. Overlay
+/// clips must be marked: their bone mask does not change the material sequence.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PlayingClip {
+    pub sequence: usize,
+    pub elapsed: f32,
+    pub weight: f32,
+    pub is_overlay: bool,
+}
+
+/// Backend-free `playing_seq`. The iterator order is the host's player order;
+/// `max_by` deliberately preserves upstream's last-wins behavior on equal weights.
+pub fn playing_sequence(
+    clips: impl IntoIterator<Item = PlayingClip>,
+    idle_sequence: Option<usize>,
+) -> Option<(usize, f32)> {
+    clips
+        .into_iter()
+        .filter(|clip| !clip.is_overlay)
+        .max_by(|a, b| a.weight.total_cmp(&b.weight))
+        .map(|clip| (clip.sequence, clip.elapsed))
+        .or_else(|| idle_sequence.map(|seq| (seq, 0.0)))
+}
+
+/// Resolve these values from the animation/scene host each frame. A missing
+/// player is `playing: None`; it is not equivalent to a non-hosted instance.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct HostFrame {
+    pub playing: Option<(usize, f32)>,
+    pub scene_seconds: Option<f64>,
+}
+
+/// Per-batch alpha state; source `MatAnim` without entity ownership. Visibility
+/// and render-alpha composition stay with the caller, as they do upstream.
+#[derive(Clone, Debug)]
+pub struct AlphaAnimation {
+    anim: Arc<AlphaAnim>,
+    follows_host: bool,
+    sequence: Option<usize>,
+    spawned_at: f32,
+    frozen: bool,
+    global_sequence_attach: Option<f64>,
+    current: f32,
+}
+
+impl AlphaAnimation {
+    pub fn pinned(anim: Arc<AlphaAnim>, spawned_at: f32, frozen: bool) -> Self {
+        let current = anim.sample(None, 0.0, 0.0);
+        Self {
+            anim,
+            follows_host: false,
+            sequence: None,
+            spawned_at,
+            frozen,
+            global_sequence_attach: None,
+            current,
+        }
+    }
+
+    pub fn following(anim: Arc<AlphaAnim>) -> Self {
+        Self::pinned(anim, 0.0, false).following_host(true)
+    }
+
+    /// Source held-item `MatAnim::resting`: slot zero, world-age band clock.
+    pub fn resting(anim: Arc<AlphaAnim>) -> Self {
+        Self::pinned(anim, 0.0, false)
+    }
+
+    pub fn effect(anim: Arc<AlphaAnim>, spawned_at: f32, sequence: Option<usize>) -> Self {
+        let mut state = Self::pinned(anim, spawned_at, false);
+        state.sequence = sequence;
+        state.current = state.anim.sample(sequence, 0.0, 0.0);
+        state
+    }
+
+    pub fn following_host(mut self, follows_host: bool) -> Self {
+        self.follows_host = follows_host;
+        self
+    }
+
+    pub fn current(&self) -> f32 {
+        self.current
+    }
+
+    pub fn sample(&mut self, world_seconds: f64, host: HostFrame) -> f32 {
+        if self.frozen {
+            return self.current;
+        }
+        // The original has f32 band time and f64 global time. In particular do
+        // not round a long-running scene's gseq clock to f32 before subtraction.
+        let now = world_seconds as f32;
+        let host = if self.follows_host {
+            host
+        } else {
+            HostFrame::default()
+        };
+        let elapsed = match host.playing {
+            Some((sequence, elapsed)) => {
+                self.sequence = Some(sequence);
+                elapsed
+            }
+            None if self.follows_host => 0.0,
+            None => now - self.spawned_at,
+        };
+        let shared = host.scene_seconds.unwrap_or(world_seconds);
+        let attach = *self.global_sequence_attach.get_or_insert(shared);
+        self.current = self.anim.sample(self.sequence, elapsed, shared - attach);
+        self.current
+    }
+}
+
+/// Absolute shader inputs. UV affine is the pinned table encoding:
+/// `[cos - 1, sin, scale_x - 1, scale_y - 1]`. Static tint already baked into
+/// vertex colors must not be multiplied into `tint` a second time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MaterialSample {
+    pub alpha: f32,
+    pub uv_offset: [f32; 2],
+    pub uv_affine: [f32; 4],
+    pub tint: [f32; 3],
+}
+
+impl Default for MaterialSample {
+    fn default() -> Self {
+        Self {
+            alpha: 1.0,
+            uv_offset: [0.0; 2],
+            uv_affine: [0.0; 4],
+            tint: [1.0; 3],
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum UvLane {
+    Shared(Option<Arc<UvAnim>>),
+    PerSequence(Arc<SeqLoops<[f32; 2]>>),
+    Effect {
+        sequences: Option<Arc<SeqLoops<[f32; 2]>>>,
+        single: Option<Arc<UvAnim>>,
+        attached_at: f32,
+    },
+}
+
+#[derive(Clone, Debug)]
+struct UvAnimation {
+    lane: UvLane,
+    rotation: Option<Arc<SeqLoops<[f32; 4]>>>,
+    scale: Option<Arc<SeqLoops<[f32; 2]>>>,
+    seed: [f32; 2],
+}
+
+impl UvAnimation {
+    fn sample(&self, now: f32, global: f64, playing: Option<(usize, f32)>) -> ([f32; 2], [f32; 4]) {
+        // Upstream UvAnimEntry::host returns None for Shared. The caller may
+        // pass its model host frame for alpha while this UV lane has no host.
+        let playing = if matches!(self.lane, UvLane::Shared(_)) {
+            None
+        } else {
+            playing
+        };
+        let uv = match &self.lane {
+            UvLane::Shared(anim) => anim.as_ref().map_or([0.0; 2], |a| a.sample(now)),
+            UvLane::PerSequence(sequences) => playing
+                .and_then(|(sequence, band)| {
+                    sequences
+                        .seq(Some(sequence))
+                        .map(|a| a.sample(a.clock(band, global)))
+                })
+                .unwrap_or([0.0; 2]),
+            UvLane::Effect {
+                sequences,
+                single,
+                attached_at,
+            } => {
+                let age = now - attached_at;
+                let band = playing.map_or(age, |(_, elapsed)| elapsed);
+                sequences
+                    .as_ref()
+                    .and_then(|s| s.seq(playing.map(|(seq, _)| seq)))
+                    .or(single.as_deref())
+                    .map_or([0.0; 2], |a| a.sample(a.clock(band, f64::from(age))))
+            }
+        };
+        // Preserve the seed/delta/add ordering rather than replacing it with a
+        // superficially equivalent quantized absolute value (f32 rounding).
+        let offset =
+            std::array::from_fn(|i| self.seed[i] + (quantize(uv[i], 4096.0) - self.seed[i]));
+        let (band, global) = match &self.lane {
+            UvLane::Shared(_) => (now, global),
+            UvLane::PerSequence(_) => (playing.map_or(now, |(_, t)| t), global),
+            UvLane::Effect { attached_at, .. } => {
+                let age = now - attached_at;
+                (playing.map_or(age, |(_, t)| t), f64::from(age))
+            }
+        };
+        let sequence = playing.map(|(sequence, _)| sequence);
+        let quaternion = self
+            .rotation
+            .as_ref()
+            .and_then(|r| r.seq(sequence))
+            .map_or([0.0, 0.0, 0.0, 1.0], |a| a.sample(a.clock(band, global)));
+        let scale = self
+            .scale
+            .as_ref()
+            .and_then(|r| r.seq(sequence))
+            .map_or([1.0; 2], |a| a.sample(a.clock(band, global)));
+        // Deliberately do not normalize the component-lerped quaternion.
+        let (cos, sin) = benilla_formats::rotation_2x2(quaternion);
+        (offset, [cos - 1.0, sin, scale[0] - 1.0, scale[1] - 1.0])
+    }
+
+    fn effect_lane(&self) -> bool {
+        matches!(self.lane, UvLane::Effect { .. })
+    }
+}
+
+#[derive(Clone, Debug)]
+enum TintAnimation {
+    Shared {
+        anim: Arc<RgbAnim>,
+        seed: [f32; 3],
+    },
+    PerSequence {
+        sequences: Arc<SeqLoops<[f32; 3]>>,
+        seed: [f32; 3],
+    },
+    Effect {
+        anim: Arc<RgbAnim>,
+        attached_at: f32,
+    },
+}
+
+impl TintAnimation {
+    fn sample(&self, now: f32, global: f64, playing: Option<(usize, f32)>) -> [f32; 3] {
+        let (rgb, seed) = match self {
+            Self::Shared { anim, seed } => (anim.sample(now), seed),
+            Self::PerSequence { sequences, seed } => {
+                let rgb = playing
+                    .and_then(|(seq, band)| {
+                        sequences
+                            .seq(Some(seq))
+                            .map(|a| a.sample(a.clock(band, global)))
+                    })
+                    .unwrap_or([1.0; 3]);
+                (rgb, seed)
+            }
+            // Source tick_fx_tint writes this unquantized, on the world's age
+            // (not scene override or the base animation player's seek time).
+            Self::Effect { anim, attached_at } => return anim.sample(now - attached_at),
+        };
+        std::array::from_fn(|i| seed[i] + (quantize(rgb[i], 255.0) - seed[i]))
+    }
+}
+
+/// A batch's material clocks. The backend stores this per placement whenever
+/// sequence or alpha depends on that placement; a shared material may be used
+/// only for shared-clock UV/tint lanes. No GPU resources or player IDs live here.
+#[derive(Clone, Debug)]
+pub struct MaterialAnimation {
+    pub alpha: Option<AlphaAnimation>,
+    uv: Option<UvAnimation>,
+    tint: Option<TintAnimation>,
+    current: MaterialSample,
+}
+
+/// The actual source spawn route decides which registries exist. A model's
+/// animation player alone does not imply per-sequence material registration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelAnimationKind {
+    Unit,
+    Equipment,
+    GameObject,
+    PlacedDoodad,
+}
+
+impl MaterialAnimation {
+    /// Source call-chain policy: entity `attach/dress`, held `equipment/spawn`,
+    /// or placed `terrain_stream/spawn/assemble`. `rig_host` is only consulted
+    /// by the placed-model route, whose per-sequence registry needs a rig root.
+    pub fn for_model(
+        mesh: &RenderSubmesh,
+        spawned_at: f32,
+        kind: ModelAnimationKind,
+        rig_host: bool,
+        frozen: bool,
+    ) -> Self {
+        let per_sequence = match kind {
+            ModelAnimationKind::Unit | ModelAnimationKind::Equipment => false,
+            ModelAnimationKind::GameObject => true,
+            ModelAnimationKind::PlacedDoodad => rig_host,
+        };
+        let mut state = Self::entity(mesh, spawned_at, per_sequence, frozen);
+        match kind {
+            ModelAnimationKind::Unit | ModelAnimationKind::GameObject => {
+                state.alpha = mesh
+                    .alpha_anim
+                    .clone()
+                    .map(Arc::new)
+                    .map(AlphaAnimation::following);
+            }
+            ModelAnimationKind::Equipment => {
+                state.alpha = mesh
+                    .alpha_anim
+                    .clone()
+                    .map(Arc::new)
+                    .map(AlphaAnimation::resting);
+            }
+            ModelAnimationKind::PlacedDoodad => {
+                state.alpha = mesh
+                    .alpha_anim
+                    .clone()
+                    .map(Arc::new)
+                    .map(|anim| AlphaAnimation::pinned(anim, spawned_at, frozen));
+                // The pinned placed-model lane registers translation only.
+                // Affine registration belongs to entity/effect spawn routes.
+                if mesh.uv_seq.is_some() && rig_host
+                    || mesh.uv_anim.as_ref().is_some_and(|a| a.period > 0.0)
+                {
+                    if let Some(uv) = &mut state.uv {
+                        uv.rotation = None;
+                        uv.scale = None;
+                    }
+                } else {
+                    state.uv = None;
+                }
+            }
+        }
+        match kind {
+            ModelAnimationKind::Unit | ModelAnimationKind::Equipment => state.tint = None,
+            // Source owns only differing-slot tints for GameObjects; its shared
+            // entity material construction does not register a shared RGB loop.
+            ModelAnimationKind::GameObject if mesh.rgb_seq.is_none() => state.tint = None,
+            _ => {}
+        }
+        state.current.alpha = state.alpha.as_ref().map_or(1.0, AlphaAnimation::current);
+        state
+    }
+
+    /// Entity/placed-model registration (`register_entity_uv`, `register_tint`).
+    /// `follows_host` means the caller resolves an actual base animation host.
+    pub fn entity(mesh: &RenderSubmesh, spawned_at: f32, follows_host: bool, frozen: bool) -> Self {
+        let seed_uv = mesh.uv_anim.as_ref().map_or([0.0; 2], |a| a.sample(0.0));
+        let seed_tint = mesh.rgb_anim.as_ref().map_or([1.0; 3], |a| a.sample(0.0));
+        let alpha = mesh.alpha_anim.clone().map(Arc::new).map(|anim| {
+            if follows_host {
+                AlphaAnimation::following(anim)
+            } else {
+                AlphaAnimation::pinned(anim, spawned_at, frozen)
+            }
+        });
+        let uv_animates = mesh.uv_seq.is_some()
+            || mesh.uv_rot_seq.is_some()
+            || mesh.uv_scale_seq.is_some()
+            || mesh.uv_anim.as_ref().is_some_and(|a| a.period > 0.0);
+        let uv = uv_animates.then(|| UvAnimation {
+            lane: match (&mesh.uv_seq, follows_host) {
+                (Some(sequences), true) => UvLane::PerSequence(Arc::new(sequences.clone())),
+                _ => UvLane::Shared(
+                    mesh.uv_anim
+                        .clone()
+                        .filter(|a| a.period > 0.0)
+                        .map(Arc::new),
+                ),
+            },
+            rotation: mesh.uv_rot_seq.clone().map(Arc::new),
+            scale: mesh.uv_scale_seq.clone().map(Arc::new),
+            seed: seed_uv,
+        });
+        let tint = match (&mesh.rgb_seq, follows_host) {
+            (Some(sequences), true) => Some(TintAnimation::PerSequence {
+                sequences: Arc::new(sequences.clone()),
+                seed: seed_tint,
+            }),
+            _ => mesh
+                .rgb_anim
+                .clone()
+                .filter(|a| a.period > 0.0)
+                .map(|anim| TintAnimation::Shared {
+                    anim: Arc::new(anim),
+                    seed: seed_tint,
+                }),
+        };
+        let current = MaterialSample {
+            alpha: alpha.as_ref().map_or(1.0, AlphaAnimation::current),
+            uv_offset: seed_uv,
+            tint: seed_tint,
+            ..Default::default()
+        };
+        Self {
+            alpha,
+            uv,
+            tint,
+            current,
+        }
+    }
+
+    /// Spell-effect attach: own alpha/UV/tint clocks, initialized immediately so
+    /// an effect attached after this frame's material tick has correct first UVs.
+    pub fn effect(
+        mesh: &RenderSubmesh,
+        attached_at: f32,
+        sequence: Option<usize>,
+        follows_host: bool,
+    ) -> Self {
+        let mut state = Self::entity(mesh, attached_at, false, false);
+        state.alpha = mesh.alpha_anim.clone().map(Arc::new).map(|anim| {
+            AlphaAnimation::effect(anim, attached_at, sequence).following_host(follows_host)
+        });
+        state.current.alpha = state.alpha.as_ref().map_or(1.0, AlphaAnimation::current);
+        if mesh.uv_anim.is_some()
+            || mesh.uv_seq.is_some()
+            || mesh.uv_rot_seq.is_some()
+            || mesh.uv_scale_seq.is_some()
+        {
+            let seed = mesh
+                .uv_seq
+                .as_ref()
+                .and_then(|a| a.seq(None))
+                .or(mesh.uv_anim.as_ref())
+                .map_or([0.0; 2], |a| a.sample(0.0));
+            let uv = UvAnimation {
+                lane: UvLane::Effect {
+                    sequences: mesh.uv_seq.clone().map(Arc::new),
+                    single: mesh.uv_anim.clone().map(Arc::new),
+                    attached_at,
+                },
+                rotation: mesh.uv_rot_seq.clone().map(Arc::new),
+                scale: mesh.uv_scale_seq.clone().map(Arc::new),
+                seed,
+            };
+            (state.current.uv_offset, state.current.uv_affine) = uv.sample(attached_at, 0.0, None);
+            state.uv = Some(uv);
+        }
+        state.tint = mesh.rgb_anim.clone().map(|anim| TintAnimation::Effect {
+            anim: Arc::new(anim),
+            attached_at,
+        });
+        state
+    }
+
+    pub fn current(&self) -> MaterialSample {
+        self.current
+    }
+
+    pub fn animated(&self) -> bool {
+        self.alpha.is_some() || self.uv.is_some() || self.tint.is_some()
+    }
+
+    /// `drawn` is the post-visibility draw decision for UV/tint only. Alpha is
+    /// always sampled first; its value must be composed with caller fade before
+    /// deciding whether to publish/draw. Source capture freeze exempts effects.
+    pub fn sample(
+        &mut self,
+        world_seconds: f64,
+        host: HostFrame,
+        drawn: bool,
+        capture_frozen: bool,
+    ) -> MaterialSample {
+        if let Some(alpha) = &mut self.alpha {
+            self.current.alpha = alpha.sample(world_seconds, host);
+        }
+        let world = world_seconds as f32;
+        // Source UV/tint tick takes f64::from(now:f32), unlike alpha's f64 clock.
+        let (now, global) = host
+            .scene_seconds
+            .map_or((world, f64::from(world)), |t| (t as f32, t));
+        if let Some(uv) = &self.uv {
+            if uv.effect_lane() || (drawn && !capture_frozen) {
+                (self.current.uv_offset, self.current.uv_affine) =
+                    uv.sample(now, global, host.playing);
+            }
+        }
+        if let Some(tint) = &self.tint {
+            if matches!(tint, TintAnimation::Effect { .. }) {
+                self.current.tint = tint.sample(world, f64::from(world), host.playing);
+            } else if drawn && !capture_frozen {
+                self.current.tint = tint.sample(now, global, host.playing);
+            }
+        }
+        self.current
+    }
+}
+
+// benilla-assets/src/world_assets/mod.rs::quantize, unchanged arithmetic.
+fn quantize(value: f32, n: f32) -> f32 {
+    (value * n).round() / n
+}
