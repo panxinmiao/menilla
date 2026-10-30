@@ -20,3 +20,7 @@ tables vendored at a pinned commit, which the tests check against, `scripts/` th
 instruments, `third_party/` vendored code.
 
 @docs/METHOD.md
+
+## Local migration validation
+
+Use scoped headless and background checks. Test substantial rendering changes in the native viewer.
