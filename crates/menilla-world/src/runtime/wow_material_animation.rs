@@ -51,6 +51,7 @@ struct LiveMaterials {
     pose: Option<Arc<dyn Fn() -> Option<(usize, f32)> + Send + Sync>>,
     highlight: Arc<Mutex<Vec3>>,
     camera_fade: Arc<Mutex<f32>>,
+    batch_camera_fade: Arc<Mutex<BTreeMap<usize, f32>>>,
     aura: Arc<Mutex<Option<(f32, Vec3)>>>,
     visibility_inputs: Arc<Mutex<BTreeMap<usize, bool>>>,
     equipment: Vec<(std::ops::Range<usize>, usize, bool)>,
@@ -65,6 +66,20 @@ pub fn install(
     model: &menilla_assets::DecodedModel,
     clock: &SceneClock,
     kind: ModelAnimationKind,
+) -> Result<usize> {
+    install_with_lighting(scene, assets, root, model, clock, kind, None)
+}
+
+/// Bind a world light domain to instance-owned materials. Shared prefab
+/// templates remain reusable by worlds and independent preview views.
+pub fn install_with_lighting(
+    scene: &mut Scene,
+    assets: &AssetServer,
+    root: NodeHandle,
+    model: &menilla_assets::DecodedModel,
+    clock: &SceneClock,
+    kind: ModelAnimationKind,
+    lights: Option<Arc<menilla_assets::source_light_gpu::SourceLightBindings>>,
 ) -> Result<usize> {
     super::source_equipment::install(scene, root, model, clock)?;
     let id = format!("wow-materials-{root:?}");
@@ -131,7 +146,7 @@ pub fn install(
         // let one room/actor overwrite another instance's bindings.
         BatchDescriptor::new(batch, source, animation)
     });
-    let bound = InstanceMaterials::attach(scene, assets, root, descriptors)?;
+    let bound = InstanceMaterials::attach_with_lighting(scene, assets, root, descriptors, lights)?;
     for skipped in &bound.skipped {
         // Existing publisher diagnostics cover compatibility material batches.
         // Missing/duplicate nodes are integration errors and cannot be silent.
@@ -162,6 +177,7 @@ pub fn install(
             pose,
             highlight: Arc::new(Mutex::new(Vec3::ZERO)),
             camera_fade: Arc::new(Mutex::new(1.)),
+            batch_camera_fade: Arc::default(),
             aura: Arc::default(),
             visibility_inputs: Arc::default(),
             equipment: attachment_ranges,
@@ -291,6 +307,18 @@ pub fn aura_inputs(scene: &Scene, root: NodeHandle) -> Option<AuraInputs> {
 /// Cached input handle for the existing material visibility writer. Static
 /// The camera owns a final per-instance alpha, never the body's visibility
 /// authority. Equipment batches share this root publication.
+/// Optional camera occlusion for an authored batch, combined with the
+/// instance fade before the sole material writer publishes its alpha lane.
+pub fn set_batch_camera_fade(scene: &Scene, root: NodeHandle, batch: usize, fade: f32) {
+    let live = scene.behavior_instances()
+        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>());
+    if let Some(live) = live {
+        live.batch_camera_fade.lock().expect("camera batch alpha poisoned")
+            .insert(batch, fade.clamp(0., 1.));
+    }
+}
+
 pub fn set_camera_fade(scene: &Scene, root: NodeHandle, fade: f32) {
     if let Some(live) = scene
         .behavior_instances()
@@ -526,6 +554,7 @@ impl LiveMaterials {
         let camera_fade = *self.camera_fade.lock().expect("camera alpha poisoned");
         let aura = *self.aura.lock().expect("aura input poisoned");
         let fade = camera_fade * aura.map_or(1.0, |(alpha, _)| alpha);
+        let batch_camera_fade = self.batch_camera_fade.lock().expect("camera batch alpha poisoned");
         let visible = scene.node(self.root).is_some_and(|node| node.visible);
         let gates = self
             .visibility_inputs
@@ -557,7 +586,7 @@ impl LiveMaterials {
                     scene_seconds: self.clock.1.then_some(now),
                 },
                 highlight,
-                fade,
+                fade: fade * batch_camera_fade.get(&batch).copied().unwrap_or(1.),
                 instance_tint: aura.map_or(Vec3::ONE, |(_, rgb)| rgb),
                 quantize_alpha: aura.is_some(),
                 visible: visible && gates.get(&batch).copied().unwrap_or(true),
@@ -674,6 +703,16 @@ impl InstanceMaterials {
         root: NodeHandle,
         descriptors: impl IntoIterator<Item = BatchDescriptor>,
     ) -> Result<Self> {
+        Self::attach_with_lighting(scene, assets, root, descriptors, None)
+    }
+
+    pub fn attach_with_lighting(
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        descriptors: impl IntoIterator<Item = BatchDescriptor>,
+        lights: Option<Arc<menilla_assets::source_light_gpu::SourceLightBindings>>,
+    ) -> Result<Self> {
         ensure!(
             scene.node(root).is_some(),
             "material-animation root missing"
@@ -716,8 +755,12 @@ impl InstanceMaterials {
                 skip("batch has not migrated to the source surface shader");
                 continue;
             };
-            let steady = surface.clone();
-            let fading = surface.clone();
+            let instance = lights.as_ref().map_or_else(
+                || surface.clone(),
+                |lights| surface.clone().with_source_lighting(lights.clone()),
+            );
+            let steady = instance.clone();
+            let fading = instance;
             apply_contract(&steady, descriptor.steady);
             apply_contract(&fading, descriptor.fading);
             let steady = assets.materials.add(Material::new_custom(steady));

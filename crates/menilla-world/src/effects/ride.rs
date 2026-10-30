@@ -18,11 +18,9 @@ impl StoredFrame {
     pub fn matrix(self) -> Mat4 {
         self.0.map_or(Mat4::IDENTITY, |(_, a)| a)
     }
+    #[cfg(test)]
     pub fn to_world(self, p: Vec3) -> Vec3 {
         self.matrix().transform_point3(p)
-    }
-    pub fn to_stored(self, p: Vec3) -> Vec3 {
-        self.matrix().inverse().transform_point3(p)
     }
 }
 

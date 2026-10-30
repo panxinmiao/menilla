@@ -180,7 +180,6 @@ struct Host {
     owner: u64,
     source: Arc<DoodadAnimation>,
     state: Arc<Mutex<State>>,
-    root: Option<NodeHandle>,
     joints: Vec<NodeHandle>,
     world: Affine3A,
 }
@@ -265,7 +264,6 @@ impl Doodads {
                 owner: self.next_owner,
                 source: Arc::new(source),
                 state,
-                root,
                 joints,
                 world,
             },

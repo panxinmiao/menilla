@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use super::backend::AnimationTransitions;
 use super::backend::RepeatAnimation;
-use super::backend::{AnimationPlayer, Entity};
+use super::backend::AnimationPlayer;
 use super::{ModelAnimations, ModelClip as AnimClip};
 use benilla_formats::AnimDataCatalog;
 
@@ -90,27 +90,7 @@ pub(crate) fn play_clip(
     true
 }
 
-/// Arms a looping clip with no cross-fade, as the dismount teardown `0x607ce0` calls op4
-/// `0x7121a0` with `crossFadeFlag = 0`: `0x71253e`–`0x712543` skips the blend block and its
-/// primary-to-secondary copy (`0x7125d9`–`0x7125ea`), so the clip is the pose at once and a
-/// full-body secondary overlay survives, while `[bone+0xf8] = animId` (`0x71252f`) still runs.
-pub(crate) fn cut_loop(
-    tr: &mut AnimationTransitions,
-    player: &mut AnimationPlayer,
-    anims: &ModelAnimations,
-    id: u16,
-    catalog: Option<&AnimDataCatalog>,
-    rng: &mut super::AnimRng,
-    window: &mut Option<(usize, u32)>,
-) {
-    let Some(head) = find_resolved(anims, id, catalog) else {
-        return;
-    };
-    // op4's arg3 is a literal `-1` here (`0x607d25`): the variation always rolls.
-    let (c, r) = roll_loop(anims, head, true, rng);
-    *window = Some((c.node, r));
-    arm(tr, player, c, RepeatAnimation::Forever, 1.0, Duration::ZERO);
-}
+
 
 fn arm(
     tr: &mut AnimationTransitions,

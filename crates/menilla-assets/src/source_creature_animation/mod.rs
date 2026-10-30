@@ -19,7 +19,8 @@ use benilla_formats::AnimDataCatalog;
 pub use driver::{Frame, Request, run_ground_frame};
 pub use driver_helpers::oneshot_is_live;
 use driver_helpers::*;
-pub use model::{ModelAnimations, ModelClip, PreparedAnimations, ResolvedAnim, find_resolved};
+pub use model::{ModelAnimations, ModelClip, PreparedAnimations, ResolvedAnim, find_resolved,
+    publish_animation_selection_metadata};
 pub use rng::AnimRng;
 use select::{Mode, STAND};
 pub use select::{MovementState, move_flags};

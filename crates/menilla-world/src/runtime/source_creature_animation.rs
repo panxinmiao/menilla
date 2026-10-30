@@ -35,6 +35,8 @@ pub struct AcceptedMelee {
 }
 
 pub struct CreatureUpdate {
+    /// Source transaction's live pose lanes, including outgoing fades and wounds.
+    pub pose_nodes: Vec<usize>,
     pub base_clip: Option<String>,
     pub upper_clip: Option<String>,
     pub accepted_melee: Option<AcceptedMelee>,
@@ -470,6 +472,9 @@ impl SourceCreatureAnimation {
             })
             .collect();
         Ok(CreatureUpdate {
+            pose_nodes: self.player.active.iter()
+                .filter(|(_, active)| active.weight > 0.)
+                .map(|(&node, _)| node).collect(),
             base_clip: self.transitions.main.and_then(clip_name),
             upper_clip: self.driver.upper_node().and_then(clip_name),
             accepted_melee,

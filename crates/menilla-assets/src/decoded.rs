@@ -180,7 +180,7 @@ pub struct ModelRig<'a> {
 pub struct PreparedRig {
     pub skeleton: Skeleton,
     pub globals: Vec<GlobalSeqBone>,
-    pub animations: Vec<ModelAnimation>,
+    pub animations: Arc<Vec<Arc<ModelAnimation>>>,
     pub names: BTreeMap<usize, String>,
 }
 
@@ -206,7 +206,7 @@ pub fn set_model_source_rig(model: &mut DecodedModel, rig: ModelRig<'_>) -> Resu
     model.source_rig = Some(Arc::new(PreparedRig {
         skeleton: rig.skeleton.clone(),
         globals: rig.globals.to_vec(),
-        animations,
+        animations: Arc::new(animations.into_iter().map(Arc::new).collect()),
         names,
     }));
     model.metadata["menilla_pose_rig"] = json!(!model.bones.is_empty());
@@ -423,7 +423,7 @@ pub(crate) fn decode_model_meshes_for_usage(
         prepared = Some(PreparedRig {
             skeleton: rig.skeleton.clone(),
             globals: rig.globals.to_vec(),
-            animations,
+            animations: Arc::new(animations.into_iter().map(Arc::new).collect()),
             names: unique,
         });
     }

@@ -9,7 +9,8 @@ struct Binding {
     masked: bool,
 }
 pub(super) struct SourceState {
-    bindings: Vec<Binding>,
+    bindings: BTreeMap<usize, Binding>,
+    pose_nodes: Vec<usize>,
     markers: [NativeAttackEvents; 2],
     event_tracks: Vec<OwnedEventTrack>,
     identities: BTreeMap<String, (String, u64, u64)>,
@@ -38,27 +39,27 @@ impl ActorPoseHandle {
                 &model.metadata,
                 self.source.upper_root.is_some(),
             )?;
-        let mut bindings = Vec::new();
+        let mut bindings = BTreeMap::new();
         for clip in prepared.animations.clips {
             if clip.clip_name.is_empty() {
                 continue;
             }
-            bindings.push(Binding {
+            bindings.insert(clip.node, Binding {
                 action: clip.clip_name,
                 sequence: clip.seq_index,
                 masked: false,
             });
-            if clip.upper_node.is_some() {
-                bindings.push(Binding {
+            if let Some(node) = clip.upper_node {
+                bindings.insert(node, Binding {
                     action: format!("source_upper_seq_{}", clip.seq_index),
                     sequence: clip.seq_index,
                     masked: true,
                 });
             }
         }
-        bindings.sort_by_key(|b| (b.sequence, b.masked));
         state.source_driver = Some(SourceState {
             bindings,
+            pose_nodes: Vec::new(),
             markers: std::array::from_fn(|_| NativeAttackEvents::new(model)),
             event_tracks: Vec::new(),
             identities: BTreeMap::new(),
@@ -98,6 +99,7 @@ impl ActorPoseHandle {
         source.ended = source.action.is_some() && update.live_one_shot.is_none();
         let previous_action = std::mem::replace(&mut source.action, update.live_one_shot.clone());
         source.event_tracks.clone_from(&update.event_tracks);
+        source.pose_nodes.clone_from(&update.pose_nodes);
         if let Some(accepted) = &update.accepted_one_shot {
             source.instance = source.instance.wrapping_add(1);
             source.accepted += 1;
@@ -197,7 +199,8 @@ impl PoseBehavior {
                 source.overlays.clear();
                 let mut material: Option<(usize, f32, f32, String)> = None;
                 let mut count = 0;
-                for binding in &source.bindings {
+                for node in &source.pose_nodes {
+                    let binding = source.bindings.get(node).context("source pose lane absent")?;
                     let action = mixer
                         .get_action(&binding.action)
                         .context("source hero action absent")?;

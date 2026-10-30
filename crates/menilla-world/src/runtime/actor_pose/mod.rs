@@ -8,9 +8,10 @@
 //! Full-body transitions and strafe countertwist share this source pose path.
 //! Transitions retain the pinned Bevy
 //! greedy weight semantics, including redistribution on interrupted fades.
-use anyhow::{Context, Result, bail, ensure};
+pub mod offworld;
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{
-    Chain, GlobalSeqBone, ModelAnimation, Skeleton, parse_m2_animations,
+    GlobalSeqBone, ModelAnimation, Skeleton, parse_m2_animations,
     parse_m2_global_sequence_bones, parse_m2_skeleton,
 };
 use myth::{
@@ -21,7 +22,6 @@ use myth::{
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
-    path::Path,
     sync::{Arc, Mutex},
 };
 
@@ -73,19 +73,7 @@ pub fn sample_offworld_palette(
 }
 
 /// Camera facts supplied by the owning scene; no independent camera or clock.
-#[derive(Clone, Copy)]
-pub enum CameraFrame {
-    Node(NodeHandle),
-    Fixed(Affine3A),
-}
-impl CameraFrame {
-    pub fn world(self, scene: &Scene) -> Option<Affine3A> {
-        match self {
-            Self::Node(node) => scene.world_transform(node),
-            Self::Fixed(frame) => Some(frame),
-        }
-    }
-}
+pub use menilla_assets::billboard::CameraFrame;
 
 pub struct ActorPoseSource {
     pub source: String,
@@ -100,6 +88,48 @@ pub struct ActorPoseSource {
 }
 
 impl ActorPoseSource {
+    /// Build the runtime view from the canonical worker-decoded source rig.
+    /// No MPQ read or second source decode is needed on the render thread.
+    pub fn from_prepared_rig(
+        source: &str,
+        model: &Value,
+        cast_alias: Option<&str>,
+        rig: &menilla_assets::PreparedRig,
+    ) -> Result<Arc<Self>> {
+        let skeleton = rig.skeleton.clone();
+        ensure!(!skeleton.bones.is_empty(), "empty source actor skeleton");
+        for (i, bone) in skeleton.bones.iter().enumerate() {
+            ensure!(bone.parent < 0 || (bone.parent as usize) < i,
+                "actor bone {i} has non-topological parent");
+        }
+        let animations = Arc::clone(&rig.animations);
+        let mut clips = BTreeMap::new();
+        for row in model["validation"]["animations"].as_array()
+            .context("actor sequence metadata missing")? {
+            let name = row["name"].as_str().context("actor animation name missing")?;
+            let sequence = row["sequence_index"].as_u64().context("actor sequence slot missing")? as usize;
+            let clip = animations.iter().find(|clip| clip.seq_index == sequence)
+                .with_context(|| format!("source sequence {sequence} for {name} missing"))?;
+            clips.insert(name.to_owned(), clip.clone());
+        }
+        if let Some(aliases) = model["clips"].as_object() {
+            for (name, canonical) in aliases {
+                if let Some(clip) = canonical.as_str().and_then(|canonical| clips.get(canonical)).cloned() {
+                    clips.insert(name.clone(), clip);
+                }
+            }
+        }
+        if let Some(alias) = cast_alias {
+            clips.insert("cast".into(), clips.get(alias).context("source cast alias missing")?.clone());
+        }
+        let upper_root = skeleton.bones.iter().position(|b| b.key_bone == 4)
+            .or_else(|| skeleton.bones.iter().position(|b| b.key_bone == 6));
+        let upper_mask = (0..skeleton.bones.len())
+            .map(|i| upper_root.is_some_and(|root| in_subtree(&skeleton, i, root))).collect();
+        Ok(Arc::new(Self { source: source.into(), skeleton, globals: rig.globals.clone(),
+            clips, animations, upper_root, upper_mask }))
+    }
+
     pub fn from_source_bytes(
         source: &str,
         model: &Value,
@@ -243,6 +273,10 @@ impl ActorPoseSource {
                     .and_then(|parent| joints.iter().position(|&bone| bone == parent))
             })
             .collect();
+        // Real actions retain clocks and event intervals. The source-local
+        // owner below is the sole body sampler and affine palette writer.
+        scene.animation_mixers.get_mut(root).context("actor mixer missing")?
+            .set_pose_evaluation_enabled(false);
         let state = Arc::new(Mutex::new(State {
             root: Some(root),
             ..Default::default()

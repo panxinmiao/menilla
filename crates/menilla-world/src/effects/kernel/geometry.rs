@@ -79,6 +79,7 @@ pub fn placement_in_space(p: &Particle, transform: Mat4, model_space: bool, size
     };
     Mat4::from_scale_rotation_translation(Vec3::splat(size), rotation, position)
 }
+#[cfg(test)]
 fn placement(p: &Particle, transform: Mat4, model_space: bool, size: f32) -> Mat4 { placement_in_space(p, transform, model_space, size, Mat4::IDENTITY) }
 
 

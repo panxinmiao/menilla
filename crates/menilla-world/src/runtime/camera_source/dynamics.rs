@@ -82,21 +82,6 @@ impl Default for CameraOptions {
     }
 }
 
-/// One frame's camera-dynamics inputs: the options, and the followed unit's facts the gates read.
-#[derive(Clone, Copy, Debug)]
-pub(super) struct DynamicsInput {
-    pub(super) options: CameraOptions,
-    /// Raw `cameraSmoothStyle`, which the tilt matrix indexes (`0x50dbc0`), not the follow's copy.
-    pub(super) smooth_style: super::FollowStyle,
-    /// `cameraSmoothTrackingStyle`, read only by the pivot release's third conjunct (`0x511010`).
-    pub(super) tracking_style: super::FollowStyle,
-    pub(super) subject: SubjectState,
-    pub(super) nearclip: f32,
-    /// The liquid surface over our own feet (Bevy Y), cached by the last movement tick. Unused
-    /// under far sight: the reference reads the watched unit's liquid (`0x511ad0`), absent here.
-    pub(super) surface_y: Option<f32>,
-}
-
 /// The followed unit's side of the gates. The movement word is last frame's, as the reference's
 /// input handler reads it (`0x50fee0`'s caller `0x514446` runs before the mover lookup).
 #[derive(Clone, Copy, Debug, Default)]

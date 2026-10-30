@@ -4,6 +4,38 @@ use anyhow::{ensure, Context, Result};
 use benilla_formats::{AnimDataCatalog, PlayableAnim};
 use serde_json::Value;
 
+/// Preserve the source selector directory without serializing raw curves in JSON.
+/// `animations` is the caller's already parsed full sequence directory.
+pub fn publish_animation_selection_metadata(
+    chain: &mut benilla_formats::Chain,
+    bytes: &[u8],
+    animations: &[benilla_formats::ModelAnimation],
+    model: &mut crate::DecodedModel,
+) -> Result<()> {
+    use serde_json::json;
+    let catalog = benilla_formats::load_anim_data_catalog(chain);
+    let (policy, available, diagnostic) = match catalog {
+        Ok(catalog) => ((0u16..208).map(|id| json!({"id":id,
+            "weapon_flags":catalog.weapon_flags(id), "fallback":catalog.fallback(id).unwrap_or(0)}))
+            .collect::<Vec<_>>(), true, None),
+        Err(error) => (Vec::new(), false, Some(error.to_string())),
+    };
+    let names = model.metadata["validation"]["animations"].as_array()
+        .context("published source animation directory missing")?;
+    let rows = animations.iter().map(|clip| {
+        let name = names.iter().find(|row| row["sequence_index"].as_u64() == Some(clip.seq_index as u64))
+            .and_then(|row| row["name"].as_str()).unwrap_or("");
+        json!({"animation_id":clip.anim_id,"sequence_index":clip.seq_index,
+            "duration":clip.duration,"looping":clip.looping,"move_speed":clip.move_speed,
+            "blend_time":clip.blend_time,"frequency":clip.frequency,
+            "replay":[clip.min_replay,clip.max_replay],"clip_name":name})
+    }).collect::<Vec<_>>();
+    model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready",
+        "playable_animation_lookup":benilla_formats::parse_m2_playable_animation_lookup(bytes)?,
+        "catalog_available":available,"catalog_error":diagnostic,"policy":policy,"sequences":rows});
+    Ok(())
+}
+
 #[derive(Clone, Debug)]
 pub struct ModelClip {
     pub anim_id: u16,

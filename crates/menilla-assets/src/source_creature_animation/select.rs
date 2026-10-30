@@ -11,7 +11,6 @@ pub const DEFAULT_WALK_SPEED: f32 = 2.5;
 const FAST_RUN_SPEED: f32 = 11.0;
 
 /// Below this ground speed (yd/s) a streamed mover counts as standing still.
-const MOVING_EPSILON: f32 = 0.1;
 
 pub const STAND: u16 = 0;
 

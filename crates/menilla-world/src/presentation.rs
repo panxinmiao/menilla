@@ -7,14 +7,14 @@
 use myth::{
     prelude::*,
     renderer::{
+        HDR_TEXTURE_FORMAT, RenderPath, Renderer,
         graph::{
+            FrameComposer,
             core::{
-                GraphBlackboard, HookStage, RenderPassBuilder, RenderTargetOps,
+                GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
                 TemplateFullscreenPass, TextureDesc,
             },
-            FrameComposer,
         },
-        RenderPath, HDR_TEXTURE_FORMAT,
     },
     resources::ToneMappingMode,
 };
@@ -41,13 +41,12 @@ pub struct SourceGammaPresentation {
 }
 
 impl SourceGammaPresentation {
-    /// Append UI to the returned composer, after the world's one decode.
-    /// The owner is retained across frames; logical texture IDs are not.
-    pub fn compose<'a>(&'a mut self, engine: &'a mut Engine) -> Option<FrameComposer<'a>> {
+    /// Prepare one reusable decode pass for the owning world or offscreen view.
+    pub fn prepare(&mut self, renderer: &mut Renderer) {
         if self.pass.is_none() {
-            let mut settings = engine.renderer.settings().clone();
+            let mut settings = renderer.settings().clone();
             settings.path = RenderPath::HighFidelity;
-            engine.renderer.update_settings(settings);
+            renderer.update_settings(settings);
             self.pass = Some(
                 RenderPassBuilder::fullscreen("Menilla source gamma decode")
                     .inline_shader_template("menilla/source_gamma_decode", SHADER)
@@ -57,72 +56,109 @@ impl SourceGammaPresentation {
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })
-                    .build(&mut engine.renderer),
+                    .build(renderer),
             );
         }
+    }
+
+    /// Source materials already contain authored lighting and gamma arithmetic.
+    /// Keep the display transform neutral after their one explicit decode.
+    pub fn configure_tone_mapping(scene: &mut Scene) {
+        scene.tone_mapping.set_mode(ToneMappingMode::Linear);
+        scene.tone_mapping.set_exposure(1.);
+        scene.tone_mapping.set_gamma(1.);
+        scene.tone_mapping.set_contrast(1.);
+        scene.tone_mapping.set_saturation(1.);
+        scene.tone_mapping.set_film_grain(0.);
+        scene.tone_mapping.set_chromatic_aberration(0.);
+        scene.tone_mapping.set_vignette_intensity(0.);
+        scene.tone_mapping.set_lut_texture(None);
+    }
+
+    /// Decode after the source scene's gamma-domain draws/composites, before
+    /// ordinary linear postprocessing and the target's hardware sRGB encode.
+    pub fn wire<'a>(
+        &'a self,
+        graph: &mut RenderGraph<'a>,
+        blackboard: GraphBlackboard,
+    ) -> GraphBlackboard {
+        let pass = self
+            .pass
+            .as_ref()
+            .expect("prepare source gamma presentation");
+        let Some(input) = blackboard.scene_color else {
+            return blackboard;
+        };
+        let desc = graph.texture_desc(input);
+        assert_eq!(
+            desc.format, HDR_TEXTURE_FORMAT,
+            "source gamma needs an HDR intermediate"
+        );
+        assert_eq!(
+            desc.sample_count, 1,
+            "resolve the source scene before gamma decode"
+        );
+        let output = graph.add_pass("Menilla authored gamma decode", |builder| {
+            builder.read_texture(input);
+            let output = builder.create_texture(
+                "Menilla linear presentation",
+                TextureDesc::new_2d(
+                    desc.size.width,
+                    desc.size.height,
+                    HDR_TEXTURE_FORMAT,
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+                ),
+            );
+            let node = pass.build_node(
+                builder,
+                "Menilla authored gamma decode",
+                output,
+                RenderTargetOps::DontCare,
+                Some("Menilla gamma source"),
+                |bindings| {
+                    bindings.bind_texture(0, 0, input);
+                },
+            );
+            (node, output)
+        });
+        GraphBlackboard {
+            scene_color: Some(output),
+            ..blackboard
+        }
+    }
+
+    /// Append UI to the returned composer, after the world's one decode.
+    /// The owner is retained across frames; logical texture IDs are not.
+    pub fn compose<'a>(&'a mut self, engine: &'a mut Engine) -> Option<FrameComposer<'a>> {
+        self.prepare(&mut engine.renderer);
         if let Some(scene) = engine.scene_manager.active_scene_mut() {
-            // No PBR postprocess may reinterpret the source gamma scene or add
-            // a second display compensation after the explicit decode.
-            scene.tone_mapping.set_mode(ToneMappingMode::Linear);
-            scene.tone_mapping.set_exposure(1.);
-            scene.tone_mapping.set_gamma(1.);
-            scene.tone_mapping.set_contrast(1.);
-            scene.tone_mapping.set_saturation(1.);
-            scene.tone_mapping.set_film_grain(0.);
-            scene.tone_mapping.set_chromatic_aberration(0.);
-            scene.tone_mapping.set_vignette_intensity(0.);
-            scene.tone_mapping.set_lut_texture(None);
+            Self::configure_tone_mapping(scene);
             scene.bloom.set_enabled(false);
             scene.ssao.set_enabled(false);
             scene.ssgi.set_enabled(false);
             scene.ssr.set_enabled(false);
             scene.ssss.set_enabled(false);
         }
-        let pass = self.pass.as_ref()?;
-        let composer = engine.compose_frame()?;
         Some(
-            composer.add_custom_pass(HookStage::BeforePostProcess, move |graph, blackboard| {
-                let Some(input) = blackboard.scene_color else {
-                    return blackboard;
-                };
-                let desc = graph.texture_desc(input);
-                assert_eq!(
-                    desc.format, HDR_TEXTURE_FORMAT,
-                    "source gamma needs an HDR intermediate"
-                );
-                assert_eq!(
-                    desc.sample_count, 1,
-                    "resolve the source scene before gamma decode"
-                );
-                let output = graph.add_pass("Menilla authored gamma decode", |builder| {
-                    builder.read_texture(input);
-                    let output = builder.create_texture(
-                        "Menilla linear presentation",
-                        TextureDesc::new_2d(
-                            desc.size.width,
-                            desc.size.height,
-                            HDR_TEXTURE_FORMAT,
-                            wgpu::TextureUsages::RENDER_ATTACHMENT
-                                | wgpu::TextureUsages::TEXTURE_BINDING,
-                        ),
-                    );
-                    let node = pass.build_node(
-                        builder,
-                        "Menilla authored gamma decode",
-                        output,
-                        RenderTargetOps::DontCare,
-                        Some("Menilla gamma source"),
-                        |bindings| {
-                            bindings.bind_texture(0, 0, input);
-                        },
-                    );
-                    (node, output)
-                });
-                GraphBlackboard {
-                    scene_color: Some(output),
-                    ..blackboard
-                }
-            }),
+            engine
+                .compose_frame()?
+                .add_custom_pass(HookStage::BeforePostProcess, move |graph, blackboard| {
+                    self.wire(graph, blackboard)
+                }),
         )
     }
+}
+
+/// Put an existing linear background/fog input into the source scene's domain.
+/// Its one presentation decode restores the original linear value.
+pub fn linear_to_source_gamma(color: Vec3) -> Vec3 {
+    let encode = |v: f32| {
+        let v = v.max(0.);
+        if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1. / 2.4) - 0.055
+        }
+    };
+    Vec3::new(encode(color.x), encode(color.y), encode(color.z))
 }

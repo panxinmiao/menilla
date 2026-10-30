@@ -8,7 +8,7 @@ use benilla_formats::{
     self as bf, GlobalSeqBone, ModelAnimation, ParticleEmitterDef, RenderSubmesh, RibbonEmitterDef,
     Skeleton,
 };
-use myth::prelude::{Mat4, Quat, Vec2, Vec3};
+use myth::prelude::{Mat4, Quat, Vec3};
 #[cfg(test)]
 use serde_json::Value;
 pub const MAX_POOL: usize = 1024;

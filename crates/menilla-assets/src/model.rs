@@ -15,7 +15,7 @@ use myth::{
 };
 use std::{
     collections::HashMap,
-    sync::{Arc, Weak},
+    sync::{Arc, Mutex, OnceLock, Weak},
 };
 
 use crate::{
@@ -152,7 +152,7 @@ pub fn load_character_model(
         assets,
         &meshes,
         &skeleton,
-        &animations,
+        &animations.iter().collect::<Vec<_>>(),
         idle,
         true,
         lights,
@@ -188,7 +188,8 @@ pub struct PublishedModel {
     source_batches: Vec<Arc<RenderSubmesh>>,
     pub(super) global_bones: Vec<benilla_formats::GlobalSeqBone>,
     pub(super) skeleton: Skeleton,
-    _lease: Arc<ModelLease>,
+    // Only cache templates have no lease. Every public publication owns one.
+    _lease: Option<Arc<ModelLease>>,
 }
 
 impl PublishedModel {
@@ -309,11 +310,86 @@ pub fn publish_appearance(
     assets: &AssetServer,
     appearance: &crate::NativeAppearance,
 ) -> Result<PublishedModel> {
-    publish_model_scoped(assets, &appearance.decoded)
+    publish_decoded_appearance(assets, &appearance.key, &appearance.decoded)
 }
+
+/// Share appearance GPU resources across views while their scene leases live.
+/// The identity is supplied by the host's appearance/asset snapshot cache.
+pub fn publish_decoded_appearance(
+    assets: &AssetServer,
+    key: &str,
+    model: &crate::DecodedModel,
+) -> Result<PublishedModel> {
+    publish_cached_appearance(assets, key, model, None)
+}
+
+/// The same appearance in a separate world or preview light publication domain.
+pub fn publish_decoded_appearance_source(
+    assets: &AssetServer,
+    key: &str,
+    model: &crate::DecodedModel,
+    lights: Arc<SourceLightBindings>,
+) -> Result<PublishedModel> {
+    publish_cached_appearance(assets, key, model, Some(lights))
+}
+
+struct CachedAppearance {
+    key: String,
+    lease: Weak<ModelLease>,
+    lights: Option<Weak<SourceLightBindings>>,
+    // CPU descriptors only; this template must never own a GPU resource lease.
+    template: PublishedModel,
+}
+
+static APPEARANCES: OnceLock<Mutex<Vec<CachedAppearance>>> = OnceLock::new();
+
+fn publish_cached_appearance(
+    assets: &AssetServer,
+    key: &str,
+    model: &crate::DecodedModel,
+    lights: Option<Arc<SourceLightBindings>>,
+) -> Result<PublishedModel> {
+    let mut cache = APPEARANCES
+        .get_or_init(|| Mutex::new(Vec::new()))
+        .lock()
+        .map_err(|_| anyhow::anyhow!("appearance publication cache poisoned"))?;
+    cache.retain(|entry| entry.lease.strong_count() > 0);
+    let prefabs = Arc::downgrade(&assets.prefabs);
+    let domain = lights.as_ref().map(Arc::downgrade);
+    for entry in cache.iter().filter(|entry| entry.key == key) {
+        let same_domain = match (&entry.lights, &domain) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a.ptr_eq(b),
+            _ => false,
+        };
+        if !same_domain {
+            continue;
+        }
+        if let Some(lease) = entry
+            .lease
+            .upgrade()
+            .filter(|lease| lease.prefabs.ptr_eq(&prefabs))
+        {
+            let mut published = entry.template.clone();
+            published._lease = Some(lease);
+            return Ok(published);
+        }
+    }
+    let published = publish_decoded_model(assets, model, lights)?;
+    let mut template = published.clone();
+    let lease = template._lease.take().expect("published model lease");
+    cache.push(CachedAppearance {
+        key: key.to_owned(),
+        lease: Arc::downgrade(&lease),
+        lights: domain,
+        template,
+    });
+    Ok(published)
+}
+
 pub fn publish_model(assets: &AssetServer, model: &crate::DecodedModel) -> Result<PrefabHandle> {
     let mut published = publish_model_scoped(assets, model)?;
-    if let Some(lease) = Arc::get_mut(&mut published._lease) {
+    if let Some(lease) = published._lease.as_mut().and_then(Arc::get_mut) {
         lease.permanent = true;
     }
     Ok(published.handle)
@@ -392,7 +468,7 @@ pub fn publish_decoded_model(
         .or_else(|| model.metadata["source"].as_str())
         .or_else(|| model.metadata["identity"].as_str())
         .unwrap_or("decoded_model");
-    let animations = raw.map_or(&[][..], |r| r.animations.as_slice());
+    let animations: Vec<&ModelAnimation> = raw.map_or_else(Vec::new, |r| r.animations.iter().map(AsRef::as_ref).collect());
     let globals = raw.map_or_else(Vec::new, |r| r.globals.clone());
     let bounds = model
         .metadata
@@ -405,7 +481,7 @@ pub fn publish_decoded_model(
         assets,
         &meshes,
         &skeleton,
-        animations,
+        &animations,
         model.metadata["menilla_idle_animation"]
             .as_u64()
             .and_then(|v| u16::try_from(v).ok())
@@ -732,7 +808,7 @@ fn load_model_for_usage(
         assets,
         &meshes,
         &skeleton,
-        &animations,
+        &animations.iter().collect::<Vec<_>>(),
         idle_animation,
         has_rig,
         lights,
@@ -771,7 +847,7 @@ fn publish_source_model(
     assets: &AssetServer,
     meshes: &[RenderSubmesh],
     skeleton: &Skeleton,
-    animations: &[ModelAnimation],
+    animations: &[&ModelAnimation],
     idle_animation: u16,
     has_rig: bool,
     lights: Option<Arc<SourceLightBindings>>,
@@ -982,7 +1058,7 @@ fn publish_source_model(
         source_batches,
         global_bones,
         skeleton: skeleton.clone(),
-        _lease: Arc::new(lease),
+        _lease: Some(Arc::new(lease)),
     })
 }
 
@@ -1045,7 +1121,7 @@ fn publish_texture(
 fn publish_rig(
     prefab: &mut Prefab,
     skeleton: &Skeleton,
-    animations: &[ModelAnimation],
+    animations: &[&ModelAnimation],
     has_rig: bool,
 ) -> Result<Vec<ModelClip>> {
     if !has_rig || skeleton.bones.is_empty() {
@@ -1222,6 +1298,45 @@ fn publish_sequence(
 #[cfg(test)]
 mod doodad_rig_tests {
     use super::*;
+
+    // Retained from the replaced Game publisher: sharing must not pin resources.
+    #[test]
+    fn appearance_publication_shares_and_releases_only_after_final_scene_lease() {
+        let assets = AssetServer::new();
+        let decoded = crate::DecodedModel::static_mesh(
+            "lease-test",
+            vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+            vec![[0., 0., 1.]; 3],
+            vec![[0., 0.]; 3],
+            vec![0, 1, 2],
+            vec![255; 4],
+            [1, 1],
+        )
+        .unwrap();
+        let appearance = crate::NativeAppearance {
+            key: "lease-test".into(),
+            model: serde_json::Value::Null,
+            decoded: Arc::new(decoded),
+        };
+        let a = publish_appearance(&assets, &appearance).unwrap();
+        let b = publish_appearance(&assets, &appearance).unwrap();
+        assert_eq!(a.handle, b.handle);
+        let handle = a.handle;
+        let geometry = assets.prefabs.get(handle).unwrap().nodes[1]
+            .mesh
+            .as_ref()
+            .unwrap()
+            .geometry;
+        drop(a);
+        assert!(assets.prefabs.get(handle).is_some());
+        drop(b);
+        assert!(assets.prefabs.get(handle).is_none());
+        assert!(assets.geometries.get(geometry).is_none());
+        let other = AssetServer::new();
+        let c = publish_appearance(&other, &appearance).unwrap();
+        assert!(other.prefabs.get(c.handle).is_some());
+        assert!(assets.prefabs.get(handle).is_none());
+    }
 
     #[test]
     fn placed_rest_pose_keeps_event_clock_without_a_rig_and_preserves_live_exceptions() {
