@@ -67,6 +67,38 @@ pub fn build_tile_cached(
     chunks: &[ChunkMesh],
     cache: &mut LayerCache,
 ) -> Result<TerrainTile> {
+    build_tile_inner(chain, source_path, chunks, None, cache)
+}
+
+/// Pack selected original MCNK slots without reading layers belonging only to
+/// unselected chunks. `chunks` remains the complete ADT vector; output chunks
+/// retain those original indices and source order.
+pub fn build_tile_selected_cached(
+    chain: &mut Chain,
+    source_path: &str,
+    chunks: &[ChunkMesh],
+    selected: &[usize],
+    cache: &mut LayerCache,
+) -> Result<TerrainTile> {
+    ensure!(chunks.len() <= 256, "ADT has too many terrain chunks");
+    ensure!(
+        selected.iter().all(|&index| index < chunks.len()),
+        "selected terrain chunk is outside ADT"
+    );
+    let mut mask = [false; 256];
+    for &index in selected {
+        mask[index] = true;
+    }
+    build_tile_inner(chain, source_path, chunks, Some(&mask), cache)
+}
+
+fn build_tile_inner(
+    chain: &mut Chain,
+    source_path: &str,
+    chunks: &[ChunkMesh],
+    selected: Option<&[bool; 256]>,
+    cache: &mut LayerCache,
+) -> Result<TerrainTile> {
     ensure!(chunks.len() <= 256, "ADT has too many terrain chunks");
     let mut layer_bytes = solid_layer_chain([107, 133, 82, 0]).chain;
     let mut layer_index = HashMap::<String, u32>::new();
@@ -78,6 +110,9 @@ pub fn build_tile_cached(
     let mut output = Vec::new();
     let mut missing = Vec::new();
     for (index, chunk) in chunks.iter().enumerate() {
+        if selected.is_some_and(|mask| !mask[index]) {
+            continue;
+        }
         if chunk.indices.len() < 3 {
             continue;
         }
