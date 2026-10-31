@@ -145,6 +145,13 @@ struct EntityBinding {
     root: NodeHandle,
     center: Option<Vec3>,
     containment: bool,
+    audio_bounds: Option<menilla_assets::source_wmo_portal::Aabb>,
+    audio_claim: Option<menilla_assets::source_wmo_portal::body::UnitRoomClaim>,
+    audio_frame: Option<(
+        u64,
+        Affine3A,
+        menilla_assets::source_wmo_portal::AudioEnvironmentFrame,
+    )>,
     parts: Vec<PartBinding>,
     state: EntityLightState,
     shade: GroundShade,
@@ -269,6 +276,9 @@ impl SourceRenderer {
             entity.parts = parts;
             entity.emitters = native_emitters::Bindings::attach(scene, root, model, false);
             entity.containment = containment;
+            entity.audio_bounds = super::source_body_visibility::source_bound(&model.metadata).ok();
+            entity.audio_claim = None;
+            entity.audio_frame = None;
             entity.state.on_bake_part_added();
             return;
         }
@@ -279,6 +289,9 @@ impl SourceRenderer {
                 root,
                 center: result.ok(),
                 containment,
+                audio_bounds: super::source_body_visibility::source_bound(&model.metadata).ok(),
+                audio_claim: None,
+                audio_frame: None,
                 parts,
                 state: EntityLightState::default(),
                 shade: GroundShade::default(),
@@ -393,6 +406,55 @@ impl SourceRenderer {
             );
         }
         out
+    }
+
+    /// Unit audio consumes the actual installed root and the canonical cached
+    /// body-room query; it never substitutes the camera or a projected Game floor.
+    pub fn audio_environment(
+        &mut self,
+        scene: &Scene,
+        source: &EnvironmentState,
+        root: NodeHandle,
+    ) -> Option<menilla_assets::source_wmo_portal::AudioEnvironmentFrame> {
+        let (environment, _, _, origin) = source.body_sample()?;
+        let binding = self.entities.get_mut(&root)?;
+        let world = absolute_world(scene, root, origin)?;
+        let Some(bounds) = binding.audio_bounds.as_ref() else {
+            binding.error = Some("source body audio: authored body bound unavailable".into());
+            binding.audio_claim = None;
+            binding.audio_frame = None;
+            return None;
+        };
+        let serial = source.frame_serial();
+        if let Some((sampled, previous, frame)) = binding.audio_frame {
+            if sampled == serial && previous == world {
+                return Some(frame);
+            }
+        }
+        let sample = (|| -> anyhow::Result<_> {
+            let claim = environment.sample_body_room(
+                &world,
+                Some(bounds),
+                binding.audio_claim.as_ref(),
+                1,
+            )?;
+            let frame =
+                environment.sample_audio_environment(Vec3::from(world.translation), Some(claim))?;
+            Ok((claim, frame))
+        })();
+        match sample {
+            Ok((claim, frame)) => {
+                binding.audio_claim = Some(claim);
+                binding.audio_frame = Some((serial, world, frame));
+                Some(frame)
+            }
+            Err(error) => {
+                binding.error = Some(format!("source body audio: {error:#}"));
+                binding.audio_claim = None;
+                binding.audio_frame = None;
+                None
+            }
+        }
     }
 
     pub fn particle_light(&self, root: NodeHandle) -> Option<[f32; 3]> {

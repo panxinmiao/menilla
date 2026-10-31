@@ -12,14 +12,14 @@ autoexamples = false
 workspace = true
 
 [features]
-test-support = []
+test-support = ["menilla-assets/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
 
 [dependencies]
 anyhow.workspace = true
 myth.workspace = true
-menilla-assets = { path = "../menilla-assets", default-features = false }
+menilla-assets = { path = "../menilla-assets", default-features = false, features = ["ui"] }
 menilla-world = { path = "../menilla-world", default-features = false }
 benilla-formats = { path = "../benilla-formats", default-features = false }
 benilla-ui = { path = "../benilla-ui" }
@@ -35,9 +35,6 @@ log = "0.4"
 wgpu = "29.0.4"
 bytemuck.workspace = true
 benilla-blp = { path = "../benilla-blp" }
-cosmic-text = "0.16"
-fontdb = "0.23"
-zeno = "0.3.3"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { version = "3.6.1", default-features = false }
 

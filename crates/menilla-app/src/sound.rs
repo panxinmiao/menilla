@@ -6,6 +6,7 @@ use menilla_audio::{
     AudioConfig, AudioEngine, AudioStats, AudioStatus, Bus, ClipId, Playback, PreparedStream,
     VoiceId,
 };
+use menilla_world::sound::variation::{choose_variation, draw31};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub mod ambience;
@@ -13,9 +14,7 @@ pub mod ambience;
 pub mod browser;
 mod model_events;
 pub mod music;
-pub mod rooms;
 pub mod stream_source;
-pub mod variation;
 
 /// Audio device and read-only archive binding used by the independent viewer.
 pub struct ViewerAudio {
@@ -74,37 +73,6 @@ impl ViewerAudio {
         }
     }
 
-    /// `sound/kit.rs::pick_variation`: the same depleting weighted pool, kept per kit.
-    fn pick(&mut self, id: u32, weights: &[u32]) -> usize {
-        if weights.len() == 1 {
-            return 0;
-        }
-        let state = self.remaining.entry(id).or_insert_with(|| weights.to_vec());
-        let mut total: u32 = state.iter().sum();
-        if total == 0 {
-            state.copy_from_slice(weights);
-            total = state.iter().sum();
-        }
-        if total == 0 {
-            return 0;
-        }
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        let draw = x % total;
-        let mut sum = 0u32;
-        for (index, weight) in state.iter_mut().enumerate() {
-            sum += *weight;
-            if sum > draw {
-                *weight -= 1;
-                return index;
-            }
-        }
-        state.len() - 1
-    }
-
     pub fn play_kit(&mut self, id: u32) -> Result<Option<VoiceId>> {
         self.play_kit_lane(id, Bus::Ui, None, false, false)
     }
@@ -134,7 +102,11 @@ impl ViewerAudio {
         }) {
             return Ok(None);
         }
-        let index = self.pick(id, &weights);
+        let index = choose_variation(
+            self.remaining.entry(id).or_default(),
+            &weights,
+            &mut self.rng,
+        );
         let path = self.catalog.get(id).unwrap().files[index].0.clone();
         if !pool_lane
             && flags & sound_kit_flags::NO_DUPLICATES != 0
@@ -147,13 +119,14 @@ impl ViewerAudio {
         }
         let clip = self.clip(&path)?;
         let volume = if flags & sound_kit_flags::VARY_VOLUME != 0 {
-            (f64::from(base_volume) + f64::from(self.variation_draw() - 15) * 0.01).clamp(0.0, 1.0)
-                as f32
+            (f64::from(base_volume) + f64::from((draw31(&mut self.rng) as i32) - 15) * 0.01)
+                .clamp(0.0, 1.0) as f32
         } else {
             base_volume.clamp(0.0, 1.0)
         };
         let playback_rate = if flags & sound_kit_flags::VARY_PITCH != 0 {
-            let frequency = 22050i32.wrapping_mul(self.variation_draw().wrapping_add(0x55)) / 100;
+            let frequency =
+                22050i32.wrapping_mul((draw31(&mut self.rng) as i32).wrapping_add(0x55)) / 100;
             frequency as f32 / self.engine.clip_info(clip).unwrap().sample_rate as f32
         } else {
             1.0
@@ -174,15 +147,6 @@ impl ViewerAudio {
         self.volumes.insert(voice, volume);
         self.active.push((voice, path, id));
         Ok(Some(voice))
-    }
-
-    fn variation_draw(&mut self) -> i32 {
-        let mut x = self.rng;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
-        self.rng = x;
-        ((u64::from(x) * 31) >> 32) as i32
     }
 
     fn clip(&mut self, path: &str) -> Result<ClipId> {

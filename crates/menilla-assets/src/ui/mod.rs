@@ -1,0 +1,36 @@
+//! Reusable Myth renderer and source text/model preparation for stock WoW UI.
+//! The host supplies the VM, input, content snapshots and explicit font fallback.
+pub use crate::DecodedTexture;
+use benilla_ui::script::BlendMode;
+pub mod gpu;
+pub use gpu::RenderData;
+mod pose;
+pub mod source_models;
+pub mod source_text;
+pub mod source_texture;
+pub const COOLDOWN: &str = r"Interface\Cooldown\UI-Cooldown-Indicator.mdx";
+pub const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+pub const CHARACTER_PREVIEW_TEXTURE: usize = usize::MAX;
+pub const TARGET_PORTRAIT_TEXTURE: usize = usize::MAX - 1;
+pub const PLAYER_PORTRAIT_TEXTURE: usize = usize::MAX - 2;
+pub const MINIMAP_COMPOSITE_TEXTURE: usize = usize::MAX - 3;
+pub const FONT_ATLAS_TEXTURE: usize = usize::MAX - 4;
+pub const GAMMA_SHADER: &str = include_str!("gamma.wgsl");
+pub struct TexturePixels {
+    pub wrap: bool,
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+#[derive(Clone)]
+pub struct Draw {
+    pub corners: [[f32; 2]; 4],
+    pub uv: [[f32; 2]; 4],
+    pub colors: [[f32; 4]; 4],
+    pub texture: usize,
+    pub blend: BlendMode,
+    pub circular: bool,
+    pub desaturated: bool,
+    pub clip: [f32; 4],
+    pub circle_rect: Option<[f32; 4]>,
+}

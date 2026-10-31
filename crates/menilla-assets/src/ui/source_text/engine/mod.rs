@@ -138,7 +138,7 @@ pub struct TextEngine {
     cells: HashMap<GlyphKey, Option<GlyphInfo>>,
     sheet: Sheet,
     /// Bumped on a [reset][Sheet::reset], the only event that moves a UV, so it is what a
-    /// cross-frame holder of glyph UVs ([`crate::nameplates`]) watches.
+    /// cross-frame holder of glyph UVs (world label consumers) watches.
     generation: u64,
     /// Set when an allocation failed; acted on at the frame boundary, never mid-string.
     reset_pending: bool,
@@ -320,7 +320,7 @@ impl TextEngine {
     }
 
     /// The logical size a request actually draws at, for world-pass callers that normalize their
-    /// own geometry against the size law ([`crate::nameplates`]).
+    /// own geometry against the size law (world label consumers).
     pub fn drawn_size(&mut self, logical: f32) -> f32 {
         let ppem = self.ppem(logical);
         self.logical_size(ppem)
@@ -666,13 +666,7 @@ impl TextEngine {
     }
 
     /// One glyph's cell; `None` for a zero-ink glyph, and for one frame after the sheet fills.
-    pub fn cell(
-        &self,
-        face: usize,
-        ppem: u16,
-        bake: Bake,
-        glyph_id: u16,
-    ) -> Option<GlyphInfo> {
+    pub fn cell(&self, face: usize, ppem: u16, bake: Bake, glyph_id: u16) -> Option<GlyphInfo> {
         let id = self.faces.get(face)?.id;
         self.cells
             .get(&(id, glyph_id, ppem, bake))
@@ -781,7 +775,7 @@ impl UiFontAtlas {
     }
 
     /// The one texture every glyph draws from, stable for the life of the process, for world-pass
-    /// consumers ([`crate::nameplates`]) that bind glyph cells onto 3-D geometry.
+    /// consumers (world label consumers) that bind glyph cells onto 3-D geometry.
     pub fn image(&self) -> usize {
         self.lock().sheet_image()
     }

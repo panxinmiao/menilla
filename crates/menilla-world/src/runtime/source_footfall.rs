@@ -12,11 +12,7 @@ pub struct Display {
     pub display_scale: Option<f32>,
 }
 impl Display {
-    pub fn read(
-        id: u32,
-        creatures: &CreatureCatalog,
-        voices: &CreatureVoiceCatalog,
-    ) -> Self {
+    pub fn read(id: u32, creatures: &CreatureCatalog, voices: &CreatureVoiceCatalog) -> Self {
         Self {
             class: voices.for_display(id).map_or(0, |v| v.footstep_class),
             foley_material: creatures.foley_material(id),
@@ -46,6 +42,8 @@ pub struct FootfallFrame {
     pub scale: f32,
     pub origin: [f32; 3],
     pub point: [f32; 3],
+    /// Explicit authoritative chest/creature material, never guessed from a player body.
+    pub foley_material: Option<u32>,
     pub environment: AudioEnvironmentFrame,
     pub hover: bool,
     pub stealth: bool,

@@ -139,7 +139,7 @@ impl BodyVisibility {
 
 /// A source-authored idle CAaBox or the source's bind-part union. The old
 /// posed `idle_bounds` is intentionally not a fallback for missing metadata.
-fn source_bound(metadata: &Value) -> Result<Aabb, String> {
+pub(crate) fn source_bound(metadata: &Value) -> Result<Aabb, String> {
     let Some(value) = metadata.get("source_election_bounds") else {
         return Err("source_election_bounds not transported".into());
     };

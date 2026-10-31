@@ -313,38 +313,6 @@ pub fn unwrapped_height(e: &mut TextEngine, text: &str, font: FontSpec) -> f32 {
     block_height(fontstring_lines(text, [1.0, 1.0, 1.0, 1.0]).len(), r)
 }
 
-/// How many rows `text` wraps into at `wrap_width`, by the render's own [`wrap_line`] pass: the
-/// engine's ScrollingMessageFrame allocates `rows × font height` per line from it
-/// ([`benilla_ui::script::UiScript::message_lines_needing_measure`]). Never 0.
-pub fn measure_wrapped_rows(
-    e: &mut TextEngine,
-    text: &str,
-    wrap_width: f32,
-    font: FontSpec,
-) -> u16 {
-    let r = resolve(e, &font);
-    e.ensure_metrics(r.face, r.ppem, text);
-    let rows = wrapped_rows(e, r, text, wrap_width, font.non_space_wrap);
-    rows.clamp(1, usize::from(u16::MAX)) as u16
-}
-
-/// The wrapped row count of `text` at `wrap_width`; an unconstrained width counts the `\n` lines.
-fn wrapped_rows(
-    e: &TextEngine,
-    r: Resolved,
-    text: &str,
-    wrap_width: f32,
-    non_space_wrap: bool,
-) -> usize {
-    let lines = fontstring_lines(text, [1.0, 1.0, 1.0, 1.0]);
-    if wrap_width <= WRAP_MIN_WIDTH {
-        return lines.len();
-    }
-    wrap_lines(e, r, &lines, wrap_width, non_space_wrap, usize::MAX)
-        .rows
-        .len()
-}
-
 /// The row count of the reference's fit walk (`0x5c21c0`), which lays out only `min(needed, fits +
 /// 1)` lines: an overflow test passes `allowed + 1` as `cap`, and a count at `cap` is an overflow.
 /// The walk also stops after a force-broken line while the string's `nonspacewrap` is off
@@ -373,10 +341,6 @@ fn fit_rows(
         laid.rows.len()
     }
 }
-
-/// [`wrapped_rows`], for the tests.
-
-/// [`fit_rows`], for the tests.
 
 /// The display string under the reference's ellipsis truncate (`CSimpleFontString` `0x771ec0`),
 /// remembered per region ([`super::super::EllipsisMemo`]); `None` draws the text raw. See

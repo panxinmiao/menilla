@@ -8,7 +8,7 @@ pub struct LinkInfo {
 }
 
 /// One colour run of a line: its text, its straight-alpha RGBA in 0..1 (as
-/// [`crate::ui_pass::UiQuad::color`]), and its link.
+/// [`crate::ui::source_text::UiQuad::color`]), and its link.
 #[derive(Clone)]
 pub struct ColorRun {
     pub text: String,

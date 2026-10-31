@@ -28,7 +28,7 @@ const HEIGHT_LIMIT_MIN: f32 = 1.0;
 
 /// Which grid a text block's top lands on. The reference snaps every `FontString` to the UI grid
 /// ([`snap_block_top`]); benilla's WorldFrame overlays (V-plates, chat bubbles, overhead names)
-/// move on the device grid ([`crate::vplates::device_snap`]), where that snap jitters their text.
+/// move on the device grid (the host device-pixel snap), where that snap jitters their text.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum TextSeat {
     /// The block top takes [`snap_block_top`]: every interface `FontString`.
@@ -111,7 +111,7 @@ fn snap_block_top_law(y: f32) -> f32 {
 
 /// Deviation: every UI text block sits 1 px below the reference's row, because at that row UI text
 /// reads high. It moves the drawn ink only: measure, wrap and the Lua metrics never see it, and the
-/// message-band scissor in [`crate::ui_script`] widens by it to admit the ink.
+/// message-band scissor in the script host widens by it to admit the ink.
 pub const UI_SEAT_NUDGE: f32 = 1.0;
 
 /// `SetAlphaGradient`'s alpha at a character: opaque before `start`, linear to 0 over `length`.

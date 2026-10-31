@@ -228,6 +228,11 @@ impl SourceSceneState {
         }
     }
 
+    /// Serial of this owner's source environment sample, including zero-delta updates.
+    pub fn frame_serial(&self) -> u64 {
+        self.frames
+    }
+
     /// The matrices and verdict are sampled from the same actual camera pose.
     /// Absolute source geometry and local scene bounds meet only at this origin.
     pub fn visibility_sample(&self) -> Option<(&CameraVerdict, Mat4, Vec3)> {

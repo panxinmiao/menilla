@@ -10,6 +10,7 @@ pub mod environment_extract;
 pub mod material_animation;
 mod model;
 mod model_runtime;
+pub mod source_attachments;
 pub mod source_entity_light;
 pub mod source_liquid;
 pub mod source_wmo_fog;
@@ -91,3 +92,6 @@ pub mod source_cache;
 
 pub mod source_pose;
 pub mod model_prepare;
+
+#[cfg(feature = "ui")]
+pub mod ui;

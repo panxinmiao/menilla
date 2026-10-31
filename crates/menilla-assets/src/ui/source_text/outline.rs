@@ -53,13 +53,7 @@ fn fill_gray(coverage: u8) -> u8 {
 /// It draws as one quad per glyph (`0x5ccbe0`) whose vertex colour tints the fill and leaves the
 /// ring black. Returns `(rgba, out_w, out_h, pad)`: the cell grows `pad` texels each side (the
 /// reference's `em+2`/`em+4`); the caller shifts the bearings by `pad`, and the advance stays.
-pub fn outlined_cell(
-    cov: &[u8],
-    w: u32,
-    h: u32,
-    r: u8,
-    dpi: f32,
-) -> (Vec<u8>, u32, u32, u32) {
+pub fn outlined_cell(cov: &[u8], w: u32, h: u32, r: u8, dpi: f32) -> (Vec<u8>, u32, u32, u32) {
     let pad = passes_of(r, dpi);
     // 1 and 2. The ink marked and dilated; the coverage stays alongside for the pack.
     let (map, out_w, out_h) = ringed(cov, w, h, pad);

@@ -20,39 +20,18 @@ pub mod gpu;
 mod input;
 mod minimap;
 mod pane_scene;
-mod pose;
 pub mod preview;
-pub mod source_models;
-pub mod source_text;
-pub mod source_texture;
 pub use input::ClipboardRequest;
-const COOLDOWN: &str = r"Interface\Cooldown\UI-Cooldown-Indicator.mdx";
-const FULL_UV: [[f32; 2]; 4] = [[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
-const CHARACTER_PREVIEW_TEXTURE: usize = usize::MAX;
-const TARGET_PORTRAIT_TEXTURE: usize = usize::MAX - 1;
-const PLAYER_PORTRAIT_TEXTURE: usize = usize::MAX - 2;
-const MINIMAP_COMPOSITE_TEXTURE: usize = usize::MAX - 3;
-const FONT_ATLAS_TEXTURE: usize = usize::MAX - 4;
+pub use menilla_assets::ui::source_models;
+pub use menilla_assets::ui::source_text;
+pub use menilla_assets::ui::source_texture;
+use menilla_assets::ui::{
+    CHARACTER_PREVIEW_TEXTURE, COOLDOWN, FONT_ATLAS_TEXTURE, FULL_UV, MINIMAP_COMPOSITE_TEXTURE,
+    PLAYER_PORTRAIT_TEXTURE, TARGET_PORTRAIT_TEXTURE,
+};
 type StockUi = ViewerUi;
+pub use menilla_assets::ui::{Draw, TexturePixels};
 pub use menilla_assets::DecodedTexture;
-pub struct TexturePixels {
-    pub wrap: bool,
-    pub width: u32,
-    pub height: u32,
-    pub rgba: Vec<u8>,
-}
-#[derive(Clone)]
-pub struct Draw {
-    pub corners: [[f32; 2]; 4],
-    pub uv: [[f32; 2]; 4],
-    pub colors: [[f32; 4]; 4],
-    pub texture: usize,
-    pub blend: BlendMode,
-    pub circular: bool,
-    pub desaturated: bool,
-    pub clip: [f32; 4],
-    pub circle_rect: Option<[f32; 4]>,
-}
 /// External verbs use the original synchronous call seam. The viewer records
 /// unavailable session requests instead of injecting Lua stubs or gameplay rules.
 #[derive(Default)]

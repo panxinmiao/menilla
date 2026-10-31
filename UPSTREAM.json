@@ -47,5 +47,15 @@
       "crates/menilla-assets/src/scene/PROVENANCE.json"
     ],
     "scope": "Canonical CPU asset and source scene preparation; explicit host-selected content, no gameplay policies"
+  },
+  "client_shared_backend_cleanup": {
+    "game_baseline": "c1d350aee31d2edbb3a647ec560b9662ae93b32a",
+    "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "provenance": [
+      "crates/menilla-assets/src/source_attachments.PROVENANCE.json",
+      "crates/menilla-assets/src/ui/PROVENANCE.json",
+      "crates/menilla-world/src/sound/shared_policy.PROVENANCE.json"
+    ],
+    "scope": "Shared actor/attachment/FSD, source room audio and UI text/GPU implementation; Game policies remain outside Menilla; fixed Lua5.0 semantics unchanged"
   }
 }

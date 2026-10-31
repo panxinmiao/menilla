@@ -62,7 +62,11 @@ impl ModelGpu {
                 label: Some("WoW file-pane M2 material"),
                 entries: &entries,
             });
-        let source = format!("{}\n{}", menilla_assets::surface_material::SURFACE_LIGHTING_KERNEL, include_str!("source_models.wgsl"));
+        let source = format!(
+            "{}\n{}",
+            crate::surface_material::SURFACE_LIGHTING_KERNEL,
+            include_str!("source_models.wgsl")
+        );
         let shader = ctx
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -176,7 +180,7 @@ impl ModelGpu {
                     .entry(batch.index)
                     .or_insert_with(|| pipeline(ctx.device, &self.layout, &self.shader, batch));
                 let mesh = &self.model.meshes[batch.index];
-                let stage = menilla_assets::model_material::accepted_stage1(mesh);
+                let stage = crate::model_material::accepted_stage1(mesh);
                 let tex0 = &self.images[mesh.texture.as_deref().unwrap_or("")].view;
                 let tex1 =
                     &self.images[stage.and_then(|s| s.texture.as_deref()).unwrap_or("")].view;
@@ -394,8 +398,17 @@ fn pipeline(
 
 #[cfg(feature = "test-support")]
 impl ModelGpu {
-    pub(crate) fn audit_shader(&self) -> wgpu::ShaderModule { self.shader.clone() }
-    pub(crate) fn audit_replace_shader(&mut self, shader: &wgpu::ShaderModule) { self.shader = shader.clone(); self.pipelines.clear(); }
-    pub(crate) fn audit_tile_texture(&self, index: usize) -> Option<wgpu::Texture> { Some(self.tiles.get(index)?.image._texture.clone()) }
-    pub(crate) fn audit_tile_count(&self) -> usize { self.tiles.len() }
+    pub(crate) fn audit_shader(&self) -> wgpu::ShaderModule {
+        self.shader.clone()
+    }
+    pub(crate) fn audit_replace_shader(&mut self, shader: &wgpu::ShaderModule) {
+        self.shader = shader.clone();
+        self.pipelines.clear();
+    }
+    pub(crate) fn audit_tile_texture(&self, index: usize) -> Option<wgpu::Texture> {
+        Some(self.tiles.get(index)?.image._texture.clone())
+    }
+    pub(crate) fn audit_tile_count(&self) -> usize {
+        self.tiles.len()
+    }
 }

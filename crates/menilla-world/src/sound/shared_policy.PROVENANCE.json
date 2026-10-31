@@ -1,0 +1,63 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "provider_input_commit": "fac23696ba98ffaa6e2302e4d67776858bebde87",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/menilla-app/src/sound/rooms.rs",
+      "sha256": "8a153a99210cbe82f7cf0f0284626323e387c6592b2aa5468411217135f14611"
+    },
+    {
+      "path": "crates/menilla-app/src/sound/variation.rs",
+      "sha256": "c12ee518e7eb95daaba06fe3a193e7f573b60abb7a38587474e3fc815acc777f"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/interior.rs",
+      "sha256": "e63a3c9e9b0e227607d7dd97cb69fc32402f61d586617b110c03327e254e2b9e"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/zone.rs",
+      "sha256": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/footsteps.rs",
+      "sha256": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369"
+    },
+    {
+      "path": "crates/benilla-world/src/surface.rs",
+      "sha256": "1265de596f512f67e440a65b5c103b2b2c6611abf0e04e2b4aeba02725a2f1bf"
+    },
+    {
+      "path": "crates/menilla-app/src/sound/music.rs",
+      "sha256": "32c24f5c170e161b3cff8a56eb64a3adec91716e4925da530862c4ab01aeada5"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/kit.rs",
+      "sha256": "657aa00dc7e1e754896f32ffa03f7e6b6a75810936fb825203820dfbb5a3d20b"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/math.rs",
+      "sha256": "52341fa91aa2aead299aae5784c3a7831e70f6f8f99b85bc3f233018cab36c89"
+    }
+  ],
+  "scope": [
+    "Move existing Menilla room DBC joins and source variation laws into shared menilla-world sound",
+    "Viewer and Game consume the same implementation; no manifest floor claim reconstruction",
+    "Actual room keys continue to come from source PreparedEnvironment audio queries",
+    "Source footstep terrain/room/AreaTable catalog joins and Worker-prepared query data",
+    "Source $FSD queue replaces Game clip/time resampler; native room/environment verdict supplied by source world state",
+    "Dry/splash/native-height selection from canonical source_footfall selector; no airborne or proximity cadence guess",
+    "Shared source music day/night, reseeded silence interval and zone/Lua deadline state; transport remains in the host"
+  ],
+  "preserved": [
+    "AreaTable/WMO per-field precedence",
+    "Independent caller RNG state and weighted depleting bag order",
+    "Game bus budgets, outcome/event routing and platform transport"
+  ],
+  "semantic_alignment": [
+    "All callers use fixed-benilla kit depleting weighted pool modulo transform and xorshift32 presentation state",
+    "Single-file and all-zero-weight kits consume no RNG word; all-zero weights select first file rather than invented uniform fallback",
+    "Per-shot 0..30 volume/pitch draw retains source multiply-high transform"
+  ]
+}

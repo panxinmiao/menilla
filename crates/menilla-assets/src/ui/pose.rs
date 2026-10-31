@@ -1,8 +1,8 @@
 //! Offscreen UI file panes use the original M2 local/global/parent sampling kernel.
+use crate::source_pose as math;
 use anyhow::Result;
 use benilla_formats::{GlobalSeqBone, ModelAnimation, Skeleton};
 use myth::prelude::*;
-use menilla_world::runtime::pose::math;
 pub(super) fn sample_offworld_palette(
     skeleton: &Skeleton,
     clip: Option<&ModelAnimation>,

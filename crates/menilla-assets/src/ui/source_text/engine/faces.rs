@@ -77,10 +77,7 @@ pub struct Registered {
 }
 
 /// Register a raw TTF into `font_system`'s database, named by what the loaded face says.
-pub fn register_font(
-    font_system: &mut FontSystem,
-    bytes: Vec<u8>,
-) -> anyhow::Result<Registered> {
+pub fn register_font(font_system: &mut FontSystem, bytes: Vec<u8>) -> anyhow::Result<Registered> {
     let source = fontdb::Source::Binary(
         std::sync::Arc::new(bytes) as std::sync::Arc<dyn AsRef<[u8]> + Sync + Send>
     );

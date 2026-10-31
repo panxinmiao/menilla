@@ -1,5 +1,5 @@
 //! Text rendering for `QuadContent::Text`: an on-demand glyph cache over the client's own TTFs,
-//! shaped through `cosmic-text` 0.16 and emitted as [`crate::ui_pass::UiQuad`]s.
+//! shaped through `cosmic-text` 0.16 and emitted as [`crate::ui::source_text::UiQuad`]s.
 //!
 //! Glyphs are shaped one character at a time ([`engine::TextEngine::ensure_char`]) and the pen
 //! steps by the reference's law: the advance in whole px plus 1 (`(FT_advance>>6)+1.0` at
@@ -57,7 +57,7 @@ const DEFAULT_FONT_SIZE: f32 = 12.0;
 ///
 /// Deviation: the cap is 32 logical units, not 32 device px, because the reference's raster-memory
 /// ceiling draws all big text at the same 32 device px on a modern display; at the 768-tall design
-/// height the two agree. UI FontStrings only: world text ([`crate::combat_text`], the nameplates)
+/// height the two agree. UI FontStrings only: world text (combat labels and nameplates)
 /// renders crisp above it, where the reference stretched a 32 px raster.
 pub const FONTSTRING_EM_CAP: f32 = 32.0;
 
@@ -68,7 +68,7 @@ pub fn fontstring_em(height: Option<f32>) -> Option<f32> {
 }
 
 /// The drawn pixel height of a UI FontString at `s`, the seam scale `windowH/768`
-/// (`crate::ui_script::seam_scale`) times the owner's effective scale, the UI scale included,
+/// (window height divided by 768) times the owner's effective scale, the UI scale included,
 /// under the reference's two size regimes (getter `0x7727b0`): one-to-one, the default, draws the
 /// raster size ([`FONTSTRING_EM_CAP`] applied in units), and a `SetTextHeight` size
 /// (`text_height`) draws uncapped, the reference magnifying the raster to it (`0x771600` clears bit
@@ -177,9 +177,7 @@ impl EllipsisMemo {
 /// stale string, so each input gets its own test.
 
 /// Open the original four client faces directly from the shared MPQ chain.
-pub fn load_chain(
-    chain: std::sync::Arc<benilla_formats::Chain>,
-) -> anyhow::Result<UiFontAtlas> {
+pub fn load_chain(chain: std::sync::Arc<benilla_formats::Chain>) -> anyhow::Result<UiFontAtlas> {
     UiFontAtlas::load(chain, 1.0)
         .ok_or_else(|| anyhow::anyhow!("Original WoW font faces could not be opened"))
 }
@@ -191,9 +189,13 @@ pub fn load_with_fallback(
     fallback: Option<(String, Vec<u8>)>,
 ) -> anyhow::Result<UiFontAtlas> {
     let chain = std::sync::Arc::new(benilla_formats::Chain::open(data)?);
-    let bundled = [r"Fonts\ARKai_T.TTF", r"Fonts\ARKai_C.TTF", r"Fonts\ARHei.TTF"]
-        .into_iter()
-        .find_map(|path| chain.read(path).ok().map(|bytes| (path.to_owned(), bytes)));
+    let bundled = [
+        r"Fonts\ARKai_T.TTF",
+        r"Fonts\ARKai_C.TTF",
+        r"Fonts\ARHei.TTF",
+    ]
+    .into_iter()
+    .find_map(|path| chain.read(path).ok().map(|bytes| (path.to_owned(), bytes)));
     let atlas = load_chain(chain)?;
     if let Some((label, bytes)) = bundled.or(fallback) {
         atlas.lock().register_fallback(bytes, &label);

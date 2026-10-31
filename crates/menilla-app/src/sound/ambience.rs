@@ -149,7 +149,7 @@ pub struct Ambience {
     state: State,
     now: f64,
     pools: HashMap<u32, Vec<u32>>,
-    rng: u64,
+    rng: u32,
 }
 impl Ambience {
     pub fn new(
@@ -161,7 +161,7 @@ impl Ambience {
             state: State::default(),
             now: 0.,
             pools: HashMap::new(),
-            rng: 0x616d_6269_656e_6365,
+            rng: 0x656e_6365,
         })
     }
     pub fn clear(&mut self, engine: &mut AudioEngine) {
@@ -198,7 +198,7 @@ impl Ambience {
                     .filter(|kit| !kit.files.is_empty())
                     .map(|kit| {
                         let weights = kit.files.iter().map(|(_, w)| *w).collect::<Vec<_>>();
-                        let index = super::variation::choose_variation(
+                        let index = menilla_world::sound::variation::choose_variation(
                             self.pools.entry(desired).or_default(),
                             &weights,
                             &mut self.rng,

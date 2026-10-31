@@ -4,9 +4,10 @@
 //! Tables and scheduling are source mechanisms. Bounded background archive I/O,
 //! neutral Myth voices, and the host's explicit daytime/area inputs are adapters.
 use anyhow::Result;
-use benilla_formats::{self as bf, AreaSoundCatalog, Chain, SoundKitCatalog, ZoneMusicEntry};
+use benilla_formats::{self as bf, AreaSoundCatalog, Chain, SoundKitCatalog};
 use benilla_ui::script::MusicRequest;
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
+use menilla_world::sound::music_schedule::{phase, Schedule};
 use serde_json::{json, Value};
 #[cfg(target_arch = "wasm32")]
 use std::{
@@ -33,52 +34,6 @@ pub const GLUE_THEME: &str = r"Sound\Music\GlueScreenMusic\wow_main_theme.mp3";
 // is the equivalent handoff: its current scene has already finished loading.
 const GLUE_VOLUME: f32 = 0.8;
 const GLUE_FADE: Duration = Duration::from_secs(3);
-
-fn phase(minute: u16) -> usize {
-    usize::from(!(330..1260).contains(&(minute % 1440)))
-}
-
-// Original reseeded SRandom multiply-high draw, not a new random interval.
-fn music_delay_ms(lo: u32, hi: u32) -> u32 {
-    if hi <= lo {
-        hi
-    } else {
-        lo + ((u64::from(hi - lo) * 0x16be_8aa9) >> 32) as u32
-    }
-}
-
-#[derive(Default)]
-struct Schedule {
-    row: u32,
-    next_at: Option<f64>,
-}
-impl Schedule {
-    fn enter(&mut self, row: u32, now: f64) -> bool {
-        if row == self.row {
-            return false;
-        }
-        self.row = row;
-        self.next_at = (row != 0).then_some(now);
-        true
-    }
-    fn natural_end(&mut self, row: Option<&ZoneMusicEntry>, phase: usize, now: f64) {
-        self.next_at = if self.row == 0 {
-            None
-        } else {
-            Some(
-                now + row.map_or(6.0, |r| {
-                    f64::from(music_delay_ms(r.silence_min[phase], r.silence_max[phase])) / 1000.0
-                }),
-            )
-        };
-    }
-    fn lua_verb(&mut self, now: f64) {
-        self.next_at = Some(now + 6.0);
-    }
-    fn due(&self, now: f64, slot_busy: bool) -> bool {
-        !slot_busy && self.next_at.is_some_and(|t| now >= t)
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
@@ -250,7 +205,7 @@ pub struct MusicController {
     run: Option<u64>,
     in_world: bool,
     area: Option<u32>,
-    interior: Option<super::rooms::InteriorAudio>,
+    interior: Option<menilla_world::sound::rooms::InteriorAudio>,
     minute: u16,
     zone: Option<VoiceId>,
     lua: Option<VoiceId>,
@@ -264,7 +219,7 @@ pub struct MusicController {
     serial: u64,
     intro_last: HashMap<u32, f64>,
     pools: HashMap<u32, Vec<u32>>,
-    rng: u64,
+    rng: u32,
     failures: BTreeMap<String, String>,
     played: BTreeMap<String, u64>,
     current_path: String,
@@ -310,7 +265,7 @@ impl MusicController {
             serial: 0,
             intro_last: HashMap::new(),
             pools: HashMap::new(),
-            rng: 0x6d75_7369_635f_3032,
+            rng: 0x635f_3032,
             failures: BTreeMap::new(),
             played: BTreeMap::new(),
             current_path: String::new(),
@@ -327,7 +282,7 @@ impl MusicController {
         engine: &mut AudioEngine,
         run: u64,
         area: Option<u32>,
-        interior: Option<super::rooms::InteriorAudio>,
+        interior: Option<menilla_world::sound::rooms::InteriorAudio>,
         minute: u16,
         in_world: bool,
         dt: f32,
@@ -357,9 +312,9 @@ impl MusicController {
         if in_world && self.automatic_enabled && (area != self.area || interior != self.interior) {
             self.area = area;
             self.interior = interior;
-            let resolved = super::rooms::resolve(
+            let resolved = menilla_world::sound::rooms::resolve(
                 &self.areas,
-                super::rooms::AudioLocation { area, interior },
+                menilla_world::sound::rooms::AudioLocation { area, interior },
                 phase(minute),
             );
             let row = resolved.music;
@@ -475,7 +430,7 @@ impl MusicController {
             return false;
         }
         let weights: Vec<_> = kit.files.iter().map(|(_, weight)| *weight).collect();
-        let index = super::variation::choose_variation(
+        let index = menilla_world::sound::variation::choose_variation(
             self.pools.entry(kit_id).or_default(),
             &weights,
             &mut self.rng,
@@ -647,44 +602,6 @@ impl MusicController {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    #[test]
-    fn day_night_edges_and_original_reseeded_gap_are_exact() {
-        assert_eq!(
-            [phase(329), phase(330), phase(1259), phase(1260)],
-            [1, 0, 0, 1]
-        );
-        assert_eq!(music_delay_ms(30_000, 60_000), 32_665);
-        assert_eq!(music_delay_ms(180_000, 300_000), 190_661);
-        assert_eq!(music_delay_ms(9000, 4000), 4000);
-    }
-    #[test]
-    fn cold_entry_is_immediate_same_row_does_not_restart_and_eof_uses_current_phase() {
-        let rows = AreaSoundCatalog::zone_music_for_tests(7, [180_000, 10_000], [300_000, 10_000]);
-        let mut s = Schedule::default();
-        assert!(s.enter(7, 2.0));
-        assert!(s.due(2.0, false));
-        s.next_at = None; // successful open consumes deadline
-        assert!(!s.enter(7, 3.0)); // parent-inherited same zone does not cut music
-        s.natural_end(rows.zone_music(7), 1, 42.0);
-        assert_eq!(s.next_at, Some(52.0));
-        assert!(!s.due(51.999, false));
-        assert!(s.due(52.0, false));
-        assert!(!s.due(52.0, true));
-    }
-    #[test]
-    fn lua_rearms_even_cold_and_failed_or_held_open_does_not_spend_deadline() {
-        let mut s = Schedule::default();
-        s.lua_verb(10.0);
-        assert_eq!(s.next_at, Some(16.0));
-        assert!(!s.due(16.0, true));
-        assert!(s.due(16.0, false));
-        assert!(s.due(16.001, false)); // failed file leaves retry armed
-        s.enter(7, 20.0);
-        assert_eq!(s.next_at, Some(20.0));
-        s.enter(0, 21.0);
-        assert_eq!(s.next_at, None);
-    }
-
     /// Explicit installed-asset acceptance; never required by asset-free CI.
     #[test]
     #[ignore = "requires original local MPQ assets; set MYTH_WOW_DATA"]

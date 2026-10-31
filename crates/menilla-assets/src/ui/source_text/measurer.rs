@@ -11,14 +11,10 @@ use benilla_ui::script::{EditBoxAdvanceRequest, MeasureRequest, TextMeasure};
 use super::engine::TextEngine;
 
 /// Answer one [`MeasureRequest`] as `(laid_out_w, laid_out_h, natural_w)` in frame-local units. It
-/// measures at the drawn raster size, the host's `seam` ([`crate::ui_script::seam_scale`]) times
+/// measures at the drawn raster size, the host's `seam` (window height divided by 768) times
 /// the owner frame's `effective_scale`, and divides that back out: whole-pixel glyph steps do not
 /// commute with scaling.
-pub fn measure_request(
-    e: &mut TextEngine,
-    seam: f32,
-    r: &MeasureRequest,
-) -> (f32, f32, f32) {
+pub fn measure_request(e: &mut TextEngine, seam: f32, r: &MeasureRequest) -> (f32, f32, f32) {
     let rs = seam * r.scale;
     let spec = request_spec(r, rs);
     let wrap = r.wrap_width.map(|w| w * rs);
@@ -64,12 +60,7 @@ fn request_spec(r: &MeasureRequest, rs: f32) -> super::FontSpec<'_> {
 /// the size [`measure_request`] measures at. A piece runs from its row's start (`0x5c2430`) to the
 /// next one's, the last to the text's end (`0x530884`-`0x5308a8`), so it keeps the whitespace the
 /// wrap skipped (`0x5c24fe`); it is measured with `GetStringWidth`'s kernel and seed (`0x772ae0`).
-pub fn piece_width(
-    e: &mut TextEngine,
-    seam: f32,
-    r: &MeasureRequest,
-    max_pieces: usize,
-) -> f32 {
+pub fn piece_width(e: &mut TextEngine, seam: f32, r: &MeasureRequest, max_pieces: usize) -> f32 {
     let rs = seam * r.scale;
     let spec = request_spec(r, rs);
     let wrap = r.wrap_width.map_or(0.0, |w| w * rs);

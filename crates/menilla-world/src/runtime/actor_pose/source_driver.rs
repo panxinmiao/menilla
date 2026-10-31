@@ -25,6 +25,7 @@ pub(super) struct SourceState {
     ranged: bool,
     audio: Vec<CastAnimationEvent>,
     sounds: Vec<CastAnimationEvent>,
+    footsteps: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
 }
@@ -81,6 +82,7 @@ impl ActorPoseHandle {
             ranged: self.source.clips.contains_key("ranged"),
             audio: vec![],
             sounds: vec![],
+            footsteps: vec![],
             missile: vec![],
             overlays: vec![],
         });
@@ -140,6 +142,7 @@ impl ActorPoseHandle {
         if !alive {
             source.action = None;
             source.audio.clear();
+            source.footsteps.clear();
             source.missile.clear();
             state.yaw_gap = 0.;
         }
@@ -150,6 +153,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_footsteps(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.footsteps)
+    }
     pub(super) fn drain_sounds(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.sounds)
     }
@@ -317,6 +323,14 @@ impl PoseBehavior {
                     // Death/idle source sounds share the actual event crossing,
                     // while the accepted-attack queues retain their alive gate.
                     if state.alive {
+                        // fire_anim_events scans the actual base and overlay crossings;
+                        // $FSD owns its independent drain, without a second seek cursor.
+                        source.footsteps.extend(
+                            markers
+                                .iter()
+                                .filter(|event| event.ident == *b"$FSD")
+                                .cloned(),
+                        );
                         source
                             .audio
                             .extend(markers.iter().filter(|e| e.attack_id != 0).cloned());

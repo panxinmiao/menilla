@@ -3,13 +3,11 @@
 //! Emitter owners are handed to the requested-pane scene adapter after metadata
 //! residency; an invisible model definition does not create a render request.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use crate::model_material::{AlphaLane, MaterialContext, ModelMaterialContract, ShadeSelector};
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, GlobalSeqBone, ModelAnimation, RenderSubmesh, Skeleton};
 use benilla_ui::widget::{FrameHandle, ModelFileFacts, SequenceFacts};
 use bytemuck::{Pod, Zeroable};
-use menilla_assets::model_material::{
-    AlphaLane, MaterialContext, ModelMaterialContract, ShadeSelector,
-};
 use myth::math::{Mat3, Mat4, Quat, Vec3};
 use std::{collections::HashMap, sync::Arc};
 

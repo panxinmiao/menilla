@@ -383,7 +383,7 @@ impl<'a> PassNode<'a> for BlitNode<'a> {
                 });
             let source = format!(
                 "{}\n@group(0) @binding(0) var image:texture_2d<f32>;@fragment fn fs_image(i:FullscreenOut)->@location(0) vec4<f32>{{let c=textureLoad(image,vec2<i32>(i.position.xy),0);return vec4<f32>({},c.a);}}",
-                include_str!("gamma.wgsl"),
+                menilla_assets::ui::GAMMA_SHADER,
                 if self.decode {
                     "srgb_to_linear(c.rgb)"
                 } else {

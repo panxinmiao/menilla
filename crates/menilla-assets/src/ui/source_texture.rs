@@ -7,7 +7,12 @@ pub fn minimap_mask_texture<T>(
     art: Option<benilla_ui::widget::MinimapArt>,
     host: &mut T,
     texture: fn(&mut T, &str) -> Option<usize>,
-    cache: fn(&mut T) -> (&mut Vec<super::TexturePixels>, &mut std::collections::HashMap<String, usize>),
+    cache: fn(
+        &mut T,
+    ) -> (
+        &mut Vec<super::TexturePixels>,
+        &mut std::collections::HashMap<String, usize>,
+    ),
 ) -> Option<usize> {
     use benilla_ui::widget::{MinimapArt, MINIMAP_DEFAULT_MASK};
     let path = match art {

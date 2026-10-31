@@ -83,7 +83,7 @@ pub struct UiQuad {
     /// tint, so `SetItemButtonDesaturated(button, 1, 0.65, 0.65, 0.65)`
     /// (`Blizzard_TalentUI.lua:215`) lands grey and dim.
     pub desaturated: bool,
-    /// The texture is already premultiplied: a booth render target ([`crate::portrait`]), where
+    /// The texture is already premultiplied: a booth render target (the host portrait renderer), where
     /// an additive particle adds colour with no coverage and a second alpha weight would erase it.
     pub premultiplied: bool,
     /// The texture holds undecoded gamma bytes (`BlpVariant::MapTile`: the reference's tile

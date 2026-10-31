@@ -1,0 +1,113 @@
+{
+  "provider_input_commit": "fac23696ba98ffaa6e2302e4d67776858bebde87",
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": [
+    {
+      "path": "crates/menilla-app/src/ui/gamma.wgsl",
+      "sha256": "67e8502b0308773c3c53ea83540b2cee57acb6a97d9aea4ebeae1963b6277943"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/gpu.rs",
+      "sha256": "752a2588806bdc6a75936a5ac1f0de4a95d1704d1c05858dfb6196543e7b8edb"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/gpu_font_atlas.rs",
+      "sha256": "237acdb82d85fc2bc4d99035b3f456316bf7c6d0d20e6d1c01c29530b55aac40"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/pose.rs",
+      "sha256": "1c60bce78666c9c7931740893e1b0ed0e57c824634ea934e6b227b9e45be9079"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/quad.wgsl",
+      "sha256": "a3d81b237a317b9cbb0eb3ed20662d0e912f0975ac4a0292519e0629f11573a3"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_models.rs",
+      "sha256": "b3101f76fe5c7b39360d3c14e45792c15099560db1bc6b647fc835d1e03dc737"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_models.wgsl",
+      "sha256": "8be056c5501de8a2bee69de4ce082d888dba2e1bcf9dd053cc0d5fc8b1e6eb6d"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_models_gpu.rs",
+      "sha256": "296ee5a02f71bf1d1b79c527b13e0004ce352e888c5d5134ee9de5941502f4c1"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/backend.rs",
+      "sha256": "21f645ed64e88d9efcce7d1a1477b063d409bff13c3571c0957a838a879a9f27"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/engine/faces.rs",
+      "sha256": "a15d17f5838b5bf2655c3633cea61017a7c2245e5c8b960f5c46faf5ed2108e7"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/engine/mono.rs",
+      "sha256": "c13c5d1d3b88fe8b6f493eb1e3028f13249fbc06c6a17d261d8a815bd2ef09b0"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/engine/sfnt.rs",
+      "sha256": "0a1f24d27512b6b64f03bf6bc0532fcfc1f89ab6acea540dc6fb08c6d071f5d4"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/engine/smooth.rs",
+      "sha256": "9b1fab125de784be746ce3d35260fdb56b66c9d766707c7d3d201c86fb43a9de"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/extract.rs",
+      "sha256": "6299fa95b4ee6df900d24c3e08b98cb0dffa02b733fefeda9cf70fe0acf0605f"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/layout/breaks.rs",
+      "sha256": "ba07375ba0d48fee237c880c73e2d0a0decd729c90010456a9f2d601dc5e2868"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/layout/measure.rs",
+      "sha256": "86f59c38e453093d1d2945f378d60f40d7ab86625bbcd6e1d781e914192fccfa"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/layout/overflow.rs",
+      "sha256": "6a9dd2e2065667922069da0bc74457e34b3ce58c3acb1cba0ecc449edc668f76"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/layout/wrap.rs",
+      "sha256": "c3b6e2b1c61c92e7c11adff5ea92ace1725845d46981bfffd140bf6ebee1ed38"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/markup.rs",
+      "sha256": "1c555a3d26dc9694152f970719eb6e1a84137673a43b7f0eb63c1a65e8814503"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/measurer.rs",
+      "sha256": "22526477595e1b7e26179e1acb95385a561944256b7f17cd679a42979e830009"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/outline.rs",
+      "sha256": "ea7acaf82b5b434f202ce8c1fa5d7c2c59bbb0a9ef5a6cb46549ab2fe2b17258"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_text/pack.rs",
+      "sha256": "fbad319a406dfdb2ee8553f7e3e9783ee9a6306d0f1381f51e4d2461f5f4e2c8"
+    },
+    {
+      "path": "crates/menilla-app/src/ui/source_texture.rs",
+      "sha256": "1efef39056e6a82efba4676d518ae416ee04ecad08e374c59292bd69f19db28d"
+    }
+  ],
+  "scope": "Move existing Myth source UI GPU, atlas, text and file-model backend for Viewer and Game hosts; algorithms and source painter/gamma/mask laws retained",
+  "host_policy": "Lua VM, window/input, gameplay bindings and platform font transport stay outside this module",
+  "replaces": [
+    "crates/menilla-app/src/ui/gpu.rs implementation",
+    "Game wow_ui/gpu.rs and shader; Game fontdue text approximation after consumer conversion"
+  ],
+  "deviations": [
+    "Existing source text localization fallback remains explicit host-provided bytes; bundled client fonts retain priority."
+  ],
+  "inherited_source_provenance": {
+    "path": "crates/menilla-app/src/ui/PROVENANCE.json",
+    "sha256": "34f0c37dab74d14d8ac188f41e9f15bd21bb55284efc3944597eb851043242a9",
+    "note": "Retains original Game extraction chain and per-module upstream revision without rewriting the older algorithm revision as a newer one"
+  }
+}

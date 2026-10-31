@@ -1,0 +1,37 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files_sha256": {
+    "crates/benilla-formats/src/models/anim.rs": "97529f3bdd4f809e77483d44ab2ef43ab565c61ae5a846f29160a8cc719dcdee",
+    "crates/benilla-assets/src/model.rs": "b296369c0e6bde9d5a211781d179d4209049a4138e6da5f371fdf9efa1c8f1e2",
+    "crates/benilla-app/src/entities/spell_fx/mod.rs": "5b44f4e7f63936d1f20a9c24d79c56eb58d197f8138dde839da35bcb0bc5ab1b",
+    "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+    "crates/benilla-app/src/sound/footsteps.rs": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369",
+    "crates/benilla-world/src/wmo_portal/interior.rs": "d3d424e60908e55fb01815c3c7fc75f97ba4f24c07a67956129bd023b3cdd296"
+  },
+  "provider_input_commit": "fac23696ba98ffaa6e2302e4d67776858bebde87",
+  "consumer_input_commit": "c1d350aee31d2edbb3a647ec560b9662ae93b32a",
+  "replaced_game_sources_sha256": {
+    "crates/survivors_client/src/presentation/wow_attachments.rs": "e38bc00b196fd8ffd64578d5f1440de48944e0b6091a3a2fe4515800892e12e3",
+    "crates/survivors_client/src/presentation/wow_actor_pose/appearance_rig.rs": "ac446ac9bd1c9272241adc8ccd683a3832976d252f694ed569350184fe4f64a0"
+  },
+  "scope": [
+    "Canonical attachment lookup through benilla-formats, source pivot offsets and actual Myth bone/world frames",
+    "Spell attachment first-authored requested/0xf/0x13 selection followed by joint lookup and root fallback",
+    "Shared prepared appearance contract, no second Game rig validator, attachment parser or Worker schema",
+    "Compact version3 Worker record uses already transported DecodedModel.source_rig; it contains no second skeleton, animation curves or FSD bank",
+    "Source FSD drain shares actual base/overlay crossings and does not maintain a second animation cursor",
+    "Lazy requested-unit audio subject uses canonical body-room cache and same-frame PreparedEnvironment, never the camera or Game projected floors"
+  ],
+  "ownership": [
+    "Host selects content and stepping unit, supplies actual root states and authoritative foley material",
+    "No gameplay rules or engine-specific install fallback",
+    "Non-selected marker lanes can be drained silently by a host without changing source event clocks"
+  ],
+  "notes": [
+    "World source frame serial and actual root affine identify a cached audio result; released/rebuilt root drops that result",
+    "Unavailable authored bounds or canonical room queries remain unavailable and expose the existing source binding error",
+    "The original full-rig Worker path was unused by production and is replaced by compact model-backed transport"
+  ]
+}

@@ -5,6 +5,10 @@
 //! separate source lanes. Pool state/order follows pinned benilla `03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3`
 //! `benilla-app/src/sound/{anim_events,emitter_pool}.rs`.
 pub mod emitter_pool;
+pub mod footsteps;
+pub mod music_schedule;
+pub mod rooms;
+pub mod variation;
 
 use anyhow::Result;
 pub use emitter_pool::{AmbientEmitterPool, Output};

@@ -708,6 +708,16 @@ impl ActorPoseHandle {
         Vec::new()
     }
 
+    /// Source $FSD crossings from the same actual base/overlay event lanes.
+    pub fn drain_footstep_events(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_footsteps())
+    }
+
     /// Independent drain of source $SND/$DSO/$DSL/$DSE from the same base/overlay
     /// crossings. Cast, footstep, melee and missile consumers keep their queues.
     pub fn drain_sound_events(&self) -> Vec<CastAnimationEvent> {

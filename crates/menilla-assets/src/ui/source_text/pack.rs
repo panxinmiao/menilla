@@ -1,7 +1,7 @@
 //! The glyph cache's texture: one shelf-packed sheet, and the sub-rect uploads that carry each new
 //! cell to the GPU. The sheet is append-only and a UV normalizes against its fixed side, because
 //! UVs are copied where this module cannot reach, into the nameplate meshes' `ATTRIBUTE_UV_0`
-//! ([`crate::nameplates`]) that persist on the GPU.
+//! (world label consumers) that persist on the GPU.
 //!
 //! Cells go up as sub-rect `RenderQueue::write_texture` writes, so the texture's identity never
 //! changes. `Assets::get_mut` must never touch the sheet: in Bevy 0.18.1 a modified `Image` is
