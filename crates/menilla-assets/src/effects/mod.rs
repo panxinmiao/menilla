@@ -183,6 +183,9 @@ impl From<FxVertex> for GpuVertex {
 
 #[derive(Clone, Debug)]
 pub struct FxBatch {
+    /// Source owner depth plus the model's last sort rung. Stable sorting by this
+    /// key merges independently simulated owners without reordering their layers.
+    pub owner_sort_key: Option<f32>,
     pub texture: usize,
     pub blend: FxBlend,
     pub vertices: Vec<FxVertex>,
@@ -201,6 +204,7 @@ pub struct FxBatch {
 impl Default for FxBatch {
     fn default() -> Self {
         Self {
+            owner_sort_key: None,
             texture: 0,
             blend: FxBlend::Alpha,
             vertices: Vec::new(),

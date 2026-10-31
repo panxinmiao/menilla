@@ -205,8 +205,9 @@ impl Bindings {
                         .flatten()
                 },
                 equipment: m.equipment,
+                kind: if m.equipment { crate::effects::OwnerKind::Equipment } else { crate::effects::OwnerKind::Model },
                 alpha: 1.,
-                visible: node.visible,
+                visible: node.visible && ancestors_visible(scene, m.root),
                 committed,
             });
             // Current world entities do not have a separate RenderAlpha fade
@@ -217,6 +218,16 @@ impl Bindings {
 }
 fn axes(v: Vec3) -> Vec3 {
     Vec3::new(-v.y, v.z, -v.x)
+}
+fn ancestors_visible(scene: &Scene, root: NodeHandle) -> bool {
+    let mut current = Some(root);
+    for _ in 0..256 {
+        let Some(node) = current else { return true; };
+        let Some(view) = scene.node(node) else { return false; };
+        if !view.visible { return false; }
+        current = view.parent();
+    }
+    false
 }
 
 #[cfg(test)]

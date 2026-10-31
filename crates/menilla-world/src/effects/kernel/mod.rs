@@ -39,21 +39,21 @@ pub enum Stage {
     Area,
     Shard,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mesh {
     pub source: RenderSubmesh,
     pub texture: usize,
     pub stage1_texture: Option<usize>,
     pub ground_corners: Option<[usize; 4]>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Emitter {
     pub source: ParticleEmitterDef,
     pub texture: usize,
     pub geometry: Option<geometry::Geometry>,
     pub children: Vec<recursive::Definition>,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Ribbon {
     pub source: RibbonEmitterDef,
     pub texture: usize,
@@ -196,6 +196,7 @@ pub fn particle_blend(blend: bf::ParticleBlend) -> FxBlend {
 }
 pub fn batch(texture: usize, blend: FxBlend) -> FxBatch {
     FxBatch {
+        owner_sort_key: None,
         texture,
         blend,
         vertices: Vec::new(),

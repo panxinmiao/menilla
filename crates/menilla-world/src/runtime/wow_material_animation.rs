@@ -100,7 +100,7 @@ pub fn install_with_lighting(
     let idle_name = model.metadata["clips"]["idle"].as_str().unwrap_or("idle");
     let idle = sequences.get(idle_name).copied();
     let has_host = scene.animation_mixers.get(root).is_some()
-        || super::source_doodads::has_player(&model.metadata);
+        || super::source_doodads::model_has_player(model);
     let attachment_ranges: Vec<_> = model.metadata["appearance"]["attachments"]
         .as_array()
         .into_iter()

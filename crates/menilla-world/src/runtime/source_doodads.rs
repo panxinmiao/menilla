@@ -49,8 +49,46 @@ struct Clock {
     track: Option<(usize, f32, bool)>,
     action: Option<AnimationAction>,
 }
+/// The worker's canonical raw curves are shared by every source occurrence.
+/// The small legacy JSON contract is accepted only at the older API boundary.
+struct Source {
+    rig: Arc<menilla_assets::PreparedRig>,
+    idle_id: u16,
+}
+impl std::ops::Deref for Source {
+    type Target = menilla_assets::PreparedRig;
+    fn deref(&self) -> &Self::Target { &self.rig }
+}
+impl Source {
+    fn idle_clip(&self) -> Option<&benilla_formats::ModelAnimation> {
+        self.animations.iter().find(|c| c.anim_id == self.idle_id)
+            .or_else(|| self.animations.first()).map(AsRef::as_ref)
+    }
+    fn tier(&self) -> DoodadTier {
+        if self.skeleton.bones.is_empty() { DoodadTier::Static }
+        else if self.idle_clip().is_some_and(|c| !c.is_rest_pose()) { DoodadTier::FirstSeq }
+        else if !self.globals.is_empty() { DoodadTier::GlobalSeqOnly }
+        else { DoodadTier::Static }
+    }
+    fn arms_for_sound(&self) -> bool {
+        self.idle_clip().is_some_and(|idle| self.animations.iter()
+            .filter(|c| c.anim_id == idle.anim_id)
+            .any(|c| c.events.iter().any(|e| sound_event(e.ident))))
+    }
+    fn needs_host(&self) -> bool { self.tier() != DoodadTier::Static || self.arms_for_sound() }
+    fn pick_variation(&self, id: u16, roll: u16) -> Option<&benilla_formats::ModelAnimation> {
+        let mut roll = i32::from(roll);
+        let mut head = None;
+        for clip in self.animations.iter().filter(|c| c.anim_id == id) {
+            head.get_or_insert(clip.as_ref());
+            if roll < i32::from(clip.frequency) { return Some(clip); }
+            roll -= i32::from(clip.frequency);
+        }
+        head
+    }
+}
 impl Clock {
-    fn new(source: &DoodadAnimation) -> Self {
+    fn new(source: &Source) -> Self {
         let arm = (source.tier() == DoodadTier::FirstSeq || source.arms_for_sound())
             .then(|| source.idle_clip())
             .flatten();
@@ -64,9 +102,9 @@ impl Clock {
             action: None,
         }
     }
-    fn arm_clock(&self, source: &DoodadAnimation, now: f32) -> Option<(usize, f32)> {
+    fn arm_clock(&self, source: &Source, now: f32) -> Option<(usize, f32)> {
         let seq = self.clip?;
-        let clip = source.clips.iter().find(|c| c.seq_index == seq)?;
+        let clip = source.animations.iter().find(|c| c.seq_index == seq)?;
         Some((
             seq,
             if clip.duration > 0. {
@@ -77,7 +115,7 @@ impl Clock {
         ))
     }
     /// Update scans last frame's active arm, before PostUpdate reroll/gate.
-    fn events(&mut self, source: &DoodadAnimation, now: f32) -> Vec<benilla_formats::AnimEvent> {
+    fn events(&mut self, source: &Source, now: f32) -> Vec<benilla_formats::AnimEvent> {
         if !self.active {
             self.track = None;
             return vec![];
@@ -91,7 +129,7 @@ impl Clock {
             return vec![];
         };
         let prev = if armed && last <= 0.25 { -1. } else { last };
-        let clip = source.clips.iter().find(|c| c.seq_index == seq).unwrap();
+        let clip = source.animations.iter().find(|c| c.seq_index == seq).unwrap();
         if cur == prev {
             return vec![];
         }
@@ -114,7 +152,7 @@ impl Clock {
     }
     fn prepare(
         &mut self,
-        source: &DoodadAnimation,
+        source: &Source,
         now: f32,
         dt: f32,
         drawn: bool,
@@ -139,7 +177,7 @@ impl Clock {
                 self.action = None;
             } else if rearmed || !self.active {
                 let clip = source
-                    .clips
+                    .animations
                     .iter()
                     .find(|c| Some(c.seq_index) == self.clip)
                     .unwrap();
@@ -178,7 +216,7 @@ struct State {
 }
 struct Host {
     owner: u64,
-    source: Arc<DoodadAnimation>,
+    source: Arc<Source>,
     state: Arc<Mutex<State>>,
     joints: Vec<NodeHandle>,
     world: Affine3A,
@@ -190,6 +228,7 @@ impl SceneLogic for Reader {
 
 #[derive(Default)]
 pub struct Doodads {
+    sources: BTreeMap<String, Arc<Source>>,
     hosts: BTreeMap<String, Host>,
     order: Vec<String>,
     next_owner: u64,
@@ -215,6 +254,31 @@ impl Doodads {
         }
         let source: DoodadAnimation = serde_json::from_value(raw.clone())?;
         ensure!(source.version == 1, "unsupported placed animation contract");
+        let idle_id = source.playable_lookup.first().map_or(0, |p| p.resolved_id);
+        let source = Arc::new(Source { idle_id, rig: Arc::new(menilla_assets::PreparedRig {
+            skeleton: source.skeleton, globals: source.globals,
+            animations: Arc::new(source.clips.into_iter().map(Arc::new).collect()),
+            names: BTreeMap::new(),
+        }) });
+        self.attach_source(scene, root, key, source, world)
+    }
+    /// Same source arm/reroll/gate/pose as `attach`, without serialized curves
+    /// or a second animation bank on each placed occurrence.
+    pub fn attach_prepared(
+        &mut self, scene: &mut Scene, root: NodeHandle, key: &str,
+        model: &menilla_assets::DecodedModel, world: Affine3A,
+    ) -> Result<bool> {
+        let Some(rig) = model.source_rig.as_ref() else { return Ok(false); };
+        let path = model.metadata["source_m2"].as_str()
+            .or_else(|| model.metadata["source"].as_str()).context("placed source missing")?;
+        let idle_id = model.metadata["menilla_idle_animation"].as_u64().unwrap_or(0) as u16;
+        let source = self.sources.entry(path.to_ascii_lowercase())
+            .or_insert_with(|| Arc::new(Source { rig: rig.clone(), idle_id })).clone();
+        self.attach_source(scene, Some(root), key, source, world)
+    }
+    fn attach_source(&mut self, scene: &mut Scene, root: Option<NodeHandle>, key: &str,
+        source: Arc<Source>, world: Affine3A) -> Result<bool> {
+        if self.hosts.contains_key(key) { return Ok(true); }
         if !source.needs_host() {
             return Ok(false);
         }
@@ -262,7 +326,7 @@ impl Doodads {
             key.into(),
             Host {
                 owner: self.next_owner,
-                source: Arc::new(source),
+                source,
                 state,
                 joints,
                 world,
@@ -325,12 +389,12 @@ impl Doodads {
             }
             let seq = state.clock.sequence();
             let clip =
-                seq.and_then(|(seq, _)| host.source.clips.iter().find(|c| c.seq_index == seq));
+                seq.and_then(|(seq, _)| host.source.animations.iter().find(|c| c.seq_index == seq));
             let global_time = state.global_time;
             let models = state.pose.sample_prop(
                 &host.source.skeleton,
                 &host.source.globals,
-                clip,
+                clip.map(AsRef::as_ref),
                 seq.map_or(0., |s| s.1),
                 global_time,
                 Some((host.world, camera)),
@@ -404,6 +468,13 @@ pub fn material_reader(
 pub fn has_player(metadata: &Value) -> bool {
     serde_json::from_value::<DoodadAnimation>(metadata["source_doodad_animation"].clone())
         .is_ok_and(|a| a.tier() == DoodadTier::FirstSeq)
+}
+
+pub fn model_has_player(model: &menilla_assets::DecodedModel) -> bool {
+    model.source_rig.as_ref().map_or_else(|| has_player(&model.metadata), |rig| {
+        Source { rig: rig.clone(), idle_id: model.metadata["menilla_idle_animation"]
+            .as_u64().unwrap_or(0) as u16 }.tier() == DoodadTier::FirstSeq
+    })
 }
 
 pub fn has_rig(metadata: &Value) -> bool {

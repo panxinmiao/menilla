@@ -22,6 +22,12 @@
   "reference_viewer": "benilla-worldview",
   "game_data": "Read-only user-provided WoW 1.12.1 MPQ archives; never redistributed",
   "gameplay": "No Survivors combat, balance, waves, cards or account progression",
+  "native_model_effects": {
+    "provider": "menilla-world/src/effects/native.rs: load_native_effect_assets, NativeEffectsRuntime::ingest_assets, NativeEffectsRuntime::sync_frames",
+    "source": "Pinned benilla-world/src/particles/{sim,model,buffer,render}.rs; existing Myth effects/kernel, simulation, recursive, ride and geometry adapters",
+    "backend_extension": "CPU-only versioned Worker payload carries emitter/ribbon definitions, child geometry and textures. Live owner palettes/sequence times come from NativeEmitterFrame; one shared GPU bank and owner_sort_key preserve world effect order. No duplicate owner bone-animation curves or gameplay dependencies.",
+    "validation": "Source implementation and rustfmt/diff checks only at checkpoint; integrated Native/Web validation pending."
+  },
   "web_reference": {
     "repository": "https://github.com/Arnesen/wenilla",
     "commit": "d68dcc539460e8fc5169105c790443489d91ca76"

@@ -5,6 +5,7 @@ pub mod emit;
 mod geometry;
 pub mod kernel;
 pub mod lighting;
+pub mod native;
 pub mod pose;
 mod recursive;
 mod ride;
@@ -771,8 +772,10 @@ impl SceneLogic for OwnerEffects {
     }
 }
 
-/// Every matrix maps authored raw WoW model coordinates into the current local
-/// render world. Joint matrices include the inverse authored pivot once.
+/// A same-frame native owner's render transform and actual animation palette.
+/// `model` maps converted Myth model coordinates into the local render world;
+/// `bones` map authored raw WoW coordinates into that world, with inverse pivot
+/// already included. The consumer applies the axis basis only for a missing bone.
 #[derive(Clone)]
 pub struct NativeEmitterFrame {
     pub key: String,
@@ -781,6 +784,8 @@ pub struct NativeEmitterFrame {
     pub bones: Vec<Option<Mat4>>,
     pub playing: Option<(usize, f32)>,
     pub equipment: bool,
+    /// World props use their free scene clock; living owners use visual time.
+    pub kind: OwnerKind,
     pub alpha: f32,
     pub visible: bool,
     pub committed: Option<[f32; 3]>,

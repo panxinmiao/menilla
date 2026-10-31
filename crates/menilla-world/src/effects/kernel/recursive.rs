@@ -15,7 +15,7 @@ pub fn accepted_sources(
     })
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Definition {
     pub source: ParticleEmitterDef,
     pub texture: usize,
