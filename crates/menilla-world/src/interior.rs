@@ -489,6 +489,20 @@ impl WorldRooms {
         }
         self.terrain.push(TerrainBinding { nodes });
     }
+    /// Publish only the source exterior/portal terrain admission. Hosts whose
+    /// model lights have a separate owner still consume the same room flood.
+    pub fn publish_terrain(&mut self, scene: &mut Scene, origin: Vec3) {
+        let (Some(frame), Some(query)) = (&self.frame, self.query) else {
+            return;
+        };
+        self.terrain.retain_mut(|binding| {
+            binding.nodes.retain(|part| scene.node(part.node).is_some());
+            !binding.nodes.is_empty()
+        });
+        let gate = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
+        publish_terrain_visibility(scene, &self.terrain, origin, &gate);
+    }
+
     pub fn point_lights(&self) -> &[WorldPointLight] {
         &self.point_lights
     }

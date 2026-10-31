@@ -31,7 +31,7 @@ use menilla_assets::{
 
 /// Explicit host policy, matching pinned ViewDistance's default. It is the
 /// detailed-world wall/fog distance, NOT the infinite reverse-Z projection far.
-const SOURCE_VIEW_DISTANCE: f32 = 350.;
+pub const SOURCE_VIEW_DISTANCE: f32 = 350.;
 
 pub struct RenderSample<'a> {
     pub environment: &'a PreparedEnvironment,
@@ -173,6 +173,24 @@ impl SourceSceneState {
 
     pub fn enter_inspection(&mut self) {
         self.clear("actor inspection does not sample the world environment");
+    }
+
+    /// Bind exact MCNK bounds to this world's source exterior/portal flood.
+    pub fn bind_terrain(
+        &mut self,
+        scene: &Scene,
+        assets: &myth::assets::AssetServer,
+        root: NodeHandle,
+    ) {
+        if let Some(rooms) = self.rooms.as_mut() {
+            rooms.bind_terrain(scene, assets, root);
+        }
+    }
+
+    pub fn publish_terrain(&mut self, scene: &mut Scene) {
+        if let Some(rooms) = self.rooms.as_mut() {
+            rooms.publish_terrain(scene, self.origin);
+        }
     }
 
     /// The matrices and verdict are sampled from the same actual camera pose.
