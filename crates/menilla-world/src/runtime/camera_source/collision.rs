@@ -37,6 +37,24 @@ fn mesh(triangles: Vec<[Vec3; 3]>) -> anyhow::Result<Option<TriMesh>> {
     })?))
 }
 impl CollisionWorld {
+    /// Mouse world trace (`target/hover.rs::OcclusionTrace`), not the one-sided
+    /// character-ground query. The body audience contains terrain and authored
+    /// WMO walk-bake faces; water and camera-only faces are not pick occluders.
+    /// Static doodads contribute their opaque render batches in source_picking.
+    pub fn ray_pick(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
+        if !origin.is_finite()
+            || !direction.is_finite()
+            || max_distance.is_nan()
+            || max_distance < 0.
+            || direction.length_squared() == 0.
+        {
+            return None;
+        }
+        self.body
+            .as_ref()?
+            .cast_local_ray(&Ray::new(p(origin), p(direction)), max_distance, true)
+    }
+
     /// Build the source query audiences from resident raw geometry. Host static
     /// meshes have already applied their placement and source collision filter;
     /// camera-only WMO faces must never leak into the body audience.
@@ -215,6 +233,11 @@ mod tests {
             .is_some());
         assert_eq!(world.ray_body(Vec3::ZERO, Vec3::Z, 10.), None);
         assert!((world.ray_body(Vec3::Z * 10., Vec3::NEG_Z, 10.).unwrap() - 5.).abs() < 1e-5);
+        // Mouse occlusion is a two-sided world trace, unlike walking support.
+        assert_eq!(world.ray_pick(Vec3::ZERO, Vec3::Z, 10.), Some(5.));
+        assert_eq!(world.ray_pick(Vec3::Z * 10., Vec3::NEG_Z, 10.), Some(5.));
+        let water = CollisionWorld::new(vec![], vec![], plane(5.)).unwrap();
+        assert_eq!(water.ray_pick(Vec3::ZERO, Vec3::Z, 10.), None);
     }
     #[test]
     fn source_ignores_outward_origin_penetration_but_keeps_inward_contact() {

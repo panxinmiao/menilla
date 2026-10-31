@@ -3,12 +3,14 @@ pub mod camera;
 pub mod pose;
 pub mod scene_assets;
 pub mod scene_state;
+pub mod source_body_facing;
 pub mod source_body_visibility;
 pub mod source_creature_animation;
 pub mod source_doodads;
 pub mod source_equipment;
 pub mod source_footfall;
 pub mod source_lighting;
+pub mod source_picking;
 
 /// Authored batch identity, shared by material, visibility and body bindings.
 /// Canonical prefab nodes retain source order even when a mesh has no name.

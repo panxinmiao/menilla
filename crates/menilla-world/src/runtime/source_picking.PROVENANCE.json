@@ -1,0 +1,50 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-world/src/interact/pick.rs",
+      "sha256": "e65dd2b52596f1b832c886e7700375b56ec46fd3d3912d30b23f546760272218"
+    },
+    {
+      "path": "crates/benilla-app/src/target/hover.rs",
+      "sha256": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53"
+    },
+    {
+      "path": "crates/benilla-world/src/collision.rs",
+      "sha256": "d54fb2200ec58b224ca772dad4e5129c5844925326aa7fd41596b5fabdf5c1fa"
+    }
+  ],
+  "functions": [
+    "ray_triangle",
+    "ray_submesh",
+    "ray_posed_mesh",
+    "UnitPicker::pick",
+    "GoPicker::pick",
+    "OcclusionTrace::trace"
+  ],
+  "client_addresses": [
+    "0x7089c0",
+    "0x480c90",
+    "0x480eb4",
+    "0x69c0f0"
+  ],
+  "adapter": "Resident DecodedModel streams, generational Myth node/palette links, existing CollisionWorld body BVH; screen pixels use same-frame unjittered camera projection. A Weak-validated shared model sphere cache performs conservative ray rejection before collecting cold instance node/bone links; absent or incomplete source bounds bypass this optimization.",
+  "preserved": [
+    "two-sided exact triangle test before normal-inflated retry",
+    "authored sequence sphere broad phase",
+    "sticky and alive/dead/interactive halo ranking",
+    "strict nearer world trace rejects the chosen object",
+    "hidden roots and batches are not selectable",
+    "static map-doodad opaque render batches occlude; their collision hulls do not",
+    "unit exact/halo then GameObject exact/conditional halo; separate sticky caches preserve fixed upstream split-host behavior"
+  ],
+  "deviations": [
+    "Without a passive source sequence reader the broad phase conservatively unions authored source sequence spheres and bind geometry bounds; it cannot reject a valid known pose.",
+    "No network target-word or faction grading: the host supplies its admitted IDs and gameplay interaction facts."
+  ],
+  "replaced_game_files": [
+    "crates/survivors_client/src/presentation/wow_world/picking.rs"
+  ],
+  "validation": "Retained moving-camera fixture moved to the provider; extended existing collision fixture to distinguish two-sided mouse occlusion from one-sided walking and exclude water. Execution recorded by the consumer node."
+}

@@ -16,6 +16,45 @@ pub struct PickMesh {
     pub indices: Vec<u32>,
 }
 
+/// Borrow the resident source streams without copying geometry on a mouse move.
+#[derive(Clone, Copy)]
+pub struct PickMeshRef<'a> {
+    pub positions: &'a [[f32; 3]],
+    pub normals: &'a [[f32; 3]],
+    pub joints: &'a [[u16; 4]],
+    pub weights: &'a [[f32; 4]],
+    pub indices: &'a [u32],
+    /// Billboard render forms are centred on their authored pivot at publication.
+    pub pivot: Vec3,
+}
+impl<'a> From<&'a PickMesh> for PickMeshRef<'a> {
+    fn from(mesh: &'a PickMesh) -> Self {
+        Self {
+            positions: &mesh.positions,
+            normals: &mesh.normals,
+            joints: &mesh.joints,
+            weights: &mesh.weights,
+            indices: &mesh.indices,
+            pivot: Vec3::ZERO,
+        }
+    }
+}
+impl<'a> From<&'a benilla_formats::RenderSubmesh> for PickMeshRef<'a> {
+    fn from(mesh: &'a benilla_formats::RenderSubmesh) -> Self {
+        Self {
+            positions: &mesh.positions,
+            normals: &mesh.normals,
+            joints: &mesh.joints,
+            weights: &mesh.weights,
+            indices: &mesh.indices,
+            pivot: mesh
+                .billboard
+                .as_ref()
+                .map_or(Vec3::ZERO, |card| crate::wow_to_myth(card.pivot)),
+        }
+    }
+}
+
 /// The original two-sided Möller–Trumbore test. Local rays need not be unit.
 pub fn ray_triangle(origin: Vec3, dir: Vec3, tri: &[Vec3; 3]) -> Option<f32> {
     let (e1, e2) = (tri[1] - tri[0], tri[2] - tri[0]);
@@ -47,6 +86,16 @@ pub fn ray_submesh(
     dir: Vec3,
     inflate: bool,
 ) -> Option<f32> {
+    ray_submesh_ref(mesh.into(), world, origin, dir, inflate)
+}
+
+pub fn ray_submesh_ref(
+    mesh: PickMeshRef<'_>,
+    world: Affine3A,
+    origin: Vec3,
+    dir: Vec3,
+    inflate: bool,
+) -> Option<f32> {
     if inflate && mesh.normals.len() != mesh.positions.len() {
         return None;
     }
@@ -54,7 +103,7 @@ pub fn ray_submesh(
     let local_origin = inverse.transform_point3(origin);
     let local_dir = inverse.transform_vector3(dir);
     let pos = |i: u32| {
-        let p = Vec3::from(*mesh.positions.get(i as usize)?);
+        let p = Vec3::from(*mesh.positions.get(i as usize)?) - mesh.pivot;
         Some(if inflate {
             p + Vec3::from(mesh.normals[i as usize])
         } else {
@@ -81,6 +130,16 @@ pub fn ray_posed_mesh(
     dir: Vec3,
     inflate: bool,
 ) -> Option<f32> {
+    ray_posed_mesh_ref(mesh.into(), palette, origin, dir, inflate)
+}
+
+pub fn ray_posed_mesh_ref(
+    mesh: PickMeshRef<'_>,
+    palette: &[Mat4],
+    origin: Vec3,
+    dir: Vec3,
+    inflate: bool,
+) -> Option<f32> {
     if mesh.joints.len() != mesh.positions.len()
         || mesh.weights.len() != mesh.positions.len()
         || (inflate && mesh.normals.len() != mesh.positions.len())
@@ -91,7 +150,7 @@ pub fn ray_posed_mesh(
         .positions
         .iter()
         .enumerate()
-        .zip(mesh.joints.iter().zip(&mesh.weights))
+        .zip(mesh.joints.iter().zip(mesh.weights))
         .map(|((i, p), (j, w))| {
             let mut m = Mat4::ZERO;
             for k in 0..4 {

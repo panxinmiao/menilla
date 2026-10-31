@@ -1,0 +1,60 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/player/gait.rs",
+      "functions": "drive_body_heading",
+      "sha256": "3009c896d58ea1ba2d022126253f70f51e7010ade94b5d5aa5d0f63020f956ca"
+    },
+    {
+      "path": "crates/benilla-app/src/player/flags.rs",
+      "functions": "command_bits; this_frame pose direction substitution",
+      "sha256": "1adbba746da191c85b6b0c793bde11437519155b8a154c15f2cb64c06b90e9ec"
+    },
+    {
+      "path": "crates/benilla-app/src/player/body_pose.rs",
+      "functions": "drive counter-twist gap",
+      "sha256": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
+    },
+    {
+      "path": "crates/benilla-app/src/player/state.rs",
+      "functions": "STATIONARY_CHASE_RATE; airborne arc state",
+      "sha256": "a3f5f0e3796aea874ca640643ea506e5665ea9c371e899a67349e6d0cff03927"
+    },
+    {
+      "path": "crates/benilla-app/src/player/controller.rs",
+      "functions": "flags -> gait -> body_pose ordering; own mover turn_rate",
+      "sha256": "c1d1e504de656265e195d066187019e40b4be5f4d09ed9e3324706f36c264d04"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/select.rs",
+      "functions": "ease_strafe_yaw; strafe_body_offset; move_flags",
+      "sha256": "be8ca82599974168c25dd1f8ea6e310e8f317367e5fa541a571bf05d70540072"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/twist.rs",
+      "functions": "wrap_pi",
+      "sha256": "0e5d2ac28677d82fc6f1c284313d2b298d5cdb6967569e979db90ad752e076bc"
+    }
+  ],
+  "adapter": "BodyFacing owns pose flag latching, the source display-facing gait and post-heading counter-twist. The host supplies final net axes/steering, authoritative facing and achieved speed, its mover turn rate and accepted airborne arc identity/momentum.",
+  "reused_existing_provider": "menilla_assets::source_creature_animation::select::{ease_strafe_yaw,strafe_body_offset}",
+  "ordering": [
+    "live command/mode flags",
+    "takeoff/one-nudge pose-direction latch; FALLING/FALLING_FAR",
+    "drive_body_heading using source branches and stationary chase rate",
+    "animation turn flags from actual body step",
+    "body_pose counter-twist gap"
+  ],
+  "host_arc_binding": "A snapshot host exposes new_arc through accepted takeoff sequence and air_nudged through the authoritative one-nudge arc momentum transition (zero to nonzero); this owner does not calculate jump motion or movement authority.",
+  "preserved_deviation": "The existing upstream time-based strafe easing (17.26/s) is reused unchanged instead of its reference client per-frame quarter-gap step.",
+  "source_alignment": "Unlike the retired Game implementation, the stationary 90-degree ceiling is still enforced on a valid zero-dt update, matching gait::drive_body_heading; the owner accepts the actual mover turn rate rather than a hardcoded Game PI.",
+  "replaced_game": [
+    "presentation/wow_world.rs::LocomotionPresentation",
+    "presentation/wow_world.rs::strafe_body_offset",
+    "presentation/wow_world.rs::wrap_angle",
+    "presentation/wow_world.rs::locomotion_flags algorithm"
+  ],
+  "validation": "Existing Game source-body steering/settle and airborne direction-latch consumer checks retain their scenarios and now exercise the canonical provider through the Game fact bridge. No mirrored fixture matrix or new tests; parent task performs Native/Web builds and bounded acceptance."
+}
