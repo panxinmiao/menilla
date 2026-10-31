@@ -17,6 +17,15 @@ pub struct Marker {
     pub body_animation: u16,
     pub remaining: Option<f32>,
 }
+#[derive(Clone, Debug)]
+pub struct SoundMarker {
+    pub index: usize,
+    pub ident: [u8; 4],
+    pub kit: u32,
+    pub bone: u16,
+    /// Authored WoW model-space point, before its actual held attachment frame.
+    pub point: [f32; 3],
+}
 #[derive(Clone, Copy, Debug)]
 struct Clock {
     sequence: usize,
@@ -93,6 +102,7 @@ struct Item {
     nodes: Vec<NodeHandle>,
     pose: super::pose::EquipmentPose,
     models: Vec<Mat4>,
+    sound_cursor: Option<(usize, f32, bool)>,
 }
 #[derive(Default)]
 struct State {
@@ -102,6 +112,7 @@ struct State {
     unnock_pending: bool,
     last_instance: Option<u64>,
     global_time: f32,
+    sounds: Vec<SoundMarker>,
 }
 struct Equipment {
     state: Arc<Mutex<State>>,
@@ -145,7 +156,12 @@ pub fn install(
             "unsupported equipment animation version {}",
             source.version
         );
-        if !source.flexes && !source.poses_emitters {
+        let has_sounds = source.clips.iter().any(|clip| {
+            clip.events
+                .iter()
+                .any(|event| benilla_formats::doodad_animation::sound_event(event.ident))
+        });
+        if !source.flexes && !source.poses_emitters && !has_sounds {
             continue;
         }
         let nodes = if source.flexes {
@@ -170,6 +186,7 @@ pub fn install(
             nodes,
             pose: Default::default(),
             models: vec![],
+            sound_cursor: None,
         });
     }
     if state.items.is_empty() {
@@ -220,6 +237,73 @@ pub fn emitter_pose(scene: &Scene, root: NodeHandle, index: usize) -> Option<Vec
             .collect(),
     )
 }
+pub fn drain_sounds(scene: &Scene, root: NodeHandle) -> Vec<SoundMarker> {
+    state(scene, root).map_or_else(Vec::new, |state| {
+        std::mem::take(&mut state.lock().expect("equipment state poisoned").sounds)
+    })
+}
+pub fn sound_owner_indices(scene: &Scene, root: NodeHandle) -> Vec<usize> {
+    state(scene, root).map_or_else(Vec::new, |state| {
+        state
+            .lock()
+            .expect("equipment state poisoned")
+            .items
+            .iter()
+            .map(|item| item.index)
+            .collect()
+    })
+}
+
+/// Cold SoundEntries referenced by a model and its existing equipment event
+/// bank. This reads the transported records without decoding curves again.
+pub fn model_sound_kit_ids(model: &menilla_assets::DecodedModel) -> Vec<u32> {
+    let mut kits = std::collections::BTreeSet::new();
+    if let Some(rig) = &model.source_rig {
+        for event in rig.animations.iter().flat_map(|clip| &clip.events) {
+            if benilla_formats::doodad_animation::sound_event(event.ident) && event.data != 0 {
+                kits.insert(event.data);
+            }
+        }
+    } else {
+        for event in model.clips.iter().flat_map(|clip| &clip.events) {
+            if benilla_formats::doodad_animation::sound_event(event.ident) && event.data != 0 {
+                kits.insert(event.data);
+            }
+        }
+    }
+    for item in model.metadata["appearance"]["attachments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        for clip in item["source_equipment_animation"]["clips"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
+            for event in clip["events"].as_array().into_iter().flatten() {
+                let ident: Option<[u8; 4]> = (|| {
+                    Some([
+                        event["ident"][0].as_u64()?.try_into().ok()?,
+                        event["ident"][1].as_u64()?.try_into().ok()?,
+                        event["ident"][2].as_u64()?.try_into().ok()?,
+                        event["ident"][3].as_u64()?.try_into().ok()?,
+                    ])
+                })();
+                if ident.is_some_and(benilla_formats::doodad_animation::sound_event) {
+                    if let Some(kit) = event["data"]
+                        .as_u64()
+                        .and_then(|id| u32::try_from(id).ok())
+                        .filter(|id| *id != 0)
+                    {
+                        kits.insert(kit);
+                    }
+                }
+            }
+        }
+    }
+    kits.into_iter().collect()
+}
 /// The source flex pass runs before pending missiles drain. Only this real queue
 /// result opens BWR; receiving a Cast event alone never does.
 pub fn markers(
@@ -239,7 +323,11 @@ pub fn markers(
         for item in &mut state.items {
             if item.source.flexes {
                 if let Some(c) = &mut item.clock {
+                    let before = (c.sequence, c.time, c.speed);
                     c.unnock(&item.source);
+                    if before != (c.sequence, c.time, c.speed) {
+                        item.sound_cursor = None;
+                    }
                 }
             }
         }
@@ -249,7 +337,11 @@ pub fn markers(
         for item in &mut state.items {
             if item.source.flexes {
                 if let Some(c) = &mut item.clock {
+                    let before = (c.sequence, c.time, c.speed);
                     c.arm(&item.source, event, pending);
+                    if before != (c.sequence, c.time, c.speed) {
+                        item.sound_cursor = None;
+                    }
                 }
             }
         }
@@ -322,7 +414,11 @@ impl SceneLogic for Equipment {
             for item in &mut state.items {
                 if item.source.flexes {
                     if let Some(c) = &mut item.clock {
+                        let before = (c.sequence, c.time, c.speed);
                         c.unnock(&item.source);
+                        if before != (c.sequence, c.time, c.speed) {
+                            item.sound_cursor = None;
+                        }
                     }
                 }
             }
@@ -337,6 +433,58 @@ impl SceneLogic for Equipment {
         if let Err(e) = write(&mut state, scene) {
             state.error = Some(e.to_string())
         }
+        let mut sounds = Vec::new();
+        for item in &mut state.items {
+            let Some(clock) = item.clock else {
+                continue;
+            };
+            let previous = item
+                .sound_cursor
+                .filter(|cursor| cursor.0 == clock.sequence);
+            item.sound_cursor = Some((clock.sequence, clock.time, previous.is_none()));
+            let Some((_, last, armed)) = previous else {
+                continue;
+            };
+            let Some(clip) = item
+                .source
+                .clips
+                .iter()
+                .find(|clip| clip.seq_index == clock.sequence)
+            else {
+                continue;
+            };
+            let previous = if armed && last <= 0.25 { -1. } else { last };
+            if clock.time == previous {
+                continue;
+            }
+            // Same source fresh-arm/head and wrap intervals as body/doodad
+            // events, sampled on this prop's existing Clock (never another timer).
+            let mut scan = |lo, hi| {
+                sounds.extend(
+                    clip.events
+                        .iter()
+                        .filter(|event| {
+                            event.time > lo
+                                && event.time <= hi
+                                && benilla_formats::doodad_animation::sound_event(event.ident)
+                        })
+                        .map(|event| SoundMarker {
+                            index: item.index,
+                            ident: event.ident,
+                            kit: event.data,
+                            bone: event.bone,
+                            point: event.position,
+                        }),
+                );
+            };
+            if clock.time >= previous {
+                scan(previous, clock.time);
+            } else {
+                scan(previous, clip.duration + 1.);
+                scan(-1., clock.time);
+            }
+        }
+        state.sounds.extend(sounds);
     }
 }
 

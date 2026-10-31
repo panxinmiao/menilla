@@ -73,5 +73,61 @@
     "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
     "path": "third_party/kira",
     "copied_files_sha256_verified": true
+  },
+  "consumer_cutover": {
+    "date": "2026-10-31",
+    "consumer_repository": "local:myth_survivors",
+    "consumer_revision": "6422457288f32e91c972dca47e26b7d60fa98217",
+    "source_crate": "crates/myth_audio",
+    "consumer_dependency": "myth_audio = { package = \"menilla-audio\", path = \"../menilla/crates/menilla-audio\", version = \"=0.2.0\" }",
+    "hash_scope": "UTF-8 file bytes with CRLF normalized to LF",
+    "comparison": "Current Game Native and Web fixes retained; Menilla additionally supports per-voice gain including remote pending voices, with PCM validation. Other source differences are import formatting.",
+    "source_files": [
+      {
+        "path": "src/lib.rs",
+        "consumer_sha256": "f1c1d844420d106ef89e163f1c4a0c48e5ece991975a20ac3ba3eaa5d6ad5d0a",
+        "menilla_sha256": "ebda6653f8b7fc5150eda70f5d0772a51e7e0a136c528135b01d5e3f82e36694"
+      },
+      {
+        "path": "src/output.rs",
+        "consumer_sha256": "acd385558d3632accd57136c10098b52b0c3138c9326070a2e05a9b98e70fdf3",
+        "menilla_sha256": "e8e70d6a4c6d3eea35fc5d6cfb85045ac5a3f63aee2f485a66eaa16b6f0faeb8"
+      },
+      {
+        "path": "src/tests.rs",
+        "consumer_sha256": "c06e1a6cf472fb2fdc34fb1c14a6fceaf9430c896832e94aa7b1b915ff2c2d6e",
+        "menilla_sha256": "ed619af7dbb25d1ec1c894dd45a9c32e0bb5e5065b476444df9109729eb7366a"
+      },
+      {
+        "path": "src/web_remote.rs",
+        "consumer_sha256": "97174e9ea8cb0f3ec57d3977ad9694232cffe2ae138ce8966e6bb994db64177a",
+        "menilla_sha256": "4f26218099efad90e87fc644e4ac8108d4fb25d8a8986ba0744fd634384edfe8"
+      },
+      {
+        "path": "src/web_worker.rs",
+        "consumer_sha256": "914c5bbdd561460250c698f995246a64b7d656483b9294a8fbd822128c528029",
+        "menilla_sha256": "b9dc07300b3ee6c88fc81bf646a1748badbf954cb1deb35c25312ff8d8c5c157"
+      }
+    ],
+    "kira_comparison": {
+      "menilla_path": "third_party/kira",
+      "normalized_source_files_compared": 124,
+      "all_files_identical": true,
+      "custom_patches": [
+        "legacy-WAV block alignment",
+        "streaming EOF",
+        "spatial interpolation"
+      ],
+      "version": "0.12.4",
+      "feature_selection": [
+        "wav",
+        "pcm",
+        "mp3",
+        "adpcm"
+      ],
+      "default_features": false
+    },
+    "runtime_boundary": "No engine, renderer, archive, DBC or gameplay dependency; Native CPAL=0.17.3 and Web Worker/AudioWorklet host retained. The consumer alias and existing WASM exports are unchanged.",
+    "retired_crate": "Removed from Game workspace membership; old source retained until consumer validation succeeds."
   }
 }

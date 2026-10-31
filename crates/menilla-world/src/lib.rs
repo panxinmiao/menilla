@@ -12,6 +12,7 @@ pub mod environment;
 mod inspection;
 mod interior;
 pub mod presentation;
+pub mod sound;
 
 pub use camera::FlyInput;
 

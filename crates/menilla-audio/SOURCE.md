@@ -23,3 +23,27 @@ retains the frozen game input hashes and separate hashes of the prior port as
 received, along with the relocation record. The before/after audit lives in
 `out/migration/audio-incubation/`; it does not relabel earlier port differences
 as byte-identical original source.
+
+## Current game consumer cutover (2026-10-31)
+
+The renewed `myth_survivors` cutover compares its current `crates/myth_audio/src`
+against this crate before changing the dependency. The Native output, static and
+streaming lifecycle, bounded budgets, and browser Worker/AudioWorklet protocol
+fixes are all already present here. The only semantic additions in Menilla are
+per-voice linear volume control, its browser command/pending-decode handling, and
+the corresponding offline PCM test. The remaining source differences are import
+formatting. No current Game repair is dropped or replaced by an older runtime.
+
+The consumer keeps the Rust dependency alias `myth_audio` while selecting package
+`menilla-audio`; its existing WASM exports and JS Worker host remain unchanged.
+This consumes this generic crate directly and does not bring `menilla-app`, a
+renderer, WoW selection rules, or Myth Engine audio into the dependency closure.
+The retired Game crate stays on disk until the node is validated, but is removed
+from workspace membership so it cannot add a second path identity for Kira.
+
+The current Game reference Kira and Menilla-local `third_party/kira` have identical
+source content after newline normalization, including the legacy WAV, streaming
+EOF, and spatial interpolation patches. This cutover changes their owner/path,
+not the mixer/decoder version or feature selection. `UPSTREAM.json` records the
+consumer input revision and normalized file hashes separately from the historical
+relocation record above.

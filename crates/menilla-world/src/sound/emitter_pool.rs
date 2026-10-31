@@ -7,6 +7,10 @@ type Entity = u64;
 /// Backend capabilities used by the original pump. `emitter` is a persistent
 /// sound-source identity, independent of a replaceable output-device voice.
 pub trait Output {
+    /// The model marker's one-shot lane, without ambient-loop exemptions.
+    fn one_shot(&mut self, kit: u32, position: Vec3) -> anyhow::Result<()>;
+    /// Apply backend voice cutoff/liveness immediately before the source pool pump.
+    fn cull(&mut self, listener: Vec3);
     fn available(&self) -> bool;
     fn has_kit(&self, id: u32) -> bool;
     fn create(&mut self, position: Vec3) -> Entity;
@@ -235,7 +239,7 @@ impl AmbientEmitterPool {
     /// it never compares the id, so a second id (Onyxia's lava trap's `$DSL(8682)`) never
     /// displaces the first. Only the state dispatch or despawn clears it: GameObjects have no
     /// `$DSE` arm.
-    fn register_keeping_first(&mut self, owner: Entity, id: u32, pos: Vec3, listener: Vec3) {
+    pub fn register_keeping_first(&mut self, owner: Entity, id: u32, pos: Vec3, listener: Vec3) {
         if let Some(&e) = self.handles.get(&owner) {
             self.reposition(e, owner, pos);
             return;

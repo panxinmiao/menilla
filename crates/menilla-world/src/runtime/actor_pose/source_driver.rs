@@ -24,6 +24,7 @@ pub(super) struct SourceState {
     ended: bool,
     ranged: bool,
     audio: Vec<CastAnimationEvent>,
+    sounds: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
 }
@@ -44,17 +45,23 @@ impl ActorPoseHandle {
             if clip.clip_name.is_empty() {
                 continue;
             }
-            bindings.insert(clip.node, Binding {
-                action: clip.clip_name,
-                sequence: clip.seq_index,
-                masked: false,
-            });
-            if let Some(node) = clip.upper_node {
-                bindings.insert(node, Binding {
-                    action: format!("source_upper_seq_{}", clip.seq_index),
+            bindings.insert(
+                clip.node,
+                Binding {
+                    action: clip.clip_name,
                     sequence: clip.seq_index,
-                    masked: true,
-                });
+                    masked: false,
+                },
+            );
+            if let Some(node) = clip.upper_node {
+                bindings.insert(
+                    node,
+                    Binding {
+                        action: format!("source_upper_seq_{}", clip.seq_index),
+                        sequence: clip.seq_index,
+                        masked: true,
+                    },
+                );
             }
         }
         state.source_driver = Some(SourceState {
@@ -73,6 +80,7 @@ impl ActorPoseHandle {
             ended: false,
             ranged: self.source.clips.contains_key("ranged"),
             audio: vec![],
+            sounds: vec![],
             missile: vec![],
             overlays: vec![],
         });
@@ -142,6 +150,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_sounds(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.sounds)
+    }
     pub(super) fn drain_audio(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.audio)
     }
@@ -200,7 +211,10 @@ impl PoseBehavior {
                 let mut material: Option<(usize, f32, f32, String)> = None;
                 let mut count = 0;
                 for node in &source.pose_nodes {
-                    let binding = source.bindings.get(node).context("source pose lane absent")?;
+                    let binding = source
+                        .bindings
+                        .get(node)
+                        .context("source pose lane absent")?;
                     let action = mixer
                         .get_action(&binding.action)
                         .context("source hero action absent")?;
@@ -287,17 +301,27 @@ impl PoseBehavior {
                         .get_action(&track.action)
                         .context("source live event action missing")?;
                     let mut markers = source.markers[usize::from(track.overlay)]
-                        .sample_source_track(&track.clip, &track.action, action, state.alive);
+                        .sample_source_track(&track.clip, &track.action, action, true);
                     for marker in &mut markers {
                         if let Some((_, attack, instance)) = source.identities.get(&track.action) {
                             marker.attack_id = *attack;
                             marker.instance = *instance;
                         }
                     }
-                    source
-                        .audio
-                        .extend(markers.iter().filter(|e| e.attack_id != 0).cloned());
-                    source.missile.extend(markers);
+                    source.sounds.extend(
+                        markers
+                            .iter()
+                            .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
+                            .cloned(),
+                    );
+                    // Death/idle source sounds share the actual event crossing,
+                    // while the accepted-attack queues retain their alive gate.
+                    if state.alive {
+                        source
+                            .audio
+                            .extend(markers.iter().filter(|e| e.attack_id != 0).cloned());
+                        source.missile.extend(markers);
+                    }
                 }
                 if let Some(action) = source
                     .action

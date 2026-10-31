@@ -11,7 +11,6 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 pub mod ambience;
 #[cfg(target_arch = "wasm32")]
 pub mod browser;
-pub mod emitter_pool;
 mod model_events;
 pub mod music;
 pub mod rooms;
@@ -258,7 +257,7 @@ impl ViewerAudio {
     }
 
     pub fn stop_all(&mut self) {
-        self.models.pool.release_all();
+        self.models.runtime.release_all();
         self.engine.stop_all();
         self.active.clear();
         self.music = None;

@@ -1,0 +1,16 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/sound/anim_events.rs",
+      "sha256": "a01f47b1143d5c4f5f9fd2c158b105c5b3d943927422a00d51ccd681f3bb56d0"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/emitter_pool.rs",
+      "sha256": "cec4e51964d0596953ee2283019ea53e6951fdfb2ca602bf6f6b0e3bcb0ce227"
+    }
+  ],
+  "adaptation": "Existing menilla-app Myth emitter pool moved without pool algorithm changes; shared model-event owner keys and output callbacks replace viewer-only state; marker and pool clocks remain caller-owned."
+}

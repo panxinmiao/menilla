@@ -20,6 +20,7 @@ pub use gate::{GateSource, GateVerdict};
 #[derive(Clone, Debug)]
 pub struct SoundEvent {
     pub owner: u64,
+    pub key: String,
     pub ident: [u8; 4],
     pub kit: u32,
     pub position: [f32; 3],
@@ -419,6 +420,7 @@ impl Doodads {
                 };
                 self.events.push(SoundEvent {
                     owner: host.owner,
+                    key: key.clone(),
                     ident: marker.ident,
                     kit: marker.data,
                     position: point.to_array(),

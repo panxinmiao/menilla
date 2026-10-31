@@ -3,7 +3,7 @@
 use benilla_formats::{ModelAnimation, Skeleton};
 #[cfg(any(test, feature = "test-support"))]
 use myth::animation::{
-    AnimationEvent, EventContext, EventInterval, LoopMode, sample_animation_events,
+    sample_animation_events, AnimationEvent, EventContext, EventInterval, LoopMode,
 };
 use myth::prelude::Vec3;
 
@@ -15,6 +15,8 @@ pub struct CastAnimationEvent {
     #[cfg(any(test, feature = "test-support"))]
     pub time: f32,
     pub ident: [u8; 4],
+    /// Authored event payload; the source sound tags carry SoundEntries here.
+    pub data: u32,
     pub bone: u16,
     pub offset: [f32; 3],
     /// Authored model-space event point, for EventFrame's missing-bone fallback.
@@ -123,6 +125,7 @@ impl CastEventState {
                 attack_id,
                 instance,
                 ident: source.ident,
+                data: source.data,
                 #[cfg(any(test, feature = "test-support"))]
                 time: source.time,
                 bone: source.bone,

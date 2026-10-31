@@ -9,17 +9,17 @@
 //! Transitions retain the pinned Bevy
 //! greedy weight semantics, including redistribution on interrupted fades.
 pub mod offworld;
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{
-    GlobalSeqBone, ModelAnimation, Skeleton, parse_m2_animations,
-    parse_m2_global_sequence_bones, parse_m2_skeleton,
+    parse_m2_animations, parse_m2_global_sequence_bones, parse_m2_skeleton, GlobalSeqBone,
+    ModelAnimation, Skeleton,
 };
 use myth::{
     prelude::*,
     resources::Input,
     scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -88,6 +88,20 @@ pub struct ActorPoseSource {
 }
 
 impl ActorPoseSource {
+    /// Cold source kits for asynchronous platform prefetch; reads only the
+    /// already-decoded event bank, never the MPQ or a sampled pose.
+    pub fn sound_kit_ids(&self) -> Vec<u32> {
+        self.animations
+            .iter()
+            .flat_map(|clip| &clip.events)
+            .filter(|event| {
+                benilla_formats::doodad_animation::sound_event(event.ident) && event.data != 0
+            })
+            .map(|event| event.data)
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
     /// Build the runtime view from the canonical worker-decoded source rig.
     /// No MPQ read or second source decode is needed on the render thread.
     pub fn from_prepared_rig(
@@ -99,35 +113,66 @@ impl ActorPoseSource {
         let skeleton = rig.skeleton.clone();
         ensure!(!skeleton.bones.is_empty(), "empty source actor skeleton");
         for (i, bone) in skeleton.bones.iter().enumerate() {
-            ensure!(bone.parent < 0 || (bone.parent as usize) < i,
-                "actor bone {i} has non-topological parent");
+            ensure!(
+                bone.parent < 0 || (bone.parent as usize) < i,
+                "actor bone {i} has non-topological parent"
+            );
         }
         let animations = Arc::clone(&rig.animations);
         let mut clips = BTreeMap::new();
-        for row in model["validation"]["animations"].as_array()
-            .context("actor sequence metadata missing")? {
-            let name = row["name"].as_str().context("actor animation name missing")?;
-            let sequence = row["sequence_index"].as_u64().context("actor sequence slot missing")? as usize;
-            let clip = animations.iter().find(|clip| clip.seq_index == sequence)
+        for row in model["validation"]["animations"]
+            .as_array()
+            .context("actor sequence metadata missing")?
+        {
+            let name = row["name"]
+                .as_str()
+                .context("actor animation name missing")?;
+            let sequence = row["sequence_index"]
+                .as_u64()
+                .context("actor sequence slot missing")? as usize;
+            let clip = animations
+                .iter()
+                .find(|clip| clip.seq_index == sequence)
                 .with_context(|| format!("source sequence {sequence} for {name} missing"))?;
             clips.insert(name.to_owned(), clip.clone());
         }
         if let Some(aliases) = model["clips"].as_object() {
             for (name, canonical) in aliases {
-                if let Some(clip) = canonical.as_str().and_then(|canonical| clips.get(canonical)).cloned() {
+                if let Some(clip) = canonical
+                    .as_str()
+                    .and_then(|canonical| clips.get(canonical))
+                    .cloned()
+                {
                     clips.insert(name.clone(), clip);
                 }
             }
         }
         if let Some(alias) = cast_alias {
-            clips.insert("cast".into(), clips.get(alias).context("source cast alias missing")?.clone());
+            clips.insert(
+                "cast".into(),
+                clips
+                    .get(alias)
+                    .context("source cast alias missing")?
+                    .clone(),
+            );
         }
-        let upper_root = skeleton.bones.iter().position(|b| b.key_bone == 4)
+        let upper_root = skeleton
+            .bones
+            .iter()
+            .position(|b| b.key_bone == 4)
             .or_else(|| skeleton.bones.iter().position(|b| b.key_bone == 6));
         let upper_mask = (0..skeleton.bones.len())
-            .map(|i| upper_root.is_some_and(|root| in_subtree(&skeleton, i, root))).collect();
-        Ok(Arc::new(Self { source: source.into(), skeleton, globals: rig.globals.clone(),
-            clips, animations, upper_root, upper_mask }))
+            .map(|i| upper_root.is_some_and(|root| in_subtree(&skeleton, i, root)))
+            .collect();
+        Ok(Arc::new(Self {
+            source: source.into(),
+            skeleton,
+            globals: rig.globals.clone(),
+            clips,
+            animations,
+            upper_root,
+            upper_mask,
+        }))
     }
 
     pub fn from_source_bytes(
@@ -275,7 +320,10 @@ impl ActorPoseSource {
             .collect();
         // Real actions retain clocks and event intervals. The source-local
         // owner below is the sole body sampler and affine palette writer.
-        scene.animation_mixers.get_mut(root).context("actor mixer missing")?
+        scene
+            .animation_mixers
+            .get_mut(root)
+            .context("actor mixer missing")?
             .set_pose_evaluation_enabled(false);
         let state = Arc::new(Mutex::new(State {
             root: Some(root),
@@ -658,6 +706,17 @@ impl ActorPoseHandle {
         return state.events.drain();
         #[cfg(not(any(test, feature = "test-support")))]
         Vec::new()
+    }
+
+    /// Independent drain of source $SND/$DSO/$DSL/$DSE from the same base/overlay
+    /// crossings. Cast, footstep, melee and missile consumers keep their queues.
+    pub fn drain_sound_events(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_sounds())
     }
 
     pub fn stats(&self) -> Value {

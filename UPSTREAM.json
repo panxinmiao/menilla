@@ -31,5 +31,11 @@
   "web_reference": {
     "repository": "https://github.com/Arnesen/wenilla",
     "commit": "d68dcc539460e8fc5169105c790443489d91ca76"
+  },
+  "source_model_audio": {
+    "source_revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "provider": "menilla-world/src/sound and runtime source event producers; menilla-audio with local third_party/kira",
+    "source_files": "sound/PROVENANCE.json; retained source actor/equipment/doodad animation crossings",
+    "consumer": "Game retains rule-driven spells, footsteps, outcomes and platform bridge; generic mixer and source model pool are shared"
   }
 }

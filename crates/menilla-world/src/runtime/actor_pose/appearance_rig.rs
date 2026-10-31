@@ -57,6 +57,9 @@ struct RigWire {
 }
 
 impl PreparedAppearanceRig {
+    pub fn sound_kit_ids(&self) -> Vec<u32> {
+        self.pose.sound_kit_ids()
+    }
     pub fn prepare_from_bytes(
         fingerprint: &str,
         appearance: &NativeAppearance,

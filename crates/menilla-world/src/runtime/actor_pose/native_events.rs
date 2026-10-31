@@ -4,8 +4,8 @@
 mod source_oracle_tests;
 use super::CastAnimationEvent;
 use myth::animation::{
-    AnimationAction, AnimationEvent, EventContext, EventInterval, LoopMode,
-    sample_animation_events, sample_frame_crossing_events,
+    sample_animation_events, sample_frame_crossing_events, AnimationAction, AnimationEvent,
+    EventContext, EventInterval, LoopMode,
 };
 use myth::prelude::Vec3;
 use std::collections::BTreeMap;
@@ -157,6 +157,7 @@ impl NativeAttackEvents {
                         attack_id: self.attack.unwrap_or(0),
                         instance: self.instance,
                         ident: event.ident,
+                        data: event.data,
                         bone: event.bone,
                         offset: *offset,
                         source_point: [-event.position[1], event.position[2], -event.position[0]],
@@ -220,6 +221,7 @@ impl NativeAttackEvents {
                     attack_id,
                     instance: self.instance,
                     ident: source.ident,
+                    data: source.data,
                     bone: source.bone,
                     offset: *offset,
                     source_point: [-source.position[1], source.position[2], -source.position[0]],
@@ -280,6 +282,7 @@ impl NativeAttackEvents {
                     attack_id,
                     instance: self.instance,
                     ident: source.ident,
+                    data: source.data,
                     bone: source.bone,
                     offset: *offset,
                     source_point: [-source.position[1], source.position[2], -source.position[0]],
