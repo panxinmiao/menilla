@@ -69,22 +69,29 @@ impl Bindings {
                         .push(format!("{path}: source_model_has_lit_emitters unavailable"));
                 }
                 out.lit |= model.metadata["source_model_has_lit_emitters"] == true;
-                out.models.push(Model {
-                    key: format!("{root:?}:body"),
-                    source: path.into(),
-                    root,
-                    frame: Frame::Node(root),
-                    bones: bones.clone(),
-                    equipment: held,
-                    lit: model.metadata["source_model_has_lit_emitters"] == true,
-                    item: None,
-                    flexes: false,
-                    kind: if held {
-                        OwnerKind::Equipment
-                    } else {
-                        OwnerKind::Model
-                    },
+                // Known empty source definitions need no per-frame palette snapshot.
+                // Unknown/recovered metadata remains conservative; item owners are separate.
+                let has_effects = model.source_info.as_ref().is_none_or(|source| {
+                    !source.particles.is_empty() || !source.ribbons.is_empty()
                 });
+                if has_effects {
+                    out.models.push(Model {
+                        key: format!("{root:?}:body"),
+                        source: path.into(),
+                        root,
+                        frame: Frame::Node(root),
+                        bones: bones.clone(),
+                        equipment: held,
+                        lit: model.metadata["source_model_has_lit_emitters"] == true,
+                        item: None,
+                        flexes: false,
+                        kind: if held {
+                            OwnerKind::Equipment
+                        } else {
+                            OwnerKind::Model
+                        },
+                    });
+                }
             }
         }
         for (index, item) in model.metadata["appearance"]["attachments"]
