@@ -1,8 +1,11 @@
 //! Source channel sampling and original-parent composition, before flat Myth joints.
+//! Shared by loader preparation, world units, equipment and placed props.
+//! Adapted from pinned benilla rig_anim/pose.rs, rig_palette and creature_anim/twist.rs.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{bail, Result};
 use benilla_formats::{GlobalSeqBone, ModelAnimation, Skeleton};
-use myth::prelude::*;
 use benilla_formats::{GlobalSeqChannel, ParentArm, ParentBasis};
+use glam::{Affine3A, Mat3, Mat4, Quat, Vec3, Vec4};
 
 #[derive(Clone)]
 pub struct Local {
@@ -93,11 +96,7 @@ fn fold_quat(acc: &mut Option<(Quat, f32)>, value: Option<Quat>, weight: f32) {
         });
     }
 }
-pub fn sample_locals(
-    skeleton: &Skeleton,
-    animation: &ModelAnimation,
-    time: f32,
-) -> Vec<Local> {
+pub fn sample_locals(skeleton: &Skeleton, animation: &ModelAnimation, time: f32) -> Vec<Local> {
     skeleton
         .bones
         .iter()
@@ -194,6 +193,7 @@ pub fn compose_with_view(
     for (i, (bone, local)) in skeleton.bones.iter().zip(locals).enumerate() {
         let parent = usize::try_from(bone.parent)
             .ok()
+            .filter(|&parent| parent < i)
             .map_or(Mat4::IDENTITY, |p| pose[p]);
         let parent = bone
             .parent_arm
@@ -207,7 +207,7 @@ pub fn compose_with_view(
         if let (Some(kind), Some((to_world, from_world, ci, c, camera))) = (bone.billboard, view) {
             let (scale, rotation, position) =
                 (to_world * matrix * ci).to_scale_rotation_translation();
-            let facing = menilla_assets::billboard::billboard_basis(
+            let facing = crate::billboard::billboard_basis(
                 kind,
                 rotation,
                 camera * -Vec3::Z,

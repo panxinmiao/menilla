@@ -1,5 +1,5 @@
 //! Source-space pose sampling shared by world props, units and equipment.
-pub mod math;
+pub use menilla_assets::source_pose as math;
 use anyhow::Result;
 use benilla_formats::{GlobalSeqBone, ModelAnimation, Skeleton};
 use myth::prelude::*;

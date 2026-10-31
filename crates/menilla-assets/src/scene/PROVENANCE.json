@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-assets/src/coords.rs",
+      "sha256": "57dfea0e5b9f16a438b9434eeccab292f56a839b30a2dd7a380dd69d080b202b"
+    },
+    {
+      "path": "crates/benilla-assets/src/wmo.rs",
+      "sha256": "c9fe3c584a22b11dadfdb6838af76d02cca36001fdf9734420c794c5276c9fb3"
+    },
+    {
+      "path": "crates/benilla-formats/src/models/collision.rs",
+      "sha256": "f2902ae836016295e9009e03d523d47e8df5e68c15b5e68f295c91a10bff240c"
+    }
+  ],
+  "consumer_input_commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+  "consumer_input_files": [
+    {
+      "path": "crates/wow_import/src/native_region.rs",
+      "sha256": "97d226a013caf01ed107c05b495ac32689fc12a2a816a8cc4595dfe47dc1afe8"
+    },
+    {
+      "path": "crates/wow_import/src/native_region/rooms.rs",
+      "sha256": "cefc13697485ce77bde35bf40993ee12715e386e8b216ce20583d3827a56475a"
+    },
+    {
+      "path": "crates/wow_import/src/native_region/interior.rs",
+      "sha256": "5ad55f37089b19a7f8adbee3e2760fad692032b5624813c3f3794011891ea7bb"
+    }
+  ],
+  "scope": [
+    "Canonical coordinate basis shared by prepared resources and world placement",
+    "ADT reading in caller tile order, complete source chunks and first-seen placement IDs",
+    "WMO physical/camera mask accumulation in source group order",
+    "WMO raw room/portal/physical-floor metadata and query environment preparation"
+  ],
+  "preserved_host_policies": [
+    "Tile/render region selection and residency",
+    "Battlefield bounds, source spawn diagnostics and two-dimensional connected floor/blocker projections"
+  ],
+  "semantic_alignment": [
+    "MDDF/MODF placement preserves pinned benilla quaternion product without the former game-only extra normalization",
+    "MODD basis-conjugated quaternion is normalized as in pinned benilla coords::wow_rotation_to_bevy"
+  ],
+  "deviations": [
+    "Room metadata serializes authored source facts for existing host consumers; its diagnostic claim_method describes the caller floor selector and does not replace the canonical source room/portal query.",
+    "ADT read_adts receives explicit caller tile order and no network or streaming policy."
+  ]
+}

@@ -37,5 +37,15 @@
     "provider": "menilla-world/src/sound and runtime source event producers; menilla-audio with local third_party/kira",
     "source_files": "sound/PROVENANCE.json; retained source actor/equipment/doodad animation crossings",
     "consumer": "Game retains rule-driven spells, footsteps, outcomes and platform bridge; generic mixer and source model pool are shared"
+  },
+  "asset_preparation_consumer": {
+    "game_baseline": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+    "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "provenance": [
+      "crates/menilla-assets/src/model_prepare.PROVENANCE.json",
+      "crates/menilla-assets/src/source_cache.PROVENANCE.json",
+      "crates/menilla-assets/src/scene/PROVENANCE.json"
+    ],
+    "scope": "Canonical CPU asset and source scene preparation; explicit host-selected content, no gameplay policies"
   }
 }

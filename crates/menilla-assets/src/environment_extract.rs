@@ -14,7 +14,7 @@ use benilla_formats::{
     wmo_group_doodad_refs, wmo_group_footprint_tris, wmo_group_header, wmo_group_light_refs,
     wmo_group_liquid_mesh, wmo_root_id, ChunkMesh, LiquidMesh, WmoRoot, NO_GROUP_LIQUID,
 };
-use glam::{Mat3, Quat, Vec3};
+use crate::coords::placement_rotation;
 use std::collections::HashMap;
 
 /// MODF IDs occupy u32; the WDT's single global placement uses a separate namespace.
@@ -226,22 +226,6 @@ pub fn source_transform(position: [f32; 3], rotation: [f32; 3], scale: f32) -> S
         rotation: placement_rotation(rotation).to_array(),
         scale: [scale; 3],
     }
-}
-
-/// Pinned coords::placement_rotation, without the older visual adapter's extra
-/// normalization. Transform::transform_point then applies scale, quat, translate.
-fn placement_rotation(r: [f32; 3]) -> Quat {
-    use std::f32::consts::{FRAC_PI_2, PI};
-    let q = Quat::from_rotation_x(FRAC_PI_2)
-        * Quat::from_rotation_y(r[1].to_radians() - PI)
-        * Quat::from_rotation_z(-r[0].to_radians())
-        * Quat::from_rotation_x(r[2].to_radians() - FRAC_PI_2);
-    let basis = Quat::from_mat3(&Mat3::from_cols(
-        Vec3::new(0.0, 0.0, -1.0),
-        Vec3::new(-1.0, 0.0, 0.0),
-        Vec3::new(0.0, 1.0, 0.0),
-    ));
-    basis * q * basis.inverse()
 }
 
 // Source MODR identity.

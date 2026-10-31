@@ -33,8 +33,8 @@ pub struct CharacterAppearanceRequest {
 
 impl CharacterAppearanceRequest {
     /// Reject invalid indices instead of silently producing another appearance.
-    /// No hardcoded customization limits and no vanilla race/class gate: the
-    /// Survivors content contract, not CharBaseInfo, owns class availability.
+    /// No hardcoded customization limits or race/class gate: the host owns
+    /// class availability independently of decoding a source appearance.
     pub fn validate(&self, catalog: &CharCreateCatalog) -> Result<()> {
         ensure!(
             (1..=8).contains(&self.race_id),

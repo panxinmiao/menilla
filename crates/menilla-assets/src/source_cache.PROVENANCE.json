@@ -1,0 +1,22 @@
+{
+  "scope": "Source-snapshot CPU cache mechanics only; asset catalogs, capacities, source identity, standalone bundle policy and optional recovery remain host inputs.",
+  "origin": {
+    "repository": "myth_survivors",
+    "commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+    "path": "crates/myth_wow_assets/src/source.rs",
+    "sha256": "42799dfb5b409445ed0c91809637d7895374977ac4cc5942165b5d388ba18cee",
+    "symbols": [
+      "SourceState::touch_actor",
+      "WowSource::character_appearance_with_identity"
+    ]
+  },
+  "license": "MIT OR Apache-2.0",
+  "preserved": [
+    "least-recently-used model key order",
+    "eviction drops only cache Arc references",
+    "completed appearance hit order",
+    "typed source rig sharing by source_m2 and animation_bindings",
+    "host-selected capacity"
+  ],
+  "upstream_semantics": "This is host cache plumbing, not an alternative WoW format, animation or world algorithm. Fixed benilla parsers and Menilla decoded types remain authoritative."
+}

@@ -1,0 +1,67 @@
+{
+  "upstream_repository": "https://github.com/samwhosung/benilla",
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "scope": "Shared CPU M2 preparation, explicit static-only conversion and source-parent pose kernel. No game roster, outfit fallback, named actor roles, regions or export IO.",
+  "source_files_sha256": {
+    "crates/benilla-assets/src/m2.rs": "31df472bb01cbf59d4c88e3a2b72eb20623374fd20170bb14f8078b80bba98a1",
+    "crates/benilla-assets/src/model/anims.rs": "d068b98c6d80be9b4173759039c138f6554864f26562529edbe686e81f991698",
+    "crates/benilla-app/src/entities/attach/char_skin.rs": "162dc96e8bfcdc177d2679a9fe5543d9370c3b73221187e776f6f894ccc8df26",
+    "crates/benilla-world/src/rig_anim/pose.rs": "a4b9cd73ab0656d09b4156de13add763ae7b29300b0465591858e5a3f2be8fe9",
+    "crates/benilla-world/src/rig_anim/compose.rs": "1c682d714508aa26515bb04c5d533621f1d78153ad222e21d35dc33963a5b91a",
+    "crates/benilla-world/src/rig_anim/global_seq.rs": "7e73207e66db70adf050f551575fbd5b0f9f11cf9b7e7e042f3910e4a1d43657",
+    "crates/benilla-app/src/creature_anim/twist.rs": "0e5d2ac28677d82fc6f1c284313d2b298d5cdb6967569e979db90ad752e076bc"
+  },
+  "origins": [
+    {
+      "repository": "myth_survivors",
+      "commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+      "path": "crates/wow_import/src/model.rs",
+      "sha256": "9c603b75327e50ab2f81ca222c17a94941807383c783e8403abfe5305c89a359"
+    },
+    {
+      "repository": "myth_survivors",
+      "commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+      "path": "crates/wow_import/src/model/native.rs",
+      "sha256": "b91c9e2fe9c516961a4d73e1092bcd1b1c35ef769e3f037f848ce39cfa1d994f"
+    },
+    {
+      "repository": "myth_survivors",
+      "commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+      "path": "crates/wow_import/src/appearance.rs",
+      "sha256": "37f6ab8a1bb077e16d321cf794d6a6958d24c19a5d7f58641961d88be33e2a5b"
+    },
+    {
+      "repository": "myth_survivors",
+      "commit": "f165ecdb05b21c9d63ff651925289e06cf43f963",
+      "path": "crates/wow_import/src/model/character.rs",
+      "sha256": "d6c1b43f55b9715fe7da32a29d3e3275473065e5489c5e5257a974061f114510"
+    },
+    {
+      "repository": "menilla",
+      "commit": "3e4c9918d3c0ff1eae6cc2b40c50425b877c0f22",
+      "path": "crates/menilla-world/src/runtime/pose/math.rs",
+      "sha256": "4fb71484aa75e204ffb52d1162d126a03561dbe1c3cbddf25472f96dd1f240ff"
+    }
+  ],
+  "preserved": [
+    "Fixed format parsers, raw file-order sequences, typed shared source rig and texture mips",
+    "Host aliases remain explicit; PlayableAnimationLookup PATH1 substitute and direction codes preserved",
+    "NPC appearance consumes existing appearance::npc::dress_npc without a second compositor",
+    "Geometry and source normal axes, authored parent hierarchy, global channels, source lighting and source bounds",
+    "Live world unit/equipment/doodad pose kernel relocated without a second clock or animation sampler",
+    "Standalone viewer reads its M2 source directory through the same M2Source parser"
+  ],
+  "upstream_alignment": [
+    "source_pose::compose_with_view accepts only already composed parents (parent < bone index), matching pinned RigPose::compose instead of indexing a forward/out-of-range parent",
+    "Explicit static-only pose chooses playable[0] resolved idle then first file sequence, matching ModelAnimations::idle_clip; ordinary placed M2s still retain live source clocks",
+    "CPU preview idle bounds use the same source_pose sampler as live units; the former Game GLB sampler is retired from runtime"
+  ],
+  "boundaries": [
+    "M2Source::alias is the source-file PATH1 alias binding, not an alternate full runtime AnimationData fallback selector",
+    "Game supplies skins, prepared appearance meshes, explicit semantic aliases and final game metadata",
+    "Source equipment palette preservation is called after the host installs authored appearance attachment metadata",
+    "Offline GLB encoding and its representability limits stay in wow_import"
+  ]
+}

@@ -706,13 +706,13 @@ fn read_model_source(
         let resolved =
             benilla_formats::m2_file_name(path).context("model path has no M2 extension")?;
         let bytes = chain.read(&resolved)?;
+        let prepared = crate::model_prepare::M2Source::read(&bytes)?;
+        let idle = prepared.playable.first().map_or(0, |p| p.resolved_id);
         (
-            benilla_formats::parse_m2_skeleton(&bytes)?,
-            benilla_formats::parse_m2_animations(&bytes),
-            benilla_formats::parse_m2_playable_animation_lookup(&bytes)?
-                .first()
-                .map_or(0, |p| p.resolved_id),
-            benilla_formats::parse_m2_global_sequence_bones(&bytes),
+            prepared.skeleton,
+            prepared.animations,
+            idle,
+            prepared.globals,
             ModelSourceInfo::from_m2(&bytes)?,
         )
     };

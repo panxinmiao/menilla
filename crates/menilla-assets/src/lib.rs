@@ -1,6 +1,8 @@
 //! Myth resource backend for the pinned benilla format parsers.
 //! Source WoW coordinates, material selection and keyframe order remain upstream-owned.
 pub mod billboard;
+pub mod coords;
+pub mod scene;
 pub mod effects;
 pub mod environment;
 pub mod environment_data;
@@ -85,3 +87,7 @@ pub mod appearance;
 pub use appearance::CharacterAppearanceRequest;
 
 pub mod source_model_bounds;
+pub mod source_cache;
+
+pub mod source_pose;
+pub mod model_prepare;
