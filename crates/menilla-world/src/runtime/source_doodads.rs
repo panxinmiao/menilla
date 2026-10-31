@@ -534,6 +534,22 @@ pub fn model_has_player(model: &menilla_assets::DecodedModel) -> bool {
     )
 }
 
+pub fn model_has_rig(model: &menilla_assets::DecodedModel) -> bool {
+    model.source_rig.as_ref().map_or_else(
+        || has_rig(&model.metadata),
+        |rig| {
+            Source {
+                rig: rig.clone(),
+                idle_id: model.metadata["menilla_idle_animation"]
+                    .as_u64()
+                    .unwrap_or(0) as u16,
+            }
+            .tier()
+                != DoodadTier::Static
+        },
+    )
+}
+
 pub fn has_rig(metadata: &Value) -> bool {
     serde_json::from_value::<DoodadAnimation>(metadata["source_doodad_animation"].clone())
         .is_ok_and(|a| a.tier() != DoodadTier::Static)
