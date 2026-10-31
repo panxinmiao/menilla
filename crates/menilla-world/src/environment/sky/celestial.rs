@@ -111,6 +111,12 @@ pub struct CelestialFrame<'a> {
     pub view_projection: [[f32; 4]; 4],
 }
 impl SourceCelestial {
+    pub fn despawn(self, scene: &mut Scene) {
+        for part in &self.parts {
+            scene.remove_node(part.node);
+        }
+    }
+
     pub fn spawn(assets: &AssetServer, scene: &mut Scene, data: &SkyAssets) -> Self {
         let mut r = SkyResources::new(assets);
         let mut parts = vec![];

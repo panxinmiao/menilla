@@ -3,7 +3,7 @@
 //! The MPQ, DBC, M2, ADT and WMO algorithms remain in the unchanged upstream
 //! format crates. This module owns scene instances, residency and the view;
 //! it has no combat, progression, account or survivors simulation dependency.
-mod atmosphere;
+pub mod atmosphere;
 mod camera;
 pub mod runtime;
 pub mod coords;

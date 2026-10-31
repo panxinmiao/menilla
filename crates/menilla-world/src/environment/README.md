@@ -47,3 +47,26 @@ procedural missing-art fallbacks are retained from the prior source port and
 reported in `fallback_assets`. Missing liquid frame sets are reported and never
 replaced by invented water. This module's presence does not itself establish
 unified native viewer acceptance.
+
+## Native and Web host bindings
+
+`menilla_assets::environment::atmosphere_assets::load_environment_assets` runs
+on the loading thread/Worker. Its canonical `EnvironmentAssets` carries the
+decoded sky/WDL, liquid frame arrays and fixed weather/drift texture slots;
+missing source art keeps the same recorded, withheld-draw policy.
+
+`atmosphere::Atmosphere::from_assets` publishes that data into the host's scene.
+The viewer's `load` calls the same constructor. `SourceSceneState::sync_environment`
+accepts the host minute and this frame's weather sky density. Tick `weather`
+before that sample, publish the shared light owner, then pass
+`SourceSceneState::atmosphere_sample` to `Atmosphere::sync_sample`. It contains
+the same camera, room verdict, WMO fog ramp and prepared ground query already
+used by model/terrain consumers; it does not elect a second camera room.
+
+Call `prepare_renderer` and `configure_scene` before composing. `Atmosphere::wire`
+shares the viewer's precipitation → drift → glare → FFX → final decode graph.
+The viewer additionally supplies its far/near model-effects passes. A host that
+has not migrated those effects must state that separate ordering boundary.
+The caller owns clock/time-of-day and weather packet/script input, and may
+supply actual avatar wind state. `hide` withholds scene/pass draws for previews;
+`despawn` removes nodes before their resource leases are released.

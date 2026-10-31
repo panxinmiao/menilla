@@ -45,6 +45,24 @@ pub struct SkyFrame<'a> {
     pub view_projection: [[f32; 4]; 4],
 }
 impl SourceSkyScene {
+    pub fn hide(&mut self, scene: &mut Scene) {
+        scene.edit_node(self.dome.node).set_visible(false);
+        scene.edit_node(self.clouds.node).set_visible(false);
+        self.skyboxes
+            .sync(scene, Vec3::ZERO, 0., &SkyboxSelection::default(), false);
+        self.wdl.hide(scene);
+        self.celestial.set_visible(scene, false);
+    }
+
+    /// Destroy scene instances before their view-owned resource leases drop.
+    pub fn despawn(self, scene: &mut Scene) {
+        scene.remove_node(self.dome.node);
+        scene.remove_node(self.clouds.node);
+        self.skyboxes.despawn(scene);
+        self.wdl.despawn(scene);
+        self.celestial.despawn(scene);
+    }
+
     pub fn spawn(
         assets: &AssetServer,
         scene: &mut Scene,

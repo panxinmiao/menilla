@@ -19,10 +19,14 @@ pub fn configure_source_view(engine: &mut myth::prelude::Engine) {
         .renderer
         .set_render_path(myth::renderer::RenderPath::HighFidelity);
     if let Some(scene) = engine.scene_manager.active_scene_mut() {
-        scene.edit_main_camera_bundle(|_, camera| {
-            if !matches!(camera.aa_mode, myth::resources::AntiAliasingMode::FXAA(_)) {
-                camera.set_aa_mode(myth::resources::AntiAliasingMode::fxaa());
-            }
-        });
+        configure_source_scene(scene);
     }
+}
+
+pub fn configure_source_scene(scene: &mut myth::prelude::Scene) {
+    scene.edit_main_camera_bundle(|_, camera| {
+        if !matches!(camera.aa_mode, myth::resources::AntiAliasingMode::FXAA(_)) {
+            camera.set_aa_mode(myth::resources::AntiAliasingMode::fxaa());
+        }
+    });
 }

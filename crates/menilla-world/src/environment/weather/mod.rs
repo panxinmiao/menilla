@@ -6,10 +6,10 @@ mod pool;
 mod render;
 mod state;
 mod wind;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use benilla_formats::Chain;
 use menilla_assets::{
-    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxTexture, FxVertex, WowEffectPass},
+    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxVertex, WowEffectPass},
     model_lighting::ModelLightHeader,
 };
 use mist::{push_mist, run_mist, Mist};
@@ -69,6 +69,13 @@ impl Default for WeatherTimeline {
     }
 }
 impl WeatherTimeline {
+    pub fn from_script(value: &str) -> Self {
+        Self {
+            state: WeatherState::default(),
+            steps: parse_script(value),
+        }
+    }
+
     pub fn tick(&mut self, now: f64) {
         while self.steps.first().is_some_and(|step| step.at <= now) {
             let step = self.steps.remove(0);
@@ -122,45 +129,16 @@ pub struct Precipitation {
 }
 impl Precipitation {
     pub fn load(chain: &mut Chain) -> Result<Self> {
-        let mut missing = vec![];
-        let mut textures = Vec::new();
-        let mut available = [false; 4];
-        for (path, all_mips) in [
-            (r"textures\weather\raindrop01.blp", true),
-            (r"textures\weather\raindropsplash01.blp", false),
-            (r"textures\weather\snowflake01.blp", true),
-            (r"textures\weather\snowmist01.blp", false),
-        ] {
-            let image = benilla_formats::read_texture_mip_chain(chain, path)
-                .with_context(|| format!("weather texture {path}"));
-            match image {
-                Ok(image) => {
-                    available[textures.len()] = true;
-                    textures.push(FxTexture {
-                        width: image.width,
-                        height: image.height,
-                        rgba: image.mips[0].clone(),
-                        mipmaps: if all_mips {
-                            image.mips.into_iter().skip(1).collect()
-                        } else {
-                            vec![]
-                        },
-                    });
-                }
-                Err(error) => {
-                    missing.push(format!("{error:#}"));
-                    // Valid but never drawn: GPU array slots retain source IDs
-                    // while missing art is explicitly withheld, not replaced.
-                    textures.push(FxTexture {
-                        width: 1,
-                        height: 1,
-                        rgba: vec![0; 4],
-                        mipmaps: vec![],
-                    });
-                }
-            }
-        }
-        Ok(Self {
+        Ok(Self::from_assets(
+            &menilla_assets::environment::atmosphere_assets::load_weather_assets(chain),
+        ))
+    }
+
+    /// Publish already decoded source art; CPU workers own MPQ I/O.
+    pub fn from_assets(
+        data: &menilla_assets::environment::atmosphere_assets::WeatherAssets,
+    ) -> Self {
+        Self {
             rain: Pool::default(),
             snow: Pool::default(),
             mist: Mist::default(),
@@ -168,12 +146,18 @@ impl Precipitation {
             wind: WeatherWind::default(),
             rng: 0x9E37_79B9,
             last_cut: 0,
-            pass: WowEffectPass::new(textures.clone()),
-            snow_pass: WowEffectPass::new(textures.clone()),
-            mist_pass: WowEffectPass::new(textures),
-            missing,
-            available,
-        })
+            pass: WowEffectPass::new(data.textures.clone()),
+            snow_pass: WowEffectPass::new(data.textures.clone()),
+            mist_pass: WowEffectPass::new(data.textures.clone()),
+            missing: data.missing.clone(),
+            available: data.available,
+        }
+    }
+
+    pub fn hide(&mut self) {
+        for pass in [&mut self.pass, &mut self.snow_pass, &mut self.mist_pass] {
+            pass.set_frame(FxFrame::default(), Mat4::IDENTITY.to_cols_array_2d());
+        }
     }
 
     pub fn sync(&mut self, weather: &WeatherState, f: WeatherFrame<'_>) {

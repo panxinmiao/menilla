@@ -4,7 +4,7 @@
 use anyhow::Result;
 use benilla_formats::{Chain, Submersion};
 use menilla_assets::{
-    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxTexture, FxVertex, WowEffectPass},
+    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxVertex, WowEffectPass},
     model_lighting::ModelLightHeader,
 };
 use myth::prelude::*;
@@ -285,33 +285,25 @@ pub struct UnderwaterDrift {
 
 impl UnderwaterDrift {
     pub fn load(chain: &mut Chain) -> Result<Self> {
-        let mut missing = vec![];
-        let textures =
-            match benilla_formats::read_texture_mip_chain(chain, r"Textures\WaterPoop02.blp") {
-                Ok(t) => vec![FxTexture {
-                    width: t.width,
-                    height: t.height,
-                    rgba: t.mips[0].clone(),
-                    mipmaps: t.mips.into_iter().skip(1).collect(),
-                }],
-                Err(error) => {
-                    missing.push(format!("Textures\\WaterPoop02.blp: {error:#}"));
-                    // Unbound placeholder only: the missing diagnostic gate below
-                    // withholds the draw, while GPU slot validation stays valid.
-                    vec![FxTexture {
-                        width: 1,
-                        height: 1,
-                        rgba: vec![0; 4],
-                        mipmaps: vec![],
-                    }]
-                }
-            };
-        Ok(Self {
+        Ok(Self::from_assets(
+            &menilla_assets::environment::atmosphere_assets::load_drift_assets(chain),
+        ))
+    }
+
+    pub fn from_assets(data: &menilla_assets::environment::atmosphere_assets::DriftAssets) -> Self {
+        Self {
             cloud: DriftCloud::default(),
-            pass: WowEffectPass::new(textures),
-            missing,
+            pass: WowEffectPass::new(data.textures.clone()),
+            missing: data.missing.clone(),
             status: "dry",
-        })
+        }
+    }
+
+    pub fn hide(&mut self) {
+        self.pass
+            .set_frame(FxFrame::default(), Mat4::IDENTITY.to_cols_array_2d());
+        self.cloud.submitted = 0;
+        self.status = "world view unavailable";
     }
 
     pub fn sync(&mut self, f: DriftFrame<'_>) {

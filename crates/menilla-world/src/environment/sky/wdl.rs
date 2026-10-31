@@ -51,6 +51,18 @@ pub struct SourceWdl {
     origin: Option<Vec3>,
 }
 impl SourceWdl {
+    pub fn hide(&self, scene: &mut Scene) {
+        for tile in self.loaded.values() {
+            scene.edit_node(tile.node).set_visible(false);
+        }
+    }
+
+    pub fn despawn(self, scene: &mut Scene) {
+        for tile in self.loaded.values() {
+            scene.remove_node(tile.node);
+        }
+    }
+
     pub fn spawn(assets: &AssetServer, data: Option<Arc<WdlFile>>) -> Self {
         let mut resources = SkyResources::new(assets);
         let material = resources.material(Material::new_custom(SourceWdlMaterial::source()));

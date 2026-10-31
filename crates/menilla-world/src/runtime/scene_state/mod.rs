@@ -41,6 +41,15 @@ pub struct RenderSample<'a> {
     pub eye_absolute: Vec3,
 }
 
+/// The atmosphere uses the same room verdict and light election as models.
+pub struct AtmosphereSample<'a> {
+    pub render: RenderSample<'a>,
+    pub map: u32,
+    pub minute: f32,
+    pub wmo_weight: f32,
+    pub ground: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
+}
+
 pub struct SourceSceneState {
     rooms: Option<WorldRooms>,
     origin: Vec3,
@@ -52,6 +61,8 @@ pub struct SourceSceneState {
     frames: u64,
     query_micros: u128,
     eye_wow: [f32; 3],
+    minute: f32,
+    sky_density: f32,
     world_lights: lights::WorldLights,
 }
 
@@ -72,6 +83,8 @@ impl SourceSceneState {
             frames: 0,
             query_micros: 0,
             eye_wow: [0.; 3],
+            minute: 720.,
+            sky_density: 0.,
             world_lights: lights::WorldLights::prepare(raw.as_deref(), region, models),
         };
         let result = (|| -> Result<_, Box<dyn Error>> {
@@ -107,6 +120,28 @@ impl SourceSceneState {
         inspection: bool,
         catalog: Option<&benilla_formats::LightCatalog>,
     ) {
+        self.sync_environment(camera, transform, dt, inspection, catalog, 720., 0.);
+    }
+
+    /// Resolve lighting only after this frame's weather tick, as the source
+    /// frame ladder does. The host owns its clock and weather packet source.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_environment(
+        &mut self,
+        camera: Option<&Camera>,
+        transform: Option<&Transform>,
+        dt: f32,
+        inspection: bool,
+        catalog: Option<&benilla_formats::LightCatalog>,
+        minute: f32,
+        sky_density: f32,
+    ) {
+        if !minute.is_finite() || !sky_density.is_finite() {
+            self.clear("source atmosphere clock/weather input is invalid");
+            return;
+        }
+        self.minute = minute.rem_euclid(1440.);
+        self.sky_density = sky_density;
         // Preview has an intentional independent environment policy. Clearing
         // the ramp also prevents carrying a staged indoor fog back into play.
         if inspection {
@@ -141,12 +176,12 @@ impl SourceSceneState {
                         LightingSampleInput {
                             map: self.map,
                             camera_wow: eye_wow,
-                            minute: 720,
-                            minute_f: 720.,
+                            minute: self.minute as u32,
+                            minute_f: self.minute,
                             submersion: verdict.liquid.submersion,
                             eye_z: verdict.liquid.eye_z,
                             ghost: false,
-                            sky_density: 0.,
+                            sky_density: self.sky_density,
                             farclip: SOURCE_VIEW_DISTANCE,
                             wmo_fog_target: verdict.fog,
                             delta_seconds: dt,
@@ -226,6 +261,16 @@ impl SourceSceneState {
         })
     }
 
+    pub fn atmosphere_sample(&self) -> Option<AtmosphereSample<'_>> {
+        Some(AtmosphereSample {
+            render: self.render_sample()?,
+            map: self.map,
+            minute: self.minute,
+            wmo_weight: self.ramp.t(),
+            ground: self.rooms.as_ref()?.ground_query()?,
+        })
+    }
+
     pub fn skybox(
         &self,
         catalog: Option<&benilla_formats::LightCatalog>,
@@ -254,7 +299,8 @@ impl SourceSceneState {
             "wmo_fog":{"color":l.wmo_fog.color,"start":l.wmo_fog.start,"end":l.wmo_fog.end},
             "wmo_ramp":self.ramp.t(),"farclip":l.farclip,
             "view_policy":"pinned detailed-world default 350 yards; separate from camera projection far",
-            "clock_policy":"fixed noon, clear, non-ghost","color_domain":"authored_gamma"
+            "clock_policy":"host source minute and same-frame weather; non-ghost",
+            "minute":self.minute,"sky_density":self.sky_density,"color_domain":"authored_gamma"
         }));
         json!({
             "status":"sampled","scope":"same_frame_camera_environment_and_lighting_inputs",

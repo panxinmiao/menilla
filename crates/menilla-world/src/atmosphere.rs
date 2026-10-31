@@ -15,10 +15,12 @@ use super::{
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
+    effects::WowEffectPass,
     environment::{
+        atmosphere_assets::{load_environment_assets, EnvironmentAssets},
         liquid_assets::load_liquid_assets,
         liquid_gpu::{publish_world, PublishedLiquidWorld},
-        sky_assets::{load_sky_assets, load_skybox_assets},
+        sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
     model_lighting::{ModelLightHeader, ResolvedModelLighting},
@@ -28,16 +30,17 @@ use menilla_assets::{
     },
 };
 use myth::{
+    assets::AssetServer,
     prelude::*,
     renderer::{
         graph::{
             core::{
-                GraphBlackboard, HookStage, RenderPassBuilder, RenderTargetOps,
+                GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
                 TemplateFullscreenPass, TextureDesc, TextureNodeId,
             },
             FrameComposer,
         },
-        HDR_TEXTURE_FORMAT,
+        Renderer, HDR_TEXTURE_FORMAT,
     },
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
@@ -60,6 +63,14 @@ fn resident_sky_paths(env: &RegionEnvironment) -> BTreeSet<String> {
 }
 
 pub type GammaGround = Rc<Cell<Option<TextureNodeId>>>;
+/// The host's actual avatar/ride inputs to the source wind state.
+#[derive(Clone, Copy)]
+pub struct AtmosphereWind {
+    pub position: Vec3,
+    pub facing: Vec3,
+    pub planar_speed: f32,
+}
+
 pub struct Atmosphere {
     sky: SourceSkyScene,
     sky_paths: BTreeSet<String>,
@@ -72,6 +83,11 @@ pub struct Atmosphere {
     frame: FfxFrame,
     sky_missing: Vec<String>,
     liquid_missing: Vec<String>,
+    wind: Option<AtmosphereWind>,
+    updates: u64,
+    source_seconds: f64,
+    minute: f32,
+    published: bool,
 }
 
 impl Atmosphere {
@@ -84,34 +100,69 @@ impl Atmosphere {
         lights: Arc<SourceLightBindings>,
     ) -> Result<Self> {
         ffx::configure_source_view(engine);
-        let sky_paths = resident_sky_paths(env);
-        let paths: Vec<_> = sky_paths.iter().cloned().collect();
-        let sky_assets = load_sky_assets(chain, &paths, map);
-        sky_assets.validate_transport()?;
-        let frames = load_liquid_assets(chain, env);
+        let data = load_environment_assets(chain, env, map)?;
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("source atmosphere has no scene")?;
-        let sky = SourceSkyScene::spawn(&engine.assets, scene, &sky_assets, lights.clone(), false);
-        let liquid = publish_world(&engine.assets, scene, env, &frames, origin, lights)?;
+        Self::from_assets(&engine.assets, scene, &data, env, origin, lights)
+    }
+
+    /// GPU publication from the map worker's canonical decoded source assets.
+    pub fn from_assets(
+        assets: &AssetServer,
+        scene: &mut Scene,
+        data: &EnvironmentAssets,
+        env: &RegionEnvironment,
+        origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+    ) -> Result<Self> {
+        data.validate_transport()?;
+        env.validate_transport()?;
+        anyhow::ensure!(origin.is_finite(), "non-finite source atmosphere origin");
+        ffx::configure_source_scene(scene);
+        let sky = SourceSkyScene::spawn(assets, scene, &data.sky, lights.clone(), false);
+        let liquid = publish_world(assets, scene, env, &data.liquid, origin, lights)?;
         Ok(Self {
             sky,
-            sky_paths,
+            sky_paths: resident_sky_paths(env),
             liquid,
             weather: WeatherTimeline::default(),
-            precipitation: Precipitation::load(chain)?,
-            drift: UnderwaterDrift::load(chain)?,
+            precipitation: Precipitation::from_assets(&data.weather),
+            drift: UnderwaterDrift::from_assets(&data.drift),
             ffx: SourceFfxGraph::gamma_ui_ground(),
             decode: None,
             frame: ffx::frame(Self::ffx_input(None, None, 0.)),
-            sky_missing: sky_assets
+            sky_missing: data
+                .sky
                 .missing
                 .iter()
                 .map(|m| format!("{}: {}", m.path, m.reason))
                 .collect(),
-            liquid_missing: frames.missing,
+            liquid_missing: data.liquid.missing.clone(),
+            wind: None,
+            updates: 0,
+            source_seconds: 0.,
+            minute: 720.,
+            published: false,
         })
+    }
+
+    pub fn set_weather_script(&mut self, script: &str) {
+        self.weather = WeatherTimeline::from_script(script);
+    }
+
+    pub fn set_weather(&mut self, kind: u32, grade: f32, instant: bool, now: f64) {
+        self.weather.state.apply(
+            crate::environment::weather::WeatherKind::from_wire(kind),
+            grade,
+            instant,
+            now,
+        );
+    }
+
+    pub fn set_wind(&mut self, wind: AtmosphereWind) {
+        self.wind = Some(wind);
     }
 
     pub fn rebuild_liquid(
@@ -177,6 +228,52 @@ impl Atmosphere {
             .scene_manager
             .active_scene_mut()
             .context("source atmosphere has no scene")?;
+        self.sync_scene(
+            scene, env, verdict, catalog, map, minute, now, dt, origin, light, wmo_weight, ground,
+        )
+    }
+
+    pub fn sync_sample(
+        &mut self,
+        scene: &mut Scene,
+        sample: &crate::runtime::scene_state::AtmosphereSample<'_>,
+        catalog: &LightCatalog,
+        now: f64,
+        dt: f32,
+    ) -> Result<()> {
+        self.sync_scene(
+            scene,
+            sample.render.environment,
+            sample.render.camera,
+            catalog,
+            sample.map,
+            sample.minute,
+            now,
+            dt,
+            sample.render.origin,
+            sample.render.light,
+            sample.wmo_weight,
+            &sample.ground,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_scene(
+        &mut self,
+        scene: &mut Scene,
+        env: &PreparedEnvironment,
+        verdict: &CameraVerdict,
+        catalog: &LightCatalog,
+        map: u32,
+        minute: f32,
+        now: f64,
+        dt: f32,
+        origin: Vec3,
+        light: &ResolvedModelLighting,
+        wmo_weight: f32,
+        ground: &SourceGroundQuery,
+    ) -> Result<()> {
+        ffx::configure_source_scene(scene);
         let (transform, camera) = scene
             .main_camera_bundle()
             .context("source camera missing")?;
@@ -237,7 +334,11 @@ impl Atmosphere {
             },
         );
         self.liquid.sync(scene, now as f32, Some((verdict, abs_vp)));
-        // A stationary free camera supplies no invented avatar/ride wind velocity.
+        let wind = self.wind.unwrap_or(AtmosphereWind {
+            position: origin,
+            facing: Vec3::NEG_Z,
+            planar_speed: 0.,
+        });
         let ground_ray = |p: Vec3, max_drop: f32| ground.cast_down(p, max_drop);
         self.precipitation.sync(
             &self.weather.state,
@@ -249,9 +350,9 @@ impl Atmosphere {
                 right,
                 up,
                 fov_y,
-                wind_position: origin,
-                wind_facing: Vec3::NEG_Z,
-                wind_planar_speed: 0.,
+                wind_position: wind.position,
+                wind_facing: wind.facing,
+                wind_planar_speed: wind.planar_speed,
                 indoors: verdict.claim.is_some_and(|c| !c.exterior_visible),
                 fog_color: Vec3::from_array(light.scene_fog.color),
                 light: &header,
@@ -274,6 +375,10 @@ impl Atmosphere {
             relative_view_projection: relative_vp.to_cols_array_2d(),
         });
         self.frame = ffx::frame(Self::ffx_input(Some(light), Some(verdict), now));
+        self.updates += 1;
+        self.source_seconds = now;
+        self.minute = minute;
+        self.published = true;
         Ok(())
     }
 
@@ -296,12 +401,16 @@ impl Atmosphere {
         }
     }
 
-    pub fn compose<'a>(
-        &'a mut self,
-        effects: &'a mut EffectsRuntime,
-        engine: &'a mut Engine,
-    ) -> Option<(FrameComposer<'a>, GammaGround)> {
+    pub fn prepare(&mut self, engine: &mut Engine) {
         ffx::configure_source_view(engine);
+        self.prepare_renderer(&mut engine.renderer);
+        if let Some(scene) = engine.scene_manager.active_scene_mut() {
+            Self::configure_scene(scene);
+        }
+    }
+
+    pub fn prepare_renderer(&mut self, renderer: &mut Renderer) {
+        renderer.set_render_path(myth::renderer::RenderPath::HighFidelity);
         if self.decode.is_none() {
             self.decode = Some(
                 RenderPassBuilder::fullscreen("Menilla final source decode")
@@ -312,27 +421,74 @@ impl Atmosphere {
                         blend: None,
                         write_mask: wgpu::ColorWrites::ALL,
                     })
-                    .build(&mut engine.renderer),
+                    .build(renderer),
             );
         }
-        if let Some(scene) = engine.scene_manager.active_scene_mut() {
-            scene
-                .tone_mapping
-                .set_mode(myth::resources::ToneMappingMode::Linear);
-            scene.tone_mapping.set_exposure(1.);
-            scene.tone_mapping.set_gamma(1.);
-            scene.tone_mapping.set_contrast(1.);
-            scene.tone_mapping.set_saturation(1.);
-            scene.tone_mapping.set_film_grain(0.);
-            scene.tone_mapping.set_chromatic_aberration(0.);
-            scene.tone_mapping.set_vignette_intensity(0.);
-            scene.tone_mapping.set_lut_texture(None);
-            scene.bloom.set_enabled(false);
-            scene.ssao.set_enabled(false);
-            scene.ssgi.set_enabled(false);
-            scene.ssr.set_enabled(false);
-            scene.ssss.set_enabled(false);
-        }
+    }
+
+    pub fn configure_scene(scene: &mut Scene) {
+        scene
+            .tone_mapping
+            .set_mode(myth::resources::ToneMappingMode::Linear);
+        scene.tone_mapping.set_exposure(1.);
+        scene.tone_mapping.set_gamma(1.);
+        scene.tone_mapping.set_contrast(1.);
+        scene.tone_mapping.set_saturation(1.);
+        scene.tone_mapping.set_film_grain(0.);
+        scene.tone_mapping.set_chromatic_aberration(0.);
+        scene.tone_mapping.set_vignette_intensity(0.);
+        scene.tone_mapping.set_lut_texture(None);
+        scene.bloom.set_enabled(false);
+        scene.ssao.set_enabled(false);
+        scene.ssgi.set_enabled(false);
+        scene.ssr.set_enabled(false);
+        scene.ssss.set_enabled(false);
+    }
+
+    pub fn hide(&mut self, scene: &mut Scene) {
+        self.sky.hide(scene);
+        self.liquid.sync(scene, 0., None);
+        self.precipitation.hide();
+        self.drift.hide();
+        self.frame = ffx::frame(Self::ffx_input(None, None, 0.));
+        self.published = false;
+    }
+
+    pub fn despawn(self, scene: &mut Scene) {
+        self.sky.despawn(scene);
+        self.liquid.despawn(scene);
+    }
+
+    /// Complete the source atmosphere before the final gamma decode. Model FX
+    /// admission remains a separate host lane; the viewer supplies its near FX.
+    pub fn wire<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+    ) -> GraphBlackboard {
+        wire_complete_world(
+            graph,
+            bb,
+            None,
+            &mut self.precipitation,
+            &mut self.drift,
+            &mut self.sky.celestial.glare_pass,
+            &mut self.ffx,
+            self.frame,
+            self.decode
+                .as_ref()
+                .expect("prepare source atmosphere graph"),
+            None,
+        )
+    }
+
+    pub fn compose<'a>(
+        &'a mut self,
+        effects: &'a mut EffectsRuntime,
+        engine: &'a mut Engine,
+    ) -> Option<(FrameComposer<'a>, GammaGround)> {
+        ffx::configure_source_view(engine);
+        self.prepare(engine);
         let gamma = Rc::new(Cell::new(None));
         let output = gamma.clone();
         let (far, near) = effects.passes();
@@ -361,68 +517,116 @@ impl Atmosphere {
                 },
             )
             .add_custom_pass(HookStage::BeforePostProcess, move |graph, bb| {
-                let Some(mut color) = bb.scene_color else {
-                    return bb;
-                };
-                let mut depth = bb.scene_depth;
-                for (pass, label) in [
-                    (near, "near"),
-                    (&mut precipitation.pass, "rain"),
-                    (&mut precipitation.snow_pass, "snow"),
-                    (&mut precipitation.mist_pass, "mist"),
-                    (&mut drift.pass, "drift"),
-                    (glare, "glare"),
-                ] {
-                    (color, depth) = pass
-                        .wire_gamma_hdr_with_depth(graph, color, depth)
-                        .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));
-                }
-                let source = SourceGammaScene::checked(
+                wire_complete_world(
                     graph,
-                    color,
-                    SceneDomain::AuthoredGamma,
-                    SceneStage::CompleteWorldBeforeUi,
+                    bb,
+                    Some(near),
+                    precipitation,
+                    drift,
+                    glare,
+                    ffx,
+                    frame,
+                    decode,
+                    Some(output),
                 )
-                .expect("source world domain");
-                let gamma_texture = ffx.wire(graph, source, frame);
-                output.set(Some(gamma_texture));
-                // Stock UI uses the explicit gamma ground; this linear path also
-                // makes --no-ui a complete source FFX presentation.
-                let desc = graph.texture_desc(gamma_texture);
-                let linear = graph.add_pass("Menilla source linear output", |b| {
-                    b.read_texture(gamma_texture);
-                    let target = b.create_texture(
-                        "Menilla decoded source world",
-                        TextureDesc::new_2d(
-                            desc.size.width,
-                            desc.size.height,
-                            HDR_TEXTURE_FORMAT,
-                            wgpu::TextureUsages::RENDER_ATTACHMENT
-                                | wgpu::TextureUsages::TEXTURE_BINDING,
-                        ),
-                    );
-                    let node = decode.build_node(
-                        b,
-                        "Menilla source linear output",
-                        target,
-                        RenderTargetOps::DontCare,
-                        Some("Menilla authored gamma FFX"),
-                        |bindings| {
-                            bindings.bind_texture(0, 0, gamma_texture);
-                        },
-                    );
-                    (node, target)
-                });
-                GraphBlackboard {
-                    scene_color: Some(linear),
-                    scene_depth: depth,
-                    ..bb
-                }
             });
         Some((composer, gamma))
     }
 
     pub fn audit(&self) -> serde_json::Value {
-        serde_json::json!({"sky_missing":self.sky_missing,"sky_paths":self.sky_paths,"skybox_missing_selected":self.sky.missing_skybox,"celestial_fallbacks":self.sky.celestial.fallback_assets,"wdl":self.sky.wdl.available(),"wdl_tiles":self.sky.wdl.loaded_tiles(),"liquid_surfaces":self.liquid.surfaces.len(),"liquid_missing_frame_sets":self.liquid.skipped_frame_sets,"liquid_missing":self.liquid_missing,"weather":self.precipitation.stats(),"drift":self.drift.stats(),"ffx_frames":self.ffx.submitted_frames()})
+        let state = &self.weather.state;
+        serde_json::json!({
+            "status":if self.published {"published"} else if self.updates == 0 {"prepared"} else {"hidden"},
+            "updates":self.updates,"source_seconds":self.source_seconds,"minute":self.minute,
+            "published_sky_nodes":{"dome":1,"cloud":1,"skybox_parts":self.sky.skyboxes.part_count()},
+            "sky_missing":self.sky_missing,"sky_paths":self.sky_paths,
+            "skybox_missing_selected":self.sky.missing_skybox,
+            "celestial_fallbacks":self.sky.celestial.fallback_assets,
+            "wdl":self.sky.wdl.available(),"wdl_tiles":self.sky.wdl.loaded_tiles(),
+            "liquid_surfaces":self.liquid.surfaces.len(),
+            "liquid_missing_frame_sets":self.liquid.skipped_frame_sets,"liquid_missing":self.liquid_missing,
+            "weather_state":{"kind":format!("{:?}",state.kind),"effect_kind":format!("{:?}",state.effect_kind),
+                "intensity":state.intensity_a,"effect_density":state.effect_density,
+                "sky_density":state.sky_density,"quality":state.weather_density,"cut_seq":state.cut_seq},
+            "weather":self.precipitation.stats(),"drift":self.drift.stats(),
+            "ffx_frames":self.ffx.submitted_frames()
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wire_complete_world<'a>(
+    graph: &mut RenderGraph<'a>,
+    bb: GraphBlackboard,
+    near: Option<&'a mut WowEffectPass>,
+    precipitation: &'a mut Precipitation,
+    drift: &'a mut UnderwaterDrift,
+    glare: &'a mut WowEffectPass,
+    ffx: &'a mut SourceFfxGraph,
+    frame: FfxFrame,
+    decode: &'a TemplateFullscreenPass,
+    output: Option<GammaGround>,
+) -> GraphBlackboard {
+    let Some(mut color) = bb.scene_color else {
+        return bb;
+    };
+    let mut depth = bb.scene_depth;
+    if let Some(near) = near {
+        (color, depth) = near
+            .wire_gamma_hdr_with_depth(graph, color, depth)
+            .expect("source near FX graph");
+    }
+    for (pass, label) in [
+        (&mut precipitation.pass, "rain"),
+        (&mut precipitation.snow_pass, "snow"),
+        (&mut precipitation.mist_pass, "mist"),
+        (&mut drift.pass, "drift"),
+        (glare, "glare"),
+    ] {
+        (color, depth) = pass
+            .wire_gamma_hdr_with_depth(graph, color, depth)
+            .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));
+    }
+    let source = SourceGammaScene::checked(
+        graph,
+        color,
+        SceneDomain::AuthoredGamma,
+        SceneStage::CompleteWorldBeforeUi,
+    )
+    .expect("source world domain");
+    let gamma_texture = ffx.wire(graph, source, frame);
+    if let Some(output) = output {
+        output.set(Some(gamma_texture));
+    }
+    // Stock UI uses the explicit gamma ground; this linear path also
+    // makes --no-ui a complete source FFX presentation.
+    let desc = graph.texture_desc(gamma_texture);
+    let linear = graph.add_pass("Menilla source linear output", |b| {
+        b.read_texture(gamma_texture);
+        let target = b.create_texture(
+            "Menilla decoded source world",
+            TextureDesc::new_2d(
+                desc.size.width,
+                desc.size.height,
+                HDR_TEXTURE_FORMAT,
+                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            ),
+        );
+        let node = decode.build_node(
+            b,
+            "Menilla source linear output",
+            target,
+            RenderTargetOps::DontCare,
+            Some("Menilla authored gamma FFX"),
+            |bindings| {
+                bindings.bind_texture(0, 0, gamma_texture);
+            },
+        );
+        (node, target)
+    });
+    GraphBlackboard {
+        scene_color: Some(linear),
+        scene_depth: depth,
+        ..bb
     }
 }
