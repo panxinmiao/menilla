@@ -7,7 +7,7 @@ use anyhow::Result;
 use benilla_formats::{self as bf, Chain, ChunkMesh, FootstepCatalog, MaterialCatalog};
 use menilla_assets::source_wmo_portal::{AudioEnvironmentFrame, UnitSurface};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy)]
 pub struct Cue {

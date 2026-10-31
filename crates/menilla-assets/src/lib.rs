@@ -89,6 +89,7 @@ pub use appearance::CharacterAppearanceRequest;
 
 pub mod source_model_bounds;
 pub mod source_cache;
+pub mod spell_visual;
 
 pub mod source_pose;
 pub mod model_prepare;

@@ -4,7 +4,7 @@
 use anyhow::Result;
 use benilla_formats::{AreaSoundCatalog, WmoArea, WmoAreaCatalog};
 use menilla_assets::source_wmo_portal::WmoInteriorKeys;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InteriorAudio {

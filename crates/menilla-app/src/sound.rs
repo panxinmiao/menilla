@@ -1,12 +1,11 @@
 //! The viewer's MPQ/Kira binding. No game simulation or combat policy crosses this boundary.
 use anyhow::{Context, Result};
-use benilla_formats::{sound_kit_flags, Chain, SoundKitCatalog};
+use benilla_formats::{Chain, SoundKitCatalog};
 use benilla_ui::script::{MusicRequest, SoundRequest};
 use menilla_audio::{
     AudioConfig, AudioEngine, AudioStats, AudioStatus, Bus, ClipId, Playback, PreparedStream,
     VoiceId,
 };
-use menilla_world::sound::variation::{choose_variation, draw31};
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub mod ambience;
@@ -88,59 +87,43 @@ impl ViewerAudio {
         let Some(kit) = self.catalog.get(id) else {
             return Ok(None);
         };
-        if kit.files.is_empty() {
-            return Ok(None);
-        }
-        let weights: Vec<_> = kit.files.iter().map(|(_, weight)| *weight).collect();
-        let flags = kit.flags;
-        let base_volume = kit.volume;
-        let min_distance = kit.min_distance;
-        let cutoff = kit.distance_cutoff;
-        if position.is_some_and(|p| {
-            cutoff > 0.
-                && myth::prelude::Vec3::from(p).distance_squared(self.listener) >= cutoff * cutoff
-        }) {
-            return Ok(None);
-        }
-        let index = choose_variation(
+        let Some(selected) = menilla_world::sound::kit::select(
+            kit,
             self.remaining.entry(id).or_default(),
-            &weights,
+            &mut self.rng,
+            menilla_world::sound::kit::PlayRequest {
+                position,
+                listener: self.listener.to_array(),
+                force_loop,
+                dedupe_exempt: pool_lane,
+                ..Default::default()
+            },
+        ) else {
+            return Ok(None);
+        };
+        if selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str())) {
+            return Ok(None);
+        }
+        let path = selected.path.clone();
+        let clip = self.clip(&path)?;
+        let parameters = selected.playback(
+            self.engine
+                .clip_info(clip)
+                .context("decoded kit sample rate")?
+                .sample_rate,
             &mut self.rng,
         );
-        let path = self.catalog.get(id).unwrap().files[index].0.clone();
-        if !pool_lane
-            && flags & sound_kit_flags::NO_DUPLICATES != 0
-            && self
-                .active
-                .iter()
-                .any(|(_, file, _)| file.eq_ignore_ascii_case(&path))
-        {
-            return Ok(None);
-        }
-        let clip = self.clip(&path)?;
-        let volume = if flags & sound_kit_flags::VARY_VOLUME != 0 {
-            (f64::from(base_volume) + f64::from((draw31(&mut self.rng) as i32) - 15) * 0.01)
-                .clamp(0.0, 1.0) as f32
-        } else {
-            base_volume.clamp(0.0, 1.0)
-        };
-        let playback_rate = if flags & sound_kit_flags::VARY_PITCH != 0 {
-            let frequency =
-                22050i32.wrapping_mul((draw31(&mut self.rng) as i32).wrapping_add(0x55)) / 100;
-            frequency as f32 / self.engine.clip_info(clip).unwrap().sample_rate as f32
-        } else {
-            1.0
-        };
+        let volume = parameters.volume;
         let voice = self.engine.play(
             clip,
             Playback {
                 bus,
                 volume,
-                position: position.filter(|_| cutoff > 0.),
-                min_distance: min_distance.max(0.001),
-                max_distance: cutoff.max(min_distance + 0.001),
-                playback_rate,
-                looped: force_loop || flags & sound_kit_flags::LOOPING != 0,
+                position: parameters.position,
+                min_distance: parameters.min_distance,
+                max_distance: parameters.max_distance,
+                playback_rate: parameters.playback_rate,
+                looped: parameters.looped,
                 ..Default::default()
             },
         )?;

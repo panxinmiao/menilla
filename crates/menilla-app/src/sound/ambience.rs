@@ -5,7 +5,7 @@ use super::music::{OpenRequest, OpenWorker};
 use anyhow::Result;
 use benilla_formats::{Chain, SoundKitCatalog};
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,

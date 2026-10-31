@@ -30,17 +30,7 @@ pub struct InstanceSource {
     pub stage: Stage,
     pub hold_birth: bool,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Stage {
-    Precast,
-    Cast,
-    Impact,
-    State,
-    Channel,
-    Missile,
-    Area,
-    Shard,
-}
+pub use menilla_assets::spell_visual::SpellVisualStage as Stage;
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mesh {
     pub source: RenderSubmesh,

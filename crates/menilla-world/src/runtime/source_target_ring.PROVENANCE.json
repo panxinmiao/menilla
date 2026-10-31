@@ -1,0 +1,38 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/target/ring.rs",
+      "functions": "RingVariant::color; ring_variant; update_ring; ring_fade_angle; project_ring; push_ring",
+      "sha256": "d511d4fb2ac17ca8f4447a1bbe8b24e6d41e7c9c5fdcbee47ce4ccccaa7181ec"
+    },
+    {
+      "path": "crates/benilla-world/src/decal.rs",
+      "functions": "DecalFrame; WorldDecal::project",
+      "sha256": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100"
+    },
+    {
+      "path": "crates/benilla-world/src/sky_order.rs",
+      "functions": "Rung::RING; Rung::DECAL_RASTER",
+      "sha256": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+    },
+    {
+      "path": "crates/benilla-formats/src/models/bounds.rs",
+      "functions": "M2Bounds::ring_footprint; DEGENERATE_RING_FOOTPRINT",
+      "sha256": "4bbd76bc8092f14b3673ac91c200c82784a7ada70a946d734fe10a79a45e245c"
+    }
+  ],
+  "adapter": "SourceTargetRing consumes target/relations/mount/scale/current camera facts. It retains source last-angle behavior for vertical cameras, source projection caching, mounted radius, selector palette, optional supplied combat flash, authored gamma and additive/raster/rung policy.",
+  "reuse": "menilla_assets::source_blob_shadow::{SourceDecalReceivers,DecalFrame}; the immutable raw ADT/WMO index excludes M2/liquid/camera-only faces and preserves ADT holes.",
+  "coordinates": "Receivers use absolute source-render coordinates. The host local origin is added exactly once for projection, then subtracted for the existing shared FxFrame stream.",
+  "footprint": "The canonical prepared source_model_bounds.ring_footprint replaces repeated host M2 reads/parsing. An unattached model uses the fixed source 1.2 fallback.",
+  "host_bindings": "The current Survivors selection supplies its hostile NPC relation and actual scene root, while its core owns selection IDs and health. Player/party/PvP and mounted policy are shared public facts; this batch does not synthesize a new combat-flash state.",
+  "upstream_limit": "The existing vertical edge-fade ramp is retained from fixed benilla ring.rs, whose reference-client edge-fade recovery remains explicitly untraced upstream.",
+  "replaced_game": [
+    "presentation/wow_world/interaction.rs::RingKey",
+    "presentation/wow_world/interaction.rs::ring_projector",
+    "presentation/wow_world/interaction.rs camera-angle/radius/palette/projection/texture implementation"
+  ],
+  "validation": "The existing slope/camera-relative UV consumer test now exercises SourceTargetRing over the existing triangle fixture. No new fixture/test matrix. Native/Web build and background acceptance owned by parent task."
+}

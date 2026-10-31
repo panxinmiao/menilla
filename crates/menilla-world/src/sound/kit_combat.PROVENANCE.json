@@ -1,0 +1,26 @@
+{
+  "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/sound/kit.rs",
+      "sha256": "657aa00dc7e1e754896f32ffa03f7e6b6a75810936fb825203820dfbb5a3d20b"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/math.rs",
+      "sha256": "52341fa91aa2aead299aae5784c3a7831e70f6f8f99b85bc3f233018cab36c89"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/combat.rs",
+      "sha256": "67f41b15b6943e2d728658b97292f73aa9379597a1f9848766092e8e9f4bb0be"
+    }
+  ],
+  "adaptation": "Engine-free kit decisions and combat table/cue resolution; callers retain devices, category buses, accepted outcomes, model crossings, budgets and platform transport.",
+  "preserved": "Audibility before variation, variation before duplicate/open gate, slash/case file identity, decoded-sample-rate absolute pitch, volume clamp, natural AHn replacing generic CAH impact, CSD class chance and no-zero-column fallback.",
+  "limits": [
+    "No invented parry/block/immune results. Game only maps real accepted core contacts and actual HeroHurt.",
+    "No server-pushed object-sound suppression in offline Game, since it has no such server channel.",
+    "Global 64-voice Myth budget and source Game explicit lack of SAME_KIT_MAX are retained rather than importing upstream documented voice-steal/same-kit deviations.",
+    "Actual 3D attenuation remains the existing Myth audio backend; shared policy retains source MinDistance without host-specific floors."
+  ]
+}

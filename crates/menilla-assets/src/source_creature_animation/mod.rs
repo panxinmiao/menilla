@@ -135,6 +135,10 @@ impl AnimDriver {
         self.state_kit_pin = pin;
         self.state_recompute = recompute;
     }
+    /// A stage-2 kit compares its id without replacing the armed aura pin.
+    pub fn queue_state_recompute(&mut self, anim_id: u16) {
+        self.state_recompute = Some(anim_id);
+    }
 
     pub fn active_anim(&self) -> Option<u16> {
         match self.mode {

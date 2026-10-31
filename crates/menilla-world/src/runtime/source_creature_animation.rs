@@ -1,7 +1,7 @@
 //! Thin Myth action backend for the pinned creature driver. Gameplay
 //! supplies facts; immutable clips and their actual mixer clocks supply poses.
-use anyhow::{Context, Result, ensure};
-use menilla_assets::{DecodedModel, source_creature_animation as source};
+use anyhow::{ensure, Context, Result};
+use menilla_assets::{source_creature_animation as source, DecodedModel};
 use myth::animation::PlaybackPolicy;
 use myth::prelude::*;
 use source::backend::{ActiveAnimation, AnimationPlayer, AnimationTransitions, RepeatAnimation};
@@ -78,9 +78,28 @@ pub struct SourceCreatureAnimation {
     pending_spell_wound: Option<source::WoundRequest>,
     aura_rate: Option<f32>,
     aura_was_frozen: bool,
+    pending_kit_requests: Vec<source::Request>,
 }
 
 impl SourceCreatureAnimation {
+    /// Already-resolved source kit intent; no spell lookup or substitute clip.
+    pub fn queue_kit_intent(&mut self, intent: menilla_assets::spell_visual::AnimationIntent) {
+        use menilla_assets::spell_visual::AnimationIntent;
+        match intent {
+            AnimationIntent::Play(anim_id) => {
+                self.pending_kit_requests.push(source::Request::Emote {
+                    anim_id,
+                    via_player: false,
+                })
+            }
+            AnimationIntent::Wound => self.queue_wound(source::WoundRequest {
+                edge: source::WoundEdge::Spell,
+                no_wound_anim: false,
+                proc11_rate_node: self.aura_rate.is_some(),
+            }),
+            AnimationIntent::Recompute(anim_id) => self.driver.queue_state_recompute(anim_id),
+        }
+    }
     pub fn set_aura_state(&mut self, pin: Option<u16>, rate: Option<f32>, recompute: Option<u16>) {
         self.driver.set_aura_state(pin, recompute);
         self.aura_rate = rate;
@@ -272,6 +291,7 @@ impl SourceCreatureAnimation {
             pending_spell_wound: None,
             aura_rate: None,
             aura_was_frozen: false,
+            pending_kit_requests: Vec::new(),
         })
     }
 
@@ -325,7 +345,9 @@ impl SourceCreatureAnimation {
         }
         if frame.dead {
             self.deferred_melee = None;
+            self.pending_kit_requests.clear();
         }
+        requests.append(&mut self.pending_kit_requests);
         requests.extend(
             [
                 self.pending_melee_wound.take(),
@@ -472,9 +494,13 @@ impl SourceCreatureAnimation {
             })
             .collect();
         Ok(CreatureUpdate {
-            pose_nodes: self.player.active.iter()
+            pose_nodes: self
+                .player
+                .active
+                .iter()
                 .filter(|(_, active)| active.weight > 0.)
-                .map(|(&node, _)| node).collect(),
+                .map(|(&node, _)| node)
+                .collect(),
             base_clip: self.transitions.main.and_then(clip_name),
             upper_clip: self.driver.upper_node().and_then(clip_name),
             accepted_melee,
@@ -494,7 +520,7 @@ mod tests {
 
     #[test]
     fn actual_myth_clock_and_markers_match_independently_executed_bevy() {
-        use myth::animation::{AnimationEvent, EventContext, sample_frame_crossing_events};
+        use myth::animation::{sample_frame_crossing_events, AnimationEvent, EventContext};
         let data: serde_json::Value = serde_json::from_str(include_str!(
             "../../../menilla-assets/tests/fixtures/creature_animation/clock-reference.json"
         ))
@@ -766,12 +792,10 @@ mod tests {
         );
         assert_eq!(action.weight, 27.);
         assert_eq!(action.time, 0.);
-        assert!(
-            driver
-                .event_tracks(&scene)
-                .iter()
-                .all(|track| track.action != wound)
-        );
+        assert!(driver
+            .event_tracks(&scene)
+            .iter()
+            .all(|track| track.action != wound));
         scene.update(&Default::default(), 0.5);
         driver.sync(&mut scene, frame(None), &mut rng).unwrap();
         let mixer = scene.animation_mixers.get(root).unwrap();

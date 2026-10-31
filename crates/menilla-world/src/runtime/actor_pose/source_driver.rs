@@ -333,7 +333,8 @@ impl PoseBehavior {
                         );
                         source
                             .audio
-                            .extend(markers.iter().filter(|e| e.attack_id != 0).cloned());
+                            .extend(markers.iter().filter(|e| e.attack_id != 0 || matches!(&e.ident,
+                                b"$CSS" | b"$AH0" | b"$AH1" | b"$AH2" | b"$AH3" | b"$CAH")).cloned());
                         source.missile.extend(markers);
                     }
                 }

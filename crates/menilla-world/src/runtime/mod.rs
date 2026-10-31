@@ -11,6 +11,7 @@ pub mod source_equipment;
 pub mod source_footfall;
 pub mod source_lighting;
 pub mod source_picking;
+pub mod source_target_ring;
 
 /// Authored batch identity, shared by material, visibility and body bindings.
 /// Canonical prefab nodes retain source order even when a mesh has no name.

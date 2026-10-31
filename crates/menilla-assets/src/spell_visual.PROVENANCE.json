@@ -1,0 +1,58 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "sha256": "51581066f65c00be150befa826a26ca1461da17804ff16db5dc8b6537be69309"
+    },
+    {
+      "path": "crates/benilla-app/src/entities/dest_fx.rs",
+      "sha256": "a19ea3604b6ea6078def358952cc93b15c5d0ab0ec9457ed3cce0fd950cef925"
+    },
+    {
+      "path": "crates/benilla-formats/src/spell_visual/mod.rs",
+      "sha256": "1abc6cc73627a19a608dd6dae86fd9cbb74bad4aa1b1c8fb5df5e2acc7e36f4e"
+    },
+    {
+      "path": "crates/benilla-formats/src/spells/radius.rs",
+      "sha256": "660d770d643c9f8d4bb998d47c534aa3ad988019ba4069a70e4274ca3cc06e3a"
+    }
+  ],
+  "functions": [
+    "resolve_stages",
+    "resolve_kit",
+    "resolve_kit_effects",
+    "play_kit",
+    "VisualStages::merged_over_weapon",
+    "VisualKit::positive_anim",
+    "VisualKit::effects",
+    "shard_model_index"
+  ],
+  "client_addresses": [
+    "0x60d450",
+    "0x60edf0",
+    "0x60f366",
+    "0x60f3ad",
+    "0x612a0a",
+    "0x5d55c0"
+  ],
+  "adapter": "Typed serde facts and source-snapshot-owned Arc definitions shared by animation, FX and sound consumers. No renderer, engine update, gameplay type or source-installation write.",
+  "preserved": [
+    "ranged-only zero-column weapon fallback via fixed parser merge, with state/channel/destination fields excluded",
+    "Stand animation id 0 remains distinct from missing; hold/release helpers take only positive ids; wound8..10 and state recompute have distinct intent",
+    "kit effect slots retain file order and world tag; stage binding directory retains Precast Cast Impact State Channel Missile Area consumer order",
+    "original animation sound camera-shake char-proc and missile fields retained",
+    "first type9 shard proc and pinned upper index clamp"
+  ],
+  "scope_limits": [
+    "Prepared definitions do not schedule cast/impact/channel/aura events or infer targets; existing hosts own those edges",
+    "Effect-name rows missing a path remain explicit missing/omitted authored bindings; the live missile runtime owns any source ERROR_CUBE fallback, as before this ownership change",
+    "Existing Game maximum effect-radius display scalar retained; no rules radius or cast timing moved"
+  ],
+  "behavior_tests": [
+    "stage_actions_distinguish_stand_wound_and_state_recompute",
+    "weapon_fallback_is_ranged_only_and_keeps_source_slot_and_stage_order",
+    "first_shard_proc_uses_source_clamp_and_invalid_missile_ordinal_has_no_bone_tag"
+  ]
+}

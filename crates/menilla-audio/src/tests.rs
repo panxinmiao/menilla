@@ -37,6 +37,57 @@ fn offline_uses_real_mixer_and_releases_one_shots() {
 }
 
 #[test]
+fn source_frequency_ratios_outside_old_slider_bounds_render_at_their_real_duration() {
+    let mut slow = engine();
+    let clip = tone(&mut slow);
+    let voice = slow
+        .play(
+            clip,
+            Playback {
+                playback_rate: 0.125,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pcm = slow.render_offline_frames(12000).unwrap();
+    assert!(
+        energy(&pcm[6000..]) > 1.0,
+        "the source frequency ratio must remain slower than 0.25x"
+    );
+    assert!(slow.is_playing(voice));
+    slow.render_offline_frames(36000).unwrap();
+    assert!(!slow.is_playing(voice));
+
+    let mut fast = engine();
+    let clip = tone(&mut fast);
+    let voice = fast
+        .play(
+            clip,
+            Playback {
+                playback_rate: 8.,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let pcm = fast.render_offline_frames(4000).unwrap();
+    assert!(energy(&pcm[..1000]) > 0.001);
+    assert!(energy(&pcm[2000..]) < 0.00001);
+    assert!(!fast.is_playing(voice));
+    for rate in [0., -1., f32::NAN, f32::INFINITY] {
+        assert!(
+            fast.play(
+                clip,
+                Playback {
+                    playback_rate: rate,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
 fn pause_freezes_world_but_ui_remains_audible_and_paused_owner_can_stop() {
     let mut engine = engine();
     let clip = tone(&mut engine);

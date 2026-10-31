@@ -3,12 +3,12 @@
 //!
 //! Tables and scheduling are source mechanisms. Bounded background archive I/O,
 //! neutral Myth voices, and the host's explicit daytime/area inputs are adapters.
-use crate::sound::music_schedule::{phase, Schedule};
+use crate::sound::music_schedule::{Schedule, phase};
 use anyhow::Result;
 use benilla_formats::{self as bf, AreaSoundCatalog, Chain, SoundKitCatalog};
 use benilla_ui::script::MusicRequest;
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 #[cfg(target_arch = "wasm32")]
 use std::{
     cell::{Cell, RefCell},
@@ -18,8 +18,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     sync::{
-        mpsc::{self, Receiver, SyncSender},
         Arc,
+        mpsc::{self, Receiver, SyncSender},
     },
     time::Duration,
 };

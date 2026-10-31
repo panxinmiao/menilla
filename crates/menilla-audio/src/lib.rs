@@ -519,7 +519,7 @@ impl AudioEngine {
         if !p.volume.is_finite()
             || !(0.0..=4.0).contains(&p.volume)
             || !p.playback_rate.is_finite()
-            || !(0.25..=4.0).contains(&p.playback_rate)
+            || p.playback_rate <= 0.0
             || p.position.is_some_and(|v| v.iter().any(|n| !n.is_finite()))
             || !p.min_distance.is_finite()
             || !p.max_distance.is_finite()
@@ -615,7 +615,7 @@ impl AudioEngine {
         if !p.volume.is_finite()
             || !(0.0..=4.0).contains(&p.volume)
             || !p.playback_rate.is_finite()
-            || !(0.25..=4.0).contains(&p.playback_rate)
+            || p.playback_rate <= 0.0
             || p.position.is_some_and(|v| v.iter().any(|n| !n.is_finite()))
             || !p.min_distance.is_finite()
             || !p.max_distance.is_finite()

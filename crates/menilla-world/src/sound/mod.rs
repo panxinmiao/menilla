@@ -6,8 +6,10 @@
 //! `benilla-app/src/sound/{anim_events,emitter_pool}.rs`.
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 pub mod browser;
+pub mod combat;
 pub mod emitter_pool;
 pub mod footsteps;
+pub mod kit;
 #[cfg(feature = "audio")]
 pub mod music;
 pub mod music_schedule;
