@@ -145,12 +145,14 @@ impl WorldRooms {
     /// Host-decoded immutable geometry uses the same query kernel without a
     /// second copy of its terrain and room payload. Residency edits detach it.
     pub(crate) fn from_environment(raw: Arc<RegionEnvironment>) -> Result<Self> {
-        let prepared = PreparedEnvironment::new(raw.clone())?;
-        Ok(Self {
-            prepared: Some(prepared),
+        let mut rooms = Self {
             shared_raw: Some(raw),
             ..Self::default()
-        })
+        };
+        // The source ground/roof query and room verdict share one immutable
+        // residency snapshot, including the host-decoded initialization path.
+        rooms.rebuild()?;
+        Ok(rooms)
     }
     fn own_source(&mut self) {
         if let Some(raw) = self.shared_raw.take() {
