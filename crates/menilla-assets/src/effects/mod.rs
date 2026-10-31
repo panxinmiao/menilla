@@ -12,6 +12,9 @@
 
 use std::{collections::HashMap, ops::Range};
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod depth_chain_tests;
+
 use bytemuck::{Pod, Zeroable};
 use myth::renderer::graph::core::{
     ExecuteContext, GraphBlackboard, PassNode, PrepareContext, RenderGraph, TextureDesc,
@@ -771,7 +774,14 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                     view: ctx.get_texture_view(self.scratch_depth),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
-                        store: wgpu::StoreOp::Discard,
+                        // Source HDR/UI lanes publish this attachment's SSA to
+                        // the next world pass; a discarded depth has no contents
+                        // for rain/mist/liquid and subsequent effects to sample.
+                        store: if self.target.is_none() {
+                            wgpu::StoreOp::Store
+                        } else {
+                            wgpu::StoreOp::Discard
+                        },
                     }),
                     stencil_ops: None,
                 }),

@@ -21,6 +21,22 @@ implementation. The renderer's reuse/source map is in the assets effect director
 
 ## Model runtime
 
+`effects::kernel` is also the engine-independent host boundary for standalone
+spell/world-object effects. It provides source model clocks, pose sampling,
+particle/recursive integration, ribbon history, mesh/quad construction, ground
+projection and material lighting. Hosts retain their skill/event/lifetime rules
+and feed source transforms and clocks; they do not duplicate these algorithms.
+`kernel::routing::RoutingFrame` consumes the world's existing camera/body room
+queries and liquid lane. Its policy is resolved before pool/trail integration:
+hidden owners freeze without accumulated catch-up, while host lifetimes can
+still release expired owners. The same policy routes the rendered far/near
+streams. Static material records use source placement keys, not model paths.
+
+The world HDR effect producer stores the depth attachment it publishes to later
+graph stages. `effects::depth_chain_tests` covers two preceding non-depth-writing
+passes followed by rear/foreground effect occlusion against a real source
+surface. It does not require changing authored material depth flags.
+
 1. `EffectsRuntime::register_model(&Chain, &PublishedModel)` caches source emitter
    records, skeleton, authored mip chains, recursive definitions and child geometry.
 2. Instantiate the model and call `PublishedModel::attach_runtime` first.

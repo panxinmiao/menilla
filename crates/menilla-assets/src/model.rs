@@ -1377,7 +1377,7 @@ mod doodad_rig_tests {
         assert!(!doodad_needs_rig(&skeleton, &[idle.clone()], 0, &[]));
         let mut prefab = Prefab::new();
         prefab.nodes.push(PrefabNode::new());
-        let clocks = publish_rig(&mut prefab, &skeleton, &[idle.clone()], false).unwrap();
+        let clocks = publish_rig(&mut prefab, &skeleton, &[&idle], false).unwrap();
         assert_eq!(prefab.nodes.len(), 1);
         assert!(prefab.skeletons.is_empty());
         assert_eq!(clocks[0].sequence, 3);

@@ -3,6 +3,7 @@
 pub mod geometry;
 pub mod ground;
 pub mod recursive;
+pub mod routing;
 use super::{emit, lighting, pose, FxBatch, FxBlend, FxFrame, FxVertex};
 use benilla_formats::{
     self as bf, GlobalSeqBone, ModelAnimation, ParticleEmitterDef, RenderSubmesh, RibbonEmitterDef,
@@ -60,6 +61,9 @@ pub struct Ribbon {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub struct Model {
     pub path: String,
+    /// Authored M2 bounds retained by host-decoded independent effect owners.
+    pub bounds: Option<bf::M2Bounds>,
+    pub owner_reach: f32,
     pub meshes: Vec<Mesh>,
     pub skeleton: Skeleton,
     pub globals: Vec<GlobalSeqBone>,

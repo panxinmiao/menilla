@@ -4897,6 +4897,7 @@ dependencies = [
  "log",
  "myth-engine",
  "parking_lot",
+ "pollster",
  "serde",
  "serde_json",
  "wgpu 29.0.4",

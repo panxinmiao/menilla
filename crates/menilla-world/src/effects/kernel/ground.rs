@@ -3,8 +3,8 @@
 //! Only source-qualified ground quads use this path. The receiver's original ADT
 //! triangles are clipped, so the draw remains exactly coplanar with the terrain.
 use super::{FxBatch, FxVertex};
-use myth::prelude::Vec3;
 use myth::prelude::Vec2;
+use myth::prelude::Vec3;
 
 pub type Receivers<'a> = dyn Fn(Vec2, Vec2) -> Vec<[[f32; 3]; 3]> + 'a;
 
@@ -99,6 +99,12 @@ pub fn project(batch: &mut FxBatch, order: [usize; 4], receivers: &Receivers<'_>
     let mut corners = order.map(|i| Vec3::from(batch.vertices[i].position));
     let mut uvs = order.map(|i| batch.vertices[i].uv);
     let mut colors = order.map(|i| batch.vertices[i].color);
+    let mut lighting = batch.lighting.as_ref().map(|light| {
+        (
+            order.map(|i| light.normals.get(i).copied().unwrap_or([0.; 3])),
+            order.map(|i| light.points.get(i).copied().unwrap_or([0.; 3])),
+        )
+    });
     let ex = corners[1] - corners[0] + corners[3] - corners[2];
     let ez = corners[2] - corners[0] + corners[3] - corners[1];
     // Keep UVs paired with the same corners while fitting a right-handed XZ frame.
@@ -109,9 +115,19 @@ pub fn project(batch: &mut FxBatch, order: [usize; 4], receivers: &Receivers<'_>
         uvs.swap(1, 3);
         colors.swap(0, 2);
         colors.swap(1, 3);
+        if let Some((normals, points)) = &mut lighting {
+            normals.swap(0, 2);
+            normals.swap(1, 3);
+            points.swap(0, 2);
+            points.swap(1, 3);
+        }
     }
     batch.vertices.clear();
     batch.indices.clear();
+    if let Some(light) = &mut batch.lighting {
+        light.normals.clear();
+        light.points.clear();
+    }
     let Some(frame) = Frame::fit(&corners) else {
         return false;
     };
@@ -136,6 +152,10 @@ pub fn project(batch: &mut FxBatch, order: [usize; 4], receivers: &Receivers<'_>
                     uv: bilerp(&uvs, s, t),
                     color,
                 });
+                if let (Some(light), Some((normals, points))) = (&mut batch.lighting, &lighting) {
+                    light.normals.push(bilerp(normals, s, t));
+                    light.points.push(bilerp(points, s, t));
+                }
             }
         }
     }
