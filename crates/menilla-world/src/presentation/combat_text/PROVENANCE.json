@@ -1,0 +1,32 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/combat_text/mod.rs",
+      "sha256": "7fd2225327aca21cd6779f41b235083da287e72fb2f069623b45f8239a51dea8"
+    },
+    {
+      "path": "crates/benilla-app/src/combat_text/law.rs",
+      "sha256": "cab815e964b93c29d7c27837985247d95063c7a197a5ac6de0a6cc112bd24020"
+    },
+    {
+      "path": "crates/benilla-app/src/smart_rect.rs",
+      "sha256": "d68e4a0ee1ca1ab2895d7b1b2f7e314492dab927acbe51cea3a2df8459c1c03c"
+    },
+    {
+      "path": "crates/benilla-app/src/entities.rs",
+      "sha256": "5806f5d8810e3221d4d2c75423985cdbe0f109c522275e5b4c3f4cabee56f29b"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_pass.rs",
+      "sha256": "9eabc1c0f45e48c88c090a76f2db4fc8e0c0d13a8d4104a9e53027fdaedaa40e"
+    }
+  ],
+  "adaptation": "Engine-independent law/category/color/CVar rules and SmartScreenRect BFS copied with Myth Vec2 and source_text Rect imports. ECS spawns become generic confirmed-result DTOs; actual Myth unjittered VP replaces Camera.world_to_viewport. NamePoint uses source attachment18/29 and actual raw bbox height fallback. StockUi consumes source glyph quads on its existing atlas, before FrameXML in its existing gamma render pass.",
+  "ordering": "Host advances source batch time, admits into the first free per-anchor slot, then expires; source anchor snapshots minus Y/3, rise before projection, offscreen frees slots, slots seat descending, source shadow then fill.",
+  "replaced": "myth_survivors presentation/combat_text.rs copied fade/scale, egui fontdue/Fonts.xml scrape, constant gold, 8-step vertical approximation, Core radius fallback and HUD rejection",
+  "fixtures": "Copied source law.rs and SmartScreenRect behavior tests; actual posed attachment/bbox endpoint fixture; Core-to-generic result binding fixture. No audio/GPU acceptance claimed by these CPU tests.",
+  "limits": "Core fractional damage rounds once in the Game binding for integer display; missing live source actor drops rather than guessing its height. Existing per-raster-size source_text deviation is preserved."
+}

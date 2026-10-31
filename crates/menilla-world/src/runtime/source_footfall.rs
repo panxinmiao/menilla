@@ -34,8 +34,14 @@ impl Display {
 }
 
 /// Source state from the actual stepping unit and its root; no inferred cadence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FootfallKind {
+    Player,
+    Creature,
+}
 #[derive(Clone, Copy, Debug)]
 pub struct FootfallFrame {
+    pub kind: FootfallKind,
     pub display_id: u32,
     /// Native display remains authoritative for depth lines while transformed.
     pub native_display_id: u32,

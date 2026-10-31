@@ -1,0 +1,30 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "functions": "arm_aura_state_fx",
+      "sha256": "51581066f65c00be150befa826a26ca1461da17804ff16db5dc8b6537be69309"
+    },
+    {
+      "path": "crates/benilla-app/src/aura_visual.rs",
+      "functions": "node_for; apply_aura_anim_rate; alpha/tint node ordering",
+      "sha256": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/driver.rs",
+      "functions": "run_ground_frame wound consumption",
+      "sha256": "28f6b57a221adda8fff1231b1cfff9def6e915a9abd01eb4deb404d562eb2ad3"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/impact.rs",
+      "functions": "route_swing_impacts",
+      "sha256": "bdc0ec2400474fc5f0dcee13c4df2433b9bb2f5dc70f8c73bdf9101d10925063"
+    }
+  ],
+  "adapter": "StateKit::from_definition retains authored CharProc column order. SourceBodyState reuses UnitAuras reap-before-add, slot-head, refresh clocks, pins, cubic alpha and tint; the sole material writer composes final aura inputs. SourceCreatureAnimation retains source rate-node pause and last-melee/last-spell wound ordering.",
+  "host_bindings": "The Game supplies actual stable aura collections and direct accepted contact receipts. Generic movement roots never freeze the whole mixer; no HP-delta, periodic or timer-generated wound. Unknown creature no-wound flag remains source-default false. Equipment appearance changes refresh material handles without rearming aura slots.",
+  "validation": "Existing source_aura slots/head/refresh and original-node fixtures retained. One Game shield-identity fixture covers actual cast identity vs unrelated shield amount. Parent owns Native/Web compilation and bounded background acceptance.",
+  "owner_opacity": "SourceRenderer multiplies native body/item emitter owner alpha by actual aura RenderAlpha and the existing player camera self fade. Authored particle and mesh MatAnim alpha stay independent; existing room/visibility admission is retained. WeaponTrail keeps source ambient-only behavior and does not inherit this alpha."
+}

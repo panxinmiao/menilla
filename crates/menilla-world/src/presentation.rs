@@ -165,3 +165,7 @@ pub fn linear_to_source_gamma(color: Vec3) -> Vec3 {
 
 /// Source-lit offscreen actor views shared by applications.
 pub mod preview;
+
+/// Source world-text law, glyph layout and source font atlas consumer.
+#[cfg(feature = "ui")]
+pub mod combat_text;

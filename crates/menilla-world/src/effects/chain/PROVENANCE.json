@@ -1,0 +1,25 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files_sha256": {
+    "crates/benilla-app/src/entities/chain_beam.rs": "8a3596c89cdf537d488ebc3692f72fc24fdbe0e0236a3b25380b112c9c2d4430"
+  },
+  "source_functions": ["spawn_chain_beams", "simulate_chain_beams"],
+  "adapter": "Opaque host unit keys, already prepared ChainEffect/CharProc and texture indices, source Endpoint queries, existing kernel::chain and shared FxFrame",
+  "semantics": [
+    "DBC bolt stagger/lifetime independent of gameplay damage timing",
+    "Flagged beams bypass hop windows and expiry, replace the same caster/spell slot and stop only on actual Hold/channel reap or caster departure",
+    "Missing intermediate endpoints hide adjacent hops, without retargeting",
+    "Shared additive unfogged two-sided depth-tested stream with no model owner rung"
+  ],
+  "host_ownership": [
+    "Actual kit dispatch order, source caster and confirmed ordered target facts",
+    "Channel lifetime facts, content/texture selection and optional output budgets",
+    "Game GO grouping and hit/deadline policy stay outside this runtime"
+  ],
+  "existing_backend_adapters": [
+    "The already shared xorshift source-kernel deviation is retained",
+    "Repeated renders or a paused host clock keep jitter fixed while endpoint transforms remain live"
+  ]
+}

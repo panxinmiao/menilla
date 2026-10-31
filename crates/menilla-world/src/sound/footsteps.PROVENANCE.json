@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/sound/footsteps.rs",
+      "sha256": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369"
+    },
+    {
+      "path": "crates/benilla-world/src/surface.rs",
+      "sha256": "1265de596f512f67e440a65b5c103b2b2c6611abf0e04e2b4aeba02725a2f1bf"
+    }
+  ],
+  "adaptation": "Every actual body supplies its own crossed FSD markers and source unit room/ground/liquid verdict. Creature foley comes from that display model; player chest material remains explicit. No new cadence timer. Footstep dependency enumeration is shared by runtime and offline collector; existing source selector/lanes retained.",
+  "game_binding": "Hero, transform, enemies, summons, pet and retained corpse palettes; drain hidden/replaced bodies once without replay. Body display metadata is authoritative and native display retains swim depth law. No hover/stealth/ghost is invented where Core provides no state.",
+  "fixtures": "Existing independent source footfall/depth/scale fixture remains; native acceptance and actual mixed output are separate parent validation."
+}

@@ -54,6 +54,7 @@ struct LiveMaterials {
     batch_camera_fade: Arc<Mutex<BTreeMap<usize, f32>>>,
     aura: Arc<Mutex<Option<(f32, Vec3)>>>,
     visibility_inputs: Arc<Mutex<BTreeMap<usize, bool>>>,
+    equipment_visibility: Arc<Mutex<BTreeMap<usize, bool>>>,
     equipment: Vec<(std::ops::Range<usize>, usize, bool)>,
 }
 
@@ -180,6 +181,19 @@ pub fn install_with_lighting(
             batch_camera_fade: Arc::default(),
             aura: Arc::default(),
             visibility_inputs: Arc::default(),
+            equipment_visibility: Arc::new(Mutex::new(
+                model.metadata["appearance"]["attachments"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter(|row| row.get("virtual_item").is_some())
+                    .flat_map(|row| {
+                        let start = row["mesh_start"].as_u64().unwrap_or(0) as usize;
+                        let count = row["mesh_count"].as_u64().unwrap_or(0) as usize;
+                        (start..start + count).map(|index| (index, false))
+                    })
+                    .collect(),
+            )),
             equipment: attachment_ranges,
         },
     )?;
@@ -302,6 +316,23 @@ pub fn aura_inputs(scene: &Scene, root: NodeHandle) -> Option<AuraInputs> {
         })
         .collect::<Vec<_>>();
     (!inputs.is_empty()).then_some(AuraInputs(inputs))
+}
+
+#[derive(Clone)]
+pub struct EquipmentVisibilityInputs(Arc<Mutex<BTreeMap<usize, bool>>>);
+impl EquipmentVisibilityInputs {
+    pub fn publish(&self, gates: BTreeMap<usize, bool>) {
+        *self.0.lock().expect("equipment visibility poisoned") = gates;
+    }
+}
+pub fn equipment_visibility_inputs(
+    scene: &Scene,
+    root: NodeHandle,
+) -> Option<EquipmentVisibilityInputs> {
+    scene.behavior_instances().find_map(|behavior| {
+        let live = (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()?;
+        (live.root == root).then(|| EquipmentVisibilityInputs(live.equipment_visibility.clone()))
+    })
 }
 
 /// Cached input handle for the existing material visibility writer. Static
@@ -574,7 +605,12 @@ impl LiveMaterials {
             .batch_camera_fade
             .lock()
             .expect("camera batch alpha poisoned");
-        let visible = scene.node(self.root).is_some_and(|node| node.visible);
+        let visible = scene.node(self.root).is_some_and(|node| node.visible)
+            && aura.is_none_or(|(alpha, _)| alpha > 0.);
+        let equipment_visibility = self
+            .equipment_visibility
+            .lock()
+            .expect("equipment visibility poisoned");
         let gates = self
             .visibility_inputs
             .lock()
@@ -608,7 +644,9 @@ impl LiveMaterials {
                 fade: fade * batch_camera_fade.get(&batch).copied().unwrap_or(1.),
                 instance_tint: aura.map_or(Vec3::ONE, |(_, rgb)| rgb),
                 quantize_alpha: aura.is_some(),
-                visible: visible && gates.get(&batch).copied().unwrap_or(true),
+                visible: visible
+                    && gates.get(&batch).copied().unwrap_or(true)
+                    && equipment_visibility.get(&batch).copied().unwrap_or(true),
                 ..Default::default()
             });
     }

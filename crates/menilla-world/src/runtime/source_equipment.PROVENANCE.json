@@ -1,0 +1,27 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/entities/equipment/resolve.rs",
+      "functions": "resolve_equipment Unit virtual fields; placement",
+      "sha256": "00c8f33d9399a1929f9edfbe02c030d2f3f7934cc62f5eb8974cf94952f8d657"
+    },
+    {
+      "path": "crates/benilla-app/src/entities/equipment/spawn.rs",
+      "functions": "spawn_slot; source attachment and held prop lifetime",
+      "sha256": "b678cd38b761541fb40426150b0f3febb8e88acf6ed1214e5301473343a88e61"
+    },
+    {
+      "path": "crates/benilla-app/src/weapon_trail.rs",
+      "functions": "WeaponTrail; WTB/WTT baked prop-root anchors",
+      "sha256": "d3434da22a46fa8ba7e2cb2f794acf11cedae5b065c55cea8f3672da5eb18d4c"
+    }
+  ],
+  "adapter": "appearance::virtual_items prepares declared virtual displays on the loading thread/Worker using existing append_item geometry, own palette, textures, source material and equipment clocks. Runtime EquipmentHandle selects authored hand/display ranges without replacing the body root, source animation driver or pose. Inactive props stop sounds/lights, close native emitter owners and no longer supply weapon-trail anchors. Material equipment visibility composes independently with body PVS/aura gates.",
+  "facts": "VirtualItem keeps optional class/subclass/inventory/material/sheath separate from display. Missing info uses pinned Unit source defaults for drawn prop placement (inventory=0), while Wielded is populated only by available typed class/subclass. No item filename, display id, school or boss phase is used to infer a class.",
+  "host_bindings": "Game BossId::equipment_displays reads existing Action::Replace entries without changing Core rules or data. Game selected model preparation consumes those exact phase dependencies; BossCombatSnapshot supplies the actual current display pair. No runtime MPQ reads, secondary geometry copy, new worker or gameplay clock.",
+  "limits": "Core currently publishes display identities without virtual-item class/subclass/inventory/material/sheath; its NPC wielded specialization remains unavailable until those real source facts exist. Existing source missing-field defaults are explicit.",
+  "weapon_points": "Cold append_item retains authored raw event-marker records. EquipmentHandle samples both first WTB and WTT records in the current held-prop root, matching pinned WeaponTrail prop-root anchors. Missing either produces no trail; hidden/unselected props produce no points.",
+  "validation": "Parent owns serial Native/Web and bounded background verification. Existing source equipment clock/prop and model pipeline checks retained; no expanded matrix or performance project."
+}

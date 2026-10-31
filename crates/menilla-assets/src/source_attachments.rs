@@ -7,6 +7,71 @@ use myth::prelude::*;
 use std::collections::BTreeMap;
 
 pub type AttachmentPoints = BTreeMap<u16, (usize, [f32; 3])>;
+pub type MarkerPoints = BTreeMap<[u8; 4], (usize, [f32; 3])>;
+
+/// Call-site-specific source endpoint laws. A chain's attachment34 fallback is
+/// deliberately independent of the missile/spell attachment15/19 cascade.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Endpoint {
+    Spell(u16),
+    MissileLaunch,
+    MissileTarget(Option<u16>),
+    ChainCaster,
+    ChainTarget(Option<u16>),
+    Base,
+    /// Source overhead attachment18 (29 while mounted), then actual model bbox.
+    NamePoint {
+        mounted: bool,
+    },
+}
+
+#[derive(Default)]
+pub struct SourceEndpoints {
+    pub attachments: AttachmentPoints,
+    pub markers: MarkerPoints,
+    pub model_height: f32,
+}
+impl SourceEndpoints {
+    pub fn read(bytes: &[u8], skeleton: &Skeleton) -> Result<Self> {
+        let bounds = benilla_formats::parse_m2_bounds(bytes)?;
+        Ok(Self {
+            attachments: read(bytes, skeleton)?,
+            markers: markers(&benilla_formats::parse_m2_event_markers(bytes)?, skeleton),
+            model_height: (bounds.bbox_max[2] - bounds.bbox_min[2]).max(0.),
+        })
+    }
+
+    pub fn sample(
+        &self,
+        scene: &Scene,
+        root: NodeHandle,
+        request: Endpoint,
+    ) -> Option<AttachmentFrame> {
+        endpoint(
+            scene,
+            root,
+            Some(&self.attachments),
+            Some(&self.markers),
+            self.model_height,
+            request,
+        )
+    }
+}
+
+pub fn markers(raw: &[benilla_formats::EventMarker], skeleton: &Skeleton) -> MarkerPoints {
+    let mut points = MarkerPoints::new();
+    for marker in raw {
+        let Some(bone) = skeleton.bones.get(usize::from(marker.bone)) else {
+            continue;
+        };
+        let offset = Vec3::from_array(marker.position) - Vec3::from_array(bone.pivot);
+        points.entry(marker.ident).or_insert((
+            usize::from(marker.bone),
+            crate::wow_to_myth(offset.to_array()).to_array(),
+        ));
+    }
+    points
+}
 
 pub fn read(bytes: &[u8], skeleton: &Skeleton) -> Result<AttachmentPoints> {
     Ok(benilla_formats::parse_m2_attachments(bytes)?
@@ -69,8 +134,19 @@ pub fn sample(
     points: Option<&AttachmentPoints>,
     requested: u16,
 ) -> Option<AttachmentFrame> {
+    sample_candidates(scene, root, points, [requested, 0x0f, 0x13])
+}
+
+/// Select the first authored candidate before sampling its live bone. Failed
+/// bone resolution falls back to the unit root, never to a different candidate.
+pub fn sample_candidates(
+    scene: &Scene,
+    root: NodeHandle,
+    points: Option<&AttachmentPoints>,
+    candidates: impl IntoIterator<Item = u16>,
+) -> Option<AttachmentFrame> {
     let selected = points.and_then(|points| {
-        [requested, 0x0f, 0x13]
+        candidates
             .into_iter()
             .find_map(|tag| points.get(&tag).map(|&(bone, offset)| (tag, bone, offset)))
     });
@@ -100,4 +176,177 @@ pub fn sample(
         matrix: Mat4::from(*scene.node(root)?.world_matrix()),
         tag: None,
     })
+}
+
+/// Pinned missile.rs/chain_beam.rs spatial endpoints on the actual owner pose.
+/// Marker positions are independent of their animation trigger timestamps.
+pub fn endpoint(
+    scene: &Scene,
+    root: NodeHandle,
+    points: Option<&AttachmentPoints>,
+    markers: Option<&MarkerPoints>,
+    model_height: f32,
+    request: Endpoint,
+) -> Option<AttachmentFrame> {
+    match request {
+        Endpoint::Spell(tag) => sample(scene, root, points, tag),
+        Endpoint::MissileTarget(tag) => {
+            sample_candidates(scene, root, points, tag.into_iter().chain([0x0f, 0x13]))
+        }
+        Endpoint::ChainTarget(tag) => {
+            sample_candidates(scene, root, points, tag.into_iter().chain([34]))
+        }
+        Endpoint::MissileLaunch | Endpoint::ChainCaster => {
+            let candidates: &[[u8; 4]] = if request == Endpoint::ChainCaster {
+                &[*b"$CSL"]
+            } else {
+                &[*b"$CSL", *b"$CSR", *b"$CST"]
+            };
+            let point = markers.and_then(|markers| {
+                let &(bone, offset) = candidates.iter().find_map(|id| markers.get(id))?;
+                bone_point(scene, root, bone, offset)
+            });
+            let base = Mat4::from(*scene.node(root)?.world_matrix());
+            let fallback = || {
+                let (scale, _, translation) = base.to_scale_rotation_translation();
+                translation + Vec3::Y * (scale.y * model_height * 0.75)
+            };
+            Some(AttachmentFrame {
+                matrix: Mat4::from_translation(point.unwrap_or_else(|| {
+                    if request == Endpoint::ChainCaster {
+                        fallback()
+                    } else {
+                        base.w_axis.truncate()
+                    }
+                })),
+                tag: None,
+            })
+        }
+        Endpoint::NamePoint { mounted } => {
+            let selected = points.and_then(|points| {
+                let tag = if mounted && points.contains_key(&29) {
+                    29
+                } else {
+                    18
+                };
+                points.get(&tag).map(|&(bone, offset)| (tag, bone, offset))
+            });
+            if let Some((tag, bone, offset)) = selected {
+                if let Some(point) = bone_point(scene, root, bone, offset) {
+                    return Some(AttachmentFrame {
+                        matrix: Mat4::from_translation(point),
+                        tag: Some(tag),
+                    });
+                }
+            }
+            let base = Mat4::from(*scene.node(root)?.world_matrix());
+            let (scale, _, feet) = base.to_scale_rotation_translation();
+            Some(AttachmentFrame {
+                matrix: Mat4::from_translation(feet + Vec3::Y * (scale.y * model_height * 1.25)),
+                tag: None,
+            })
+        }
+        Endpoint::Base => sample_candidates(scene, root, points, []),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use myth::animation::{AnimationMixer, Rig};
+
+    #[test]
+    fn chains_use_their_own_tag_and_marker_laws_on_the_live_pose() {
+        let mut scene = Scene::new();
+        let root = scene.add_node(Node::new());
+        let bone = scene.add_node(Node::new());
+        scene.attach(bone, root);
+        scene.set_name(bone, "m2_bone_0");
+        scene
+            .edit_node(root)
+            .set_position(10., 2., 3.)
+            .set_scale(2.);
+        scene.edit_node(bone).set_position(1., 0., 0.);
+        scene.update_matrix_world();
+        let mut mixer = AnimationMixer::new();
+        mixer.set_rig(Rig {
+            bones: vec![bone],
+            bone_paths: vec![vec!["m2_bone_0".into()]],
+        });
+        scene.animation_mixers.insert(root, mixer);
+        let anchors = SourceEndpoints {
+            attachments: BTreeMap::from([(15, (0, [0., 1., 0.])), (34, (0, [0., 3., 0.]))]),
+            markers: BTreeMap::from([(*b"$CSL", (0, [2., 0., 0.]))]),
+            model_height: 4.,
+        };
+        let point = |request| {
+            anchors
+                .sample(&scene, root, request)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate()
+        };
+        assert_eq!(
+            point(Endpoint::MissileTarget(Some(999))),
+            Vec3::new(12., 4., 3.)
+        );
+        assert_eq!(
+            point(Endpoint::ChainTarget(Some(999))),
+            Vec3::new(12., 8., 3.)
+        );
+        assert_eq!(point(Endpoint::ChainCaster), Vec3::new(16., 2., 3.));
+        assert_eq!(point(Endpoint::MissileLaunch), Vec3::new(16., 2., 3.));
+        let without_marker = SourceEndpoints {
+            markers: BTreeMap::new(),
+            ..anchors
+        };
+        assert_eq!(
+            without_marker
+                .sample(&scene, root, Endpoint::ChainCaster)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(10., 8., 3.)
+        );
+        assert_eq!(
+            without_marker
+                .sample(&scene, root, Endpoint::MissileLaunch)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(10., 2., 3.)
+        );
+        // The source namepoint has no spell attachment15/19 or root fallback:
+        // exact18/29 use the live pose; unavailable points use actual scaled bbox.
+        let namepoints = SourceEndpoints {
+            attachments: BTreeMap::from([(18, (0, [0., 4., 0.])), (29, (0, [0., 6., 0.]))]),
+            ..without_marker
+        };
+        let point = |mounted| {
+            namepoints
+                .sample(&scene, root, Endpoint::NamePoint { mounted })
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate()
+        };
+        assert_eq!(point(false), Vec3::new(12., 10., 3.));
+        assert_eq!(point(true), Vec3::new(12., 14., 3.));
+        let missing_bone = SourceEndpoints {
+            attachments: BTreeMap::from([(18, (99, [0., 0., 0.]))]),
+            ..namepoints
+        };
+        assert_eq!(
+            missing_bone
+                .sample(&scene, root, Endpoint::NamePoint { mounted: false })
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(10., 12., 3.)
+        );
+    }
 }

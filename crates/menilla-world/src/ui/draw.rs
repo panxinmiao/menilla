@@ -2,6 +2,7 @@ use super::*;
 impl<H: UiHost> StockUi<H> {
     pub(super) fn rebuild_draws(&mut self) {
         self.draws.clear();
+        self.draws.extend_from_slice(&self.world_text);
         self.model_requests.clear();
         self.minimap_draws.clear();
         self.pointer_regions.clear();

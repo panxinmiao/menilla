@@ -211,7 +211,10 @@ pub fn dress_loadout(
             skeleton.bones.len(),
             meshes,
         )?;
-        if let Some(record) = record {
+        if let Some(mut record) = record {
+            if slot >= 8 {
+                record["held_slot"] = json!(slot - 8);
+            }
             attached.push(record);
         }
     }
@@ -273,7 +276,7 @@ pub fn helmet_model(model: &str, race: u8, sex: u8) -> Result<String> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn append_item(
+pub(super) fn append_item(
     chain: &mut Chain,
     catalog: &ItemDisplayCatalog,
     display: u32,
@@ -371,6 +374,8 @@ fn append_item(
         "requires_live_palette":flexes || item_skeleton.bones.iter().any(|b| b.billboard.is_some() || b.parent_arm.is_some()),
         "item_animation":"source bind mesh; ranged flex and emitter anchor pose use item clock"});
     metadata["source_equipment_animation"] = serde_json::to_value(equipment_animation)?;
+    metadata["source_event_markers"] =
+        serde_json::to_value(benilla_formats::parse_m2_event_markers(&bytes)?)?;
     metadata
         .as_object_mut()
         .expect("attachment metadata")

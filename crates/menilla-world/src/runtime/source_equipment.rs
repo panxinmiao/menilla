@@ -103,6 +103,27 @@ struct Item {
     pose: super::pose::EquipmentPose,
     models: Vec<Mat4>,
     sound_cursor: Option<(usize, f32, bool)>,
+    was_enabled: bool,
+}
+struct Prop {
+    index: usize,
+    virtual_hand: Option<usize>,
+    display: u32,
+    held_slot: Option<usize>,
+    meshes: std::ops::Range<usize>,
+    parent: NodeHandle,
+    offset: Vec3,
+    trail: Option<[Vec3; 2]>,
+}
+#[derive(Clone, Debug)]
+pub struct EquippedProp {
+    pub root: NodeHandle,
+    pub display: u32,
+    pub index: usize,
+    pub hand: usize,
+    /// Pinned WeaponTrail stores bottom/top in the actual held-prop root frame.
+    pub bottom: Vec3,
+    pub top: Vec3,
 }
 #[derive(Default)]
 struct State {
@@ -113,6 +134,9 @@ struct State {
     last_instance: Option<u64>,
     global_time: f32,
     sounds: Vec<SoundMarker>,
+    props: Vec<Prop>,
+    selected: Option<[menilla_assets::appearance::virtual_items::VirtualItem; 2]>,
+    visibility: Option<super::wow_material_animation::EquipmentVisibilityInputs>,
 }
 struct Equipment {
     state: Arc<Mutex<State>>,
@@ -148,6 +172,57 @@ pub fn install(
         .flatten()
         .enumerate()
     {
+        // Animation/emitter-only props do not require body-held attachment
+        // metadata. Only declared held/virtual slots need world blade/gate data.
+        if row["held_slot"].as_u64().is_some() || row.get("virtual_item").is_some() {
+            let bone = row["bone"]
+                .as_u64()
+                .context("item attachment bone missing")? as usize;
+            let parent = *names
+                .get(&format!("m2_bone_{bone}"))
+                .context("item attachment node missing")?;
+            let pivot = model
+                .bones
+                .get(bone)
+                .context("item attachment bind missing")?
+                .inverse_bind
+                .inverse()
+                .transform_point3(Vec3::ZERO);
+            let offset: [f32; 3] = serde_json::from_value(row["source_offset"].clone())?;
+            let raw_markers: Vec<benilla_formats::EventMarker> = serde_json::from_value(
+                row.get("source_event_markers")
+                    .cloned()
+                    .unwrap_or_else(|| serde_json::json!([])),
+            )?;
+            let marker = |ident| {
+                raw_markers
+                    .iter()
+                    .find(|marker| marker.ident == ident)
+                    .map(|marker| menilla_assets::wow_to_myth(marker.position))
+            };
+            let trail = marker(*b"$WTB")
+                .zip(marker(*b"$WTT"))
+                .map(|(bottom, top)| [bottom, top]);
+            let start = row["mesh_start"]
+                .as_u64()
+                .context("item mesh start missing")? as usize;
+            let count = row["mesh_count"]
+                .as_u64()
+                .context("item mesh count missing")? as usize;
+            state.props.push(Prop {
+                index,
+                virtual_hand: row
+                    .get("virtual_item")
+                    .and_then(|_| row["held_slot"].as_u64())
+                    .map(|v| v as usize),
+                display: row["display_id"].as_u64().unwrap_or(0) as u32,
+                held_slot: row["held_slot"].as_u64().map(|v| v as usize),
+                meshes: start..start + count,
+                parent,
+                offset: menilla_assets::wow_to_myth(offset) - pivot,
+                trail,
+            });
+        }
         let source: EquipmentAnimation =
             serde_json::from_value(row["source_equipment_animation"].clone())
                 .with_context(|| format!("item {index} source prop data missing"))?;
@@ -187,9 +262,10 @@ pub fn install(
             pose: Default::default(),
             models: vec![],
             sound_cursor: None,
+            was_enabled: row.get("virtual_item").is_none(),
         });
     }
-    if state.items.is_empty() {
+    if state.items.is_empty() && state.props.is_empty() {
         return Ok(());
     }
     let mut metadata = BehaviorMetadata::new(id);
@@ -212,6 +288,94 @@ fn state(scene: &Scene, root: NodeHandle) -> Option<Arc<Mutex<State>>> {
         .find(|b| b.metadata().id == format!("source-equipment-{root:?}"))
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Equipment>())
         .map(|b| b.state.clone())
+}
+#[derive(Clone)]
+pub struct EquipmentHandle {
+    root: NodeHandle,
+    state: Arc<Mutex<State>>,
+}
+pub fn binding(scene: &Scene, root: NodeHandle) -> Option<EquipmentHandle> {
+    Some(EquipmentHandle {
+        root,
+        state: state(scene, root)?,
+    })
+}
+fn enabled(state: &State, index: usize) -> bool {
+    let Some(prop) = state.props.iter().find(|prop| prop.index == index) else {
+        return true;
+    };
+    prop.virtual_hand.is_none_or(|hand| {
+        state
+            .selected
+            .is_some_and(|items| items[hand].display == prop.display)
+    })
+}
+pub fn item_enabled(scene: &Scene, root: NodeHandle, index: usize) -> bool {
+    state(scene, root)
+        .is_none_or(|state| enabled(&state.lock().expect("equipment state poisoned"), index))
+}
+impl EquipmentHandle {
+    /// Changes only declared held-display gates. Source classes are optional
+    /// facts; missing class/subclass is never reconstructed from a display id.
+    pub fn set_virtual_items(
+        &self,
+        scene: &Scene,
+        items: [menilla_assets::appearance::virtual_items::VirtualItem; 2],
+    ) -> menilla_assets::source_creature_animation::Wielded {
+        let mut state = self.state.lock().expect("equipment state poisoned");
+        if state.selected != Some(items) || state.visibility.is_none() {
+            state.selected = Some(items);
+            if state.visibility.is_none() {
+                state.visibility =
+                    super::wow_material_animation::equipment_visibility_inputs(scene, self.root);
+            }
+            let gates = state
+                .props
+                .iter()
+                .filter(|prop| prop.virtual_hand.is_some())
+                .flat_map(|prop| {
+                    let visible = enabled(&state, prop.index);
+                    prop.meshes.clone().map(move |mesh| (mesh, visible))
+                })
+                .collect();
+            if let Some(visibility) = &state.visibility {
+                visibility.publish(gates);
+            }
+        }
+        let mut wielded = menilla_assets::source_creature_animation::Wielded::default();
+        wielded.main = items[0]
+            .class
+            .zip(items[0].subclass)
+            .filter(|_| items[0].display != 0);
+        wielded.off = items[1]
+            .class
+            .zip(items[1].subclass)
+            .filter(|_| items[1].display != 0);
+        wielded
+    }
+    pub fn trail_points(&self, scene: &Scene) -> Vec<EquippedProp> {
+        let state = self.state.lock().expect("equipment state poisoned");
+        state
+            .props
+            .iter()
+            .filter_map(|prop| {
+                if !enabled(&state, prop.index) {
+                    return None;
+                }
+                let hand = prop.held_slot.filter(|hand| *hand <= 1)?;
+                let [bottom, top] = prop.trail?;
+                let world = super::source_visibility::live_world(scene, prop.parent)?;
+                Some(EquippedProp {
+                    root: self.root,
+                    display: prop.display,
+                    index: prop.index,
+                    hand,
+                    bottom: world.transform_point3(prop.offset + bottom),
+                    top: world.transform_point3(prop.offset + top),
+                })
+            })
+            .collect()
+    }
 }
 pub fn sequence(scene: &Scene, root: NodeHandle, index: usize) -> Option<(usize, f32)> {
     state(scene, root)?
@@ -239,16 +403,20 @@ pub fn emitter_pose(scene: &Scene, root: NodeHandle, index: usize) -> Option<Vec
 }
 pub fn drain_sounds(scene: &Scene, root: NodeHandle) -> Vec<SoundMarker> {
     state(scene, root).map_or_else(Vec::new, |state| {
-        std::mem::take(&mut state.lock().expect("equipment state poisoned").sounds)
+        let mut state = state.lock().expect("equipment state poisoned");
+        std::mem::take(&mut state.sounds)
+            .into_iter()
+            .filter(|event| enabled(&state, event.index))
+            .collect()
     })
 }
 pub fn sound_owner_indices(scene: &Scene, root: NodeHandle) -> Vec<usize> {
     state(scene, root).map_or_else(Vec::new, |state| {
+        let state = state.lock().expect("equipment state poisoned");
         state
-            .lock()
-            .expect("equipment state poisoned")
             .items
             .iter()
+            .filter(|item| enabled(&state, item.index))
             .map(|item| item.index)
             .collect()
     })
@@ -365,7 +533,16 @@ fn write(state: &mut State, scene: &mut Scene) -> Result<()> {
         Vec3::Y.extend(0.),
         Vec3::ZERO.extend(1.),
     );
+    let disabled: Vec<_> = state
+        .items
+        .iter()
+        .filter(|item| !enabled(state, item.index))
+        .map(|item| item.index)
+        .collect();
     for item in &mut state.items {
+        if disabled.contains(&item.index) {
+            continue;
+        }
         let Some(clock) = item.clock else { continue };
         let Some(clip) = item
             .source
@@ -425,7 +602,23 @@ impl SceneLogic for Equipment {
             state.unnock_pending = false;
         }
         state.global_time = (now - *self.attached.get_or_insert(now)) as f32;
+        let disabled: Vec<_> = state
+            .items
+            .iter()
+            .filter(|item| !enabled(&state, item.index))
+            .map(|item| item.index)
+            .collect();
         for item in &mut state.items {
+            if disabled.contains(&item.index) {
+                item.clock = Clock::idle(&item.source);
+                item.sound_cursor = None;
+                item.was_enabled = false;
+                continue;
+            }
+            if !item.was_enabled {
+                item.was_enabled = true;
+                continue;
+            }
             if let Some(c) = &mut item.clock {
                 c.advance(&item.source, dt);
             }
@@ -435,6 +628,9 @@ impl SceneLogic for Equipment {
         }
         let mut sounds = Vec::new();
         for item in &mut state.items {
+            if disabled.contains(&item.index) {
+                continue;
+            }
             let Some(clock) = item.clock else {
                 continue;
             };

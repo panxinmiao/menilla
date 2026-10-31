@@ -28,6 +28,7 @@ use crate::{
 pub struct ModelSourceInfo {
     pub batch_groups: Vec<Option<u16>>,
     pub bounds: Option<benilla_formats::M2Bounds>,
+    pub markers: Vec<benilla_formats::EventMarker>,
     pub particles: Arc<[benilla_formats::ParticleEmitterDef]>,
     pub ribbons: Arc<[benilla_formats::RibbonEmitterDef]>,
 }
@@ -35,6 +36,7 @@ impl ModelSourceInfo {
     fn from_m2(bytes: &[u8]) -> Result<Self> {
         Ok(Self {
             bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
+            markers: benilla_formats::parse_m2_event_markers(bytes)?,
             particles: benilla_formats::parse_m2_particle_emitters(bytes)?.into(),
             ribbons: benilla_formats::parse_m2_ribbon_emitters(bytes)?.into(),
             batch_groups: Vec::new(),

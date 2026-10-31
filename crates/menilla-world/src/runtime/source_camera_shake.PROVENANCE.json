@@ -1,0 +1,21 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/camera_shake.rs",
+      "functions": "LiveShake; CameraShakes::add/add_group/evaluate; apply_camera_shake",
+      "sha256": "b672d409670552b37233261dc5c2e22cc517a5741a3c1a37e67c5146c62392f7"
+    },
+    {
+      "path": "crates/benilla-formats/src/camera_shakes.rs",
+      "functions": "load_camera_shakes; CameraShakeCatalog; SpellShakeGroup",
+      "sha256": "260f10c8a690dc5c29ef0a2acc00c8266984afc126825a41de0752d549138f92"
+    }
+  ],
+  "adapter": "Pure source LiveShake/CameraShakes algorithms retained. ShakeData serializes immutable presets and original ordered three-slot groups across the existing loading-thread/FXWorker transport, without changing the engine-independent upstream formats. The host supplies the existing clock and followed unit facing/suspend facts; no animation clock is added.",
+  "semantics": "Amplitude is source inches /36; full amplitude through9 yards; then0.7 per9 yards; beyond80 yards contributes nothing without retiring. Phase is seconds of preroll, duration is a hard cutoff, only type1 uses base-e decay. Each axis keeps the strictly strongest attenuated amplitude; oldest ties win, duplicate group slots remain real records. Suspension produces zero without expiring live records.",
+  "camera_binding": "After animation and ordered KitPlay delivery, World applies translation to actual main-camera pose using an offset replacement, leaving CameraRig state and camera rotation unchanged. The existing Scene::flush_dirty_world_matrices updates only dirty transforms/camera cache, without Engine::update or behavior/animation advancement. Same-frame source camera/room/lighting/atmosphere and FX inputs are republished with delta0. Eye and look target shift equally, so picking and FX projection share the actual main camera.",
+  "host_policy": "Game pause uses its existing paused visual clock and suspends shake. Swimming uses actual followed movement flags. The current Game has no authoritative flight spline; no fly/charge state is inferred. Actor inspection remains an independent camera policy.",
+  "validation": "Reuse pinned camera_shake.rs numeric evaluator fixtures; one ordered-group/tie/suspension contract covers the serde cold adapter. Parent owns Native/Web compilation and bounded same-frame background acceptance. No performance or test matrix expansion."
+}

@@ -1,0 +1,20 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/weapon_trail.rs",
+      "sha256": "d3434da22a46fa8ba7e2cb2f794acf11cedae5b065c55cea8f3672da5eb18d4c"
+    },
+    {
+      "path": "crates/benilla-app/src/weapon_trail/tests.rs",
+      "sha256": "a99a258d4e076ee0f9ec53d6c0a64dbdb9fa4baa005685a3c976454b980bd49d"
+    }
+  ],
+  "adaptation": "Swing arithmetic, ring write128/read127 mismatch, millisecond fade low-byte floor, strip edge winding and rearm state are copied unchanged using Myth Vec3. Source TrailLatch is keyed by generic host owner, fired from actual source PlayAnimation serial only. Equipping supplies actual live world WTB/WTT points; no M2 ribbon or cadence timer replaces it.",
+  "ordering": "Ordered kit arm overwrites the pending unit word; next real base/upper start clears/fans out to two actual hand props; after-pose sample and source step precede visibility draw gate. Retimes and wound lanes do not raise source start serial. Missing hands are destroyed, hidden blades keep ageing. Owner disappearance or explicit release drops latch/rings.",
+  "backend": "Existing FxFrame/FxBatch and white texture0, SRC_ALPHA/INV_SRC_ALPHA, two-sided, no depth test/write, no fog; source gamma wearer ambient multiplies authored RGB on CPU. No body alpha is applied because the pinned trail callback does not read it. Stable transparent sort key uses latest retained pair midpoint with actual view depth.",
+  "fixtures": "Copied source pure Swing behavior tests and one real-serial/latch-to-Fx geometry fixture for two hands, overwrite, visibility, ambient, depth and destruction. CPU fixture is not Native GPU acceptance.",
+  "host_contract": "Submit every live owner per after-animation pass, starting with serial0; blade identity includes actual body NodeHandle generation, prop index and display; explicit release is available for logical owner replacement. Host source-clock milliseconds retain u32 wrap."
+}

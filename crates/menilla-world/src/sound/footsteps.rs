@@ -73,6 +73,10 @@ impl FootstepData {
         ids
     }
 
+    pub fn kit_ids_for_displays(&self, displays: impl IntoIterator<Item = Display>) -> Vec<u32> {
+        kits_for_displays(&self.catalog, &self.materials, displays)
+    }
+
     pub fn audio_location(&self, environment: Option<AudioEnvironmentFrame>) -> AudioLocation {
         let Some(environment) = environment else {
             return AudioLocation::default();
@@ -97,10 +101,12 @@ impl FootstepData {
         let mut cues = Vec::with_capacity(2);
         // Source foley precedes the class and swim gates. A Player material is
         // an explicit worn-item fact; unknown chest data never uses creature art.
-        if let Some(kit) = frame
-            .foley_material
-            .and_then(|material| self.materials.foley_kit(material))
-        {
+        let material = frame.foley_material.or_else(|| {
+            (frame.kind == source_footfall::FootfallKind::Creature)
+                .then_some(display.foley_material)
+                .flatten()
+        });
+        if let Some(kit) = material.and_then(|material| self.materials.foley_kit(material)) {
             let mut position = frame.origin;
             position[1] += 2.;
             cues.push(Cue {
@@ -142,6 +148,31 @@ impl FootstepData {
         json!({"chunks":self.chunks.len(),"missing_tiles":self.missing_tiles,
             "rooms":self.rooms.evidence(),"surface":"source UnitSurface; WMO material without ADT retry, otherwise source ground-effect layer",
             "water":"same-unit water depth, splash while wading, silent deeper than native collision height * 0.75",
-            "foley":"explicit worn Player chest material only; unknown material is silent"})
+            "foley":"Player uses explicit worn chest; Creature uses its own model material; unknown material is silent"})
     }
+}
+
+/// The exact runtime footfall dependency closure, reusable by cold bundle tools.
+/// Includes dry/splash rows and model foley even for a class-zero creature.
+pub fn kits_for_displays(
+    catalog: &FootstepCatalog,
+    materials: &MaterialCatalog,
+    displays: impl IntoIterator<Item = Display>,
+) -> Vec<u32> {
+    let displays = displays.into_iter().collect::<Vec<_>>();
+    let mut ids = displays
+        .iter()
+        .flat_map(|d| catalog.kits_for_class(d.class))
+        .flat_map(|(dry, splash)| [dry, splash])
+        .filter(|id| *id != 0)
+        .collect::<Vec<_>>();
+    ids.extend(
+        displays
+            .iter()
+            .filter_map(|d| d.foley_material)
+            .filter_map(|m| materials.foley_kit(m)),
+    );
+    ids.sort_unstable();
+    ids.dedup();
+    ids
 }

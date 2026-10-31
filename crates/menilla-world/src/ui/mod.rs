@@ -111,6 +111,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pane_scenes: HashMap<benilla_ui::widget::FrameHandle, pane_scene::PaneScene>,
     model_requests: Vec<source_models::Request>,
     pub draws: Vec<Draw>,
+    world_text: Vec<Draw>,
     pub pointer_regions: Vec<egui::Rect>,
     input: input::InputFeed,
     pub player_portrait_ready: bool,
@@ -385,6 +386,7 @@ impl<H: UiHost> StockUi<H> {
             pane_scenes: HashMap::new(),
             model_requests: vec![],
             draws: vec![],
+            world_text: vec![],
             pointer_regions: vec![],
             input: Default::default(),
             player_portrait_ready: false,
@@ -726,6 +728,42 @@ return names[1], cooldown:GetName()
         self.errors.extend(self.script.take_errors());
         Ok(())
     }
+    /// Same atlas, gamma target and painter order as FrameXML. World text is
+    /// prepared after pose sampling, then prepended when the UI list rebuilds.
+    pub fn prepare_combat_text(
+        &mut self,
+        text: &mut crate::presentation::combat_text::CombatText,
+        view_projection: &myth::math::Mat4,
+    ) {
+        text.set_source_ui(&self.script);
+        let dpi = self.font_dpi;
+        let size = Vec2::new(self.size.0 as f32, self.size.1 as f32) / dpi;
+        let quads = text.quads(&mut self.font_atlas, view_projection, size, dpi);
+        self.world_text = quads
+            .into_iter()
+            .map(|q| Draw {
+                corners: [
+                    [q.rect.min.x * dpi, q.rect.min.y * dpi],
+                    [q.rect.max.x * dpi, q.rect.min.y * dpi],
+                    [q.rect.max.x * dpi, q.rect.max.y * dpi],
+                    [q.rect.min.x * dpi, q.rect.max.y * dpi],
+                ],
+                uv: q.uv.corners,
+                colors: [q.color; 4],
+                texture: if q.texture.is_some() {
+                    FONT_ATLAS_TEXTURE
+                } else {
+                    0
+                },
+                blend: q.blend,
+                circular: false,
+                desaturated: false,
+                clip: [0., 0., self.size.0 as f32, self.size.1 as f32],
+                circle_rect: None,
+            })
+            .collect();
+    }
+
     pub fn prepare_render(&mut self, engine: &myth::prelude::Engine) {
         self.rebuild();
         let panes = self.script.visible_model_panes();

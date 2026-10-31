@@ -184,6 +184,11 @@ impl Bindings {
         output: &mut Vec<NativeEmitterFrame>,
     ) {
         for m in &self.models {
+            // A virtual-slot replacement frees the old model owner, including
+            // its live emitter pools; it is not an invisible frozen prop.
+            if m.item.is_some_and(|index| !crate::runtime::source_equipment::item_enabled(scene, m.root, index)) {
+                continue;
+            }
             let Some(world) = m.frame.sample(scene) else {
                 continue;
             };
@@ -233,9 +238,9 @@ impl Bindings {
                 visible: node.visible && ancestors_visible(scene, m.root),
                 committed,
             });
-            // Current world entities do not have a separate RenderAlpha fade
-            // component. Their explicit multiplier is one; authored particle
-            // alpha remains inside the emitter tracks, not a mesh's MatAnim.
+            // SourceRenderer applies the wearer's explicit RenderAlpha after
+            // extracting all owned parts. Authored particle alpha remains in
+            // its emitter tracks and is never read from a mesh's MatAnim.
         }
     }
 }

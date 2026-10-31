@@ -11,6 +11,27 @@ pub struct CombatAnimationEvent {
     pub ident: [u8; 4],
     pub position: [f32; 3],
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImpactKind {
+    Melee,
+    Spell,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CombatHand {
+    Main,
+    Off,
+}
+/// Receipt of an accepted result at an actual M2 contact crossing. This is not
+/// another hit or animation clock; missing source facts remain explicit.
+#[derive(Clone, Copy, Debug)]
+pub struct VictimImpact {
+    pub victim: u64,
+    pub critical: Option<bool>,
+    pub kind: ImpactKind,
+    pub source_hand: Option<CombatHand>,
+    pub source_position: [f32; 3],
+}
 #[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct CreatureSounds {
     pub aggro: u32,

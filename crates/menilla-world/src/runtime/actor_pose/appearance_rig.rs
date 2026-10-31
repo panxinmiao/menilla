@@ -37,6 +37,8 @@ pub struct PreparedAppearanceRig {
     key: String,
     pose: Arc<ActorPoseSource>,
     attachments: menilla_assets::source_attachments::AttachmentPoints,
+    markers: menilla_assets::source_attachments::MarkerPoints,
+    model_height: f32,
     pub portrait: Option<PreparedPortraitCamera>,
     footsteps: PreparedFootsteps,
 }
@@ -78,11 +80,14 @@ impl PreparedAppearanceRig {
             source_body,
         };
         let attachments = menilla_assets::source_attachments::read(bytes, &pose.skeleton)?;
+        let (markers, model_height) = endpoint_inputs(&appearance.decoded, &pose.skeleton);
         let rig = Arc::new(Self {
             fingerprint: fingerprint.to_owned(),
             key: appearance.key.clone(),
             pose,
             attachments,
+            markers,
+            model_height,
             portrait: benilla_formats::parse_m2_portrait_camera(&bytes).map(Into::into),
             footsteps,
         });
@@ -134,6 +139,23 @@ impl PreparedAppearanceRig {
     pub fn attachment_frame(&self, scene: &Scene, root: NodeHandle, tag: u16) -> Option<Mat4> {
         menilla_assets::source_attachments::sample(scene, root, Some(&self.attachments), tag)
             .map(|frame| frame.matrix)
+    }
+
+    pub fn endpoint_frame(
+        &self,
+        scene: &Scene,
+        root: NodeHandle,
+        request: menilla_assets::source_attachments::Endpoint,
+    ) -> Option<Mat4> {
+        menilla_assets::source_attachments::endpoint(
+            scene,
+            root,
+            Some(&self.attachments),
+            Some(&self.markers),
+            self.model_height,
+            request,
+        )
+        .map(|frame| frame.matrix)
     }
 
     pub fn encode_worker(&self) -> Result<Vec<u8>> {
@@ -190,11 +212,14 @@ impl PreparedAppearanceRig {
             wire.footsteps.source_m2.eq_ignore_ascii_case(&wire.source),
             "prepared footsteps belong to another body"
         );
+        let (markers, model_height) = endpoint_inputs(&appearance.decoded, &pose.skeleton);
         let result = Arc::new(Self {
             fingerprint: wire.fingerprint,
             key: wire.key,
             pose,
             attachments: wire.attachments,
+            markers,
+            model_height,
             portrait: wire.portrait,
             footsteps: wire.footsteps,
         });
@@ -217,6 +242,8 @@ impl PreparedAppearanceRig {
                 upper_mask: vec![],
             }),
             attachments: BTreeMap::new(),
+            markers: BTreeMap::new(),
+            model_height: 0.,
             portrait: None,
             footsteps: PreparedFootsteps::default(),
         })
@@ -239,8 +266,27 @@ impl PreparedAppearanceRig {
             key: "fixture-key".into(),
             pose,
             attachments: BTreeMap::from([(0x15, (2, [0., 0., 0.5]))]),
+            markers: BTreeMap::new(),
+            model_height: 0.,
             portrait: None,
             footsteps,
         })
     }
+}
+
+fn endpoint_inputs(
+    model: &menilla_assets::DecodedModel,
+    skeleton: &Skeleton,
+) -> (menilla_assets::source_attachments::MarkerPoints, f32) {
+    model.source_info.as_deref().map_or_else(
+        || (BTreeMap::new(), 0.),
+        |info| {
+            (
+                menilla_assets::source_attachments::markers(&info.markers, skeleton),
+                info.bounds.map_or(0., |bounds| {
+                    (bounds.bbox_max[2] - bounds.bbox_min[2]).max(0.)
+                }),
+            )
+        },
+    )
 }

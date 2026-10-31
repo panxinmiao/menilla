@@ -30,6 +30,7 @@ struct Point {
     local: Vec3,
     color: [f32; 3],
     intensity: f32,
+    item: Option<usize>,
 }
 #[derive(Default)]
 pub struct ModelLights {
@@ -38,10 +39,12 @@ pub struct ModelLights {
     /// Ordinary body and billboard meshes use their real matrix in the shader.
     anchors: BTreeMap<usize, Frame>,
     pub errors: Vec<String>,
+    root: Option<NodeHandle>,
 }
 impl ModelLights {
     pub fn attach(scene: &Scene, root: NodeHandle, model: &DecodedModel, held: bool) -> Self {
         let mut this = Self::default();
+        this.root = Some(root);
         let mut nodes = HashMap::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -87,10 +90,11 @@ impl ModelLights {
                 Err(error) => this.errors.push(error.to_string()),
             }
         }
-        for attachment in model.metadata["appearance"]["attachments"]
+        for (item_index, attachment) in model.metadata["appearance"]["attachments"]
             .as_array()
             .into_iter()
             .flatten()
+            .enumerate()
         {
             let result = (|| -> Result<(), String> {
                 let input =
@@ -144,6 +148,7 @@ impl ModelLights {
                         light.def.diffuse_color,
                         light.def.diffuse_intensity,
                     );
+                    this.points.last_mut().expect("pushed item light").item = Some(item_index);
                 }
                 for batch in start..end {
                     if model.meshes[batch].billboard.is_none() {
@@ -164,10 +169,14 @@ impl ModelLights {
             local,
             color,
             intensity: 4. * std::f32::consts::PI * scale.max(0.),
+            item: None,
         });
     }
     pub fn sample(&self, scene: &Scene, origin: Vec3, out: &mut Vec<WorldPointLight>) {
         for light in &self.points {
+            if light.item.zip(self.root).is_some_and(|(index, root)| !super::super::source_equipment::item_enabled(scene, root, index)) {
+                continue;
+            }
             if let Some(world) = light.frame.world(scene, origin) {
                 out.push(WorldPointLight {
                     position: world.transform_point3(light.local),

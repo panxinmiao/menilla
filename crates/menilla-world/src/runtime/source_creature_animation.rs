@@ -79,9 +79,15 @@ pub struct SourceCreatureAnimation {
     aura_rate: Option<f32>,
     aura_was_frozen: bool,
     pending_kit_requests: Vec<source::Request>,
+    animation_start_serial: u64,
 }
 
 impl SourceCreatureAnimation {
+    /// Real source base/upper arm edges. Independent wound tracks, retiming,
+    /// weight changes and ordinary pose sampling do not invalidate proc trails.
+    pub fn animation_start_serial(&self) -> u64 {
+        self.animation_start_serial
+    }
     /// Already-resolved source kit intent; no spell lookup or substitute clip.
     pub fn queue_kit_intent(&mut self, intent: menilla_assets::spell_visual::AnimationIntent) {
         use menilla_assets::spell_visual::AnimationIntent;
@@ -292,6 +298,7 @@ impl SourceCreatureAnimation {
             aura_rate: None,
             aura_was_frozen: false,
             pending_kit_requests: Vec::new(),
+            animation_start_serial: 0,
         })
     }
 
@@ -382,6 +389,17 @@ impl SourceCreatureAnimation {
             rng,
         )?;
         self.transitions.advance_weights(&mut self.player, frame.dt);
+        if [self.transitions.main, self.driver.upper_node()]
+            .into_iter()
+            .flatten()
+            .any(|node| {
+                self.player
+                    .animation(node)
+                    .is_some_and(|active| active.replayed)
+            })
+        {
+            self.animation_start_serial = self.animation_start_serial.wrapping_add(1);
+        }
         // Validate the entire transaction before changing any real action. A
         // future unsupported emote is diagnosed, never substituted by a fake idle.
         for &node in self.player.active.keys() {

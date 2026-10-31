@@ -6,6 +6,8 @@
     "crates/benilla-formats/src/models/anim.rs": "97529f3bdd4f809e77483d44ab2ef43ab565c61ae5a846f29160a8cc719dcdee",
     "crates/benilla-assets/src/model.rs": "b296369c0e6bde9d5a211781d179d4209049a4138e6da5f371fdf9efa1c8f1e2",
     "crates/benilla-app/src/entities/spell_fx/mod.rs": "5b44f4e7f63936d1f20a9c24d79c56eb58d197f8138dde839da35bcb0bc5ab1b",
+    "crates/benilla-app/src/entities/missile.rs": "1aff3d1e22bf9e7fc7b9e35f7d21323f8ef3cdd58130b44959ed44fbc998a52e",
+    "crates/benilla-app/src/entities/chain_beam.rs": "8a3596c89cdf537d488ebc3692f72fc24fdbe0e0236a3b25380b112c9c2d4430",
     "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
     "crates/benilla-app/src/sound/footsteps.rs": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369",
     "crates/benilla-world/src/wmo_portal/interior.rs": "d3d424e60908e55fb01815c3c7fc75f97ba4f24c07a67956129bd023b3cdd296"
@@ -19,6 +21,8 @@
   "scope": [
     "Canonical attachment lookup through benilla-formats, source pivot offsets and actual Myth bone/world frames",
     "Spell attachment first-authored requested/0xf/0x13 selection followed by joint lookup and root fallback",
+    "Explicit candidate resolver preserves missile destination tag/15/19 versus chain destination tag/34 before base",
+    "Missile launch uses actual raw $CSL/$CSR/$CST markers; chain caster uses only $CSL, then source bbox height times root scale times 0.75",
     "Shared prepared appearance contract, no second Game rig validator, attachment parser or Worker schema",
     "Compact version3 Worker record uses already transported DecodedModel.source_rig; it contains no second skeleton, animation curves or FSD bank",
     "Source FSD drain shares actual base/overlay crossings and does not maintain a second animation cursor",
@@ -32,6 +36,7 @@
   "notes": [
     "World source frame serial and actual root affine identify a cached audio result; released/rebuilt root drops that result",
     "Unavailable authored bounds or canonical room queries remain unavailable and expose the existing source binding error",
+    "Raw event markers are carried once by ModelSourceInfo independently of animation trigger timestamps; PreparedAppearanceRig derives its endpoint inputs from that existing model payload, without a second Worker marker schema",
     "The original full-rig Worker path was unused by production and is replaced by compact model-backed transport"
   ]
 }

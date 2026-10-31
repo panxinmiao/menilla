@@ -7,6 +7,7 @@ use std::collections::HashMap;
 pub mod equipment;
 pub mod npc;
 pub mod palettes;
+pub mod virtual_items;
 pub use equipment::{dress_loadout, EquipmentPolicy};
 pub use palettes::preserve_equipment_palettes;
 pub struct Dressed {

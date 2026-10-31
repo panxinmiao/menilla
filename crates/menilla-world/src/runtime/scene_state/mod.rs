@@ -259,6 +259,17 @@ impl SourceSceneState {
             .map(|environment| (environment, self.origin))
     }
 
+    /// The source emitter's walking/body ray starts at its actual 3D position.
+    /// Local render coordinates cross the map origin only at this query seam.
+    /// This prepared query currently includes ADT/WMO walking geometry, not M2
+    /// body hulls; it never substitutes the host's two-dimensional highest floor.
+    pub fn cast_ground_down(&self, local_position: Vec3, max_drop: f32) -> Option<f32> {
+        let ground = self.rooms.as_ref()?.ground_query()?;
+        ground
+            .cast_down(local_position + self.origin, max_drop)
+            .map(|height| height - self.origin.y)
+    }
+
     /// Prepared CPU inputs only. This does not publish lights or SH slots to GPU;
     /// the eventual sole buffer owner must bind actual render lifetimes.
     pub fn world_light_inputs(&self) -> Option<WorldLightSample<'_>> {

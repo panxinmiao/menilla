@@ -22,7 +22,7 @@ pub struct BodyVisibility {
     unavailable: Option<String>,
     structural_error: Option<String>,
     claim: Option<UnitRoomClaim>,
-    material_inputs: Option<crate::runtime::wow_material_animation::VisibilityInputs>,
+    material_inputs: BTreeMap<NodeHandle, crate::runtime::wow_material_animation::VisibilityInputs>,
     last_elected: Option<bool>,
     samples: u64,
 }
@@ -34,8 +34,32 @@ impl BodyVisibility {
         self.claim
     }
     pub fn attach(scene: &Scene, root: NodeHandle, model: &DecodedModel) -> Self {
+        let mut binding = Self {
+            root,
+            leaves: Vec::new(),
+            bounds: None,
+            bound_source: model.metadata["source_election_bounds"].clone(),
+            unavailable: None,
+            structural_error: scene.mesh(root).is_some().then(|| {
+                "source body election requires a structural root without a mesh".to_owned()
+            }),
+            claim: None,
+            material_inputs: BTreeMap::new(),
+            last_elected: None,
+            samples: 0,
+        };
+        let bound = source_bound(&model.metadata);
+        binding.unavailable = bound.as_ref().err().cloned();
+        binding.bounds = bound.ok();
+        binding.refresh_parts(scene);
+        binding
+    }
+
+    /// Equipment belongs to its wearer's whole-body election. Refresh only the
+    /// instance leaves, retaining the authored body bound and cached room claim.
+    pub fn refresh_parts(&mut self, scene: &Scene) {
         let mut leaves = Vec::new();
-        let mut pending = vec![root];
+        let mut pending = vec![self.root];
         while let Some(node) = pending.pop() {
             let Some(view) = scene.node(node) else {
                 continue;
@@ -46,23 +70,17 @@ impl BodyVisibility {
                 leaves.push((node, batch));
             }
         }
-        let structural_error = scene
-            .mesh(root)
-            .is_some()
-            .then(|| "source body election requires a structural root without a mesh".to_owned());
-        let bound = source_bound(&model.metadata);
-        let unavailable = bound.as_ref().err().cloned();
-        Self {
-            root,
-            leaves,
-            bounds: bound.ok(),
-            bound_source: model.metadata["source_election_bounds"].clone(),
-            unavailable,
-            structural_error,
-            claim: None,
-            material_inputs: crate::runtime::wow_material_animation::visibility_inputs(scene, root),
-            last_elected: None,
-            samples: 0,
+        self.leaves = leaves;
+        self.material_inputs.retain(|root, _| scene.node(*root).is_some());
+        if let Some(inputs) = crate::runtime::wow_material_animation::visibility_inputs(scene, self.root) {
+            self.material_inputs.insert(self.root, inputs);
+        }
+    }
+
+    pub fn register_part(&mut self, scene: &Scene, root: NodeHandle) {
+        self.refresh_parts(scene);
+        if let Some(inputs) = crate::runtime::wow_material_animation::visibility_inputs(scene, root) {
+            self.material_inputs.insert(root, inputs);
         }
     }
 
@@ -118,7 +136,7 @@ impl BodyVisibility {
                 scene.edit_node(node).set_visible(visible);
             }
         }
-        if let Some(materials) = &self.material_inputs {
+        for materials in self.material_inputs.values() {
             materials.publish(scene, &inputs);
         }
     }

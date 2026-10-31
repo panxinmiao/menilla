@@ -143,6 +143,8 @@ struct StaticBinding {
 }
 struct EntityBinding {
     root: NodeHandle,
+    body_alpha: f32,
+    body: super::source_body_visibility::BodyVisibility,
     center: Option<Vec3>,
     containment: bool,
     audio_bounds: Option<menilla_assets::source_wmo_portal::Aabb>,
@@ -274,6 +276,7 @@ impl SourceRenderer {
             entity.center = result.ok();
             entity.error = error;
             entity.parts = parts;
+            entity.body = super::source_body_visibility::BodyVisibility::attach(scene, root, model);
             entity.emitters = native_emitters::Bindings::attach(scene, root, model, false);
             entity.containment = containment;
             entity.audio_bounds = super::source_body_visibility::source_bound(&model.metadata).ok();
@@ -287,6 +290,8 @@ impl SourceRenderer {
             root,
             EntityBinding {
                 root,
+                body_alpha: 1.,
+                body: super::source_body_visibility::BodyVisibility::attach(scene, root, model),
                 center: result.ok(),
                 containment,
                 audio_bounds: super::source_body_visibility::source_bound(&model.metadata).ok(),
@@ -323,6 +328,7 @@ impl SourceRenderer {
             entity.parts.push(part);
             entity.state.on_bake_part_added();
         }
+        entity.body.register_part(scene, root);
     }
 
     /// Safe for an already despawned root. Release the entity seat before any
@@ -374,6 +380,27 @@ impl SourceRenderer {
         self.publish(scene, &sample, &lights);
     }
 
+    /// Whole-object unit election follows the same-frame camera/portal verdict.
+    /// The host retains structural-root/form visibility; only mesh leaves and
+    /// source material visibility inputs belong to this source culling pass.
+    pub fn sync_body_visibility(&mut self, scene: &mut Scene, source: &EnvironmentState) {
+        let sample = source.body_sample();
+        let frame = sample.map(|(environment, camera, clip, _)| {
+            menilla_assets::source_wmo_portal::body::BodyVisibilityFrame::new(
+                environment,
+                camera,
+                Some(clip),
+            )
+        });
+        let context = sample.zip(frame.as_ref()).map(|((environment, _, _, origin), frame)| {
+            (environment, frame, origin)
+        });
+        for entity in self.entities.values_mut() {
+            let host_visible = scene.node(entity.root).is_some_and(|node| node.visible);
+            entity.body.sync(scene, context, 1, host_visible);
+        }
+    }
+
     /// Called after the source palette writers. Refreshes carried-light world
     /// positions and item anchors without advancing classification/ramp clocks.
     pub fn refresh_after_animation(&mut self, scene: &Scene, environment: &EnvironmentState) {
@@ -399,11 +426,15 @@ impl SourceRenderer {
             binding.frames(scene, None, &mut out);
         }
         for binding in self.entities.values() {
+            let start = out.len();
             binding.emitters.frames(
                 scene,
                 binding.state.output().and_then(|v| v.particle_light),
                 &mut out,
             );
+            for frame in &mut out[start..] {
+                frame.alpha *= binding.body_alpha;
+            }
         }
         out
     }
@@ -490,6 +521,17 @@ impl SourceRenderer {
         self.entities.get(&root)?.state.output()?.node_ambient
     }
 
+    pub fn body_visible(&self, scene: &Scene, root: NodeHandle) -> bool {
+        scene.node(root).is_some_and(|node| node.visible)
+            && self.entities.get(&root).is_none_or(|binding| binding.body.elected() != Some(false))
+    }
+
+    /// RenderAlpha belongs to the model owner, independently of authored
+    /// MatAnim alpha, particle tracks and the existing room/visibility gates.
+    pub fn set_body_alpha(&mut self, root: NodeHandle, alpha: f32) {
+        if let Some(binding) = self.entities.get_mut(&root) { binding.body_alpha = alpha; }
+    }
+
     pub fn effect_frame(&self) -> Option<crate::effects::SourceEffectFrame> {
         self.effect_frame.clone()
     }
@@ -557,6 +599,7 @@ impl SourceRenderer {
             "native_emitter_errors":self.entities.values().flat_map(|e|&e.emitters.errors)
                 .chain(self.static_emitters.values().flat_map(|e| &e.errors)).collect::<Vec<_>>(),
             "carried_light_errors":self.entities.values().flat_map(|e|&e.parts).filter_map(|p|p.carried.as_ref()).flat_map(|c|&c.errors).collect::<Vec<_>>(),
+            "body_visibility":self.entities.values().map(|e|e.body.diagnostics()).collect::<Vec<_>>(),
             "native_emitter_consumer":"same-frame body/equipment/doodad palette snapshots consumed by NativeEffectsRuntime"})
     }
 }

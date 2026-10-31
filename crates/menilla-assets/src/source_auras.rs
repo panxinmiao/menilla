@@ -26,6 +26,22 @@ pub struct StateKit {
     pub anim_id: Option<u16>,
     pub nodes: [Option<AuraNode>; 4],
 }
+impl StateKit {
+    /// Preserve the authored CharProc columns; holes do not reorder later nodes.
+    pub fn from_definition(kit: &crate::spell_visual::KitDefinition) -> Self {
+        Self {
+            anim_id: kit.animation_id,
+            nodes: kit.char_proc_slots.map(|proc| {
+                proc.and_then(|proc| {
+                    node_for(benilla_formats::CharProc {
+                        ty: proc.ty,
+                        params: proc.params,
+                    })
+                })
+            }),
+        }
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct AuraNodes {
