@@ -2,13 +2,13 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{ensure, Context, Result};
 use benilla_formats::doodad_animation::{sound_event, DoodadAnimation, DoodadTier};
+use menilla_assets::source_creature_animation::AnimRng;
 use myth::{
     animation::{AnimationAction, AnimationClip, LoopMode, PlaybackPolicy},
     prelude::*,
     resources::Input,
     scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase},
 };
-use menilla_assets::source_creature_animation::AnimRng;
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -57,31 +57,48 @@ struct Source {
 }
 impl std::ops::Deref for Source {
     type Target = menilla_assets::PreparedRig;
-    fn deref(&self) -> &Self::Target { &self.rig }
+    fn deref(&self) -> &Self::Target {
+        &self.rig
+    }
 }
 impl Source {
     fn idle_clip(&self) -> Option<&benilla_formats::ModelAnimation> {
-        self.animations.iter().find(|c| c.anim_id == self.idle_id)
-            .or_else(|| self.animations.first()).map(AsRef::as_ref)
+        self.animations
+            .iter()
+            .find(|c| c.anim_id == self.idle_id)
+            .or_else(|| self.animations.first())
+            .map(AsRef::as_ref)
     }
     fn tier(&self) -> DoodadTier {
-        if self.skeleton.bones.is_empty() { DoodadTier::Static }
-        else if self.idle_clip().is_some_and(|c| !c.is_rest_pose()) { DoodadTier::FirstSeq }
-        else if !self.globals.is_empty() { DoodadTier::GlobalSeqOnly }
-        else { DoodadTier::Static }
+        if self.skeleton.bones.is_empty() {
+            DoodadTier::Static
+        } else if self.idle_clip().is_some_and(|c| !c.is_rest_pose()) {
+            DoodadTier::FirstSeq
+        } else if !self.globals.is_empty() {
+            DoodadTier::GlobalSeqOnly
+        } else {
+            DoodadTier::Static
+        }
     }
     fn arms_for_sound(&self) -> bool {
-        self.idle_clip().is_some_and(|idle| self.animations.iter()
-            .filter(|c| c.anim_id == idle.anim_id)
-            .any(|c| c.events.iter().any(|e| sound_event(e.ident))))
+        self.idle_clip().is_some_and(|idle| {
+            self.animations
+                .iter()
+                .filter(|c| c.anim_id == idle.anim_id)
+                .any(|c| c.events.iter().any(|e| sound_event(e.ident)))
+        })
     }
-    fn needs_host(&self) -> bool { self.tier() != DoodadTier::Static || self.arms_for_sound() }
+    fn needs_host(&self) -> bool {
+        self.tier() != DoodadTier::Static || self.arms_for_sound()
+    }
     fn pick_variation(&self, id: u16, roll: u16) -> Option<&benilla_formats::ModelAnimation> {
         let mut roll = i32::from(roll);
         let mut head = None;
         for clip in self.animations.iter().filter(|c| c.anim_id == id) {
             head.get_or_insert(clip.as_ref());
-            if roll < i32::from(clip.frequency) { return Some(clip); }
+            if roll < i32::from(clip.frequency) {
+                return Some(clip);
+            }
             roll -= i32::from(clip.frequency);
         }
         head
@@ -129,7 +146,11 @@ impl Clock {
             return vec![];
         };
         let prev = if armed && last <= 0.25 { -1. } else { last };
-        let clip = source.animations.iter().find(|c| c.seq_index == seq).unwrap();
+        let clip = source
+            .animations
+            .iter()
+            .find(|c| c.seq_index == seq)
+            .unwrap();
         if cur == prev {
             return vec![];
         }
@@ -150,14 +171,7 @@ impl Clock {
         }
         out
     }
-    fn prepare(
-        &mut self,
-        source: &Source,
-        now: f32,
-        dt: f32,
-        drawn: bool,
-        rng: &mut AnimRng,
-    ) {
+    fn prepare(&mut self, source: &Source, now: f32, dt: f32, drawn: bool, rng: &mut AnimRng) {
         let mut rearmed = false;
         if let Some(id) = self.anim_id {
             if now >= self.window_hi {
@@ -235,6 +249,10 @@ pub struct Doodads {
     events: Vec<SoundEvent>,
 }
 impl Doodads {
+    pub fn remove(&mut self, key: &str) {
+        self.hosts.remove(key);
+        self.order.retain(|recorded| recorded != key);
+    }
     /// Call before LiveMaterials::install. `world` is the actual local-region
     /// placement, not a preview or another copy of the WMO parent transform.
     pub fn attach(
@@ -255,30 +273,60 @@ impl Doodads {
         let source: DoodadAnimation = serde_json::from_value(raw.clone())?;
         ensure!(source.version == 1, "unsupported placed animation contract");
         let idle_id = source.playable_lookup.first().map_or(0, |p| p.resolved_id);
-        let source = Arc::new(Source { idle_id, rig: Arc::new(menilla_assets::PreparedRig {
-            skeleton: source.skeleton, globals: source.globals,
-            animations: Arc::new(source.clips.into_iter().map(Arc::new).collect()),
-            names: BTreeMap::new(),
-        }) });
+        let source = Arc::new(Source {
+            idle_id,
+            rig: Arc::new(menilla_assets::PreparedRig {
+                skeleton: source.skeleton,
+                globals: source.globals,
+                animations: Arc::new(source.clips.into_iter().map(Arc::new).collect()),
+                names: BTreeMap::new(),
+            }),
+        });
         self.attach_source(scene, root, key, source, world)
     }
     /// Same source arm/reroll/gate/pose as `attach`, without serialized curves
     /// or a second animation bank on each placed occurrence.
     pub fn attach_prepared(
-        &mut self, scene: &mut Scene, root: NodeHandle, key: &str,
-        model: &menilla_assets::DecodedModel, world: Affine3A,
+        &mut self,
+        scene: &mut Scene,
+        root: NodeHandle,
+        key: &str,
+        model: &menilla_assets::DecodedModel,
+        world: Affine3A,
     ) -> Result<bool> {
-        let Some(rig) = model.source_rig.as_ref() else { return Ok(false); };
-        let path = model.metadata["source_m2"].as_str()
-            .or_else(|| model.metadata["source"].as_str()).context("placed source missing")?;
-        let idle_id = model.metadata["menilla_idle_animation"].as_u64().unwrap_or(0) as u16;
-        let source = self.sources.entry(path.to_ascii_lowercase())
-            .or_insert_with(|| Arc::new(Source { rig: rig.clone(), idle_id })).clone();
+        let Some(rig) = model.source_rig.as_ref() else {
+            return Ok(false);
+        };
+        let path = model.metadata["source_m2"]
+            .as_str()
+            .or_else(|| model.metadata["source"].as_str())
+            .context("placed source missing")?;
+        let idle_id = model.metadata["menilla_idle_animation"]
+            .as_u64()
+            .unwrap_or(0) as u16;
+        let source = self
+            .sources
+            .entry(format!("{}:{idle_id}", path.to_ascii_lowercase()))
+            .or_insert_with(|| {
+                Arc::new(Source {
+                    rig: rig.clone(),
+                    idle_id,
+                })
+            })
+            .clone();
         self.attach_source(scene, Some(root), key, source, world)
     }
-    fn attach_source(&mut self, scene: &mut Scene, root: Option<NodeHandle>, key: &str,
-        source: Arc<Source>, world: Affine3A) -> Result<bool> {
-        if self.hosts.contains_key(key) { return Ok(true); }
+    fn attach_source(
+        &mut self,
+        scene: &mut Scene,
+        root: Option<NodeHandle>,
+        key: &str,
+        source: Arc<Source>,
+        world: Affine3A,
+    ) -> Result<bool> {
+        if self.hosts.contains_key(key) {
+            return Ok(true);
+        }
         if !source.needs_host() {
             return Ok(false);
         }
@@ -471,10 +519,19 @@ pub fn has_player(metadata: &Value) -> bool {
 }
 
 pub fn model_has_player(model: &menilla_assets::DecodedModel) -> bool {
-    model.source_rig.as_ref().map_or_else(|| has_player(&model.metadata), |rig| {
-        Source { rig: rig.clone(), idle_id: model.metadata["menilla_idle_animation"]
-            .as_u64().unwrap_or(0) as u16 }.tier() == DoodadTier::FirstSeq
-    })
+    model.source_rig.as_ref().map_or_else(
+        || has_player(&model.metadata),
+        |rig| {
+            Source {
+                rig: rig.clone(),
+                idle_id: model.metadata["menilla_idle_animation"]
+                    .as_u64()
+                    .unwrap_or(0) as u16,
+            }
+            .tier()
+                == DoodadTier::FirstSeq
+        },
+    )
 }
 
 pub fn has_rig(metadata: &Value) -> bool {

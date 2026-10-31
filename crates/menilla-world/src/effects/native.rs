@@ -13,7 +13,10 @@ use benilla_formats::{self as bf, Chain};
 use menilla_assets::source_wmo_portal::body::UnitRoomClaim;
 use myth::prelude::{Mat4, NodeHandle, Vec3};
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+};
 
 pub const NATIVE_EFFECT_ASSETS_VERSION: u32 = 1;
 
@@ -175,8 +178,9 @@ impl NativeEffectAssets {
 }
 
 /// Invoke on a loading thread or Web Worker, including appearance/equipment
-/// changes. Unreadable original owner M2s are recorded; malformed available data
-/// and missing referenced emitter assets remain actionable loading errors.
+/// changes. Absent original owner M2s are recorded; a read failure for an
+/// available source, malformed data and missing referenced emitter assets remain
+/// actionable loading errors.
 pub fn load_native_effect_assets(
     chain: &mut Chain,
     paths: &[String],
@@ -188,13 +192,13 @@ pub fn load_native_effect_assets(
         if out.models.contains_key(&key) || out.missing_models.contains(&key) {
             continue;
         }
-        let bytes = match chain.read(&path) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                out.missing_models.push(key);
-                continue;
-            }
-        };
+        if !chain.contains(&path) {
+            out.missing_models.push(key);
+            continue;
+        }
+        let bytes = chain
+            .read(&path)
+            .with_context(|| format!("native effect owner {path}"))?;
         let mut emitters = Vec::new();
         for source in bf::parse_m2_particle_emitters(&bytes)? {
             if source.params.peak_lifespan() <= 0.
@@ -372,10 +376,12 @@ impl NativeEffectsRuntime {
             self.models.insert(key.clone(), Arc::new(model));
         }
         for key in &assets.missing_models {
-            if !self.missing_models.contains(key) {
+            if !self.models.contains_key(key) && !self.missing_models.contains(key) {
                 self.missing_models.push(key.clone());
             }
         }
+        self.missing_models
+            .retain(|key| !self.models.contains_key(key));
         Ok(added)
     }
     pub fn set_density(&mut self, density: f32) {
@@ -426,10 +432,14 @@ impl NativeEffectsRuntime {
     ) -> Result<()> {
         self.far.batches.clear();
         self.near.batches.clear();
+        self.last_far_batches = 0;
+        self.last_near_batches = 0;
         let routing = kernel::routing::RoutingFrame::new(source);
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
-        self.hosts
-            .retain(|key, _| frames.iter().any(|frame| frame.key == *key));
+        // Validate the complete same-frame source set before advancing any pool.
+        // A missing worker result is an integration error, never a synchronous
+        // MPQ fallback or a partially advanced native frame.
+        let mut prepared = Vec::new();
         for frame in frames {
             let key = model_key(&frame.source);
             let Some(model) = self.models.get(&key).cloned() else {
@@ -444,6 +454,22 @@ impl NativeEffectsRuntime {
             if model.emitters.is_empty() && model.ribbons.is_empty() {
                 continue;
             }
+            prepared.push((frame, model));
+        }
+        let live_keys: HashSet<_> = prepared
+            .iter()
+            .map(|(frame, _)| frame.key.as_str())
+            .collect();
+        self.hosts.retain(|key, _| live_keys.contains(key.as_str()));
+        // The depth/rung sort below is stable, so equal-depth owner blocks must
+        // arrive in their existing creation order, as in EffectsRuntime.
+        prepared.sort_by_key(|(frame, model)| {
+            self.hosts
+                .get(&frame.key)
+                .filter(|host| host.model.path == model.path)
+                .map_or(u64::MAX, |host| host.serial)
+        });
+        for (frame, model) in prepared {
             if self
                 .hosts
                 .get(&frame.key)

@@ -6,18 +6,18 @@
 //! Keep the registry while its root is alive, and drop it after root removal;
 //! alternatively `detach` restores the original handles before releasing them.
 
-use anyhow::{Result, ensure};
+use anyhow::{ensure, Result};
 use benilla_formats::RenderSubmesh;
-use myth::assets::{AssetServer, AssetStorage, MaterialHandle};
-use myth::math::{Vec3, Vec4};
-use myth::prelude::{NodeHandle, Scene, SceneLogic};
-use myth::resources::{AlphaMode, Input, Material};
-use myth::scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase};
 use menilla_assets::{
     material_animation::{HostFrame, MaterialAnimation, ModelAnimationKind},
     model_material::{AlphaLane, MaterialContext, ModelMaterialContract},
     surface_material::WowSurfaceMaterial,
 };
+use myth::assets::{AssetServer, AssetStorage, MaterialHandle};
+use myth::math::{Vec3, Vec4};
+use myth::prelude::{NodeHandle, Scene, SceneLogic};
+use myth::resources::{AlphaMode, Input, Material};
+use myth::scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex, Weak},
@@ -310,11 +310,14 @@ pub fn aura_inputs(scene: &Scene, root: NodeHandle) -> Option<AuraInputs> {
 /// Optional camera occlusion for an authored batch, combined with the
 /// instance fade before the sole material writer publishes its alpha lane.
 pub fn set_batch_camera_fade(scene: &Scene, root: NodeHandle, batch: usize, fade: f32) {
-    let live = scene.behavior_instances()
+    let live = scene
+        .behavior_instances()
         .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>());
     if let Some(live) = live {
-        live.batch_camera_fade.lock().expect("camera batch alpha poisoned")
+        live.batch_camera_fade
+            .lock()
+            .expect("camera batch alpha poisoned")
             .insert(batch, fade.clamp(0., 1.));
     }
 }
@@ -327,6 +330,22 @@ pub fn set_camera_fade(scene: &Scene, root: NodeHandle, fade: f32) {
     {
         *live.camera_fade.lock().expect("camera alpha poisoned") = fade;
     }
+}
+
+/// Cached source owner alpha input for placed hosts; avoids a registry walk per
+/// occurrence per frame. Authored MatAnim alpha remains a separate multiplier.
+pub struct InstanceFadeInput(Arc<Mutex<f32>>);
+impl InstanceFadeInput {
+    pub fn publish(&self, alpha: f32) {
+        *self.0.lock().expect("instance alpha poisoned") = alpha.clamp(0., 1.);
+    }
+}
+pub fn instance_fade_input(scene: &Scene, root: NodeHandle) -> Option<InstanceFadeInput> {
+    scene
+        .behavior_instances()
+        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
+        .map(|live| InstanceFadeInput(live.camera_fade.clone()))
 }
 
 /// Cached input handle for the existing material visibility writer. Static
@@ -371,10 +390,7 @@ pub struct SourceLightingFrame {
     pub interior_prop: Option<bool>,
 }
 
-pub fn source_lighting_inputs(
-    scene: &Scene,
-    root: NodeHandle,
-) -> Option<SourceLightingInputs> {
+pub fn source_lighting_inputs(scene: &Scene, root: NodeHandle) -> Option<SourceLightingInputs> {
     let id = format!("wow-materials-{root:?}");
     let live = scene
         .behavior_instances()
@@ -554,7 +570,10 @@ impl LiveMaterials {
         let camera_fade = *self.camera_fade.lock().expect("camera alpha poisoned");
         let aura = *self.aura.lock().expect("aura input poisoned");
         let fade = camera_fade * aura.map_or(1.0, |(alpha, _)| alpha);
-        let batch_camera_fade = self.batch_camera_fade.lock().expect("camera batch alpha poisoned");
+        let batch_camera_fade = self
+            .batch_camera_fade
+            .lock()
+            .expect("camera batch alpha poisoned");
         let visible = scene.node(self.root).is_some_and(|node| node.visible);
         let gates = self
             .visibility_inputs
@@ -1021,13 +1040,11 @@ mod tests {
         assert_eq!(surface.instance().w, 0.5);
         assert_eq!(surface.source_tag(), (5 << 6) | (1 << 30));
         scene.remove_node(root);
-        assert!(
-            inputs
-                .handles
-                .iter()
-                .flat_map(|(_, _, pair)| *pair)
-                .all(|h| assets.materials.get(h).is_none())
-        );
+        assert!(inputs
+            .handles
+            .iter()
+            .flat_map(|(_, _, pair)| *pair)
+            .all(|h| assets.materials.get(h).is_none()));
         // Retaining the cached input does not retain materials or panic after despawn.
         inputs.publish(SourceLightingFrame {
             enabled: false,
@@ -1199,11 +1216,9 @@ mod tests {
         let a_handles = [a.batches[0].steady, a.batches[0].fading];
         scene.remove_node(first);
         drop(a);
-        assert!(
-            a_handles
-                .iter()
-                .all(|&handle| assets.materials.get(handle).is_none())
-        );
+        assert!(a_handles
+            .iter()
+            .all(|&handle| assets.materials.get(handle).is_none()));
         assert!(assets.materials.get(original).is_some());
         b.detach(&mut scene);
         assert_eq!(scene.mesh(second).unwrap().material, original);
@@ -1226,8 +1241,6 @@ mod tests {
     }
 }
 
-
-
 /// Immutable publication diagnostics. Observers cannot mutate source clocks or materials.
 #[derive(Clone, Copy)]
 pub struct MaterialBindingAudit {
@@ -1238,10 +1251,24 @@ pub struct MaterialBindingAudit {
     pub fading: MaterialHandle,
 }
 pub fn binding_audit(scene: &Scene, root: NodeHandle) -> Vec<MaterialBindingAudit> {
-    scene.behavior_instances()
+    scene
+        .behavior_instances()
         .filter_map(|entry| (entry.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
         .find(|live| live.root == root)
-        .map(|live| live.bound.lock().expect("source material owner poisoned").batches.iter()
-            .map(|batch| MaterialBindingAudit { batch: batch.batch, node: batch.node, original: batch.original, steady: batch.steady, fading: batch.fading }).collect())
+        .map(|live| {
+            live.bound
+                .lock()
+                .expect("source material owner poisoned")
+                .batches
+                .iter()
+                .map(|batch| MaterialBindingAudit {
+                    batch: batch.batch,
+                    node: batch.node,
+                    original: batch.original,
+                    steady: batch.steady,
+                    fading: batch.fading,
+                })
+                .collect()
+        })
         .unwrap_or_default()
 }

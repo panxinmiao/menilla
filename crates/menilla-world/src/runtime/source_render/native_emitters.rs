@@ -1,7 +1,7 @@
 //! Node handles adapt body/item emitter frames; source transforms are read
 //! after the source palette writer, never re-created from gameplay heading.
 use super::*;
-use crate::effects::NativeEmitterFrame;
+use crate::effects::{NativeEmitterFrame, OwnerKind};
 #[derive(Default)]
 pub struct Bindings {
     models: Vec<Model>,
@@ -18,6 +18,7 @@ struct Model {
     lit: bool,
     item: Option<usize>,
     flexes: bool,
+    kind: OwnerKind,
 }
 #[derive(Clone, Copy)]
 enum Frame {
@@ -78,6 +79,11 @@ impl Bindings {
                     lit: model.metadata["source_model_has_lit_emitters"] == true,
                     item: None,
                     flexes: false,
+                    kind: if held {
+                        OwnerKind::Equipment
+                    } else {
+                        OwnerKind::Model
+                    },
                 });
             }
         }
@@ -122,6 +128,7 @@ impl Bindings {
                     lit: item["source_model_has_lit_emitters"] == true,
                     item: Some(index),
                     flexes: item["source_equipment_animation"]["flexes"] == true,
+                    kind: OwnerKind::Equipment,
                 })
             })();
             match result {
@@ -139,6 +146,15 @@ impl Bindings {
             }
         }
         out
+    }
+    pub fn attach_doodad(scene: &Scene, root: NodeHandle, model: &DecodedModel) -> Self {
+        let mut bindings = Self::attach(scene, root, model, false);
+        for model in &mut bindings.models {
+            if !model.equipment {
+                model.kind = OwnerKind::Doodad;
+            }
+        }
+        bindings
     }
     pub fn remove_root(&mut self, root: NodeHandle) {
         self.models.retain(|m| m.root != root);
@@ -205,7 +221,7 @@ impl Bindings {
                         .flatten()
                 },
                 equipment: m.equipment,
-                kind: if m.equipment { crate::effects::OwnerKind::Equipment } else { crate::effects::OwnerKind::Model },
+                kind: m.kind,
                 alpha: 1.,
                 visible: node.visible && ancestors_visible(scene, m.root),
                 committed,
@@ -222,9 +238,15 @@ fn axes(v: Vec3) -> Vec3 {
 fn ancestors_visible(scene: &Scene, root: NodeHandle) -> bool {
     let mut current = Some(root);
     for _ in 0..256 {
-        let Some(node) = current else { return true; };
-        let Some(view) = scene.node(node) else { return false; };
-        if !view.visible { return false; }
+        let Some(node) = current else {
+            return true;
+        };
+        let Some(view) = scene.node(node) else {
+            return false;
+        };
+        if !view.visible {
+            return false;
+        }
         current = view.parent();
     }
     false

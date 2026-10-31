@@ -156,6 +156,7 @@ pub struct SourceRenderer {
     publisher: SourceLightPublisher,
     effect_statics: effect_statics::EffectStatics,
     statics: HashMap<NodeHandle, StaticBinding>,
+    static_emitters: HashMap<NodeHandle, native_emitters::Bindings>,
     entities: HashMap<NodeHandle, EntityBinding>,
     last: Option<SourceLightPublication>,
     effect_frame: Option<crate::effects::SourceEffectFrame>,
@@ -169,6 +170,7 @@ impl SourceRenderer {
             publisher: SourceLightPublisher::new(),
             effect_statics: Default::default(),
             statics: HashMap::new(),
+            static_emitters: HashMap::new(),
             entities: HashMap::new(),
             last: None,
             effect_frame: None,
@@ -203,6 +205,11 @@ impl SourceRenderer {
         instance: &Value,
     ) {
         self.release(root);
+        // Geometry-free source effects still own a placed emitter lifetime.
+        self.static_emitters.insert(
+            root,
+            native_emitters::Bindings::attach_doodad(scene, root, model),
+        );
         let Some(part) = PartBinding::new(scene, root, model, instance) else {
             return;
         };
@@ -308,6 +315,7 @@ impl SourceRenderer {
     /// Safe for an already despawned root. Release the entity seat before any
     /// table reset, and release a prop holder without releasing another copy.
     pub fn release(&mut self, root: NodeHandle) {
+        self.static_emitters.remove(&root);
         if let Some(binding) = self.statics.remove(&root) {
             self.publisher.remove_probe(&binding.holder_key);
         }
@@ -324,6 +332,7 @@ impl SourceRenderer {
         let departed: Vec<_> = self
             .statics
             .keys()
+            .chain(self.static_emitters.keys())
             .chain(self.entities.keys())
             .copied()
             .filter(|&root| scene.node(root).is_none())
@@ -373,6 +382,9 @@ impl SourceRenderer {
 
     pub fn native_emitter_frames(&self, scene: &Scene) -> Vec<crate::effects::NativeEmitterFrame> {
         let mut out = Vec::new();
+        for binding in self.static_emitters.values() {
+            binding.frames(scene, None, &mut out);
+        }
         for binding in self.entities.values() {
             binding.emitters.frames(
                 scene,
@@ -457,9 +469,10 @@ impl SourceRenderer {
             "unavailable":self.unavailable,
             "effect_static_errors":self.effect_statics.errors,
             "instance_errors":self.statics.values().filter_map(|b|b.error.as_ref()).chain(self.entities.values().filter_map(|b|b.error.as_ref())).collect::<Vec<_>>(),
-            "native_emitter_errors":self.entities.values().flat_map(|e|&e.emitters.errors).collect::<Vec<_>>(),
+            "native_emitter_errors":self.entities.values().flat_map(|e|&e.emitters.errors)
+                .chain(self.static_emitters.values().flat_map(|e| &e.errors)).collect::<Vec<_>>(),
             "carried_light_errors":self.entities.values().flat_map(|e|&e.parts).filter_map(|p|p.carried.as_ref()).flat_map(|c|&c.errors).collect::<Vec<_>>(),
-            "remaining":"native body/equipment emitter spawning and weapon-trail NodeAmbient consumption"})
+            "native_emitter_consumer":"same-frame body/equipment/doodad palette snapshots consumed by NativeEffectsRuntime"})
     }
 }
 impl Drop for SourceRenderer {
