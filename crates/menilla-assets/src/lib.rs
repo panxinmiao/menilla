@@ -2,7 +2,6 @@
 //! Source WoW coordinates, material selection and keyframe order remain upstream-owned.
 pub mod billboard;
 pub mod coords;
-pub mod scene;
 pub mod effects;
 pub mod environment;
 pub mod environment_data;
@@ -10,6 +9,7 @@ pub mod environment_extract;
 pub mod material_animation;
 mod model;
 mod model_runtime;
+pub mod scene;
 pub mod source_attachments;
 pub mod source_entity_light;
 pub mod source_liquid;
@@ -26,10 +26,11 @@ pub mod surface_material;
 mod terrain_data;
 pub mod terrain_packing;
 pub use model::{
-    decode_model, load_character_model, load_doodad_model_with_lighting, load_model, load_model_with_lighting,
-    load_model_with_skins, publish_model, publish_model_scoped, publish_model_scoped_source,
-    publish_appearance, publish_decoded_appearance, publish_decoded_appearance_source,
-    publish_decoded_model, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
+    decode_model, load_character_model, load_doodad_model_with_lighting, load_model,
+    load_model_with_lighting, load_model_with_skins, publish_appearance,
+    publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
+    publish_model, publish_model_scoped, publish_model_scoped_source, set_unit_display_metadata,
+    CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel, UnitDisplayFacts,
 };
 pub use source_terrain::PublishedTerrainTile;
 pub use terrain_packing::LayerCache;
@@ -74,25 +75,29 @@ pub fn publish_terrain_tile_cached(
     source_terrain::publish_tile(assets, &tile, origin, lights)
 }
 
-pub mod source_creature_animation;
-pub mod source_auras;
-pub mod source_pick;
-pub mod source_blob_shadow;
 pub mod material_contract;
+pub mod source_auras;
+pub mod source_blob_shadow;
+pub mod source_creature_animation;
+pub mod source_pick;
 
 pub mod decoded;
 pub mod wire;
-pub use decoded::{DecodedModel, DecodedTexture, DecodedBone, DecodedBoneTrack, DecodedClip, NativeAppearance, ModelRig, PreparedRig, decode_model_meshes, decode_model_meshes_with_diagnostic_tracks, set_model_source_rig};
+pub use decoded::{
+    decode_model_meshes, decode_model_meshes_with_diagnostic_tracks, set_model_source_rig,
+    DecodedBone, DecodedBoneTrack, DecodedClip, DecodedModel, DecodedTexture, ModelRig,
+    NativeAppearance, PreparedRig,
+};
 
 pub mod appearance;
 pub use appearance::CharacterAppearanceRequest;
 
-pub mod source_model_bounds;
 pub mod source_cache;
+pub mod source_model_bounds;
 pub mod spell_visual;
 
-pub mod source_pose;
 pub mod model_prepare;
+pub mod source_pose;
 
 #[cfg(feature = "ui")]
 pub mod ui;

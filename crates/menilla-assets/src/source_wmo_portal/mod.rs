@@ -20,7 +20,7 @@ mod terrain;
 pub mod visibility;
 use column_grid::ColumnGrid;
 pub use frustum::{Aabb, Frustum};
-pub use runtime::SourceGroundQuery;
+pub use runtime::{GroundHit, SourceGroundQuery};
 pub use runtime::{AudioEnvironmentFrame, UnitSurface, WmoInteriorKeys};
 pub use runtime::{CameraQuery, CameraVerdict, InteriorClaim, PlacementPvs, PreparedEnvironment};
 use seed::dominant_axes;

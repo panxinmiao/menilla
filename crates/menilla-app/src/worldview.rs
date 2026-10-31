@@ -6,13 +6,13 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::Chain;
 use clap::Parser;
 use menilla_world::{FlyInput, ViewOptions, WorldView};
 use myth::resources::input::{Key, MouseButton};
 use myth::{
-    egui::{egui, UiPass, UiPassNode},
+    egui::{UiPass, UiPassNode, egui},
     prelude::*,
     renderer::graph::core::{GraphBlackboard, HookStage},
 };
@@ -20,9 +20,9 @@ use myth::{
 use super::profiling::FrameProfile;
 use super::ui::preview::{ActorPreview, PreviewContext, PreviewKind};
 use super::{
+    AppExit, BuildId,
     sound::ViewerAudio,
     ui::{ViewerUi, ViewerWorld},
-    AppExit, BuildId,
 };
 
 #[derive(Clone, Parser)]
@@ -253,6 +253,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         }
         wow_ui.set_visible(!options.hide_ui);
         wow_ui.tick(options.seconds);
+        audio.sync_source_cvars(&wow_ui.script, true);
 
         if let Some(path) = &options.sound {
             audio.play_file(path)?;
@@ -454,6 +455,7 @@ impl AppHandler for Viewer {
                 wow_ui.probe_models()?;
             }
             let mut audio = ViewerAudio::open(&options.view_options()?.data)?;
+            audio.sync_source_cvars(&wow_ui.script, native(window).has_focus());
             if let Some(path) = &options.sound {
                 audio.play_file(path)?;
             }
@@ -818,6 +820,7 @@ impl AppHandler for Viewer {
         }
         if let Some(audio) = &mut self.audio {
             if let Some(wow_ui) = &mut self.wow_ui {
+                audio.sync_source_cvars(&wow_ui.script, native(window).has_focus());
                 for request in wow_ui.take_sounds() {
                     if let Err(error) = audio.play_request(request) {
                         self.error = Some(format!("{error:#}"));

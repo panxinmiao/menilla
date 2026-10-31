@@ -1,0 +1,53 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/entities/conform.rs",
+      "sha256": "62badecfce4a9151f8b0c996f29977baf37ed5c49220cd623d90134112c57087",
+      "contract": "GlobalModelFlags&3 carrier, normal gates, 0.0018^dt smoothing, before transform propagation"
+    },
+    {
+      "path": "crates/benilla-app/src/entities/attach/mod.rs",
+      "sha256": "c56ad0be8fc8cb95bea67adf9cd7defe6f0c3d317f3e24d635249efdcadedd7e",
+      "contract": "unit root-bone carrier creation"
+    },
+    {
+      "path": "crates/benilla-app/src/aura_visual.rs",
+      "sha256": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d",
+      "contract": "CreatureDisplayInfo base alpha with persistent 1s cubic aura ramp"
+    },
+    {
+      "path": "crates/benilla-app/src/camera_shake.rs",
+      "sha256": "b672d409670552b37233261dc5c2e22cc517a5741a3c1a37e67c5146c62392f7",
+      "contract": "visual footfall/death presets and GO/DO $SHK group dispatch"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/events.rs",
+      "sha256": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+      "contract": "visual footfall tags and exact double-precision 50yd gate"
+    },
+    {
+      "path": "crates/benilla-assets/src/m2.rs",
+      "sha256": "31df472bb01cbf59d4c88e3a2b72eb20623374fd20170bb14f8078b80bba98a1",
+      "contract": "GlobalModelFlags source header field"
+    },
+    {
+      "path": "crates/benilla-formats/src/creatures.rs",
+      "sha256": "a9268ff31358291e2609d9852cada6937ede10a3e5c7e88c36b23159f0dfaae3",
+      "contract": "current display base-alpha and foot/death shake lookups"
+    }
+  ],
+  "consumers": [
+    "menilla-assets::ModelSourceInfo::{terrain_tilt,display}",
+    "menilla-assets::set_unit_display_metadata",
+    "menilla-world::runtime::SourceBodyState",
+    "menilla-world::runtime::source_conform",
+    "menilla-world::runtime::source_model_shakes",
+    "menilla-world::effects::kernel::model_events"
+  ],
+  "host_facts": "The host supplies actual display identity, root transforms, ground hit normals and actual model clocks. It exposes no hover/stealth/ghost movement modes. Map doodads are not GameObject identities. GameObject owners are real GameObjectDisplayInfo instances; DynamicObject owners are actual area/hazard anchors.",
+  "ordering": "Conform samples after unit roots/environment sync, before Myth transform propagation. Independent M2 marker queues drain after animation, before applying the shared camera shake output. The FX cursor reads its existing source model clock, without advancing animation. Audio $FSD, attack/cast and missile queues are independent.",
+  "display_replacement": "Logical SourceBodyState survives human appearance root replacement and hero/form replacement; unbinding clears only old graph/material resources. Hidden human does not retarget the active form alpha.",
+  "qualification": "Source reference rig parking is not exposed by this host actor driver; conform therefore samples every flagged active actor rather than inventing a PVS->AnimParked equivalence. Existing Game core positions/yaw, hits, duration and NPC AI are unchanged.",
+  "verification": "Four narrow source fixtures: display alpha ramp, conform mode/gates, model-shake dispatch/gates and actual FX clock crossing. Execution is delegated to root unified build/test; no local Cargo run."
+}

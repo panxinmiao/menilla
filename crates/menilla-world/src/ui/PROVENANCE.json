@@ -152,5 +152,27 @@
       "source": "myth_survivors presentation/wow_ui.rs at 7ef5c99",
       "adaptation": "Generic local map positions/POI atlas cells and external character-pane reserved fraction; no guardian rules or game IDs."
     }
+  },
+  "source_cvar_host": {
+    "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "sources": [
+      {
+        "path": "crates/benilla-app/src/ui_script/mod.rs",
+        "sha256": "12735cfc9766df5330705d1d47157083aa82be2d9c879cb22aa3bc6912fd6870"
+      },
+      {
+        "path": "crates/benilla-app/src/ui_script/extract/mod.rs",
+        "sha256": "889ff0249fc3a5c3b7a7509b56c238fd10a6e2c139eca2d93c8a5feaf461d382"
+      },
+      {
+        "path": "crates/benilla-app/src/ui_script/manifest.rs",
+        "sha256": "28000d2fd27ddd636ec082453a2aa07cb916c8828d3ddd9e0cb01dccc8ec7c0d"
+      },
+      {
+        "path": "crates/benilla-app/src/ui_script/input.rs",
+        "sha256": "4cc0b89e64b877462be41a2d433de25b0076b61516dd32f20678528925fa14ba"
+      }
+    ],
+    "adaptation": "Read-only CVar snapshots preserve all write queues. UiScreen logical cells, uiScale callback/display ordering and widescreen horizontal raster stretch are shared by stock geometry, glyphs, minimap/model panes and inverse pointer input. Source benilla-ui remains the scale/layout authority. Retains upstream live relayout instead of aspect-triggered VM reload and its uiScale [0.5,1.5] dial clamp."
   }
 }

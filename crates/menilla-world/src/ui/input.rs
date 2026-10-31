@@ -15,6 +15,37 @@ enum KeyName {
     Char(char),
     Word(&'static str),
 }
+
+#[cfg(test)]
+mod screen_tests {
+    use super::*;
+    #[test]
+    fn stretched_screen_hit_uses_the_same_cells_as_the_source_widget() {
+        let mut script = UiScript::new().unwrap();
+        script.register_cvars([("widescreen", "0")]);
+        script.set_screen_aspect(4. / 3.);
+        script
+            .run(
+                r#"
+            local frame=CreateFrame('Button','Probe')
+            frame:SetWidth(100); frame:SetHeight(80)
+            frame:SetPoint('RIGHT',nil,'RIGHT',0,0)
+            frame:EnableMouse(true)
+        "#,
+            )
+            .unwrap();
+        script.resolve();
+        assert!(hit(&script, [1760., 540.], (1920, 1080)));
+        script.set_cvar_host("widescreen", "1");
+        script.set_screen_aspect(16. / 9.);
+        script.resolve();
+        assert!(
+            !hit(&script, [1760., 540.], (1920, 1080)),
+            "the same physical point leaves the narrower unstretched widget"
+        );
+        assert!(hit(&script, [1890., 540.], (1920, 1080)));
+    }
+}
 impl std::fmt::Display for KeyName {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -34,6 +65,7 @@ pub enum ClipboardRequest {
 #[derive(Default)]
 pub(super) struct InputFeed {
     pointer: Option<(f32, f32)>,
+    pointer_pixel: Option<[f32; 2]>,
     over: bool,
     held: HashSet<&'static str>,
     keys: HashMap<KeyCode, String>,
@@ -65,20 +97,30 @@ impl WheelNotches {
     }
 }
 
-fn ui_point(pixel: [f32; 2], size: (u32, u32)) -> Option<(f32, f32)> {
+fn ui_point(pixel: [f32; 2], size: (u32, u32), widescreen: bool) -> Option<(f32, f32)> {
     if size.0 == 0 || size.1 == 0 || !pixel.iter().all(|v| v.is_finite()) {
         return None;
     }
     let seam = size.1 as f32 / 768.;
-    Some((pixel[0] / seam, 768. - pixel[1] / seam))
+    let screen = super::source_config::UiScreen::of(
+        myth::math::Vec2::new(size.0 as f32, size.1 as f32),
+        widescreen,
+    );
+    let at = screen.point(myth::math::Vec2::from_array(pixel));
+    Some((at.x / seam, 768. - at.y / seam))
 }
 pub(super) fn hit(script: &UiScript, pixel: [f32; 2], size: (u32, u32)) -> bool {
-    ui_point(pixel, size)
+    ui_point(pixel, size, super::SourceUiConfig::read(script).widescreen)
         .and_then(|(x, y)| script.hit_test(x, y))
         .is_some_and(|id| !script.is_world_frame(id))
 }
 
 impl InputFeed {
+    pub fn reseat(&mut self, size: (u32, u32), widescreen: bool) {
+        self.pointer = self
+            .pointer_pixel
+            .and_then(|p| ui_point(p, size, widescreen));
+    }
     pub fn take_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.errors)
     }
@@ -106,6 +148,7 @@ impl InputFeed {
         s.pointer_left_hover();
         s.pointer_left_window();
         self.pointer = None;
+        self.pointer_pixel = None;
         self.over = false;
         self.held.clear();
     }
@@ -128,7 +171,8 @@ impl InputFeed {
     pub fn event(&mut self, s: &mut UiScript, event: &WindowEvent, size: (u32, u32)) -> bool {
         match event {
             WindowEvent::CursorMoved { position, .. } => {
-                self.pointer = ui_point([position.x as f32, position.y as f32], size);
+                self.pointer_pixel = Some([position.x as f32, position.y as f32]);
+                self.reseat(size, super::SourceUiConfig::read(s).widescreen);
                 self.refresh(s);
                 self.over()
             }

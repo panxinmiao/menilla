@@ -1,6 +1,7 @@
 use super::*;
 impl<H: UiHost> StockUi<H> {
     pub(super) fn rebuild_draws(&mut self) {
+        self.sync_source_cvars();
         self.draws.clear();
         self.draws.extend_from_slice(&self.world_text);
         self.model_requests.clear();
@@ -59,13 +60,17 @@ impl<H: UiHost> StockUi<H> {
             return;
         }
         let seam = self.size.1 as f32 / 768.;
-        let r = [
+        let screen = self.source_screen();
+        let stretch = screen.stretch;
+        let source_r = [
             rect.left * seam,
             (768. - rect.top) * seam,
             rect.right * seam,
             (768. - rect.bottom) * seam,
         ];
-        let clip = q
+        let stretched = |r: [f32; 4]| [r[0] * stretch, r[1], r[2] * stretch, r[3]];
+        let r = stretched(source_r);
+        let source_clip = q
             .clip
             .map(|c| {
                 [
@@ -75,7 +80,8 @@ impl<H: UiHost> StockUi<H> {
                     (768. - c.bottom) * seam,
                 ]
             })
-            .unwrap_or([0., 0., self.size.0 as f32, self.size.1 as f32]);
+            .unwrap_or([0., 0., screen.size.x, screen.size.y]);
+        let clip = stretched(source_clip);
         let owner = self.script.quad_owner_name(q.target).unwrap_or_default();
         match q.content {
             QuadContent::Frame => {
@@ -160,13 +166,17 @@ impl<H: UiHost> StockUi<H> {
                 link_owner,
             } => {
                 let dpi = self.font_dpi;
-                let text_rect =
-                    source_text::Rect::new(r[0] / dpi, r[1] / dpi, r[2] / dpi, r[3] / dpi);
+                let text_rect = source_text::Rect::new(
+                    source_r[0] / dpi,
+                    source_r[1] / dpi,
+                    source_r[2] / dpi,
+                    source_r[3] / dpi,
+                );
                 let text_clip = source_text::Rect::new(
-                    clip[0] / dpi,
-                    clip[1] / dpi,
-                    clip[2] / dpi,
-                    clip[3] / dpi,
+                    source_clip[0] / dpi,
+                    source_clip[1] / dpi,
+                    source_clip[2] / dpi,
+                    source_clip[3] / dpi,
                 );
                 let mut glyphs = Vec::new();
                 let text_seam = self.text_seam();
@@ -210,7 +220,12 @@ impl<H: UiHost> StockUi<H> {
                     let p = glyph.rect;
                     let c = glyph.clip.unwrap_or(text_clip);
                     self.quad(
-                        [p.min.x * dpi, p.min.y * dpi, p.max.x * dpi, p.max.y * dpi],
+                        [
+                            p.min.x * dpi * stretch,
+                            p.min.y * dpi,
+                            p.max.x * dpi * stretch,
+                            p.max.y * dpi,
+                        ],
                         glyph.uv.corners,
                         [glyph.color; 4],
                         if glyph.texture.is_some() {
@@ -221,18 +236,40 @@ impl<H: UiHost> StockUi<H> {
                         glyph.blend,
                         false,
                         false,
-                        [c.min.x * dpi, c.min.y * dpi, c.max.x * dpi, c.max.y * dpi],
+                        [
+                            c.min.x * dpi * stretch,
+                            c.min.y * dpi,
+                            c.max.x * dpi * stretch,
+                            c.max.y * dpi,
+                        ],
                     );
                 }
             }
-            QuadContent::Minimap { .. } => self.minimap(r, clip, q.alpha),
+            QuadContent::Minimap { .. } => {
+                let first = self.draws.len();
+                self.minimap(source_r, source_clip, q.alpha);
+                for draw in &mut self.draws[first..] {
+                    for corner in &mut draw.corners {
+                        corner[0] *= stretch;
+                    }
+                    draw.clip[0] *= stretch;
+                    draw.clip[2] *= stretch;
+                    if let Some(circle) = &mut draw.circle_rect {
+                        circle[0] *= stretch;
+                        circle[2] *= stretch;
+                    }
+                }
+            }
             QuadContent::ModelPane { .. } if owner == "CharacterModelFrame" => {
                 self.character_rect = Some(egui::Rect::from_min_max(
                     egui::pos2(r[0], r[1]),
                     egui::pos2(r[2], r[3]),
                 ));
                 if self.render.has_character_preview() {
-                    let preview = character_preview_rect(r, self.character_reserved_fraction);
+                    let mut preview =
+                        character_preview_rect(source_r, self.character_reserved_fraction);
+                    preview[0] *= stretch;
+                    preview[2] *= stretch;
                     // Insert at the model's original position in the FrameXML
                     // draw list. Its child controls and later tooltip strata
                     // consequently remain above the live model.
@@ -283,14 +320,14 @@ impl<H: UiHost> StockUi<H> {
                     return;
                 };
                 let size = [
-                    (r[2] - r[0]).ceil().max(1.) as u32,
-                    (r[3] - r[1]).ceil().max(1.) as u32,
+                    (source_r[2] - source_r[0]).ceil().max(1.) as u32,
+                    (source_r[3] - source_r[1]).ceil().max(1.) as u32,
                 ];
                 if size.iter().any(|&n| n > 2048) || self.model_requests.len() >= 512 {
                     return;
                 }
                 let slot = self.model_requests.len();
-                let aspect = self.size.0 as f32 / self.size.1.max(1) as f32;
+                let aspect = self.source_screen().aspect;
                 self.model_requests.push(source_models::Request {
                     model: asset,
                     handle,

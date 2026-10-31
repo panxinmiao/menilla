@@ -3,6 +3,7 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use crate::environment_data::TerrainGeometry;
 use benilla_formats::{triangle_z_at, world_to_tile, CHUNK_SIZE, TILE_SIZE};
+use glam::Vec3;
 use std::collections::HashMap;
 
 pub(super) struct TerrainIndex {
@@ -17,6 +18,9 @@ impl TerrainIndex {
         Self { tiles }
     }
     pub fn height_at(&self, chunks: &[TerrainGeometry], wow: [f32; 3]) -> Option<f32> {
+        self.sample_at(chunks, wow).map(|hit| hit.0)
+    }
+    pub fn sample_at(&self, chunks: &[TerrainGeometry], wow: [f32; 3]) -> Option<(f32, Vec3)> {
         let (tx, ty) = world_to_tile(wow[0], wow[1]);
         let ids = self.tiles.get(&(tx as i32, ty as i32))?;
         // Same fast full-tile chunk selection as formats::terrain::chunk_at.
@@ -25,10 +29,10 @@ impl TerrainIndex {
             let row = (nw[0] - wow[0]) / CHUNK_SIZE;
             let col = (nw[1] - wow[1]) / CHUNK_SIZE;
             if (0.0..16.0).contains(&row) && (0.0..16.0).contains(&col) {
-                return chunk_height_at(&chunks[ids[row as usize * 16 + col as usize]], wow);
+                return chunk_sample_at(&chunks[ids[row as usize * 16 + col as usize]], wow);
             }
         }
-        ids.iter().find_map(|&i| chunk_height_at(&chunks[i], wow))
+        ids.iter().find_map(|&i| chunk_sample_at(&chunks[i], wow))
     }
 
     /// Pinned terrain_stream/queries::doodad_ground_shade on resident raw
@@ -70,7 +74,7 @@ fn chunk_shadow_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<bool> {
     let col = ((east * 64.) as usize).min(63);
     Some(shadow.get(row * 64 + col).copied().unwrap_or(0) >= 128)
 }
-fn chunk_height_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<f32> {
+fn chunk_sample_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<(f32, Vec3)> {
     let nw = *chunk.positions.first()?;
     let south = (nw[0] - wow[0]) / TILE_SIZE * 16.0;
     let east = (nw[1] - wow[1]) / TILE_SIZE * 16.0;
@@ -95,7 +99,7 @@ fn chunk_height_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<f32> {
             [p(ctr), p(tr), p(tl)],
         ]
         .iter()
-        .find_map(|tri| triangle_z_at(tri, wow[0], wow[1]));
+        .find_map(|tri| triangle_sample(tri, wow));
     }
     chunk.indices.as_chunks::<3>().0.iter().find_map(|t| {
         let tri = [
@@ -103,6 +107,18 @@ fn chunk_height_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<f32> {
             *chunk.positions.get(t[1] as usize)?,
             *chunk.positions.get(t[2] as usize)?,
         ];
-        triangle_z_at(&tri, wow[0], wow[1])
+        triangle_sample(&tri, wow)
     })
+}
+
+// WorldCollision::ray_body's source one-sided facing gate. The height and
+// normal are from one authored triangle, not a resampled heightfield gradient.
+pub(super) fn triangle_sample(tri: &[[f32; 3]; 3], wow: [f32; 3]) -> Option<(f32, Vec3)> {
+    let axis = |p: [f32; 3]| Vec3::new(-p[1], p[2], -p[0]);
+    let [a, b, c] = tri.map(axis);
+    let normal = (b - a).cross(c - a).normalize_or_zero();
+    if normal.dot(Vec3::NEG_Y) > f32::from_bits(0xb727_c5ac) {
+        return None;
+    }
+    triangle_z_at(tri, wow[0], wow[1]).map(|height| (height, normal))
 }

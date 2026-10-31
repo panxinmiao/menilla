@@ -14,6 +14,8 @@ pub const CAMERA_PROBE_RADIUS: f32 = 0.3;
 pub struct CollisionWorld {
     solid: Option<TriMesh>,
     body: Option<TriMesh>,
+    // Physical doodad hulls support body probes, never mouse occlusion.
+    m2_body: Option<TriMesh>,
     water: Option<TriMesh>,
     pub counts: [usize; 3],
 }
@@ -65,10 +67,13 @@ impl CollisionWorld {
         body_statics: &[[Vec3; 3]],
     ) -> anyhow::Result<Self> {
         let mut solid = camera_statics.to_vec();
-        let mut body = body_statics.to_vec();
+        let mut body = Vec::new();
         let mut water = Vec::new();
         let Some(raw) = environment else {
-            return Self::new(solid, body, water);
+            let mut world = Self::new(solid, body, water)?;
+            world.m2_body = mesh(body_statics.to_vec())?;
+            world.counts[1] += body_statics.len();
+            return Ok(world);
         };
         raw.validate_transport()?;
         let at = |point| menilla_assets::wow_to_myth(point) - origin;
@@ -107,7 +112,10 @@ impl CollisionWorld {
                 }
             }
         }
-        Self::new(solid, body, water)
+        let mut world = Self::new(solid, body, water)?;
+        world.m2_body = mesh(body_statics.to_vec())?;
+        world.counts[1] += body_statics.len();
+        Ok(world)
     }
 
     pub fn new(
@@ -119,6 +127,7 @@ impl CollisionWorld {
         Ok(Self {
             solid: mesh(solid)?,
             body: mesh(body)?,
+            m2_body: None,
             water: mesh(water)?,
             counts,
         })
@@ -175,26 +184,27 @@ impl CameraCollision for CollisionWorld {
         }
     }
     fn ray_body(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
-        let mesh = self.body.as_ref()?;
         let ray = Ray::new(p(origin), p(direction));
         let end = p(origin + direction * max_distance);
         let swept = Aabb::new(ray.origin.min(end), ray.origin.max(end));
         let mut best = None;
         let mut best_toi = max_distance;
-        for id in mesh.bvh().intersect_aabb(&swept) {
-            let triangle = mesh.triangle(id);
-            let Some(normal) = triangle.normal() else {
-                continue;
-            };
-            if normal.dot(ray.dir) > f32::from_bits(0xb727_c5ac) {
-                continue;
-            }
-            let Some(hit) = triangle.cast_local_ray_and_get_normal(&ray, best_toi, true) else {
-                continue;
-            };
-            if hit.time_of_impact < best_toi {
-                best_toi = hit.time_of_impact;
-                best = Some(best_toi);
+        for mesh in self.body.iter().chain(self.m2_body.iter()) {
+            for id in mesh.bvh().intersect_aabb(&swept) {
+                let triangle = mesh.triangle(id);
+                let Some(normal) = triangle.normal() else {
+                    continue;
+                };
+                if normal.dot(ray.dir) > f32::from_bits(0xb727_c5ac) {
+                    continue;
+                }
+                let Some(hit) = triangle.cast_local_ray_and_get_normal(&ray, best_toi, true) else {
+                    continue;
+                };
+                if hit.time_of_impact < best_toi {
+                    best_toi = hit.time_of_impact;
+                    best = Some(best_toi);
+                }
             }
         }
         best
@@ -238,6 +248,10 @@ mod tests {
         assert_eq!(world.ray_pick(Vec3::Z * 10., Vec3::NEG_Z, 10.), Some(5.));
         let water = CollisionWorld::new(vec![], vec![], plane(5.)).unwrap();
         assert_eq!(water.ray_pick(Vec3::ZERO, Vec3::Z, 10.), None);
+        let hull = plane(5.);
+        let doodad = CollisionWorld::from_environment(None, Vec3::ZERO, &hull, &hull).unwrap();
+        assert_eq!(doodad.ray_body(Vec3::Z * 10., Vec3::NEG_Z, 10.), Some(5.));
+        assert_eq!(doodad.ray_pick(Vec3::ZERO, Vec3::Z, 10.), None);
     }
     #[test]
     fn source_ignores_outward_origin_penetration_but_keeps_inward_contact() {

@@ -1,0 +1,45 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/blob_shadow.rs",
+      "functions": "sync_shadows; update_shadows; Stand selection, alpha, draw rung and projection",
+      "sha256": "41934276baa5150a2a3e5c254ed00b8c6dda9c51bb3de5f7fcfe56281aa778fd"
+    },
+    {
+      "path": "crates/benilla-world/src/decal.rs",
+      "functions": "WorldDecal receiver and projection contract",
+      "sha256": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100"
+    },
+    {
+      "path": "crates/benilla-world/src/collision.rs",
+      "functions": "body_filter; GroundDecalSurface; camera/body audience separation",
+      "sha256": "d54fb2200ec58b224ca772dad4e5129c5844925326aa7fd41596b5fabdf5c1fa"
+    },
+    {
+      "path": "crates/benilla-world/src/collision/one_sided.rs",
+      "functions": "authored winding one-sided ray gate",
+      "sha256": "f4c082ab026485a6a0ce7584379444baee82292f49de6bdda60b965ad2f82a5b"
+    },
+    {
+      "path": "crates/benilla-world/src/sky_order.rs",
+      "functions": "Rung::RING; SHADOW_SORT; FOOTPRINT; WATER_BIAS",
+      "sha256": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+    }
+  ],
+  "receiver": "One cold SourceDecalReceivers BVH per SourceSceneState is shared by Arc with target ring and blob. FX rectangles query complete original ADT/WMO walk receivers including vertical/other-storey faces; the projection kernel retains its own vertical slab. Game navigation/support-sheet selection is not used or changed. Liquid, M2 and camera-only WMO are not decal receivers.",
+  "body_query": "Already-decoded physical M2 hulls join the shared physical ground query and camera body audience; camera-only WMO triangles remain excluded. A single ray produces height and actual authored face normal, source one-sided facing gate intact. Terrain tile index and WMO/M2 column grid are constructed at cold publication, never per frame. The camera host stores M2 hulls separately: ray_body includes them, but ray_pick keeps only ADT/WMO physical geometry; static M2 mouse occlusion remains the opaque rendered-batch kernel.",
+  "transport": "The existing camera Worker binary chunks add one bool per triangle (one byte in fixint bincode) and Header body_count, reusing geometry transfer rather than sending another copy. The resident receiver derives and validates separate camera/body vectors. No new Worker/MPQ reads or broad source scan.",
+  "blob": "SourceBlobShadows consumes actual published model/root, resolved source Stand sequence bounds, inherited host/body admission and RenderAlpha. It reuses SourceBlobShadow projection, clamp, ramp, cache thresholds and no-Stand/degenerate/transparent rules. Weak per-model bounds cache avoids repeated policy parsing and address reuse. Mount bounds remain an optional actual input; the Game has no mount input and supplies None.",
+  "batching": "Visible shadow owners retain their original stable source depth order within one indexed geometry batch sharing texture/state in the disjoint SHADOW_SORT=-52000 pre-water band. Multiply uses existing c.rgb*c.a with DST/ONE_MINUS_SRC_ALPHA, no depth write, source DECAL_RASTER32768, no lighting/fog/gamma decode. Target ring RING=-54000 and water=-20000 remain distinct. No new renderer or per-NPC draw call.",
+  "texture": {
+    "path": "textures/shadowblob.blp",
+    "bytes": 2709,
+    "sha256": "a77fb66736c83f91bcf5b28b0e5a30b3be48caee7a0e5adda74236fa0b2506a6",
+    "availability": "Already in production-verified da2035e7 candidate inventory; no new bundle members or runtime recovery"
+  },
+  "upstream_limit": "The source blob second-stage combine remains untraced upstream; the existing inferred vertical alpha ramp is retained, not claimed fully recovered.",
+  "validation": "Existing ground-ray fixture extended for M2 winner/normal/backface and camera-only exclusion; one receiver-rectangle fixture covers vertical and other-storey faces; existing bounded Worker roundtrip now preserves mixed audience flags. Parent owns serial builds/tests and Native/Web load smoke; no benchmark or test matrix.",
+  "viewer_boundary": "Standalone WorldView currently publishes M2 render batches, rig and authored bounds but retains no decoded physical M2 CollisionMesh. It continues ADT/WMO physical ground queries; no hull is fabricated from render bounds or meshes and no extra MPQ geometry reread is introduced by this node."
+}

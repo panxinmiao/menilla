@@ -215,6 +215,7 @@ pub struct MusicController {
     glue_requested: bool,
     glue_retry_at: f64,
     automatic_enabled: bool,
+    zone_music_no_delay: bool,
     opening: Vec<Opening>,
     serial: u64,
     intro_last: HashMap<u32, f64>,
@@ -261,6 +262,7 @@ impl MusicController {
             glue_requested: false,
             glue_retry_at: 0.,
             automatic_enabled: true,
+            zone_music_no_delay: false,
             opening: vec![],
             serial: 0,
             intro_last: HashMap::new(),
@@ -357,6 +359,7 @@ impl MusicController {
                 self.areas.zone_music(self.schedule.row),
                 phase(minute),
                 self.now,
+                self.zone_music_no_delay,
             );
         }
         let busy = self.zone.is_some()
@@ -376,6 +379,12 @@ impl MusicController {
         self.lua_path.is_some()
             || self.lua_waiting.is_some()
             || self.opening.iter().any(|p| p.slot == Slot::Lua)
+    }
+
+    /// Source Loop Music affects only the next natural EOF, not an existing
+    /// authored gap or the separate six-second PlayMusic/StopMusic deadline.
+    pub fn set_zone_music_no_delay(&mut self, enabled: bool) {
+        self.zone_music_no_delay = enabled;
     }
 
     /// Diagnostic isolation: explicit Lua music remains usable while zone music

@@ -28,6 +28,7 @@ pub struct ViewerAudio {
     models: model_events::ModelSounds,
     listener: myth::prelude::Vec3,
     volumes: HashMap<VoiceId, f32>,
+    applied_gains: Option<menilla_world::sound::host::SoundGains>,
 }
 
 impl ViewerAudio {
@@ -56,6 +57,7 @@ impl ViewerAudio {
             models: Default::default(),
             listener: myth::prelude::Vec3::ZERO,
             volumes: HashMap::new(),
+            applied_gains: None,
         })
     }
 
@@ -189,6 +191,26 @@ impl ViewerAudio {
     pub fn set_listener(&mut self, position: [f32; 3], orientation: [f32; 4]) {
         self.listener = position.into();
         self.engine.set_listener(position, orientation);
+    }
+
+    /// The standalone viewer has no embodied mover; its complete camera pose is
+    /// the source fallback. Source CVars still share the same output policy.
+    pub fn sync_source_cvars(&mut self, script: &benilla_ui::script::UiScript, focused: bool) {
+        let config = menilla_world::sound::host::SourceSoundConfig::read(script);
+        let gains = config.gains(Default::default(), focused);
+        if self.applied_gains == Some(gains) {
+            return;
+        }
+        self.engine.set_master_volume(gains.master);
+        for (bus, gain) in [
+            (Bus::Sfx, gains.sfx),
+            (Bus::Music, gains.music),
+            (Bus::Ambience, gains.ambience),
+            (Bus::Ui, gains.ui),
+        ] {
+            self.engine.set_bus_volume(bus, gain);
+        }
+        self.applied_gains = Some(gains);
     }
 
     pub fn update(&mut self, dt: f32) {

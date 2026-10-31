@@ -3,6 +3,7 @@
 pub mod chain;
 pub mod geometry;
 pub mod ground;
+pub mod model_events;
 pub mod prepare;
 pub mod recursive;
 pub mod routing;
@@ -74,62 +75,67 @@ impl Model {
             .map_or(1., |a| a.duration.max(0.02))
     }
     pub fn clock(&self, i: &InstanceSource) -> (Option<&ModelAnimation>, f32) {
-        if let Some(clock) = i.object_clock {
-            let clip = clock
+        let clock = self.model_clock(i);
+        (clock.clip, clock.time)
+    }
+    /// Rendering and marker crossing read the same resolved owner clock.
+    fn model_clock(&self, i: &InstanceSource) -> model_events::ModelClock<'_> {
+        let clock = model_events::ModelClock::new;
+        if let Some(object) = i.object_clock {
+            let clip = object
                 .slot
-                .and_then(|slot| self.animations.iter().find(|clip| clip.seq_index == slot));
-            let age = if clock.frozen { 0. } else { i.age };
-            return (
+                .and_then(|slot| self.animations.iter().find(|c| c.seq_index == slot));
+            return clock(
                 clip,
-                clip.map_or(age, |clip| sequence_time(age, clip.duration, clip.looping)),
+                if object.frozen { 0. } else { i.age },
+                clip.is_some_and(|c| c.looping),
+                0,
             );
         }
-        // benilla CMissile owns one sequence, not CEffect's Birth/Hold/Decay stages.
-        // InFlight 144 wins where present; otherwise Stand/first, respecting its M2 loop bit.
-        // In particular a clamping flight must not re-arm its burst tracks every second.
+        // CMissile owns one sequence; its real flight freezes on destruction.
         if i.stage == Stage::Missile {
-            let flight = self
+            let clip = self
                 .clip(144)
                 .or_else(|| self.clip(0))
                 .or_else(|| self.animations.first());
-            let age = if i.decay_age.is_some() {
-                i.duration
-            } else {
-                i.age
-            };
-            return (
-                flight,
-                flight.map_or(age, |a| sequence_time(age, a.duration, a.looping)),
+            return clock(
+                clip,
+                if i.decay_age.is_some() {
+                    i.duration
+                } else {
+                    i.age
+                },
+                clip.is_some_and(|c| c.looping),
+                1,
             );
         }
         if let Some(t) = i.decay_age {
             if let Some(decay) = self.clip(159) {
-                return (Some(decay), t);
+                return model_events::ModelClock {
+                    clip: Some(decay),
+                    time: t,
+                    phase: t,
+                    looping: false,
+                    arm: 2,
+                };
             }
-            // Orphan particles drain in the last owner pose; there is no bind-pose snap.
             let birth = self.clip(0).or_else(|| self.animations.first());
-            return (
-                birth,
-                birth.map_or(i.duration, |a| i.duration.min(a.duration)),
-            );
+            return clock(birth, i.duration, false, 2);
         }
         let birth = self.clip(0).or_else(|| self.animations.first());
         if (i.stage == Stage::State || i.hold_birth) && i.age >= self.birth_span() {
             if let Some(hold) = self.clip(158) {
-                return (
-                    Some(hold),
-                    (i.age - self.birth_span()).rem_euclid(hold.duration.max(0.01)),
-                );
+                return clock(Some(hold), i.age - self.birth_span(), true, 3);
             }
         }
-        let t = birth.map_or(i.age, |a| {
-            if a.looping || matches!(i.stage, Stage::Precast | Stage::Channel | Stage::Area) {
-                i.age.rem_euclid(a.duration.max(0.01))
-            } else {
-                i.age.min(a.duration)
-            }
-        });
-        (birth, t)
+        clock(
+            birth,
+            i.age,
+            birth.is_some_and(|c| {
+                c.looping || matches!(i.stage, Stage::Precast | Stage::Channel | Stage::Area)
+            }),
+            4,
+        )
     }
     pub fn has_live_decay(&self, i: &InstanceSource) -> bool {
         i.stage != Stage::Missile

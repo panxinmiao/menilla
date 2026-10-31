@@ -1,5 +1,5 @@
 //! M2/WMO loading keeps benilla's parsers and material state; only publication uses Myth.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, ModelAnimation, RenderSubmesh, Skeleton};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 use myth::{
@@ -24,11 +24,34 @@ use crate::{
     surface_material::WowSurfaceMaterial,
 };
 
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct UnitDisplayFacts {
+    pub display_id: u32,
+    pub base_alpha: f32,
+    pub footstep_shake: Option<u32>,
+    pub death_thud_shake: Option<u32>,
+}
+
+impl Default for UnitDisplayFacts {
+    fn default() -> Self {
+        Self {
+            display_id: 0,
+            base_alpha: 1.,
+            footstep_shake: None,
+            death_thud_shake: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ModelSourceInfo {
     pub batch_groups: Vec<Option<u16>>,
     pub bounds: Option<benilla_formats::M2Bounds>,
     pub markers: Vec<benilla_formats::EventMarker>,
+    /// M2 GlobalModelFlags & 3: source pitch/pitch+roll dispatch.
+    pub terrain_tilt: u8,
+    /// Unit/display data is supplied once beside the decoded source model.
+    pub display: Option<UnitDisplayFacts>,
     pub particles: Arc<[benilla_formats::ParticleEmitterDef]>,
     pub ribbons: Arc<[benilla_formats::RibbonEmitterDef]>,
 }
@@ -37,11 +60,36 @@ impl ModelSourceInfo {
         Ok(Self {
             bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
             markers: benilla_formats::parse_m2_event_markers(bytes)?,
+            terrain_tilt: (u32::from_le_bytes(
+                bytes
+                    .get(0x10..0x14)
+                    .context("M2 GlobalModelFlags truncated")?
+                    .try_into()?,
+            ) & 3) as u8,
+            display: None,
             particles: benilla_formats::parse_m2_particle_emitters(bytes)?.into(),
             ribbons: benilla_formats::parse_m2_ribbon_emitters(bytes)?.into(),
             batch_groups: Vec::new(),
         })
     }
+}
+
+/// Cold display facts follow the current display, never the M2 cache key.
+/// `CreatureModelAlpha` is the base of the source aura-alpha product.
+pub fn set_unit_display_metadata(
+    model: &mut crate::DecodedModel,
+    creatures: &benilla_formats::CreatureCatalog,
+    display_id: u32,
+) {
+    let source = model
+        .source_info
+        .get_or_insert_with(|| Arc::new(ModelSourceInfo::default()));
+    Arc::make_mut(source).display = Some(UnitDisplayFacts {
+        display_id,
+        base_alpha: creatures.display_base_alpha(display_id).unwrap_or(1.),
+        footstep_shake: creatures.footstep_shake(display_id),
+        death_thud_shake: creatures.death_thud_shake(display_id),
+    });
 }
 
 /// Metadata keeps file sequence identity independently of Myth's clip names.
@@ -470,7 +518,9 @@ pub fn publish_decoded_model(
         .or_else(|| model.metadata["source"].as_str())
         .or_else(|| model.metadata["identity"].as_str())
         .unwrap_or("decoded_model");
-    let animations: Vec<&ModelAnimation> = raw.map_or_else(Vec::new, |r| r.animations.iter().map(AsRef::as_ref).collect());
+    let animations: Vec<&ModelAnimation> = raw.map_or_else(Vec::new, |r| {
+        r.animations.iter().map(AsRef::as_ref).collect()
+    });
     let globals = raw.map_or_else(Vec::new, |r| r.globals.clone());
     let bounds = model
         .metadata
@@ -756,11 +806,9 @@ pub fn decode_model(
     )?;
     decoded.metadata["menilla_idle_animation"] = serde_json::json!(idle);
     decoded.metadata["source"] = serde_json::json!(path);
-    decoded.metadata["source_archive"] = serde_json::json!(
-        chain
-            .find_file_archive(path)
-            .map(|p| p.display().to_string())
-    );
+    decoded.metadata["source_archive"] = serde_json::json!(chain
+        .find_file_archive(path)
+        .map(|p| p.display().to_string()));
     decoded.source_info = Some(Arc::new(source));
     let resolved = benilla_formats::m2_file_name(path);
     if let Some(resolved) = resolved {

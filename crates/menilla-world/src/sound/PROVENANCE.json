@@ -12,5 +12,23 @@
       "sha256": "cec4e51964d0596953ee2283019ea53e6951fdfb2ca602bf6f6b0e3bcb0ce227"
     }
   ],
-  "adaptation": "Existing menilla-app Myth emitter pool moved without pool algorithm changes; shared model-event owner keys and output callbacks replace viewer-only state; marker and pool clocks remain caller-owned."
+  "adaptation": "Existing menilla-app Myth emitter pool moved without pool algorithm changes; shared model-event owner keys and output callbacks replace viewer-only state; marker and pool clocks remain caller-owned.",
+  "source_cvar_host": {
+    "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "sources": [
+      {
+        "path": "crates/benilla-app/src/sound/mod.rs",
+        "sha256": "2ea54ba092ec52a9aa988850edee0fb63981aa53fddee4f9a5426de6f72074f1"
+      },
+      {
+        "path": "crates/benilla-app/src/sound/zone.rs",
+        "sha256": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a"
+      },
+      {
+        "path": "crates/benilla-app/src/player/camera.rs",
+        "sha256": "6b168fb679457d3aeef2e966d5129b4d8f47027719e05e1567d34a54d4efaff6"
+      }
+    ],
+    "adaptation": "Read-only source volume/enables/background/listener/Loop Music snapshot. A character listener uses actual feet, facing and canonical model pivot height/rendered scale; cinematic/no seated mover selects the complete camera pose. Product saved volume settings remain explicit extra gains. Retains fixed benilla output-mute deviations for MasterSoundEffects, EnableMusic and inactive-window new starts: voice cursors/selection continue silently; no stop/re-pick is claimed. Loop Music removes only the same-zone natural EOF gap. This node does not add error speech/emote dispatch, reverb/EAX or a configurable output limiter."
+  }
 }

@@ -26,6 +26,7 @@ pub(super) struct SourceState {
     audio: Vec<CastAnimationEvent>,
     sounds: Vec<CastAnimationEvent>,
     footsteps: Vec<CastAnimationEvent>,
+    model_shakes: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
 }
@@ -83,6 +84,7 @@ impl ActorPoseHandle {
             audio: vec![],
             sounds: vec![],
             footsteps: vec![],
+            model_shakes: vec![],
             missile: vec![],
             overlays: vec![],
         });
@@ -153,6 +155,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_model_shakes(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.model_shakes)
+    }
     pub(super) fn drain_footsteps(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.footsteps)
     }
@@ -205,178 +210,200 @@ impl PoseBehavior {
         let Some(mut source) = state.source_driver.take() else {
             return false;
         };
-        let result =
-            (|| -> Result<()> {
-                let mixer = scene
-                    .animation_mixers
-                    .get(self.root)
-                    .context("source hero mixer absent")?;
-                let mut locals = math::rest_locals(&self.source.skeleton);
-                let mut plain = locals.clone();
-                source.overlays.clear();
-                let mut material: Option<(usize, f32, f32, String)> = None;
-                let mut count = 0;
-                for node in &source.pose_nodes {
-                    let binding = source
-                        .bindings
-                        .get(node)
-                        .context("source pose lane absent")?;
-                    let action = mixer
-                        .get_action(&binding.action)
-                        .context("source hero action absent")?;
-                    if !action.enabled || action.weight <= 0. {
-                        continue;
-                    }
-                    let clip = self
-                        .source
-                        .animations
-                        .iter()
-                        .find(|clip| clip.seq_index == binding.sequence)
-                        .context("raw source sequence absent")?;
-                    let sampled = sample_locals(&self.source.skeleton, clip, action.time);
-                    for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
-                        if !binding.masked || self.source.upper_mask[index] {
-                            local.accumulate(sample, action.weight);
-                        }
-                        if !binding.masked {
-                            plain[index].accumulate(sample, action.weight);
-                        }
-                    }
-                    if binding.masked {
-                        source.overlays.push((action.time, action.weight));
-                    } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
-                        material = Some((
-                            binding.sequence,
-                            action.time,
-                            action.weight,
-                            binding.action.clone(),
-                        ));
-                    }
-                    count += 1;
+        let result = (|| -> Result<()> {
+            let mixer = scene
+                .animation_mixers
+                .get(self.root)
+                .context("source hero mixer absent")?;
+            let mut locals = math::rest_locals(&self.source.skeleton);
+            let mut plain = locals.clone();
+            source.overlays.clear();
+            let mut material: Option<(usize, f32, f32, String)> = None;
+            let mut count = 0;
+            for node in &source.pose_nodes {
+                let binding = source
+                    .bindings
+                    .get(node)
+                    .context("source pose lane absent")?;
+                let action = mixer
+                    .get_action(&binding.action)
+                    .context("source hero action absent")?;
+                if !action.enabled || action.weight <= 0. {
+                    continue;
                 }
-                if count == 0 {
-                    return Ok(());
-                }
-                if let Some(previous) = &state.previous_animated {
-                    for ((local, base), previous) in locals.iter_mut().zip(&mut plain).zip(previous)
-                    {
-                        local.keep_unkeyed(previous);
-                        base.keep_unkeyed(previous);
-                    }
-                }
-                math::apply_globals(&mut locals, &self.source.globals, source.time);
-                math::apply_globals(&mut plain, &self.source.globals, source.time);
-                state.previous_animated = Some(locals.clone());
-                math::apply_twist(&self.source.skeleton, &mut locals, state.yaw_gap);
-                let view = if self
+                let clip = self
                     .source
-                    .skeleton
-                    .bones
+                    .animations
                     .iter()
-                    .any(|b| b.billboard.is_some())
-                {
-                    Some((
-                        scene
-                            .world_transform(self.root)
-                            .context("source hero root missing")?,
-                        self.camera
-                            .lock()
-                            .expect("actor camera poisoned")
-                            .and_then(|camera| camera.world(scene))
-                            .context("source hero billboard camera missing")?,
-                    ))
-                } else {
-                    None
-                };
-                let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
-                let base_models = math::compose_with_view(&self.source.skeleton, &plain, view)?;
-                state.lower_error = state.lower_error.max(
-                    models
-                        .iter()
-                        .zip(base_models)
-                        .enumerate()
-                        .filter(|(i, _)| !self.source.upper_mask[*i])
-                        .map(|(_, (a, b))| matrix_error(*a, b))
-                        .fold(0., f32::max),
-                );
-                // Source fire_anim_events owns independent base/overlay memories.
-                // A newly accepted base shot must never be sampled on an older upper
-                // shot's clock. Wound blend tracks are intentionally absent here.
-                for track in &source.event_tracks {
-                    let action = mixer
-                        .get_action(&track.action)
-                        .context("source live event action missing")?;
-                    let mut markers = source.markers[usize::from(track.overlay)]
-                        .sample_source_track(&track.clip, &track.action, action, true);
-                    for marker in &mut markers {
-                        if let Some((_, attack, instance)) = source.identities.get(&track.action) {
-                            marker.attack_id = *attack;
-                            marker.instance = *instance;
-                        }
+                    .find(|clip| clip.seq_index == binding.sequence)
+                    .context("raw source sequence absent")?;
+                let sampled = sample_locals(&self.source.skeleton, clip, action.time);
+                for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
+                    if !binding.masked || self.source.upper_mask[index] {
+                        local.accumulate(sample, action.weight);
                     }
-                    source.sounds.extend(
+                    if !binding.masked {
+                        plain[index].accumulate(sample, action.weight);
+                    }
+                }
+                if binding.masked {
+                    source.overlays.push((action.time, action.weight));
+                } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
+                    material = Some((
+                        binding.sequence,
+                        action.time,
+                        action.weight,
+                        binding.action.clone(),
+                    ));
+                }
+                count += 1;
+            }
+            if count == 0 {
+                return Ok(());
+            }
+            if let Some(previous) = &state.previous_animated {
+                for ((local, base), previous) in locals.iter_mut().zip(&mut plain).zip(previous) {
+                    local.keep_unkeyed(previous);
+                    base.keep_unkeyed(previous);
+                }
+            }
+            math::apply_globals(&mut locals, &self.source.globals, source.time);
+            math::apply_globals(&mut plain, &self.source.globals, source.time);
+            state.previous_animated = Some(locals.clone());
+            math::apply_twist(&self.source.skeleton, &mut locals, state.yaw_gap);
+            let view = if self
+                .source
+                .skeleton
+                .bones
+                .iter()
+                .any(|b| b.billboard.is_some())
+            {
+                Some((
+                    crate::runtime::source_visibility::live_world(
+                        scene,
+                        state.conform_carrier.unwrap_or(self.root),
+                    )
+                    .context("source hero root missing")?,
+                    self.camera
+                        .lock()
+                        .expect("actor camera poisoned")
+                        .and_then(|camera| camera.world(scene))
+                        .context("source hero billboard camera missing")?,
+                ))
+            } else {
+                None
+            };
+            let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
+            let base_models = math::compose_with_view(&self.source.skeleton, &plain, view)?;
+            state.lower_error = state.lower_error.max(
+                models
+                    .iter()
+                    .zip(base_models)
+                    .enumerate()
+                    .filter(|(i, _)| !self.source.upper_mask[*i])
+                    .map(|(_, (a, b))| matrix_error(*a, b))
+                    .fold(0., f32::max),
+            );
+            // Source fire_anim_events owns independent base/overlay memories.
+            // A newly accepted base shot must never be sampled on an older upper
+            // shot's clock. Wound blend tracks are intentionally absent here.
+            for track in &source.event_tracks {
+                let action = mixer
+                    .get_action(&track.action)
+                    .context("source live event action missing")?;
+                let mut markers = source.markers[usize::from(track.overlay)].sample_source_track(
+                    &track.clip,
+                    &track.action,
+                    action,
+                    true,
+                );
+                for marker in &mut markers {
+                    if let Some((_, attack, instance)) = source.identities.get(&track.action) {
+                        marker.attack_id = *attack;
+                        marker.instance = *instance;
+                    }
+                }
+                source.sounds.extend(
+                    markers
+                        .iter()
+                        .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
+                        .cloned(),
+                );
+                // Visual feet/death are independent; $DTH survives the
+                // attack/alive gate and is never fabricated from $FSD.
+                source.model_shakes.extend(
+                    markers
+                        .iter()
+                        .filter(|event| {
+                            crate::runtime::source_model_shakes::is_shake_event(&event.ident)
+                        })
+                        .cloned(),
+                );
+                // Death/idle source sounds share the actual event crossing,
+                // while the accepted-attack queues retain their alive gate.
+                if state.alive {
+                    // fire_anim_events scans the actual base and overlay crossings;
+                    // $FSD owns its independent drain, without a second seek cursor.
+                    source.footsteps.extend(
                         markers
                             .iter()
-                            .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
+                            .filter(|event| event.ident == *b"$FSD")
                             .cloned(),
                     );
-                    // Death/idle source sounds share the actual event crossing,
-                    // while the accepted-attack queues retain their alive gate.
-                    if state.alive {
-                        // fire_anim_events scans the actual base and overlay crossings;
-                        // $FSD owns its independent drain, without a second seek cursor.
-                        source.footsteps.extend(
-                            markers
-                                .iter()
-                                .filter(|event| event.ident == *b"$FSD")
-                                .cloned(),
-                        );
-                        source
-                            .audio
-                            .extend(markers.iter().filter(|e| e.attack_id != 0 || matches!(&e.ident,
-                                b"$CSS" | b"$AH0" | b"$AH1" | b"$AH2" | b"$AH3" | b"$CAH")).cloned());
-                        source.missile.extend(markers);
-                    }
-                }
-                if let Some(action) = source
-                    .action
-                    .as_ref()
-                    .and_then(|name| mixer.get_action(name))
-                {
-                    source.live = state.alive && !action.is_finished();
-                    source.ended |= action.is_finished();
-                }
-                let c = math::basis();
-                let ci = c.inverse();
-                for (i, &node) in self.joints.iter().enumerate() {
-                    let matrix = c * imported_local(&models, self.parents[i], i) * ci;
-                    let (scale, rotation, position) =
-                        decompose_safe(matrix, self.previous_rotations[i]);
-                    ensure!(
-                        scale.is_finite() && rotation.is_finite() && position.is_finite(),
-                        "source hero bone {i} nonfinite"
+                    source.audio.extend(
+                        markers
+                            .iter()
+                            .filter(|e| {
+                                e.attack_id != 0
+                                    || matches!(
+                                        &e.ident,
+                                        b"$CSS" | b"$AH0" | b"$AH1" | b"$AH2" | b"$AH3" | b"$CAH"
+                                    )
+                            })
+                            .cloned(),
                     );
-                    self.previous_rotations[i] = rotation;
-                    state.trs_error = state.trs_error.max(matrix_error(
-                        matrix,
-                        Mat4::from_scale_rotation_translation(scale, rotation, position),
-                    ));
-                    scene.edit_node_transform(node, |t| {
-                        t.position = position;
-                        t.rotation = rotation;
-                        t.scale = scale;
-                    });
-                    scene.set_node_local_affine_override(node, Some(Affine3A::from_mat4(matrix)));
+                    source.missile.extend(markers);
                 }
-                if let Some((sequence, time, _, name)) = material {
-                    state.material_sequence = Some((sequence, time));
-                    state.base = name;
-                }
-                state.frames += 1;
-                state.layered_frames += u64::from(!source.overlays.is_empty());
-                state.frame_dt = 0.;
-                Ok(())
-            })();
+            }
+            if let Some(action) = source
+                .action
+                .as_ref()
+                .and_then(|name| mixer.get_action(name))
+            {
+                source.live = state.alive && !action.is_finished();
+                source.ended |= action.is_finished();
+            }
+            let c = math::basis();
+            let ci = c.inverse();
+            for (i, &node) in self.joints.iter().enumerate() {
+                let matrix = c * imported_local(&models, self.parents[i], i) * ci;
+                let (scale, rotation, position) =
+                    decompose_safe(matrix, self.previous_rotations[i]);
+                ensure!(
+                    scale.is_finite() && rotation.is_finite() && position.is_finite(),
+                    "source hero bone {i} nonfinite"
+                );
+                self.previous_rotations[i] = rotation;
+                state.trs_error = state.trs_error.max(matrix_error(
+                    matrix,
+                    Mat4::from_scale_rotation_translation(scale, rotation, position),
+                ));
+                scene.edit_node_transform(node, |t| {
+                    t.position = position;
+                    t.rotation = rotation;
+                    t.scale = scale;
+                });
+                scene.set_node_local_affine_override(node, Some(Affine3A::from_mat4(matrix)));
+            }
+            if let Some((sequence, time, _, name)) = material {
+                state.material_sequence = Some((sequence, time));
+                state.base = name;
+            }
+            state.frames += 1;
+            state.layered_frames += u64::from(!source.overlays.is_empty());
+            state.frame_dt = 0.;
+            Ok(())
+        })();
         if let Err(error) = result {
             state.error = Some(format!("source driver pose: {error:#}"));
         }

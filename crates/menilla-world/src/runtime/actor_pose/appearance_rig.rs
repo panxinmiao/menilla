@@ -28,6 +28,9 @@ pub struct PreparedFootsteps {
     pub source_m2: String,
     pub display_id: u32,
     pub source_body: crate::runtime::source_footfall::Display,
+    /// Authoritative equipped Item.Material only; an appearance display is not an item.
+    #[serde(default)]
+    pub chest_material: Option<u32>,
 }
 
 /// One complete body contract. The pose, source event bones, attachments and
@@ -78,6 +81,9 @@ impl PreparedAppearanceRig {
             source_m2: path.into(),
             display_id,
             source_body,
+            chest_material: appearance.decoded.metadata["appearance"]["chest_material"]
+                .as_u64()
+                .and_then(|material| u32::try_from(material).ok()),
         };
         let attachments = menilla_assets::source_attachments::read(bytes, &pose.skeleton)?;
         let (markers, model_height) = endpoint_inputs(&appearance.decoded, &pose.skeleton);
@@ -260,6 +266,7 @@ impl PreparedAppearanceRig {
                 collision_height: Some(2.03125),
                 display_scale: Some(0.875),
             },
+            chest_material: None,
         };
         Arc::new(Self {
             fingerprint: "fixture-source".into(),

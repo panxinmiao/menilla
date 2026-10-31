@@ -1,6 +1,6 @@
 //! GroundDecalSurface backend: original raw terrain and WMO walking triangles.
 //! The BVH is an adapter broad phase only; it does not filter or modify faces.
-use super::{DecalFrame, DecalVertex, decal::clip_to_frame};
+use super::{decal::clip_to_frame, DecalFrame, DecalVertex};
 use benilla_formats::environment::RegionEnvironment;
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
@@ -158,6 +158,31 @@ impl SourceDecalReceivers {
     pub fn triangle_count(&self) -> usize {
         self.triangles
     }
+    /// All authored ADT/WMO receiver faces overlapping a horizontal box.
+    /// The caller's source projection slab performs the vertical clip.
+    pub fn triangles_in_rect(&self, min: glam::Vec2, max: glam::Vec2) -> Vec<[[f32; 3]; 3]> {
+        if !min.is_finite() || !max.is_finite() || min.x > max.x || min.y > max.y {
+            return Vec::new();
+        }
+        let bounds = Bounds3 {
+            min: Vec3::new(min.x, f32::NEG_INFINITY, min.y),
+            max: Vec3::new(max.x, f32::INFINITY, max.y),
+        };
+        let mut out = Vec::new();
+        let mut candidates = Vec::new();
+        for surface in &self.surfaces {
+            candidates.clear();
+            surface.bvh.query(bounds, &mut candidates);
+            candidates.sort_unstable();
+            for &i in &candidates {
+                let tri = surface.faces[i];
+                if Bounds3::triangle(&tri).intersects(bounds) {
+                    out.push(tri.map(|p| p.to_array()));
+                }
+            }
+        }
+        out
+    }
     pub fn project(
         &self,
         out: &mut Vec<DecalVertex>,
@@ -207,4 +232,35 @@ impl SourceDecalReceivers {
 }
 fn axes(p: [f32; 3]) -> Vec3 {
     Vec3::new(-p[1], p[2], -p[0])
+}
+
+#[cfg(test)]
+mod rect_tests {
+    use super::*;
+    #[test]
+    fn receiver_box_retains_other_storeys_and_vertical_step_faces() {
+        let low = [
+            Vec3::new(0., 0., 0.),
+            Vec3::new(0., 0., 1.),
+            Vec3::new(1., 0., 0.),
+        ];
+        let high = low.map(|p| p + Vec3::Y * 3.);
+        let step = [
+            Vec3::new(0., 0., 0.),
+            Vec3::new(0., 3., 0.),
+            Vec3::new(1., 0., 0.),
+        ];
+        let source = SourceDecalReceivers::from_surfaces(vec![vec![low, high, step]]);
+        assert_eq!(
+            source.triangles_in_rect(glam::Vec2::ZERO, glam::Vec2::ONE),
+            vec![
+                low.map(|p| p.to_array()),
+                high.map(|p| p.to_array()),
+                step.map(|p| p.to_array())
+            ]
+        );
+        assert!(source
+            .triangles_in_rect(glam::Vec2::splat(4.), glam::Vec2::splat(5.))
+            .is_empty());
+    }
 }

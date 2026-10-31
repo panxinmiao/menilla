@@ -123,7 +123,7 @@ struct RingKey {
 
 #[derive(Default)]
 pub struct SourceTargetRing {
-    receivers: Option<SourceDecalReceivers>,
+    receivers: Option<std::sync::Arc<SourceDecalReceivers>>,
     origin: Vec3,
     key: Option<RingKey>,
     angle: f32,
@@ -139,14 +139,25 @@ impl SourceTargetRing {
         Ok(Self {
             receivers: raw
                 .map(SourceDecalReceivers::from_environment)
-                .transpose()?,
+                .transpose()?
+                .map(std::sync::Arc::new),
             origin,
             ..Default::default()
         })
     }
     pub fn from_receivers(receivers: SourceDecalReceivers, origin: Vec3) -> Self {
         Self {
-            receivers: Some(receivers),
+            receivers: Some(std::sync::Arc::new(receivers)),
+            origin,
+            ..Default::default()
+        }
+    }
+    pub fn from_shared_receivers(
+        receivers: Option<std::sync::Arc<SourceDecalReceivers>>,
+        origin: Vec3,
+    ) -> Self {
+        Self {
+            receivers,
             origin,
             ..Default::default()
         }
@@ -171,7 +182,7 @@ impl SourceTargetRing {
             surfaces: self
                 .receivers
                 .as_ref()
-                .map_or(0, SourceDecalReceivers::receiver_count),
+                .map_or(0, |receivers| receivers.receiver_count()),
         };
         if self.key != Some(key) {
             self.key = Some(key);

@@ -9,6 +9,8 @@ pub mod browser;
 pub mod combat;
 pub mod emitter_pool;
 pub mod footsteps;
+#[cfg(any(feature = "ui", feature = "audio"))]
+pub mod host;
 pub mod kit;
 #[cfg(feature = "audio")]
 pub mod music;

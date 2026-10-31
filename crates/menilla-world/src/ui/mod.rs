@@ -15,6 +15,8 @@ use std::{
     sync::Arc,
 };
 use winit::event::WindowEvent;
+pub mod source_config;
+use source_config::{SourceUiConfig, UiScreen};
 mod draw;
 pub use draw::character_preview_rect;
 pub mod gpu;
@@ -107,6 +109,9 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pub missing: HashSet<String>,
     pub font_atlas: source_text::UiFontAtlas,
     font_dpi: f32,
+    source_config: Option<SourceUiConfig>,
+    source_display: Option<(u32, u32)>,
+    ui_auto_scale_cache: Option<(u32, u32)>,
     model_cache: HashMap<String, Option<Arc<source_models::Model>>>,
     pane_scenes: HashMap<benilla_ui::widget::FrameHandle, pane_scene::PaneScene>,
     model_requests: Vec<source_models::Request>,
@@ -382,6 +387,9 @@ impl<H: UiHost> StockUi<H> {
             missing: HashSet::new(),
             font_atlas,
             font_dpi: 1.,
+            source_config: None,
+            source_display: None,
+            ui_auto_scale_cache: None,
             model_cache: HashMap::from([(benilla_ui::widget::model_key(COOLDOWN), Some(model))]),
             pane_scenes: HashMap::new(),
             model_requests: vec![],
@@ -421,8 +429,7 @@ impl<H: UiHost> StockUi<H> {
     }
     pub fn resize(&mut self, width: u32, height: u32) {
         self.size = (width.max(1), height.max(1));
-        self.script
-            .set_window_size(self.size.0 as f32, self.size.1 as f32);
+        self.sync_source_cvars();
         let mode = benilla_ui::script::ScreenResolution {
             width: self.size.0,
             height: self.size.1,
@@ -438,6 +445,7 @@ impl<H: UiHost> StockUi<H> {
     }
     /// Start font-cache maintenance when the caller supplies its own snapshot tick.
     pub fn begin_frame(&mut self) {
+        self.sync_source_cvars();
         self.font_atlas.begin_frame(self.font_dpi);
     }
     pub fn tick(&mut self, dt: f32) {
@@ -481,6 +489,7 @@ impl<H: UiHost> StockUi<H> {
     }
     pub fn on_event(&mut self, event: &WindowEvent, scale: f64) -> bool {
         self.set_window_scale(scale);
+        self.sync_source_cvars();
         if !self.visible {
             return false;
         }
@@ -546,6 +555,53 @@ impl<H: UiHost> StockUi<H> {
             self.font_atlas.begin_frame(dpi);
             self.seat_source_measurer();
         }
+    }
+    pub fn source_screen(&self) -> UiScreen {
+        UiScreen::of(
+            Vec2::new(self.size.0 as f32, self.size.1 as f32),
+            SourceUiConfig::read(&self.script).widescreen,
+        )
+    }
+    /// Shared source callback owner, without draining any CVar write queue.
+    pub fn sync_source_cvars(&mut self) {
+        let config = SourceUiConfig::read(&self.script);
+        let screen = self.source_screen();
+        let display = (
+            (self.size.0 as f32 / self.font_dpi).round() as u32,
+            (self.size.1 as f32 / self.font_dpi).round() as u32,
+        );
+        let first = self.source_config.is_none();
+        let aspect_moved = self.script.set_screen_aspect(screen.aspect);
+        let display_moved = self.source_display != Some(display) || aspect_moved;
+        let mut applied = false;
+        if !self.glue && first {
+            applied =
+                self.script
+                    .seat_ui_scale(config.scale, display, &mut self.ui_auto_scale_cache);
+        } else if !self.glue {
+            if display_moved {
+                applied = self
+                    .script
+                    .apply_ui_scale(display, &mut self.ui_auto_scale_cache);
+            }
+            if self
+                .source_config
+                .is_some_and(|previous| previous.scale != config.scale)
+            {
+                applied |= self.script.set_ui_scale(config.scale);
+            }
+        }
+        if !self.glue && (aspect_moved || applied) {
+            if let Err(error) = self
+                .script
+                .hosted(&mut self.host, |s| source_config::on_screen_resized(s))
+            {
+                self.errors.push(format!("UI screen resize: {error}"));
+            }
+        }
+        self.source_config = Some(config);
+        self.source_display = Some(display);
+        self.input.reseat(self.size, config.widescreen);
     }
     fn text_seam(&self) -> f32 {
         self.size.1.max(1) as f32 / (768. * self.font_dpi)
@@ -653,13 +709,7 @@ impl<H: UiHost> StockUi<H> {
         self.pointer_regions.clone()
     }
     pub fn hit_test_pixel(&self, pixel: [f32; 2]) -> bool {
-        let seam = self.size.1 as f32 / 768.;
-        seam > 0.
-            && pixel.iter().all(|v| v.is_finite())
-            && self
-                .script
-                .hit_test(pixel[0] / seam, 768. - pixel[1] / seam)
-                .is_some_and(|id| !self.script.is_world_frame(id))
+        input::hit(&self.script, pixel, self.size)
     }
     pub fn texture_index(&self, path: &str) -> Option<usize> {
         self.texture_ids
@@ -888,7 +938,8 @@ return names[1], cooldown:GetName()
     }
     fn ui_point(&self, p: [f32; 2]) -> [f32; 2] {
         let seam = self.size.1.max(1) as f32 / 768.;
-        [p[0] / seam, 768. - p[1] / seam]
+        let p = self.source_screen().point(Vec2::from_array(p));
+        [p.x / seam, 768. - p.y / seam]
     }
     // egui is the debug surface. Native input is dispatched once by on_event;
     // stock FrameXML pixels are composited by wire in source painter order.
@@ -903,7 +954,7 @@ return names[1], cooldown:GetName()
                 Err(e)=>serde_json::json!({"state_error":e.to_string()}),
             }
         });
-        serde_json::json!({"backend":"Myth source FrameXML GPU","upstream":"03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
+        serde_json::json!({"source_cvars":SourceUiConfig::read(&self.script),"source_ui_size":self.source_screen().size.to_array(),"source_ui_stretch":self.source_screen().stretch,"backend":"Myth source FrameXML GPU","upstream":"03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
     }
     fn push_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> usize {
         let id = self.textures.len();

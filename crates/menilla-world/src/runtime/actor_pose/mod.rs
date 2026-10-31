@@ -484,6 +484,20 @@ pub struct ActorPoseHandle {
 }
 
 impl ActorPoseHandle {
+    pub fn set_conform_carrier(&self, carrier: Option<NodeHandle>) {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .conform_carrier = carrier;
+    }
+    pub fn drain_model_shake_events(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_model_shakes())
+    }
     /// Original M2 sequence and cursor selected from this frame's weighted
     /// base clips. Masked cast overlays never select a material sequence.
     pub fn material_sequence(&self) -> Option<(usize, f32)> {
@@ -938,6 +952,7 @@ struct State {
     trs_error: f32,
     error: Option<String>,
     root: Option<NodeHandle>,
+    conform_carrier: Option<NodeHandle>,
     alive: bool,
     frame_dt: f32,
     #[cfg(any(test, feature = "test-support"))]
@@ -1044,9 +1059,11 @@ impl PoseBehavior {
                     .any(|b| b.billboard.is_some())
                 {
                     Some((
-                        scene
-                            .world_transform(self.root)
-                            .context("actor model root missing")?,
+                        crate::runtime::source_visibility::live_world(
+                            scene,
+                            state.conform_carrier.unwrap_or(self.root),
+                        )
+                        .context("actor model root missing")?,
                         self.camera
                             .lock()
                             .expect("actor camera poisoned")

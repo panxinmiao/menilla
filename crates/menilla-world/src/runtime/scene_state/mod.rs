@@ -64,6 +64,7 @@ pub struct SourceSceneState {
     minute: f32,
     sky_density: f32,
     world_lights: lights::WorldLights,
+    decals: Option<Arc<menilla_assets::source_blob_shadow::SourceDecalReceivers>>,
 }
 
 impl SourceSceneState {
@@ -71,6 +72,16 @@ impl SourceSceneState {
         raw: Option<Arc<RegionEnvironment>>,
         region: &Value,
         models: &BTreeMap<String, Arc<DecodedModel>>,
+    ) -> Self {
+        Self::new_with_body_geometry(raw, region, models, &[])
+    }
+    /// Cold resident M2 body geometry in local render coordinates. WMO camera
+    /// faces are deliberately not accepted as body hulls.
+    pub fn new_with_body_geometry(
+        raw: Option<Arc<RegionEnvironment>>,
+        region: &Value,
+        models: &BTreeMap<String, Arc<DecodedModel>>,
+        body_local: &[[Vec3; 3]],
     ) -> Self {
         let mut state = Self {
             rooms: None,
@@ -86,6 +97,7 @@ impl SourceSceneState {
             minute: 720.,
             sky_density: 0.,
             world_lights: lights::WorldLights::prepare(raw.as_deref(), region, models),
+            decals: None,
         };
         let result = (|| -> Result<_, Box<dyn Error>> {
             let raw = raw
@@ -98,11 +110,22 @@ impl SourceSceneState {
                 .as_u64()
                 .and_then(|v| u32::try_from(v).ok())
                 .ok_or_else(|| invalid("environment map identity invalid"))?;
-            let prepared = WorldRooms::from_environment(raw.clone())?;
-            Ok((prepared, Vec3::new(-center[1], center[2], -center[0]), map))
+            let origin = Vec3::new(-center[1], center[2], -center[0]);
+            let body = Arc::new(
+                body_local
+                    .iter()
+                    .map(|tri| tri.map(|point| point + origin))
+                    .collect(),
+            );
+            let prepared = WorldRooms::from_environment_with_body(raw.clone(), body)?;
+            let decals = Arc::new(
+                menilla_assets::source_blob_shadow::SourceDecalReceivers::from_environment(raw)?,
+            );
+            Ok((prepared, origin, map, decals))
         })();
         match result {
-            Ok((prepared, origin, map)) => {
+            Ok((prepared, origin, map, decals)) => {
+                state.decals = Some(decals);
                 state.rooms = Some(prepared);
                 state.origin = origin;
                 state.map = map;
@@ -259,15 +282,37 @@ impl SourceSceneState {
             .map(|environment| (environment, self.origin))
     }
 
-    /// The source emitter's walking/body ray starts at its actual 3D position.
-    /// Local render coordinates cross the map origin only at this query seam.
-    /// This prepared query currently includes ADT/WMO walking geometry, not M2
-    /// body hulls; it never substitutes the host's two-dimensional highest floor.
-    pub fn cast_ground_down(&self, local_position: Vec3, max_drop: f32) -> Option<f32> {
+    pub fn decal_receivers(
+        &self,
+    ) -> Option<Arc<menilla_assets::source_blob_shadow::SourceDecalReceivers>> {
+        self.decals.clone()
+    }
+    pub fn decal_triangles_in_rect(&self, min: Vec2, max: Vec2) -> Vec<[[f32; 3]; 3]> {
+        let Some(receivers) = &self.decals else {
+            return Vec::new();
+        };
+        let offset = Vec2::new(self.origin.x, self.origin.z);
+        receivers
+            .triangles_in_rect(min + offset, max + offset)
+            .into_iter()
+            .map(|tri| tri.map(|p| (Vec3::from_array(p) - self.origin).to_array()))
+            .collect()
+    }
+    /// Actual body ray: authored ADT/WMO walk faces and resident M2 physical
+    /// hulls. Camera-only WMO faces and decal receiver policy stay independent.
+    pub fn cast_ground_hit(
+        &self,
+        local_position: Vec3,
+        max_drop: f32,
+    ) -> Option<menilla_assets::source_wmo_portal::GroundHit> {
         let ground = self.rooms.as_ref()?.ground_query()?;
-        ground
-            .cast_down(local_position + self.origin, max_drop)
-            .map(|height| height - self.origin.y)
+        let mut hit = ground.cast_hit(local_position + self.origin, max_drop)?;
+        hit.height -= self.origin.y;
+        Some(hit)
+    }
+    pub fn cast_ground_down(&self, local_position: Vec3, max_drop: f32) -> Option<f32> {
+        self.cast_ground_hit(local_position, max_drop)
+            .map(|hit| hit.height)
     }
 
     /// Prepared CPU inputs only. This does not publish lights or SH slots to GPU;

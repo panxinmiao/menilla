@@ -492,6 +492,13 @@ impl PreparedEnvironment {
 
 /// Immutable source walking collision query shared by weather and emitters.
 /// Camera/room PVS never clips a physical downward ray.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GroundHit {
+    /// Absolute source-render Y; hosts rebase the height once at their seam.
+    pub height: f32,
+    pub normal: Vec3,
+}
+
 pub struct SourceGroundQuery {
     raw: Arc<RegionEnvironment>,
     terrain: super::terrain::TerrainIndex,
@@ -500,6 +507,11 @@ pub struct SourceGroundQuery {
 }
 impl SourceGroundQuery {
     pub fn new(raw: Arc<RegionEnvironment>) -> Self {
+        Self::with_body_hulls(raw, &[])
+    }
+    /// Additional physical M2 hulls in absolute source-render coordinates.
+    /// They are body-ray participants, never decal receivers or camera-only WMO faces.
+    pub fn with_body_hulls(raw: Arc<RegionEnvironment>, body_hulls: &[[Vec3; 3]]) -> Self {
         let terrain = super::terrain::TerrainIndex::new(&raw.terrain);
         let mut triangles = Vec::new();
         for placement in &raw.wmo_placements {
@@ -519,6 +531,7 @@ impl SourceGroundQuery {
                 }));
             }
         }
+        triangles.extend(body_hulls.iter().map(|tri| tri.map(render_to_wow)));
         let grid = ColumnGrid::build(triangles.len(), |i| {
             let tri = triangles[i];
             let lo = [
@@ -539,18 +552,25 @@ impl SourceGroundQuery {
         }
     }
     pub fn cast_down(&self, origin: Vec3, max_drop: f32) -> Option<f32> {
+        self.cast_hit(origin, max_drop).map(|hit| hit.height)
+    }
+    pub fn cast_hit(&self, origin: Vec3, max_drop: f32) -> Option<GroundHit> {
+        if !origin.is_finite() || max_drop.is_nan() || max_drop < 0. {
+            return None;
+        }
         let wow = render_to_wow(origin);
         let valid = |z: f32| z <= wow[2] && wow[2] - z <= max_drop;
         let mut best = self
             .terrain
-            .height_at(&self.raw.terrain, wow)
-            .filter(|z| valid(*z));
+            .sample_at(&self.raw.terrain, wow)
+            .filter(|hit| valid(hit.0))
+            .map(|(height, normal)| GroundHit { height, normal });
         let mut consider = |i: usize| {
-            if let Some(z) = benilla_formats::triangle_z_at(&self.triangles[i], wow[0], wow[1])
-                .filter(|z| valid(*z))
+            if let Some((height, normal)) =
+                super::terrain::triangle_sample(&self.triangles[i], wow).filter(|hit| valid(hit.0))
             {
-                if best.is_none_or(|old| z > old) {
-                    best = Some(z);
+                if best.is_none_or(|old| height > old.height) {
+                    best = Some(GroundHit { height, normal });
                 }
             }
         };
@@ -655,6 +675,36 @@ mod host_tests {
             ground.cast_down(wow_to_render([-0.25, -0.25, 2.]), 20.),
             Some(0.),
             "a roof above the ray origin never snaps a particle upwards"
+        );
+        let mut input = raw();
+        input.wmo_models[0].groups[0]
+            .as_mut()
+            .unwrap()
+            .camera_only_triangles = vec![[[0., 0., 4.5], [-1., 0., 4.5], [0., -1., 4.5]]];
+        let hull = [[
+            Vec3::new(0., 4., 0.),
+            Vec3::new(0., 4., 1.),
+            Vec3::new(1., 4., 0.),
+        ]];
+        let with_m2 = SourceGroundQuery::with_body_hulls(Arc::new(input.clone()), &hull);
+        let hit = with_m2.cast_hit(at, 20.).unwrap();
+        assert_eq!(
+            hit,
+            GroundHit {
+                height: 4.,
+                normal: Vec3::Y
+            },
+            "M2 body hull wins; camera-only WMO face does not participate"
+        );
+        assert_eq!(
+            with_m2.cast_down(wow_to_render([-0.25, -0.25, 3.5]), 20.),
+            Some(3.)
+        );
+        let backface = [[hull[0][0], hull[0][2], hull[0][1]]];
+        assert_eq!(
+            SourceGroundQuery::with_body_hulls(Arc::new(input), &backface).cast_down(at, 20.),
+            Some(3.),
+            "source body ray ignores the hull's back face"
         );
     }
     #[test]

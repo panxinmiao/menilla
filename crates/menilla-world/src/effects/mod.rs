@@ -2,6 +2,7 @@
 //! CPU kernels and the gamma HDR stream are reused from the existing Myth port;
 //! sequence gates, draw-set freezing and sort laws follow the pinned upstream.
 pub mod emit;
+pub mod dynamic_object;
 pub mod chain;
 pub mod weapon_trail;
 mod geometry;

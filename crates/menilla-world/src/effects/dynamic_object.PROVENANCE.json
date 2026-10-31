@@ -1,0 +1,26 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files_sha256": {
+    "crates/benilla-app/src/entities/dest_fx.rs": "a19ea3604b6ea6078def358952cc93b15c5d0ab0ec9457ed3cce0fd950cef925",
+    "crates/benilla-app/src/video.rs": "ed2eb551a0061181bae008a6882b50ee05710b53238847b3ae0a2112061f9b90"
+  },
+  "source_functions": [
+    "arm_dynamic_objects",
+    "tick_shard_emitters",
+    "shard_rate_scale",
+    "spell_effect_scale"
+  ],
+  "adapter": "Opaque host owner keys and model indices, actual anchor transforms and dt; source per-anchor xorshift64*; host instance budgets and one-shot lifetimes remain separate",
+  "semantics": [
+    "Initialize snapshots raw quality integer; existing emitters do not rearm on a quality write",
+    "Uniform horizontal radius disc; source while-loop accumulation, no invented 32-birth limit",
+    "Destroy stops the anchor, independently living shards finish in their original one-shot lane",
+    "Read-only CVar sampling does not consume writes from UI or sound hosts"
+  ],
+  "replaced_game_paths": [
+    "presentation/benilla_effects.rs area_fraction",
+    "presentation/benilla_effects/hazards.rs hazard_fraction"
+  ]
+}

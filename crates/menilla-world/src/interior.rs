@@ -133,6 +133,7 @@ pub struct WorldRooms {
     prop_lights: BTreeMap<(PlacementId, usize), Arc<source_world_lights::StaticPropLight>>,
     m2: BTreeMap<String, Arc<StaticM2LightInput>>,
     ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
+    body_hulls: Arc<Vec<[Vec3; 3]>>,
 }
 impl WorldRooms {
     #[allow(dead_code)] // Explicit constructor for hosts that do not use Default.
@@ -144,8 +145,12 @@ impl WorldRooms {
     }
     /// Host-decoded immutable geometry uses the same query kernel without a
     /// second copy of its terrain and room payload. Residency edits detach it.
-    pub(crate) fn from_environment(raw: Arc<RegionEnvironment>) -> Result<Self> {
+    pub(crate) fn from_environment_with_body(
+        raw: Arc<RegionEnvironment>,
+        body_hulls: Arc<Vec<[Vec3; 3]>>,
+    ) -> Result<Self> {
         let mut rooms = Self {
+            body_hulls,
             shared_raw: Some(raw),
             ..Self::default()
         };
@@ -271,7 +276,10 @@ impl WorldRooms {
         for id in std::mem::take(&mut self.forgotten) {
             fresh.reset_liquid_visits(id);
         }
-        *self.ground.write() = Some(Arc::new(SourceGroundQuery::new(raw)));
+        *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
+            raw,
+            &self.body_hulls,
+        )));
         self.prepared = Some(fresh);
         self.wmo_lights = source_world_lights::region_wmo_lights(self.source())?;
         self.generation = self.generation.wrapping_add(1);
