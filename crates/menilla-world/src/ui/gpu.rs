@@ -1,8 +1,8 @@
 //! Viewer host publication into the shared Menilla UI renderer.
-use super::StockUi;
-pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
+use super::{StockUi, UiHost};
+pub use menilla_assets::ui::gpu::{RenderData, WowUiNode, source_models};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
-impl StockUi {
+impl<H: UiHost> StockUi<H> {
     pub fn set_player_portrait(&mut self, view: wgpu::TextureView) {
         self.render.set_player_portrait(view);
     }

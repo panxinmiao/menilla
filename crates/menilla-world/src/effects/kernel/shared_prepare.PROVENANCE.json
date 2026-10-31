@@ -1,0 +1,69 @@
+{
+  "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "inputs": [
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/menilla-app/src/sound/music.rs",
+      "sha256": "be2d59674f204b61bb2c574165e807f3fc25421b15021bf3b9fad6c4a2be24f1"
+    },
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/menilla-app/src/sound/stream_source.rs",
+      "sha256": "2eca33365a692ea1510d48f8c8e03fd6976761be60555cb85cff517ab35c55b2"
+    },
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/menilla-app/src/sound/browser.rs",
+      "sha256": "a78a3476c8d043c3ffbfe9b01fb17c11dd5ca44da55d9ab3017576bc9ec6686f"
+    },
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/menilla-world/src/effects/mod.rs",
+      "sha256": "1b2ad3de550b6a9541c10ca8bcc125fde3d1d0d61395cc79c457ac3ed81de17f"
+    },
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/menilla-world/src/effects/native.rs",
+      "sha256": "e521183551e23b33fd29ec8e08944d3b80460f50b64f6261782e56c6f30eabfb"
+    },
+    {
+      "repository": "menilla",
+      "revision": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+      "path": "crates/benilla-app/src/entities/chain_beam.rs",
+      "sha256": "8a3596c89cdf537d488ebc3692f72fc24fdbe0e0236a3b25380b112c9c2d4430"
+    },
+    {
+      "repository": "myth_survivors",
+      "revision": "7ef5c9980d5a6f95b9b36c3165a5aebeefe5cb5d",
+      "path": "crates/survivors_client/src/presentation/benilla_effects.rs",
+      "sha256": "983bc563dedbe46b1a01c7b1ef55280af4286eb84068dbbe0cb17a27f6a7f799"
+    },
+    {
+      "repository": "myth_survivors",
+      "revision": "7ef5c9980d5a6f95b9b36c3165a5aebeefe5cb5d",
+      "path": "crates/survivors_client/src/presentation/benilla_effects/chains.rs",
+      "sha256": "fcbae9af6b25423d598fe9e3061bd6837defbf89e4af5d5c09e81c6bb007a5e8"
+    }
+  ],
+  "scope": [
+    "Move existing music controller and bounded Native/Web stream worker to menilla-world::sound with host-provided read-only StreamSource",
+    "Share FX texture/BLP mip, geometry model, recursive emitter and independent M2 cold preparation across viewer, native model FX and Game effects",
+    "Move existing Game-adapted SpellChainEffects subdivision/advection/scroll/strand expansion without changing arithmetic; its original port baseline is 7a403d0506fc4958f9aedb1f358d8032e3720240"
+  ],
+  "preserved": [
+    "Game spell/event/target/lifetime/budget policies and explicit original-model/supplemental-texture read sources",
+    "Native/Web cold Worker DTO and texture index insertion order",
+    "Authored source animation and particle admission gates remain in their existing hosts",
+    "Existing independent source and real PCM/Worker/chain behavior acceptance paths"
+  ],
+  "semantic_alignment": [
+    "Game standalone FX retain authored BLP mip chains instead of dropping non-base levels",
+    "Source model paths use canonical benilla-formats m2_file_name resolution"
+  ]
+}

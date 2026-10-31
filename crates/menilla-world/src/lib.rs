@@ -13,6 +13,8 @@ mod inspection;
 mod interior;
 pub mod presentation;
 pub mod sound;
+#[cfg(feature = "ui")]
+pub mod ui;
 
 pub use camera::FlyInput;
 

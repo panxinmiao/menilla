@@ -250,6 +250,15 @@ impl SourceSceneState {
             .map(|(environment, verdict)| (environment, verdict, self.clip_from_world, self.origin))
     }
 
+    /// A followed body's room/liquid query precedes camera seating, so it must
+    /// not depend on the previous camera verdict already being available.
+    pub fn prepared_environment(&self) -> Option<(&PreparedEnvironment, Vec3)> {
+        self.rooms
+            .as_ref()
+            .and_then(WorldRooms::prepared)
+            .map(|environment| (environment, self.origin))
+    }
+
     /// Prepared CPU inputs only. This does not publish lights or SH slots to GPU;
     /// the eventual sole buffer owner must bind actual render lifetimes.
     pub fn world_light_inputs(&self) -> Option<WorldLightSample<'_>> {

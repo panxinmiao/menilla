@@ -1,9 +1,9 @@
 //! Original WMO minimap containment, portal window and per-group tile grid.
 //! Adapted from benilla 7a403d05 minimap/interior.rs and minimap_grid.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use myth::prelude::{Quat, Vec3};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 struct Portal {
@@ -87,7 +87,7 @@ impl Room {
     }
 }
 #[derive(Default)]
-pub(in crate::ui) struct Interior {
+pub struct Interior {
     origin: [f32; 3],
     rooms: Vec<Room>,
     seed: Option<usize>,
@@ -101,11 +101,11 @@ struct Window {
     max: [f32; 3],
     groups: Vec<usize>,
 }
-pub(in crate::ui) struct Tile {
+pub struct Tile {
     pub key: String,
     pub corners: [[f32; 2]; 4],
 }
-pub(in crate::ui) fn group_axis_grid(extent: f32) -> (u32, f32) {
+pub fn group_axis_grid(extent: f32) -> (u32, f32) {
     let pixels = ((extent / 0.5).max(1.).ceil() as u32)
         .next_power_of_two()
         .clamp(32, 256);
@@ -134,7 +134,7 @@ fn window(p: [f32; 3], radius: f32) -> ([f32; 3], [f32; 3]) {
 impl Interior {
     /// Same source transport as the frozen JSON importer, directly from the
     /// resident typed environment. Floors are physical source triangles only.
-    pub(in crate::ui) fn from_environment(
+    pub fn from_environment(
         environment: &menilla_assets::environment_data::RegionEnvironment,
         origin: [f32; 3],
     ) -> Result<Self> {
@@ -218,10 +218,10 @@ impl Interior {
             last_query: None,
         })
     }
-    pub(in crate::ui) fn inside(&self) -> bool {
+    pub fn inside(&self) -> bool {
         self.seed.is_some()
     }
-    pub(in crate::ui) fn parse(region: &Value) -> Result<Self> {
+    pub fn parse(region: &Value) -> Result<Self> {
         let origin = serde_json::from_value(region["center_wow"].clone())?;
         let mut rooms = Vec::new();
         if region["loaded"].as_bool() != Some(false) {
@@ -297,7 +297,7 @@ impl Interior {
     }
     /// Exact floor race, not an AABB or a region-name heuristic. The currently
     /// accepted ground height prevents grass above a buried room claiming it.
-    pub(in crate::ui) fn update(&mut self, feet: Vec3, ground: f32) -> bool {
+    pub fn update(&mut self, feet: Vec3, ground: f32) -> bool {
         let query = [
             feet.x.to_bits(),
             feet.y.to_bits(),
@@ -340,13 +340,13 @@ impl Interior {
         }
         self.seed.is_some()
     }
-    pub(in crate::ui) fn evidence(&self) -> Value {
+    pub fn evidence(&self) -> Value {
         json!({"room_count":self.rooms.len(),"inside":self.seed.is_some(),"seed":self.seed.map(|i|
             json!({"wmo":self.rooms[i].source,"instance":self.rooms[i].instance,"group":self.rooms[i].index})),
             "drawable_groups":self.window.as_ref().map(|w|w.groups.iter().map(|i|self.rooms[*i].index).collect::<Vec<_>>()),
             "claim":"nearest actual physical floor + exterior/accepted ground race"})
     }
-    pub(in crate::ui) fn tiles(&mut self, feet: Vec3, radius: f32) -> Vec<Tile> {
+    pub fn tiles(&mut self, feet: Vec3, radius: f32) -> Vec<Tile> {
         let Some(seed) = self.seed else {
             return Vec::new();
         };

@@ -2,7 +2,7 @@
 //! Uses the exact pinned Avian 0.6.1 Parry 0.26.1 shape cast options, radius and
 //! ray filters. No ray-stepped terrain, fabricated edge wall or boom backoff.
 use super::CameraCollision;
-use myth::prelude::Vec3;
+use myth::prelude::{Affine3A, Quat, Vec3};
 use parry3d::{
     bounding_volume::Aabb,
     math::{Pose3, Vec3 as PVec3},
@@ -37,6 +37,61 @@ fn mesh(triangles: Vec<[Vec3; 3]>) -> anyhow::Result<Option<TriMesh>> {
     })?))
 }
 impl CollisionWorld {
+    /// Build the source query audiences from resident raw geometry. Host static
+    /// meshes have already applied their placement and source collision filter;
+    /// camera-only WMO faces must never leak into the body audience.
+    pub fn from_environment(
+        environment: Option<&benilla_formats::environment::RegionEnvironment>,
+        origin: Vec3,
+        camera_statics: &[[Vec3; 3]],
+        body_statics: &[[Vec3; 3]],
+    ) -> anyhow::Result<Self> {
+        let mut solid = camera_statics.to_vec();
+        let mut body = body_statics.to_vec();
+        let mut water = Vec::new();
+        let Some(raw) = environment else {
+            return Self::new(solid, body, water);
+        };
+        raw.validate_transport()?;
+        let at = |point| menilla_assets::wow_to_myth(point) - origin;
+        for chunk in &raw.terrain {
+            for indices in chunk.indices.as_chunks::<3>().0 {
+                let triangle = indices.map(|i| at(chunk.positions[i as usize]));
+                solid.push(triangle);
+                body.push(triangle);
+            }
+        }
+        for liquid in &raw.adt_liquids {
+            for indices in liquid.mesh.indices.as_chunks::<3>().0 {
+                water.push(indices.map(|i| at(liquid.mesh.positions[i as usize])));
+            }
+        }
+        for instance in &raw.wmo_placements {
+            let model = &raw.wmo_models[instance.model as usize];
+            let transform = instance.transform;
+            let world = Affine3A::from_scale_rotation_translation(
+                Vec3::from_array(transform.scale),
+                Quat::from_array(transform.rotation),
+                Vec3::from_array(transform.translation) - origin,
+            );
+            let placed = |point| world.transform_point3(menilla_assets::wow_to_myth(point));
+            for group in model.groups.iter().flatten() {
+                body.extend(
+                    group
+                        .walking_triangles
+                        .iter()
+                        .map(|triangle| triangle.map(placed)),
+                );
+                if let Some(liquid) = &group.liquid {
+                    for indices in liquid.indices.as_chunks::<3>().0 {
+                        water.push(indices.map(|i| placed(liquid.positions[i as usize])));
+                    }
+                }
+            }
+        }
+        Self::new(solid, body, water)
+    }
+
     pub fn new(
         solid: Vec<[Vec3; 3]>,
         body: Vec<[Vec3; 3]>,

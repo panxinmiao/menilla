@@ -3,11 +3,11 @@
 //!
 //! Tables and scheduling are source mechanisms. Bounded background archive I/O,
 //! neutral Myth voices, and the host's explicit daytime/area inputs are adapters.
+use crate::sound::music_schedule::{phase, Schedule};
 use anyhow::Result;
 use benilla_formats::{self as bf, AreaSoundCatalog, Chain, SoundKitCatalog};
 use benilla_ui::script::MusicRequest;
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
-use menilla_world::sound::music_schedule::{phase, Schedule};
 use serde_json::{json, Value};
 #[cfg(target_arch = "wasm32")]
 use std::{
@@ -205,7 +205,7 @@ pub struct MusicController {
     run: Option<u64>,
     in_world: bool,
     area: Option<u32>,
-    interior: Option<menilla_world::sound::rooms::InteriorAudio>,
+    interior: Option<crate::sound::rooms::InteriorAudio>,
     minute: u16,
     zone: Option<VoiceId>,
     lua: Option<VoiceId>,
@@ -282,7 +282,7 @@ impl MusicController {
         engine: &mut AudioEngine,
         run: u64,
         area: Option<u32>,
-        interior: Option<menilla_world::sound::rooms::InteriorAudio>,
+        interior: Option<crate::sound::rooms::InteriorAudio>,
         minute: u16,
         in_world: bool,
         dt: f32,
@@ -312,9 +312,9 @@ impl MusicController {
         if in_world && self.automatic_enabled && (area != self.area || interior != self.interior) {
             self.area = area;
             self.interior = interior;
-            let resolved = menilla_world::sound::rooms::resolve(
+            let resolved = crate::sound::rooms::resolve(
                 &self.areas,
-                menilla_world::sound::rooms::AudioLocation { area, interior },
+                crate::sound::rooms::AudioLocation { area, interior },
                 phase(minute),
             );
             let row = resolved.music;
@@ -430,7 +430,7 @@ impl MusicController {
             return false;
         }
         let weights: Vec<_> = kit.files.iter().map(|(_, weight)| *weight).collect();
-        let index = menilla_world::sound::variation::choose_variation(
+        let index = crate::sound::variation::choose_variation(
             self.pools.entry(kit_id).or_default(),
             &weights,
             &mut self.rng,

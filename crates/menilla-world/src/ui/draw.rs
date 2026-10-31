@@ -1,6 +1,6 @@
 use super::*;
-impl ViewerUi {
-    pub(super) fn rebuild(&mut self) {
+impl<H: UiHost> StockUi<H> {
+    pub(super) fn rebuild_draws(&mut self) {
         self.draws.clear();
         self.model_requests.clear();
         self.minimap_draws.clear();
@@ -231,7 +231,7 @@ impl ViewerUi {
                     egui::pos2(r[2], r[3]),
                 ));
                 if self.render.has_character_preview() {
-                    let preview = character_preview_rect(r);
+                    let preview = character_preview_rect(r, self.character_reserved_fraction);
                     // Insert at the model's original position in the FrameXML
                     // draw list. Its child controls and later tooltip strata
                     // consequently remain above the live model.
@@ -346,7 +346,7 @@ impl ViewerUi {
         });
     }
 
-    fn minimap(&mut self, r: [f32; 4], clip: [f32; 4], alpha: f32) {
+    pub fn minimap(&mut self, r: [f32; 4], clip: [f32; 4], alpha: f32) {
         if self.minimap_mask_texture().is_none() {
             return;
         }
@@ -449,14 +449,46 @@ impl ViewerUi {
                 }
             }
         }
+        // Application map markers use the original POI atlas and the same minimap clip space.
+        if let Some(texture) = self.texture(r"Interface\Minimap\POIIcons") {
+            for (position, cell, color) in self.map_markers.clone() {
+                let delta = position - self.player;
+                if delta.length_squared() > radius * radius {
+                    continue;
+                }
+                let pixels = (r[2] - r[0]) / (radius * 2.);
+                let (x, y) = (cx + delta.x * pixels, cy + delta.y * pixels);
+                let size = (r[2] - r[0]) * 0.055;
+                let (u, v) = ((cell % 8) as f32 / 8., (cell / 8) as f32 / 8.);
+                self.quad(
+                    [x - size, y - size, x + size, y + size],
+                    [
+                        [u, v],
+                        [u + 0.125, v],
+                        [u + 0.125, v + 0.125],
+                        [u, v + 0.125],
+                    ],
+                    [color; 4],
+                    texture,
+                    BlendMode::Blend,
+                    false,
+                    false,
+                    clip,
+                );
+                if let Some(draw) = self.draws.last_mut() {
+                    draw.circular = true;
+                    draw.circle_rect = Some(r);
+                }
+            }
+        }
         // The arrow is the source Minimap ctor's actual Model child, extracted
         // one level above this hole. Its M2 follows the shared file-pane backend.
     }
 }
 
-fn character_preview_rect(pane: [f32; 4]) -> [f32; 4] {
+pub fn character_preview_rect(pane: [f32; 4], reserved_fraction: f32) -> [f32; 4] {
     let width = (pane[2] - pane[0]).max(0.);
-    let height = (pane[3] - pane[1]).max(0.);
+    let height = (pane[3] - pane[1]).max(0.) * (1. - reserved_fraction.clamp(0., 1.));
     let scale = (width / 512.).min(height / 640.);
     let w = 512. * scale;
     let h = 640. * scale;

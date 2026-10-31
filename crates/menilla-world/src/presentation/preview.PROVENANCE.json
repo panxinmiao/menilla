@@ -1,0 +1,14 @@
+{
+  "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "provider_parent": "20efa6eb0de16a7de4b4404ef3cd4bd58d0144c6",
+  "game_parent": "7ef5c9980d5a6f95b9b36c3165a5aebeefe5cb5d",
+  "source_files": {
+    "crates/menilla-app/src/ui/preview.rs": "99fa1c8dcb578713f3b40371a75e6bdea22569029be03740ba74065647e456b8",
+    "crates/survivors_client/src/presentation/character_preview.rs": "0c4e4fd0814c3b0958f6189727f4a7b23d244492044ba3630972d5353005f756",
+    "crates/survivors_client/src/presentation/unit_portrait.rs": "a373f171271377af3128640fa7d4198e53573e880d54ed08964fe5baff83ae28"
+  },
+  "binding": "One shared retained output target, per-view source lighting/FFX, camera and model replacement. Typed decoded actors use canonical offworld pose/material owners; raw viewer publications retain their existing runtime adapter. Both enter the same render/output pipeline.",
+  "game_boundary": "catalog, form/appearance selection and preparation transactions only",
+  "framing": "Existing full-yaw indexed posed body fit retained once in provider; handheld exclusions preserve the accepted appearance fit."
+}

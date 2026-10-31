@@ -1,5 +1,5 @@
 //! Model-owned admission/storage seam into the shared recursive source kernel.
-pub(super) use super::kernel::recursive::{accepted_sources, live_count, prepare, Definition};
+pub(super) use super::kernel::recursive::{live_count, prepare};
 use super::*;
 pub(super) fn simulate(
     emitter: &Emitter,

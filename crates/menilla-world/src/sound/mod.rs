@@ -4,10 +4,16 @@
 //! module owns no animation timer. `$FSD`, combat, spell and emote dispatch remain the caller's
 //! separate source lanes. Pool state/order follows pinned benilla `03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3`
 //! `benilla-app/src/sound/{anim_events,emitter_pool}.rs`.
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+pub mod browser;
 pub mod emitter_pool;
 pub mod footsteps;
+#[cfg(feature = "audio")]
+pub mod music;
 pub mod music_schedule;
 pub mod rooms;
+#[cfg(feature = "audio")]
+pub mod stream_source;
 pub mod variation;
 
 use anyhow::Result;

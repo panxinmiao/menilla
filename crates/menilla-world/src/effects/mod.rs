@@ -34,8 +34,7 @@ use std::{
     sync::Arc,
 };
 
-use kernel::Emitter;
-use kernel::Mesh;
+use kernel::{Emitter, Mesh};
 use kernel::Ribbon;
 struct Model {
     path: String,
@@ -200,53 +199,6 @@ impl EffectsRuntime {
         self.state.lock().hosts.keys().copied().collect()
     }
 
-    fn texture(&mut self, chain: &Chain, path: Option<&str>) -> Result<usize> {
-        let Some(path) = path else { return Ok(0) };
-        if let Some(id) = self
-            .texture_paths
-            .iter()
-            .position(|s| s.eq_ignore_ascii_case(path))
-        {
-            return Ok(id);
-        }
-        let bytes = chain
-            .read(path)
-            .with_context(|| format!("effect texture {path}"))?;
-        let decoded = benilla_blp::decode(&bytes).with_context(|| format!("effect BLP {path}"))?;
-        let mut mips = decoded.mips.into_iter();
-        let base = mips.next().context("effect texture has no authored mip")?;
-        let id = self.textures.len();
-        self.textures.push(FxTexture {
-            width: base.width,
-            height: base.height,
-            rgba: base.rgba,
-            mipmaps: mips.map(|m| m.rgba).collect(),
-        });
-        self.texture_paths.push(path.to_owned());
-        Ok(id)
-    }
-    fn geometry(&mut self, chain: &Chain, path: &str) -> Result<geometry::Geometry> {
-        let mut meshes = Vec::new();
-        let resolved = bf::m2_file_name(path).context("geometry effect is not an M2 path")?;
-        let bytes = chain.read(&resolved)?;
-        let dir = resolved.rfind(['\\', '/']).map_or("", |at| &resolved[..at]);
-        for source in bf::parse_m2_render_submeshes(&bytes, dir, &[])? {
-            let texture = self.texture(chain, source.texture.as_deref())?;
-            let stage1_texture = menilla_assets::model_material::accepted_stage1(&source)
-                .map(|s| self.texture(chain, s.texture.as_deref()))
-                .transpose()?;
-            meshes.push(Mesh {
-                source,
-                texture,
-                stage1_texture,
-                ground_corners: None,
-            });
-        }
-        Ok(geometry::Geometry {
-            path: path.to_owned(),
-            meshes,
-        })
-    }
     pub fn register_model(&mut self, chain: &Chain, published: &PublishedModel) -> Result<()> {
         if published.particle_emitters.is_empty()
             && published.ribbon_emitters.is_empty()
@@ -261,6 +213,11 @@ impl EffectsRuntime {
         let path = bf::m2_file_name(&published.path).context("effect owner is not M2")?;
         let bytes = chain.read(&path)?;
         let skeleton = bf::parse_m2_skeleton(&bytes)?;
+        let read = |path: &str| chain.read(path);
+        let mut table = kernel::prepare::TextureTable {
+            textures: &mut self.textures,
+            paths: &mut self.texture_paths,
+        };
         let mut emitters = Vec::new();
         for source in published.particle_emitters.iter().cloned() {
             if source.params.peak_lifespan() <= 0. || source.timing.peak_rate() <= 0. {
@@ -269,32 +226,7 @@ impl EffectsRuntime {
             if source.texture.is_none() && source.geometry_model.is_none() {
                 continue;
             }
-            let texture = self.texture(chain, source.texture.as_deref())?;
-            let geometry = source
-                .geometry_model
-                .as_deref()
-                .map(|p| self.geometry(chain, p))
-                .transpose()?;
-            let mut children = Vec::new();
-            if let Some(path) = &source.recursion_model {
-                let path = bf::m2_file_name(path).context("child emitter path is not M2")?;
-                let child_bytes = chain.read(&path)?;
-                for child in
-                    recursive::accepted_sources(bf::parse_m2_particle_emitters(&child_bytes)?)
-                {
-                    let texture = self.texture(chain, child.texture.as_deref())?;
-                    children.push(recursive::Definition {
-                        source: child,
-                        texture,
-                    });
-                }
-            }
-            emitters.push(Emitter {
-                source,
-                texture,
-                geometry,
-                children,
-            });
+            emitters.push(kernel::prepare::emitter(&read, &read, &mut table, source)?);
         }
         let mut ribbons = Vec::new();
         for source in published.ribbon_emitters.iter().cloned() {
@@ -304,8 +236,7 @@ impl EffectsRuntime {
             {
                 continue;
             }
-            let texture = self.texture(chain, source.texture.as_deref())?;
-            ribbons.push(Ribbon { source, texture });
+            ribbons.push(kernel::prepare::ribbon(&read, &mut table, source)?);
         }
         let radius = published.authored_bounds.map_or_else(
             || (published.bounds_max - published.bounds_min).length() * 0.5,

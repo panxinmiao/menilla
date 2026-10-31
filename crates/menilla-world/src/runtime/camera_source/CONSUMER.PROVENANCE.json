@@ -1,0 +1,57 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "existing_camera_kernel_pin": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/player/camera.rs",
+      "functions": "LookConfig; on_cvar; model_pivot_height; seat_on_subject; self_model_fade_alpha",
+      "sha256": "6b168fb679457d3aeef2e966d5129b4d8f47027719e05e1567d34a54d4efaff6"
+    },
+    {
+      "path": "crates/benilla-app/src/player/camera_zoom.rs",
+      "functions": "ZoomLimit; orbit_limit; apply_zoom_scroll",
+      "sha256": "f672a3c70567cd4cde9c07ede98312169d1a305b255eed2eb57b5c1e128d5adc"
+    },
+    {
+      "path": "crates/benilla-app/src/player/camera_dynamics.rs",
+      "functions": "CameraOptions; SubjectState; on_cvar",
+      "sha256": "53e60ae8931c90dd29ae75848570eee777451141ef52b40d5c19f71094d08b23"
+    },
+    {
+      "path": "crates/benilla-app/src/entities/display.rs",
+      "functions": "pivot_height_local; swim_pivot_drop_local",
+      "sha256": "901e0399c501764215a566e24ea1ab8bcbfc8a493b2efb2012b41022681a32d9"
+    },
+    {
+      "path": "crates/benilla-app/src/player/body_pose.rs",
+      "functions": "pivot_target",
+      "sha256": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
+    },
+    {
+      "path": "crates/benilla-world/src/collision.rs",
+      "functions": "camera_filter; body_filter; waterline_ray",
+      "sha256": "d54fb2200ec58b224ca772dad4e5129c5844925326aa7fd41596b5fabdf5c1fa"
+    }
+  ],
+  "adapter": [
+    "CameraRig::sync_cvars reads the host registry, with source defaults, mouse rates, follow styles, zoom and CameraOptions remaining in Menilla.",
+    "model_pivot_height consumes canonical source_model_bounds; uses source attachment17, box and swim-drop reads.",
+    "CollisionWorld::from_environment transforms resident raw ADT/WMO walking and wet liquid triangles into the same local render origin as already filtered camera statics.",
+    "SourceRenderer::body_liquid reuses the installed root body-room claim; the prepared environment is available before camera seating."
+  ],
+  "replaced_game_paths": [
+    "presentation/camera.rs",
+    "presentation/camera_follow.rs",
+    "presentation/wow_world.rs::safe_camera_eye",
+    "presentation/wow_world.rs::segment_triangle",
+    "presentation/wow_world.rs::cutaway_canopy/update_canopy_occlusion"
+  ],
+  "host_policy": [
+    "Game supplies actual source root, raw model scale, authoritative locomotion facts and input ownership.",
+    "FOV/capture presets remain host lens policy.",
+    "The Game currently sends no M2-only body_statics: its Web package merged M2 and WMO camera faces, so the optional terrain-tilt body probe has exact ADT/WMO walking but no M2 walking colliders. Camera sphere casts retain all existing filtered static camera triangles."
+  ],
+  "validation": "Existing camera_source/reference.json 810-frame fixture remains the kernel contract; no new fixture matrix. Native/Web consumer build and bounded acceptance are performed by the parent task.",
+  "explicit_park_binding": "Set the collision arm with explicit orbit parking, equivalent to source character initialization of collision_distance. Zero-time capture hosts otherwise freeze at the head while the upstream wall-clock probe advances the channel. Normal frame seat/collision/return formulas are unchanged; actual obstacles still snap inward."
+}

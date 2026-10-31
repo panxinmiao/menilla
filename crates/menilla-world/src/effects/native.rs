@@ -127,54 +127,6 @@ impl NativeEffectAssets {
         }
         Ok(())
     }
-
-    fn texture(&mut self, chain: &Chain, path: Option<&str>) -> Result<usize> {
-        let Some(path) = path else { return Ok(0) };
-        if let Some(id) = self
-            .texture_paths
-            .iter()
-            .position(|p| p.eq_ignore_ascii_case(path))
-        {
-            return Ok(id);
-        }
-        let bytes = chain
-            .read(path)
-            .with_context(|| format!("effect texture {path}"))?;
-        let decoded = benilla_blp::decode(&bytes).with_context(|| format!("effect BLP {path}"))?;
-        let mut mips = decoded.mips.into_iter();
-        let base = mips.next().context("effect texture has no authored mip")?;
-        let id = self.textures.len();
-        self.textures.push(FxTexture {
-            width: base.width,
-            height: base.height,
-            rgba: base.rgba,
-            mipmaps: mips.map(|m| m.rgba).collect(),
-        });
-        self.texture_paths.push(path.to_owned());
-        Ok(id)
-    }
-    fn geometry(&mut self, chain: &Chain, path: &str) -> Result<geometry::Geometry> {
-        let resolved = bf::m2_file_name(path).context("geometry effect is not an M2 path")?;
-        let bytes = chain.read(&resolved)?;
-        let dir = resolved.rfind(['\\', '/']).map_or("", |at| &resolved[..at]);
-        let mut meshes = Vec::new();
-        for source in bf::parse_m2_render_submeshes(&bytes, dir, &[])? {
-            let texture = self.texture(chain, source.texture.as_deref())?;
-            let stage1_texture = menilla_assets::model_material::accepted_stage1(&source)
-                .map(|s| self.texture(chain, s.texture.as_deref()))
-                .transpose()?;
-            meshes.push(kernel::Mesh {
-                source,
-                texture,
-                stage1_texture,
-                ground_corners: None,
-            });
-        }
-        Ok(geometry::Geometry {
-            path: path.to_owned(),
-            meshes,
-        })
-    }
 }
 
 /// Invoke on a loading thread or Web Worker, including appearance/equipment
@@ -199,6 +151,11 @@ pub fn load_native_effect_assets(
         let bytes = chain
             .read(&path)
             .with_context(|| format!("native effect owner {path}"))?;
+        let read = |path: &str| chain.read(path);
+        let mut table = kernel::prepare::TextureTable {
+            textures: &mut out.textures,
+            paths: &mut out.texture_paths,
+        };
         let mut emitters = Vec::new();
         for source in bf::parse_m2_particle_emitters(&bytes)? {
             if source.params.peak_lifespan() <= 0.
@@ -207,32 +164,7 @@ pub fn load_native_effect_assets(
             {
                 continue;
             }
-            let texture = out.texture(chain, source.texture.as_deref())?;
-            let geometry = source
-                .geometry_model
-                .as_deref()
-                .map(|path| out.geometry(chain, path))
-                .transpose()?;
-            let mut children = Vec::new();
-            if let Some(path) = &source.recursion_model {
-                let path = bf::m2_file_name(path).context("child emitter path is not M2")?;
-                let child_bytes = chain.read(&path)?;
-                for child in
-                    recursive::accepted_sources(bf::parse_m2_particle_emitters(&child_bytes)?)
-                {
-                    let texture = out.texture(chain, child.texture.as_deref())?;
-                    children.push(recursive::Definition {
-                        source: child,
-                        texture,
-                    });
-                }
-            }
-            emitters.push(kernel::Emitter {
-                source,
-                texture,
-                geometry,
-                children,
-            });
+            emitters.push(kernel::prepare::emitter(&read, &read, &mut table, source)?);
         }
         let mut ribbons = Vec::new();
         for source in bf::parse_m2_ribbon_emitters(&bytes)? {
@@ -242,8 +174,7 @@ pub fn load_native_effect_assets(
             {
                 continue;
             }
-            let texture = out.texture(chain, source.texture.as_deref())?;
-            ribbons.push(kernel::Ribbon { source, texture });
+            ribbons.push(kernel::prepare::ribbon(&read, &mut table, source)?);
         }
         // Use the existing format parser on the worker, retaining only sequence
         // identity. Its bone/event curves are deliberately not serialized.

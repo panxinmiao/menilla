@@ -12,7 +12,7 @@ autoexamples = false
 workspace = true
 
 [features]
-test-support = ["menilla-assets/test-support"]
+test-support = ["menilla-assets/test-support", "menilla-world/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
 
@@ -20,7 +20,7 @@ dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
 anyhow.workspace = true
 myth.workspace = true
 menilla-assets = { path = "../menilla-assets", default-features = false, features = ["ui"] }
-menilla-world = { path = "../menilla-world", default-features = false }
+menilla-world = { path = "../menilla-world", default-features = false, features = ["ui", "audio"] }
 benilla-formats = { path = "../benilla-formats", default-features = false }
 benilla-ui = { path = "../benilla-ui" }
 menilla-audio = { path = "../menilla-audio" }

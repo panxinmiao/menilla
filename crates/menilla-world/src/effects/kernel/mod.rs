@@ -1,7 +1,9 @@
 //! Shared source FX data, clocks, particle/trail integration and draw construction.
 //! Hosts supply transforms, clocks, source phase and ground queries; no gameplay identities.
+pub mod chain;
 pub mod geometry;
 pub mod ground;
+pub mod prepare;
 pub mod recursive;
 pub mod routing;
 use super::{emit, lighting, pose, FxBatch, FxBlend, FxFrame, FxVertex};

@@ -416,7 +416,7 @@ impl SourceRenderer {
         source: &EnvironmentState,
         root: NodeHandle,
     ) -> Option<menilla_assets::source_wmo_portal::AudioEnvironmentFrame> {
-        let (environment, _, _, origin) = source.body_sample()?;
+        let (environment, origin) = source.prepared_environment()?;
         let binding = self.entities.get_mut(&root)?;
         let world = absolute_world(scene, root, origin)?;
         let Some(bounds) = binding.audio_bounds.as_ref() else {
@@ -452,6 +452,29 @@ impl SourceRenderer {
                 binding.error = Some(format!("source body audio: {error:#}"));
                 binding.audio_claim = None;
                 binding.audio_frame = None;
+                None
+            }
+        }
+    }
+
+    /// Share the actual body's cached source room claim with the movement-camera
+    /// water corridor. Camera-eye water never substitutes for unit ownership.
+    pub fn body_liquid(
+        &mut self,
+        scene: &Scene,
+        source: &EnvironmentState,
+        root: NodeHandle,
+    ) -> Option<menilla_assets::source_liquid::LiquidHit> {
+        let frame = self.audio_environment(scene, source, root)?;
+        let claim = self.entities.get(&root)?.audio_claim?;
+        let (environment, _) = source.prepared_environment()?;
+        match environment
+            .sample_body_liquid(Vec3::from_array(frame.feet_absolute_render), Some(claim))
+        {
+            Ok(liquid) => liquid,
+            Err(error) => {
+                self.entities.get_mut(&root)?.error =
+                    Some(format!("source body liquid: {error:#}"));
                 None
             }
         }

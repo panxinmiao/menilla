@@ -1,9 +1,9 @@
 //! North-up outdoor grid and authored WMO interior minimaps from pinned benilla.
 //! WoW +X is north/up; +Y is west/left. Myth local +X/+Z is east/south.
 use myth::math::Vec2;
-mod interior;
-pub(super) use interior::Interior;
-pub(super) fn outdoor_key(map: &str, x: u32, y: u32) -> String {
+pub mod interior;
+pub use interior::Interior;
+pub fn outdoor_key(map: &str, x: u32, y: u32) -> String {
     format!("{}\\map{x}_{y}.blp", map.to_ascii_lowercase())
 }
 pub const TILE_YARDS: f32 = 1600. / 3.;

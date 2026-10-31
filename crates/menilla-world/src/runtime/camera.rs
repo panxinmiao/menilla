@@ -34,8 +34,37 @@ pub const MAX_DISTANCE: f32 = 50.;
 pub(super) const CAM_PITCH_LIMIT: f32 = 89. * std::f32::consts::PI / 180.;
 const MOUSE_RADIANS_PER_PIXEL: f32 = 0.003;
 const CAM_RETURN_RATE: f32 = 6.;
+const CAM_PIVOT_FLOOR: f32 = 5. / 6.;
+const CAM_PIVOT_CEIL: f32 = 15.;
 /// Source player/state capsule top hemisphere centre, not a head-bone estimate.
 pub const SWEEP_HEAD_HEIGHT: f32 = 2.027_777_7 - 1. / 3.;
+
+/// Pinned entities/display.rs -> CameraPivot -> player/body_pose.rs. Read the
+/// authored source box/attachment, never a posed mesh or a host framing guess.
+pub fn model_pivot_height(
+    model: &menilla_assets::DecodedModel,
+    raw_scale: f32,
+    swimming: bool,
+) -> Option<f32> {
+    let bounds = model
+        .source_info
+        .as_ref()
+        .and_then(|info| info.bounds)
+        .or_else(|| {
+            serde_json::from_value::<benilla_formats::M2Bounds>(
+                model.metadata.get("source_model_bounds")?.clone(),
+            )
+            .ok()
+        })?;
+    let mut height = bounds.pivot_z.map_or_else(
+        || 0.9 * (bounds.bbox_max[2] - bounds.bbox_min[2]).max(0.),
+        |z| z + 0.0972,
+    );
+    if swimming {
+        height -= bounds.swim_pivot_drop;
+    }
+    Some((height * raw_scale).clamp(CAM_PIVOT_FLOOR, CAM_PIVOT_CEIL))
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct CameraInput {
@@ -112,6 +141,14 @@ pub struct CameraRig {
     clipped: bool,
     self_fade_alpha: f32,
     zoom_limit: f32,
+    zoom_distance_max: f32,
+    zoom_factor: f32,
+    zoom_speed: f32,
+    look_yaw_speed: f32,
+    look_pitch_speed: f32,
+    look_sensitivity: f32,
+    look_invert_pitch: bool,
+    projection_near: Option<f32>,
 }
 impl Default for CameraRig {
     fn default() -> Self {
@@ -132,10 +169,85 @@ impl Default for CameraRig {
             clipped: false,
             self_fade_alpha: 1.,
             zoom_limit: 15.,
+            zoom_distance_max: 15.,
+            zoom_factor: 1.,
+            zoom_speed: 8.33,
+            look_yaw_speed: 180.,
+            look_pitch_speed: 90.,
+            look_sensitivity: 1.,
+            look_invert_pitch: false,
+            projection_near: None,
         }
     }
 }
 impl CameraRig {
+    /// Consume the host's live CVar registry. Defaults and interpretation stay
+    /// with the source controller, and both native and Web use the same path.
+    pub fn sync_cvars(&mut self, get: &impl Fn(&str) -> Option<String>) {
+        self.source_follow.sync_cvars(get);
+        let read = |name: &str| get(name).and_then(|v| v.parse::<f32>().ok());
+        if let Some(v) = read("nearclip").filter(|v| v.is_finite() && *v > 0.) {
+            self.projection_near = Some(v);
+        }
+        if let Some(v) = read("cameraYawMoveSpeed").filter(|v| v.is_finite() && *v > 0.) {
+            self.look_yaw_speed = v;
+        }
+        if let Some(v) = read("cameraPitchMoveSpeed").filter(|v| v.is_finite() && *v > 0.) {
+            self.look_pitch_speed = v;
+        }
+        if let Some(v) = read("mousespeed").filter(|v| v.is_finite()) {
+            self.look_sensitivity = v.clamp(0.5, 1.5);
+        }
+        if let Some(v) = read("mouseInvertPitch") {
+            self.look_invert_pitch = v != 0.;
+        }
+        if let Some(v) = read("cameraDistanceMax").filter(|v| (0. ..=50.).contains(v)) {
+            self.zoom_distance_max = v;
+        }
+        if let Some(v) = read("cameraDistanceMaxFactor") {
+            self.zoom_factor = v;
+        }
+        // camera_zoom.rs's ordered compares map an unordered product to 50.
+        let product = self.zoom_distance_max * self.zoom_factor;
+        self.zoom_limit = if product < 0. {
+            0.
+        } else if product < 50. {
+            product
+        } else {
+            50.
+        };
+        if let Some(v) = read("cameraDistanceMoveSpeed").filter(|v| v.is_finite() && *v >= 0.) {
+            self.zoom_speed = v;
+        }
+        macro_rules! option {
+            ($name:literal, $field:ident) => {
+                if let Some(v) = read($name).filter(|v| v.is_finite()) {
+                    self.options.$field = v;
+                }
+            };
+        }
+        macro_rules! enabled {
+            ($name:literal, $field:ident) => {
+                if let Some(v) = read($name) {
+                    self.options.$field = v != 0.;
+                }
+            };
+        }
+        enabled!("cameraPivot", pivot);
+        enabled!("cameraTerrainTilt", terrain_tilt);
+        enabled!("cameraBobbing", bobbing);
+        enabled!("cameraWaterCollision", water_collision);
+        option!("cameraPivotDXMax", pivot_dx_max);
+        option!("cameraPivotDYMin", pivot_dy_min);
+        option!("cameraTargetSmoothSpeed", target_smooth_speed);
+        option!("cameraGroundSmoothSpeed", ground_smooth_speed);
+        option!("cameraTerrainTiltTimeMin", tilt_time_min);
+        option!("cameraTerrainTiltTimeMax", tilt_time_max);
+        option!("cameraBobbingLRAmplitude", bob_lr_amplitude);
+        option!("cameraBobbingUDAmplitude", bob_ud_amplitude);
+        option!("cameraBobbingFrequency", bob_frequency);
+        option!("cameraBobbingSmoothSpeed", bob_smooth_speed);
+    }
     pub fn set_follow_input(&mut self, input: CameraFollowInput) {
         self.follow_input = input;
         self.source_follow.set_input(input);
@@ -149,6 +261,9 @@ impl CameraRig {
     pub fn self_fade_alpha(&self) -> f32 {
         self.self_fade_alpha
     }
+    pub fn projection_near(&self) -> Option<f32> {
+        self.projection_near
+    }
     pub fn command_word(&self) -> u32 {
         self.follow_input.command
     }
@@ -160,8 +275,35 @@ impl CameraRig {
     pub fn apply_input(&mut self, input: CameraInput) {
         if input.reset {
             let pivot = self.pivot.clone();
+            let settings = (
+                self.options,
+                self.zoom_limit,
+                self.zoom_distance_max,
+                self.zoom_factor,
+                self.zoom_speed,
+            );
+            let look = (
+                self.look_yaw_speed,
+                self.look_pitch_speed,
+                self.look_sensitivity,
+                self.look_invert_pitch,
+            );
+            let follow = self.source_follow.clone();
+            let projection_near = self.projection_near;
             *self = Self::default();
             self.pivot = pivot;
+            self.options = settings.0;
+            self.zoom_limit = settings.1;
+            self.zoom_distance_max = settings.2;
+            self.zoom_factor = settings.3;
+            self.zoom_speed = settings.4;
+            self.look_yaw_speed = look.0;
+            self.look_pitch_speed = look.1;
+            self.look_sensitivity = look.2;
+            self.look_invert_pitch = look.3;
+            self.source_follow = follow;
+            self.source_follow.reset();
+            self.projection_near = projection_near;
             return;
         }
         let dx = if input.drag_pixels[0].is_finite() {
@@ -174,11 +316,17 @@ impl CameraRig {
         } else {
             0.
         };
-        let d_yaw = -dx * MOUSE_RADIANS_PER_PIXEL;
+        // Pinned LookConfig keeps the raw-device scale anchored to 0.003 at
+        // yaw=180/pitch=90; the source CVars retain their relative rate law.
+        let d_yaw =
+            -dx * MOUSE_RADIANS_PER_PIXEL * self.look_yaw_speed / 180. * self.look_sensitivity;
+        let d_pitch = -dy * MOUSE_RADIANS_PER_PIXEL * self.look_pitch_speed / 90.
+            * self.look_sensitivity
+            * if self.look_invert_pitch { -1. } else { 1. };
         self.yaw += d_yaw;
         if dx != 0. || dy != 0. {
             if let Some(dp) = self.smart_pivot.route_pitch(
-                -dy * MOUSE_RADIANS_PER_PIXEL,
+                d_pitch,
                 d_yaw,
                 self.pitch,
                 &self.subject,
@@ -207,6 +355,9 @@ impl CameraRig {
         if distance.is_finite() {
             self.distance = distance.clamp(MIN_DISTANCE, MAX_DISTANCE);
             self.target_distance = self.distance;
+            // Explicit parks also seed the login collision arm for zero-time hosts.
+            // The next source seat still immediately clips against actual geometry.
+            self.collision_distance = self.distance;
         }
     }
     pub fn update_subject(
@@ -219,7 +370,7 @@ impl CameraRig {
         let dt = if dt.is_finite() && dt >= 0. { dt } else { 0. };
         self.subject = subject.movement;
         self.target_distance = self.target_distance.min(self.zoom_limit);
-        let step = 8.33 * dt;
+        let step = self.zoom_speed * dt;
         self.distance += (self.target_distance - self.distance).clamp(-step, step);
         let live = self.pivot.advance(subject.pivot_height, dt);
         let target = self.pivot.channel.probe().1;
@@ -249,7 +400,7 @@ impl CameraRig {
             ground_probe,
             self.options.terrain_tilt,
             &subject.movement,
-            FollowStyle::Smart,
+            self.source_follow.smooth_style(),
             &self.options,
             dt,
         );
@@ -292,7 +443,7 @@ impl CameraRig {
             self.pitch,
             &subject.movement,
             self.clipped,
-            FollowStyle::Smart,
+            self.source_follow.tracking_style(),
             &self.options,
             dt,
         );

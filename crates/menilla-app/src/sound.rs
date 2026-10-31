@@ -11,10 +11,10 @@ use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub mod ambience;
 #[cfg(target_arch = "wasm32")]
-pub mod browser;
+pub use menilla_world::sound::browser;
 mod model_events;
-pub mod music;
-pub mod stream_source;
+pub use menilla_world::sound::music;
+pub use menilla_world::sound::stream_source;
 
 /// Audio device and read-only archive binding used by the independent viewer.
 pub struct ViewerAudio {

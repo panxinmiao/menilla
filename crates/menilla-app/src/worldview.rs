@@ -1049,7 +1049,8 @@ impl ViewerPreviews {
             world_live: true,
             zone_glow: world.zone_glow(),
             ..Default::default()
-        };
+        }
+        .with_cvars(|name| ui.script.cvar(name));
         self.portrait.set_context(context);
         self.character.set_context(context);
         self.portrait.render(engine, 0., dt)?;

@@ -163,6 +163,39 @@ impl Default for SourceFollow {
 }
 
 impl SourceFollow {
+    pub(super) fn sync_cvars(&mut self, get: &impl Fn(&str) -> Option<String>) {
+        let style = |name| {
+            get(name).and_then(|v| v.parse::<f32>().ok()).map(|v| {
+                if v == 0. || v == 3. {
+                    Style::Never
+                } else if v == 2. {
+                    Style::Always
+                } else {
+                    Style::Smart
+                }
+            })
+        };
+        if let Some(value) = style("cameraSmoothStyle") {
+            self.config.style = value;
+        }
+        if let Some(value) = style("cameraSmoothTrackingStyle") {
+            self.config.tracking_style = value;
+        }
+        if let Some(value) = get("cameraYawSmoothSpeed").and_then(|v| v.parse::<f32>().ok()) {
+            if value.is_finite() && value >= 0. {
+                self.config.yaw_speed = value;
+            }
+        }
+    }
+
+    pub(super) fn tracking_style(&self) -> Style {
+        self.config.tracking_style
+    }
+
+    pub(super) fn smooth_style(&self) -> Style {
+        self.config.style
+    }
+
     pub(super) fn set_input(&mut self, input: CameraFollowInput) {
         self.input = input;
     }

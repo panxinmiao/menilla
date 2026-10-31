@@ -1,0 +1,156 @@
+{
+  "source_project": "myth_survivors",
+  "source_revision": "83703b0565c829d205fead65fe4e9d03eee62d49",
+  "upstream_algorithm_revision": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+  "workspace_baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "extraction": "Renderer, text, input and minimap mechanisms extracted without gameplay bindings; original tests remain in the frozen source, focused integration tests belong to the active viewer",
+  "files": [
+    {
+      "source": "source_text/backend.rs",
+      "sha256": "45b245bcf931948e1b9f189fa4eeb2f53712c1b557bbe78ab19734681e2c9dd5"
+    },
+    {
+      "source": "source_text/extract.rs",
+      "sha256": "fc4397800fab9f9e1b836b0c89323eea856559a2e630adc1b59e289a90de4691"
+    },
+    {
+      "source": "source_text/markup.rs",
+      "sha256": "905f9a9a05638481ac66f46b4f0c084466bbe7d9518497102ffcd992396f2ef8"
+    },
+    {
+      "source": "source_text/measurer.rs",
+      "sha256": "9567966e56d88e2d8c33f2f1ec064604d161c67a7678ae2a9ad4ce2ff00925e2"
+    },
+    {
+      "source": "source_text/mod.rs",
+      "sha256": "4de7fdfa53f8ff5c64e743c7dd67b860850c0586b8b13f06b493713642a2274c"
+    },
+    {
+      "source": "source_text/outline.rs",
+      "sha256": "ace902bb26122c0744d956f82b462f18744e95674f4a9767c18088e0d8f7c1e2"
+    },
+    {
+      "source": "source_text/pack.rs",
+      "sha256": "b4b4ab9004a68edddc80550f9f51686e43b165dff3b1d9a4b7d894aebae5b7de"
+    },
+    {
+      "source": "source_text/engine/faces.rs",
+      "sha256": "a1d2d6bd365a34eca22c37792772c67c11205adb2f819a0fb7341a88227967be"
+    },
+    {
+      "source": "source_text/engine/mod.rs",
+      "sha256": "2703bb74ee54c2d78487498b7133ac9a5cbfdb0917811b2b1b7cdd2404485fc3"
+    },
+    {
+      "source": "source_text/engine/mono.rs",
+      "sha256": "0e3532c9220ae227711cf1ebbb60e66d6dacf58ce3110339cc920f8926a18a12"
+    },
+    {
+      "source": "source_text/engine/sfnt.rs",
+      "sha256": "cf6fa98ae6140fd2592dcfa2913e293b5d71c7dbd1faa01e9b79a3c7eef64d8f"
+    },
+    {
+      "source": "source_text/engine/smooth.rs",
+      "sha256": "fb592acbbca456d0703bfbe8fda1f70a129e73f92663aa84104631ff2f419d6e"
+    },
+    {
+      "source": "source_text/layout/breaks.rs",
+      "sha256": "be87cfee3d5efaf7c65a9add41d00ec0ef48025e0a17ca002b248ad59442b3f0"
+    },
+    {
+      "source": "source_text/layout/measure.rs",
+      "sha256": "e32c7c50bde99c98611f0a8a830780f8bb6e3c14537be4776bebd106a5261d6e"
+    },
+    {
+      "source": "source_text/layout/mod.rs",
+      "sha256": "b2f1d60338ead248062bea95fdddcd663b1ddf4379fb8de396337796da2c271c"
+    },
+    {
+      "source": "source_text/layout/overflow.rs",
+      "sha256": "ab267ab974759a39d217237a49fcac7794499296715ef6109894b1ea8b5d319e"
+    },
+    {
+      "source": "source_text/layout/wrap.rs",
+      "sha256": "be11f6e64c81e094036d96dbe514b3475a1bfb41ad3ef0aa9cebcc8244528e6f"
+    },
+    {
+      "source": "source_texture.rs",
+      "sha256": "fa9f834825a1c55f3a0b20a481751f4e06e08c738fbce0d0f52e4c8128e1c8e9"
+    },
+    {
+      "source": "input.rs",
+      "sha256": "442dd68aca3501151969a93a2bd1bcf4efad55f43f09f6fc9008452c0281bbdf"
+    },
+    {
+      "source": "input/key_names.rs",
+      "sha256": "78363575a20c58ffbcab1ab09e81f096d5d68a92a3d26ffb27c791d3c616e065"
+    },
+    {
+      "source": "input/keymap.rs",
+      "sha256": "7bbfef54f7a0d36d0b57bf38b9763edcc646a4edc1af8a1695c9aa7b939d2e6c"
+    },
+    {
+      "source": "gpu.rs",
+      "sha256": "da40279d46fbee16a76ef56e8cd93678048c4f9f7d0ef74f02e038db1e958bc3"
+    },
+    {
+      "source": "gpu_font_atlas.rs",
+      "sha256": "269fe1ccfc5f174ef839dc92bb17ecd28c449f01a2c71a043a4b4c109ca7b421"
+    },
+    {
+      "source": "quad.wgsl",
+      "sha256": "daa3bda3502dbf8a32a7d65427dda51ebbdbe5544bbd4a84f395656163546a83"
+    },
+    {
+      "source": "source_models.rs",
+      "sha256": "e165a4c5bf2f80b5caa7c09ca421946ff9849fbaf69f75a0026145899641a8fe"
+    },
+    {
+      "source": "source_models_gpu.rs",
+      "sha256": "a222ce3b0ca8b80145949237b5961d348b7f338faf4825c976790eaf2682d58c"
+    },
+    {
+      "source": "source_models.wgsl",
+      "sha256": "82bdaf395d94b06e344517e6f6228cc2469a9cd58d4a089a48987dea6607d962"
+    },
+    {
+      "source": "minimap.rs",
+      "sha256": "de85bafce61a68b2e37364f2c17e977e2eed04e2fe5535e95c95e1652da16b26"
+    },
+    {
+      "source": "minimap/interior.rs",
+      "sha256": "015d85f0c4ccc3fa6d3d222ec6ee00525ac47c2408c182645fc22f74d438e8e1"
+    }
+  ],
+  "preview_sources": [
+    {
+      "source": "source_preview.rs",
+      "sha256": "05d2caf3b87791760c9ac5249d67364ef913ed38bf5b29996a24836803d822a1"
+    },
+    {
+      "source": "unit_portrait.rs",
+      "sha256": "50c35ab1933e44cbcfa20adf0a3369e920227e62ee31d4626ce86ce8bc76dee1"
+    },
+    {
+      "source": "character_preview.rs",
+      "sha256": "04d33cf816d7fec45b9d45436adf8673e8653e16dc728ac54eddf2ed80b13b31"
+    }
+  ],
+  "current_upstream_shader": {
+    "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "source": "crates/benilla-app/src/shaders/ui_quad.wgsl",
+    "sha256": "b733eb946628776670332e415c1ecc28e2b0528d47476677ac67884f56aa6e70",
+    "adaptation": "Native bindings and vertex transport; source gamma arithmetic, mask law, alpha tests and premultiplication retained"
+  },
+  "shared_host_extraction": {
+    "source": "crates/menilla-app/src/ui.rs and ui/{draw,gpu,input,minimap,pane_scene}",
+    "revision": "20efa6eb",
+    "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "adaptation": "Moved native stock host into menilla-world ui feature; parameterized synchronous CallHost and application-only before/after stock callbacks. UI core remains benilla-ui. Actual texture wrapping, WMO minimaps, input and M2 cooldown/file panes are shared.",
+    "application_annotations": {
+      "source": "myth_survivors presentation/wow_ui.rs at 7ef5c99",
+      "adaptation": "Generic local map positions/POI atlas cells and external character-pane reserved fraction; no guardian rules or game IDs."
+    }
+  }
+}

@@ -1,42 +1,5 @@
-# Myth stock UI adapter
+# Stock UI host
 
-`ViewerUi::new_with_world` opens the user's actual MPQ `FrameXML.toc`, walks its
-entries and includes in source order, then registers the install's `Bindings.xml`
-and `DefaultBindings.wtf`. The unchanged `benilla-ui` VM owns Lua, widget state,
-anchors, events, animation clocks, tooltips, input capture and focus. Initial
-read-only world/unit records are seated before the first stock OnLoad. Loading,
-tick, native input and layout drain all lend the same synchronous `CallHost`.
-The source chat-cache event burst runs between `VARIABLES_LOADED` and
-`PLAYER_LOGIN`, seating the stock RGBA/font/message records before login handlers.
-
-`on_event` is the sole native event transport. The host services `take_clipboard`
-through its platform clipboard, and applies `take_world_wheel` after UI dispatch.
-The keyboard's declined frame/EditBox walk continues to the original registered
-binding body, with the source one-modifier fallback and press-time release latch.
-`prepare_render` completes model streaming and builds the painter snapshot.
-`wire` composites after source world FFX and before the one final gamma decode;
-egui is only the viewer's separate debug surface. The source TTF metrics, kerning,
-markup, glyph cells and text quads share a single cache for measure and draw.
-
-The GPU adapter implements source DISABLE, ALPHAKEY, BLEND, ADD and MOD arithmetic,
-screen clipping, crop windows, gradients, desaturation, source portrait coverage,
-authored minimap masks and 256-square WMO interior composites. Minimap arrows are
-the VM's original M2 children. Ordinary orthographic file panes use native source
-M2 poses, material tracks and per-pane clocks. The `preview` module renders the
-actual published actor with independent source portrait/character light domains,
-source FFX BOOTH/UI_PANE policy and authored portrait camera lookup.
-Requested file panes with particles/ribbons own an `EffectsRuntime` scene and an
-unencoded Rgba16Float tile, matching the upstream model atlas. A definition loaded
-for model facts does not create a scene or count as a visible render request.
-
-`new_glue` opens a separate original GlueXML VM for front-end tools. A session
-server is not part of the world viewer: external verbs are recorded in diagnostics
-as unavailable requests, without replacing the Lua functions. Perspective file
-panes with custom lights/fog, and movie decoding, report explicit
-render gaps when requested. Read `errors()` and `diagnostics()`; a successful TOC
-walk alone is not a rendering or interaction acceptance result.
-
-`probe_models` is an explicit injected validation mode. It opens the original
-CharacterFrame and moves existing stock AutoCast/Cooldown widgets into view with
-their original methods. It creates no replacement widgets or Lua API; diagnostics
-record both the injection and the exact original globals exercised.
+The reusable implementation is `menilla-world/src/ui`; `menilla-app::ui` re-exports it.
+The window app only supplies platform resources, input events and render composition.
+Actor preview implementation is `menilla-world/src/presentation/preview.rs`.

@@ -25,8 +25,8 @@ sources remain in their original crates. The `menilla-*` crates contain the Myth
 | Crate | Myth responsibility |
 | --- | --- |
 | `menilla-assets` | Textures, MCNK layer arrays, M2/WMO geometry, materials, skeletons, clips and resource leases |
-| `menilla-world` | Residency, camera, rooms/portals, source lighting, sky/weather/liquids, model effects and ordered composition |
-| `menilla-app` | Window/input, MPQ stock FrameXML, text/model/portrait/minimap rendering and WoW sound binding |
+| `menilla-world` | Residency, camera, rooms/portals, source lighting, sky/weather/liquids, shared source UI/preview/music hosts, model effects and ordered composition |
+| `menilla-app` | Window/input composition and session bindings over the shared source UI, preview and sound modules |
 | `menilla-ffx` | Shared FFX GPU/graph, scalar frame and LUT; also consumed by the game through Cargo |
 | `menilla-audio` | Incubating audio device, mixer, bus and voice lifecycle, with menilla's vendored Kira |
 
@@ -119,3 +119,8 @@ provenance to the new revision without actually porting its changed algorithm.
 ## Unified native/Web consumer
 
 The game now resolves the canonical formats/Lua/UI family and Myth backend crates from this checkout. Browser runtime and the reusable per-file host are owned here; see [Web ownership](WEB.md). Native parser/UI semantics retain the fixed baseline, with separately documented browser/transport metadata extensions. This supersedes older statements that all engine-free source files remain byte-identical.
+
+The reusable stock UI host and music controller are optional `menilla-world`
+`ui`/`audio` library features. Game consumers do not depend on the window App.
+ActorPreview, camera and FX preparation/chain kernels likewise have one shared
+backend implementation; Game snapshot, catalog and event policies remain outside.

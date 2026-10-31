@@ -14,6 +14,8 @@ workspace = true
 [features]
 default = ["dev"]
 test-support = []
+ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui"]
+audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]
 
 [dependencies]
@@ -33,3 +35,12 @@ menilla-ffx = { path = "../menilla-ffx" }
 serde.workspace = true
 web-time.workspace = true
 parry3d = { version = "=0.26.1", default-features = false, features = ["required-features", "std", "alloc"] }
+benilla-ui = { path = "../benilla-ui", optional = true }
+winit = { workspace = true, optional = true }
+menilla-audio = { path = "../menilla-audio", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = { version = "=0.2.122", optional = true }
+wasm-bindgen-futures = { version = "=0.4.72", optional = true }
+js-sys = { version = "=0.3.99", optional = true }
+web-sys = { version = "=0.3.99", features = ["Window"], optional = true }

@@ -162,3 +162,6 @@ pub fn linear_to_source_gamma(color: Vec3) -> Vec3 {
     };
     Vec3::new(encode(color.x), encode(color.y), encode(color.z))
 }
+
+/// Source-lit offscreen actor views shared by applications.
+pub mod preview;
