@@ -14,6 +14,7 @@ use myth::{
     },
 };
 use std::{
+    borrow::Cow,
     collections::HashMap,
     sync::{Arc, Mutex, OnceLock, Weak},
 };
@@ -489,28 +490,21 @@ pub fn publish_decoded_model(
             })
             .collect::<Result<_>>()?;
     }
-    let mut meshes = model.meshes.clone();
-    for mesh in &mut meshes {
-        for p in &mut mesh.positions {
-            *p = crate::myth_to_wow(Vec3::from(*p));
-        }
-        for n in &mut mesh.normals {
-            *n = crate::myth_to_wow(Vec3::from(*n));
-        }
-    }
-    let textures = model
-        .textures
+    // Source material/room consumers retain WoW-space batches. Make that copy
+    // once and transfer its ownership into publication; Geometry can borrow the
+    // already prepared Myth-space streams instead of converting them back.
+    let source_batches = model
+        .meshes
         .iter()
-        .map(|(name, t)| {
-            (
-                name.clone(),
-                benilla_formats::BlpMipChain {
-                    width: t.width,
-                    height: t.height,
-                    texels: benilla_formats::BlpTexels::Rgba8Unorm,
-                    mips: t.mips.clone(),
-                },
-            )
+        .map(|mesh| {
+            let mut source = mesh.clone();
+            for p in &mut source.positions {
+                *p = crate::myth_to_wow(Vec3::from(*p));
+            }
+            for n in &mut source.normals {
+                *n = crate::myth_to_wow(Vec3::from(*n));
+            }
+            Arc::new(source)
         })
         .collect();
     let path = model.metadata["source_m2"]
@@ -527,11 +521,11 @@ pub fn publish_decoded_model(
         .get("source_model_bounds")
         .cloned()
         .and_then(|v| serde_json::from_value(v).ok());
-    publish_source_model(
+    publish_source_model_with_batches(
         None,
         path,
         assets,
-        &meshes,
+        source_batches,
         &skeleton,
         &animations,
         model.metadata["menilla_idle_animation"]
@@ -547,7 +541,7 @@ pub fn publish_decoded_model(
             }),
         has_rig,
         lights,
-        &textures,
+        &HashMap::new(),
         globals,
         model
             .source_info
@@ -934,6 +928,38 @@ fn publish_source_model(
     source: ModelSourceInfo,
     prepared: Option<&crate::DecodedModel>,
 ) -> Result<PublishedModel> {
+    publish_source_model_with_batches(
+        chain,
+        path,
+        assets,
+        meshes.iter().cloned().map(Arc::new).collect(),
+        skeleton,
+        animations,
+        idle_animation,
+        has_rig,
+        lights,
+        overrides,
+        global_bones,
+        source,
+        prepared,
+    )
+}
+
+fn publish_source_model_with_batches(
+    chain: Option<&Chain>,
+    path: &str,
+    assets: &AssetServer,
+    source_batches: Vec<Arc<RenderSubmesh>>,
+    skeleton: &Skeleton,
+    animations: &[&ModelAnimation],
+    idle_animation: u16,
+    has_rig: bool,
+    lights: Option<Arc<SourceLightBindings>>,
+    overrides: &HashMap<String, benilla_formats::BlpMipChain>,
+    global_bones: Vec<benilla_formats::GlobalSeqBone>,
+    source: ModelSourceInfo,
+    prepared: Option<&crate::DecodedModel>,
+) -> Result<PublishedModel> {
     let mut lease = ModelLease::new(assets);
     let mut prefab = Prefab::new();
     let mut root = PrefabNode::new();
@@ -944,8 +970,7 @@ fn publish_source_model(
     let mut materials = Vec::new();
     let mut bounds_min = Vec3::splat(f32::INFINITY);
     let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
-    let source_batches: Vec<_> = meshes.iter().cloned().map(Arc::new).collect();
-    for (batch, mesh) in meshes
+    for (batch, mesh) in source_batches
         .iter()
         .enumerate()
         .filter(|(_, m)| !m.positions.is_empty() && !m.indices.is_empty())
@@ -958,20 +983,25 @@ fn publish_source_model(
                     .all(|i| (*i as usize) < mesh.positions.len()),
             "invalid {path} batch {batch}"
         );
-        let positions: Vec<_> = mesh
-            .positions
-            .iter()
-            .map(|p| {
-                let p = crate::wow_to_myth(*p);
-                bounds_min = bounds_min.min(p);
-                bounds_max = bounds_max.max(p);
-                p.to_array()
-            })
-            .collect();
+        let prepared_mesh = prepared.map(|model| &model.meshes[batch]);
+        let positions = match prepared_mesh {
+            Some(mesh) => Cow::Borrowed(mesh.positions.as_slice()),
+            None => Cow::Owned(
+                mesh.positions
+                    .iter()
+                    .map(|p| crate::wow_to_myth(*p).to_array())
+                    .collect::<Vec<_>>(),
+            ),
+        };
+        for point in positions.iter() {
+            let point = Vec3::from(*point);
+            bounds_min = bounds_min.min(point);
+            bounds_max = bounds_max.max(point);
+        }
         let mut geometry = Geometry::new();
         geometry.set_attribute(
             "position",
-            Attribute::new_planar(&positions, wgpu::VertexFormat::Float32x3),
+            Attribute::new_planar(positions.as_ref(), wgpu::VertexFormat::Float32x3),
         );
         geometry.set_attribute(
             "uv",
@@ -979,14 +1009,18 @@ fn publish_source_model(
         );
         geometry.set_indices_u32(&mesh.indices);
         if mesh.normals.len() == positions.len() {
-            let normals: Vec<_> = mesh
-                .normals
-                .iter()
-                .map(|n| crate::wow_to_myth(*n).to_array())
-                .collect();
+            let normals = match prepared_mesh {
+                Some(mesh) => Cow::Borrowed(mesh.normals.as_slice()),
+                None => Cow::Owned(
+                    mesh.normals
+                        .iter()
+                        .map(|n| crate::wow_to_myth(*n).to_array())
+                        .collect::<Vec<_>>(),
+                ),
+            };
             geometry.set_attribute(
                 "normal",
-                Attribute::new_planar(&normals, wgpu::VertexFormat::Float32x3),
+                Attribute::new_planar(normals.as_ref(), wgpu::VertexFormat::Float32x3),
             );
         } else {
             geometry.compute_vertex_normals();
@@ -1041,6 +1075,7 @@ fn publish_source_model(
                 &mut lease,
                 &mut textures,
                 overrides,
+                prepared,
             )?));
         }
         if let Some(stage) = crate::model_material::accepted_stage1(mesh) {
@@ -1054,6 +1089,7 @@ fn publish_source_model(
                     &mut lease,
                     &mut textures,
                     overrides,
+                    prepared,
                 )?));
             }
         }
@@ -1149,32 +1185,50 @@ fn publish_texture(
     lease: &mut ModelLease,
     cache: &mut HashMap<(String, bool, bool), TextureHandle>,
     overrides: &HashMap<String, benilla_formats::BlpMipChain>,
+    prepared: Option<&crate::DecodedModel>,
 ) -> Result<TextureHandle> {
     let key = (name.to_owned(), wrap_x, wrap_y);
     if let Some(handle) = cache.get(&key) {
         return Ok(*handle);
     }
-    let source = if let Some(composite) = overrides.get(name) {
-        composite.clone()
-    } else {
-        benilla_formats::blp_bytes_to_mip_chain(
-            &chain
-                .context("prepared model texture was not decoded")?
-                .read(name)
-                .with_context(|| format!("reading model texture {name}"))?,
-        )?
-    }
-    .into_rgba8();
-    ensure!(!source.mips.is_empty(), "{name}: no authored mip levels");
+    let (width, height, mip_levels, pixels) =
+        if let Some(texture) = prepared.and_then(|model| model.textures.get(name)) {
+            ensure!(!texture.mips.is_empty(), "{name}: no authored mip levels");
+            (
+                texture.width,
+                texture.height,
+                texture.mips.len(),
+                texture.mips.concat(),
+            )
+        } else {
+            let source = if let Some(composite) = overrides.get(name) {
+                composite.clone()
+            } else {
+                benilla_formats::blp_bytes_to_mip_chain(
+                    &chain
+                        .context("prepared model texture was not decoded")?
+                        .read(name)
+                        .with_context(|| format!("reading model texture {name}"))?,
+                )?
+            }
+            .into_rgba8();
+            ensure!(!source.mips.is_empty(), "{name}: no authored mip levels");
+            (
+                source.width,
+                source.height,
+                source.mips.len(),
+                source.mips.concat(),
+            )
+        };
     let mut image = Image::new(
-        source.width,
-        source.height,
+        width,
+        height,
         1,
         ImageDimension::D2,
         PixelFormat::Rgba8Unorm,
-        Some(source.mips.concat()),
+        Some(pixels),
     );
-    image.mip_level_count = source.mips.len() as u32;
+    image.mip_level_count = mip_levels as u32;
     let image = assets.images.add(image);
     lease.image_ids.push(image);
     let mut texture = Texture::new_2d(Some(name), image);
