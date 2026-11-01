@@ -5,7 +5,7 @@ use crate::liquid::{
     self, LiquidClaim, LiquidSource, PlacementId, PlacementTransform, WaterChunkInfo, WmoPool,
     WmoRoom,
 };
-use benilla_formats::{LiquidKind, environment::RegionEnvironment};
+use benilla_formats::{environment::RegionEnvironment, LiquidKind};
 use glam::{Affine3A, Quat, Vec3};
 use serde::{Deserialize, Serialize};
 
@@ -349,4 +349,73 @@ fn terrain_height(t: &Terrain, p: [f32; 3]) -> Option<f32> {
             *t.positions.get(tri[2] as usize)?,
         ])
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_reach_retries_above_an_embedded_origin_without_claiming_upper_storey() {
+        let floor = |height| {
+            let triangles = vec![
+                [[-5., -5., height], [5., -5., height], [5., 5., height]],
+                [[-5., -5., height], [5., 5., height], [-5., 5., height]],
+            ];
+            RoomGroup {
+                flags: 0,
+                bounds: bounds(triangles.iter().copied()),
+                triangles,
+                grid: None,
+                flooded: None,
+            }
+        };
+        let groups = vec![floor(3.), floor(8.)];
+        let world = LiquidWorld {
+            models: vec![RoomModel {
+                bounds: bounds(groups.iter().flat_map(|g| g.triangles.iter().copied())),
+                groups,
+            }],
+            placements: vec![RoomPlacement {
+                id: PlacementId(5),
+                model: 0,
+                transform: PlacementTransform::IDENTITY,
+            }],
+            ..Default::default()
+        };
+        let mut short = LiquidSubject::default();
+        world.surface_at([0.; 3], &mut short, 2.);
+        assert!(matches!(short.previous, Some((_, LiquidClaim::Outdoors))));
+        let mut tall = LiquidSubject::default();
+        world.surface_at([0.; 3], &mut tall, 4.);
+        assert!(matches!(
+            tall.previous,
+            Some((
+                _,
+                LiquidClaim::Inside {
+                    room: WmoRoom {
+                        instance: PlacementId(5),
+                        group: 0
+                    },
+                    ..
+                }
+            ))
+        ));
+        // A successful first pass is never replaced by the higher retry.
+        let mut above_floor = LiquidSubject::default();
+        world.surface_at([0., 3., 0.], &mut above_floor, 10.);
+        assert!(matches!(
+            above_floor.previous,
+            Some((
+                _,
+                LiquidClaim::Inside {
+                    room: WmoRoom {
+                        instance: PlacementId(5),
+                        group: 0
+                    },
+                    ..
+                }
+            ))
+        ));
+    }
 }

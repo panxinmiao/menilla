@@ -33,6 +33,13 @@ impl BodyVisibility {
     pub fn room_claim(&self) -> Option<UnitRoomClaim> {
         self.claim
     }
+    /// Read the same bound and live structural transform as body election.
+    pub fn room_probe_reach(&self, scene: &Scene) -> Option<f32> {
+        let world = super::source_visibility::live_world(scene, self.root)?;
+        world.is_finite().then(|| {
+            menilla_assets::source_wmo_portal::body::room_probe_reach(&world, self.bounds.as_ref())
+        })
+    }
     pub fn attach(scene: &Scene, root: NodeHandle, model: &DecodedModel) -> Self {
         let mut binding = Self {
             root,
@@ -71,15 +78,19 @@ impl BodyVisibility {
             }
         }
         self.leaves = leaves;
-        self.material_inputs.retain(|root, _| scene.node(*root).is_some());
-        if let Some(inputs) = crate::runtime::wow_material_animation::visibility_inputs(scene, self.root) {
+        self.material_inputs
+            .retain(|root, _| scene.node(*root).is_some());
+        if let Some(inputs) =
+            crate::runtime::wow_material_animation::visibility_inputs(scene, self.root)
+        {
             self.material_inputs.insert(self.root, inputs);
         }
     }
 
     pub fn register_part(&mut self, scene: &Scene, root: NodeHandle) {
         self.refresh_parts(scene);
-        if let Some(inputs) = crate::runtime::wow_material_animation::visibility_inputs(scene, root) {
+        if let Some(inputs) = crate::runtime::wow_material_animation::visibility_inputs(scene, root)
+        {
             self.material_inputs.insert(root, inputs);
         }
     }
@@ -198,6 +209,39 @@ pub(crate) fn source_bound(metadata: &Value) -> Result<Aabb, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn room_reach_follows_actual_root_scale_and_authored_body_not_preview() {
+        let mut scene = Scene::new();
+        let parent = scene.add_node(myth::scene::Node::new());
+        let root = scene.add_node(myth::scene::Node::new());
+        scene.attach(root, parent);
+        scene.edit_node(parent).set_position(400., 80., -200.);
+        scene.edit_node(root).set_position(0., 7., 0.).set_scale(2.);
+        let model = DecodedModel {
+            source_rig: None,
+            source_info: None,
+            meshes: vec![],
+            textures: Default::default(),
+            bones: vec![],
+            clips: vec![],
+            metadata: json!({
+                "source_election_bounds_status":"ready",
+                "source_election_bounds":{
+                    "space":"source_render_model_local", "min":[-1.,0.,-1.], "max":[1.,6.,1.]
+                },
+                "idle_bounds":{"min":[-100.,-100.,-100.],"max":[100.,100.,100.]}
+            }),
+        };
+        let body = BodyVisibility::attach(&scene, root, &model);
+        assert_eq!(body.room_probe_reach(&scene), Some(6.));
+        scene.edit_node(root).set_scale(4.);
+        assert_eq!(body.room_probe_reach(&scene), Some(12.));
+        scene.edit_node(root).set_scale(0.25);
+        assert_eq!(body.room_probe_reach(&scene), Some(2.));
+        scene.remove_node(root);
+        assert_eq!(body.room_probe_reach(&scene), None);
+    }
+
     #[test]
     fn missing_authored_bound_never_uses_the_old_posed_idle_estimate() {
         assert!(

@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/ui_tooltip/mod.rs",
+      "sha256": "449c6b2ba8fb669a18a0237f0514c3ce1d32a679ae437ff3fb8d0c110ad1b551"
+    },
+    {
+      "path": "crates/benilla-app/src/vplates.rs",
+      "sha256": "ac92d141713368119f6174848d087973c6463c78c4f0b3716d2fa251b3e21de4"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/mouseover.rs",
+      "sha256": "ca715bf9893b7037312fe8fe28bfbbaac6c8f7e18b306d38d72b144ec54ce795"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/tooltip_unit.rs",
+      "sha256": "caf57ed37d5a378cc85bfe3df0a2864585168c03082d5c3217f1e9fa20c1419d"
+    }
+  ],
+  "boundary": "Unit-only world hover over actual host UnitState and UNIT_FIELD_TARGET facts. Preserve publish/change check, seat, token push, line-key rebuild and empty teardown; fixed lines_view excludes health/max-health/power/max-power. Existing VM owns tooltip construction, UPDATE_MOUSEOVER_UNIT, fading and GUID health watcher. No fabricated corpse/GameObject/server facts, selection or combat policy."
+}

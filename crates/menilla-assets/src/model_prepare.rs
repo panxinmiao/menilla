@@ -171,10 +171,47 @@ pub fn skeleton_metadata(skeleton: &Skeleton) -> Value {
             "parent_arm":b.parent_arm.map(|a|json!({"ignore_translate":a.ignore_translate,"basis":format!("{:?}",a.basis)}))})).collect::<Vec<_>>()})
 }
 
-/// Explicit static conversion for diagnostic/static-only hosts. Placed M2s use
-/// decode_model and retain their source clock instead of baking this pose.
-pub fn decode_static_model(chain: &mut Chain, path: &str) -> Result<crate::DecodedModel> {
+/// Resolve an archive model name: WMO paths keep their own loader; M2 paths use
+/// the source cache's byte cap, case and extension rules (0x706a50/0x707350).
+pub fn model_file_name(source: &str) -> String {
+    let path = source.replace('/', "\\");
     if path.to_ascii_lowercase().ends_with(".wmo") {
+        path.to_ascii_lowercase()
+    } else {
+        benilla_formats::m2_file_name(&path).unwrap_or_else(|| {
+            benilla_formats::m2_file_name(benilla_formats::ERROR_CUBE)
+                .expect("source error cube is an M2 path")
+        })
+    }
+}
+
+/// Prepare a world placement with the source rig and material clocks intact.
+/// WMO groups stay static; M2s retain one typed rig and only a compact lookup in metadata.
+pub fn decode_placed_model(chain: &mut Chain, source: &str) -> Result<crate::DecodedModel> {
+    let path = model_file_name(source);
+    if path.ends_with(".wmo") {
+        return decode_static_model(chain, &path);
+    }
+    let mut model = crate::decode_model(chain, &path, &[], true)?;
+    if let Some(animation) = model
+        .metadata
+        .as_object_mut()
+        .and_then(|metadata| metadata.remove("source_doodad_animation"))
+    {
+        model.metadata["source_doodad_playable_lookup"] = animation["playable_lookup"].clone();
+    }
+    model.metadata["source"] = json!(source);
+    model.metadata["source_m2"] = json!(path);
+    model.metadata["placed_model_live"] = json!(true);
+    Ok(model)
+}
+
+/// Explicit static conversion for diagnostic/static-only hosts. Placed M2s use
+/// decode_placed_model and retain their source clock instead of baking this pose.
+pub fn decode_static_model(chain: &mut Chain, path: &str) -> Result<crate::DecodedModel> {
+    let path = model_file_name(path);
+    let path = path.as_str();
+    if path.ends_with(".wmo") {
         return crate::scene::PreparedWmo::read_permissive(chain, path)?.decode_model(chain);
     }
     let mut meshes = benilla_formats::load_object_model(chain, path)?;

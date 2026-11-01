@@ -3,7 +3,7 @@
   "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
   "license": "MIT OR Apache-2.0",
   "copyright": "Copyright (c) 2026 Sam",
-  "scope": "Shared CPU M2 preparation, explicit static-only conversion and source-parent pose kernel. No game roster, outfit fallback, named actor roles, regions or export IO.",
+  "scope": "Shared CPU M2/WMO preparation, canonical model-path dispatch, live world placements, explicit static-only conversion and source-parent pose kernel. No game roster, outfit fallback, named actor roles, regions or export IO.",
   "source_files_sha256": {
     "crates/benilla-assets/src/m2.rs": "31df472bb01cbf59d4c88e3a2b72eb20623374fd20170bb14f8078b80bba98a1",
     "crates/benilla-assets/src/model/anims.rs": "d068b98c6d80be9b4173759039c138f6554864f26562529edbe686e81f991698",
@@ -11,7 +11,9 @@
     "crates/benilla-world/src/rig_anim/pose.rs": "a4b9cd73ab0656d09b4156de13add763ae7b29300b0465591858e5a3f2be8fe9",
     "crates/benilla-world/src/rig_anim/compose.rs": "1c682d714508aa26515bb04c5d533621f1d78153ad222e21d35dc33963a5b91a",
     "crates/benilla-world/src/rig_anim/global_seq.rs": "7e73207e66db70adf050f551575fbd5b0f9f11cf9b7e7e042f3910e4a1d43657",
-    "crates/benilla-app/src/creature_anim/twist.rs": "0e5d2ac28677d82fc6f1c284313d2b298d5cdb6967569e979db90ad752e076bc"
+    "crates/benilla-app/src/creature_anim/twist.rs": "0e5d2ac28677d82fc6f1c284313d2b298d5cdb6967569e979db90ad752e076bc",
+    "crates/benilla-formats/src/models/mod.rs": "3c26ff95e6bd9846bcf92d590b94846c70ac0840c88b98241f31af44dda14ff0",
+    "crates/benilla-formats/src/models/m2_batches.rs": "39b9ed073d51dd6534188be45fcd0516d88e3298242a8d50c6f7948129478971"
   },
   "origins": [
     {
@@ -43,6 +45,13 @@
       "commit": "3e4c9918d3c0ff1eae6cc2b40c50425b877c0f22",
       "path": "crates/menilla-world/src/runtime/pose/math.rs",
       "sha256": "4fb71484aa75e204ffb52d1162d126a03561dbe1c3cbddf25472f96dd1f240ff"
+    },
+    {
+      "repository": "myth_survivors",
+      "commit": "78d80107bc8e15d23d9e977ebe5364e85575414e",
+      "path": "crates/survivors_client/src/assets/content/model.rs",
+      "sha256": "0c367a04607dd3aa917bf9bc8195adef8f41d4d3d1f0205fd439f3a8daff2d44",
+      "scope": "decode_placed_model live-rig/compact-lookup preparation and static conversion forwarding; game functions removed after callers consume Menilla directly"
     }
   ],
   "preserved": [
@@ -51,17 +60,19 @@
     "NPC appearance consumes existing appearance::npc::dress_npc without a second compositor",
     "Geometry and source normal axes, authored parent hierarchy, global channels, source lighting and source bounds",
     "Live world unit/equipment/doodad pose kernel relocated without a second clock or animation sampler",
-    "Standalone viewer reads its M2 source directory through the same M2Source parser"
+    "Standalone viewer reads its M2 source directory through the same M2Source parser",
+    "World placements preserve typed source rigs, source clocks and the compact playable lookup without duplicate animation JSON; WMO groups retain the permissive static group preparation"
   ],
   "upstream_alignment": [
     "source_pose::compose_with_view accepts only already composed parents (parent < bone index), matching pinned RigPose::compose instead of indexing a forward/out-of-range parent",
     "Explicit static-only pose chooses playable[0] resolved idle then first file sequence, matching ModelAnimations::idle_clip; ordinary placed M2s still retain live source clocks",
-    "CPU preview idle bounds use the same source_pose sampler as live units; the former Game GLB sampler is retired from runtime"
+    "CPU preview idle bounds use the same source_pose sampler as live units; the former Game GLB sampler is retired from runtime",
+    "model_file_name dispatches WMO separately and delegates M2 byte-cap, lowercase, extension and refused-name ErrorCube semantics to fixed formats::m2_file_name/ERROR_CUBE (0x706a50/0x707350); the host slash spelling is normalized once at this boundary"
   ],
   "boundaries": [
     "M2Source::alias is the source-file PATH1 alias binding, not an alternate full runtime AnimationData fallback selector",
     "Game supplies skins, prepared appearance meshes, explicit semantic aliases and final game metadata",
     "Source equipment palette preservation is called after the host installs authored appearance attachment metadata",
-    "Offline GLB encoding and its representability limits stay in wow_import"
+    "Offline GLB encoding and its representability limits stay in wow_assets_tool"
   ]
 }

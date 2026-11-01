@@ -392,9 +392,9 @@ impl SourceRenderer {
                 Some(clip),
             )
         });
-        let context = sample.zip(frame.as_ref()).map(|((environment, _, _, origin), frame)| {
-            (environment, frame, origin)
-        });
+        let context = sample
+            .zip(frame.as_ref())
+            .map(|((environment, _, _, origin), frame)| (environment, frame, origin));
         for entity in self.entities.values_mut() {
             let host_visible = scene.node(entity.root).is_some_and(|node| node.visible);
             entity.body.sync(scene, context, 1, host_visible);
@@ -511,6 +511,10 @@ impl SourceRenderer {
         }
     }
 
+    pub fn body_room_reach(&self, scene: &Scene, root: NodeHandle) -> Option<f32> {
+        self.entities.get(&root)?.body.room_probe_reach(scene)
+    }
+
     pub fn particle_light(&self, root: NodeHandle) -> Option<[f32; 3]> {
         self.last?;
         self.entities.get(&root)?.state.output()?.particle_light
@@ -523,13 +527,18 @@ impl SourceRenderer {
 
     pub fn body_visible(&self, scene: &Scene, root: NodeHandle) -> bool {
         scene.node(root).is_some_and(|node| node.visible)
-            && self.entities.get(&root).is_none_or(|binding| binding.body.elected() != Some(false))
+            && self
+                .entities
+                .get(&root)
+                .is_none_or(|binding| binding.body.elected() != Some(false))
     }
 
     /// RenderAlpha belongs to the model owner, independently of authored
     /// MatAnim alpha, particle tracks and the existing room/visibility gates.
     pub fn set_body_alpha(&mut self, root: NodeHandle, alpha: f32) {
-        if let Some(binding) = self.entities.get_mut(&root) { binding.body_alpha = alpha; }
+        if let Some(binding) = self.entities.get_mut(&root) {
+            binding.body_alpha = alpha;
+        }
     }
 
     pub fn effect_frame(&self) -> Option<crate::effects::SourceEffectFrame> {

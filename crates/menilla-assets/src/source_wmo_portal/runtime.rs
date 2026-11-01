@@ -326,15 +326,7 @@ impl PreparedEnvironment {
         if let Some(previous) = previous.filter(|p| p.reusable(pos, generation)) {
             return Ok(*previous);
         }
-        let reach = body_bound
-            .map(|bound| {
-                world_from_local
-                    .transform_point3(Vec3::from(bound.center))
-                    .y
-                    - pos.y
-            })
-            .unwrap_or(0.0)
-            .max(super::body::ROOM_UNDER_FLOOR_TOLERANCE);
+        let reach = super::body::room_probe_reach(world_from_local, body_bound);
         let terrain = |probe: Vec3| self.terrain_height_under(render_to_wow(probe));
         let room = super::body::room_at(&self.models, &self.instances, &terrain, pos, reach);
         Ok(super::body::UnitRoomClaim::sampled(room, pos, generation))

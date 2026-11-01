@@ -12,6 +12,21 @@ const POSITION_PROBE_LIFT: f32 = 0.1;
 pub const ROOM_UNDER_FLOOR_TOLERANCE: f32 = 2.0;
 const UNIT_ROOM_RESAMPLE_DIST_SQ: f32 = 0.25 * 0.25;
 
+/// Pinned interior::track_unit_interiors retry reach, measured from the structural
+/// body's origin to its transformed authored bound centre, never its posed box.
+pub fn room_probe_reach(world_from_local: &Affine3A, bound: Option<&Aabb>) -> f32 {
+    let pos = Vec3::from(world_from_local.translation);
+    bound
+        .map(|bound| {
+            world_from_local
+                .transform_point3(Vec3::from(bound.center))
+                .y
+                - pos.y
+        })
+        .unwrap_or(0.0)
+        .max(ROOM_UNDER_FLOOR_TOLERANCE)
+}
+
 // Retain the source's shared nearest-claim loop; the body room path below uses
 // only DownRay. Containment remains the distinct light-attachment lane.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

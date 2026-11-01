@@ -19,6 +19,7 @@ pub mod item_link;
 pub mod nameplates;
 pub mod notifications;
 pub mod source_config;
+pub mod world_hover;
 use source_config::{SourceUiConfig, UiScreen};
 mod draw;
 pub use draw::character_preview_rect;
@@ -126,6 +127,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     font_dpi: f32,
     source_config: Option<SourceUiConfig>,
     nameplates: nameplates::Nameplates,
+    world_hover: world_hover::WorldHover,
     source_display: Option<(u32, u32)>,
     ui_auto_scale_cache: Option<(u32, u32)>,
     model_cache: HashMap<String, Option<Arc<source_models::Model>>>,
@@ -405,6 +407,7 @@ impl<H: UiHost> StockUi<H> {
             font_dpi: 1.,
             source_config: None,
             nameplates: Default::default(),
+            world_hover: Default::default(),
             source_display: None,
             ui_auto_scale_cache: None,
             model_cache: HashMap::from([(benilla_ui::widget::model_key(COOLDOWN), Some(model))]),

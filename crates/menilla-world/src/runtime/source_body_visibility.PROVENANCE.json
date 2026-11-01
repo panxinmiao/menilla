@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-world/src/wmo_portal/interior.rs",
+      "sha256": "d3d424e60908e55fb01815c3c7fc75f97ba4f24c07a67956129bd023b3cdd296",
+      "functions": [
+        "track_unit_interiors",
+        "room_at"
+      ],
+      "range": "body.bound centre transformed to world, minus body origin, minimum ROOM_UNDER_FLOOR_TOLERANCE"
+    }
+  ],
+  "provider": "source_wmo_portal::body::room_probe_reach, shared by PreparedEnvironment and BodyVisibility; SourceRenderer::body_room_reach exposes the existing registered body without reparsing its metadata",
+  "bound": "Existing source_election_bounds from authored idle CAaBox or bind-part union; never posed idle_bounds or a mesh-union preview estimate",
+  "host_boundary": "Read-only live structural root and active displayed model/form choose reach. Host supplies only this scalar geometry fact before Core movement; Core retains room-query cache, swim latch, position, capsule and gameplay authority.",
+  "missing_input": "No registered/live body returns None; pure LiquidWorld retains the upstream 2-yard minimum fallback. No new Worker schema or collision dimensions."
+}

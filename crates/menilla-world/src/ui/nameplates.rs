@@ -3,7 +3,7 @@
 use super::*;
 use crate::presentation::combat_text::smart_rect::SmartBucket;
 use benilla_ui::script::{
-    PLATE_BIT_ENEMY, PLATE_BIT_FRIEND, PlateGeometry, PlateState, unit_is_grey,
+    unit_is_grey, PlateGeometry, PlateState, PLATE_BIT_ENEMY, PLATE_BIT_FRIEND,
 };
 use myth::math::Mat4;
 use source_text::Rect;
@@ -258,7 +258,7 @@ impl Nameplates {
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"source":"benilla 03b99f4 vplates -> original benilla-ui widgets",
-            "frames":self.frames,"live":self.states.len(),"units":self.states.iter().map(|state|serde_json::json!({"guid":state.key,"top_centre":state.top_centre,"health":state.health,"max_health":state.max_health,"alpha":state.alpha})).collect::<Vec<_>>()})
+            "frames":self.frames,"live":self.states.len(),"units":self.states.iter().map(|state|serde_json::json!({"guid":state.key,"top_centre":state.top_centre,"health":state.health,"max_health":state.max_health,"alpha":state.alpha,"lit":state.lit,"hovered":state.hovered})).collect::<Vec<_>>()})
     }
 }
 
