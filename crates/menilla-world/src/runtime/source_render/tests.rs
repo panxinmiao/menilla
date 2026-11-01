@@ -185,8 +185,15 @@ fn equal_static_probes_keep_distinct_node_lifetimes_and_missing_recipe_is_not_ex
         incomplete_sources: 0,
         successful_modd_keys: &keys,
     };
+    let mut worlds = LiveWorlds::new(&scene);
     for binding in renderer.statics.values_mut() {
-        sync_static(&mut renderer.publisher, binding, &scene, &sample, &inputs);
+        sync_static(
+            &mut renderer.publisher,
+            binding,
+            &mut worlds,
+            &sample,
+            &inputs,
+        );
     }
     assert_eq!(renderer.publisher.with_probes(|p| p.occupancy().0), 1);
     assert_eq!(
@@ -245,6 +252,7 @@ fn entity_equipment_inherits_body_state_and_live_transform_without_flushing_scen
         &mut renderer.publisher,
         renderer.entities.get_mut(&body).unwrap(),
         &scene,
+        &mut LiveWorlds::new(&scene),
         &sample,
         0.1,
     );

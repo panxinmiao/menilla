@@ -2,6 +2,7 @@
 //! Math stays in the pinned source ports. No package/prefab material is mutated:
 //! the material adapter gives us both instance-owned alpha variants per batch.
 use super::scene_state::{EnvironmentState, RenderSample, WorldLightSample};
+use super::source_visibility::LiveWorlds;
 use crate::runtime::wow_material_animation::{self, SourceLightingFrame, SourceLightingInputs};
 use menilla_assets::{
     model_lighting::ModelLightHeader,
@@ -75,8 +76,8 @@ struct PartBinding {
     materials: SourceLightingInputs,
     /// Source part order is the material adapter's authored batch order. A WMO
     /// display part has no InteriorLit; it must not become a matte first part.
-    m2: BTreeMap<usize, bool>,
-    fog: BTreeMap<usize, FogMembership>,
+    m2: Vec<bool>,
+    fog: Vec<FogMembership>,
     carried: Option<carried::ModelLights>,
 }
 impl PartBinding {
@@ -91,22 +92,11 @@ impl PartBinding {
             root,
             materials,
             carried: None,
-            m2: model
-                .meshes
-                .iter()
-                .enumerate()
-                .map(|(i, m)| (i, m.wmo_batch.is_none()))
-                .collect(),
+            m2: model.meshes.iter().map(|m| m.wmo_batch.is_none()).collect(),
             fog: model
                 .meshes
                 .iter()
-                .enumerate()
-                .map(|(i, m)| {
-                    (
-                        i,
-                        FogMembership::read(instance, &model.metadata, m.wmo_group),
-                    )
-                })
+                .map(|m| FogMembership::read(instance, &model.metadata, m.wmo_group))
                 .collect(),
         })
     }
@@ -117,7 +107,7 @@ impl PartBinding {
         self.materials
             .batches()
             .find_map(|(batch, node)| {
-                (scene.mesh(node).is_some() && self.m2.get(&batch) == Some(&true))
+                (scene.mesh(node).is_some() && self.m2.get(batch) == Some(&true))
                     .then_some(FirstPart::Bake { center })
             })
             .unwrap_or(FirstPart::None)
@@ -377,11 +367,19 @@ impl SourceRenderer {
             return;
         };
         self.missing_sources = lights.incomplete_sources;
+        let mut worlds = LiveWorlds::new(scene);
         for binding in self.statics.values_mut() {
-            sync_static(&mut self.publisher, binding, scene, &sample, &lights);
+            sync_static(&mut self.publisher, binding, &mut worlds, &sample, &lights);
         }
         for binding in self.entities.values_mut() {
-            sync_entity(&mut self.publisher, binding, scene, &sample, dt);
+            sync_entity(
+                &mut self.publisher,
+                binding,
+                scene,
+                &mut worlds,
+                &sample,
+                dt,
+            );
         }
         // Extraction runs after all holders/owned seats have changed this frame.
         self.publish(scene, &sample, &lights);
@@ -655,10 +653,20 @@ fn absolute_world(scene: &Scene, root: NodeHandle, origin: Vec3) -> Option<Affin
     Some(world)
 }
 
+fn cached_absolute_world(
+    worlds: &mut LiveWorlds<'_>,
+    root: NodeHandle,
+    origin: Vec3,
+) -> Option<Affine3A> {
+    let mut world = worlds.world(root)?;
+    world.translation += Vec3A::from(origin);
+    Some(world)
+}
+
 fn sync_static(
     publisher: &mut SourceLightPublisher,
     binding: &mut StaticBinding,
-    scene: &Scene,
+    worlds: &mut LiveWorlds<'_>,
     sample: &RenderSample<'_>,
     lights: &WorldLightSample<'_>,
 ) {
@@ -666,7 +674,7 @@ fn sync_static(
         binding.part.disable();
         return;
     }
-    let Some(world) = absolute_world(scene, binding.part.root, sample.origin) else {
+    let Some(world) = cached_absolute_world(worlds, binding.part.root, sample.origin) else {
         binding.part.disable();
         return;
     };
@@ -732,7 +740,7 @@ fn sync_static(
         let fog = binding
             .part
             .fog
-            .get(&batch)
+            .get(batch)
             .and_then(|f| f.sample(sample.camera))
             .unwrap_or(interior);
         SourceLightingFrame {
@@ -741,7 +749,7 @@ fn sync_static(
             anchor: None,
             tag: base | if fog { INTERIOR_FOG } else { 0 },
             shade_family: Some(family),
-            interior_prop: (binding.part.m2.get(&batch) == Some(&true)).then_some(interior),
+            interior_prop: (binding.part.m2.get(batch) == Some(&true)).then_some(interior),
         }
     });
 }
@@ -750,6 +758,7 @@ fn sync_entity(
     publisher: &mut SourceLightPublisher,
     binding: &mut EntityBinding,
     scene: &Scene,
+    worlds: &mut LiveWorlds<'_>,
     sample: &RenderSample<'_>,
     dt: f32,
 ) {
@@ -759,7 +768,7 @@ fn sync_entity(
         }
         return;
     };
-    let Some(world) = absolute_world(scene, binding.root, sample.origin) else {
+    let Some(world) = cached_absolute_world(worlds, binding.root, sample.origin) else {
         for p in &binding.parts {
             p.disable();
         }
@@ -826,7 +835,7 @@ fn publish_entity_parts(binding: &EntityBinding, scene: &Scene, origin: Vec3) {
     let tag = OPAQUE | payload | if output.interior_fog { INTERIOR_FOG } else { 0 };
     for part in &binding.parts {
         part.materials.publish_each(|batch, _| {
-            if part.m2.get(&batch) != Some(&true) {
+            if part.m2.get(batch) != Some(&true) {
                 return disabled();
             }
             SourceLightingFrame {

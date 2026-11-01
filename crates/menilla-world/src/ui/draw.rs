@@ -82,7 +82,14 @@ impl<H: UiHost> StockUi<H> {
             })
             .unwrap_or([0., 0., screen.size.x, screen.size.y]);
         let clip = stretched(source_clip);
-        let owner = self.script.quad_owner_name(q.target).unwrap_or_default();
+        // Only frame hit regions and model panes use the owning frame name.
+        // Textures and text do not need another VM-model lookup/name clone.
+        let owner = match &q.content {
+            QuadContent::Frame | QuadContent::ModelPane { .. } => {
+                self.script.quad_owner_name(q.target).unwrap_or_default()
+            }
+            _ => String::new(),
+        };
         match q.content {
             QuadContent::Frame => {
                 if matches!(

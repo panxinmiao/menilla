@@ -11,7 +11,7 @@ use menilla_assets::{
 use myth::math::Vec3A;
 use myth::prelude::*;
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Retained from the exact region instance row before a shared prefab loses
 /// placement identity. A global baked WMO carries the same fields on its model.
@@ -303,6 +303,14 @@ fn batch_bound(mesh: &benilla_formats::RenderSubmesh) -> Option<Aabb> {
 /// not use last frame's cached world matrices. Baked WMO vertices need no extra
 /// source placement transform: they already occupy this graph's local space.
 pub fn live_world(scene: &Scene, node: NodeHandle) -> Option<Affine3A> {
+    let (local, parent) = live_local(scene, node)?;
+    match parent {
+        Some(parent) => Some(live_world(scene, parent)? * local),
+        None => Some(local),
+    }
+}
+
+fn live_local(scene: &Scene, node: NodeHandle) -> Option<(Affine3A, Option<NodeHandle>)> {
     let view = scene.node(node)?;
     let mut transform = view.transform.clone();
     transform.update_local_matrix();
@@ -310,9 +318,39 @@ pub fn live_world(scene: &Scene, node: NodeHandle) -> Option<Affine3A> {
     if !local.is_finite() {
         return None;
     }
-    match view.parent() {
-        Some(parent) => Some(live_world(scene, parent)? * local),
-        None => Some(local),
+    Some((local, view.parent()))
+}
+
+/// Reuse shared ancestors only within one immutable graph borrow. Roots still
+/// read their current authoritative local TRS; neither cached world matrices
+/// nor a result from an earlier update can supply a transform.
+pub(crate) struct LiveWorlds<'a> {
+    scene: &'a Scene,
+    ancestors: HashMap<NodeHandle, Option<Affine3A>>,
+}
+impl<'a> LiveWorlds<'a> {
+    pub(crate) fn new(scene: &'a Scene) -> Self {
+        Self {
+            scene,
+            ancestors: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn world(&mut self, node: NodeHandle) -> Option<Affine3A> {
+        let (local, parent) = live_local(self.scene, node)?;
+        match parent {
+            Some(parent) => Some(self.ancestor(parent)? * local),
+            None => Some(local),
+        }
+    }
+
+    fn ancestor(&mut self, node: NodeHandle) -> Option<Affine3A> {
+        if let Some(world) = self.ancestors.get(&node) {
+            return *world;
+        }
+        let world = self.world(node);
+        self.ancestors.insert(node, world);
+        world
     }
 }
 
@@ -443,6 +481,41 @@ mod tests {
         assert_eq!(
             batch_bound(&mesh).unwrap().center,
             Vec3A::new(101., 21., 31.)
+        );
+        let sibling = scene.add_node(myth::scene::Node::new());
+        scene.attach(sibling, root);
+        scene.edit_node(sibling).set_position(2., 3., 4.);
+        {
+            let mut worlds = LiveWorlds::new(&scene);
+            assert_eq!(
+                worlds.world(leaf).unwrap().transform_point3(Vec3::ONE),
+                Vec3::new(14., 26., 38.)
+            );
+            assert_eq!(
+                worlds.world(sibling).unwrap().translation,
+                Vec3A::new(14., 26., 38.)
+            );
+        }
+        // A later borrow sees authoritative edits before transform propagation.
+        scene.edit_node(root).set_position(20., 30., 40.);
+        assert_eq!(
+            LiveWorlds::new(&scene).world(leaf).unwrap().translation,
+            Vec3A::new(22., 34., 46.)
+        );
+        scene.edit_node(root).set_position(f32::NAN, 30., 40.);
+        {
+            let mut worlds = LiveWorlds::new(&scene);
+            assert!(worlds.world(leaf).is_none());
+            assert!(worlds.world(sibling).is_none());
+        }
+        scene.remove_node(root);
+        let replacement = scene.add_node(myth::scene::Node::new());
+        scene.edit_node(replacement).set_position(1., 2., 3.);
+        let mut worlds = LiveWorlds::new(&scene);
+        assert!(worlds.world(root).is_none());
+        assert_eq!(
+            worlds.world(replacement).unwrap().translation,
+            Vec3A::new(1., 2., 3.)
         );
     }
 }

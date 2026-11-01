@@ -221,7 +221,7 @@ impl PoseBehavior {
                 .get(self.root)
                 .context("source hero mixer absent")?;
             let mut locals = math::rest_locals(&self.source.skeleton);
-            let mut plain = locals.clone();
+            let mut plain = cfg!(any(test, feature = "pose-audits")).then(|| locals.clone());
             source.overlays.clear();
             let mut material: Option<(usize, f32, f32, String)> = None;
             let mut count = 0;
@@ -248,7 +248,9 @@ impl PoseBehavior {
                         local.accumulate(sample, action.weight);
                     }
                     if !binding.masked {
-                        plain[index].accumulate(sample, action.weight);
+                        if let Some(plain) = &mut plain {
+                            plain[index].accumulate(sample, action.weight);
+                        }
                     }
                 }
                 if binding.masked {
@@ -267,13 +269,17 @@ impl PoseBehavior {
                 return Ok(());
             }
             if let Some(previous) = &state.previous_animated {
-                for ((local, base), previous) in locals.iter_mut().zip(&mut plain).zip(previous) {
+                for (index, (local, previous)) in locals.iter_mut().zip(previous).enumerate() {
                     local.keep_unkeyed(previous);
-                    base.keep_unkeyed(previous);
+                    if let Some(plain) = &mut plain {
+                        plain[index].keep_unkeyed(previous);
+                    }
                 }
             }
             math::apply_globals(&mut locals, &self.source.globals, source.time);
-            math::apply_globals(&mut plain, &self.source.globals, source.time);
+            if let Some(plain) = &mut plain {
+                math::apply_globals(plain, &self.source.globals, source.time);
+            }
             state.previous_animated = Some(locals.clone());
             math::apply_twist(&self.source.skeleton, &mut locals, state.yaw_gap);
             let view = if self
@@ -299,16 +305,18 @@ impl PoseBehavior {
                 None
             };
             let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
-            let base_models = math::compose_with_view(&self.source.skeleton, &plain, view)?;
-            state.lower_error = state.lower_error.max(
-                models
-                    .iter()
-                    .zip(base_models)
-                    .enumerate()
-                    .filter(|(i, _)| !self.source.upper_mask[*i])
-                    .map(|(_, (a, b))| matrix_error(*a, b))
-                    .fold(0., f32::max),
-            );
+            if let Some(plain) = &plain {
+                let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
+                state.lower_error = state.lower_error.max(
+                    models
+                        .iter()
+                        .zip(base_models)
+                        .enumerate()
+                        .filter(|(i, _)| !self.source.upper_mask[*i])
+                        .map(|(_, (a, b))| matrix_error(*a, b))
+                        .fold(0., f32::max),
+                );
+            }
             // Source fire_anim_events owns independent base/overlay memories.
             // A newly accepted base shot must never be sampled on an older upper
             // shot's clock. Wound blend tracks are intentionally absent here.
@@ -394,10 +402,12 @@ impl PoseBehavior {
                     "source hero bone {i} nonfinite"
                 );
                 self.previous_rotations[i] = rotation;
-                state.trs_error = state.trs_error.max(matrix_error(
-                    matrix,
-                    Mat4::from_scale_rotation_translation(scale, rotation, position),
-                ));
+                if cfg!(any(test, feature = "pose-audits")) {
+                    state.trs_error = state.trs_error.max(matrix_error(
+                        matrix,
+                        Mat4::from_scale_rotation_translation(scale, rotation, position),
+                    ));
+                }
                 scene.edit_node_transform(node, |t| {
                     t.position = position;
                     t.rotation = rotation;

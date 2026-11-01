@@ -756,7 +756,9 @@ impl ActorPoseHandle {
             "upper_root":self.source.upper_root,"upper_bones":self.source.upper_mask.iter().filter(|x|**x).count(),
             "bones":self.source.skeleton.bones.len(),"base_clip":state.base,
             "frames":state.frames,"layered_frames":state.layered_frames,
-            "max_lower_body_error":state.lower_error,"max_trs_residual":state.trs_error,
+            "pose_audits_enabled":cfg!(any(test, feature = "pose-audits")),
+            "max_lower_body_error":cfg!(any(test, feature = "pose-audits")).then_some(state.lower_error),
+            "max_trs_residual":cfg!(any(test, feature = "pose-audits")).then_some(state.trs_error),
             "error":state.error,"body_yaw_gap":state.yaw_gap,
             "twist_shares":math::twist_shares(state.yaw_gap)
         });

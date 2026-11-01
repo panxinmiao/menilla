@@ -13,7 +13,9 @@ workspace = true
 
 [features]
 default = ["dev"]
-test-support = []
+test-support = ["pose-audits"]
+# Optional counterfactual pose checks; normal rendering evaluates one pose.
+pose-audits = []
 ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys"]
 audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]
