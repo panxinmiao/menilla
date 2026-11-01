@@ -5,7 +5,7 @@ use crate::source_light_gpu::SourceLightBindings;
 use glam::Vec4;
 use myth::resources::texture::TextureSource;
 use myth::resources::{
-    material::{MaterialPublicationGate, MaterialSettings},
+    material::{MaterialPublicationGate, MaterialSettings, SharedStorageMaterialBindingSnapshot},
     myth_material,
     uniforms::Mat3Uniform,
     BufferRef, MaterialTrait, RenderableMaterialTrait, ResourceBuilder, ShaderDefines,
@@ -85,8 +85,9 @@ pub struct WowSurfaceUniforms {
     pub stage1_map: TextureSlot,
 }
 
-/// Generated uniforms retain their independent publication gate; the extra
-/// storage sources use the generic material recipe, never a canonical stamp.
+/// Generated uniforms retain their publication gate. The world storage tail
+/// uses the independent shared-storage snapshot contract; cold or inexact
+/// resources retain generic recipe discovery.
 #[derive(Clone, Debug, Default)]
 pub struct WowSurfaceMaterial {
     base: WowSurfaceUniforms,
@@ -163,6 +164,13 @@ impl RenderableMaterialTrait for WowSurfaceMaterial {
     }
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
+    }
+    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
+        let lights = self.lights.as_ref()?;
+        Some(SharedStorageMaterialBindingSnapshot::new(
+            self.base.canonical_binding_stamp()?,
+            [lights.frame.snapshot(), lights.probes.snapshot()],
+        ))
     }
 }
 

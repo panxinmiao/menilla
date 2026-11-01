@@ -490,20 +490,36 @@ impl SourceLightingInputs {
                 if surface.source_lighting_bindings().is_none() {
                     continue;
                 }
-                surface.set_source_enabled(frame.enabled);
-                surface.set_source_origin(frame.origin.extend(0.));
-                surface.set_source_anchor(frame.anchor.map_or(Vec4::ZERO, |v| v.extend(1.)));
-                surface.set_source_tag(frame.tag);
-                if let Some(family) = frame.shade_family {
-                    let mut source = surface.sun_scale();
-                    source.x = family;
-                    surface.set_sun_scale(source);
-                }
-                if let Some(interior) = frame.interior_prop {
-                    let mut flags = surface.model_flags();
-                    if flags.x < 0.5 {
-                        flags.z = if interior { 1. } else { 0. };
-                        surface.set_model_flags(flags);
+                let enabled = u32::from(frame.enabled);
+                let origin = frame.origin.extend(0.);
+                let anchor = frame.anchor.map_or(Vec4::ZERO, |v| v.extend(1.));
+                let changed = {
+                    let uniforms = surface.uniforms();
+                    uniforms.source_enabled != enabled
+                        || uniforms.source_origin != origin
+                        || uniforms.source_anchor != anchor
+                        || uniforms.source_tag != frame.tag
+                        || frame
+                            .shade_family
+                            .is_some_and(|family| uniforms.sun_scale.x != family)
+                        || frame.interior_prop.is_some_and(|interior| {
+                            uniforms.model_flags.x < 0.5
+                                && uniforms.model_flags.z != if interior { 1. } else { 0. }
+                        })
+                };
+                if changed {
+                    let mut uniforms = surface.uniforms_mut();
+                    uniforms.source_enabled = enabled;
+                    uniforms.source_origin = origin;
+                    uniforms.source_anchor = anchor;
+                    uniforms.source_tag = frame.tag;
+                    if let Some(family) = frame.shade_family {
+                        uniforms.sun_scale.x = family;
+                    }
+                    if let Some(interior) = frame.interior_prop {
+                        if uniforms.model_flags.x < 0.5 {
+                            uniforms.model_flags.z = if interior { 1. } else { 0. };
+                        }
                     }
                 }
             }
@@ -911,25 +927,35 @@ impl InstanceMaterials {
             let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
                 continue;
             };
-            surface.set_uv_offset(Vec4::new(
-                sample.uv_offset[0],
-                sample.uv_offset[1],
-                0.0,
-                0.0,
-            ));
-            surface.set_uv_affine(Vec4::from_array(sample.uv_affine));
-            let mut tint = surface.tint();
-            tint.x = sample.tint[0];
-            tint.y = sample.tint[1];
-            tint.z = sample.tint[2];
-            surface.set_tint(tint);
+            let uv_offset = Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0.0, 0.0);
+            let uv_affine = Vec4::from_array(sample.uv_affine);
             let shader_alpha = if frame.quantize_alpha {
                 menilla_assets::source_auras::quantized_alpha(fade)
             } else {
                 fade
             };
-            surface.set_instance(frame.instance_tint.extend(shader_alpha));
-            surface.set_highlight(frame.highlight.extend(0.0));
+            let instance = frame.instance_tint.extend(shader_alpha);
+            let highlight = frame.highlight.extend(0.0);
+            let changed = {
+                let uniforms = surface.uniforms();
+                uniforms.uv_offset != uv_offset
+                    || uniforms.uv_affine != uv_affine
+                    || uniforms.tint.x != sample.tint[0]
+                    || uniforms.tint.y != sample.tint[1]
+                    || uniforms.tint.z != sample.tint[2]
+                    || uniforms.instance != instance
+                    || uniforms.highlight != highlight
+            };
+            if changed {
+                let mut uniforms = surface.uniforms_mut();
+                uniforms.uv_offset = uv_offset;
+                uniforms.uv_affine = uv_affine;
+                uniforms.tint.x = sample.tint[0];
+                uniforms.tint.y = sample.tint[1];
+                uniforms.tint.z = sample.tint[2];
+                uniforms.instance = instance;
+                uniforms.highlight = highlight;
+            }
             if scene
                 .mesh(batch.node)
                 .is_some_and(|mesh| mesh.material != chosen)
