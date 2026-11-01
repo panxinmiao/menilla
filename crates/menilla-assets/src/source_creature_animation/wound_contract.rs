@@ -5,6 +5,7 @@ use super::*;
 use backend::*;
 
 #[path = "reference_wound.rs"]
+#[allow(dead_code, reason = "Retain the complete independent pinned wound oracle.")]
 mod reference;
 
 fn model(upper: bool) -> ModelAnimations {

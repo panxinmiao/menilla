@@ -321,28 +321,6 @@ impl<T: FloodTrace> FloodTrace for Option<T> {
     }
 }
 
-/// The portal flood's per-group visible set, for the audit harness. `eye_local` is the camera in
-/// WMO model space (WoW axes), the seed and the front-side test point; a portal vertex reaches clip
-/// space as `clip_from_world * world_from_local * wow_to_render(v)`.
-#[cfg(test)]
-fn compute_pvs(
-    model: &WmoModel,
-    eye_local: [f32; 3],
-    terrain_z: Option<f32>,
-    clip_from_world: &Mat4,
-    world_from_local: &Affine3A,
-) -> Vec<bool> {
-    compute_pvs_traced(
-        model,
-        eye_local,
-        terrain_z,
-        clip_from_world,
-        world_from_local,
-        &mut (),
-    )
-    .visible
-}
-
 /// What one flood publishes per group: this frame's PVS bit and the interior-fog bit, the client's
 /// `[0xca7f00]`, which gates both interior-fog pushes (the group drawer `0x6b5190` and the group
 /// liquid drawer `0x6b62e0`). A group takes the fog when the walk reaches it from one of the

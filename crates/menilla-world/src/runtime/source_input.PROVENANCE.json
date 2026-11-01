@@ -26,7 +26,9 @@
   ],
   "backend_adapters": [
     "Myth Window capture requests implement lock/release; native winit restores the saved physical cursor position",
-    "Browser pointerlockchange/error acknowledge the actual owned canvas, release/error cancels the host session without repeating requests each frame",
+    "Browser pointerlockchange acknowledges actual canvas ownership; one pending operation survives release until its own receipt, and reacquisition waits for the unlock acknowledgement",
+    "Modern requestPointerLock Promises are retained by Myth's generic browser adapter and consumed by the request's identified completion; stale errors cannot cancel a newer look session, while event-only browsers retain pointerlockerror acknowledgement",
+    "DOM ownership and accepted look motion are separate during an asynchronous release; another element's lock is never released",
     "No absolute CursorMoved fallback can reapply look motion while locked",
     "Source cursor pictures, Win32 cursor ownership and lifecycle fixtures were moved from the Game, not reimplemented"
   ],

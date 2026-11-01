@@ -72,34 +72,6 @@ pub fn down_ray_seeds_scored(
     )
 }
 
-/// [`down_ray_pick_scored`]'s verdict over the pieces a test builds.
-#[cfg(test)]
-pub fn down_ray_pick(
-    tris: &[Vec<[[f32; 3]; 3]>],
-    grids: &[Option<ColumnGrid>],
-    camera_only_tris: &[Vec<[[f32; 3]; 3]>],
-    nav: &[WmoGroupNav],
-    portal_vertices: &[[f32; 3]],
-    portal_infos: &[WmoPortalInfo],
-    portal_refs: &[WmoPortalRef],
-    eye: [f32; 3],
-    terrain_z: Option<f32>,
-) -> DownRaySeeds {
-    down_ray_pick_scored(
-        tris,
-        grids,
-        camera_only_tris,
-        nav,
-        portal_vertices,
-        portal_infos,
-        portal_refs,
-        eye,
-        terrain_z,
-        None,
-    )
-    .0
-}
-
 /// The eye's current group, by the module doc's mechanism, and the winning hit's depth, as
 /// [`down_ray_seeds_scored`] gives it. `terrain_z` is the terrain height under the eye in WMO model
 /// space, or `None` where there is none to hit: off the streamed tiles, or a hole cut through the
@@ -288,21 +260,8 @@ const ZONE_RAY_LEN: f32 = 1000.0;
 ///   (`0x6a880d`, `0x6a8823`).
 ///
 /// The portal leg belongs to the camera's render seed alone: a doorway plane under the eye must
-/// not claim the interior. `None` is outdoors; [`down_ray_claim`] keeps an outdoor-class winner.
-#[cfg(test)]
-pub fn area_down_ray(
-    tris: &[Vec<[[f32; 3]; 3]>],
-    bounds: &[Option<([f32; 3], [f32; 3])>],
-    grids: &[Option<ColumnGrid>],
-    nav: &[WmoGroupNav],
-    eye: [f32; 3],
-    terrain_z: Option<f32>,
-    outdoor_mask: u32,
-) -> Option<usize> {
-    down_ray_claim(tris, bounds, grids, nav, eye, terrain_z, outdoor_mask)
-        .and_then(|c| (!c.outdoor).then_some(c.group))
-}
-
+/// not claim the interior. An outdoor-class face keeps its claim, so callers can distinguish it
+/// from open terrain.
 /// A position-cast ray's claim on one placement before the outdoor collapse: the winning face's
 /// group, its depth, and its outdoor class under the caller's mask.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -315,8 +274,8 @@ pub struct DownRayClaim {
     pub outdoor: bool,
 }
 
-/// `area_down_ray` without the outdoor collapse: the light chain tells an outdoor-class face (a
-/// deck) from open terrain.
+/// The light chain's position-cast claim retains an outdoor-class face (a deck), so callers can
+/// distinguish it from open terrain.
 pub fn down_ray_claim(
     tris: &[Vec<[[f32; 3]; 3]>],
     bounds: &[Option<([f32; 3], [f32; 3])>],

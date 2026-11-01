@@ -1225,24 +1225,6 @@ fn blend_state(mode: FxBlend) -> Option<wgpu::BlendState> {
     })
 }
 
-#[cfg(test)]
-fn effect_pipeline(
-    device: &wgpu::Device,
-    view_layout: &wgpu::BindGroupLayout,
-    texture_layout: &wgpu::BindGroupLayout,
-    shader: &wgpu::ShaderModule,
-    key: PipelineKey,
-) -> wgpu::RenderPipeline {
-    effect_pipeline_for_target(
-        device,
-        view_layout,
-        texture_layout,
-        shader,
-        key,
-        wgpu::TextureFormat::Rgba8Unorm,
-    )
-}
-
 fn effect_pipeline_for_target(
     device: &wgpu::Device,
     view_layout: &wgpu::BindGroupLayout,
@@ -1325,21 +1307,6 @@ fn fullscreen_pipeline(
         multiview_mask: None,
         cache: None,
     })
-}
-
-#[cfg(test)]
-fn background_pipeline(
-    device: &wgpu::Device,
-    depth_kind: u8,
-    view_layout: &wgpu::BindGroupLayout,
-) -> (wgpu::BindGroupLayout, wgpu::RenderPipeline) {
-    background_pipeline_for_target(
-        device,
-        depth_kind,
-        view_layout,
-        wgpu::TextureFormat::Rgba8Unorm,
-        false,
-    )
 }
 
 fn background_pipeline_for_target(

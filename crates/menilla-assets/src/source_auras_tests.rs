@@ -1,5 +1,6 @@
 use super::*;
 #[path = "source_auras_reference.rs"]
+#[allow(dead_code, reason = "Pinned oracle retains source-only entry points unchanged.")]
 mod original;
 #[test]
 fn source_aura_nodes_match_original_overlap_refresh_reap_and_base_fade() {
