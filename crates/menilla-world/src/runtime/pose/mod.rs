@@ -61,8 +61,10 @@ pub fn install_material_reader(scene: &mut Scene, root: NodeHandle, read: Materi
     Ok(())
 }
 pub fn material_sequence_reader(scene: &Scene, root: NodeHandle) -> Option<MaterialSequence> {
-    scene.behavior_instances()
-        .find(|entry| entry.metadata().id == format!("source-pose-material-reader-{root:?}"))
+    let id = format!("source-pose-material-reader-{root:?}");
+    scene
+        .behavior_instances()
+        .find(|entry| entry.metadata().id == id)
         .and_then(|entry| (entry.logic() as &dyn std::any::Any).downcast_ref::<SequenceReadback>())
         .map(|entry| entry.0.clone())
 }

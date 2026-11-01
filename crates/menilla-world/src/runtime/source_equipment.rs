@@ -283,9 +283,10 @@ pub fn install(
     Ok(())
 }
 fn state(scene: &Scene, root: NodeHandle) -> Option<Arc<Mutex<State>>> {
+    let id = format!("source-equipment-{root:?}");
     scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("source-equipment-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Equipment>())
         .map(|b| b.state.clone())
 }

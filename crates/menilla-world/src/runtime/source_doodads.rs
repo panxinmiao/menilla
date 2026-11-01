@@ -506,9 +506,8 @@ pub fn material_reader(
     scene: &Scene,
     root: NodeHandle,
 ) -> Option<Arc<dyn Fn() -> Option<(usize, f32)> + Send + Sync>> {
-    let instance = scene
-        .behavior_instances()
-        .find(|b| b.metadata().id == format!("source-doodad-{root:?}"))?;
+    let id = format!("source-doodad-{root:?}");
+    let instance = scene.behavior_instances().find(|b| b.metadata().id == id)?;
     let state = (instance.logic() as &dyn std::any::Any)
         .downcast_ref::<Reader>()?
         .0

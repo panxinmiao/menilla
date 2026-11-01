@@ -984,9 +984,10 @@ struct PoseBehavior {
 /// Both install orders are supported: generic billboards may be attached
 /// before the source pose, or the live camera may be supplied afterwards.
 pub fn bind_billboard_camera(scene: &Scene, root: NodeHandle, camera: CameraFrame) {
+    let id = format!("wow-actor-pose-{root:?}");
     if let Some(pose) = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<PoseBehavior>())
     {
         *pose.camera.lock().expect("actor camera poisoned") = Some(camera);
@@ -1000,9 +1001,10 @@ pub fn material_sequence_reader(
     scene: &Scene,
     root: NodeHandle,
 ) -> Option<std::sync::Arc<dyn Fn() -> Option<(usize, f32)> + Send + Sync>> {
+    let id = format!("wow-actor-pose-{root:?}");
     let state = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<PoseBehavior>())
         .map(|pose| Arc::clone(&pose.state))?;
     Some(Arc::new(move || {

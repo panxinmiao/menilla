@@ -204,9 +204,10 @@ pub fn install_with_lighting(
 /// Source interaction feedback for instances whose material handles are owned
 /// by this adapter. Returns false so unmigrated meshes can use their own path.
 pub fn set_highlight(scene: &Scene, root: NodeHandle, highlight: Vec3) -> bool {
+    let id = format!("wow-materials-{root:?}");
     let Some(live) = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
     else {
         return false;
@@ -342,9 +343,10 @@ pub fn equipment_visibility_inputs(
 /// Optional camera occlusion for an authored batch, combined with the
 /// instance fade before the sole material writer publishes its alpha lane.
 pub fn set_batch_camera_fade(scene: &Scene, root: NodeHandle, batch: usize, fade: f32) {
+    let id = format!("wow-materials-{root:?}");
     let live = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>());
     if let Some(live) = live {
         live.batch_camera_fade
@@ -355,9 +357,10 @@ pub fn set_batch_camera_fade(scene: &Scene, root: NodeHandle, batch: usize, fade
 }
 
 pub fn set_camera_fade(scene: &Scene, root: NodeHandle, fade: f32) {
+    let id = format!("wow-materials-{root:?}");
     if let Some(live) = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
     {
         *live.camera_fade.lock().expect("camera alpha poisoned") = fade;
@@ -373,9 +376,10 @@ impl InstanceFadeInput {
     }
 }
 pub fn instance_fade_input(scene: &Scene, root: NodeHandle) -> Option<InstanceFadeInput> {
+    let id = format!("wow-materials-{root:?}");
     scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
         .map(|live| InstanceFadeInput(live.camera_fade.clone()))
 }
@@ -702,9 +706,10 @@ impl SceneLogic for LiveMaterials {
 /// A source prop arm arrives after body animation and before missile drain.
 /// Resample its material at that same clock without advancing scene time.
 pub fn refresh_after_equipment(scene: &mut Scene, root: NodeHandle) {
+    let id = format!("wow-materials-{root:?}");
     let live = scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-materials-{root:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
         .cloned();
     if let Some(live) = live {
