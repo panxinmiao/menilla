@@ -76,6 +76,7 @@ struct LiveMaterials {
     pose: Option<Arc<dyn Fn() -> Option<(usize, f32)> + Send + Sync>>,
     inputs: Arc<Mutex<MaterialInputs>>,
     equipment: Vec<(std::ops::Range<usize>, usize, bool)>,
+    animated: bool,
 }
 
 /// Install after the source pose behavior, when present. All source model
@@ -184,6 +185,7 @@ pub fn install_with_lighting(
     }
     let pose = super::pose::material_sequence_reader(scene, root)
         .or_else(|| super::source_doodads::material_reader(scene, root));
+    let animated = bound.batches.iter().any(|batch| batch.animation.animated());
     let mut metadata = BehaviorMetadata::new(id);
     metadata.owner = BehaviorOwner::Node(root);
     metadata.phase = BehaviorPhase::AfterAnimation;
@@ -211,6 +213,7 @@ pub fn install_with_lighting(
                 ..Default::default()
             })),
             equipment: attachment_ranges,
+            animated,
         },
     )?;
     Ok(count)
@@ -714,8 +717,14 @@ impl LiveMaterials {
 
 impl LiveMaterials {
     fn refresh(&self, scene: &mut Scene) {
-        let playing = self.playing(scene);
-        let now = self.clock.now();
+        // A source batch without any material track has no consumer of these
+        // clocks or sequence readers. Its fade, PVS and actual material fields
+        // still pass through the same per-batch publication below.
+        let (playing, now) = if self.animated {
+            (self.playing(scene), self.clock.now())
+        } else {
+            (None, 0.0)
+        };
         let inputs = self.inputs.lock().expect("material frame inputs poisoned");
         let highlight = inputs.highlight;
         let aura = inputs.aura;
@@ -725,6 +734,7 @@ impl LiveMaterials {
         let equipment: Vec<_> = self
             .equipment
             .iter()
+            .filter(|_| self.animated)
             .map(|(range, index, flex)| {
                 (
                     range,
@@ -1014,9 +1024,10 @@ impl InstanceMaterials {
             return;
         };
         for batch in &mut self.batches {
-            if scene.mesh(batch.node).is_none() {
+            let Some(mesh) = scene.mesh(batch.node) else {
                 continue;
-            }
+            };
+            let current_material = mesh.material;
             let frame = frame(batch.batch);
             // Source orders alpha before visibility and UV/tint after it.
             let alpha = batch
@@ -1076,10 +1087,7 @@ impl InstanceMaterials {
                     uniforms,
                 });
             }
-            if scene
-                .mesh(batch.node)
-                .is_some_and(|mesh| mesh.material != chosen)
-            {
+            if current_material != chosen {
                 scene.mesh_mut(batch.node).expect("checked mesh").material = chosen;
             }
             scene.edit_node(batch.node).set_visible(visible);
@@ -1421,6 +1429,60 @@ mod tests {
         assert_eq!(scene.behavior_instances().len(), 0);
         assert!(assets.materials.get(current).is_none());
         assert!(assets.materials.get(original).is_some());
+    }
+
+    #[test]
+    fn trackless_materials_still_consume_fade_visibility_and_late_uniform_writes() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let source = RenderSubmesh::default();
+        let original =
+            assets
+                .materials
+                .add(Material::new_custom(WowSurfaceMaterial::from_contract(
+                    &ModelMaterialContract::from_mesh(&source, Default::default()),
+                )));
+        let root = scene.add_node(myth::scene::Node::new());
+        let mesh = node(&mut scene, &assets, original);
+        scene.attach(mesh, root);
+        install(
+            &mut scene,
+            &assets,
+            root,
+            &menilla_assets::DecodedModel {
+                source_rig: None,
+                source_info: None,
+                meshes: vec![source],
+                textures: Default::default(),
+                bones: vec![],
+                clips: vec![],
+                metadata: serde_json::json!({}),
+            },
+            &SceneClock::default(),
+            ModelAnimationKind::PlacedDoodad,
+        )
+        .unwrap();
+        set_camera_fade(&scene, root, 0.25);
+        scene.update(&Input::default(), 0.);
+        let material = assets
+            .materials
+            .get(scene.mesh(mesh).unwrap().material)
+            .unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        assert_eq!(surface.instance().w, 0.25);
+        surface.set_uv_offset(Vec4::ONE);
+        surface.set_instance(Vec4::ZERO);
+        surface.set_source_tag(42);
+        scene.update(&Input::default(), 0.);
+        assert_eq!(surface.uv_offset(), Vec4::ZERO);
+        assert_eq!(surface.instance().w, 0.25);
+        assert_eq!(surface.source_tag(), 42);
+        let visibility = visibility_inputs(&scene, root).unwrap();
+        visibility.publish(&mut scene, &BTreeMap::from([(0, false)]));
+        scene.update(&Input::default(), 0.);
+        assert!(!scene.node(mesh).unwrap().visible);
+        visibility.publish(&mut scene, &BTreeMap::new());
+        assert!(scene.node(mesh).unwrap().visible);
     }
 
     #[test]
