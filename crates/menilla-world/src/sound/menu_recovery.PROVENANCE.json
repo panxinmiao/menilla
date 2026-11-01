@@ -1,0 +1,31 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "provider_input_commit": "8239bbc63492237c79b374b8699d634d4b8d6d50",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/sound/glue.rs",
+      "sha256": "efe47d353b79f67af3cb118f3e66d6e91107c860d28b8c16d51c82c1d1cc8416"
+    }
+  ],
+  "preserved": [
+    "The original wow_main_theme.mp3, one playback per menu entry, volume 0.8 and world-entry fade of 3 seconds",
+    "Natural EOF and explicit stop do not restart the theme or force it to loop",
+    "Serial checks still discard stale opens after the menu/world handoff",
+    "Zone and Lua scheduling are unchanged"
+  ],
+  "backend_adapter": [
+    "A Web play_stream result admits a logical handle before asynchronous decode; its actual rejected event is retained in that stream's shared failure watch",
+    "Native decoder failures set the same watch, while finished and requested-stop events do not",
+    "The interested music host retains its watch after voice retirement; unrelated sounds cannot evict the receipt and no global terminal-history cache is kept",
+    "Only explicit asynchronous failure, failed stream admission or failed indexed-path open schedules a retry: at most four retries per menu, after 0.25, 0.5, 1 and 2 seconds",
+    "An index-confirmed missing path remains a permanent missing-asset failure; temporary open failures are reported separately and are not permanently blacklisted",
+    "No browser autoplay policy, first user gesture, JS boot resources, game rules or Myth Engine API is changed here"
+  ],
+  "validation_contracts": [
+    "Scoped Music GlueRecovery budget and normal-finish distinction",
+    "Actual Native stream PCM EOF and explicit fade leave failure watches clear",
+    "An explicitly injected backend rejection remains observable after its logical voice retires"
+  ]
+}

@@ -97,6 +97,7 @@ struct RemoteVoice {
     pcm_bytes: usize,
     stopping: bool,
     fade: Duration,
+    failure: Option<VoiceFailureWatch>,
 }
 
 pub(super) struct Remote {
@@ -294,6 +295,7 @@ impl Remote {
                 pcm_bytes: 0,
                 stopping: false,
                 fade: Duration::MAX,
+                failure: None,
             },
         );
         self.stats.played += 1;
@@ -346,6 +348,7 @@ impl Remote {
                 pcm_bytes,
                 stopping: false,
                 fade: Duration::MAX,
+                failure: Some(VoiceFailureWatch::default()),
             },
         );
         self.stats.decoded_bytes += pcm_bytes;
@@ -411,6 +414,9 @@ impl Remote {
     pub(super) fn is_playing(&self, id: VoiceId) -> bool {
         self.voices.get(&id).is_some_and(|v| !v.stopping)
     }
+    pub(super) fn voice_failure_watch(&self, id: VoiceId) -> Option<VoiceFailureWatch> {
+        self.voices.get(&id)?.failure.clone()
+    }
     pub(super) fn set_position(&self, id: VoiceId, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite()) {
             self.send(Command::Position {
@@ -474,6 +480,9 @@ impl Remote {
                             self.stats.decoded_bytes =
                                 self.stats.decoded_bytes.saturating_sub(v.pcm_bytes);
                             if event["type"] == "rejected" {
+                                if let Some(failure) = &v.failure {
+                                    failure.reject(v.stopping);
+                                }
                                 self.stats.rejected += 1;
                                 self.stats.stream_decode_errors += 1;
                             } else {

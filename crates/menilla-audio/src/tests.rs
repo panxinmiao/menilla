@@ -302,6 +302,7 @@ fn stream_uses_real_pcm_without_static_cache_and_releases_at_eof() {
             },
         )
         .unwrap();
+    let failure = engine.voice_failure_watch(voice).unwrap();
     assert_eq!(engine.stats().decoded_bytes, 0);
     assert_eq!(engine.stats().loaded_clips, 0);
     assert_eq!(engine.stats().active_streams, 1);
@@ -313,6 +314,10 @@ fn stream_uses_real_pcm_without_static_cache_and_releases_at_eof() {
     assert_eq!(engine.stats().active_streams, 0);
     assert_eq!(engine.stats().stream_encoded_bytes, 0);
     assert_eq!(engine.stats().stream_decode_errors, 0);
+    assert!(
+        !failure.failed(),
+        "natural EOF must not request a music retry"
+    );
 }
 
 #[test]
@@ -329,6 +334,7 @@ fn music_stream_survives_world_pause_and_explicit_fade_is_not_reset() {
             },
         )
         .unwrap();
+    let failure = engine.voice_failure_watch(voice).unwrap();
     assert!(energy(&stream_capture(&mut engine, 2400)) > 1.0);
     engine.stop_voice_fade(voice, Duration::from_millis(200));
     let initial = stream_capture(&mut engine, 2400);
@@ -347,6 +353,34 @@ fn music_stream_survives_world_pause_and_explicit_fade_is_not_reset() {
     );
     assert_eq!(engine.stats().stopped, 1);
     assert!(energy(&stream_capture(&mut engine, 2400)) < 1e-6);
+    assert!(
+        !failure.failed(),
+        "requested fade must not revive menu music"
+    );
+}
+
+#[test]
+fn stream_failure_watch_survives_late_rejection_and_unrelated_voice_retirement() {
+    let mut engine = engine();
+    let stream = PreparedStream::from_bytes(stream_tone_bytes(4800)).unwrap();
+    let voice = engine.play_stream(stream, Playback::default()).unwrap();
+    let failure = engine.voice_failure_watch(voice).unwrap();
+    // The exact backend boundary used by a Web rejected event or Native decoder
+    // failure, after the public play call has already returned its logical id.
+    let pending = engine.voices.remove(&voice).unwrap();
+    pending.failure.as_ref().unwrap().reject(pending.stopping);
+    drop(pending);
+    for _ in 0..512 {
+        let unrelated = VoiceFailureWatch::default();
+        unrelated.reject(false);
+    }
+    assert!(
+        failure.failed(),
+        "the held stream's receipt cannot be evicted"
+    );
+    let explicitly_stopped = VoiceFailureWatch::default();
+    explicitly_stopped.reject(true);
+    assert!(!explicitly_stopped.failed());
 }
 
 #[test]

@@ -2,6 +2,20 @@
 // Neither UI updates nor already-playing music wait for this network queue.
 const fetchQueue = [];
 const fetching = new Map();
+// Only explicitly selected startup audio is retained. Return a copy because the
+// decoder transfers its buffer; an HTTP cache is not the format reader's cache.
+const startupAudio = new Map();
+let startupAudioBytes = 0;
+let startupAudioHits = 0;
+function preloadAudio(url, bytes) {
+  if (!(bytes instanceof Uint8Array)) throw new TypeError('Invalid startup audio bytes');
+  const previous = startupAudio.get(url);
+  const total = startupAudioBytes - (previous?.byteLength || 0) + bytes.byteLength;
+  if (bytes.byteLength > 16 * 1024 * 1024 || total > 16 * 1024 * 1024
+      || (!previous && startupAudio.size >= 8)) throw new Error('Startup audio cache budget exceeded');
+  startupAudio.set(url, bytes.slice());
+  startupAudioBytes = total;
+}
 let activeFetches = 0;
 function pumpFetches() {
   while (activeFetches < 6 && fetchQueue.length) {
@@ -39,6 +53,12 @@ async function boundedFetch(url, limit) {
 }
 function fetchAudio(url, limit) {
   limit = Math.min(16 * 1024 * 1024, Math.max(1, Number(limit) || 0));
+  if (startupAudio.has(url)) {
+    const bytes = startupAudio.get(url);
+    if (bytes.byteLength > limit) return Promise.reject(new Error('Encoded audio exceeds bounded fetch budget'));
+    startupAudioHits++;
+    return Promise.resolve(bytes.slice());
+  }
   const key = `${url}|${limit}`;
   if (fetching.has(key)) return fetching.get(key);
   if (fetchQueue.length >= 4096) return Promise.reject(new Error('Audio fetch queue exhausted'));
@@ -50,11 +70,11 @@ function fetchAudio(url, limit) {
 // Browser output owns one context for its whole lifetime. Trusted input resumes
 // that context; it never restarts Workers or schedules another copy of music.
 class AudioBridge {
-  constructor(config) {
+  constructor(config, preparedContext = null) {
     const module = window.__myth_wasm_module;
     if (!(module instanceof WebAssembly.Module)) throw new Error('Compiled audio WASM module unavailable');
     if (!window.AudioWorkletNode) throw new Error('AudioWorklet is unavailable');
-    this.context = new AudioContext({ latencyHint: 'interactive' });
+    this.context = preparedContext || new AudioContext({ latencyHint: 'interactive' });
     this.sampleRate = this.context.sampleRate;
     config.sample_rate = this.sampleRate;
     this.closed = false;
@@ -111,6 +131,9 @@ class AudioBridge {
     window.__myth_audio_metrics = () => ({ ...this.metrics, contextState: this.context.state,
       errors: this.errors, error: this.error, closed: this.closed });
     this.start(module, config).catch(error => this.fail(error));
+    // Existing permission or a gesture made while booting may already permit
+    // output. A refusal retains this context, queued music and gesture hooks.
+    this.resume();
   }
   fail(error) {
     if (this.closed) return;
@@ -223,6 +246,37 @@ class AudioBridge {
   }
 }
 export function installAudioBridge() {
+  let preparedContext = null;
+  const forgetEarlyHooks = () => {
+    window.removeEventListener('pointerdown', earlyGesture, true);
+    window.removeEventListener('keydown', earlyGesture, true);
+    window.removeEventListener('pagehide', earlyDeparture);
+  };
+  const earlyGesture = () => {
+    try {
+      preparedContext ||= new AudioContext({ latencyHint: 'interactive' });
+      preparedContext.resume().catch(() => {});
+    } catch { /* Output creation still reports a real failure when requested. */ }
+  };
+  const earlyDeparture = event => {
+    if (event.persisted) return;
+    forgetEarlyHooks();
+    preparedContext?.close().catch(() => {});
+    preparedContext = null;
+  };
+  // Install before any network/WASM wait, so a click on the loading screen
+  // unlocks the exact output context later used by the mixer, never a dummy one.
+  window.addEventListener('pointerdown', earlyGesture, true);
+  window.addEventListener('keydown', earlyGesture, true);
+  window.addEventListener('pagehide', earlyDeparture);
   window.__myth_audio_fetch = fetchAudio;
-  window.__myth_audio_create = config => new AudioBridge(JSON.parse(config));
+  window.__myth_audio_preload = preloadAudio;
+  window.__myth_audio_prefetch_metrics = () => ({ files: startupAudio.size, bytes: startupAudioBytes, hits: startupAudioHits });
+  window.__myth_audio_create = config => {
+    const context = preparedContext;
+    preparedContext = null;
+    forgetEarlyHooks();
+    try { return new AudioBridge(JSON.parse(config), context); }
+    catch (error) { if (context && context.state !== 'closed') context.close().catch(() => {}); throw error; }
+  };
 }

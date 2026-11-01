@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const source = await readFile(new URL('./audio-bridge.js', import.meta.url), 'utf8');
 let nonce = 0;
 async function bridge(fetch) {
-  globalThis.window = {};
+  globalThis.window = { addEventListener() {}, removeEventListener() {} };
   globalThis.fetch = fetch;
   const { installAudioBridge } = await import(`data:text/javascript;base64,${Buffer.from(source + `\n// ${nonce++}`).toString('base64')}`);
   installAudioBridge();
@@ -44,4 +44,21 @@ test('both declared and streamed oversize responses are rejected before admissio
   await assert.rejects(read('https://assets/header', 4), /exceeds/);
   await assert.rejects(read('https://assets/body', 4), /exceeds/);
   assert.equal(cancelled, true);
+});
+
+test('explicit startup music survives decoder transfers without another HTTP request', async () => {
+  let requests = 0;
+  const read = await bridge(async () => { requests++; throw Error('unexpected HTTP'); });
+  const url = 'https://assets/releases/one/theme.mp3';
+  const bytes = new Uint8Array([3, 6, 9]);
+  window.__myth_audio_preload(url, bytes);
+  bytes[0] = 0;
+  const first = await read(url, 3);
+  assert.deepEqual(first, new Uint8Array([3, 6, 9]));
+  structuredClone(first, { transfer: [first.buffer] });
+  assert.equal(first.byteLength, 0);
+  assert.deepEqual(await read(url, 3), new Uint8Array([3, 6, 9]));
+  assert.equal(requests, 0);
+  await assert.rejects(read(url, 2), /budget/);
+  assert.throws(() => window.__myth_audio_preload('oversize', new Uint8Array(16 * 1024 * 1024 + 1)), /budget/);
 });

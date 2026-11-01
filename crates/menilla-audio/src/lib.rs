@@ -24,7 +24,10 @@ use std::{
     collections::HashMap,
     fmt,
     io::Cursor,
-    sync::{Arc, atomic::Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -32,6 +35,21 @@ use std::{
 pub struct ClipId(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct VoiceId(u64);
+
+/// Explicit asynchronous failure of one stream, retained by its interested host.
+/// EOF and requested stops are not failures. No global terminal history is kept.
+#[derive(Clone, Default)]
+pub struct VoiceFailureWatch(Arc<AtomicBool>);
+impl VoiceFailureWatch {
+    pub fn failed(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+    fn reject(&self, stopping: bool) {
+        if !stopping {
+            self.0.store(true, Ordering::Relaxed);
+        }
+    }
+}
 
 /// A prepared long sound. Native builds retain a decoder and decode PCM on its
 /// worker during playback. Browsers prepare only bounded encoded bytes and header
@@ -252,6 +270,7 @@ struct Voice {
     owner: Option<u64>,
     stopping: bool,
     stop_fade: Duration,
+    failure: Option<VoiceFailureWatch>,
 }
 
 pub struct AudioEngine {
@@ -580,6 +599,7 @@ impl AudioEngine {
                 owner: p.owner,
                 stopping: false,
                 stop_fade: Duration::MAX,
+                failure: None,
             },
         );
         self.stats.played += 1;
@@ -697,6 +717,7 @@ impl AudioEngine {
                 owner: p.owner,
                 stopping: false,
                 stop_fade: Duration::MAX,
+                failure: Some(VoiceFailureWatch::default()),
             },
         );
         self.stats.played += 1;
@@ -808,6 +829,16 @@ impl AudioEngine {
         self.voices
             .get(&id)
             .is_some_and(|v| !v.stopping && v.handle.state() != PlaybackState::Stopped)
+    }
+
+    /// Subscribe while a stream handle is live. The watch survives removal of
+    /// that voice, and unrelated voices cannot evict its failure receipt.
+    pub fn voice_failure_watch(&self, id: VoiceId) -> Option<VoiceFailureWatch> {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(remote) = self.remote.as_ref() {
+            return remote.voice_failure_watch(id);
+        }
+        self.voices.get(&id)?.failure.clone()
     }
 
     pub fn set_position(&mut self, id: VoiceId, position: [f32; 3]) {
@@ -924,6 +955,9 @@ impl AudioEngine {
         for voice in self.voices.values_mut() {
             if voice.handle.decode_failed() {
                 self.stats.stream_decode_errors += 1;
+                if let Some(failure) = &voice.failure {
+                    failure.reject(voice.stopping);
+                }
             }
         }
         self.voices

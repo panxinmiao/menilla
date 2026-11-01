@@ -3,12 +3,12 @@
 //!
 //! Tables and scheduling are source mechanisms. Bounded background archive I/O,
 //! neutral Myth voices, and the host's explicit daytime/area inputs are adapters.
-use crate::sound::music_schedule::{Schedule, phase};
+use crate::sound::music_schedule::{phase, Schedule};
 use anyhow::Result;
 use benilla_formats::{self as bf, AreaSoundCatalog, Chain, SoundKitCatalog};
 use benilla_ui::script::MusicRequest;
-use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
-use serde_json::{Value, json};
+use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceFailureWatch, VoiceId};
+use serde_json::{json, Value};
 #[cfg(target_arch = "wasm32")]
 use std::{
     cell::{Cell, RefCell},
@@ -18,8 +18,8 @@ use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     sync::{
-        Arc,
         mpsc::{self, Receiver, SyncSender},
+        Arc,
     },
     time::Duration,
 };
@@ -34,6 +34,32 @@ pub const GLUE_THEME: &str = r"Sound\Music\GlueScreenMusic\wow_main_theme.mp3";
 // is the equivalent handoff: its current scene has already finished loading.
 const GLUE_VOLUME: f32 = 0.8;
 const GLUE_FADE: Duration = Duration::from_secs(3);
+const MAX_GLUE_RETRIES: u8 = 4;
+
+#[derive(Default)]
+struct GlueRecovery {
+    retries: u8,
+    failure: Option<VoiceFailureWatch>,
+    last_error: Option<String>,
+}
+impl GlueRecovery {
+    fn retry(&mut self, now: f64, error: String) -> Option<f64> {
+        self.last_error = Some(error);
+        if self.retries == MAX_GLUE_RETRIES {
+            return None;
+        }
+        self.retries += 1;
+        Some(now + 0.25 * f64::from(1u32 << (self.retries - 1)))
+    }
+    fn take_failure(&mut self) -> bool {
+        if self.failure.as_ref().is_some_and(VoiceFailureWatch::failed) {
+            self.failure = None;
+            true
+        } else {
+            false
+        }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Slot {
@@ -214,6 +240,7 @@ pub struct MusicController {
     glue: Option<VoiceId>,
     glue_requested: bool,
     glue_retry_at: f64,
+    glue_recovery: GlueRecovery,
     automatic_enabled: bool,
     zone_music_no_delay: bool,
     opening: Vec<Opening>,
@@ -261,6 +288,7 @@ impl MusicController {
             glue: None,
             glue_requested: false,
             glue_retry_at: 0.,
+            glue_recovery: GlueRecovery::default(),
             automatic_enabled: true,
             zone_music_no_delay: false,
             opening: vec![],
@@ -301,6 +329,14 @@ impl MusicController {
         self.run = Some(run);
         self.in_world = in_world;
         self.minute = minute;
+        // Web stream acceptance precedes Worker decode. Only its explicit
+        // rejection receipt permits a retry; normal EOF stays single-play.
+        if !in_world && self.glue_recovery.take_failure() {
+            if let Some(voice) = self.glue.take() {
+                engine.stop_voice(voice);
+            }
+            self.retry_glue("stream rejected after asynchronous admission".into());
+        }
         // This cold-entry check is intentional: WowAudio starts in Phase::Menu,
         // so relying on a phase-change event would silence the first screen.
         if !in_world
@@ -505,7 +541,13 @@ impl MusicController {
             let stream = match result.stream {
                 Ok(stream) => stream,
                 Err(error) => {
-                    self.failures.insert(opening.path, error);
+                    if opening.slot == Slot::Glue {
+                        // The index already confirmed this path. Transport or
+                        // decode failure is bounded by this menu's retry budget.
+                        self.retry_glue(error);
+                    } else {
+                        self.failures.insert(opening.path, error);
+                    }
                     continue;
                 }
             };
@@ -520,13 +562,12 @@ impl MusicController {
             ) {
                 Ok(voice) => voice,
                 // Capacity is transient; do not permanently blacklist this path.
-                Err(_) => {
+                Err(error) => {
                     if opening.slot == Slot::Glue {
                         // A short-lived voice/stream budget limit must not
                         // silence this menu forever. Bound archive retries
                         // while old world-entry streams finish their fades.
-                        self.glue_requested = false;
-                        self.glue_retry_at = self.now + 0.25;
+                        self.retry_glue(error.to_string());
                     }
                     continue;
                 }
@@ -534,6 +575,7 @@ impl MusicController {
             *self.played.entry(opening.path.clone()).or_default() += 1;
             if opening.slot == Slot::Glue {
                 self.glue = Some(voice);
+                self.glue_recovery.failure = engine.voice_failure_watch(voice);
             } else if opening.slot == Slot::Lua {
                 if let Some(old) = self.zone.take() {
                     engine.stop_voice_fade(old, MUSIC_FADE);
@@ -580,6 +622,15 @@ impl MusicController {
         self.opening.retain(|p| p.slot != Slot::Glue);
         self.glue_requested = false;
         self.glue_retry_at = 0.;
+        self.glue_recovery = GlueRecovery::default();
+    }
+
+    fn retry_glue(&mut self, error: String) {
+        self.glue_requested = true;
+        if let Some(next) = self.glue_recovery.retry(self.now, error) {
+            self.glue_requested = false;
+            self.glue_retry_at = next;
+        }
     }
 
     pub fn evidence(&self) -> Value {
@@ -598,6 +649,9 @@ impl MusicController {
             "automatic_enabled": self.automatic_enabled, "lua_waiting": self.lua_waiting,
             "glue_theme": GLUE_THEME, "glue_requested": self.glue_requested,
             "glue_retry_at": self.glue_retry_at,
+            "glue_retries": self.glue_recovery.retries,
+            "glue_last_error": self.glue_recovery.last_error,
+            "glue_retry_exhausted": self.glue_recovery.retries == MAX_GLUE_RETRIES && self.glue_requested && self.glue.is_none() && !self.opening.iter().any(|opening| opening.slot == Slot::Glue),
             "glue_volume": GLUE_VOLUME, "glue_fade_out_ms": GLUE_FADE.as_millis(),
             "played": self.played, "failures": self.failures,
             "streaming": cfg!(not(target_arch = "wasm32")),
@@ -611,6 +665,40 @@ impl MusicController {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    #[test]
+    fn glue_recovery_is_bounded_and_does_not_treat_finished_handles_as_failure() {
+        // A normal stream's watch stays clear after EOF or a requested stop.
+        // is_playing=false alone must never re-arm the source's one-shot theme.
+        let mut recovery = GlueRecovery {
+            failure: Some(VoiceFailureWatch::default()),
+            ..Default::default()
+        };
+        for _ in 0..600 {
+            assert!(!recovery.take_failure());
+        }
+        assert_eq!(recovery.retries, 0);
+        // Explicit transport failures are retryable within this same menu.
+        // Every completed failure gets a later deadline, not a per-frame send.
+        let mut now = 10.;
+        let mut next_delay = 0.25;
+        for _ in 0..MAX_GLUE_RETRIES {
+            let next = recovery
+                .retry(now, "temporary fetch failure".into())
+                .unwrap();
+            assert_eq!(next - now, next_delay);
+            now = next;
+            next_delay *= 2.;
+        }
+        for _ in 0..600 {
+            assert!(recovery.retry(now, "still unavailable".into()).is_none());
+        }
+        assert_eq!(recovery.retries, MAX_GLUE_RETRIES);
+        // A new menu entry gets a new bounded opportunity, not a path blacklist.
+        recovery = GlueRecovery::default();
+        assert!(recovery
+            .retry(now, "first failure in next menu".into())
+            .is_some());
+    }
     /// Explicit installed-asset acceptance; never required by asset-free CI.
     #[test]
     #[ignore = "requires original local MPQ assets; set MYTH_WOW_DATA"]
