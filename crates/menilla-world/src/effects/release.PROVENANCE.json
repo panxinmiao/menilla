@@ -1,0 +1,18 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/entities/missile.rs",
+      "sha256": "1aff3d1e22bf9e7fc7b9e35f7d21323f8ef3cdd58130b44959ed44fbc998a52e"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/events.rs",
+      "sha256": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5"
+    }
+  ],
+  "backend": "effects/release.rs owns generic GO release ordering, strict greater-than .25-second fallback and whole-caster flush; caller retains payload/targets/damage clock. Visual marker readback is consumed once independently from audio, permitting later authored markers in the same animation instance.",
+  "adapter": "Caller supplies active clock, availability and optional context identity; the shared runtime has no gameplay dependency. Source actual oneshot-end readback is retained. An unrigged host may supply its confirmed GO origin; no synthetic unit or target lookup.",
+  "replaced": "Game benilla_effects/ammunition/release.rs queue; Game now retains payload, selection and original Core flight deadline only.",
+  "validation": "One behavioral source queue fixture plus existing consumer GO/target/marker fixtures; execution recorded by consumer node, no expanded matrix."
+}

@@ -702,6 +702,34 @@ pub fn load_doodad_model_with_lighting(
     load_model_for_usage(chain, path, assets, skins, lights, true)
 }
 
+/// Publish the viewer's already resident WMO using its unchanged source batch contract.
+pub fn publish_prepared_wmo(
+    chain: &Chain,
+    prepared: &crate::scene::PreparedWmo,
+    assets: &AssetServer,
+    lights: Option<Arc<SourceLightBindings>>,
+    placed_doodad: bool,
+) -> Result<PublishedModel> {
+    publish_source_model(
+        Some(chain),
+        &prepared.source,
+        assets,
+        &prepared.meshes,
+        &Skeleton::default(),
+        &[],
+        0,
+        !placed_doodad,
+        lights,
+        &HashMap::new(),
+        Vec::new(),
+        ModelSourceInfo {
+            batch_groups: prepared.meshes.iter().map(|mesh| mesh.wmo_group).collect(),
+            ..Default::default()
+        },
+        None,
+    )
+}
+
 type SourceModelInput = (
     Vec<RenderSubmesh>,
     Skeleton,

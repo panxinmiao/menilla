@@ -174,6 +174,9 @@ pub fn skeleton_metadata(skeleton: &Skeleton) -> Value {
 /// Explicit static conversion for diagnostic/static-only hosts. Placed M2s use
 /// decode_model and retain their source clock instead of baking this pose.
 pub fn decode_static_model(chain: &mut Chain, path: &str) -> Result<crate::DecodedModel> {
+    if path.to_ascii_lowercase().ends_with(".wmo") {
+        return crate::scene::PreparedWmo::read_permissive(chain, path)?.decode_model(chain);
+    }
     let mut meshes = benilla_formats::load_object_model(chain, path)?;
     let m2 = benilla_formats::m2_file_name(path);
     let mut parsed = None;
@@ -253,6 +256,24 @@ pub fn decode_static_model(chain: &mut Chain, path: &str) -> Result<crate::Decod
             crate::source_model_bounds::source_bound(&[], &[], &meshes),
         );
     }
+    Ok(model)
+}
+
+/// Decode already prepared source batches without re-reading a WMO root/groups.
+pub fn decode_wmo_meshes(
+    chain: &mut Chain,
+    path: &str,
+    meshes: &[RenderSubmesh],
+) -> Result<crate::DecodedModel> {
+    let mut model = crate::decode_model_meshes(chain, meshes, None, &HashMap::new())?;
+    model.metadata["source"] = json!(path);
+    model.metadata["source_archive"] = json!(chain
+        .find_file_archive(path)
+        .map(|p| p.display().to_string()));
+    crate::source_model_bounds::publish(
+        &mut model.metadata,
+        crate::source_model_bounds::source_bound(&[], &[], meshes),
+    );
     Ok(model)
 }
 

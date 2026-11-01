@@ -1,0 +1,14 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "existing_sources": [
+    "sound/footsteps.PROVENANCE.json",
+    "runtime/source_surface_feedback/PROVENANCE.json",
+    "sound/contact_bark_blood.PROVENANCE.json"
+  ],
+  "preparation": "FootstepData::from_chunks reuses the resident decoded ADT chunks and exactly the retained fields of FootstepData::read. The immutable region Arc is shared by audio and independent visual footprints; region Worker package sends it once in bounded package_surface fragments, not in FX/audio DTO copies. Missing, partial, replayed and unexpected surface fragments are errors.",
+  "source_session": "WowSource caches one Arc<CreatureCatalog> per immutable source session. Actor/appearance preparation, BloodCatalog::load_with_creatures, PreparedSurfaceFeedback::read_with_creatures and audio display facts consume that same catalog. Standalone read/load entry points retain their explicit source-loading policy.",
+  "cached_worker": "When Main already retains the region package, a Worker may prepare tables-only FootstepData::from_chunks(empty) for PCM-kit prewarm. It never queries the world or sends that temporary value; Main binds the actual cached package Arc before runtime.",
+  "preserved": "No new query clocks, audio-dependent print gate, source material guesses, additional ADT parses, change to room/terrain fallback policy or Survivors rules. Existing per-source/region cache invalidation remains authoritative.",
+  "validation": "Existing source footfall fixtures remain. One Worker boundary fixture verifies required surface data cannot be omitted or replayed. Parent owns actual Native/Web and fixture execution results."
+}

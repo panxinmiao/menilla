@@ -3,6 +3,7 @@
 //! sequence gates, draw-set freezing and sort laws follow the pinned upstream.
 pub mod emit;
 pub mod host;
+pub mod release;
 pub mod blood;
 pub mod dynamic_object;
 pub mod chain;

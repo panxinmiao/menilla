@@ -49,6 +49,9 @@ pub struct PreparedSurfaceFeedback {
 impl PreparedSurfaceFeedback {
     pub fn read(chain: &mut Chain) -> Result<Self> {
         let creatures = bf::load_creature_catalog(chain)?;
+        Self::read_with_creatures(chain, &creatures)
+    }
+    pub fn read_with_creatures(chain: &mut Chain, creatures: &bf::CreatureCatalog) -> Result<Self> {
         let inks = bf::load_footprint_textures(chain)?
             .into_iter()
             .map(|(id, path)| (id, format!("{}.blp", path.replace('\\', "/"))))

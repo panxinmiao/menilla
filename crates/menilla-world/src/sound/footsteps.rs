@@ -7,7 +7,7 @@ use anyhow::Result;
 use benilla_formats::{self as bf, Chain, ChunkMesh, FootstepCatalog, MaterialCatalog};
 use menilla_assets::source_wmo_portal::{AudioEnvironmentFrame, UnitSurface};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 #[derive(Clone, Copy)]
 pub struct Cue {
@@ -25,7 +25,34 @@ pub struct FootstepData {
     materials: MaterialCatalog,
     missing_tiles: Vec<String>,
 }
+fn surface_chunk(mut chunk: ChunkMesh) -> ChunkMesh {
+    chunk.normals.clear();
+    chunk.uvs.clear();
+    chunk.indices.clear();
+    chunk.alpha_map = None;
+    chunk.shadow = None;
+    chunk.base_texture = None;
+    chunk.layer_textures.clear();
+    chunk
+}
 impl FootstepData {
+    /// A resident region already decoded these ADTs. Retain only the same
+    /// source surface fields as read(), without parsing the tiles again.
+    pub fn from_chunks<'a>(
+        chain: &mut Chain,
+        chunks: impl IntoIterator<Item = &'a ChunkMesh>,
+    ) -> Result<Self> {
+        let catalog = bf::load_footstep_catalog(chain)?;
+        let materials = bf::load_material_catalog(chain)?;
+        let rooms = Rooms::new(&Value::Null, bf::load_wmo_area_catalog(chain)?)?;
+        Ok(Self {
+            catalog,
+            materials,
+            rooms,
+            missing_tiles: Vec::new(),
+            chunks: chunks.into_iter().cloned().map(surface_chunk).collect(),
+        })
+    }
     /// The same unit-surface join as FSD, shared by the independent visual foot lane.
     /// A claimed WMO floor never retries on outdoor terrain.
     pub fn leaves_footprints(&self, environment: AudioEnvironmentFrame) -> bool {
@@ -52,16 +79,7 @@ impl FootstepData {
                 .and_then(|bytes| bf::adt_to_tile_mesh(&bytes))
             {
                 Ok(tile) => {
-                    for mut chunk in tile.chunks {
-                        chunk.normals.clear();
-                        chunk.uvs.clear();
-                        chunk.indices.clear();
-                        chunk.alpha_map = None;
-                        chunk.shadow = None;
-                        chunk.base_texture = None;
-                        chunk.layer_textures.clear();
-                        chunks.push(chunk);
-                    }
+                    chunks.extend(tile.chunks.into_iter().map(surface_chunk));
                 }
                 Err(error) => missing_tiles.push(format!("{path}: {error:#}")),
             }

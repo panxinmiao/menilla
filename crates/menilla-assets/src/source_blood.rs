@@ -18,6 +18,12 @@ pub struct BloodCatalog {
 impl BloodCatalog {
     pub fn load(chain: &mut bf::Chain) -> Result<Self> {
         let creatures = bf::load_creature_catalog(chain)?;
+        Self::load_with_creatures(chain, &creatures)
+    }
+    pub fn load_with_creatures(
+        chain: &mut bf::Chain,
+        creatures: &bf::CreatureCatalog,
+    ) -> Result<Self> {
         let blood = bf::load_blood_catalog(chain)?;
         let visuals = bf::load_spell_visual_catalog(chain)?;
         let mut out = Self::default();

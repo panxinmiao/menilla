@@ -18,23 +18,22 @@ pub mod ui;
 
 pub use camera::FlyInput;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
-    LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
-    material_animation::ModelAnimationKind,
-    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
-    myth_to_wow,
-    source_light_gpu::SourceLightPublisher,
-    wow_to_myth,
-};
-use menilla_assets::{
     environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
 };
+use menilla_assets::{
+    material_animation::ModelAnimationKind,
+    model_lighting::{sample_model_lighting, LightingSampleInput, ModelLightHeader, WmoCrossfade},
+    myth_to_wow,
+    source_light_gpu::SourceLightPublisher,
+    wow_to_myth, LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
+};
 use myth::{animation::LoopMode, prelude::*};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -116,6 +115,7 @@ pub struct WorldView {
     tiles: BTreeMap<(u32, u32), TileResident>,
     placements: BTreeMap<(bool, u32), PlacedObject>,
     models: BTreeMap<String, ModelEntry>,
+    wmo_sources: BTreeMap<String, std::sync::Arc<menilla_assets::scene::PreparedWmo>>,
     layer_cache: LayerCache,
     camera: camera::ViewCamera,
     origin: Vec3,
@@ -207,6 +207,7 @@ impl WorldView {
             tiles: BTreeMap::new(),
             placements: BTreeMap::new(),
             models: BTreeMap::new(),
+            wmo_sources: BTreeMap::new(),
             layer_cache: LayerCache::default(),
             camera,
             origin,
@@ -693,6 +694,22 @@ impl WorldView {
         Ok(())
     }
 
+    fn prepared_wmo(
+        &mut self,
+        path: &str,
+    ) -> Result<std::sync::Arc<menilla_assets::scene::PreparedWmo>> {
+        let key = path.to_ascii_lowercase();
+        if let Some(prepared) = self.wmo_sources.get(&key) {
+            return Ok(prepared.clone());
+        }
+        let prepared = std::sync::Arc::new(menilla_assets::scene::PreparedWmo::read_permissive(
+            &mut self.chain,
+            path,
+        )?);
+        self.wmo_sources.insert(key, prepared.clone());
+        Ok(prepared)
+    }
+
     fn model(
         &mut self,
         engine: &Engine,
@@ -702,18 +719,29 @@ impl WorldView {
         placed_doodad: bool,
     ) -> Result<PrefabHandle> {
         if !self.models.contains_key(key) {
-            let load = if placed_doodad {
-                menilla_assets::load_doodad_model_with_lighting
+            let model = if path.to_ascii_lowercase().ends_with(".wmo") {
+                let prepared = self.prepared_wmo(path)?;
+                menilla_assets::publish_prepared_wmo(
+                    &self.chain,
+                    &prepared,
+                    &engine.assets,
+                    Some(self.lights.bindings()),
+                    placed_doodad,
+                )
             } else {
-                menilla_assets::load_model_with_lighting
-            };
-            let model = load(
-                &mut self.chain,
-                path,
-                &engine.assets,
-                skins,
-                Some(self.lights.bindings()),
-            )
+                let load = if placed_doodad {
+                    menilla_assets::load_doodad_model_with_lighting
+                } else {
+                    menilla_assets::load_model_with_lighting
+                };
+                load(
+                    &self.chain,
+                    path,
+                    &engine.assets,
+                    skins,
+                    Some(self.lights.bindings()),
+                )
+            }
             .with_context(|| format!("loading model {path}"))?;
             model.set_source_origin(&engine.assets, self.origin);
             self.effects.register_model(&mut self.chain, &model)?;
@@ -923,8 +951,8 @@ impl WorldView {
         // a bad WMO must not strand an unowned scene root on an error path.
         let mut selected = Vec::new();
         if wmo {
-            let bytes = self.chain.read(path)?;
-            let root = benilla_formats::parse_wmo_root(&bytes)?;
+            let prepared = self.prepared_wmo(path)?;
+            let root = &prepared.root;
             for set_index in [0, usize::from(doodad_set)] {
                 if let Some(set) = root.doodad_sets().get(set_index) {
                     selected.extend((set.start..set.start.saturating_add(set.count)).filter_map(
@@ -942,8 +970,9 @@ impl WorldView {
             }
         }
         if wmo {
+            let prepared = self.prepared_wmo(path)?;
             self.rooms
-                .load_wmo(&mut self.chain, path, placement_id, name_set, at, rotation)?;
+                .load_prepared_wmo(&prepared, placement_id, name_set, at, rotation)?;
         }
         let key = path.to_ascii_lowercase();
         let handle = self.model(engine, path, &key, &[], true)?;
@@ -1151,6 +1180,7 @@ impl WorldView {
             .collect();
         used.insert(self.actor_key.clone());
         self.models.retain(|key, _| used.contains(key));
+        self.wmo_sources.retain(|key, _| used.contains(key));
         self.refresh_stats();
         Ok(())
     }

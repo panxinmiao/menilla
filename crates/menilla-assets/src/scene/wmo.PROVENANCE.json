@@ -1,0 +1,22 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-assets/src/wmo.rs",
+      "sha256": "c9fe3c584a22b11dadfdb6838af76d02cca36001fdf9734420c794c5276c9fb3"
+    },
+    {
+      "path": "crates/benilla-formats/src/models/collision.rs",
+      "sha256": "f2902ae836016295e9009e03d523d47e8df5e68c15b5e68f295c91a10bff240c"
+    },
+    {
+      "path": "crates/benilla-formats/src/models/wmo/group.rs",
+      "sha256": "345987414409bfdf15cdac02e31cbfe0d3a49088dbf17f7c167191ff15ca89a0"
+    }
+  ],
+  "adapter": "scene::PreparedWmo retains one root and each admitted group once. Root-only/group-specific stages preserve host bounds and navigation admission before remaining group I/O. Complete publication iterates original group indices, uses unchanged wmo_group_submeshes and physical/camera MOPY masks, environment_extract::group/finish_model and RoomPlacement::group; it does not derive collision from render geometry. Render batch and collision audiences remain distinct.",
+  "host_policy": "Game retains encounter selection, transformed instance bounds, connected-floor choice, two-dimensional walking/blocker projection and source-session cache lifetime. Strict Game group errors and the standalone permissive missing-group policy remain separate. No runtime filesystem writes or new source assets.",
+  "fixture": "navigation_admission_reuses_groups_without_reordering_collision_audiences: out-of-order early group admission is read once, full publication retains source order and distinct DETAIL/NOCAMCOLLIDE audiences. Parent runs the fixture with the bounded provider suite; this file does not assert execution results.",
+  "viewer_binding": "WorldView caches Arc<PreparedWmo> by the existing lowercase source model key and evicts alongside unused published models. MODD selection, render publication and WorldRooms consume that same resident preparation; no second root/group read. publish_prepared_wmo invokes the same publish_source_model with unchanged empty WMO skeleton/clock/source batch_groups. WorldRooms clones the already finished environment and reports the same permissive missing-group facts."
+}

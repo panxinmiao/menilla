@@ -9,7 +9,9 @@ use benilla_formats::{
 use std::{collections::BTreeMap, ops::Range};
 
 mod rooms;
+mod wmo;
 pub use rooms::RoomPlacement;
+pub use wmo::{PreparedWmo, PreparedWmoGroup};
 
 /// Whole source chunks and first-seen placement IDs, in the caller's tile order.
 /// Host-selected render bounds and navigation projections do not alter this source data.

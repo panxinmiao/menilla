@@ -1,7 +1,7 @@
 //! Resident source environment, one camera verdict, and Myth instance publication.
 //! Algorithms live in benilla-assets; this adapter owns renderer/node lifetimes only.
 use super::effects::EffectPolicy;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
 use menilla_assets::{
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
@@ -193,10 +193,9 @@ impl WorldRooms {
     pub fn verdict(&self) -> Option<&CameraVerdict> {
         self.frame.as_ref()
     }
-    pub fn load_wmo(
+    pub fn load_prepared_wmo(
         &mut self,
-        chain: &mut Chain,
-        path: &str,
+        source: &menilla_assets::scene::PreparedWmo,
         id: PlacementId,
         name_set: u16,
         at: [f32; 3],
@@ -206,28 +205,15 @@ impl WorldRooms {
         if self.raw.wmo_placements.iter().any(|p| p.id == id) {
             return Ok(());
         }
-        let key = path.to_ascii_lowercase();
+        let key = source.source.to_ascii_lowercase();
         let model = if let Some(index) = self.models.get(&key) {
             *index
         } else {
-            let bytes = chain
-                .read(path)
-                .with_context(|| format!("source WMO {path}"))?;
-            let root = benilla_formats::parse_wmo_root(&bytes)?;
-            let mut model = environment_extract::model(path, &bytes, &root);
-            let stem = path
-                .get(..path.len().saturating_sub(4))
-                .context("invalid WMO path")?;
-            for group in 0..root.group_count() {
-                let group_path = format!("{stem}_{group:03}.wmo");
-                match chain.read(&group_path) {
-                    Ok(bytes) => environment_extract::group(&mut model, group, &bytes),
-                    Err(_) => environment_extract::missing_group(&mut self.raw, group_path),
-                }
+            for group_path in &source.missing_groups {
+                environment_extract::missing_group(&mut self.raw, group_path.clone());
             }
-            environment_extract::finish_model(&mut model);
             let index = self.raw.wmo_models.len() as u32;
-            self.raw.wmo_models.push(model);
+            self.raw.wmo_models.push(source.environment.clone());
             self.models.insert(key, index);
             index
         };

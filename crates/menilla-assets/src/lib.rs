@@ -30,8 +30,9 @@ pub use model::{
     decode_model, load_character_model, load_doodad_model_with_lighting, load_model,
     load_model_with_lighting, load_model_with_skins, publish_appearance,
     publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
-    publish_model, publish_model_scoped, publish_model_scoped_source, set_unit_display_metadata,
-    CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel, UnitDisplayFacts,
+    publish_model, publish_model_scoped, publish_model_scoped_source, publish_prepared_wmo,
+    set_unit_display_metadata, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
+    UnitDisplayFacts,
 };
 pub use source_terrain::PublishedTerrainTile;
 pub use terrain_packing::LayerCache;
