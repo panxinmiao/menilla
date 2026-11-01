@@ -1,0 +1,38 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "game_input_commit": "a3d11728a58c08d1921898563c5f643202df102e",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/entities/missile.rs",
+      "sha256": "1aff3d1e22bf9e7fc7b9e35f7d21323f8ef3cdd58130b44959ed44fbc998a52e"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/missile.rs",
+      "sha256": "16f59479d76900282504d3daedfa55bb3e002b45fb612f08b0d6468fc82b1d5a"
+    }
+  ],
+  "adapter_contracts": [
+    "One id-owned flight frame advances once before all source model parts, including missiles with no drawable model.",
+    "Start uses the real SoundEntries missile sound; Move follows the exact same frame; Stop occurs at visual arrival or Core disappearance. Only the existing Arcane visual-arrival policy emits an Impact receipt; other confirmed impacts remain Game-owned.",
+    "Core supplies its original XZ path and remaining-time deadline, never decremented by render dt. Source endpoint offsets retain the prior Myth adapter projection and facing math.",
+    "Visual flights retain source arrive-on-time dt/remaining steering, last known target endpoints, existing AutoShot hold-first-frame, marker queue and catchup duration. Game alone supplies payloads, actual actor identities and any arrival-art policy.",
+    "A run clear discards pending old Starts and retires active ids without replaying arrivals. Audio and model-part queues remain independent consumers of the same shared frame."
+  ],
+  "replaced_game_paths": [
+    "benilla_effects.rs::Flight/VolleyFlight/missile_placement and per-instance advance",
+    "benilla_effects/ammunition/release.rs per-binding clock",
+    "wow_audio.rs independent MissileFlight clocks (consumer deletion owned by sibling task)"
+  ],
+  "validation": [
+    "Core frame cannot arrive from rendering time while its Core snapshot remains live",
+    "Invisible visual flight preserves release frame and emits one Start/Stop/Impact at its actual XYZ endpoint",
+    "Game invisible source missiles bind audio to the same source frame and reserve arrival Impact for Arcane"
+  ],
+  "limitations": [
+    "No networking or damage ownership",
+    "Rendering still uses the original source-effect budgets and scene composition",
+    "No new spell duration, terrain, movement or performance policy"
+  ]
+}

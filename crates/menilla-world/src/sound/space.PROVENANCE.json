@@ -1,0 +1,41 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/sound/combat.rs",
+      "sha256": "67f41b15b6943e2d728658b97292f73aa9379597a1f9848766092e8e9f4bb0be"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/missile.rs",
+      "sha256": "16f59479d76900282504d3daedfa55bb3e002b45fb612f08b0d6468fc82b1d5a"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/zone.rs",
+      "sha256": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a"
+    }
+  ],
+  "contract": [
+    "Sound origins use the current actual attacker/victim root and source attachment 1 for a miss; confirmed event points remain available after despawn",
+    "The host supplies actual ground only when a source actor is unavailable; no lookup by proximity or common player-height offset",
+    "Shared effects::missile emits one Start/Move/Stop stream at the same actual XYZ used for rendering; only the authored Arcane arrival emits an arrival Impact",
+    "Sound day/night phase comes from the same configured minute as the world through music_schedule::phase"
+  ],
+  "host_boundary": [
+    "Actor identities, confirmed hits, Core deadlines and world-space projections are caller inputs",
+    "The trait has no Game, Myth Engine, device or gameplay dependency",
+    "Survivors owns chest costs, spell rules, damage and spawn levels; this adapter changes none"
+  ],
+  "replaced_consumer_paths": [
+    "survivors_client::presentation::wow_audio::MissileFlight and advance",
+    "wow_audio snapshot missile interpolation / seen_missiles / caster_origins",
+    "wow_audio::point and melee/hazard player-height offsets",
+    "wow_audio fixed ambience phase zero and music minute 720"
+  ],
+  "validation_contracts": [
+    "Source actor height and miss attachment versus hit marker position",
+    "Existing shared missile movement/lifetime contracts; one observer uses that Runtime directly",
+    "Native/Web production build and bounded actual audio/visual observer owned by consumer"
+  ]
+}

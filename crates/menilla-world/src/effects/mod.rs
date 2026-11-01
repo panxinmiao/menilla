@@ -4,6 +4,7 @@
 pub mod emit;
 pub mod host;
 pub mod release;
+pub mod missile;
 pub mod blood;
 pub mod dynamic_object;
 pub mod chain;

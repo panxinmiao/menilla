@@ -18,6 +18,7 @@ pub mod kit;
 pub mod music;
 pub mod music_schedule;
 pub mod rooms;
+pub mod space;
 #[cfg(feature = "audio")]
 pub mod stream_source;
 pub mod variation;

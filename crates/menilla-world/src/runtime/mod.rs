@@ -43,3 +43,5 @@ pub mod source_visibility;
 pub mod wow_material_animation;
 
 pub mod actor_pose;
+
+pub mod source_input;

@@ -1,0 +1,43 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/player/camera.rs",
+      "sha256": "6b168fb679457d3aeef2e966d5129b4d8f47027719e05e1567d34a54d4efaff6"
+    },
+    {
+      "path": "crates/benilla-app/src/target/cursor_mode.rs",
+      "sha256": "692ce18c826c08cd5ebb24d67942583ec3e37b3b2a71f825217509042be26531"
+    },
+    {
+      "path": "crates/benilla-app/src/cursor.rs",
+      "sha256": "8899fb32dde14cfd471cb9583d03e29d26d52a27930c615adf3b94a32e2c1760"
+    }
+  ],
+  "preserved": [
+    "Look engages on the world button down edge; the other held primary inherits the same session without unlocking or restashing",
+    "Focus lends/reacquires the OS cursor without changing the generic session; a consumer may still cancel on its own pause/modal policy",
+    "A clean release uses the source 200ms free / 800ms bounded absolute yaw/pitch travel predicate and the original press point",
+    "Camera rotation reads actual relative device delta, once, using existing CameraRig rate laws",
+    "Attack cursor reads source player-control legs and the boundary-inclusive 10.45-yard XYZ distance",
+    "Cursor art uses the original BLP path, authored physical size and hotspot (0,0)"
+  ],
+  "backend_adapters": [
+    "Myth Window capture requests implement lock/release; native winit restores the saved physical cursor position",
+    "Browser pointerlockchange/error acknowledge the actual owned canvas, release/error cancels the host session without repeating requests each frame",
+    "No absolute CursorMoved fallback can reapply look motion while locked",
+    "Source cursor pictures, Win32 cursor ownership and lifecycle fixtures were moved from the Game, not reimplemented"
+  ],
+  "consumer_boundary": [
+    "Survivors owns HUD captures, key mapping, Core movement/select commands, phase/death/guardian rules and its three-yard chest/cost policy",
+    "Only the five source cursor stems admitted by the current host are loaded; no unprovided NPC service, corpse or quest feature is enabled",
+    "Missing live actor roots do not borrow the hero height for an attack-distance guess"
+  ],
+  "replaced": [
+    "survivors_client/input/camera_controls.rs local held look and absolute camera-delta logic",
+    "survivors_client/input/wow_cursor.rs cursor range/image/output implementation",
+    "survivors_client/input/wow_cursor/native_windows.rs"
+  ]
+}

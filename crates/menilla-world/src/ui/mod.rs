@@ -1052,3 +1052,5 @@ fn texture_path(chain: &Chain, path: &str) -> Option<String> {
         chain.contains(&p).then_some(p)
     }
 }
+
+pub mod cursor;
