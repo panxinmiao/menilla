@@ -177,16 +177,19 @@ impl Bindings {
             .iter()
             .any(|m| m.lit && scene.node(m.root).is_some())
     }
-    pub fn frames(
+    pub(super) fn frames(
         &self,
         scene: &Scene,
+        sequences: &wow_material_animation::HostSequences<'_>,
         committed: Option<[f32; 3]>,
         output: &mut Vec<NativeEmitterFrame>,
     ) {
         for m in &self.models {
             // A virtual-slot replacement frees the old model owner, including
             // its live emitter pools; it is not an invisible frozen prop.
-            if m.item.is_some_and(|index| !crate::runtime::source_equipment::item_enabled(scene, m.root, index)) {
+            if m.item.is_some_and(|index| {
+                !crate::runtime::source_equipment::item_enabled(scene, m.root, index)
+            }) {
                 continue;
             }
             let Some(world) = m.frame.sample(scene) else {
@@ -228,9 +231,7 @@ impl Bindings {
                         crate::runtime::source_equipment::sequence(scene, m.root, index)
                     })
                 } else {
-                    (!m.equipment)
-                        .then(|| wow_material_animation::host_sequence(scene, m.root))
-                        .flatten()
+                    (!m.equipment).then(|| sequences.playing(m.root)).flatten()
                 },
                 equipment: m.equipment,
                 kind: m.kind,
@@ -320,7 +321,12 @@ mod tests {
         assert!(bindings.errors.is_empty());
         assert!(bindings.lit);
         let mut out = vec![];
-        bindings.frames(&scene, Some([0.25; 3]), &mut out);
+        bindings.frames(
+            &scene,
+            &wow_material_animation::HostSequences::new(&scene),
+            Some([0.25; 3]),
+            &mut out,
+        );
         assert_eq!(out.len(), 2);
         assert_eq!(
             out[0].bones[0]
@@ -331,11 +337,21 @@ mod tests {
         assert_eq!(out[1].model.w_axis.truncate(), Vec3::new(10., 4., 0.));
         scene.edit_node(bone).set_position(0., 5., 0.);
         out.clear();
-        bindings.frames(&scene, None, &mut out);
+        bindings.frames(
+            &scene,
+            &wow_material_animation::HostSequences::new(&scene),
+            None,
+            &mut out,
+        );
         assert_eq!(out[1].model.w_axis.truncate(), Vec3::new(10., 6., 0.));
         scene.remove_node(root);
         out.clear();
-        bindings.frames(&scene, None, &mut out);
+        bindings.frames(
+            &scene,
+            &wow_material_animation::HostSequences::new(&scene),
+            None,
+            &mut out,
+        );
         assert!(out.is_empty());
     }
 }

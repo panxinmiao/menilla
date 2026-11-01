@@ -422,13 +422,15 @@ impl SourceRenderer {
 
     pub fn native_emitter_frames(&self, scene: &Scene) -> Vec<crate::effects::NativeEmitterFrame> {
         let mut out = Vec::new();
+        let sequences = wow_material_animation::HostSequences::new(scene);
         for binding in self.static_emitters.values() {
-            binding.frames(scene, None, &mut out);
+            binding.frames(scene, &sequences, None, &mut out);
         }
         for binding in self.entities.values() {
             let start = out.len();
             binding.emitters.frames(
                 scene,
+                &sequences,
                 binding.state.output().and_then(|v| v.particle_light),
                 &mut out,
             );

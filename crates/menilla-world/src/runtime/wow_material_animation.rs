@@ -19,7 +19,8 @@ use myth::prelude::{NodeHandle, Scene, SceneLogic};
 use myth::resources::{AlphaMode, Input, Material};
 use myth::scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase};
 use std::{
-    collections::BTreeMap,
+    cell::OnceCell,
+    collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, Weak},
 };
 
@@ -560,15 +561,41 @@ pub fn controls_node(scene: &Scene, node: NodeHandle) -> bool {
         })
 }
 
-/// The source host sequence already selected by the material owner. Native
-/// attached emitters reuse it instead of making a second pose authority.
-pub fn host_sequence(scene: &Scene, root: NodeHandle) -> Option<(usize, f32)> {
-    let id = format!("wow-materials-{root:?}");
-    scene
-        .behavior_instances()
-        .find(|b| b.metadata().id == id)
-        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())?
-        .playing(scene)
+/// Borrow the current material hosts once for one emitter extraction. Sampling
+/// remains live; newly installed or replaced hosts are rediscovered next frame.
+pub(crate) struct HostSequences<'a> {
+    scene: &'a Scene,
+    hosts: OnceCell<HashMap<&'a str, Option<&'a LiveMaterials>>>,
+}
+impl<'a> HostSequences<'a> {
+    pub(crate) fn new(scene: &'a Scene) -> Self {
+        Self {
+            scene,
+            hosts: OnceCell::new(),
+        }
+    }
+
+    pub(crate) fn playing(&self, root: NodeHandle) -> Option<(usize, f32)> {
+        let live = self
+            .hosts
+            .get_or_init(|| {
+                let mut hosts = HashMap::new();
+                for behavior in self.scene.behavior_instances() {
+                    let id = behavior.metadata().id.as_str();
+                    if id.starts_with("wow-materials-") {
+                        // Preserve find-first, including a first non-material host.
+                        hosts.entry(id).or_insert_with(|| {
+                            (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()
+                        });
+                    }
+                }
+                hosts
+            })
+            .get(format!("wow-materials-{root:?}").as_str())
+            .copied()
+            .flatten()?;
+        live.playing(self.scene)
+    }
 }
 
 impl LiveMaterials {
