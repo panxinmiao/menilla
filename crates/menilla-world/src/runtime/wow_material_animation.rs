@@ -16,13 +16,14 @@ use menilla_assets::{
 use myth::assets::{AssetServer, AssetStorage, MaterialHandle};
 use myth::math::{Vec3, Vec4};
 use myth::prelude::{NodeHandle, Scene, SceneLogic};
-use myth::resources::{AlphaMode, Input, Material};
+use myth::resources::{AlphaMode, Input, Material, RenderableMaterialTrait};
 use myth::scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, HashMap},
     sync::{Arc, Mutex, Weak},
 };
+mod cache;
 
 /// Explicit presentation clock, advanced by its owning world or preview. Hidden
 /// previews do not advance it; alpha global-sequence attach still uses f64.
@@ -42,6 +43,29 @@ impl SceneClock {
     }
 }
 
+/// One source frame is read together; public input handles still update only
+/// their own field. Sampling does not need a separate mutex for each channel.
+struct MaterialInputs {
+    highlight: Vec3,
+    camera_fade: f32,
+    batch_camera_fade: BTreeMap<usize, f32>,
+    aura: Option<(f32, Vec3)>,
+    visibility_inputs: BTreeMap<usize, bool>,
+    equipment_visibility: BTreeMap<usize, bool>,
+}
+impl Default for MaterialInputs {
+    fn default() -> Self {
+        Self {
+            highlight: Vec3::ZERO,
+            camera_fade: 1.,
+            batch_camera_fade: BTreeMap::new(),
+            aura: None,
+            visibility_inputs: BTreeMap::new(),
+            equipment_visibility: BTreeMap::new(),
+        }
+    }
+}
+
 #[derive(Clone)]
 struct LiveMaterials {
     root: NodeHandle,
@@ -50,12 +74,7 @@ struct LiveMaterials {
     sequences: BTreeMap<String, usize>,
     idle: Option<usize>,
     pose: Option<Arc<dyn Fn() -> Option<(usize, f32)> + Send + Sync>>,
-    highlight: Arc<Mutex<Vec3>>,
-    camera_fade: Arc<Mutex<f32>>,
-    batch_camera_fade: Arc<Mutex<BTreeMap<usize, f32>>>,
-    aura: Arc<Mutex<Option<(f32, Vec3)>>>,
-    visibility_inputs: Arc<Mutex<BTreeMap<usize, bool>>>,
-    equipment_visibility: Arc<Mutex<BTreeMap<usize, bool>>>,
+    inputs: Arc<Mutex<MaterialInputs>>,
     equipment: Vec<(std::ops::Range<usize>, usize, bool)>,
 }
 
@@ -177,13 +196,8 @@ pub fn install_with_lighting(
             sequences,
             idle,
             pose,
-            highlight: Arc::new(Mutex::new(Vec3::ZERO)),
-            camera_fade: Arc::new(Mutex::new(1.)),
-            batch_camera_fade: Arc::default(),
-            aura: Arc::default(),
-            visibility_inputs: Arc::default(),
-            equipment_visibility: Arc::new(Mutex::new(
-                model.metadata["appearance"]["attachments"]
+            inputs: Arc::new(Mutex::new(MaterialInputs {
+                equipment_visibility: model.metadata["appearance"]["attachments"]
                     .as_array()
                     .into_iter()
                     .flatten()
@@ -194,7 +208,8 @@ pub fn install_with_lighting(
                         (start..start + count).map(|index| (index, false))
                     })
                     .collect(),
-            )),
+                ..Default::default()
+            })),
             equipment: attachment_ranges,
         },
     )?;
@@ -212,7 +227,10 @@ pub fn set_highlight(scene: &Scene, root: NodeHandle, highlight: Vec3) -> bool {
     else {
         return false;
     };
-    *live.highlight.lock().expect("material highlight poisoned") = highlight;
+    live.inputs
+        .lock()
+        .expect("material frame inputs poisoned")
+        .highlight = highlight;
     // Hover feedback is submitted after scene update. Publish immediately for
     // this render, while retaining the value for the next animated sample.
     let bound = live.bound.lock().expect("material instance poisoned");
@@ -288,14 +306,14 @@ pub fn set_source_highlight(scene: &Scene, root: NodeHandle, on: bool) -> bool {
 /// Descendant registries include separately rigged gear/eye cards; FX models
 /// are separate world roots and keep their own lifetime and tint.
 #[derive(Clone)]
-pub struct AuraInputs(Vec<Arc<Mutex<Option<(f32, Vec3)>>>>);
+pub struct AuraInputs(Vec<Arc<Mutex<MaterialInputs>>>);
 impl AuraInputs {
     pub fn publish(&self, alpha: f32, tint: Option<[u8; 3]>) {
         let tint = tint.map_or(Vec3::ONE, |v| {
             Vec3::new(v[0] as f32, v[1] as f32, v[2] as f32) / 255.
         });
         for input in &self.0 {
-            *input.lock().expect("aura input poisoned") = Some((alpha, tint));
+            input.lock().expect("material frame inputs poisoned").aura = Some((alpha, tint));
         }
     }
 }
@@ -314,17 +332,22 @@ pub fn aura_inputs(scene: &Scene, root: NodeHandle) -> Option<AuraInputs> {
         .behavior_instances()
         .filter_map(|b| {
             let live = (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()?;
-            descendants.contains(&live.root).then(|| live.aura.clone())
+            descendants
+                .contains(&live.root)
+                .then(|| live.inputs.clone())
         })
         .collect::<Vec<_>>();
     (!inputs.is_empty()).then_some(AuraInputs(inputs))
 }
 
 #[derive(Clone)]
-pub struct EquipmentVisibilityInputs(Arc<Mutex<BTreeMap<usize, bool>>>);
+pub struct EquipmentVisibilityInputs(Arc<Mutex<MaterialInputs>>);
 impl EquipmentVisibilityInputs {
     pub fn publish(&self, gates: BTreeMap<usize, bool>) {
-        *self.0.lock().expect("equipment visibility poisoned") = gates;
+        self.0
+            .lock()
+            .expect("material frame inputs poisoned")
+            .equipment_visibility = gates;
     }
 }
 pub fn equipment_visibility_inputs(
@@ -333,7 +356,7 @@ pub fn equipment_visibility_inputs(
 ) -> Option<EquipmentVisibilityInputs> {
     scene.behavior_instances().find_map(|behavior| {
         let live = (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()?;
-        (live.root == root).then(|| EquipmentVisibilityInputs(live.equipment_visibility.clone()))
+        (live.root == root).then(|| EquipmentVisibilityInputs(live.inputs.clone()))
     })
 }
 
@@ -349,9 +372,10 @@ pub fn set_batch_camera_fade(scene: &Scene, root: NodeHandle, batch: usize, fade
         .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>());
     if let Some(live) = live {
-        live.batch_camera_fade
+        live.inputs
             .lock()
-            .expect("camera batch alpha poisoned")
+            .expect("material frame inputs poisoned")
+            .batch_camera_fade
             .insert(batch, fade.clamp(0., 1.));
     }
 }
@@ -363,16 +387,22 @@ pub fn set_camera_fade(scene: &Scene, root: NodeHandle, fade: f32) {
         .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
     {
-        *live.camera_fade.lock().expect("camera alpha poisoned") = fade;
+        live.inputs
+            .lock()
+            .expect("material frame inputs poisoned")
+            .camera_fade = fade;
     }
 }
 
 /// Cached source owner alpha input for placed hosts; avoids a registry walk per
 /// occurrence per frame. Authored MatAnim alpha remains a separate multiplier.
-pub struct InstanceFadeInput(Arc<Mutex<f32>>);
+pub struct InstanceFadeInput(Arc<Mutex<MaterialInputs>>);
 impl InstanceFadeInput {
     pub fn publish(&self, alpha: f32) {
-        *self.0.lock().expect("instance alpha poisoned") = alpha.clamp(0., 1.);
+        self.0
+            .lock()
+            .expect("material frame inputs poisoned")
+            .camera_fade = alpha.clamp(0., 1.);
     }
 }
 pub fn instance_fade_input(scene: &Scene, root: NodeHandle) -> Option<InstanceFadeInput> {
@@ -381,14 +411,14 @@ pub fn instance_fade_input(scene: &Scene, root: NodeHandle) -> Option<InstanceFa
         .behavior_instances()
         .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())
-        .map(|live| InstanceFadeInput(live.camera_fade.clone()))
+        .map(|live| InstanceFadeInput(live.inputs.clone()))
 }
 
 /// Cached input handle for the existing material visibility writer. Static
 /// geometry binds once, avoiding a scan over every scene behavior every frame.
 pub struct VisibilityInputs {
     root: NodeHandle,
-    inputs: Arc<Mutex<BTreeMap<usize, bool>>>,
+    inputs: Arc<Mutex<MaterialInputs>>,
     nodes: Vec<(usize, NodeHandle)>,
     store: Weak<AssetStorage<MaterialHandle, Material>>,
 }
@@ -401,7 +431,7 @@ pub fn visibility_inputs(scene: &Scene, root: NodeHandle) -> Option<VisibilityIn
     let bound = live.bound.lock().expect("material instance poisoned");
     Some(VisibilityInputs {
         root,
-        inputs: live.visibility_inputs.clone(),
+        inputs: live.inputs.clone(),
         nodes: bound.batches.iter().map(|b| (b.batch, b.node)).collect(),
         store: bound.store.clone(),
     })
@@ -413,9 +443,18 @@ pub fn visibility_inputs(scene: &Scene, root: NodeHandle) -> Option<VisibilityIn
 pub struct SourceLightingInputs {
     store: Weak<AssetStorage<MaterialHandle, Material>>,
     handles: Vec<(usize, NodeHandle, [MaterialHandle; 2])>,
+    publications: Mutex<Vec<[LightingPublication; 2]>>,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Default)]
+struct LightingPublication {
+    lookup: cache::CachedMaterial,
+    material: Weak<Material>,
+    frame: Option<SourceLightingFrame>,
+    revision: Option<u64>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
 pub struct SourceLightingFrame {
     pub enabled: bool,
     pub origin: Vec3,
@@ -433,13 +472,20 @@ pub fn source_lighting_inputs(scene: &Scene, root: NodeHandle) -> Option<SourceL
         .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>())?;
     let bound = live.bound.lock().expect("material instance poisoned");
+    let handles: Vec<_> = bound
+        .batches
+        .iter()
+        .map(|b| (b.batch, b.node, [b.steady, b.fading]))
+        .collect();
     Some(SourceLightingInputs {
         store: bound.store.clone(),
-        handles: bound
-            .batches
-            .iter()
-            .map(|b| (b.batch, b.node, [b.steady, b.fading]))
-            .collect(),
+        publications: Mutex::new(
+            handles
+                .iter()
+                .map(|_| std::array::from_fn(|_| LightingPublication::default()))
+                .collect(),
+        ),
+        handles,
     })
 }
 
@@ -482,10 +528,18 @@ impl SourceLightingInputs {
         let Some(store) = self.store.upgrade() else {
             return;
         };
-        for &(batch, node, handles) in &self.handles {
+        for (index, &(batch, node, handles)) in self.handles.iter().enumerate() {
             let frame = frame(batch, node);
-            for handle in handles {
-                let Some(material) = store.get(handle) else {
+            // Invoke the source sampler before taking this private cache lock.
+            let mut publications = self
+                .publications
+                .lock()
+                .expect("source lighting publication poisoned");
+            for (handle, published) in handles.into_iter().zip(&mut publications[index]) {
+                let Some(material) = published.lookup.resolve(&store, handle) else {
+                    published.frame = None;
+                    published.revision = None;
+                    published.material = Weak::new();
                     continue;
                 };
                 let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
@@ -494,28 +548,21 @@ impl SourceLightingInputs {
                 if surface.source_lighting_bindings().is_none() {
                     continue;
                 }
-                let enabled = u32::from(frame.enabled);
-                let origin = frame.origin.extend(0.);
-                let anchor = frame.anchor.map_or(Vec4::ZERO, |v| v.extend(1.));
-                let changed = {
-                    let uniforms = surface.uniforms();
-                    uniforms.source_enabled != enabled
-                        || uniforms.source_origin != origin
-                        || uniforms.source_anchor != anchor
-                        || uniforms.source_tag != frame.tag
-                        || frame
-                            .shade_family
-                            .is_some_and(|family| uniforms.sun_scale.x != family)
-                        || frame.interior_prop.is_some_and(|interior| {
-                            uniforms.model_flags.x < 0.5
-                                && uniforms.model_flags.z != if interior { 1. } else { 0. }
-                        })
-                };
-                if changed {
+                if published.frame == Some(frame)
+                    && published.material.as_ptr() == Arc::as_ptr(&material)
+                    && published.revision.is_some()
+                    && published.revision == material.publication_gate().idle_revision()
+                {
+                    continue;
+                }
+                published.frame = None;
+                published.revision = None;
+                published.material = Weak::new();
+                if !frame.matches(surface) {
                     let mut uniforms = surface.uniforms_mut();
-                    uniforms.source_enabled = enabled;
-                    uniforms.source_origin = origin;
-                    uniforms.source_anchor = anchor;
+                    uniforms.source_enabled = u32::from(frame.enabled);
+                    uniforms.source_origin = frame.origin.extend(0.);
+                    uniforms.source_anchor = frame.anchor.map_or(Vec4::ZERO, |v| v.extend(1.));
                     uniforms.source_tag = frame.tag;
                     if let Some(family) = frame.shade_family {
                         uniforms.sun_scale.x = family;
@@ -526,8 +573,32 @@ impl SourceLightingInputs {
                         }
                     }
                 }
+                // Another writer may run after the update above. Only an exact
+                // matching read under the publication gate can authorize reuse.
+                let publication = material.publication_gate().read();
+                if frame.matches(surface) {
+                    published.frame = Some(frame);
+                    published.material = Arc::downgrade(&material);
+                    published.revision = Some(publication.revision());
+                }
             }
         }
+    }
+}
+impl SourceLightingFrame {
+    fn matches(self, surface: &WowSurfaceMaterial) -> bool {
+        let uniforms = surface.uniforms();
+        !(uniforms.source_enabled != u32::from(self.enabled)
+            || uniforms.source_origin != self.origin.extend(0.)
+            || uniforms.source_anchor != self.anchor.map_or(Vec4::ZERO, |v| v.extend(1.))
+            || uniforms.source_tag != self.tag
+            || self
+                .shade_family
+                .is_some_and(|family| uniforms.sun_scale.x != family)
+            || self.interior_prop.is_some_and(|interior| {
+                uniforms.model_flags.x < 0.5
+                    && uniforms.model_flags.z != if interior { 1. } else { 0. }
+            }))
     }
 }
 impl VisibilityInputs {
@@ -537,7 +608,8 @@ impl VisibilityInputs {
     pub fn publish(&self, scene: &mut Scene, inputs: &BTreeMap<usize, bool>) {
         self.inputs
             .lock()
-            .expect("material visibility inputs poisoned")
+            .expect("material frame inputs poisoned")
+            .visibility_inputs
             .clone_from(inputs);
         let owner_visible = scene.node(self.root).is_some_and(|node| node.visible);
         let Some(store) = self.store.upgrade() else {
@@ -644,24 +716,12 @@ impl LiveMaterials {
     fn refresh(&self, scene: &mut Scene) {
         let playing = self.playing(scene);
         let now = self.clock.now();
-        let highlight = *self.highlight.lock().expect("material highlight poisoned");
-        let camera_fade = *self.camera_fade.lock().expect("camera alpha poisoned");
-        let aura = *self.aura.lock().expect("aura input poisoned");
-        let fade = camera_fade * aura.map_or(1.0, |(alpha, _)| alpha);
-        let batch_camera_fade = self
-            .batch_camera_fade
-            .lock()
-            .expect("camera batch alpha poisoned");
+        let inputs = self.inputs.lock().expect("material frame inputs poisoned");
+        let highlight = inputs.highlight;
+        let aura = inputs.aura;
+        let fade = inputs.camera_fade * aura.map_or(1.0, |(alpha, _)| alpha);
         let visible = scene.node(self.root).is_some_and(|node| node.visible)
             && aura.is_none_or(|(alpha, _)| alpha > 0.);
-        let equipment_visibility = self
-            .equipment_visibility
-            .lock()
-            .expect("equipment visibility poisoned");
-        let gates = self
-            .visibility_inputs
-            .lock()
-            .expect("material visibility inputs poisoned");
         let equipment: Vec<_> = self
             .equipment
             .iter()
@@ -688,12 +748,20 @@ impl LiveMaterials {
                     scene_seconds: self.clock.1.then_some(now),
                 },
                 highlight,
-                fade: fade * batch_camera_fade.get(&batch).copied().unwrap_or(1.),
+                fade: fade * inputs.batch_camera_fade.get(&batch).copied().unwrap_or(1.),
                 instance_tint: aura.map_or(Vec3::ONE, |(_, rgb)| rgb),
                 quantize_alpha: aura.is_some(),
                 visible: visible
-                    && gates.get(&batch).copied().unwrap_or(true)
-                    && equipment_visibility.get(&batch).copied().unwrap_or(true),
+                    && inputs
+                        .visibility_inputs
+                        .get(&batch)
+                        .copied()
+                        .unwrap_or(true)
+                    && inputs
+                        .equipment_visibility
+                        .get(&batch)
+                        .copied()
+                        .unwrap_or(true),
                 ..Default::default()
             });
     }
@@ -790,6 +858,45 @@ struct BoundBatch {
     fading: MaterialHandle,
     original_visible: bool,
     animation: MaterialAnimation,
+    material_cache: cache::CachedMaterial,
+    published_animation: Option<PublishedAnimation>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct AnimationUniforms {
+    uv_offset: Vec4,
+    uv_affine: Vec4,
+    tint: Vec3,
+    instance: Vec4,
+    highlight: Vec4,
+}
+
+impl AnimationUniforms {
+    fn matches(self, surface: &WowSurfaceMaterial) -> bool {
+        let uniforms = surface.uniforms();
+        uniforms.uv_offset == self.uv_offset
+            && uniforms.uv_affine == self.uv_affine
+            && uniforms.tint.truncate() == self.tint
+            && uniforms.instance == self.instance
+            && uniforms.highlight == self.highlight
+    }
+
+    fn write(self, surface: &WowSurfaceMaterial) {
+        let mut uniforms = surface.uniforms_mut();
+        uniforms.uv_offset = self.uv_offset;
+        uniforms.uv_affine = self.uv_affine;
+        uniforms.tint.x = self.tint.x;
+        uniforms.tint.y = self.tint.y;
+        uniforms.tint.z = self.tint.z;
+        uniforms.instance = self.instance;
+        uniforms.highlight = self.highlight;
+    }
+}
+
+struct PublishedAnimation {
+    material: Weak<Material>,
+    revision: u64,
+    uniforms: AnimationUniforms,
 }
 
 /// The only mutated materials are independently cloned handles belonging to
@@ -880,6 +987,8 @@ impl InstanceMaterials {
                 fading,
                 original_visible,
                 animation: descriptor.animation,
+                material_cache: Default::default(),
+                published_animation: None,
             });
         }
         Ok(result)
@@ -926,7 +1035,8 @@ impl InstanceMaterials {
             } else {
                 batch.steady
             };
-            let Some(material) = store.get(chosen) else {
+            let Some(material) = batch.material_cache.resolve(&store, chosen) else {
+                batch.published_animation = None;
                 continue;
             };
             let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
@@ -941,25 +1051,30 @@ impl InstanceMaterials {
             };
             let instance = frame.instance_tint.extend(shader_alpha);
             let highlight = frame.highlight.extend(0.0);
-            let changed = {
-                let uniforms = surface.uniforms();
-                uniforms.uv_offset != uv_offset
-                    || uniforms.uv_affine != uv_affine
-                    || uniforms.tint.x != sample.tint[0]
-                    || uniforms.tint.y != sample.tint[1]
-                    || uniforms.tint.z != sample.tint[2]
-                    || uniforms.instance != instance
-                    || uniforms.highlight != highlight
+            let uniforms = AnimationUniforms {
+                uv_offset,
+                uv_affine,
+                tint: Vec3::from_array(sample.tint),
+                instance,
+                highlight,
             };
-            if changed {
-                let mut uniforms = surface.uniforms_mut();
-                uniforms.uv_offset = uv_offset;
-                uniforms.uv_affine = uv_affine;
-                uniforms.tint.x = sample.tint[0];
-                uniforms.tint.y = sample.tint[1];
-                uniforms.tint.z = sample.tint[2];
-                uniforms.instance = instance;
-                uniforms.highlight = highlight;
+            let published = batch.published_animation.as_ref().is_some_and(|previous| {
+                previous.material.as_ptr() == Arc::as_ptr(&material)
+                    && previous.uniforms == uniforms
+                    && surface.publication_gate().idle_revision() == Some(previous.revision)
+            });
+            if !published {
+                if !uniforms.matches(surface) {
+                    uniforms.write(surface);
+                }
+                // Capture the actual fields and stamp while writers are excluded.
+                // An intervening highlight/UV writer must never bless stale values.
+                let publication = surface.publication_gate().read();
+                batch.published_animation = uniforms.matches(surface).then(|| PublishedAnimation {
+                    material: Arc::downgrade(&material),
+                    revision: publication.revision(),
+                    uniforms,
+                });
             }
             if scene
                 .mesh(batch.node)
@@ -1099,19 +1214,52 @@ mod tests {
             .unwrap();
         }
         let inputs = source_lighting_inputs(&scene, root).unwrap();
-        inputs.publish(SourceLightingFrame {
+        let frame = SourceLightingFrame {
             enabled: true,
             origin: Vec3::new(100., 20., -30.),
             anchor: Some(Vec3::new(101., 22., -27.)),
             tag: (5 << 6) | (1 << 30),
             shade_family: Some(0.75),
             interior_prop: Some(true),
-        });
+        };
+        inputs.publish(frame);
         assert_eq!(inputs.handles.len(), 1);
+        // A later target writer may change the same source-tag word. Publishing
+        // identical light inputs must still replace its actual changed fields.
+        for handle in inputs.handles.iter().flat_map(|(_, _, pair)| *pair) {
+            let material = assets.materials.get(handle).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+            surface.set_source_tag(surface.source_tag() | (1 << 31));
+            surface.uniforms_mut().source_origin = Vec4::ZERO;
+        }
+        inputs.publish(frame);
+        // An async replacement under the same handle invalidates weak lookup,
+        // even while another reader still retains the previous allocation.
+        {
+            let handle = inputs.handles[0].2[0];
+            let previous = assets.materials.get(handle).unwrap();
+            let replacement = previous.as_custom::<WowSurfaceMaterial>().unwrap().clone();
+            replacement.set_source_tag(7);
+            assets
+                .materials
+                .update(handle, Material::new_custom(replacement))
+                .unwrap();
+            inputs.publish(frame);
+            let current = assets.materials.get(handle).unwrap();
+            assert!(!Arc::ptr_eq(&previous, &current));
+            assert_eq!(
+                current
+                    .as_custom::<WowSurfaceMaterial>()
+                    .unwrap()
+                    .source_tag(),
+                frame.tag
+            );
+        }
         for handle in inputs.handles.iter().flat_map(|(_, _, pair)| *pair) {
             let material = assets.materials.get(handle).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
             assert_eq!(surface.source_tag(), (5 << 6) | (1 << 30));
+            assert_eq!(surface.source_origin(), frame.origin.extend(0.));
             assert_eq!(surface.source_anchor(), Vec4::new(101., 22., -27., 1.));
             assert_eq!(surface.sun_scale().x, 0.75);
             assert_eq!(surface.model_flags().z, 1.);
@@ -1215,6 +1363,18 @@ mod tests {
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         assert_eq!(surface.instance().w, 0.5);
         assert!(set_highlight(&scene, root, Vec3::splat(0.2)));
+        assert_eq!(surface.highlight(), Vec3::splat(0.2).extend(0.0));
+        scene.update(&Input::default(), 0.0);
+        // A different publisher can modify uniforms without changing the
+        // pipeline. Repeating this exact animation frame must restore its own
+        // UV/alpha fields while preserving the other writer's source tag.
+        surface.set_uv_offset(Vec4::ONE);
+        surface.set_instance(Vec4::ZERO);
+        surface.set_source_tag(42);
+        scene.update(&Input::default(), 0.0);
+        assert_eq!(surface.uv_offset(), Vec4::ZERO);
+        assert_eq!(surface.instance().w, 0.5);
+        assert_eq!(surface.source_tag(), 42);
         assert_eq!(surface.highlight(), Vec3::splat(0.2).extend(0.0));
         // UI passes no dt; the shared owner's explicit clock is authoritative.
         scene.edit_node(root).set_visible(false);

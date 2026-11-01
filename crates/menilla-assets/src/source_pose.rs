@@ -97,6 +97,17 @@ fn fold_quat(acc: &mut Option<(Quat, f32)>, value: Option<Quat>, weight: f32) {
     }
 }
 pub fn sample_locals(skeleton: &Skeleton, animation: &ModelAnimation, time: f32) -> Vec<Local> {
+    // Keep the first source track for each bone, including an empty track.
+    // Sampling still follows skeleton order; malformed out-of-range records
+    // remain invisible just as they were to the per-bone linear search.
+    let mut tracks = vec![None; skeleton.bones.len()];
+    for track in &animation.bones {
+        if let Some(slot) = tracks.get_mut(usize::from(track.bone)) {
+            if slot.is_none() {
+                *slot = Some(track);
+            }
+        }
+    }
     skeleton
         .bones
         .iter()
@@ -106,10 +117,7 @@ pub fn sample_locals(skeleton: &Skeleton, animation: &ModelAnimation, time: f32)
                 .ok()
                 .and_then(|p| skeleton.bones.get(p))
                 .map_or(Vec3::ZERO, |p| Vec3::from_array(p.pivot));
-            let track = animation
-                .bones
-                .iter()
-                .find(|track| track.bone as usize == i);
+            let track = tracks[i];
             Local {
                 bind: Vec3::from_array(bone.pivot) - parent_pivot,
                 translation: track
@@ -358,4 +366,60 @@ pub fn decompose_safe(mat: Mat4, previous: Quat) -> (Vec3, Quat, Vec3) {
         }
     }
     (Vec3::from_array(scales), rotation, mat.w_axis.truncate())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use benilla_formats::{BoneKeys, SkeletonBone};
+
+    #[test]
+    fn sparse_unordered_tracks_keep_first_record_and_missing_bind_pose() {
+        let skeleton = Skeleton {
+            bones: [(-1, [1., 0., 0.]), (0, [3., 0., 0.]), (1, [3., 2., 0.])]
+                .map(|(parent, pivot)| SkeletonBone {
+                    parent,
+                    pivot,
+                    key_bone: -1,
+                    billboard: None,
+                    parent_arm: None,
+                })
+                .to_vec(),
+        };
+        let track = |bone, translation| BoneKeys {
+            bone,
+            translation,
+            rotation: vec![],
+            scale: vec![],
+        };
+        let animation = ModelAnimation {
+            anim_id: 0,
+            seq_index: 0,
+            start_ms: 0,
+            end_ms: 1000,
+            duration: 1.,
+            looping: true,
+            move_speed: 0.,
+            blend_time: 0.,
+            bounds_center: [0.; 3],
+            bounds_radius: 0.,
+            bounds_min: [0.; 3],
+            bounds_max: [0.; 3],
+            frequency: 1,
+            min_replay: 1,
+            max_replay: 1,
+            bones: vec![
+                track(1, vec![(0., [0., 2., 0.]), (1., [0., 6., 0.])]),
+                track(0, vec![]),
+                track(99, vec![(0., [999.; 3])]),
+                track(1, vec![(0., [0., 99., 0.])]),
+                track(0, vec![(0., [99.; 3])]),
+            ],
+            events: vec![],
+        };
+        let models = compose(&skeleton, &sample_locals(&skeleton, &animation, 0.25)).unwrap();
+        assert_eq!(models[0].w_axis.truncate(), Vec3::new(1., 0., 0.));
+        assert_eq!(models[1].w_axis.truncate(), Vec3::new(3., 3., 0.));
+        assert_eq!(models[2].w_axis.truncate(), Vec3::new(3., 5., 0.));
+    }
 }
