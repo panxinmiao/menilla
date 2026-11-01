@@ -11,6 +11,7 @@ pub struct LookSession {
     right: bool,
     active: Option<LookButton>,
     focused: bool,
+    both_engaged: bool,
 }
 impl Default for LookSession {
     fn default() -> Self {
@@ -19,6 +20,7 @@ impl Default for LookSession {
             right: false,
             active: None,
             focused: true,
+            both_engaged: false,
         }
     }
 }
@@ -30,6 +32,7 @@ impl LookSession {
         }
     }
     pub fn button(&mut self, button: LookButton, down: bool) {
+        let was_both = self.both();
         match button {
             LookButton::Left => self.left = down,
             LookButton::Right => self.right = down,
@@ -44,9 +47,17 @@ impl LookSession {
             };
             self.active = self.held(other).then_some(other);
         }
+        // input::both_engaged / controller::hands_off: the press completing
+        // both world channels hands pitch on even without mouse motion.
+        if self.focused && down && !was_both && self.both() {
+            self.both_engaged = true;
+        }
     }
     pub fn focus(&mut self, focused: bool) {
         self.focused = focused;
+        if !focused {
+            self.both_engaged = false;
+        }
     }
     pub fn focused(&self) -> bool {
         self.focused
@@ -66,10 +77,16 @@ impl LookSession {
     pub fn both(&self) -> bool {
         self.left && self.right
     }
+    /// Consume the second world-button press once, retaining it until the host
+    /// submits the handoff rather than reconstructing it from held buttons.
+    pub fn take_both_engaged(&mut self) -> bool {
+        std::mem::take(&mut self.both_engaged)
+    }
     pub fn cancel(&mut self) {
         self.left = false;
         self.right = false;
         self.active = None;
+        self.both_engaged = false;
     }
 }
 
@@ -129,6 +146,31 @@ pub fn attack_cursor(f: AttackCursorFacts) -> Option<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn both_button_handoff_is_a_single_press_edge_in_either_order() {
+        for (first, second) in [
+            (LookButton::Left, LookButton::Right),
+            (LookButton::Right, LookButton::Left),
+        ] {
+            let mut s = LookSession::default();
+            s.button(first, true);
+            assert!(!s.take_both_engaged());
+            s.button(second, true);
+            s.button(second, true);
+            assert!(s.take_both_engaged());
+            assert!(!s.take_both_engaged());
+            s.button(first, false);
+            s.button(first, true);
+            s.focus(false);
+            s.focus(true);
+            assert!(!s.take_both_engaged());
+            s.button(first, false);
+            s.button(first, true);
+            s.cancel();
+            assert!(!s.take_both_engaged());
+        }
+    }
+
     #[test]
     fn look_hands_off_without_releasing_and_focus_only_lends_the_cursor() {
         let mut s = LookSession::default();

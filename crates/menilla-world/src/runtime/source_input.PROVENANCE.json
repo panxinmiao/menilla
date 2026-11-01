@@ -14,6 +14,14 @@
     {
       "path": "crates/benilla-app/src/cursor.rs",
       "sha256": "8899fb32dde14cfd471cb9583d03e29d26d52a27930c615adf3b94a32e2c1760"
+    },
+    {
+      "path": "crates/benilla-app/src/player/input.rs",
+      "sha256": "d86514809d0f6b6002287b935d1865282fd148d28484d655cad5abcde5f0c727"
+    },
+    {
+      "path": "crates/benilla-app/src/player/controller.rs",
+      "sha256": "c1d1e504de656265e195d066187019e40b4be5f4d09ed9e3324706f36c264d04"
     }
   ],
   "preserved": [
@@ -22,7 +30,8 @@
     "A clean release uses the source 200ms free / 800ms bounded absolute yaw/pitch travel predicate and the original press point",
     "Camera rotation reads actual relative device delta, once, using existing CameraRig rate laws",
     "Attack cursor reads source player-control legs and the boundary-inclusive 10.45-yard XYZ distance",
-    "Cursor art uses the original BLP path, authored physical size and hotspot (0,0)"
+    "Cursor art uses the original BLP path, authored physical size and hotspot (0,0)",
+    "Completing both world mouse channels hands pitch on once in either press order, including zero motion; held/repeated-down samples do not replay the edge. Source input::both_engaged and controller::hands_off / late_hand_off retain the same second-channel-rise predicate."
   ],
   "backend_adapters": [
     "Myth Window capture requests implement lock/release; native winit restores the saved physical cursor position",
@@ -31,7 +40,8 @@
     "DOM ownership and accepted look motion are separate during an asynchronous release; another element's lock is never released",
     "Browser capture changes cursor visibility only on an actual ownership transition; free-pointer appearance remains with CursorPictures/UI so input packets cannot reveal a second system cursor",
     "No absolute CursorMoved fallback can reapply look motion while locked",
-    "Source cursor pictures, Win32 cursor ownership and lifecycle fixtures were moved from the Game, not reimplemented"
+    "Source cursor pictures, Win32 cursor ownership and lifecycle fixtures were moved from the Game, not reimplemented",
+    "LookSession keeps the second-button edge until the host takes it, and drops it on focus loss/cancel. Core input transport retains only the latest submitted mouse-pitch sample until its fixed-step take; an explicit cancellation receipt clears that pending sample without changing held movement or capsule state."
   ],
   "consumer_boundary": [
     "Survivors owns HUD captures, key mapping, Core movement/select commands, phase/death/guardian rules and its three-yard chest/cost policy",
