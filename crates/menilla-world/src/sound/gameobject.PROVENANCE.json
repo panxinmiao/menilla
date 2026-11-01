@@ -1,0 +1,26 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/sound/gameobject.rs",
+      "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+      "sha256": "7c31c5e5a681274a910cfa9573be2686488226d1601f1e13dae6a9417ba9e180"
+    },
+    {
+      "path": "crates/benilla-formats/src/gameobjects.rs",
+      "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+      "sha256": "0bdaa391da537d6dbf44c43e1172c263d0be0d0a340798658f40bafeb2bf0c29"
+    }
+  ],
+  "preserved": [
+    "Authored GO0..5 and GC0..3 display slots; zero is silent",
+    "Actual model-event clock, pose and world point; no state-driven fake markers",
+    "SoundEntries looping flag and source emitter-owner lifetime"
+  ],
+  "backend_adapters": [
+    "Shared model sound pool consumes actual GO events together with the existing model owners, once after animation"
+  ],
+  "consumer_boundary": "Game owns object identity/spawn/reward/removal; generic slot routing stays shared"
+}

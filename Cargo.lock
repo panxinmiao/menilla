@@ -4888,6 +4888,7 @@ dependencies = [
  "anyhow",
  "benilla-blp",
  "benilla-formats",
+ "benilla-m2",
  "benilla-ui",
  "bincode",
  "bytemuck",
@@ -4896,6 +4897,7 @@ dependencies = [
  "glam 0.32.1",
  "image",
  "log",
+ "menilla-movement",
  "myth-engine",
  "parking_lot",
  "pollster",
@@ -4928,6 +4930,14 @@ dependencies = [
  "bytemuck",
  "myth-engine",
  "wgpu 29.0.4",
+]
+
+[[package]]
+name = "menilla-movement"
+version = "0.2.0"
+dependencies = [
+ "parry3d",
+ "serde",
 ]
 
 [[package]]

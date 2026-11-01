@@ -1,0 +1,35 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-assets/src/coords.rs",
+      "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+      "sha256": "57dfea0e5b9f16a438b9434eeccab292f56a839b30a2dd7a380dd69d080b202b"
+    },
+    {
+      "path": "crates/benilla-world/src/collision.rs",
+      "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+      "sha256": "d54fb2200ec58b224ca772dad4e5129c5844925326aa7fd41596b5fabdf5c1fa"
+    }
+  ],
+  "existing_backend_source": [
+    {
+      "path": "crates/menilla-world/src/runtime/camera_source/collision.rs",
+      "commit": "62485a8f3009d4b89834c24f12c5f6b10a9a9f98",
+      "sha256": "7af1c4c746a5934d6c2cb8bdc16ed2f53932efd6d6f3afeeb08300789b9c91d8"
+    }
+  ],
+  "preserved": [
+    "Terrain authored indices/winding and holes",
+    "Placed WMO walking audience without camera-only faces",
+    "Actual M2 physical triangles without convexification or render-geometry substitution",
+    "Original ADT tile keys, WDT one-object gate and absolute WoW origin"
+  ],
+  "backend_adapters": [
+    "Prepare engine-free menilla-movement BodyGeometry on the loading path",
+    "Collider IDs are source-enumeration ordinals local to a resident publication; never Game unit IDs"
+  ],
+  "consumer_boundary": "Game selects region/origin and supplies placed physical M2 facts; shared Core queries never use projected navigation boxes"
+}

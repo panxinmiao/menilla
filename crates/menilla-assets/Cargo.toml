@@ -23,6 +23,8 @@ test-support = []
 [dependencies]
 anyhow.workspace = true
 benilla-formats = { path = "../benilla-formats", default-features = false }
+benilla-m2 = { path = "../benilla-m2" }
+menilla-movement = { path = "../menilla-movement" }
 myth.workspace = true
 glam.workspace = true
 wgpu = "29.0.4"

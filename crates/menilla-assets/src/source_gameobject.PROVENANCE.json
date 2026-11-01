@@ -1,0 +1,20 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/go_anim.rs",
+      "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+      "sha256": "c18c91f265e67ab7c753cfe0fa013710701832d501f4d69ce023bac6abf59b19"
+    }
+  ],
+  "preserved": [
+    "Actual state rest pose, remap branches and frozen flag",
+    "Playable animation indirection before the actual sequence slot lookup"
+  ],
+  "consumer_boundary": "Game supplies actual GO state/lifetime and source M2 metadata; no invented transition events",
+  "replaced": [
+    "survivors_client/presentation/benilla_effects/world_objects.rs local READY fallback"
+  ]
+}

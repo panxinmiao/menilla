@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/player/controller.rs",
+      "sha256": "c1d1e504de656265e195d066187019e40b4be5f4d09ed9e3324706f36c264d04"
+    },
+    {
+      "path": "crates/benilla-app/src/player/mover.rs",
+      "sha256": "834658762d95156954954c48275b5b073aa891a05f274bdfc24937b70d1143dc"
+    },
+    {
+      "path": "crates/benilla-app/src/player/state.rs",
+      "sha256": "a3f5f0e3796aea874ca640643ea506e5665ea9c371e899a67349e6d0cff03927"
+    },
+    {
+      "path": "crates/benilla-app/src/player/arc.rs",
+      "sha256": "aa6bd71e6369d779e7fd4f7a9294710a3fb8ac111612b07a2dc1fb4c4a7431eb"
+    },
+    {
+      "path": "crates/benilla-app/src/player/edge.rs",
+      "sha256": "be32179ed7d05c68838d0f705f8e345e8b46d1cdb00f43c5fe5c5336fe00ad06"
+    },
+    {
+      "path": "crates/benilla-world/src/collision/one_sided.rs",
+      "sha256": "f4c082ab026485a6a0ce7584379444baee82292f49de6bdda60b965ad2f82a5b"
+    },
+    {
+      "path": "crates/benilla-world/src/terrain_stream/residency.rs",
+      "sha256": "a9570f25d0c5cc88cf8b5fe56bd932e0014ecf01566e855e2407418fe0031dbf"
+    }
+  ],
+  "avian": {
+    "version": "0.6.1",
+    "source": "src/character_controller/velocity_project.rs",
+    "sha256": "d4c6499c7a97141bbf07e9b0d67be1cf69f58421cedd4e4791d8e605ebfdcad4",
+    "license": "MIT OR Apache-2.0",
+    "copyright": "Copyright (c) 2022 Jondolf"
+  },
+  "boundary": "Engine-independent source capsule, one-sided triangle and original convex queries, slide/project, grounded step/up/down, airborne/arc and residency gates. Hosts provide immutable transformed source geometry and residency, fixed dt, input gates, speed and arena rules. No Myth, Bevy, GPU, assets, network, combat, RNG or gameplay progression.",
+  "backend_bindings": [
+    "ECS broadphase/collider queries are replaced by immutable source-ID bodies in Parry 0.26.1 with a top-level BVH; original per-TriMesh BVH and original whole convex shapes retain winding and query order.",
+    "World positions are region-local Myth XYZ, source yards with Y up. Terrain residency converts feet back to absolute WoW XY before applying original swept-box growth and nearest-even bitmap gates.",
+    "Source Time delta/elapsed and Player storage become caller-owned dt/MoverState/arc clock. Trace-only diagnostics and server packet bindings are omitted.",
+    "Source default MoveAndSlide f32 3D defaults and accept-only callbacks are retained; depenetration stays disabled. Pure local-input adaptation preserves the existing Core arithmetic and normalized-yaw exact fast path."
+  ],
+  "deviations_retained_from_upstream": [
+    "The pinned backend uses a Parry capsule and Avian kinematic controller, not the reference box-and-cone resolver. Its authored-face filters, backface band, edge contact tie rule, foot-cone ride and certify/pop/snap behavior are retained, without a second simplified Game mover.",
+    "Terrain residency gates only terrain, as the pinned upstream does. Global WMO/authored fixture scenes explicitly skip the terrain bitmap; fixture rectangle bounds are never substituted for production tile facts."
+  ]
+}

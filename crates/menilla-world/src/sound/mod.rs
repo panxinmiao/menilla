@@ -4,13 +4,14 @@
 //! module owns no animation timer. `$FSD`, combat, spell and emote dispatch remain the caller's
 //! separate source lanes. Pool state/order follows pinned benilla `03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3`
 //! `benilla-app/src/sound/{anim_events,emitter_pool}.rs`.
+pub mod bark;
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 pub mod browser;
 pub mod combat;
-pub mod bark;
 pub mod contact;
 pub mod emitter_pool;
 pub mod footsteps;
+pub mod gameobject;
 #[cfg(any(feature = "ui", feature = "audio"))]
 pub mod host;
 pub mod kit;
@@ -19,6 +20,7 @@ pub mod music;
 pub mod music_schedule;
 pub mod rooms;
 pub mod space;
+pub mod spell;
 #[cfg(feature = "audio")]
 pub mod stream_source;
 pub mod variation;
@@ -49,6 +51,8 @@ pub struct ModelSoundRuntime {
     one_shots: u64,
     loop_starts: u64,
     loop_ends: u64,
+    gameobject_markers: u64,
+    gameobject_loops: u64,
     by_ident: BTreeMap<String, u64>,
     by_kit: BTreeMap<u32, u64>,
 }
@@ -75,7 +79,9 @@ impl ModelSoundRuntime {
         });
         let mut failure = None;
         for marker in events {
-            if !matches!(&marker.ident, b"$DSL" | b"$DSE" | b"$SND" | b"$DSO") {
+            if gameobject::event_slot(&marker.ident).is_none()
+                && !matches!(&marker.ident, b"$DSL" | b"$DSE" | b"$SND" | b"$DSO")
+            {
                 continue;
             }
             self.markers += 1;
@@ -89,6 +95,19 @@ impl ModelSoundRuntime {
                 self.next
             });
             match &marker.ident {
+                ident if gameobject::event_slot(ident).is_some() && marker.kit != 0 => {
+                    self.gameobject_markers += 1;
+                    if output.kit_looping(marker.kit) {
+                        self.gameobject_loops += 1;
+                        self.pool
+                            .register(owner, marker.kit, marker.position.into(), listener);
+                    } else {
+                        self.one_shots += 1;
+                        if let Err(error) = output.one_shot(marker.kit, marker.position.into()) {
+                            failure = Some(error);
+                        }
+                    }
+                }
                 b"$DSL" if marker.kit != 0 => {
                     self.loop_starts += 1;
                     self.pool
@@ -133,6 +152,8 @@ impl ModelSoundRuntime {
         stats["one_shots_dispatched"] = self.one_shots.into();
         stats["dsl_markers"] = self.loop_starts.into();
         stats["dse_markers"] = self.loop_ends.into();
+        stats["gameobject_sound_markers"] = self.gameobject_markers.into();
+        stats["gameobject_loop_markers"] = self.gameobject_loops.into();
         stats["markers_by_ident"] = serde_json::json!(self.by_ident);
         stats["markers_by_kit"] = serde_json::json!(self.by_kit);
         stats

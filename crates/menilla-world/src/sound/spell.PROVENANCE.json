@@ -1,0 +1,45 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/sound/spell.rs",
+      "sha256": "a071fa85fdb68e4bd0444e0dde75c1474a4ff0f607f03ffe0857d41c61837579",
+      "symbols": [
+        "HoldLoops",
+        "route_spell_kit_sounds"
+      ]
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "sha256": "51581066f65c00be150befa826a26ca1461da17804ff16db5dc8b6537be69309",
+      "symbols": [
+        "SpellKitSound",
+        "arm_aura_state_fx"
+      ]
+    }
+  ],
+  "adapter": "Bevy Entity/Transform/messages become stable host u64 identities, sampled optional positions and an ordered Output interface. begin_frame is called once by the host before all frame producers.",
+  "preserved": [
+    "Play unit+kit frame dedup; distinct frames ring again",
+    "PlayAt has neither owner nor unit/frame dedup",
+    "Only looping Play attaches source and follows it",
+    "HoldLoops records Ok(_) including ordinary culled plays; decode/open errors retain previous hold",
+    "StopHold matches spell or any on None; StopKit stops only exact source+kit channels",
+    "Aura removals precede additions, first occupied spell wins, refresh does not replay",
+    "route_cast_visuals facts precede aura state facts as in creature_anim plugin chain"
+  ],
+  "game_replaced": [
+    "LoopKey::Cast",
+    "LoopKey::Barrier",
+    "LoopKey::Buff",
+    "LoopKey::EnemyBuff",
+    "unit spell once with owner-tagged one-shot tails"
+  ],
+  "retained_host_policy": [
+    "Core cast/aura identities, outcomes and event timing",
+    "Game-owned area, hazard, missile and ambience instance lifetimes",
+    "Native/Web clip transport and existing bus budgets"
+  ],
+  "validation": "Two asset-free behavioral router tests are added; root owns the serial Native/Web build and acceptance."
+}

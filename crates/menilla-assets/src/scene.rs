@@ -9,6 +9,7 @@ use benilla_formats::{
 use std::{collections::BTreeMap, ops::Range};
 
 mod rooms;
+pub mod movement;
 mod wmo;
 pub use rooms::RoomPlacement;
 pub use wmo::{PreparedWmo, PreparedWmoGroup};

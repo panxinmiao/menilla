@@ -65,6 +65,11 @@ impl Output for ViewerAudio {
     fn has_kit(&self, id: u32) -> bool {
         self.catalog.get(id).is_some()
     }
+    fn kit_looping(&self, id: u32) -> bool {
+        self.catalog
+            .get(id)
+            .is_some_and(|kit| kit.flags & benilla_formats::sound_kit_flags::LOOPING != 0)
+    }
     fn create(&mut self, position: Vec3) -> u64 {
         self.models.next += 1;
         let id = self.models.next;

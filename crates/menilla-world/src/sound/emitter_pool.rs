@@ -13,6 +13,8 @@ pub trait Output {
     fn cull(&mut self, listener: Vec3);
     fn available(&self) -> bool;
     fn has_kit(&self, id: u32) -> bool;
+    /// SoundEntries LOOPING selects a GO display marker's ambient-pool lane.
+    fn kit_looping(&self, id: u32) -> bool;
     fn create(&mut self, position: Vec3) -> Entity;
     fn reposition(&mut self, emitter: Entity, position: Vec3);
     fn playing(&self, emitter: Entity, kit: u32) -> bool;

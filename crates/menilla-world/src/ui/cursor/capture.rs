@@ -55,9 +55,14 @@ impl CursorCapture {
             };
             let (captured, active, lost) = watch.sync(wanted);
             let just_acquired = active && !self.active;
+            let ownership_changed = captured != self.captured;
             self.captured = captured;
             self.active = active;
-            window.set_cursor_visible(!captured);
+            // Free-pointer appearance belongs to CursorPictures/UI. Reasserting
+            // visible on every input packet reveals the OS cursor over it.
+            if ownership_changed {
+                window.set_cursor_visible(!captured);
+            }
             CaptureState {
                 captured,
                 lost,

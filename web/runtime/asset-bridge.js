@@ -55,8 +55,11 @@ export class AssetReceivePump {
       const bytes = data.buffer?.byteLength ?? 0;
       // Reject query-data oversize before queueing or invoking the WASM receiver,
       // which would otherwise copy the whole ArrayBuffer before decoding it.
-      const boundedQuery = data.kind === 'package_lighting' || data.kind === 'package_environment' || data.kind === 'package_terrain' || data.kind === 'package_sky' || data.kind === 'package_liquid';
-      const maxPayloadBytes = boundedQuery ? 256 * 1024 : 512 * 1024 * 1024;
+      // Current scene packets fragment these byte streams before encoding.
+      // Lighting/environment are complete objects, subject to the single-item
+      // wire limit rather than the fragment limit; credits still bound queues.
+      const fragment = data.kind === 'package_terrain' || data.kind === 'package_atmosphere' || data.kind === 'package_surface' || data.kind === 'package_body_geometry';
+      const maxPayloadBytes = fragment ? 256 * 1024 : 512 * 1024 * 1024;
       if (data.buffer && (!Number.isSafeInteger(data.sequence) || data.sequence !== this.lastSequence + 1
           || bytes > maxPayloadBytes || this.queue.filter(v => v.data.buffer).length >= 8
           || (this.bytes > 0 && this.bytes + bytes > 8 * 1024 * 1024))) {

@@ -1,0 +1,13 @@
+[package]
+name = "menilla-movement"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Engine-independent source locomotion and jump/fall math"
+
+[lints]
+workspace = true
+
+[dependencies]
+parry3d = { version = "=0.26.1", default-features = false, features = ["required-features", "std", "alloc"] }
+serde.workspace = true

@@ -113,7 +113,7 @@ test('duplicate sequence and byte-credit violations are rejected before consumpt
   assert.equal(overflow.failed.length, 1); assert.equal(overflow.pump.bytes, 0);
 });
 
-for (const queryKind of ['package_lighting', 'package_environment']) {
+for (const queryKind of ['package_terrain', 'package_atmosphere', 'package_surface', 'package_body_geometry']) {
 test(`${queryKind} size limit rejects before WASM consumption without changing other payload limits`, () => {
   const received = [];
   const accepted = fixture(item => { received.push(item.kind); return true; });
@@ -138,6 +138,19 @@ test(`${queryKind} size limit rejects before WASM consumption without changing o
   assert.equal(rejected.scheduler.closed[0].closed, true);
 });
 }
+
+test('complete lighting and environment objects retain ordered delivery above the fragment budget', () => {
+  const received = [];
+  const f = fixture(item => { received.push(item.kind); return true; });
+  f.pump.push({kind:'package_lighting', sequence:1, buffer:new ArrayBuffer(256 * 1024 + 1)});
+  f.pump.push({kind:'package_environment', sequence:2, buffer:new ArrayBuffer(512 * 1024)});
+  f.pump.push({kind:'done'});
+  f.scheduler.drain();
+  assert.deepEqual(received, ['package_lighting', 'package_environment', 'done']);
+  assert.deepEqual(f.acknowledged, [1, 2]);
+  assert.deepEqual(f.finished, ['done']);
+  assert.deepEqual(f.failed, []);
+});
 
 test('progress coalesces and queue-wait diagnostics measure scheduler delay', () => {
   const received = [];
