@@ -6,7 +6,7 @@ use crate::interior::WorldRooms;
 use benilla_formats::environment::RegionEnvironment;
 use menilla_assets::DecodedModel;
 use myth::prelude::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, error::Error, sync::Arc};
 fn invalid(message: &str) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidData, message)
@@ -63,11 +63,19 @@ pub struct SourceSceneState {
     eye_wow: [f32; 3],
     minute: f32,
     sky_density: f32,
+    view_distance: f32,
     world_lights: lights::WorldLights,
     decals: Option<Arc<menilla_assets::source_blob_shadow::SourceDecalReceivers>>,
 }
 
 impl SourceSceneState {
+    /// One source view wall feeds lighting/fog and every host culling consumer.
+    pub fn set_view_distance(&mut self, value: f32) {
+        self.view_distance = value.clamp(177., 777.);
+    }
+    pub fn view_distance(&self) -> f32 {
+        self.view_distance
+    }
     pub fn new(
         raw: Option<Arc<RegionEnvironment>>,
         region: &Value,
@@ -96,6 +104,7 @@ impl SourceSceneState {
             eye_wow: [0.; 3],
             minute: 720.,
             sky_density: 0.,
+            view_distance: SOURCE_VIEW_DISTANCE,
             world_lights: lights::WorldLights::prepare(raw.as_deref(), region, models),
             decals: None,
         };
@@ -205,7 +214,7 @@ impl SourceSceneState {
                             eye_z: verdict.liquid.eye_z,
                             ghost: false,
                             sky_density: self.sky_density,
-                            farclip: SOURCE_VIEW_DISTANCE,
+                            farclip: self.view_distance,
                             wmo_fog_target: verdict.fog,
                             delta_seconds: dt,
                         },
@@ -329,6 +338,10 @@ impl SourceSceneState {
             origin: self.origin,
             eye_absolute: Vec3::new(-self.eye_wow[1], self.eye_wow[2], -self.eye_wow[0]),
         })
+    }
+
+    pub fn liquid_surfaces(&self) -> Option<&[menilla_assets::source_liquid::WaterChunkInfo]> {
+        Some(self.rooms.as_ref()?.prepared()?.liquid_surfaces())
     }
 
     pub fn atmosphere_sample(&self) -> Option<AtmosphereSample<'_>> {

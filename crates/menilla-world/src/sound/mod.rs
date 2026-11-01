@@ -7,6 +7,8 @@
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 pub mod browser;
 pub mod combat;
+pub mod bark;
+pub mod contact;
 pub mod emitter_pool;
 pub mod footsteps;
 #[cfg(any(feature = "ui", feature = "audio"))]

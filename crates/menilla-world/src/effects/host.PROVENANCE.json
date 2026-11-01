@@ -1,0 +1,22 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/entities/spell_fx/mod.rs",
+      "sha256": "5b44f4e7f63936d1f20a9c24d79c56eb58d197f8138dde839da35bcb0bc5ab1b"
+    },
+    {
+      "path": "crates/benilla-world/src/model_fade.rs",
+      "sha256": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c"
+    },
+    {
+      "path": "crates/benilla-world/src/particles/sim.rs",
+      "sha256": "2284c9b54347bb8950fe5581fc8b0b54d486f90d50519b70ebc11aeb0bf1c1c6"
+    }
+  ],
+  "contract": "spell_fx::replace_same_slot 0x6208e0 compares record/tag within one actual owner list, excludes WORLD_EFFECT_TAG and old decay. Host adapters exclude retiring records already unlinked and record0 without a source identity. Replacement skips model/ribbon decay and drains orphan particles at the exact final emitter frames; lifecycle execution remains caller-owned.",
+  "parent": "ParentModel composes parent alpha for both attached and world-planted FX; model destruction uses OwnerLoss::Free when parent exists. ParentFrame samples only structural root/ancestors Visibility, not body-mesh PVS; each FX retains its independent source room admission. World plants have no transform parent so do not inherit structural visibility, while attached slots do. Missing actual owner is an exists=false Free verdict.",
+  "frames": "emitter_frames preserves existing shared kernel consumer placement * source-WoW-basis * raw bone palette, identity fallback for absent bone. It does not advance pose, particles or clocks.",
+  "validation": "Two real lifecycle fixtures: same-slot owner/record/tag/decay/world exemptions; root ancestor visibility vs world-plant alpha and actual removed-owner Free. Parent owns serial execution; no build launched by implementing agent."
+}

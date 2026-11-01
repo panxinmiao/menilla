@@ -5,42 +5,43 @@
 //! it has no combat, progression, account or survivors simulation dependency.
 pub mod atmosphere;
 mod camera;
-pub mod runtime;
 pub mod coords;
 pub mod effects;
 pub mod environment;
 mod inspection;
 mod interior;
 pub mod presentation;
+pub mod runtime;
 pub mod sound;
 #[cfg(feature = "ui")]
 pub mod ui;
 
 pub use camera::FlyInput;
 
-use anyhow::{ensure, Context, Result};
-use web_time::Instant;
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
-    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
-};
-use menilla_assets::{
+    LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{sample_model_lighting, LightingSampleInput, ModelLightHeader, WmoCrossfade},
+    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
     myth_to_wow,
     source_light_gpu::SourceLightPublisher,
-    wow_to_myth, LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
+    wow_to_myth,
+};
+use menilla_assets::{
+    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
 };
 use myth::{animation::LoopMode, prelude::*};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
     path::PathBuf,
     time::Duration,
 };
+use web_time::Instant;
 
 #[derive(Clone, Debug)]
 pub struct ViewOptions {
@@ -108,6 +109,7 @@ struct TileResident {
 /// A complete standalone world view. Keep this owner while its scene is live:
 /// resource publications release only after their scene nodes leave residency.
 pub struct WorldView {
+    source_config: runtime::source_environment_config::SourceEnvironmentConfig,
     options: ViewOptions,
     chain: Chain,
     map_tiles: Option<MapTiles>,
@@ -138,6 +140,15 @@ pub struct WorldView {
 }
 
 impl WorldView {
+    pub fn set_source_environment_config(
+        &mut self,
+        config: runtime::source_environment_config::SourceEnvironmentConfig,
+    ) {
+        self.source_config = config;
+        if let Some(atmosphere) = &mut self.atmosphere {
+            atmosphere.set_source_config(config);
+        }
+    }
     pub fn load(engine: &mut Engine, options: ViewOptions) -> Result<Self> {
         let load_started = web_time::Instant::now();
         eprintln!("menilla load: opening source");
@@ -213,6 +224,7 @@ impl WorldView {
             rooms: WorldRooms::new(),
             effects: EffectsRuntime::default(),
             atmosphere: None,
+            source_config: Default::default(),
             wall_seconds: 0.,
             last_light: None,
             update_phase_times: [Duration::ZERO; 5],
@@ -626,7 +638,7 @@ impl WorldView {
                     .atmosphere
                     .as_ref()
                     .map_or(0., |a| a.weather.state.sky_density),
-                farclip: 350.,
+                farclip: self.source_config.farclip,
                 wmo_fog_target: verdict.fog,
                 delta_seconds: dt,
             },

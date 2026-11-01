@@ -1,0 +1,48 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/creature_anim/blood.rs",
+      "sha256": "fbd5272f18ba6230ff568d5dbfc4443061e3dac7956671efc776a80c165acc93"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/creature.rs",
+      "sha256": "3b4e6dde594fcc103c03893d9fd0b77dbea7db9b93aa73ed2e1d3868b932d831"
+    },
+    {
+      "path": "crates/benilla-app/src/sound/combat.rs",
+      "sha256": "67f41b15b6943e2d728658b97292f73aa9379597a1f9848766092e8e9f4bb0be"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/driver.rs",
+      "sha256": "28f6b57a221adda8fff1231b1cfff9def6e915a9abd01eb4deb404d562eb2ad3"
+    },
+    {
+      "path": "crates/benilla-formats/src/unit_blood.rs",
+      "sha256": "4533fc0b19a436f42c45b3350500d17948a992fe8181e29a46160f5c77c53fd4"
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "sha256": "51581066f65c00be150befa826a26ca1461da17804ff16db5dc8b6537be69309"
+    }
+  ],
+  "modules": [
+    "menilla-assets::source_blood",
+    "menilla-world::effects::blood",
+    "menilla-world::sound::contact",
+    "menilla-world::sound::bark"
+  ],
+  "contracts": {
+    "contact": "Accepted direct result association is independent of audio output. Actual M2 AH/CAH crosses once per accepted source instance; there is no contact/animation timer or gameplay damage callback. Hosts identify the actor and real result.",
+    "blood": "CreatureDisplayInfo BloodLevel -> CreatureModelData BloodID -> records-base fallback, violence2 as pinned source, front/back from victim facing dot attacker offset, front on unresolved attacker, attachment15/16; crushing is explicit, never critical. Source effect ID/path stay distinct from a skill Impact.",
+    "bark": "Missing voice row and server-object-sound gates precede sounding-slot priority. Only strictly higher states replace live barks; accepted zero columns still silence the previous voice. A first-seen dead unit has no HP transition.",
+    "injury": "Player pain for real NPC melee moves from Core receive time to actual AH/CAH; nonmelee HeroHurt remains immediate. Full immune, zero damage and any absorbed component do not play the source injury vocal.",
+    "core_receipt": "Game base0b6b86e receive_damage retains its exact math and event order. A wrapper returns the exact HeroHurt journal index; EnemyAttackResolved publishes the backward distance so concatenated fixed-step batches retain identity. No HP/damage/adjacency/count inference."
+  },
+  "host_limits": [
+    "Game has no server-pushed object-sound route; it supplies false to the shared bark gate. Authored $DSO/DSL model audio is not that latch.",
+    "Core has no NPC critical/parry/block/deflect/crushing roll. Those outcomes are not invented.",
+    "Blood model decode/textures use the existing loader/Worker and shared EffectHost; this module does not create a renderer or an installation fallback."
+  ],
+  "verification": "Provider contact, bark/death and blood behavior fixtures; existing Game melee fixtures consume the independent receipt; added no-audio contact/relative-Hurt fixtures and strengthened the existing true Core outcome test. Root executes Native/Web and offline audio once after composition."
+}

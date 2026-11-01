@@ -11,6 +11,7 @@ mod model;
 mod model_runtime;
 pub mod scene;
 pub mod source_attachments;
+pub mod source_blood;
 pub mod source_entity_light;
 pub mod source_liquid;
 pub mod source_wmo_fog;

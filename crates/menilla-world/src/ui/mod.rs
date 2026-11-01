@@ -15,6 +15,7 @@ use std::{
     sync::Arc,
 };
 use winit::event::WindowEvent;
+pub mod nameplates;
 pub mod source_config;
 use source_config::{SourceUiConfig, UiScreen};
 mod draw;
@@ -39,6 +40,7 @@ pub use menilla_assets::ui::{Draw, TexturePixels};
 /// unavailable session requests instead of injecting Lua stubs or gameplay rules.
 #[derive(Default)]
 pub struct ViewerHost {
+    source: nameplates::SourceHostState,
     unavailable: HashSet<String>,
     calls: u64,
 }
@@ -49,15 +51,26 @@ impl benilla_ui::script::CallHost for ViewerHost {
         call: ScriptCall,
     ) -> Option<benilla_ui::script::CallTail> {
         self.calls += 1;
+        if self.source.apply(&call) {
+            return Some(Box::new(|_| {}));
+        }
         self.unavailable.insert(format!("{call:?}"));
         None
     }
 }
 /// Application-owned synchronous WoW verbs and their diagnostic counters.
 pub trait UiHost: benilla_ui::script::CallHost {
+    fn source_state(&self) -> &nameplates::SourceHostState;
+    fn source_state_mut(&mut self) -> &mut nameplates::SourceHostState;
     fn diagnostics(&self) -> serde_json::Value;
 }
 impl UiHost for ViewerHost {
+    fn source_state(&self) -> &nameplates::SourceHostState {
+        &self.source
+    }
+    fn source_state_mut(&mut self) -> &mut nameplates::SourceHostState {
+        &mut self.source
+    }
     fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"calls":self.calls,"unavailable_requests":self.unavailable})
     }
@@ -110,6 +123,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pub font_atlas: source_text::UiFontAtlas,
     font_dpi: f32,
     source_config: Option<SourceUiConfig>,
+    nameplates: nameplates::Nameplates,
     source_display: Option<(u32, u32)>,
     ui_auto_scale_cache: Option<(u32, u32)>,
     model_cache: HashMap<String, Option<Arc<source_models::Model>>>,
@@ -388,6 +402,7 @@ impl<H: UiHost> StockUi<H> {
             font_atlas,
             font_dpi: 1.,
             source_config: None,
+            nameplates: Default::default(),
             source_display: None,
             ui_auto_scale_cache: None,
             model_cache: HashMap::from([(benilla_ui::widget::model_key(COOLDOWN), Some(model))]),
@@ -706,7 +721,11 @@ impl<H: UiHost> StockUi<H> {
         self.rebuild_draws();
     }
     pub fn pointer_regions(&self) -> Vec<egui::Rect> {
-        self.pointer_regions.clone()
+        let mut regions = self.pointer_regions.clone();
+        if self.visible {
+            regions.extend_from_slice(&self.nameplates.rects);
+        }
+        regions
     }
     pub fn hit_test_pixel(&self, pixel: [f32; 2]) -> bool {
         input::hit(&self.script, pixel, self.size)
@@ -954,7 +973,7 @@ return names[1], cooldown:GetName()
                 Err(e)=>serde_json::json!({"state_error":e.to_string()}),
             }
         });
-        serde_json::json!({"source_cvars":SourceUiConfig::read(&self.script),"source_ui_size":self.source_screen().size.to_array(),"source_ui_stretch":self.source_screen().stretch,"backend":"Myth source FrameXML GPU","upstream":"03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
+        serde_json::json!({"source_environment":self.source_environment_config().diagnostics(),"nameplates":self.nameplates.diagnostics(),"source_cvars":SourceUiConfig::read(&self.script),"source_ui_size":self.source_screen().size.to_array(),"source_ui_stretch":self.source_screen().stretch,"backend":"Myth source FrameXML GPU","upstream":"03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
     }
     fn push_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> usize {
         let id = self.textures.len();

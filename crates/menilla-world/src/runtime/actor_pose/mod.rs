@@ -498,6 +498,12 @@ impl ActorPoseHandle {
             .as_mut()
             .map_or_else(Vec::new, |source| source.drain_model_shakes())
     }
+    /// Independent actual $xL*/$xR* crossings; never consumes FSD or shake events.
+    pub fn drain_footplant_events(&self) -> Vec<CastAnimationEvent> {
+        self.state.lock().expect("actor pose state poisoned")
+            .source_driver.as_mut()
+            .map_or_else(Vec::new, |source| source.drain_footplants())
+    }
     /// Original M2 sequence and cursor selected from this frame's weighted
     /// base clips. Masked cast overlays never select a material sequence.
     pub fn material_sequence(&self) -> Option<(usize, f32)> {

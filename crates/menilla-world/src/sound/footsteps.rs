@@ -26,6 +26,20 @@ pub struct FootstepData {
     missing_tiles: Vec<String>,
 }
 impl FootstepData {
+    /// The same unit-surface join as FSD, shared by the independent visual foot lane.
+    /// A claimed WMO floor never retries on outdoor terrain.
+    pub fn leaves_footprints(&self, environment: AudioEnvironmentFrame) -> bool {
+        let terrain = match environment.unit_surface {
+            UnitSurface::Unknown => None,
+            UnitSurface::Wmo(terrain) => terrain,
+            UnitSurface::Outdoors => {
+                let wow = menilla_assets::myth_to_wow(environment.feet_absolute_render.into());
+                bf::ground_effect_at(&self.chunks, wow)
+                    .and_then(|effect| self.catalog.terrain_of(effect))
+            }
+        };
+        terrain.is_some_and(|terrain| self.catalog.terrain_leaves_footprints(terrain))
+    }
     pub fn read(chain: &mut Chain, adts: &[String]) -> Result<Self> {
         let catalog = bf::load_footstep_catalog(chain)?;
         let materials = bf::load_material_catalog(chain)?;

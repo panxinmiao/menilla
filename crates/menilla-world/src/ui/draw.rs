@@ -122,7 +122,15 @@ impl<H: UiHost> StockUi<H> {
                     }
                 } else {
                     path.as_ref()
-                        .and_then(|p| self.texture_wrapped(p, wrap))
+                        .and_then(|p| {
+                            if p == benilla_ui::script::nameplate::BORDER_TEXTURE {
+                                let width = (source_r[2] - source_r[0]).round().max(1.) as u32;
+                                let height = (source_r[3] - source_r[1]).round().max(1.) as u32;
+                                self.nameplate_border_texture(p, (width, height))
+                            } else {
+                                self.texture_wrapped(p, wrap)
+                            }
+                        })
                         .or_else(|| {
                             (path.is_none() && (color.is_some() || gradient.is_some())).then_some(0)
                         })

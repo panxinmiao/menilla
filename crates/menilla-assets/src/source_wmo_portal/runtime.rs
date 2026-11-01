@@ -59,6 +59,10 @@ pub struct PreparedEnvironment {
 }
 
 impl PreparedEnvironment {
+    /// Shared resident grids; surface feedback borrows the same wet cells as the source queries.
+    pub fn liquid_surfaces(&self) -> &[WaterChunkInfo] {
+        &self.liquids
+    }
     /// Residency rebuilds preserve the source ever-visited water latch for
     /// unchanged placements; removing and recreating an identity starts fresh.
     pub fn inherit_liquid_visits(&mut self, previous: &Self) {

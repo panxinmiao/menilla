@@ -174,5 +174,28 @@
       }
     ],
     "adaptation": "Read-only CVar snapshots preserve all write queues. UiScreen logical cells, uiScale callback/display ordering and widescreen horizontal raster stretch are shared by stock geometry, glyphs, minimap/model panes and inverse pointer input. Source benilla-ui remains the scale/layout authority. Retains upstream live relayout instead of aspect-triggered VM reload and its uiScale [0.5,1.5] dial clamp."
+  },
+  "source_nameplate_host": {
+    "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+    "license": "MIT OR Apache-2.0",
+    "sources": [
+      {
+        "path": "crates/benilla-app/src/vplates.rs",
+        "sha256": "ac92d141713368119f6174848d087973c6463c78c4f0b3716d2fa251b3e21de4"
+      },
+      {
+        "path": "crates/benilla-app/src/smart_rect.rs",
+        "sha256": "d68e4a0ee1ca1ab2895d7b1b2f7e314492dab927acbe51cea3a2df8459c1c03c"
+      },
+      {
+        "path": "crates/benilla-ui/src/script/nameplate.rs",
+        "sha256": "76668218c817520d3f1fefa28be0cfa7e788f0244f2ba1ae0ef2e2061e3eda4b"
+      },
+      {
+        "path": "crates/benilla-app/src/vplates/border.rs",
+        "sha256": "e73e7ab2eeae9f1dd6ccd94d47c1a411b8be32c657a1f95ee117e7af4022da53"
+      }
+    ],
+    "adaptation": "Original benilla-ui widget pool, painter order, callback/flash/mouse walk and GUID clicks remain unchanged. Myth host ports vplates unit/20yd/drawn/descriptor gates, overhead+2/3 projection, damped diagonal, colors/alpha, distance-sort and SmartBucket0 seat with device snap; combat text keeps its independent bucket1. Calls update source runtime bits synchronously in CallHost, without draining CVar queues. Game supplies actual body position/namepoint/source visibility, health and relations; unknown NPC level remains None and summons without health get no fabricated plate. Game maps clicks only to existing selection, with no new combat rules or realm interaction. Pinned border.rs sharp-bilinear resampling and its independent source fixtures are retained, keyed by source physical quad size before the final widescreen stretch, through the existing shared texture upload backend."
   }
 }

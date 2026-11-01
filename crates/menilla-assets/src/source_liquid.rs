@@ -243,6 +243,10 @@ impl LiquidGrid {
 }
 
 impl WaterChunkInfo {
+    /// The source FoamPatch admission: water/ocean only, not fullbright lava/slime.
+    pub fn foam_enabled(&self) -> bool {
+        !self.kind.is_fullbright()
+    }
     /// The grid's highest wet vertex, which the upstream real-data tests shows is not the surface.
     #[cfg(test)]
     pub fn chunk_max_z(&self) -> f32 {

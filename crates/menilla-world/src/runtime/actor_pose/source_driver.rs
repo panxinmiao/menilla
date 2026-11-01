@@ -26,6 +26,7 @@ pub(super) struct SourceState {
     audio: Vec<CastAnimationEvent>,
     sounds: Vec<CastAnimationEvent>,
     footsteps: Vec<CastAnimationEvent>,
+    footplants: Vec<CastAnimationEvent>,
     model_shakes: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
@@ -84,6 +85,7 @@ impl ActorPoseHandle {
             audio: vec![],
             sounds: vec![],
             footsteps: vec![],
+            footplants: vec![],
             model_shakes: vec![],
             missile: vec![],
             overlays: vec![],
@@ -155,6 +157,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_footplants(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.footplants)
+    }
     pub(super) fn drain_model_shakes(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.model_shakes)
     }
@@ -331,6 +336,11 @@ impl PoseBehavior {
                 );
                 // Visual feet/death are independent; $DTH survives the
                 // attack/alive gate and is never fabricated from $FSD.
+                source.footplants.extend(
+                    markers.iter().filter(|event| {
+                        crate::runtime::source_model_shakes::footfall_side(&event.ident).is_some()
+                    }).cloned(),
+                );
                 source.model_shakes.extend(
                     markers
                         .iter()

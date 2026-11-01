@@ -4,11 +4,10 @@ use super::{
     environment::{
         drift::{DriftFrame, UnderwaterDrift},
         ffx::{
-            self,
+            self, FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
             graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
-            FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
         },
-        sky::{resolve_skybox, skyboxes::SourceSkyboxes, SkyFrame, SourceSkyScene},
+        sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
 };
@@ -17,30 +16,30 @@ use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
     effects::WowEffectPass,
     environment::{
-        atmosphere_assets::{load_environment_assets, EnvironmentAssets},
+        atmosphere_assets::{EnvironmentAssets, load_environment_assets},
         liquid_assets::load_liquid_assets,
-        liquid_gpu::{publish_world, PublishedLiquidWorld},
+        liquid_gpu::{PublishedLiquidWorld, publish_world},
         sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
     model_lighting::{ModelLightHeader, ResolvedModelLighting},
     source_light_gpu::SourceLightBindings,
     source_wmo_portal::{
-        visibility::ExteriorGate, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
+        CameraVerdict, PreparedEnvironment, SourceGroundQuery, visibility::ExteriorGate,
     },
 };
 use myth::{
     assets::AssetServer,
     prelude::*,
     renderer::{
+        HDR_TEXTURE_FORMAT, Renderer,
         graph::{
+            FrameComposer,
             core::{
                 GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
                 TemplateFullscreenPass, TextureDesc, TextureNodeId,
             },
-            FrameComposer,
         },
-        Renderer, HDR_TEXTURE_FORMAT,
     },
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
@@ -72,6 +71,7 @@ pub struct AtmosphereWind {
 }
 
 pub struct Atmosphere {
+    config: crate::runtime::source_environment_config::SourceEnvironmentConfig,
     sky: SourceSkyScene,
     sky_paths: BTreeSet<String>,
     liquid: PublishedLiquidWorld,
@@ -91,6 +91,13 @@ pub struct Atmosphere {
 }
 
 impl Atmosphere {
+    pub fn set_source_config(
+        &mut self,
+        config: crate::runtime::source_environment_config::SourceEnvironmentConfig,
+    ) {
+        self.config = config;
+        self.weather.state.weather_density = config.weather_density;
+    }
     pub fn load(
         engine: &mut Engine,
         chain: &mut Chain,
@@ -124,6 +131,7 @@ impl Atmosphere {
         let sky = SourceSkyScene::spawn(assets, scene, &data.sky, lights.clone(), false);
         let liquid = publish_world(assets, scene, env, &data.liquid, origin, lights)?;
         Ok(Self {
+            config: Default::default(),
             sky,
             sky_paths: resident_sky_paths(env),
             liquid,
@@ -363,7 +371,7 @@ impl Atmosphere {
         );
         self.drift.sync(DriftFrame {
             submersion: verdict.liquid.submersion,
-            particulates: true,
+            particulates: self.config.particulates,
             eye: eye + origin,
             forward,
             right,
@@ -374,7 +382,9 @@ impl Atmosphere {
             light: &header,
             relative_view_projection: relative_vp.to_cols_array_2d(),
         });
-        self.frame = ffx::frame(Self::ffx_input(Some(light), Some(verdict), now));
+        let mut ffx_input = Self::ffx_input(Some(light), Some(verdict), now);
+        ffx_input.switches = self.config.ffx;
+        self.frame = ffx::frame(ffx_input);
         self.updates += 1;
         self.source_seconds = now;
         self.minute = minute;
@@ -549,7 +559,7 @@ impl Atmosphere {
                 "intensity":state.intensity_a,"effect_density":state.effect_density,
                 "sky_density":state.sky_density,"quality":state.weather_density,"cut_seq":state.cut_seq},
             "weather":self.precipitation.stats(),"drift":self.drift.stats(),
-            "ffx_frames":self.ffx.submitted_frames()
+            "source_config":self.config.diagnostics(),"ffx_frames":self.ffx.submitted_frames()
         })
     }
 }

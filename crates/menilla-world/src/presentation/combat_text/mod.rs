@@ -4,7 +4,7 @@
 //! owns the source gates, four slots, font, category clocks and glyph placement.
 
 pub mod law;
-mod smart_rect;
+pub(crate) mod smart_rect;
 
 use benilla_ui::script::{JustifyH, JustifyV, Outline, UiScript};
 use law::{CATEGORIES, argb, claimed_box_px, fade_alpha, scale_value, shadow_offset_px, text_px};

@@ -1,0 +1,31 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-world/src/water_fx/mod.rs",
+      "sha256": "8f848f4f70140784d3db6c7c630f49562705a79b55f391f87bcfb136e5088105"
+    },
+    {
+      "path": "crates/benilla-world/src/water_fx/params.rs",
+      "sha256": "9e5973c43278c04233b3624b637eecade8e3192b5da977424aefbe1b71ac422b"
+    },
+    {
+      "path": "crates/benilla-world/src/liquid/spatial.rs",
+      "sha256": "a55ebe7e59867de877c30f2ad702f739f9da2a2d3ff9d8ef331849fb9b9ade5e"
+    },
+    {
+      "path": "crates/benilla-app/src/footprints.rs",
+      "sha256": "2a9b8b293227f52ed8aeb8ccfc628f9bd5586b27d19c95f7401bf91e14f90fd0"
+    },
+    {
+      "path": "crates/benilla-world/src/sky_order.rs",
+      "sha256": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+    }
+  ],
+  "water": "Exact source params.rs retained, including documented stream/distribution and first-age deviation. Standing/turning ring, translating wake, bidirectional 0.4*collision_height one-shot, max(2*h,1) gate, coupled cooldown/latch/RNG. 32 own and 96 peer slots. Existing wet grids are borrowed from PreparedEnvironment; one source-pitch hash index is cold-built. Patch geometry is made only after gate/cooldown at emission, clipped to actual wet cells and reused until expiry. Records group per chunk/category, additive raw stencils, no light/fog, raster8, FOAM_BIAS=-10000 after water. WaterRipples command nonzero gates allocation only, existing records keep aging.",
+  "footprints": "Actual independent $xL*/$xR* crossings through same pose/event evaluator, live bone+authored offset. Never fabricates plants from FSD or steals shake/sound queues. Cold CreatureModelData FootprintTextureID and inches-to-yards parameters use source parser; dimensions use root scale alone. Same FSD UnitSurface/TerrainType.Flags&1 join via FootstepData, no WMO-to-ADT retry. Shared ADT/WMO decal BVH, emit-once 1yd slab, right mirror, 64 own/512 peer pools, exact six-second quantized fade. Source distance f64 arithmetic, hover/stealth/playerghost inputs are explicit; current Game has no stealth/ghost facts and passes false. Visibility admission uses actual installed body PVS; old records continue independently.",
+  "sorting": "Footprints use source FOOTPRINT=-50000 before water; stable owner depth order, only adjacent matching inks merged. Foam matches source per-liquid-chunk/category grouping at FOAM=-10000 after water, not per-NPC draws. Existing HDR source FX pipeline and world matrices are reused.",
+  "boundaries": "Source showfootprints is itself unwired, so always-on is retained; source forward-axis sign and uv1 edge fade remain untraced, not guessed. Mount print ink requires an actual mounted model input which the Game currently does not have. No gameplay or navigation rule changes. The source water driver itself does not gate emitters by body PVS; existing foam records remain on their resident wet chunks, not retroactively tied to an NPC visibility flag.",
+  "validation": "Original five pure water parameter tests retained, source footprint byte-fade fixture, pool partition fixture, real wet-grid ripple-toggle/record-aging fixture. Parent owns execution and Native/Web validation; no additional performance matrix."
+}

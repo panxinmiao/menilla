@@ -124,3 +124,31 @@ The reusable stock UI host and music controller are optional `menilla-world`
 `ui`/`audio` library features. Game consumers do not depend on the window App.
 ActorPreview, camera and FX preparation/chain kernels likewise have one shared
 backend implementation; Game snapshot, catalog and event policies remain outside.
+
+## Final source-behavior host APIs
+
+- `ui::StockUi` consumes original nameplate verbs/widgets through `UiHost::source_state`,
+  `sync_nameplates(NameplateView, &[NameplateUnit])` and GUID click output. The host
+  ports source projection, visibility gates, SmartRect and sharp border sampling;
+  applications supply real unit facts and selection commands.
+- `sound::contact::Contacts` binds confirmed results to actual AH/CAH instances;
+  `sound::bark` owns unit voice-slot and death-edge law. Audio availability never
+  decides whether a contact receipt exists.
+- `effects::blood` resolves prepared source blood from real contact/body facts.
+  `runtime::source_surface_feedback` owns foam and footprint lifetimes over
+  resident wet-grid/decal geometry and independent authored foot crossings.
+- `effects::host::{EffectHost, ParentFrame}` separates actual parent existence,
+  alpha and structural visibility from each effect's independent room admission.
+  Same-slot replacement retains source record/tag/owner and decay exclusions.
+- `StockUi::source_environment_config` reads CVars without draining their writes.
+  `Atmosphere::set_source_config`, `SourceSceneState::view_distance` and the viewer
+  consume one weather/FFX/detail-distance policy. `waterParticulates` and
+  `waterRipples` retain source console-command semantics.
+
+Missing NPC level, summon health, armor Item.Material or stealth/ghost/mounted-model
+facts stay absent; a renderer cannot reconstruct them from art. Source omissions
+and the retained broader audio missing-file set do not imply full coverage.
+Consumers keep combat, skill timing, owner creation/destruction, content and
+platform authority. Use one scoped `menilla-world --no-default-features --features
+ui,audio --lib` check after composition; Native pixels and actual Web readiness
+remain separate acceptance steps.

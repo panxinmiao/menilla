@@ -3,19 +3,21 @@ pub mod camera;
 pub mod pose;
 pub mod scene_assets;
 pub mod scene_state;
+pub mod source_blob_shadow;
 pub mod source_body_facing;
 pub mod source_body_state;
-pub mod source_conform;
-pub mod source_model_shakes;
 pub mod source_body_visibility;
-pub mod source_blob_shadow;
 pub mod source_camera_shake;
+pub mod source_conform;
 pub mod source_creature_animation;
 pub mod source_doodads;
+pub mod source_environment_config;
 pub mod source_equipment;
 pub mod source_footfall;
 pub mod source_lighting;
+pub mod source_model_shakes;
 pub mod source_picking;
+pub mod source_surface_feedback;
 pub mod source_target_ring;
 
 /// Authored batch identity, shared by material, visibility and body bindings.

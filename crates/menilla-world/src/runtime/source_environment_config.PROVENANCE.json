@@ -1,0 +1,23 @@
+{
+  "revision": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/video.rs",
+      "sha256": "ed2eb551a0061181bae008a6882b50ee05710b53238847b3ae0a2112061f9b90"
+    },
+    {
+      "path": "crates/benilla-app/src/world_console.rs",
+      "sha256": "003c440de602772bbd54435aba2da17e5c89db30482aae2fd4c0d0d3d0377023"
+    },
+    {
+      "path": "crates/benilla-world/src/world_flags.rs",
+      "sha256": "7109d716eba3cabaf9428d2e85eed55fa22576e0f68c34ca05afff69ff32eebf"
+    },
+    {
+      "path": "crates/benilla-world/src/view.rs",
+      "sha256": "2964c20381c43ce084785323f5277e2203ea2868c75757506e781428ec0f2afc"
+    }
+  ],
+  "adaptation": "Readonly weatherDensity/FFX/farclip snapshot. Shared SourceSceneState lighting/fog and host culling consume one 177..777 source detail-wall value; infinite reverse-Z projection remains separate. Source Atmosphere reads the same weather density, particulate flag and FFX switches. waterParticulates/waterRipples remain real world-console commands, not fabricated CVars: toggle and scanf_d no-number-retains semantics preserve source. Single supported console commands are handled synchronously; other/chained console requests remain with application host. Host supplies real ghost/drunk/weather state; this snapshot never infers such state from a game outcome."
+}

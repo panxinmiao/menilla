@@ -769,6 +769,9 @@ impl AppHandler for Viewer {
             }
         }
         let stage = Instant::now();
+        if let Some(ui) = &self.wow_ui {
+            world.set_source_environment_config(ui.source_environment_config());
+        }
         if let Err(error) = world.update_at(engine, frame.dt, real_now) {
             self.error = Some(format!("{error:#}"));
         }
