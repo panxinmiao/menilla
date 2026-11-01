@@ -1,12 +1,12 @@
 //! Pinned benilla-world collision/one_sided.rs, replacing ECS queries by static
 //! source collision shapes. Face winding, edge ties, skin and plane order remain.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
-use crate::{velocity_project::project_velocity, Vec3};
+use crate::{Vec3, velocity_project::project_velocity};
 use parry3d::{
     bounding_volume::Aabb,
     math::Pose3,
     partitioning::{Bvh, BvhBuildStrategy},
-    query::{cast_shapes, contact, ShapeCastOptions, ShapeCastStatus},
+    query::{ShapeCastOptions, ShapeCastStatus, cast_shapes, contact},
     shape::{Capsule as ParryCapsule, Shape, SharedShape, SupportMap, TriMesh, Triangle},
 };
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,8 @@ pub struct BodyMesh {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct BodyGeometry {
     pub meshes: Vec<BodyMesh>,
+    /// Real ADT/WMO liquid grids and the player's independent room-query facts.
+    pub liquids: crate::liquid_world::LiquidWorld,
     /// False means the world query is incomplete, not an empty world to fall into.
     pub resident: bool,
     /// Local X/Z extent whose terrain gather is complete. None is an explicitly
@@ -53,6 +55,7 @@ impl BodyGeometry {
     /// publish their real collision geometry rather than use this as recovery.
     pub fn flat_floor(half: f32) -> Self {
         Self {
+            liquids: Default::default(),
             meshes: vec![BodyMesh {
                 source_id: 0,
                 audience: BodyAudience::Terrain,

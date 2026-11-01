@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/field_watch.rs",
+      "sha256": "0d9b016348c52d96072463eb74e48b4c276ee01ba1784677c014d561abfa37ff"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_action/cooldown_lane.rs",
+      "sha256": "7df34039501c50a50a467a4070f41f024f5243c6458196a659ec79bc5f14691c"
+    },
+    {
+      "path": "crates/benilla-app/src/spell/cooldowns.rs",
+      "sha256": "6e5e505b357775c593cf36a189c3cae731f45b353143d0aa944665a32dab7a04"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/unit/mod.rs",
+      "sha256": "fa127d2b9285c73b50dfa49f6a8087daa56acfde26b168f7b14512c3038f3f4c"
+    }
+  ],
+  "boundary": "Current host UnitState/XP values only, in fixed BRIDGE_IDS order. Target selection publishes getters then PLAYER_TARGET_CHANGED instead of fabricated descriptor writes. Actual timer-write revision facts flush ACTIONBAR_UPDATE_COOLDOWN before SPELL_UPDATE_COOLDOWN; natural expiry does not flush. Game retains snapshots, counters, game time, lifecycle and rules. The snapshot host carries no original packet stamps and preserves host publication order; it does not claim to recreate a realm lane journal."
+}

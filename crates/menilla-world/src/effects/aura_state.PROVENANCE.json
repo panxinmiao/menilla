@@ -1,0 +1,61 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "sha256": "51581066f65c00be150befa826a26ca1461da17804ff16db5dc8b6537be69309",
+      "symbols": [
+        "arm_aura_state_fx",
+        "play_impact"
+      ]
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim.rs",
+      "sha256": "8526c7fa8a74df640d0df53cf1e3da04ecaf37cfc076217f83ffc3b26dce067b",
+      "symbols": [
+        "CreatureAnimPlugin::build route_cast_visuals before arm_aura_state_fx"
+      ]
+    }
+  ],
+  "reused_shared": [
+    {
+      "path": "crates/menilla-assets/src/source_auras.rs",
+      "sha256": "0ab032df403d74aa69741fbe58f171aaa6366fc8160b887af59670a56594b865",
+      "symbols": [
+        "StateKit::from_definition"
+      ]
+    },
+    {
+      "path": "crates/menilla-world/src/effects/host.rs",
+      "symbols": [
+        "EffectHost::new",
+        "EffectHost::replaces"
+      ]
+    }
+  ],
+  "adapter": "Stable host owner/spell keys and complete ordered occupied facts replace Bevy ObjectStore queries. Typed state-definition facts reuse the existing shared body-node decoder. The registry is independent from renderer instances, visibility and budgets.",
+  "preserved": [
+    "First occupied spell slot wins; removals precede new adds; refresh retains armed identity",
+    "Empty/unknown State kits stay unarmed so later resource arrival can arm an existing occupied spell",
+    "A missing/replaced/budget-refused model does not rearm a still-occupied aura",
+    "Only State effects/body nodes/sound/nonnegative animation make an armable state; a shake or unrelated CharProc alone does not",
+    "Game routes its actual cast/impact event batch before the aura watcher; no IceBarrier cast_now workaround",
+    "Aura watcher dispatches model Begin directly; real impact retains its independent State non-model handoff",
+    "Persistent State model lifetime ends on explicit shared Reap, not a fabricated short keepalive timer"
+  ],
+  "replaced_game": [
+    "aura_armed",
+    "aura/source_aura/enemy_aura instance identities",
+    "per-frame per-instance Game aura occupancy watch",
+    "pre-cast snapshot aura dispatch and cast_now special case"
+  ],
+  "retained_host_policy": [
+    "Actual wow_auras::occupied/Core identities and event journal",
+    "Model/texture preparation, Game owner transforms and budgets",
+    "Existing source slot replacement, room admission and pose/particle/ribbon clocks",
+    "Missile visual arrival rung and Game area/rune/hazard lifetimes",
+    "Existing shared body CharProc/animation and audio consumers"
+  ],
+  "validation": "Two shared registry behavior tests and one Game same-slot impact-to-State ordering/refresh fixture are added. Existing replacement/owner-loss, polymorph, mark and NPC aura tests consume the same unified key; Worker guard still rejects hot armed state. Root owns serial build and Native/Web acceptance."
+}

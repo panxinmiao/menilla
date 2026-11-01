@@ -1,24 +1,25 @@
 //! Model-owned source particles and ribbons. No game rules, skills or content tables.
 //! CPU kernels and the gamma HDR stream are reused from the existing Myth port;
 //! sequence gates, draw-set freezing and sort laws follow the pinned upstream.
-pub mod emit;
-pub mod host;
-pub mod release;
-pub mod missile;
+pub mod aura_state;
 pub mod blood;
-pub mod dynamic_object;
 pub mod chain;
-pub mod weapon_trail;
+pub mod dynamic_object;
+pub mod emit;
 mod geometry;
+pub mod host;
 pub mod kernel;
 pub mod lighting;
+pub mod missile;
 pub mod native;
 pub mod pose;
 mod recursive;
+pub mod release;
 mod ride;
 mod simulation;
 #[cfg(test)]
 mod tests;
+pub mod weapon_trail;
 
 use anyhow::{Context, Result};
 use benilla_formats::{
@@ -41,8 +42,8 @@ use std::{
     sync::Arc,
 };
 
-use kernel::{Emitter, Mesh};
 use kernel::Ribbon;
+use kernel::{Emitter, Mesh};
 struct Model {
     path: String,
     skeleton: Skeleton,

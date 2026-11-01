@@ -31,6 +31,10 @@
     {
       "path": "crates/benilla-world/src/terrain_stream/residency.rs",
       "sha256": "a9570f25d0c5cc88cf8b5fe56bd932e0014ecf01566e855e2407418fe0031dbf"
+    },
+    {
+      "path": "crates/benilla-app/src/player/swim.rs",
+      "sha256": "11b09425353f14cb898fbf6a90a772d3a38b7166153aedbf22ee634f04430396"
     }
   ],
   "avian": {
@@ -50,5 +54,16 @@
   "deviations_retained_from_upstream": [
     "The pinned backend uses a Parry capsule and Avian kinematic controller, not the reference box-and-cone resolver. Its authored-face filters, backface band, edge contact tie rule, foot-cone ride and certify/pop/snap behavior are retained, without a second simplified Game mover.",
     "Terrain residency gates only terrain, as the pinned upstream does. Global WMO/authored fixture scenes explicitly skip the terrain bitmap; fixture rectangle bounds are never substituted for production tile facts."
-  ]
+  ],
+  "source_liquid_query": {
+    "provider_commit": "829aa5d545d8523e81ea033827bd0f95610ac41f",
+    "moved_from": "crates/menilla-assets/src/source_liquid.rs",
+    "sha256": "b41c47cbd466c5c4af5607c7514b157ca73c63a757ce7c85ce43b57c3a597393",
+    "adaptation": "Same lattice/wet-cell/bilinear/scoping/flooded query; serde and engine-free PlacementId import only. Original behavioral fixtures moved with the module; Assets reexports it."
+  },
+  "body_liquid_claim": {
+    "source": "menilla-assets/src/source_wmo_portal/{body,seed,terrain,runtime,column_grid}.rs",
+    "mechanism": "Player body down-ray at feet+0.1, retry with source under-floor reach, nearest placement and terrain race, exterior collapse, 0.25-yard room resample; same-frame liquid resample keeps that claim. Source column CSR is moved intact and prepared once; no camera ownership or render/BSP data in snapshots."
+  },
+  "swim_boundary": "Source player/controller swim order, depth hysteresis, pitch latch/integration/motion-only handoff, cap/settle/slide, breach, stroke speed and actual body facts. Host supplies fixed time and actual forward/back swim speeds. No transport, GM flight, server packets, drowning, liquid damage or gameplay RNG."
 }

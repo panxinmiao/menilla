@@ -4936,6 +4936,8 @@ dependencies = [
 name = "menilla-movement"
 version = "0.2.0"
 dependencies = [
+ "benilla-formats",
+ "glam 0.32.1",
  "parry3d",
  "serde",
 ]

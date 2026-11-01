@@ -3,6 +3,11 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 
 pub mod collision;
+pub mod input;
+pub mod liquid;
+pub mod liquid_world;
+pub mod room_column;
+pub mod swim;
 pub mod mover;
 mod residency;
 mod velocity_project;

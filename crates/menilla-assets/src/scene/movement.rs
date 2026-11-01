@@ -70,6 +70,10 @@ pub fn prepare_geometry(
     });
     Ok(BodyGeometry {
         meshes,
+        liquids: menilla_movement::liquid_world::LiquidWorld::prepare(
+            environment,
+            origin.to_array(),
+        ),
         resident: true,
         resident_bounds: None,
         terrain_tiles,

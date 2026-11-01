@@ -11,6 +11,9 @@ mod camera_channel;
 mod camera_dynamics;
 #[path = "camera_source/water.rs"]
 mod camera_water;
+#[path = "camera_source/look.rs"]
+mod source_look;
+pub use source_look::LookConfig;
 #[path = "camera_source/collision.rs"]
 pub mod collision;
 #[path = "camera_follow.rs"]
@@ -32,7 +35,6 @@ pub const MAX_PITCH_DEGREES: f32 = 89.;
 pub const MIN_DISTANCE: f32 = 0.;
 pub const MAX_DISTANCE: f32 = 50.;
 pub(super) const CAM_PITCH_LIMIT: f32 = 89. * std::f32::consts::PI / 180.;
-const MOUSE_RADIANS_PER_PIXEL: f32 = 0.003;
 const CAM_RETURN_RATE: f32 = 6.;
 const CAM_PIVOT_FLOOR: f32 = 5. / 6.;
 const CAM_PIVOT_CEIL: f32 = 15.;
@@ -258,6 +260,10 @@ impl CameraRig {
     pub fn facing_yaw(&self) -> f32 {
         self.yaw
     }
+    /// The source SetPitch handoff includes the current smart-pivot bias.
+    pub fn movement_pitch(&self) -> f32 {
+        self.pitch + self.smart_pivot.bias()
+    }
     pub fn self_fade_alpha(&self) -> f32 {
         self.self_fade_alpha
     }
@@ -316,13 +322,13 @@ impl CameraRig {
         } else {
             0.
         };
-        // Pinned LookConfig keeps the raw-device scale anchored to 0.003 at
-        // yaw=180/pitch=90; the source CVars retain their relative rate law.
-        let d_yaw =
-            -dx * MOUSE_RADIANS_PER_PIXEL * self.look_yaw_speed / 180. * self.look_sensitivity;
-        let d_pitch = -dy * MOUSE_RADIANS_PER_PIXEL * self.look_pitch_speed / 90.
-            * self.look_sensitivity
-            * if self.look_invert_pitch { -1. } else { 1. };
+        let [d_yaw, d_pitch] = LookConfig {
+            invert_pitch: self.look_invert_pitch,
+            sensitivity: self.look_sensitivity,
+            yaw_speed: self.look_yaw_speed,
+            pitch_speed: self.look_pitch_speed,
+        }
+        .rotation([dx, dy]);
         self.yaw += d_yaw;
         if dx != 0. || dy != 0. {
             if let Some(dp) = self.smart_pivot.route_pitch(

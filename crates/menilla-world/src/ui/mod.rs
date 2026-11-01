@@ -15,7 +15,9 @@ use std::{
     sync::Arc,
 };
 use winit::event::WindowEvent;
+pub mod item_link;
 pub mod nameplates;
+pub mod notifications;
 pub mod source_config;
 use source_config::{SourceUiConfig, UiScreen};
 mod draw;
@@ -34,8 +36,8 @@ use menilla_assets::ui::{
     PLAYER_PORTRAIT_TEXTURE, TARGET_PORTRAIT_TEXTURE,
 };
 pub type ViewerUi = StockUi<ViewerHost>;
-pub use menilla_assets::DecodedTexture;
 pub use menilla_assets::ui::{Draw, TexturePixels};
+pub use menilla_assets::DecodedTexture;
 /// External verbs use the original synchronous call seam. The viewer records
 /// unavailable session requests instead of injecting Lua stubs or gameplay rules.
 #[derive(Default)]

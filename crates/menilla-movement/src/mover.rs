@@ -2,8 +2,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use crate::collision::{BodyHit, BodyWorld, Capsule};
 use crate::{
-    fall_step, Vec3, FALL_FAR_DROP, FALL_FAR_TIME, JUMP_SPEED, STEP_SLOPE_RATIO, STEP_SNAP_SLACK,
-    TERMINAL_FALL_SPEED as TERMINAL_VELOCITY,
+    FALL_FAR_DROP, FALL_FAR_TIME, JUMP_SPEED, STEP_SLOPE_RATIO, STEP_SNAP_SLACK,
+    TERMINAL_FALL_SPEED as TERMINAL_VELOCITY, Vec3, fall_step,
 };
 use std::time::Duration;
 pub const CAPSULE_RADIUS: f32 = 1.0 / 3.0;
@@ -57,7 +57,7 @@ pub enum Sweep {
     Swim,
     Walk,
 }
-fn may_resolve(world: &BodyWorld, feet: Vec3, travel: Vec3, sweep: Sweep) -> bool {
+pub(super) fn may_resolve(world: &BodyWorld, feet: Vec3, travel: Vec3, sweep: Sweep) -> bool {
     if let Some(origin) = world.source_origin() {
         let p = [origin[0] - feet.z, origin[1] - feet.x, feet.y];
         let d = [-travel.z, -travel.x, travel.y];

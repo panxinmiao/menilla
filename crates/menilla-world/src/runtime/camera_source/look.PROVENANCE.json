@@ -1,0 +1,15 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/player/camera.rs",
+      "sha256": "6b168fb679457d3aeef2e966d5129b4d8f47027719e05e1567d34a54d4efaff6"
+    }
+  ],
+  "adapter_contract": "One source LookConfig rate law for CameraRig rotation and consumer click-travel budget; preserve upstream raw-device scale deviation and host CVar validation.",
+  "replaced": [
+    "survivors_client input axis arithmetic",
+    "independent Game click rate formula"
+  ]
+}

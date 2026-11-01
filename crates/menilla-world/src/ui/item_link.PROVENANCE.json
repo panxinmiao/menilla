@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/ui_items/mod.rs",
+      "sha256": "5629f7c10e9fcd25fbe928f3531cfca7bdf04b94aa067d332992f291cfbf3218"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/item_stats.rs",
+      "sha256": "167107276160ee54076c82c68130d5b554ec1d5ddc0d40ba969d00baea1b027c"
+    }
+  ],
+  "boundary": "Backend-only public port of the existing item_link_full/quality_color algorithm: signed 32-bit words, original quality colors, white catch-all and reset escape. Game keeps its own item identities, names, quality and equipment rules; no new item catalog or realm data."
+}

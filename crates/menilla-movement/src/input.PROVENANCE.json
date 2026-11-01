@@ -1,0 +1,19 @@
+{
+  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/player/input.rs",
+      "sha256": "d86514809d0f6b6002287b935d1865282fd148d28484d655cad5abcde5f0c727"
+    },
+    {
+      "path": "crates/benilla-app/src/player/state.rs",
+      "sha256": "a3f5f0e3796aea874ca640643ea506e5665ea9c371e899a67349e6d0cff03927"
+    }
+  ],
+  "adapter_contract": "Settled forward/back/both/autorun and turn/strafe arithmetic; Game owns physical key aliases, UI gates, command availability and its absent autorun latch.",
+  "replaced": [
+    "survivors_client input axis arithmetic",
+    "independent Game click rate formula"
+  ]
+}
