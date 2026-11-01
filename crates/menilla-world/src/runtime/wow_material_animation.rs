@@ -903,7 +903,12 @@ impl InstanceMaterials {
             };
             surface.set_instance(frame.instance_tint.extend(shader_alpha));
             surface.set_highlight(frame.highlight.extend(0.0));
-            scene.mesh_mut(batch.node).expect("checked mesh").material = chosen;
+            if scene
+                .mesh(batch.node)
+                .is_some_and(|mesh| mesh.material != chosen)
+            {
+                scene.mesh_mut(batch.node).expect("checked mesh").material = chosen;
+            }
             scene.edit_node(batch.node).set_visible(visible);
         }
     }
