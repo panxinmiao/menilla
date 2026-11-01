@@ -16,7 +16,7 @@ use menilla_assets::{
 use myth::{
     prelude::*,
     renderer::{
-        graph::core::{GraphBlackboard, HookStage},
+        graph::core::{GraphBlackboard, HookStage, RdgAttemptOutcome},
         renderer::FrameTime,
         view::ViewInstance,
         Renderer,
@@ -65,6 +65,18 @@ const BODY_ASPECT: f32 = 512. / 640.;
 pub const CHARACTER_U_MIN: f32 = (1. - BODY_ASPECT / PREVIEW_ASPECT) * 0.5;
 pub const CHARACTER_U_MAX: f32 = 1. - CHARACTER_U_MIN;
 
+// A source portrait has a fixed camera, private light domain and zero clocks.
+// Retain its output while its actual FFX inputs and renderer-visible assets agree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct PortraitOutputStamp {
+    storage_domains: [usize; 4],
+    asset_epochs: [u64; 4],
+    facing: u32,
+    ffx_uniform: [u32; 8],
+    ffx_wave: bool,
+    ffx_filter: bool,
+}
+
 pub struct ActorPreview {
     renderer: Renderer,
     scene: Scene,
@@ -85,6 +97,8 @@ pub struct ActorPreview {
     ffx: SourceFfxGraph,
     context: PreviewContext,
     authored_camera: bool,
+    portrait_output: Option<PortraitOutputStamp>,
+    portrait_reuses: u64,
 }
 impl ActorPreview {
     /// A stable output target, also before the first streamed model is ready.
@@ -147,6 +161,8 @@ impl ActorPreview {
             ffx: SourceFfxGraph::new(FfxExit::LinearDecoded, wgpu::TextureFormat::Rgba8UnormSrgb)?,
             context: Default::default(),
             authored_camera: false,
+            portrait_output: None,
+            portrait_reuses: 0,
         })
     }
     /// Reuse the actual published actor, textures and per-view light domain.
@@ -236,6 +252,7 @@ impl ActorPreview {
             self.scene.remove_node(old);
         }
         self.model = Some(model.clone());
+        self.portrait_output = None;
         self.framing_dirty = self.kind == PreviewKind::CharacterPane && decoded.is_some();
         self.decoded = decoded;
         self.material_clock = clock;
@@ -273,6 +290,32 @@ impl ActorPreview {
     }
     pub fn render(&mut self, engine: &Engine, facing: f32, dt: f32) -> Result<()> {
         let Some(root) = self.root else { return Ok(()) };
+        // Unknown raw-viewer runtime adapters keep their ordinary update path.
+        // Typed source portraits freeze both pose and material clocks at zero.
+        let frame = ffx::frame(FfxInput {
+            view: if self.kind == PreviewKind::UnitPortrait {
+                FfxGlow::BOOTH
+            } else {
+                FfxGlow::UI_PANE
+            },
+            world_live: self.context.world_live,
+            zone_glow: self.context.zone_glow,
+            glue: self.context.glue,
+            switches: self.context.switches,
+            ghost: false,
+            drunk_fraction: 0.,
+            eye_liquid: None,
+            elapsed_ms: 0,
+            dither: false,
+        });
+        let portrait_output = self.portrait_output_stamp(engine, facing, frame);
+        if portrait_output.is_some() && portrait_output == self.portrait_output {
+            self.portrait_reuses += 1;
+            return Ok(());
+        }
+        // An attempted render may overwrite the target before a later failure.
+        // Its previous stamp can no longer authorize reuse of those pixels.
+        self.portrait_output = None;
         let dt = if self.kind == PreviewKind::UnitPortrait {
             0.
         } else {
@@ -350,22 +393,6 @@ impl ActorPreview {
         ) else {
             return Ok(());
         };
-        let frame = ffx::frame(FfxInput {
-            view: if self.kind == PreviewKind::UnitPortrait {
-                FfxGlow::BOOTH
-            } else {
-                FfxGlow::UI_PANE
-            },
-            world_live: self.context.world_live,
-            zone_glow: self.context.zone_glow,
-            glue: self.context.glue,
-            switches: self.context.switches,
-            ghost: false,
-            drunk_fraction: 0.,
-            eye_liquid: None,
-            elapsed_ms: 0,
-            dither: false,
-        });
         let source = Cell::new(None);
         let source = &source;
         let ffx = &mut self.ffx;
@@ -388,11 +415,50 @@ impl ActorPreview {
                 GraphBlackboard { surface_out, ..bb }
             })
             .render();
+        drop(publication);
         self.frame += 1;
+        // Missing/late assets and failed graph submissions must retry. Epochs
+        // bracket rendering so asynchronous publication cannot bless stale output.
+        if self
+            .renderer
+            .latest_rdg_diagnostics()
+            .is_some_and(|d| d.outcome() == RdgAttemptOutcome::Submitted)
+            && portrait_output == self.portrait_output_stamp(engine, facing, frame)
+        {
+            self.portrait_output = portrait_output;
+        }
         Ok(())
     }
+    fn portrait_output_stamp(
+        &self,
+        engine: &Engine,
+        facing: f32,
+        frame: ffx::FfxFrame,
+    ) -> Option<PortraitOutputStamp> {
+        if self.kind != PreviewKind::UnitPortrait || self.decoded.is_none() {
+            return None;
+        }
+        Some(PortraitOutputStamp {
+            storage_domains: [
+                Arc::as_ptr(&engine.assets.geometries) as usize,
+                Arc::as_ptr(&engine.assets.materials) as usize,
+                Arc::as_ptr(&engine.assets.textures) as usize,
+                Arc::as_ptr(&engine.assets.images) as usize,
+            ],
+            asset_epochs: [
+                engine.assets.geometries.global_version(),
+                engine.assets.materials.global_version(),
+                engine.assets.textures.global_version(),
+                engine.assets.images.global_version(),
+            ],
+            facing: facing.to_bits(),
+            ffx_uniform: frame.uniform.map(f32::to_bits),
+            ffx_wave: frame.wave,
+            ffx_filter: frame.filter,
+        })
+    }
     pub fn diagnostics(&self) -> serde_json::Value {
-        serde_json::json!({"model":self.model.as_ref().map(|m|&m.path),"kind":format!("{:?}",self.kind),"authored_camera":self.authored_camera,"frames":self.frame,"source_light_domain":"independent","camera_node":format!("{:?}",self.camera_node),"root":format!("{:?}",self.root)})
+        serde_json::json!({"model":self.model.as_ref().map(|m|&m.path),"kind":format!("{:?}",self.kind),"authored_camera":self.authored_camera,"frames":self.frame,"portrait_output_reuses":self.portrait_reuses,"source_light_domain":"independent","camera_node":format!("{:?}",self.camera_node),"root":format!("{:?}",self.root)})
     }
 }
 fn framing(

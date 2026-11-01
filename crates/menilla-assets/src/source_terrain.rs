@@ -264,6 +264,7 @@ pub fn publish_tile(
             Attribute::new_planar(&colors, wgpu::VertexFormat::Float32x4),
         );
         geometry.set_indices_u32(&chunk.indices);
+        crate::model::interleave_publication_attributes(&mut geometry)?;
         let geometry = assets.geometries.add(geometry);
         lease.geometry_ids.push(geometry);
         let mut node = PrefabNode::new();

@@ -945,6 +945,54 @@ fn publish_source_model(
     )
 }
 
+/// Pack immutable publication attributes into one GPU vertex stream. Copy the
+/// authored components verbatim; shader names/formats and index order stay intact.
+pub(crate) fn interleave_publication_attributes(geometry: &mut Geometry) -> Result<()> {
+    let mut attributes: Vec<_> = geometry
+        .attributes()
+        .iter()
+        .map(|(name, attribute)| (name.clone(), attribute.clone()))
+        .collect();
+    if attributes.len() <= 1 {
+        return Ok(());
+    }
+    attributes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let count = attributes[0].1.count as usize;
+    ensure!(
+        attributes.iter().all(|(_, attribute)| {
+            attribute.count as usize == count && attribute.step_mode == wgpu::VertexStepMode::Vertex
+        }),
+        "incompatible source publication vertex attributes"
+    );
+    let stride: usize = attributes
+        .iter()
+        .map(|(_, attribute)| attribute.format.size() as usize)
+        .sum();
+    let mut packed = vec![0u8; stride * count];
+    let mut descriptions = Vec::with_capacity(attributes.len());
+    let mut offset = 0;
+    for (name, attribute) in &attributes {
+        let bytes = attribute
+            .data
+            .as_ref()
+            .context("source publication vertex bytes unavailable")?;
+        let size = attribute.format.size() as usize;
+        for index in 0..count {
+            let source = attribute.offset as usize + index * attribute.stride as usize;
+            let target = index * stride + offset;
+            packed[target..target + size].copy_from_slice(
+                bytes
+                    .get(source..source + size)
+                    .context("invalid source publication vertex range")?,
+            );
+        }
+        descriptions.push((name.as_str(), attribute.format, offset as u64));
+        offset += size;
+    }
+    geometry.set_interleaved_attributes(packed, stride as u64, descriptions);
+    Ok(())
+}
+
 fn publish_source_model_with_batches(
     chain: Option<&Chain>,
     path: &str,
@@ -1052,6 +1100,7 @@ fn publish_source_model_with_batches(
                 Attribute::new_planar(&mesh.weights, wgpu::VertexFormat::Float32x4),
             );
         }
+        interleave_publication_attributes(&mut geometry)?;
         let geometry = assets.geometries.add(geometry);
         lease.geometry_ids.push(geometry);
         let contract = crate::model_material::ModelMaterialContract::from_mesh(
