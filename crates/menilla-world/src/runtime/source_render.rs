@@ -17,7 +17,7 @@ use myth::{math::Vec3A, prelude::*};
 use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 mod carried;
 mod effect_statics;
@@ -130,6 +130,11 @@ enum StaticKind {
     Mddf,
     Modd,
 }
+struct StaticGroundShadow {
+    source: Weak<menilla_assets::environment_data::RegionEnvironment>,
+    position: [u32; 3],
+    shadowed: bool,
+}
 struct StaticBinding {
     part: PartBinding,
     kind: StaticKind,
@@ -139,6 +144,7 @@ struct StaticBinding {
     probe_ready: bool,
     probe_slot: Option<u16>,
     interior_source: bool,
+    ground_shadow: Option<StaticGroundShadow>,
     error: Option<String>,
 }
 struct EntityBinding {
@@ -247,6 +253,7 @@ impl SourceRenderer {
                 probe_ready: false,
                 probe_slot: None,
                 interior_source: false,
+                ground_shadow: None,
                 error,
             },
         );
@@ -688,14 +695,34 @@ fn sync_static(
     let family = if binding.kind == StaticKind::Wmo || binding.interior_source {
         0.6
     } else {
-        match sample.environment.sample_ground_shadow(pos) {
-            Ok(true) => 0.2,
-            Ok(false) => 0.6,
-            Err(error) => {
-                binding.error = Some(error.to_string());
-                binding.part.disable();
-                return;
+        let position = pos.to_array().map(f32::to_bits);
+        let shadowed = match binding.ground_shadow.as_ref() {
+            Some(cached)
+                if cached.position == position
+                    && std::ptr::eq(cached.source.as_ptr(), sample.environment.source()) =>
+            {
+                cached.shadowed
             }
+            _ => match sample.environment.sample_ground_shadow(pos) {
+                Ok(shadowed) => {
+                    binding.ground_shadow = Some(StaticGroundShadow {
+                        source: sample.environment.source_identity(),
+                        position,
+                        shadowed,
+                    });
+                    shadowed
+                }
+                Err(error) => {
+                    binding.error = Some(error.to_string());
+                    binding.part.disable();
+                    return;
+                }
+            },
+        };
+        if shadowed {
+            0.2
+        } else {
+            0.6
         }
     };
     let base = OPAQUE | binding.probe_slot.map_or(0, |s| u32::from(s) << 6);

@@ -231,6 +231,11 @@ impl PreparedEnvironment {
         &self.raw
     }
 
+    /// Immutable residency identity, without retaining terrain bytes in query caches.
+    pub fn source_identity(&self) -> std::sync::Weak<RegionEnvironment> {
+        Arc::downgrade(&self.raw)
+    }
+
     /// Unit-subject liquid lookup shared by the movement-camera water corridor.
     /// An unsampled body has Unknown ownership and never inherits camera room.
     pub fn sample_body_liquid(
