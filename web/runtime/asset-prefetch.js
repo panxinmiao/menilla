@@ -309,6 +309,16 @@ export function saveHints(key, names, storage) {
   } catch { /* Optional cache, never an authority for game or profile state. */ }
 }
 
+export function workerPrefetchAssets(files, names = []) {
+  const hints = names.map(name => files.get(normalizeAsset(name))).filter(Boolean);
+  const candidates = [...commonAssets(files, 'catalog'), ...hints];
+  const small = file => file.size > 0 && file.size <= 64 * 1024;
+  // Only transport scheduling changes: known small dependencies enter the same
+  // allowance before large files; actual source parsing still runs afterwards.
+  return selectAssets([...candidates.filter(small), ...candidates.filter(file => !small(file))],
+    {bytes: 64 * MiB, count: 1536});
+}
+
 export async function prepareWorkerAssets(request, install, progress) {
   const base = request.data.replace(/\/?$/, '/');
   const response = await fetch(new URL('__index', base));
@@ -317,8 +327,7 @@ export async function prepareWorkerAssets(request, install, progress) {
   if (raw.length > 16 * MiB) throw new Error('Asset index exceeds budget');
   const files = indexAssets(JSON.parse(new TextDecoder().decode(raw)));
   install(new URL('__index', base).href, raw);
-  const hints = (request.prefetch_names || []).map(n => files.get(normalizeAsset(n))).filter(Boolean);
-  const chosen = selectAssets([...commonAssets(files, 'catalog'), ...hints], {bytes: 64 * MiB, count: 1536});
+  const chosen = workerPrefetchAssets(files, request.prefetch_names);
   const result = await prefetchAssets(chosen, {base, install, progress, bundles: request.bundles});
   return {files, result};
 }

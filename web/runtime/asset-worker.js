@@ -23,9 +23,10 @@ self.onmessage = async ({data}) => {
           try { seen.add(decodeURIComponent(url.slice(prefix.length))); } catch { /* ignored hint */ }
         }
       };
-      await prepareWorkerAssets(request, install_asset_file, ({done, total}) => {
+      const {result: prefetch} = await prepareWorkerAssets(request, install_asset_file, ({done, total}) => {
         globalThis.__myth_asset_progress({stage: 'region_prefetch', completed: done, total});
       });
+      globalThis.__myth_asset_progress({stage: 'region_prefetch_summary', ...prefetch});
       globalThis.__myth_asset_stage('async_prefetch', performance.now() - started);
       asset_worker_prepare(data.request);
       postMessage({kind: 'read_set', names: [...seen]});

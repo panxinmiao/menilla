@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {indexAssets, selectAssets, splitAssetWarmup, commonAssets, assetUrl, prefetchAssets, readHints, saveHints, hintKey, publishedHints, mergeHints} from './asset-prefetch.js';
+import {indexAssets, selectAssets, splitAssetWarmup, commonAssets, assetUrl, prefetchAssets, readHints, saveHints, hintKey, publishedHints, mergeHints, workerPrefetchAssets} from './asset-prefetch.js';
 
 test('HUD startup includes the shipped cooldown M2 and both named textures before broad warmup', () => {
   const files = indexAssets([
@@ -44,6 +44,22 @@ test('published hints stay isolated by bundle version, region and map/effects sc
   assert.deepEqual(publishedHints(manifest,{data:base,kind:'map',region:1}),[]);
   assert.deepEqual(publishedHints(manifest,{data:base.replace(version,'b'.repeat(64)),kind:'startup'}),[]);
   assert.deepEqual(mergeHints(['ui/one.blp'],manifest.startup,['two','two','bad\0name']),['ui/one.blp','two']);
+});
+
+test('known small Worker dependencies fit before large models without expanding byte/count caps or inventing reads', () => {
+  const catalog = {name:'DBFilesClient\\known.dbc',size:4096};
+  const large = Array.from({length:64},(_,index)=>({name:`World\\${index}.m2`,size:1024*1024}));
+  const small = Array.from({length:1500},(_,index)=>({name:`Texture\\${index}.blp`,size:1024}));
+  const files = indexAssets([catalog,...large,...small]);
+  const hints = [...large,...small].map(file=>file.name);
+  hints.push('missing-from-index.blp');
+  const chosen = workerPrefetchAssets(files,hints);
+  assert.deepEqual(chosen.slice(0,1501),[catalog,...small]);
+  assert.equal(chosen.length,1536);
+  assert.ok(chosen.reduce((sum,file)=>sum+file.size,0)<=64*1024*1024);
+  assert.deepEqual(chosen.slice(1501),large.slice(0,35));
+  assert.ok(!chosen.some(file=>file.name==='missing-from-index.blp'));
+  assert.ok(files.has(large[63].name.toLowerCase()),'Non-prefetched files remain in the authoritative index for ordinary reads');
 });
 
 test('Fetch pool bounds concurrency and installs only complete files', async () => {
