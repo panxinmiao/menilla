@@ -17,7 +17,8 @@
     "Character appearance uses the pinned current CharSections compositor and CharacterGeosets selector directly, with caller-supplied customization dials and no class loadout.",
     "Global-sequence bone channels run after normal bone animation and before billboard palette publication; source material clocks read the same frame mixer state.",
     "A 128-layer CPU LRU bounds decoded terrain layer reuse during free flight; live tile resources own their independent byte copies.",
-    "Geometry-free parsed M2s retain an empty prefab root, skeleton, authored bounds, and full upstream particle/ribbon definitions; emitter simulation and drawing remain explicitly pending rather than decoding as failure or substituting geometry."
+    "Geometry-free parsed M2s retain an empty prefab root, skeleton, authored bounds, and full upstream particle/ribbon definitions; emitter simulation and drawing remain explicitly pending rather than decoding as failure or substituting geometry.",
+    "Immutable model and terrain vertex publication explicitly opts into Myth static vertex pages; authored components, local vertex IDs, index order, source bounds and shader interfaces are unchanged. Dynamic effects/liquids keep private uploads."
   ],
   "files": {
     "material_animation.rs": {

@@ -954,6 +954,7 @@ pub(crate) fn interleave_publication_attributes(geometry: &mut Geometry) -> Resu
         .map(|(name, attribute)| (name.clone(), attribute.clone()))
         .collect();
     if attributes.len() <= 1 {
+        geometry.set_static_vertex_streams(true);
         return Ok(());
     }
     attributes.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -990,6 +991,7 @@ pub(crate) fn interleave_publication_attributes(geometry: &mut Geometry) -> Resu
         offset += size;
     }
     geometry.set_interleaved_attributes(packed, stride as u64, descriptions);
+    geometry.set_static_vertex_streams(true);
     Ok(())
 }
 
