@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {indexAssets, selectAssets, commonAssets, assetUrl, prefetchAssets, readHints, saveHints, hintKey} from './asset-prefetch.js';
+import {indexAssets, selectAssets, splitAssetWarmup, commonAssets, assetUrl, prefetchAssets, readHints, saveHints, hintKey, publishedHints, mergeHints} from './asset-prefetch.js';
 
 test('HUD startup includes the shipped cooldown M2 and both named textures before broad warmup', () => {
   const files = indexAssets([
@@ -20,6 +20,30 @@ test('selection preserves canonical names, deduplicates and bounds actual planne
   assert.deepEqual(selected.map(v=>v.name), ['A\\One.blp']);
   assert.equal(assetUrl('https://example.test/game/packs/v/data','A\\One.blp'), 'https://example.test/game/packs/v/data/A%5COne.blp');
   assert.throws(()=>indexAssets([{name:'bad',size:-1}]));
+});
+
+test('published startup reads share one warmup quota and never repeat installed files', () => {
+  const installed = [{name:'UI\\already.blp',size:4}];
+  const primary = [{name:'ui/already.blp',size:4},{name:'model.m2',size:6},{name:'large.blp',size:20}];
+  const background = [{name:'MODEL.m2',size:6},{name:'background.blp',size:4},{name:'extra.blp',size:1}];
+  const {beforeStart,afterStart} = splitAssetWarmup(primary,background,installed,{bytes:10,count:2});
+  assert.deepEqual(beforeStart.map(file=>file.name),['model.m2']);
+  assert.deepEqual(afterStart.map(file=>file.name),['background.blp']);
+  assert.equal([...beforeStart,...afterStart].reduce((sum,file)=>sum+file.size,0),10);
+});
+
+test('published hints stay isolated by bundle version, region and map/effects scope', () => {
+  const version='a'.repeat(64),base=`https://example.test/packs/${version}/data`;
+  const manifest={schema_version:1,asset_version:version,startup:['UI\\One.blp'],workers:{
+    appearance:['character.m2'],'region-0-map':['world.adt'],'region-0-effects':['effect.m2'],
+  }};
+  assert.deepEqual(publishedHints(manifest,{data:base,kind:'startup'}),['UI\\One.blp']);
+  assert.deepEqual(publishedHints(manifest,{data:base,kind:'appearance'}),['character.m2']);
+  assert.deepEqual(publishedHints(manifest,{data:base,kind:'map',region:0}),['world.adt']);
+  assert.deepEqual(publishedHints(manifest,{data:base,kind:'map',region:0,cached_manifest:{}}),['effect.m2']);
+  assert.deepEqual(publishedHints(manifest,{data:base,kind:'map',region:1}),[]);
+  assert.deepEqual(publishedHints(manifest,{data:base.replace(version,'b'.repeat(64)),kind:'startup'}),[]);
+  assert.deepEqual(mergeHints(['ui/one.blp'],manifest.startup,['two','two','bad\0name']),['ui/one.blp','two']);
 });
 
 test('Fetch pool bounds concurrency and installs only complete files', async () => {

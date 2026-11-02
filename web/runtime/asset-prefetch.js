@@ -31,6 +31,19 @@ export function selectAssets(candidates, {bytes = 24 * MiB, count = 384} = {}) {
   return selected;
 }
 
+// A published startup read-set spends the existing warmup allowance first.
+// Both phases exclude bytes already installed by mandatory startup preparation.
+export function splitAssetWarmup(primary, background, installed = [], {bytes = 32 * MiB, count = 768} = {}) {
+  const seen = new Set(installed.map(file => normalizeAsset(file.name)));
+  const beforeStart = selectAssets(primary.filter(file => !seen.has(normalizeAsset(file.name))), {bytes, count});
+  for (const file of beforeStart) seen.add(normalizeAsset(file.name));
+  const reserved = beforeStart.reduce((sum, file) => sum + (file.size || 64 * 1024), 0);
+  const afterStart = selectAssets(background.filter(file => !seen.has(normalizeAsset(file.name))), {
+    bytes: bytes - reserved, count: count - beforeStart.length,
+  });
+  return {beforeStart, afterStart};
+}
+
 export function commonAssets(files, phase) {
   return [...files].filter(([key]) => phase === 'catalog'
     ? /\.dbc$/.test(key) || /^(wow\.ini|myth\\.*\.json)$/.test(key)
@@ -118,7 +131,29 @@ export async function prefetchAssets(files, {base, signal, install, progress = (
 // Read-set hints are versioned URLs, not saves. Quota/private-mode failures only
 // disable this optimization. Never request a path not in the current index.
 const HINT_KEY = 'myth-survivors.asset-hints.v1';
-export function hintKey(request) { return `${request.data}|${request.kind === 'appearance' ? 'appearance' : `region-${request.region}-${request.cached_manifest ? 'effects' : 'map'}`}`; }
+export function hintScope(request) { return request.kind === 'appearance' ? 'appearance' : `region-${request.region}-${request.cached_manifest ? 'effects' : 'map'}`; }
+export function hintKey(request) { return `${request.data}|${hintScope(request)}`; }
+export function mergeHints(...groups) {
+  const names = new Map();
+  for (const group of groups) for (const name of group || []) {
+    if (typeof name !== 'string' || !name || name.length >= 512 || /[\0\r\n]/.test(name)) continue;
+    const key = normalizeAsset(name);
+    if (!names.has(key) && names.size < 4096) names.set(key, name);
+  }
+  return [...names.values()];
+}
+
+// Published names remain optional hints, scoped to the exact bundle and job.
+// Index resolution below remains the authority for spelling, size and existence.
+export function publishedHints(manifest, request) {
+  if (manifest?.schema_version !== 1 || !/^[a-f0-9]{64}$/.test(manifest.asset_version)) return [];
+  let version;
+  try { version = new URL(request.data).pathname.match(/\/packs\/([a-f0-9]{64})\/data\/?$/)?.[1]; }
+  catch { return []; }
+  if (version !== manifest.asset_version) return [];
+  const names = request.kind === 'startup' ? manifest.startup : manifest.workers?.[hintScope(request)];
+  return Array.isArray(names) ? mergeHints(names) : [];
+}
 export function readHints(key, storage) {
   try {
     storage ??= globalThis.localStorage;

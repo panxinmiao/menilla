@@ -1,4 +1,4 @@
-import {hintKey, readHints, saveHints} from './asset-prefetch.js';
+import {hintKey, readHints, saveHints, publishedHints, mergeHints} from './asset-prefetch.js';
 // A small credit window bounds Worker output without making each tiny texture
 // wait an entire display frame. A large single object occupies the window alone.
 export class AssetTransferWindow {
@@ -120,13 +120,13 @@ export class AssetReceivePump {
 }
 
 // Shared by map and wardrobe jobs; never stores game state or advances rules.
-export function installAssetWorkers(module, receiveScheduling) {
+export function installAssetWorkers(module, receiveScheduling, readSets) {
   if (!(module instanceof WebAssembly.Module)) throw new Error('Asset workers require a compiled WASM module');
   globalThis.__myth_asset_start = (request, receive) => {
     const descriptor = JSON.parse(request);
     globalThis.__myth_cancel_background_prefetch?.();
     const hintsKey = hintKey(descriptor);
-    descriptor.prefetch_names = readHints(hintsKey);
+    descriptor.prefetch_names = mergeHints(readHints(hintsKey), publishedHints(readSets, descriptor));
     request = JSON.stringify(descriptor);
     const summary = {kind: descriptor.kind, region: descriptor.region, cacheHit: descriptor.cached_manifest !== undefined, started: performance.now(), status: 'decoding', prepareMs: 0, decodeMs: 0, bytes: 0, payloads: 0, receiveMs: 0, maxReceiveMs: 0, byKind: {}, stages: {}};
     const records = globalThis.__myth_asset_stats ??= [];

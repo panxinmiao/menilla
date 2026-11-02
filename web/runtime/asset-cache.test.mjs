@@ -48,3 +48,18 @@ assert.equal(globalThis.__myth_asset_stats.at(-1).status, 'done');
 assert.equal(globalThis.__myth_asset_stats.at(-1).cacheHit, true);
 assert.equal(globalThis.__myth_asset_stats.at(-1).byKind.model, undefined);
 console.log('Cached-map Worker cancellation/retry contract passed (fresh FX/audio, isolated stale results).');
+
+// A first visit has no local hints. The verified published map seed still
+// reaches the same Worker request without changing its map/FX contract.
+const assetVersion = 'a'.repeat(64);
+const data = `https://example.test/packs/${assetVersion}/data`;
+installAssetWorkers(module, undefined, {schema_version:1,asset_version:assetVersion,
+  workers:{'region-0-map':['World\\Maps\\Test.adt']},
+});
+const seeded = globalThis.__myth_asset_start(JSON.stringify({kind:'map',data,region:0}), () => {});
+assert.deepEqual(JSON.parse(instances.at(-1).sent[0].request).prefetch_names,['World\\Maps\\Test.adt']);
+seeded.cancel();
+const differentRegion = globalThis.__myth_asset_start(JSON.stringify({kind:'map',data,region:1}), () => {});
+assert.deepEqual(JSON.parse(instances.at(-1).sent[0].request).prefetch_names,[]);
+differentRegion.cancel();
+console.log('Published first-visit readset reaches only the matching Worker scope.');
