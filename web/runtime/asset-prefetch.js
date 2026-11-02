@@ -61,20 +61,32 @@ export async function prefetchAssets(files, {base, signal, install, progress = (
       const controller = new AbortController();
       const cancelFile = () => controller.abort(abort.signal.reason);
       abort.signal.addEventListener('abort', cancelFile, {once: true});
-      const timer = setTimeout(() => controller.abort(new Error('Asset prefetch timed out')), timeoutMs);
+      let timer, reader;
+      // This bounds network inactivity, not total transfer time on slow links.
+      const refreshTimeout = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => controller.abort(new Error('Asset prefetch timed out')), timeoutMs);
+      };
+      const cancelReader = () => reader?.cancel(controller.signal.reason).catch(() => {});
+      controller.signal.addEventListener('abort', cancelReader, {once: true});
+      refreshTimeout();
       try {
         const url = file.url || assetUrl(base, file.name);
         const response = await fetcher(url, {signal: controller.signal, cache: 'default'});
         if (!response.ok) throw new Error(`Asset HTTP ${response.status}: ${file.name}`);
         if ((response.headers.get('content-type') || '').includes('text/html')) throw new Error('Asset response is HTML');
         const limit = Math.min(32 * MiB, file.size || MiB);
-        const reader = response.body.getReader();
+        controller.signal.throwIfAborted();
+        reader = response.body.getReader();
+        refreshTimeout();
         const chunks = [];
         let length = 0;
         for (;;) {
           controller.signal.throwIfAborted();
           const {value, done: ended} = await reader.read();
+          controller.signal.throwIfAborted();
           if (ended) break;
+          if (value.byteLength) refreshTimeout();
           length += value.byteLength;
           received += value.byteLength;
           if (length > limit || received > maxBytes) {
@@ -92,6 +104,8 @@ export async function prefetchAssets(files, {base, signal, install, progress = (
         progress({done, total: files.length, bytes});
       } finally {
         clearTimeout(timer); abort.signal.removeEventListener('abort', cancelFile);
+        controller.signal.removeEventListener('abort', cancelReader);
+        reader?.releaseLock();
       }
     }
   };

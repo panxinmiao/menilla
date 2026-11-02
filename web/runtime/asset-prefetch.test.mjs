@@ -73,3 +73,55 @@ test('unknown-size entries cannot exceed the aggregate prefetch budget', async (
   }), /budget/);
   assert.equal(installed,1);
 });
+
+test('slow downloads keep making progress beyond one idle timeout and install only when complete', async () => {
+  let chunk=0;
+  const events=[];
+  const stream=new ReadableStream({async pull(controller) {
+    await new Promise(resolve=>setTimeout(resolve,20));
+    controller.enqueue(Uint8Array.of(++chunk));
+    if(chunk===6)controller.close();
+  }});
+  const result=await prefetchAssets([{name:'login.mp3',size:6}], {
+    base:'https://example.test/data',timeoutMs:50,fetcher:async()=>new Response(stream),
+    install:(_url,bytes)=>{assert.deepEqual([...bytes],[1,2,3,4,5,6]);events.push('install');},
+    progress:()=>events.push('progress'),
+  });
+  assert.deepEqual(result,{done:1,bytes:6});
+  assert.deepEqual(events,['install','progress']);
+});
+
+test('empty chunks do not extend the idle timeout and stalled readers are cancelled', async () => {
+  let empties=0,cancelled,installed=0;
+  const stream=new ReadableStream({
+    start(controller){controller.enqueue(Uint8Array.of(1));},
+    async pull(controller){
+      if(empties===5)return new Promise(()=>{});
+      await new Promise(resolve=>setTimeout(resolve,10));
+      if(!cancelled){empties++;controller.enqueue(new Uint8Array());}
+    },
+    cancel(reason){cancelled=reason;},
+  });
+  await assert.rejects(prefetchAssets([{name:'stalled',size:2}], {
+    base:'https://example.test/data',timeoutMs:30,fetcher:async()=>new Response(stream),install:()=>installed++,
+  }),/Asset prefetch timed out/);
+  assert.match(cancelled.message,/Asset prefetch timed out/);
+  assert.ok(empties<5);
+  assert.equal(installed,0);
+});
+
+test('cancel interrupts a pending streamed read without installing or starting the next file', async () => {
+  const controller=new AbortController(),reason=new Error('cancel pending asset');
+  let cancelled,calls=0,installed=0;
+  const stream=new ReadableStream({pull(){return new Promise(()=>{});},cancel(value){cancelled=value;}});
+  const result=prefetchAssets([{name:'one',size:1},{name:'two',size:1}], {
+    base:'https://example.test/data',timeoutMs:1000,concurrency:1,signal:controller.signal,
+    fetcher:async()=>{calls++;return new Response(stream);},install:()=>installed++,
+  });
+  const rejected=assert.rejects(result,error=>error===reason);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(stream.locked);
+  controller.abort(reason);
+  await rejected;
+  assert.equal(cancelled,reason);assert.equal(calls,1);assert.equal(installed,0);
+});
