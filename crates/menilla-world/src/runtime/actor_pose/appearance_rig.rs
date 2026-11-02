@@ -118,19 +118,81 @@ impl PreparedAppearanceRig {
         );
         ensure!(
             appearance.model["validation"]["bones"].as_u64()
-                == Some(self.pose.skeleton.bones.len() as u64),
-            "Prepared body rig bone count differs from decoded body"
+                == Some(appearance.decoded.bones.len() as u64),
+            "Decoded appearance palette bone count differs from metadata"
         );
-        for i in 0..self.pose.skeleton.bones.len() {
+        // Live equipment palettes append their own bones after the authored body.
+        // The source skeleton identifies the body; validation.bones counts the
+        // complete published palette, including attachment anchors and items.
+        let body_count = self.pose.skeleton.bones.len();
+        ensure!(
+            appearance.model["source_skeleton"]["bones"]
+                .as_array()
+                .is_some_and(|bones| bones.len() == body_count),
+            "Prepared body rig bone count differs from authored body"
+        );
+        for (i, source) in self.pose.skeleton.bones.iter().enumerate() {
             ensure!(
                 appearance
                     .decoded
                     .bones
-                    .iter()
-                    .any(|bone| bone.name == format!("m2_bone_{i}")),
-                "Decoded appearance lacks prepared source bone {i}"
+                    .get(i)
+                    .is_some_and(|bone| bone.name == format!("m2_bone_{i}")
+                        && bone.parent == usize::try_from(source.parent).ok()),
+                "Decoded appearance differs from prepared source bone {i}"
             );
         }
+        let mut palette_end = body_count;
+        for (i, attachment) in appearance.model["appearance"]["attachments"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            if attachment["requires_live_palette"] != true {
+                continue;
+            }
+            let index = |name: &str| -> Result<usize> {
+                attachment[name]
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .with_context(|| format!("Prepared equipment palette {i} lacks {name}"))
+            };
+            let anchor = index("palette_anchor")?;
+            let start = index("palette_bone_start")?;
+            let count = index("palette_bone_count")?;
+            let parent = index("bone")?;
+            let end = start
+                .checked_add(count)
+                .context("Equipment palette overflow")?;
+            ensure!(
+                anchor == palette_end
+                    && anchor.checked_add(1) == Some(start)
+                    && count > 0
+                    && parent < body_count
+                    && end <= appearance.decoded.bones.len(),
+                "Prepared equipment palette {i} is missing or overlaps the body"
+            );
+            let bone = &appearance.decoded.bones[anchor];
+            ensure!(
+                bone.name == format!("wow_attachment_root_{i}") && bone.parent == Some(parent),
+                "Prepared equipment palette {i} has a different attachment anchor"
+            );
+            for (j, bone) in appearance.decoded.bones[start..end].iter().enumerate() {
+                ensure!(
+                    bone.name == format!("m2_bone_{}", start + j)
+                        && bone.parent.is_some_and(
+                            |parent| parent == anchor || (start..end).contains(&parent)
+                        ),
+                    "Prepared equipment palette {i} has an invalid source bone {j}"
+                );
+            }
+            palette_end = end;
+        }
+        ensure!(
+            palette_end == appearance.decoded.bones.len(),
+            "Decoded appearance contains an undeclared equipment palette"
+        );
         Ok(())
     }
 

@@ -37,6 +37,7 @@
     "World source frame serial and actual root affine identify a cached audio result; released/rebuilt root drops that result",
     "Unavailable authored bounds or canonical room queries remain unavailable and expose the existing source binding error",
     "Raw event markers are carried once by ModelSourceInfo independently of animation trigger timestamps; PreparedAppearanceRig derives its endpoint inputs from that existing model payload, without a second Worker marker schema",
-    "The original full-rig Worker path was unused by production and is replaced by compact model-backed transport"
+    "The original full-rig Worker path was unused by production and is replaced by compact model-backed transport",
+    "Prepared appearance validation distinguishes the authored source_skeleton body prefix from validation.bones, which counts the complete decoded palette; live equipment anchors, declared bone ranges and body parents are checked without flattening or discarding the authored item rig"
   ]
 }
