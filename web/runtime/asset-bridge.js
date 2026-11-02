@@ -1,4 +1,4 @@
-import {hintKey, readHints, saveHints, publishedHints, mergeHints} from './asset-prefetch.js';
+import {hintKey, readHints, saveHints, publishedHints, publishedBundles, mergeHints} from './asset-prefetch.js';
 // A small credit window bounds Worker output without making each tiny texture
 // wait an entire display frame. A large single object occupies the window alone.
 export class AssetTransferWindow {
@@ -127,6 +127,8 @@ export function installAssetWorkers(module, receiveScheduling, readSets) {
     globalThis.__myth_cancel_background_prefetch?.();
     const hintsKey = hintKey(descriptor);
     descriptor.prefetch_names = mergeHints(readHints(hintsKey), publishedHints(readSets, descriptor));
+    const bundles = publishedBundles(readSets, descriptor);
+    if (bundles) descriptor.bundles = bundles;
     request = JSON.stringify(descriptor);
     const summary = {kind: descriptor.kind, region: descriptor.region, cacheHit: descriptor.cached_manifest !== undefined, started: performance.now(), status: 'decoding', prepareMs: 0, decodeMs: 0, bytes: 0, payloads: 0, receiveMs: 0, maxReceiveMs: 0, byKind: {}, stages: {}};
     const records = globalThis.__myth_asset_stats ??= [];

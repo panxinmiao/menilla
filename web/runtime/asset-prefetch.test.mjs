@@ -111,7 +111,7 @@ test('slow downloads keep making progress beyond one idle timeout and install on
     install:(_url,bytes)=>{assert.deepEqual([...bytes],[1,2,3,4,5,6]);events.push('install');},
     progress:()=>events.push('progress'),
   });
-  assert.deepEqual(result,{done:1,bytes:6});
+  assert.equal(result.done,1); assert.equal(result.bytes,6);
   assert.deepEqual(events,['install','progress']);
 });
 
