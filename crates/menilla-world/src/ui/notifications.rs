@@ -37,6 +37,27 @@ pub struct Notifications {
 fn unit_event(script: &mut UiScript, event: &str, token: &str) {
     script.fire_event(event, vec![ScriptValue::Str(token.into())]);
 }
+fn publish_token(script: &mut UiScript, token: &str, state: Option<&UnitState>) {
+    if !matches!(token, "player" | "target") {
+        return;
+    }
+    // UnitBuff/UnitDebuff resolve GUIDs independently of UnitState getters.
+    // Merge these two owned bases, leaving world/group and known target hops.
+    let mut guids = script.unit_guids_view();
+    if token == "player" {
+        guids.player = state
+            .filter(|unit| unit.has_object)
+            .map_or(0, |unit| unit.guid);
+    } else {
+        guids.target = state.map_or(0, |unit| unit.guid);
+    }
+    if let Some(unit) = state.filter(|unit| unit.guid != 0 && unit.has_object) {
+        // UnitState carries no UNIT_FIELD_TARGET: retain a known hop, otherwise
+        // publish a held leaf without inventing the unit's combat target.
+        guids.held.entry(unit.guid).or_insert(0);
+    }
+    script.set_unit_guids(&guids);
+}
 impl Notifications {
     pub fn reset(&mut self) {
         *self = Self::default();
@@ -53,6 +74,7 @@ impl Notifications {
         let changed_target =
             token == "target" && old.map(|old| old.guid) != state.as_ref().map(|s| s.guid);
         let first = old.is_none();
+        publish_token(script, token, state.as_ref());
         let Some(state) = state else {
             script.set_unit(token, None);
             self.units.remove(token);
@@ -261,6 +283,8 @@ mod tests {
     fn first_publication_keeps_source_watch_order_then_only_the_changed_field_fires() {
         let (mut script, mut feed) = (script(), Notifications::default());
         feed.publish_unit(&mut script, "player", Some(unit()));
+        assert_eq!(script.unit_guids_view().player, 1);
+        assert_eq!(script.unit_guids_view().held.get(&1), Some(&0));
         feed.publish_xp(&mut script, 0, 5);
         assert_eq!(seen(&mut script), "UNIT_HEALTH:player,UNIT_MANA:player,UNIT_MAXHEALTH:player,UNIT_MAXMANA:player,UNIT_LEVEL:player,UNIT_FACTION:player,UNIT_DISPLAYPOWER:player,PLAYER_XP_UPDATE:player,PLAYER_XP_UPDATE:player");
         feed.publish_unit(&mut script, "player", Some(unit()));
@@ -277,17 +301,66 @@ mod tests {
     }
     #[test]
     fn target_selection_publishes_getters_without_inventing_level_edges() {
+        use benilla_ui::script::{AuraState, UnitGuids};
         let (mut script, mut feed) = (script(), Notifications::default());
+        let mut guids = UnitGuids {
+            player: 9,
+            mouseover: 77,
+            npc: 66,
+            party: [44, 0, 0, 0],
+            held: [(1, 42), (9, 88), (77, 0), (44, 55)].into(),
+            ..Default::default()
+        };
+        script.set_unit_guids(&guids);
+        script.set_unit_auras(
+            1,
+            Some(
+                vec![AuraState {
+                    spell_id: 123,
+                    icon: Some("source-target-icon".into()),
+                    ..Default::default()
+                }]
+                .into(),
+            ),
+        );
+        script.run("local f=CreateFrame('Frame'); f:RegisterEvent('PLAYER_TARGET_CHANGED'); f:SetScript('OnEvent',function() target_icon_at_event=UnitDebuff('target',1) end)").unwrap();
         feed.publish_unit(&mut script, "target", None);
         assert!(seen(&mut script).is_empty());
         feed.publish_unit(&mut script, "target", Some(unit()));
         assert_eq!(seen(&mut script), "PLAYER_TARGET_CHANGED:nil");
+        guids.target = 1;
+        assert_eq!(script.unit_guids_view(), guids);
+        assert_eq!(
+            script
+                .eval::<String>("return target_icon_at_event")
+                .unwrap(),
+            "source-target-icon"
+        );
         let mut hurt = unit();
         hurt.health = 50;
         feed.publish_unit(&mut script, "target", Some(hurt));
         assert_eq!(seen(&mut script), "UNIT_HEALTH:target");
         feed.publish_unit(&mut script, "target", None);
         assert_eq!(seen(&mut script), "PLAYER_TARGET_CHANGED:nil");
+        guids.target = 0;
+        assert_eq!(script.unit_guids_view(), guids);
+        assert_eq!(
+            script
+                .eval::<Option<String>>("return target_icon_at_event")
+                .unwrap(),
+            None
+        );
+        let mut player = unit();
+        player.guid = 9;
+        feed.publish_unit(&mut script, "player", Some(player));
+        assert_eq!(
+            script.unit_guids_view(),
+            guids,
+            "keep known descriptor target hops"
+        );
+        feed.publish_unit(&mut script, "player", None);
+        guids.player = 0;
+        assert_eq!(script.unit_guids_view(), guids);
     }
     #[test]
     fn cooldown_write_receipts_signal_in_source_order_and_natural_expiry_is_quiet() {

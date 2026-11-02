@@ -19,7 +19,15 @@
     {
       "path": "crates/benilla-ui/src/script/unit/mod.rs",
       "sha256": "fa127d2b9285c73b50dfa49f6a8087daa56acfde26b168f7b14512c3038f3f4c"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_aura/units.rs",
+      "sha256": "e25894a381025d6c35d7d322cb7d7bc882080827d6ae63d23deed2c8e1f361a4"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/unit/resolve.rs",
+      "sha256": "e0bb137441e59287b311ac712984043fdb4d6dbf46f56a9fed6f62db7fd914a7"
     }
   ],
-  "boundary": "Current host UnitState/XP values only, in fixed BRIDGE_IDS order. Target selection publishes getters then PLAYER_TARGET_CHANGED instead of fabricated descriptor writes. Actual timer-write revision facts flush ACTIONBAR_UPDATE_COOLDOWN before SPELL_UPDATE_COOLDOWN; natural expiry does not flush. Game retains snapshots, counters, game time, lifecycle and rules. The snapshot host carries no original packet stamps and preserves host publication order; it does not claim to recreate a realm lane journal."
+  "boundary": "Current host UnitState/XP values only, in fixed BRIDGE_IDS order. Player and target publication merges their GUID bases and actual held-object presence into the existing unit-token resolver before getters and events; unrelated world/group references and known descriptor target hops remain intact. UnitState has no UNIT_FIELD_TARGET, so a newly held unit is a leaf rather than a guessed target chain. Clearing selection clears only its GUID base, not a still-held world object. Target selection publishes getters then PLAYER_TARGET_CHANGED instead of fabricated descriptor writes. Actual timer-write revision facts flush ACTIONBAR_UPDATE_COOLDOWN before SPELL_UPDATE_COOLDOWN; natural expiry does not flush. Game retains snapshots, counters, game time, lifecycle and rules. The snapshot host carries no original packet stamps and preserves host publication order; it does not claim to recreate a realm lane journal."
 }
