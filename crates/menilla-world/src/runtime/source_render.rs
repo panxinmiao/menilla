@@ -5,6 +5,7 @@ use super::scene_state::{EnvironmentState, RenderSample, WorldLightSample};
 use super::source_visibility::LiveWorlds;
 use crate::runtime::wow_material_animation::{self, SourceLightingFrame, SourceLightingInputs};
 use menilla_assets::{
+    DecodedModel,
     model_lighting::ModelLightHeader,
     source_entity_light::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
@@ -12,10 +13,9 @@ use menilla_assets::{
     source_light_gpu::{SourceLightBindings, SourceLightPublication, SourceLightPublisher},
     source_wmo_portal::{CameraVerdict, PlacementId},
     source_world_lights::StaticM2LightInput,
-    DecodedModel,
 };
 use myth::{math::Vec3A, prelude::*};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Weak},
@@ -23,6 +23,7 @@ use std::{
 mod carried;
 mod effect_statics;
 mod native_emitters;
+pub use native_emitters::Bindings as NativeEmitterBindings;
 
 const OPAQUE: u32 = 63;
 const INTERIOR_FOG: u32 = 1 << 30;
@@ -727,11 +728,7 @@ fn sync_static(
                 }
             },
         };
-        if shadowed {
-            0.2
-        } else {
-            0.6
-        }
+        if shadowed { 0.2 } else { 0.6 }
     };
     let base = OPAQUE | binding.probe_slot.map_or(0, |s| u32::from(s) << 6);
     binding.part.materials.publish_each(|batch, _| {

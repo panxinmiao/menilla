@@ -177,6 +177,22 @@ impl Bindings {
             .iter()
             .any(|m| m.lit && scene.node(m.root).is_some())
     }
+    /// Extract a standalone source model pane after its canonical pose writer.
+    /// The material-host cache stays private to the shared runtime.
+    pub fn append_frames(
+        &self,
+        scene: &Scene,
+        committed: Option<[f32; 3]>,
+        output: &mut Vec<NativeEmitterFrame>,
+    ) {
+        self.frames(
+            scene,
+            &wow_material_animation::HostSequences::new(scene),
+            committed,
+            output,
+        );
+    }
+
     pub(super) fn frames(
         &self,
         scene: &Scene,

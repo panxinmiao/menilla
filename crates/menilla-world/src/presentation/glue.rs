@@ -1,0 +1,202 @@
+//! Source ModelFFX camera and authored scene rig on Myth.
+//! Pinned benilla 03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3:
+//! portrait/glue_booth.rs (scene_rig, scene_light_blob, aim), framing.rs.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use anyhow::{Result, ensure};
+use benilla_formats::M2PortraitCamera;
+use menilla_assets::{
+    model_lighting::{
+        ModelLightHeader, PackedPointLight, Probe, pack_model_core_rows, prop_probe_coeffs,
+    },
+    source_world_lights::DecodedModelLight,
+    wow_to_myth,
+};
+use myth::prelude::*;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneFog {
+    pub rgb: [f32; 3],
+    pub near: f32,
+    pub far: f32,
+}
+
+pub struct SceneCamera {
+    pub camera: Camera,
+    pub world: Affine3A,
+    pub eye: Vec3,
+    pub target: Vec3,
+}
+
+/// Full pane aspect, source diagonal-angle law, authored roll and camera 0's
+/// still rig. `origin` is a shared scene translation, never a reframing.
+pub fn authored_camera(
+    record: &M2PortraitCamera,
+    aspect: f32,
+    origin: Vec3,
+) -> Result<SceneCamera> {
+    let eye = wow_to_myth(record.position) + origin;
+    let target = wow_to_myth(record.target) + origin;
+    ensure!(
+        aspect.is_finite()
+            && aspect > 0.
+            && eye.is_finite()
+            && target.is_finite()
+            && eye.distance_squared(target) > 0.
+            && record.roll.is_finite()
+            && record.fov.is_finite()
+            && record.fov > 0.
+            && record.near_clip.is_finite()
+            && record.near_clip > 0.
+            && record.far_clip.is_finite(),
+        "invalid authored glue camera"
+    );
+    let up = Quat::from_axis_angle((target - eye).normalize(), record.roll) * Vec3::Y;
+    let world = Affine3A::from_mat4(Mat4::look_at_rh(eye, target, up).inverse());
+    let vertical = record.fov / aspect.hypot(1.);
+    let mut camera = Camera::new_perspective(vertical.to_degrees(), aspect, record.near_clip);
+    camera.set_far(record.far_clip.max(1000.));
+    Ok(SceneCamera {
+        camera,
+        world,
+        eye,
+        target,
+    })
+}
+
+pub struct SceneLighting {
+    pub header: ModelLightHeader,
+    pub probe: Probe,
+    pub points: Vec<PackedPointLight>,
+}
+
+/// The source scene's own lamps: ambient sum, bone +Z directional lobes,
+/// committed point colours. All SH mathematics stays in the shared source fold.
+pub fn authored_lighting(
+    lights: &[DecodedModelLight],
+    fog: Option<SceneFog>,
+    origin: Vec3,
+) -> SceneLighting {
+    let mut ambient = [0.; 3];
+    let mut lobes = Vec::new();
+    let mut points = Vec::new();
+    for light in lights.iter().map(|l| &l.def) {
+        for (a, c) in ambient.iter_mut().zip(light.ambient_color) {
+            *a += c * light.ambient_intensity;
+        }
+        let color = light.diffuse_color.map(|c| c * light.diffuse_intensity);
+        if light.is_point() {
+            points.push(PackedPointLight {
+                rows: [
+                    (wow_to_myth(light.position) + origin)
+                        .extend(1e6)
+                        .to_array(),
+                    [color[0], color[1], color[2], 0.],
+                ],
+            });
+        } else {
+            lobes.push((wow_to_myth(light.bone_z), color));
+        }
+    }
+    let mut header = ModelLightHeader {
+        rows: [[0.; 4]; menilla_assets::model_lighting::LIGHT_HEADER_ROWS],
+    };
+    pack_model_core_rows(&mut header.rows, ambient, [0.; 3], Vec3::NEG_Y);
+    let span = fog.unwrap_or(SceneFog {
+        rgb: [0.; 3],
+        near: 0.,
+        far: 1.,
+    });
+    header.rows[3] = [0., 0., 0., 20.];
+    header.rows[4] = [
+        span.rgb[0],
+        span.rgb[1],
+        span.rgb[2],
+        if fog.is_some() { 1. } else { 0. },
+    ];
+    header.rows[5] = [span.near, span.far, 0., 10_000.];
+    header.rows[19][3] = 1.;
+    header.rows[20][0] = points.len() as f32;
+    SceneLighting {
+        header,
+        probe: prop_probe_coeffs(ambient, &lobes),
+        points,
+    }
+}
+
+/// Read the pane's actual XML fog through the shared XML number/colour laws.
+#[cfg(feature = "ui")]
+pub fn pane_fog(xml: &str, pane_name: &str) -> Result<Option<SceneFog>> {
+    use benilla_ui::{
+        color::Rgba8,
+        framexml::{Element, TopLevel},
+        script::s_str_to_float,
+    };
+    fn find<'a>(el: &'a Element, name: &str) -> Option<&'a Element> {
+        if el.name() == Some(name) {
+            return Some(el);
+        }
+        el.children.iter().find_map(|child| find(child, name))
+    }
+    let document = benilla_ui::framexml::parse(xml)?;
+    let pane = document
+        .items
+        .iter()
+        .find_map(|item| match item {
+            TopLevel::Instance(el) => find(el, pane_name),
+            _ => None,
+        })
+        .ok_or_else(|| anyhow::anyhow!("glue pane {pane_name} absent"))?;
+    let Some(color) = pane
+        .children
+        .iter()
+        .filter(|el| el.tag.eq_ignore_ascii_case("FogColor"))
+        .last()
+    else {
+        return Ok(None);
+    };
+    let channel = |name: &str, default| {
+        color
+            .attr(name)
+            .filter(|v| !v.is_empty())
+            .map_or(default, s_str_to_float)
+    };
+    let packed = Rgba8::pack(
+        channel("r", 0.),
+        channel("g", 0.),
+        channel("b", 0.),
+        channel("a", 1.),
+    );
+    let distance = |name, default| {
+        pane.attr(name)
+            .filter(|v| !v.is_empty())
+            .map_or(default, |v| (s_str_to_float(v) as f32).max(0.))
+    };
+    Ok(Some(SceneFog {
+        rgb: [packed.r, packed.g, packed.b].map(|v| f32::from(v) / 255.),
+        near: distance("fogNear", 0.),
+        far: distance("fogFar", 1.),
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn authored_camera_keeps_source_axes_roll_and_full_pane_diagonal_opening() {
+        let record = M2PortraitCamera {
+            fov: 1.2,
+            near_clip: 0.2,
+            far_clip: 27.8,
+            position: [10., 2., 3.],
+            target: [0., 2., 3.],
+            roll: 0.3,
+        };
+        let frame = authored_camera(&record, 16. / 9., Vec3::Y * 5000.).unwrap();
+        assert_eq!(frame.eye, Vec3::new(-2., 5003., -10.));
+        assert!((frame.camera.fov() - 1.2 / (16_f32 / 9.).hypot(1.)).abs() < 1e-6);
+        assert_eq!(frame.camera.far(), 1000.);
+        let forward = (frame.target - frame.eye).normalize();
+        let up = Quat::from_axis_angle(forward, 0.3) * Vec3::Y;
+        assert!(frame.world.transform_vector3(Vec3::Y).distance(up) < 1e-5);
+    }
+}

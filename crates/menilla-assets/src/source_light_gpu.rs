@@ -7,16 +7,16 @@
 //! partial dirty span. It never republishes that buffer merely for a new frame.
 use std::{collections::HashMap, sync::Arc};
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use glam::Vec3;
 use myth::resources::SharedBuffer;
 
 use crate::{
     model_lighting::{
-        pack_point_lights, ModelLightHeader, Probe, WorldPointLight, LIGHT_HEADER_ROWS,
-        MAX_POINT_LIGHTS,
+        LIGHT_HEADER_ROWS, MAX_POINT_LIGHTS, ModelLightHeader, PackedPointLight, Probe,
+        WorldPointLight, pack_point_lights,
     },
-    source_prop_light::{publish_prop_probes, PropProbeExtract, PropProbeSlot, PropProbes},
+    source_prop_light::{PropProbeExtract, PropProbeSlot, PropProbes, publish_prop_probes},
 };
 
 pub const SOURCE_FRAME_ROWS: usize = LIGHT_HEADER_ROWS + 2 * MAX_POINT_LIGHTS;
@@ -170,6 +170,32 @@ impl SourceLightPublisher {
         );
         let mut header = *header;
         let points = pack_point_lights(&mut header, camera, lights);
+        self.publish_prepacked_frame(&header, &points)
+    }
+
+    /// Publish an already committed source view table. Glue panes commit their
+    /// authored points directly (raw colour, 1e6 range), without the world's
+    /// camera-distance admission pass. This shares the same probe ownership and
+    /// GPU publication as world frames; callers retain the source row contract.
+    pub fn publish_prepacked_frame(
+        &mut self,
+        header: &ModelLightHeader,
+        points: &[PackedPointLight],
+    ) -> Result<SourceLightPublication> {
+        ensure!(
+            header.rows.iter().flatten().all(|x| x.is_finite())
+                && points
+                    .iter()
+                    .flat_map(|p| p.rows.iter().flatten())
+                    .all(|x| x.is_finite()),
+            "nonfinite committed source frame"
+        );
+        ensure!(
+            points.len() <= MAX_POINT_LIGHTS,
+            "source point table overflow"
+        );
+        let mut header = *header;
+        header.rows[20][0] = points.len() as f32;
         let mut rows = vec![[0.0f32; 4]; SOURCE_FRAME_ROWS];
         rows[..LIGHT_HEADER_ROWS].copy_from_slice(&header.rows);
         for (i, light) in points.iter().enumerate() {
