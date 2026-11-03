@@ -34,7 +34,9 @@ pub struct StageSeat {
     pub scale: f32,
 }
 
-/// Source attachment_point + stage_frame: bind pivot/offset for the point,
+/// Source build_attachments + attachment_point + stage_frame: attachment
+/// positions are absolute model coordinates. The loader subtracts the bone
+/// pivot to form a local offset, and attachment_point adds that pivot back.
 /// global-only constant bone frame at t=0 for rotation and uniform scale.
 /// The character adds its local select yaw; the backdrop itself never turns.
 pub fn authored_seat(
@@ -46,8 +48,7 @@ pub fn authored_seat(
         .iter()
         .find(|a| a.id == id)
         .ok_or_else(|| anyhow::anyhow!("glue attachment {id} missing"))?;
-    let bone = rig
-        .skeleton
+    rig.skeleton
         .bones
         .get(usize::from(attachment.bone))
         .ok_or_else(|| anyhow::anyhow!("glue attachment {id} bone missing"))?;
@@ -57,9 +58,7 @@ pub fn authored_seat(
     let basis = menilla_assets::source_pose::basis();
     let frame = basis * palette[usize::from(attachment.bone)] * basis.inverse();
     let (scale, rotation, _) = frame.to_scale_rotation_translation();
-    let position = wow_to_myth(
-        (Vec3::from_array(bone.pivot) + Vec3::from_array(attachment.position)).to_array(),
-    );
+    let position = wow_to_myth(attachment.position);
     ensure!(
         position.is_finite() && rotation.is_finite() && scale.is_finite() && scale.x > 0.,
         "invalid glue seat frame"
@@ -273,7 +272,7 @@ mod tests {
             &[M2Attachment {
                 id: 0,
                 bone: 0,
-                position: [0.1, 0., 0.],
+                position: [1.1, 2., 3.],
             }],
             0,
         )

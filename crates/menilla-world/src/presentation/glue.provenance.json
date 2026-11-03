@@ -6,9 +6,10 @@
     "crates/benilla-app/src/portrait/framing.rs": "e61a8856f20966d8f5d96dbb52c17e8dfc03f5e0dd1544d465d0b96fec2f2a7c",
     "crates/benilla-app/src/ui_script/glue_scene.rs": "9f1bbba58b4cf6dfbfb0186747bd2f2645aa37f77285e10f9150471f395d9280",
     "crates/benilla-world/src/lighting/blob.rs": "0f08bf5f46c2f8ff4dc8cb2d2906fd7393318326b978eb3beb8e7be0460170a3",
-    "crates/benilla-ui/src/loader/widgets.rs": "77207a6a2623f2b81da819707ddd048e3000e7d8cde4037d7142837a7015938d"
+    "crates/benilla-ui/src/loader/widgets.rs": "77207a6a2623f2b81da819707ddd048e3000e7d8cde4037d7142837a7015938d",
+    "crates/benilla-assets/src/model.rs": "b296369c0e6bde9d5a211781d179d4209049a4138e6da5f371fdf9efa1c8f1e2"
   },
   "binding": "Original source-authored ModelFFX camera, diagonal FOV, roll, scene-light fold and XML fog. Existing canonical offworld pose, material animation and native emitter runtime remain the only animation/effect owners.",
   "boundary": "No game rules, account handling, save state or MPQ I/O. Host supplies prepared authored facts and visibility.",
-  "character_select": "GlueParent race backdrop selection, attachment 0 bind point and global-only stage frame (rotation plus uniform scale), source select yaw 0. Body, stage and owned effects share camera 0, scene clock and authored rig. SetCharSelectBackground selects unfogged filling."
+  "character_select": "GlueParent race backdrop selection; raw M2 attachment 0 absolute model point (build_attachments subtracts pivot, attachment_point adds it back); global-only stage frame rotation and uniform scale, source select yaw 0. Body/stage/effects share camera 0, clock and authored rig. SetCharSelectBackground selects unfogged filling."
 }
