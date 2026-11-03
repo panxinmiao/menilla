@@ -3,7 +3,7 @@
 //! portrait/glue_booth.rs (scene_rig, scene_light_blob, aim), framing.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use anyhow::{Result, ensure};
-use benilla_formats::M2PortraitCamera;
+use benilla_formats::{M2Attachment, M2PortraitCamera};
 use menilla_assets::{
     model_lighting::{
         ModelLightHeader, PackedPointLight, Probe, pack_model_core_rows, prop_probe_coeffs,
@@ -12,6 +12,64 @@ use menilla_assets::{
     wow_to_myth,
 };
 use myth::prelude::*;
+
+/// GlueParent.lua's source race backdrop selection, including its shared
+/// Gnome/Dwarf and Troll/Orc stages. These are model files, not map scenery.
+pub fn character_select_scene(race_id: u8) -> Result<&'static str> {
+    Ok(match race_id {
+        1 => r"Interface\Glues\Models\UI_Human\UI_Human.m2",
+        2 | 8 => r"Interface\Glues\Models\UI_Orc\UI_Orc.m2",
+        3 | 7 => r"Interface\Glues\Models\UI_Dwarf\UI_Dwarf.m2",
+        4 => r"Interface\Glues\Models\UI_NightElf\UI_NightElf.m2",
+        5 => r"Interface\Glues\Models\UI_Scourge\UI_Scourge.m2",
+        6 => r"Interface\Glues\Models\UI_Tauren\UI_Tauren.m2",
+        _ => anyhow::bail!("unsupported character-select race {race_id}"),
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StageSeat {
+    pub position: Vec3,
+    pub rotation: Quat,
+    pub scale: f32,
+}
+
+/// Source attachment_point + stage_frame: bind pivot/offset for the point,
+/// global-only constant bone frame at t=0 for rotation and uniform scale.
+/// The character adds its local select yaw; the backdrop itself never turns.
+pub fn authored_seat(
+    rig: &menilla_assets::PreparedRig,
+    attachments: &[M2Attachment],
+    id: u16,
+) -> Result<StageSeat> {
+    let attachment = attachments
+        .iter()
+        .find(|a| a.id == id)
+        .ok_or_else(|| anyhow::anyhow!("glue attachment {id} missing"))?;
+    let bone = rig
+        .skeleton
+        .bones
+        .get(usize::from(attachment.bone))
+        .ok_or_else(|| anyhow::anyhow!("glue attachment {id} bone missing"))?;
+    let mut locals = menilla_assets::source_pose::rest_locals(&rig.skeleton);
+    menilla_assets::source_pose::apply_globals(&mut locals, &rig.globals, 0.);
+    let palette = menilla_assets::source_pose::compose(&rig.skeleton, &locals)?;
+    let basis = menilla_assets::source_pose::basis();
+    let frame = basis * palette[usize::from(attachment.bone)] * basis.inverse();
+    let (scale, rotation, _) = frame.to_scale_rotation_translation();
+    let position = wow_to_myth(
+        (Vec3::from_array(bone.pivot) + Vec3::from_array(attachment.position)).to_array(),
+    );
+    ensure!(
+        position.is_finite() && rotation.is_finite() && scale.is_finite() && scale.x > 0.,
+        "invalid glue seat frame"
+    );
+    Ok(StageSeat {
+        position,
+        rotation,
+        scale: scale.x,
+    })
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneFog {
@@ -181,6 +239,52 @@ pub fn pane_fog(xml: &str, pane_name: &str) -> Result<Option<SceneFog>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn attachment_zero_keeps_the_stage_global_rotation_and_uniform_scale() {
+        use benilla_formats::{GlobalSeqBone, GlobalSeqChannel, Skeleton, SkeletonBone};
+        let rotation = Quat::from_rotation_z((-16.5_f32).to_radians()).to_array();
+        let rig = menilla_assets::PreparedRig {
+            skeleton: Skeleton {
+                bones: vec![SkeletonBone {
+                    parent: -1,
+                    pivot: [1., 2., 3.],
+                    key_bone: -1,
+                    billboard: None,
+                    parent_arm: None,
+                }],
+            },
+            globals: vec![GlobalSeqBone {
+                bone: 0,
+                translation: None,
+                rotation: Some(GlobalSeqChannel {
+                    period_ms: 1000,
+                    keys: vec![(0, rotation), (1000, rotation)],
+                }),
+                scale: Some(GlobalSeqChannel {
+                    period_ms: 1000,
+                    keys: vec![(0, [0.97; 3]), (1000, [0.97; 3])],
+                }),
+            }],
+            animations: std::sync::Arc::new(vec![]),
+            names: std::collections::BTreeMap::new(),
+        };
+        let seat = authored_seat(
+            &rig,
+            &[M2Attachment {
+                id: 0,
+                bone: 0,
+                position: [0.1, 0., 0.],
+            }],
+            0,
+        )
+        .unwrap();
+        assert!(seat.position.distance(Vec3::new(-2., 3., -1.1)) < 1e-6);
+        assert!((seat.scale - 0.97).abs() < 1e-6);
+        assert!(
+            seat.rotation
+                .abs_diff_eq(Quat::from_rotation_y((-16.5_f32).to_radians()), 1e-5)
+        );
+    }
     #[test]
     fn authored_camera_keeps_source_axes_roll_and_full_pane_diagonal_opening() {
         let record = M2PortraitCamera {

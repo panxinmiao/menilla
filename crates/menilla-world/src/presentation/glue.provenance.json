@@ -9,5 +9,6 @@
     "crates/benilla-ui/src/loader/widgets.rs": "77207a6a2623f2b81da819707ddd048e3000e7d8cde4037d7142837a7015938d"
   },
   "binding": "Original source-authored ModelFFX camera, diagonal FOV, roll, scene-light fold and XML fog. Existing canonical offworld pose, material animation and native emitter runtime remain the only animation/effect owners.",
-  "boundary": "No game rules, account handling, save state or MPQ I/O. Host supplies prepared authored facts and visibility."
+  "boundary": "No game rules, account handling, save state or MPQ I/O. Host supplies prepared authored facts and visibility.",
+  "character_select": "GlueParent race backdrop selection, attachment 0 bind point and global-only stage frame (rotation plus uniform scale), source select yaw 0. Body, stage and owned effects share camera 0, scene clock and authored rig. SetCharSelectBackground selects unfogged filling."
 }

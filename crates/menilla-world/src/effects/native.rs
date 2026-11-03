@@ -3,12 +3,12 @@
 //! assets or advances a second skeleton. Integration and drawing reuse the same
 //! source kernels as the independent viewer.
 use super::{
-    geometry, kernel, lighting, model_key, pose, recursive, ride,
-    simulation::{particle_batch, ribbon_batch, simulate_pool, simulate_trail, Pool, Trail},
-    EffectPolicy, FxFrame, FxTexture, NativeEmitterFrame, OwnerKind, SourceEffectFrame,
+    EffectPolicy, FxFrame, FxTexture, NativeEmitterFrame, OwnerKind, SourceEffectFrame, geometry,
+    kernel, lighting, model_key, pose, recursive, ride,
+    simulation::{Pool, Trail, particle_batch, ribbon_batch, simulate_pool, simulate_trail},
 };
 use crate::runtime::scene_state::SourceSceneState;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::{self as bf, Chain};
 use menilla_assets::source_wmo_portal::body::UnitRoomClaim;
 use myth::prelude::{Mat4, NodeHandle, Vec3};
@@ -229,6 +229,13 @@ struct Host {
     visible: bool,
 }
 
+/// Parked model owners keep the original pools, RNG and clocks. This opaque
+/// state borrows no scene or asset buffers; the same prepared runtime restores
+/// it after a view transaction. Dropping it destroys those owners normally.
+pub struct NativeHostState {
+    hosts: BTreeMap<String, Host>,
+}
+
 /// CPU owner only. Its frames are merged into the caller's existing shared
 /// texture bank and world passes, preserving one globally sorted effect lane.
 pub struct NativeEffectsRuntime {
@@ -339,6 +346,37 @@ impl NativeEffectsRuntime {
     }
     pub fn clear_hosts(&mut self) {
         self.hosts.clear();
+        self.clear_draw_frames();
+    }
+
+    /// Keep only actual live pane owners while a host clears its world/run.
+    /// Missing owners still die; hidden owners keep their existing pools.
+    pub fn retain_hosts(&mut self, keys: &[String]) {
+        self.hosts.retain(|key, _| keys.contains(key));
+        self.clear_draw_frames();
+    }
+
+    /// Move the current owners out without resampling or restarting anything.
+    pub fn park_hosts(&mut self) -> NativeHostState {
+        let hosts = std::mem::take(&mut self.hosts);
+        self.clear_draw_frames();
+        NativeHostState { hosts }
+    }
+
+    /// Replace a transaction's owners with the exact parked source state.
+    pub fn restore_hosts(&mut self, state: NativeHostState) {
+        self.hosts = state.hosts;
+        self.serial = self.serial.max(
+            self.hosts
+                .values()
+                .map(|host| host.serial)
+                .max()
+                .unwrap_or(0),
+        );
+        self.clear_draw_frames();
+    }
+
+    fn clear_draw_frames(&mut self) {
         self.far.batches.clear();
         self.near.batches.clear();
         self.last_far_batches = 0;
@@ -631,5 +669,73 @@ impl NativeEffectsRuntime {
                 "ribbon_edges":h.trails.iter().map(|t|t.edges.len()).sum::<usize>(),
                 "births":h.births
             })).collect::<Vec<_>>()})
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    // An already-live owner: this test exercises ownership, not an emitter
+    // parser or a second particle simulator.
+    fn live_host(serial: u64, age: f32) -> Host {
+        let mut pool = Pool::default();
+        pool.fraction = 0.625;
+        pool.particles.push(kernel::Particle {
+            position: Vec3::new(1., 2., 3.),
+            velocity: Vec3::Y,
+            age: 0.375,
+            life: 2.,
+            phase: 7,
+            fresh: false,
+            rotation: myth::prelude::Quat::IDENTITY,
+            angular_velocity: Vec3::ZERO,
+        });
+        Host {
+            serial,
+            model: Arc::new(NativeEffectModel {
+                path: "pane.m2".into(),
+                bounds: None,
+                idle: None,
+                sequences: vec![],
+                emitters: vec![],
+                ribbons: vec![],
+            }),
+            age,
+            pools: vec![pool],
+            trails: vec![],
+            rng: vec![0x9123],
+            room: None,
+            ride: None,
+            births: 9,
+            dropped: 2,
+            visible: false,
+        }
+    }
+
+    #[test]
+    fn parked_pane_preserves_live_pool_and_progress_while_world_owners_are_reclaimed() {
+        let mut runtime = NativeEffectsRuntime::default();
+        runtime.hosts.insert("pane".into(), live_host(3, 4.5));
+        runtime.hosts.insert("world".into(), live_host(4, 8.));
+        runtime.serial = 4;
+        let allocation = runtime.hosts["pane"].pools[0].particles.as_ptr();
+        runtime.retain_hosts(&["pane".into()]);
+        assert!(!runtime.hosts.contains_key("world"));
+        let parked = runtime.park_hosts();
+        assert!(runtime.hosts.is_empty());
+        // A different scene can run, then be discarded on rollback.
+        runtime.hosts.insert("new scene".into(), live_host(12, 1.));
+        runtime.serial = 12;
+        runtime.restore_hosts(parked);
+        assert_eq!(runtime.hosts.len(), 1);
+        let resumed = &runtime.hosts["pane"];
+        assert_eq!(resumed.age, 4.5);
+        assert_eq!(resumed.births, 9);
+        assert_eq!(resumed.rng, [0x9123]);
+        assert_eq!(resumed.pools[0].particles.as_ptr(), allocation);
+        assert_eq!(resumed.pools[0].particles[0].age, 0.375);
+        assert_eq!(resumed.pools[0].fraction, 0.625);
+        assert_eq!(runtime.serial, 12);
     }
 }
