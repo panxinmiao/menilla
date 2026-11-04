@@ -47,7 +47,7 @@ pub(super) struct Gpu {
     character_group: Option<wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
     player_group: Option<wgpu::BindGroup>,
-    vertices: wgpu::Buffer,
+    vertices: Option<wgpu::Buffer>,
     vertex_capacity: u64,
     shader: wgpu::ShaderModule,
     pipelines: HashMap<(BlendMode, wgpu::TextureFormat), wgpu::RenderPipeline>,
@@ -148,14 +148,45 @@ impl RenderData {
         bb: GraphBlackboard,
         gamma_source: Option<TextureNodeId>,
     ) -> GraphBlackboard {
+        self.wire_target(graph, bb, gamma_source, None, false)
+    }
+    /// Prepare the same source-gamma backdrop in a sampleable intermediate.
+    /// This also executes when there are no UI draws. The presentation surface
+    /// remains untouched and is never sampled, including native swap chains.
+    pub fn wire_background<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+    ) -> GraphBlackboard {
+        let target = layered_background_desc(graph.texture_desc(bb.surface_out));
+        self.wire_target(graph, bb, None, Some(target), true)
+    }
+    /// Composite a prepared backdrop even when the overlay contains no quads.
+    /// A tooltip disappearing must not discard the UI already painted beneath it.
+    pub fn wire_composite<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        gamma_source: Option<TextureNodeId>,
+    ) -> GraphBlackboard {
+        self.wire_target(graph, bb, gamma_source, None, true)
+    }
+    fn wire_target<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        gamma_source: Option<TextureNodeId>,
+        intermediate: Option<TextureDesc>,
+        force_background: bool,
+    ) -> GraphBlackboard {
         let Some(source) = gamma_source.or(bb.scene_color) else {
             return bb;
         };
         // A source FFX ground still needs the final decode when HUD is hidden.
-        if self.draws.is_empty() && gamma_source.is_none() {
+        if self.draws.is_empty() && gamma_source.is_none() && !force_background {
             return bb;
         }
-        let out = graph.texture_desc(bb.surface_out);
+        let out = intermediate.unwrap_or_else(|| graph.texture_desc(bb.surface_out));
         self.size = (out.size.width, out.size.height);
         // Pinned ui_pass/ui_gamma: UI blends and clamps in gamma bytes at
         // every write, including the FFX backdrop's initial combine.
@@ -172,7 +203,11 @@ impl RenderData {
                     wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 ),
             );
-            let target = builder.replace_texture(bb.surface_out, "WoW UI presentation");
+            let target = if intermediate.is_some() {
+                builder.create_texture("WoW UI sampleable backdrop", out)
+            } else {
+                builder.replace_texture(bb.surface_out, "WoW UI presentation")
+            };
             (
                 WowUiNode {
                     pass: render,
@@ -190,6 +225,61 @@ impl RenderData {
             surface_out: target,
             ..bb
         }
+    }
+}
+
+fn layered_background_desc(mut surface: TextureDesc) -> TextureDesc {
+    surface.usage |= wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+    surface
+}
+
+/// The stock UI writes gamma bytes to ordinary Unorm targets. An sRGB view
+/// decodes those bytes on sampling; float targets store the explicit decode.
+pub fn presentation_sample_is_gamma(format: wgpu::TextureFormat) -> bool {
+    !format.is_srgb()
+        && !matches!(
+            format,
+            wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::Rgba32Float
+        )
+}
+
+#[cfg(test)]
+mod layered_background_tests {
+    use super::*;
+    #[test]
+    fn a_layered_backdrop_is_sampleable_and_preserves_the_present_target_format() {
+        for format in [
+            wgpu::TextureFormat::Bgra8UnormSrgb,
+            wgpu::TextureFormat::Rgba8Unorm,
+            wgpu::TextureFormat::Rgba16Float,
+        ] {
+            let surface =
+                TextureDesc::new_2d(960, 640, format, wgpu::TextureUsages::RENDER_ATTACHMENT);
+            let intermediate = layered_background_desc(surface);
+            assert_eq!(intermediate.format, format);
+            assert_eq!(intermediate.size, surface.size);
+            assert!(intermediate.usage.contains(
+                wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::RENDER_ATTACHMENT
+            ));
+        }
+        assert!(!presentation_sample_is_gamma(
+            wgpu::TextureFormat::Bgra8UnormSrgb
+        ));
+        assert!(!presentation_sample_is_gamma(
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        ));
+        assert!(!presentation_sample_is_gamma(
+            wgpu::TextureFormat::Rgba16Float
+        ));
+        assert!(!presentation_sample_is_gamma(
+            wgpu::TextureFormat::Rgba32Float
+        ));
+        assert!(presentation_sample_is_gamma(
+            wgpu::TextureFormat::Bgra8Unorm
+        ));
+        assert!(presentation_sample_is_gamma(
+            wgpu::TextureFormat::Rgba8Unorm
+        ));
     }
 }
 
@@ -358,7 +448,9 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             });
         }
         let mask_id = self.pass.minimap_mask.unwrap_or(0);
-        if gpu.mask_group.as_ref().is_none_or(|(id, _)| *id != mask_id) {
+        if !self.pass.draws.is_empty()
+            && gpu.mask_group.as_ref().is_none_or(|(id, _)| *id != mask_id)
+        {
             let view = gpu.textures[mask_id]
                 ._texture
                 .create_view(&Default::default());
@@ -487,16 +579,16 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
         let bytes = bytemuck::cast_slice(&vertices);
         if bytes.len() as u64 > gpu.vertex_capacity {
             gpu.vertex_capacity = (bytes.len() as u64).next_power_of_two();
-            gpu.vertices = ctx.device.create_buffer(&wgpu::BufferDescriptor {
+            gpu.vertices = Some(ctx.device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("WoW UI vertices"),
                 size: gpu.vertex_capacity,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
-            });
+            }));
         }
         if !bytes.is_empty() {
             ctx.queue_writes
-                .write_unmanaged_buffer(&gpu.vertices, 0, bytes);
+                .write_unmanaged_buffer(gpu.vertices.as_ref().unwrap(), 0, bytes);
         }
         gpu.source_group = Some(sample_group(
             ctx.device,
@@ -566,7 +658,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 multiview_mask: None,
             });
             pass.set_pipeline(gpu.minimap_pipeline.as_ref().unwrap());
-            pass.set_vertex_buffer(0, gpu.vertices.slice(..));
+            pass.set_vertex_buffer(0, gpu.vertices.as_ref().unwrap().slice(..));
             pass.set_bind_group(1, &gpu.mask_group.as_ref().unwrap().1, &[]);
             for (i, draw) in self.pass.minimap_draws.iter().enumerate() {
                 pass.set_bind_group(0, &gpu.map_groups[&draw.texture], &[]);
@@ -585,8 +677,12 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             p.set_pipeline(&gpu.copy_pipelines[&(self.source_is_gamma, self.gamma_format)]);
             p.set_bind_group(0, gpu.source_group.as_ref().unwrap(), &[]);
             p.draw(0..3, 0..1);
-            p.set_vertex_buffer(0, gpu.vertices.slice(..));
-            p.set_bind_group(1, &gpu.mask_group.as_ref().unwrap().1, &[]);
+            // Background-only composites have no item/font textures, mask or
+            // quad vertices. The fullscreen copy and decode still run.
+            if !self.pass.draws.is_empty() {
+                p.set_vertex_buffer(0, gpu.vertices.as_ref().unwrap().slice(..));
+                p.set_bind_group(1, &gpu.mask_group.as_ref().unwrap().1, &[]);
+            }
             for (i, d) in self.pass.draws.iter().enumerate() {
                 let x = d.clip[0].max(0.).floor() as u32;
                 let y = d.clip[1].max(0.).floor() as u32;
@@ -752,12 +848,6 @@ impl Gpu {
             address_mode_v: wgpu::AddressMode::ClampToEdge,
             ..Default::default()
         });
-        let vertices = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("WoW UI vertices"),
-            size: 4096,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("WoW original UI quad"),
             source: wgpu::ShaderSource::Wgsl(include_str!("quad.wgsl").into()),
@@ -781,8 +871,8 @@ impl Gpu {
             character_group: None,
             target_group: None,
             player_group: None,
-            vertices,
-            vertex_capacity: 4096,
+            vertices: None,
+            vertex_capacity: 0,
             shader,
             pipelines: HashMap::new(),
             copy_pipelines: HashMap::new(),

@@ -1027,6 +1027,22 @@ impl super::UiScript {
 }
 
 impl super::UiScript {
+    /// Whether the source RegisterForDrag gesture crossed its native start
+    /// threshold. Hosts can retain a drag release independently of hit testing.
+    pub fn cursor_drag_started(&self) -> bool {
+        self.model_ref()
+            .drag
+            .as_ref()
+            .is_some_and(|drag| drag.started)
+    }
+
+    /// Apply the existing world-drop leg to the current payload and world pick.
+    /// This raises DELETE_ITEM_CONFIRM for an item; it never destroys it.
+    /// A host exposing drag-to-ground may call it after its source drag release.
+    pub fn drop_cursor_on_world(&mut self) -> bool {
+        super::tick::verb(&self.lua, |model| world_drop_click(&self.lua, model))
+    }
+
     /// The held item, if the payload is one.
     pub fn cursor_item(&self) -> Option<CursorItem> {
         match self.model_ref().cursor.clone() {

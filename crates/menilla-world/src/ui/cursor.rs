@@ -2,6 +2,7 @@
 mod capture;
 #[cfg(windows)]
 mod native_windows;
+mod payload;
 pub use crate::runtime::source_input::CursorKind;
 use benilla_formats::Chain;
 pub use capture::{CaptureState, CursorCapture};
@@ -12,6 +13,7 @@ enum Display {
     Native,
     Hidden,
     Software(CursorKind),
+    Payload,
 }
 
 fn display(
@@ -38,6 +40,9 @@ fn display(
 
 pub struct CursorPictures {
     images: BTreeMap<CursorKind, egui::TextureHandle>,
+    payload_chain: Option<Chain>,
+    payload_images: BTreeMap<String, egui::TextureHandle>,
+    payload_failures: std::collections::HashSet<String>,
     #[cfg(windows)]
     native: Option<native_windows::NativeCursors>,
     position: Option<[f32; 2]>,
@@ -45,20 +50,36 @@ pub struct CursorPictures {
     frame_display: Display,
 }
 impl CursorPictures {
+    fn empty() -> Self {
+        Self {
+            images: BTreeMap::new(),
+            payload_chain: None,
+            payload_images: BTreeMap::new(),
+            payload_failures: Default::default(),
+            #[cfg(windows)]
+            native: None,
+            position: None,
+            focused: true,
+            frame_display: Display::Native,
+        }
+    }
+    /// A headless surface uses the same held-payload decoder without creating
+    /// an OS cursor or requiring a window handle.
+    pub fn for_capture(data: &Path) -> Self {
+        let mut pictures = Self::empty();
+        match Chain::open(data) {
+            Ok(chain) => pictures.payload_chain = Some(chain),
+            Err(error) => eprintln!("source payload cursor archive unavailable: {error}"),
+        }
+        pictures
+    }
     pub fn new(
         ctx: &egui::Context,
         data: &Path,
         window: &dyn Window,
         kinds: &[CursorKind],
     ) -> Self {
-        let mut pictures = Self {
-            images: BTreeMap::new(),
-            #[cfg(windows)]
-            native: None,
-            position: None,
-            focused: true,
-            frame_display: Display::Native,
-        };
+        let mut pictures = Self::empty();
         #[cfg(windows)]
         let mut native_pixels = Vec::new();
         match Chain::open(data) {
@@ -82,6 +103,7 @@ impl CursorPictures {
                         }
                     }
                 }
+                pictures.payload_chain = Some(chain);
             }
             Err(error) => eprintln!("source cursor archive unavailable: {error}"),
         }
@@ -139,7 +161,7 @@ impl CursorPictures {
                 );
                 ctx.set_cursor_icon(egui::CursorIcon::None);
             }
-            Display::Hidden => ctx.set_cursor_icon(egui::CursorIcon::None),
+            Display::Hidden | Display::Payload => ctx.set_cursor_icon(egui::CursorIcon::None),
             Display::Native => ctx.set_cursor_icon(egui::CursorIcon::Default),
         }
     }

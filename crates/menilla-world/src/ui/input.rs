@@ -191,7 +191,12 @@ impl InputFeed {
                 self.refresh(s);
                 let down = *state == ElementState::Pressed;
                 let held = self.held.contains(name);
-                let consumed = s.mouse_button(x, y, name, down);
+                // Same pre-press ownership as benilla-app/ui_script/input.rs:
+                // the item's world release opens confirmation, so its press
+                // must not start the world's camera or select a target.
+                let payload_press =
+                    down && name == "LeftButton" && !self.over && s.world_press_consumed();
+                let consumed = s.mouse_button(x, y, name, down) || payload_press;
                 if down {
                     if consumed {
                         self.held.insert(name);

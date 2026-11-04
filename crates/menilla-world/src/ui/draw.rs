@@ -1,9 +1,24 @@
 use super::*;
+
+fn extract_frame_quads(script: &UiScript, frame: Option<&str>) -> Vec<ExtractedQuad> {
+    let mut quads = script.extract();
+    if let Some(frame) = frame {
+        quads.retain(|quad| script.quad_owner_name(quad.target).as_deref() == Some(frame));
+    }
+    quads
+}
+
+#[cfg(test)]
+#[path = "frame_filter_tests.rs"]
+mod frame_filter_tests;
+
 impl<H: UiHost> StockUi<H> {
     pub(super) fn rebuild_draws(&mut self) {
         self.sync_source_cvars();
         self.draws.clear();
-        self.draws.extend_from_slice(&self.world_text);
+        if self.render_frame_only.is_none() {
+            self.draws.extend_from_slice(&self.world_text);
+        }
         self.model_requests.clear();
         self.minimap_draws.clear();
         self.pointer_regions.clear();
@@ -33,7 +48,7 @@ impl<H: UiHost> StockUi<H> {
         }
         let text_ui = self.script.focused_editbox_text_ui();
         let mut link_spans = Vec::new();
-        let quads = self.script.extract();
+        let quads = extract_frame_quads(&self.script, self.render_frame_only.as_deref());
         for q in quads {
             self.convert(q, text_ui.as_ref(), &mut link_spans);
         }

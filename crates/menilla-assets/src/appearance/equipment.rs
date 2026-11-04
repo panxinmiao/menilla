@@ -1,7 +1,7 @@
 //! Actual ItemDisplayInfo wardrobe, independent of core state and Bevy.
 //! Body composition/geosets and item paths follow pinned benilla. Item models
 //! use source bind geometry; flexing ranged props retain their own live rig.
-use super::{CharacterAppearanceRequest, Dressed};
+use super::{virtual_items::VirtualItem, CharacterAppearanceRequest, Dressed};
 use anyhow::{ensure, Context, Result};
 use benilla_formats::{
     forearm_dressed, load_item_display_catalog, load_m2_mesh_skinned, parse_m2_animations,
@@ -16,8 +16,7 @@ use std::collections::{BTreeSet, HashMap};
 /// Every fallback and game-specific compatibility override is supplied by the host.
 pub struct EquipmentPolicy {
     pub effective_display_ids: [u32; 10],
-    pub main_inventory_type: Option<u32>,
-    pub off_inventory_type: Option<u32>,
+    pub held_items: [VirtualItem; 2],
     pub ranged_weapon_visual: bool,
     pub helmet_visibility_override: Option<[u32; 2]>,
     pub helmet_visibility_repair: Option<u32>,
@@ -25,6 +24,54 @@ pub struct EquipmentPolicy {
     pub chest_material_source: String,
     pub starter_weapon_source: String,
     pub starter_body: Vec<Value>,
+}
+
+/// Pinned benilla-app entities/equipment/resolve.rs placement; source
+/// 0x47a070/0x611e10/0x7130a0. A drawn melee item uses its own hand; a stowed
+/// item uses its source sheath. Ranged items detach outside ranged sheath 2.
+pub fn held_item_attachment(
+    slot: usize,
+    inv_type: u32,
+    item_sheath: u8,
+    unit_sheath: u8,
+) -> Option<u16> {
+    match slot {
+        2 => (unit_sheath == 2).then_some(if inv_type == 15 { 2 } else { 1 }),
+        0 | 1 if unit_sheath == 1 => Some(match (slot, inv_type == 14) {
+            (0, _) => 1,
+            (_, true) => 0,
+            _ => 2,
+        }),
+        0 | 1 => match item_sheath {
+            1 => Some(if slot == 0 { 26 } else { 27 }),
+            2 => Some(if slot == 0 { 30 } else { 31 }),
+            3 => Some(if slot == 0 { 32 } else { 33 }),
+            4 => Some(28),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::held_item_attachment as place;
+    #[test]
+    fn source_hands_and_source_sheaths_remain_distinct_for_each_item() {
+        assert_eq!(place(0, 13, 3, 1), Some(1)); // drawn main dagger
+        assert_eq!(place(1, 13, 3, 1), Some(2)); // drawn off dagger
+        assert_eq!(place(1, 14, 4, 1), Some(0)); // drawn shield
+        assert_eq!(place(0, 13, 3, 0), Some(32));
+        assert_eq!(place(1, 13, 3, 0), Some(33));
+        assert_eq!(place(0, 17, 2, 0), Some(30)); // staff
+        assert_eq!(place(1, 17, 2, 0), Some(31));
+        assert_eq!(place(0, 17, 1, 0), Some(26)); // two-handed back sheath
+        assert_eq!(place(1, 14, 4, 0), Some(28));
+        assert_eq!(place(2, 15, 0, 2), Some(2)); // bow uses left hand
+        assert_eq!(place(2, 26, 0, 2), Some(1));
+        assert_eq!(place(2, 15, 0, 0), None);
+        assert_eq!(place(0, 13, 0, 0), None); // unknown sheath does not invent a back attachment
+    }
 }
 
 pub fn dress_loadout(
@@ -156,10 +203,9 @@ pub fn dress_loadout(
     let attachments = parse_m2_attachments(body_bytes)?;
     let skeleton = parse_m2_skeleton(body_bytes)?;
     let mut attached = vec![];
-    // Source equipment/mod.rs: head11, shoulder(left/right)6/5;
-    // staff placement() sheath2 -> back-lower-main30, drawn -> right-hand1.
-    let main = policy.main_inventory_type;
-    let off = policy.off_inventory_type;
+    // Source equipment/mod.rs: head11 and shoulder(left/right)6/5. Held
+    // placement uses actual per-item source fields, including its own sheath.
+    let [main, off] = policy.held_items;
     // Auto Shot (75) has visual 0. Its GO release borrows the equipped
     // ItemDisplayInfo column 10 visual, not a class-wide SpellCast animation.
     let ranged_weapon_visual = if policy.ranged_weapon_visual {
@@ -171,28 +217,43 @@ pub fn dress_loadout(
     } else {
         None
     };
-    let main_attach = if sheathed {
-        30
-    } else if main == Some(15) {
-        2
-    } else {
-        1
-    };
-    let off_shield = off == Some(14);
+    let ranged = main.class == Some(2) && matches!(main.subclass, Some(2 | 3 | 16 | 18 | 19));
+    let main_attach = held_item_attachment(
+        if ranged { 2 } else { 0 },
+        u32::from(main.inventory_type.unwrap_or(0)),
+        main.sheath.unwrap_or(0),
+        if sheathed {
+            0
+        } else if ranged {
+            2
+        } else {
+            1
+        },
+    );
+    let off_attach = held_item_attachment(
+        1,
+        u32::from(off.inventory_type.unwrap_or(0)),
+        off.sheath.unwrap_or(0),
+        if sheathed { 0 } else { 1 },
+    );
+    let off_shield = off.inventory_type == Some(14);
     for (slot, col, directory, attach, helmet) in [
-        (0, 0, "Head", 11, true),
-        (1, 0, "Shoulder", 6, false),
-        (1, 1, "Shoulder", 5, false),
+        (0, 0, "Head", Some(11), true),
+        (1, 0, "Shoulder", Some(6), false),
+        (1, 1, "Shoulder", Some(5), false),
         (8, 0, "Weapon", main_attach, false),
         (
             9,
             0,
             if off_shield { "Shield" } else { "Weapon" },
-            if off_shield { 0 } else { 2 },
+            off_attach,
             false,
         ),
     ] {
         let display = effective_displays[slot];
+        let Some(attach) = attach else {
+            continue;
+        };
         if display == 0 || (helmet && !show_helmet) {
             continue;
         }
@@ -214,6 +275,7 @@ pub fn dress_loadout(
         if let Some(mut record) = record {
             if slot >= 8 {
                 record["held_slot"] = json!(slot - 8);
+                record["held_item_facts"] = serde_json::to_value(policy.held_items[slot - 8])?;
             }
             attached.push(record);
         }
@@ -223,7 +285,7 @@ pub fn dress_loadout(
         provenance: json!({
             "source":"Equipped core display IDs -> ItemDisplayInfo + CharSections + helmet masks + source M2 attachment lookup",
             "race":race,"sex":sex,"class":class_id,"skin":skin,"face":face,"hair_style":hair_style,"hair_color":hair_color,"facial_hair":facial_hair,
-            "display_ids":display_ids,"weapon_sheathed":sheathed,"body_texture_sources":sources,
+            "display_ids":display_ids,"weapon_sheathed":sheathed,"held_items":policy.held_items,"body_texture_sources":sources,
             "unavailable_body_texture_candidates":unavailable_candidates,
             "effective_display_ids":effective_displays,"starter_body":starter_body,
             // The original generated armor constructor writes Material=0

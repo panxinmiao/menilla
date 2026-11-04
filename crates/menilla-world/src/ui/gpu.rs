@@ -1,6 +1,6 @@
 //! Viewer host publication into the shared Menilla UI renderer.
 use super::{StockUi, UiHost};
-pub use menilla_assets::ui::gpu::{RenderData, WowUiNode, source_models};
+pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
     pub fn set_player_portrait(&mut self, view: wgpu::TextureView) {
@@ -19,6 +19,19 @@ impl<H: UiHost> StockUi<H> {
         bb: GraphBlackboard,
         gamma_source: Option<TextureNodeId>,
     ) -> GraphBlackboard {
+        self.publish_render_frame();
+        self.render.wire(graph, bb, gamma_source)
+    }
+    pub fn wire_composite<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        gamma_source: Option<TextureNodeId>,
+    ) -> GraphBlackboard {
+        self.publish_render_frame();
+        self.render.wire_composite(graph, bb, gamma_source)
+    }
+    fn publish_render_frame(&mut self) {
         let mask = self.minimap_mask_texture();
         let (_, uploads) = self.font_atlas.take_uploads();
         self.render.publish_frame(
@@ -28,6 +41,5 @@ impl<H: UiHost> StockUi<H> {
             mask,
             uploads,
         );
-        self.render.wire(graph, bb, gamma_source)
     }
 }

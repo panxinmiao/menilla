@@ -120,6 +120,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pub host: H,
     pub size: (u32, u32),
     visible: bool,
+    render_frame_only: Option<String>,
     pub textures: Vec<TexturePixels>,
     pub texture_ids: HashMap<String, usize>,
     pub missing: HashSet<String>,
@@ -395,6 +396,7 @@ impl<H: UiHost> StockUi<H> {
             host,
             size,
             visible: true,
+            render_frame_only: None,
             textures: vec![TexturePixels {
                 wrap: false,
                 width: 1,
@@ -504,6 +506,14 @@ impl<H: UiHost> StockUi<H> {
                 self.script
                     .hosted(&mut self.host, |s| self.input.suspend(s));
             }
+            self.rebuild();
+        }
+    }
+    /// Restrict presentation to one named frame's directly owned regions.
+    /// Scripts, inventory, visibility and the source widget tree are retained.
+    pub fn set_render_frame_only(&mut self, frame: Option<&str>) {
+        if self.render_frame_only.as_deref() != frame {
+            self.render_frame_only = frame.map(str::to_owned);
             self.rebuild();
         }
     }
