@@ -7,6 +7,33 @@ use super::{axe, lines_of, right_color, script};
 use crate::script::*;
 
 #[test]
+fn item_class_restrictions_use_localized_names_and_keep_missing_row_fallbacks() {
+    let mut s = script();
+    s.set_screen_size(800., 600.);
+    s.set_item_template(871, axe());
+    s.run(r#"
+        LOCALIZED_CLASS_NAMES_MALE={WARRIOR="战士", ROGUE="潜行者"}
+        local owner=CreateFrame("Button","Slot"); owner:SetPoint("CENTER",0,0); owner:SetWidth(10); owner:SetHeight(10)
+        local tt=CreateFrame("GameTooltip","TT",nil,"TestTooltipTemplate")
+        tt:SetOwner(owner,"ANCHOR_RIGHT")
+        SetItemByIdForTest(tt,871)
+    "#).unwrap();
+    assert!(lines_of(&mut s)
+        .iter()
+        .any(|(line, _)| line == "[CLASSES 战士, 潜行者]"));
+    s.run("LOCALIZED_CLASS_NAMES_MALE.ROGUE=nil; SetItemByIdForTest(TT,871)")
+        .unwrap();
+    assert!(lines_of(&mut s)
+        .iter()
+        .any(|(line, _)| line == "[CLASSES 战士, Rogue]"));
+    s.run("LOCALIZED_CLASS_NAMES_MALE=nil; SetItemByIdForTest(TT,871)")
+        .unwrap();
+    assert!(lines_of(&mut s)
+        .iter()
+        .any(|(line, _)| line == "[CLASSES Warrior, Rogue]"));
+}
+
+#[test]
 fn item_line_law_and_red_requirements() {
     let mut s = script();
     s.set_screen_size(800.0, 600.0);

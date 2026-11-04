@@ -14,6 +14,18 @@ use crate::strings::{fill, Arg, Strings};
 use super::build::{note_miss, CacheWait};
 use super::names::*;
 
+/// The reference resolves the class name from ChrClasses.dbc. Engine-free
+/// hosts publish that locale through FrameXML's class-file-token name table;
+/// retain the old English name when a host has not supplied that table/row.
+fn localized_class_name(lua: &Lua, english: &str) -> String {
+    let names: Option<Table> = lua.globals().get("LOCALIZED_CLASS_NAMES_MALE").ok();
+    let translated: Option<String> =
+        names.and_then(|names| names.get(english.to_ascii_uppercase()).ok());
+    translated
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| english.to_owned())
+}
+
 /// What a source knows beyond the template: an item object's fields, or a block source's name and
 /// roll. A template source passes `None`.
 #[derive(Clone, Default)]
@@ -694,10 +706,10 @@ pub(super) fn render_view_flagged(
     if v.allowable_class > 0
         && (v.allowable_class & full_mask(&CLASS_NAMES)) != full_mask(&CLASS_NAMES)
     {
-        let list: Vec<&str> = CLASS_NAMES
+        let list: Vec<String> = CLASS_NAMES
             .iter()
             .filter(|&&(id, _)| v.allowable_class & (1 << (id - 1)) != 0)
-            .map(|&(_, n)| n)
+            .map(|&(_, n)| localized_class_name(lua, n))
             .collect();
         if !list.is_empty() {
             let class = req.head().class_id;
