@@ -290,6 +290,13 @@ impl<H: UiHost> StockUi<H> {
                     }
                 }
             }
+            QuadContent::ModelPane { handle, .. }
+                if self.glue
+                    && self.external_glue_scene
+                    && self
+                        .script
+                        .glue_pane(handle)
+                        .is_some_and(|pane| pane.select || pane.create) => {}
             QuadContent::ModelPane { .. } if owner == "CharacterModelFrame" => {
                 self.character_rect = Some(egui::Rect::from_min_max(
                     egui::pos2(r[0], r[1]),

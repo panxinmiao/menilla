@@ -1,0 +1,14 @@
+{
+  "upstream": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "license": "MIT OR Apache-2.0",
+  "source_files": {
+    "crates/benilla-app/src/ui_script/glue_create.rs": "d3c54e855db800871e1dd5a8ce7881f65b44e8283d15f1c422215dd4858bc329",
+    "crates/benilla-app/src/ui_script/glue.rs": "fc85a7603b3456f5a7348289f3e50c7137d56a6340440bfc568be7902193a787",
+    "crates/benilla-ui/src/script/glue_core.rs": "e979ba6cfff89c8e3ddcddc0ca52ae3aa40828e877b5b6aad3cbd7785e07efee",
+    "crates/benilla-ui/src/script/glue_select.rs": "1d44e4fb8cc8f344f0fc50c25d42dc9295dcd37906e36cc62ae6ce584059557f"
+  },
+  "binding": "StockUi::load_glue_with_host uses the existing original GlueXML loader, Lua VM, font metrics, input and GPU renderer with caller-owned prepare/after-files callbacks. FRAMES_LOADED follows after-files as in the original glue build tail. No source Lua is bundled or rewritten.",
+  "catalog": "glue_catalog::build ports create_catalog's faction/order/class/customization/name rules from the source Bevy resource adapter to explicit engine-independent DBC catalogs. Source CreatureCatalog model resolution replaces the Bevy Creatures wrapper only.",
+  "external_scene": "set_external_glue_scene omits only a source ModelFFX pane identified by UiScript::glue_pane as select/create; native frame input, child controls, scene/camera facts and other model panes are unchanged. The caller composes the source-authored stage and standing actor through presentation::glue.",
+  "boundary": "No application account, networking, save, character creation policy or game rules. A caller supplies GlueHost and persists accepted intents outside Menilla. MPQ installation remains read-only."
+}

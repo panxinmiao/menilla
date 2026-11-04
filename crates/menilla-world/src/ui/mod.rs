@@ -15,6 +15,9 @@ use std::{
     sync::Arc,
 };
 use winit::event::WindowEvent;
+pub mod glue_catalog;
+#[cfg(test)]
+mod glue_tests;
 pub mod item_link;
 pub mod nameplates;
 pub mod notifications;
@@ -161,6 +164,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pub render: gpu::RenderData,
     status: String,
     glue: bool,
+    external_glue_scene: bool,
     validation_probe: Option<serde_json::Value>,
 }
 impl StockUi<ViewerHost> {
@@ -200,6 +204,32 @@ impl StockUi<ViewerHost> {
     }
 }
 impl<H: UiHost> StockUi<H> {
+    /// Load the install's original GlueXML with an application-owned session.
+    /// The callbacks have the same order as `load_with_host`; the first may
+    /// seat a `GlueHost` and source catalogs before any XML OnLoad runs. The
+    /// second runs before the source FRAMES_LOADED event. No account or
+    /// networking policy is supplied by this renderer.
+    pub fn load_glue_with_host(
+        chain: Arc<Chain>,
+        width: f32,
+        height: f32,
+        host: H,
+        font_atlas: source_text::UiFontAtlas,
+        prepare: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+        after_files: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_shared(
+            chain,
+            width,
+            height,
+            true,
+            ViewerWorld::default(),
+            host,
+            Some(font_atlas),
+            prepare,
+            after_files,
+        )
+    }
     /// Load the same unmodified stock files for a custom application. Read-only game facts
     /// and CVar overrides are installed before files; the application's addon runs after files
     /// and before the source login event burst. There is only one Lua VM and renderer host.
@@ -359,7 +389,10 @@ impl<H: UiHost> StockUi<H> {
         script.clear_instruction_budget();
         script.pop_sound_suppression();
         after_files(&mut script, &mut host)?;
-        if !glue {
+        if glue {
+            // Original glue build tail, benilla-app/ui_script/glue.rs::build_vm.
+            script.hosted(&mut host, |s| s.fire_event("FRAMES_LOADED", vec![]));
+        } else {
             script.hosted(&mut host, |s| {
                 s.fire_event("VARIABLES_LOADED", vec![]);
                 // The source chat-cache burst is between VARIABLES_LOADED and
@@ -441,6 +474,7 @@ impl<H: UiHost> StockUi<H> {
             render: Default::default(),
             status: String::new(),
             glue,
+            external_glue_scene: false,
             validation_probe: None,
         };
         ui.rebuild();
@@ -469,6 +503,16 @@ impl<H: UiHost> StockUi<H> {
     pub fn begin_frame(&mut self) {
         self.sync_source_cvars();
         self.font_atlas.begin_frame(self.font_dpi);
+    }
+    /// The application draws the original select/create ModelFFX stage with
+    /// its standing actor. Keep its native frame, input, camera facts and child
+    /// controls, while omitting only that externally composed 3-D pane here.
+    /// Other source model panes retain their ordinary renderer.
+    pub fn set_external_glue_scene(&mut self, external: bool) {
+        if self.external_glue_scene != external {
+            self.external_glue_scene = external;
+            self.rebuild();
+        }
     }
     pub fn tick(&mut self, dt: f32) {
         self.begin_frame();
