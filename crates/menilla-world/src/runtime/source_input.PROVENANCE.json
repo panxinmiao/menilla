@@ -41,6 +41,7 @@
     "Browser capture changes cursor visibility only on an actual ownership transition; free-pointer appearance remains with CursorPictures/UI so input packets cannot reveal a second system cursor",
     "No absolute CursorMoved fallback can reapply look motion while locked",
     "Source cursor pictures, Win32 cursor ownership and lifecycle fixtures were moved from the Game, not reimplemented",
+    "CursorPictures retains the source 32px payload decode, default physical extent and (0,0) hotspot. An explicit physical-extent draw API lets a consumer match its own scaled UI without changing source defaults, payload ownership, decoding or input.",
     "LookSession keeps the second-button edge until the host takes it, and drops it on focus loss/cancel. Core input transport retains only the latest submitted mouse-pitch sample until its fixed-step take; an explicit cancellation receipt clears that pending sample without changing held movement or capsule state."
   ],
   "consumer_boundary": [

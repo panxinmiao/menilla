@@ -4,6 +4,9 @@
 use super::*;
 use benilla_ui::script::{CursorPayload, UiScript};
 
+#[cfg(test)]
+mod tests;
+
 fn payload_icon(script: &UiScript, covered: bool) -> Option<String> {
     if covered {
         return None;
@@ -80,12 +83,35 @@ impl CursorPictures {
         looking: bool,
         covered: bool,
     ) -> bool {
+        self.draw_payload_sized(ctx, script, position, focused, looking, covered, [32., 32.])
+    }
+
+    /// The same source picture and hotspot at an explicit physical extent.
+    /// Consumers may match a scaled interface without replacing the source
+    /// decoder or cursor lifecycle. `draw_payload` retains the original 32px.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_payload_sized(
+        &mut self,
+        ctx: &egui::Context,
+        script: &UiScript,
+        position: Option<[f32; 2]>,
+        focused: bool,
+        looking: bool,
+        covered: bool,
+        extent_px: [f32; 2],
+    ) -> bool {
         // Capture hosts need not draw a base cursor first. A cleared payload
         // must therefore clear last frame's diagnostic/output selection too.
         if self.frame_display == Display::Payload {
             self.frame_display = Display::Native;
         }
-        if !focused || looking || position.is_none() {
+        if !focused
+            || looking
+            || position.is_none()
+            || extent_px
+                .iter()
+                .any(|side| !side.is_finite() || *side <= 0.)
+        {
             return false;
         }
         let Some(path) = payload_icon(script, covered) else {
@@ -121,7 +147,7 @@ impl CursorPictures {
         let position = position.unwrap();
         let rect = egui::Rect::from_min_size(
             egui::pos2(position[0] / scale, position[1] / scale),
-            egui::vec2(32. / scale, 32. / scale),
+            egui::vec2(extent_px[0] / scale, extent_px[1] / scale),
         );
         ctx.layer_painter(egui::LayerId::new(
             egui::Order::Debug,
