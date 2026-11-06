@@ -2253,7 +2253,7 @@ fn frame(shared: &SharedGlueMgr, s: &mut UiScript) {
         classes: None,
         creatures: None,
     };
-    shared.flush_with(s, 0, &names, &mut |_, _, _| {});
+    shared.flush_with(s, 0, &names, &mut |_, _, _, _| {});
 }
 
 /// State 2's failure arm with no realm held: the failure's `OKAY` is pressed by its own `OnShow`

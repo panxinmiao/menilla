@@ -31,6 +31,7 @@ pub(super) struct SharedState {
     pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
     pub account_data: Rc<RefCell<super::account_data::AccountData>>,
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
+    pub names: super::names::NameCache,
     pub errors: Vec<String>,
     pub commands: crossbeam_channel::Sender<menilla_session::ClientCommand>,
 }
@@ -147,6 +148,37 @@ impl CallHost for ClientHost {
                 return Some(Box::new(|_| {}));
             }
         }
+        if let ScriptCall::RecordAsk(ask) = &call {
+            use super::{names::NameCallback, query_cache::Ask};
+            use benilla_ui::script::RecordAsk;
+            // The getter's miss asks synchronously, with its source callback.
+            // This borrow ends before the VM resumes or runs any callback.
+            let handled = {
+                let shared = self.shared.borrow();
+                match *ask {
+                    RecordAsk::PlayerName(guid) => {
+                        if shared
+                            .names
+                            .resolve_player(guid, Ask::Event(&shared.commands))
+                            .is_none()
+                        {
+                            shared.names.wait_for_player(guid, NameCallback::UnitName);
+                        }
+                        true
+                    }
+                    RecordAsk::ItemBuildName(guid) => {
+                        let _ = shared
+                            .names
+                            .resolve_player(guid, Ask::Event(&shared.commands));
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            if handled {
+                return Some(Box::new(|_| {}));
+            }
+        }
         // These verbs have no cached answer: the source owner sends inside the
         // Lua call. In particular, two ticket calls remain two ordered packets.
         // Ticket writes and Stuck still require their position/cast owners.
@@ -248,15 +280,14 @@ impl CallHost for ClientHost {
         let Some(object) = shared.objects.object(guid).filter(|r| r.is_unit()) else {
             return false;
         };
-        let name = shared
-            .player_record
-            .as_ref()
-            .filter(|_| shared.objects.active_player() == Some(guid))
-            .map(|r| r.name.as_str());
+        // CallHost's typed read callback runs no Lua. Name queries send only if
+        // this callback actually asks Identity::name, as the source host does.
         read(&super::world::Identity {
+            guid,
             fields: &object.fields,
             catalogs: &self.catalogs,
-            name,
+            names: &shared.names,
+            commands: Some(&shared.commands),
         });
         true
     }
@@ -276,30 +307,42 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         let shared = self.shared.borrow();
+        if super::names::live::answer_live(
+            ask,
+            &shared.names,
+            &shared.objects,
+            self.catalogs.shapeshift_forms.as_ref(),
+            self.catalogs.creature_types.as_ref(),
+        ) {
+            return true;
+        }
         if ask.answer(|query: &UnitHeldQuery| {
-            Some(
-                if shared
-                    .objects
-                    .object(query.0.guid)
-                    .is_some_and(|o| o.is_unit())
-                {
-                    UnitHeld::Held {
-                        is_player: benilla_protocol::guid::is_player(query.0.guid),
-                        reaction: 0,
-                    }
-                } else {
-                    UnitHeld::Unheld
-                },
-            )
+            let Some(object) = shared.objects.object(query.0.guid) else {
+                return Some(UnitHeld::Unheld);
+            };
+            object.is_unit().then_some(UnitHeld::Held {
+                is_player: query.0.player || benilla_protocol::guid::is_player(query.0.guid),
+                // Relations are a separate owner; keep its unresolved answer.
+                reaction: 0,
+            })
         }) {
             return true;
         }
         ask.answer(|query: &UnitStateQuery| {
+            if shared
+                .objects
+                .object(query.guid)
+                .is_some_and(|object| !object.is_unit())
+            {
+                return None;
+            }
             let state = super::world::live_state(
                 &shared.objects,
                 query.guid,
                 &self.catalogs,
-                shared.player_record.as_ref(),
+                &shared.names,
+                Some(&shared.commands),
+                query.player,
             );
             Some(if state.has_object {
                 UnitStateAnswer::Held(state)

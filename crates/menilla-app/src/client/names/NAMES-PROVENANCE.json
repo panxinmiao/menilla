@@ -1,0 +1,73 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source QueryCache and player/pet/creature NameCache core over live canonical descriptors, real command Sender and ordered packet callback debt. App getter/notice wiring and creature file ownership remain separately implemented by their assigned owners.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/query_cache.rs": "76c86d1615a64f8dd177b82281086d59b8906f888fb4d465be02a316ca8c8a91",
+    "crates/benilla-app/src/names.rs": "5ababefa4291bc2c33c46130b78d05a8b6184a081056306c2bda96a6e1f47921",
+    "crates/benilla-app/src/names/live.rs": "1039a119cd294df51f75e3e68bbd9eec44098d505797ecee0096de2b4102028b",
+    "crates/benilla-app/src/net/handlers.rs": "17ddab9ce61f6d34d69ec407cc60ce71f98d2daa781f2e076bc6020389a85d20",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/ui_unit.rs": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27",
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/creature_type.rs": "7dbd893762f27851454a5c58750449743ec432be30f96825843e56d737264862"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/query_cache.rs": "f68047d508d096e34c94302bda67ff38bec8ebf2aa42c85054fe0a4c1c2eaa1c",
+    "crates/menilla-app/src/client/names.rs": "f44b6d24f5715ea6a5a5f98ac0b7c77419be33484cc6c9a78a53543112d90d77",
+    "crates/menilla-app/src/client/names/tests.rs": "00b0f84c190f3cd6c1c39a8e52787d2c7e2b263f39f8854bcc621a4d735974e8",
+    "crates/menilla-app/src/client/names/live.rs": "af34f1edc5b19f055bcc5dbc659f0af1f554e9be5164973a8ef97b75f463f49f",
+    "crates/menilla-app/src/client/names/creature_type.rs": "cbb7169c7005d1f3dea69a1f7b67eb7778bbbf9e1a2a4de8d9789e471b956041"
+  },
+  "extraction": [
+    "QueryCache retains answered/pending/refused stores, zero-key lookup early return, Read/New/Event distinction, status-0 refusal and retry policy, generation, explicit eviction and pending/session clears. Replace NetCommands with the existing Sender<ClientCommand>; retain mutex poison recovery without importing Bevy-backed assets.",
+    "NameCache retains distinct GUID player, descriptor-entry creature and descriptor-pet-number stores, player traits and ordered deduped registered callback waits. A single guid-to-name map is not a substitute.",
+    "Held descriptor fields own pet/creature key selection. Player and pet lookup reads may ask as their Ask permits; a held creature name only reads its cached descriptor entry. Create/entry/display-rebuild hooks own callback-bearing template lookups. Source unheld GUID-bit fallback and its documented reference-client deviation remain unchanged.",
+    "All CreatureRecord fields are retained. Creature type None maps to zero only through the source record helper; rank is gated by the actual descriptor pet/charm predicate. Player response traits retain source u32-to-u8 cast and are absent for a Connected name seed.",
+    "apply_event files the record and consumes registered waits before returning typed source callback debt. PlayerName waited/found checks, status-0 auxiliary answers, duplicate-answer suppression, pet/creature matching held-unit GUID sort and per-wait registration order match source names::net.",
+    "NameDebt distinguishes direct auxiliary handler calls from FieldNotice lane writes via is_notice. Notice debts retain PlateRelease, TooltipUnit, PlateGate, UNIT_NAME_UPDATE and creature UNIT_CLASSIFICATION_CHANGED order. The app must flush them after that packet handlers/ends, before the next packet, with original nested event semantics; do not replay a whole frame afterward.",
+    "file_creature installs decoded disk records through the same source helper without live callbacks. The separate file owner receives SavedAnswer raw bytes before decoded CreatureName and owns header/realm/path/save policy.",
+    "ObjectWorld is borrowed for current held unit lookup; no per-frame names or object snapshot is introduced. Source free-store-callbacks and Connected/disconnect lifetime methods remain separate explicit operations.",
+    "names/live retains the owning source two actual query families, with the pure creature_type form-positive/template-zero/race fallback law. The app supplies actual CreatureType words and ShapeshiftForm catalogs without importing the gameplay Spells resource."
+  ],
+  "integration_contract": {
+    "create": "The actual pinned Rust resolve_display_records only stamps rows; lookup_fields sends player/pet name before creature query. Do not pre-ask the creature template to match the source prose describing the reference client. Player/unit PostInit token ordering and before-SelfArrival position remain app-owned.",
+    "entry": "At the OBJECT_FIELD_ENTRY watcher callback use resolve_creature(new_entry,guid,Ask::Event); a hit emits name_update at that source place, a miss waits. Do not attach it to all values blocks.",
+    "display": "Call ask_creature_record only when the source display-record rebuild/slot3 mechanism calls it; no guessed every-frame request.",
+    "live_identity": "Resolve_fields with Ask::New for player/pet identity reads, Read when no sender; held creature name stays read-only. PlayerNameQuery is Read-only.",
+    "reply": "PlayerName cache commit precedes other consumers. Direct debts execute at handler place; notice debts join packet lane. Drop the cache mutable borrow before hosted Lua callbacks.",
+    "session": "Connected clears player/pet stores/traits/waits then seeds actual self name without traits; UI teardown frees registered waits without calling them; NameCache.clear_pending on disconnect clears player pending and pet names, while saved-store owner clears creature pending separately."
+  },
+  "remaining_owners": [
+    "Battlefield, dialogs, trade, chat and auction answer consumers; corpse tooltip, plate release/gate and unit-tooltip refresh. A returned NameDebt is a source obligation, not evidence the consumer ran. App must keep missing consumers explicit.",
+    "The complete source NoticeLane/field-watch/token projection inventory, including group/raid unheld unit token and selection state, remains broader than this name-only debt producer.",
+    "Creature family/type words, form/race precedence and UnitRecord/identity live-host adapters use actual loaded catalogs. This core stores template facts but does not invent absent DBC or group state.",
+    "Selection, posed picking, relations, reputation/forced-reaction/group state, combat/cast/loot debt and all other query-cache families remain separate. This node does not claim full client completion."
+  ],
+  "validation": {
+    "selectors": [
+      "client::query_cache::tests",
+      "client::names::tests"
+    ],
+    "pure_source_cache_cases": 13,
+    "name_boundary_cases": 9,
+    "contracts": [
+      "source cache zero/miss/refusal/eviction/Read-New-Event/pending semantics",
+      "descriptor versus GUID name keys, companion/charm/player distinctions, source dual pet/template create ask",
+      "entry event retry versus refused read silence",
+      "cache filed before ordered direct/notice callback debt, duplicates and registered wait dedupe",
+      "status-0 callback consumption and invalidate traits/requery",
+      "held-unit matching order and released-unit exclusion",
+      "full saved/wire record equivalence and pet/charm rank gate",
+      "unsaved session cache versus saved pending and Connected name lifetime",
+      "source creature-type positive form, authoritative zero template, absent resource and shipped race precedence",
+      "hosted live PlayerNameQuery/UnitRecordQuery reads cache landing and canonical release without a frame snapshot"
+    ]
+  },
+  "composition_provenance": "../NAMES-INTEGRATION-PROVENANCE.json"
+}

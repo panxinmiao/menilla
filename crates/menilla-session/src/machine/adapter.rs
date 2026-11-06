@@ -94,7 +94,7 @@ impl SharedGlueMgr {
         mut script: Option<&mut UiScript>,
         frame: &FrameContext<'_>,
         names: &RosterNames<'_>,
-        rename_state: &mut dyn FnMut(&str, &str, &str),
+        rename_state: &mut dyn FnMut(u64, &str, &str, &str),
     ) -> bool {
         script = script.filter(|script| script.vm_kind() == VmKind::Glue);
         let glue_up = script.is_some();
@@ -187,14 +187,15 @@ impl SharedGlueMgr {
     }
 
     /// Run CGlueMgr::Update after the frame's ordered packet dispatch. The callback
-    /// moves the application's character state synchronously before the VM's record
-    /// is renamed, preserving what a rename listener reads.
+    /// moves the application's character state and independent roster identity
+    /// synchronously before the VM's record is renamed. Its GUID is the actual
+    /// accepted Outgoing::Renamed key, preserving what a rename listener reads.
     pub fn frame(
         &self,
         mut script: Option<&mut UiScript>,
         frame: &FrameContext<'_>,
         names: &RosterNames<'_>,
-        rename_state: &mut dyn FnMut(&str, &str, &str),
+        rename_state: &mut dyn FnMut(u64, &str, &str, &str),
     ) {
         script = script.filter(|script| script.vm_kind() == VmKind::Glue);
         {
@@ -254,7 +255,7 @@ impl SharedGlueMgr {
         script: Option<&mut UiScript>,
         now_ms: u32,
         names: &RosterNames<'_>,
-        rename_state: &mut dyn FnMut(&str, &str, &str),
+        rename_state: &mut dyn FnMut(u64, &str, &str, &str),
     ) {
         match script {
             Some(script) => self.flush_with(script, now_ms, names, rename_state),
@@ -268,7 +269,7 @@ impl SharedGlueMgr {
         script: &mut UiScript,
         now_ms: u32,
         names: &RosterNames<'_>,
-        rename_state: &mut dyn FnMut(&str, &str, &str),
+        rename_state: &mut dyn FnMut(u64, &str, &str, &str),
     ) {
         within(
             Origin::Allowed("ui_script::glue_mgr::drive_glue_mgr"),
@@ -311,7 +312,7 @@ impl SharedGlueMgr {
                             let realm = script
                                 .cvar(crate::realm::CVAR_REALM_NAME)
                                 .unwrap_or_default();
-                            rename_state(&realm, &old, &name);
+                            rename_state(guid, &realm, &old, &name);
                             if let Some(character) =
                                 self.get_mut().roster.iter_mut().find(|c| c.guid == guid)
                             {
@@ -431,7 +432,7 @@ mod tests {
             run: &run,
         };
         let names = RosterNames::default();
-        let mut no_rename = |_: &str, _: &str, _: &str| {};
+        let mut no_rename = |_: u64, _: &str, _: &str, _: &str| {};
         script
             .run("DefaultServerLogin('probe', 'never-log-this')")
             .unwrap();
@@ -572,7 +573,7 @@ mod tests {
             Some(&mut script),
             &frame,
             &RosterNames::default(),
-            &mut |_, _, _| {},
+            &mut |_, _, _, _| {},
         );
         assert_eq!(
             script.cvar(crate::realm::CVAR_REALM_NAME).as_deref(),
@@ -598,7 +599,7 @@ mod tests {
             run: &run,
         };
         let names = RosterNames::default();
-        let mut no_rename = |_: &str, _: &str, _: &str| {};
+        let mut no_rename = |_: u64, _: &str, _: &str, _: &str| {};
         let mut script = script(&shared);
         shared.apply_event(
             &SessionEvent::WorldAuthenticated {
@@ -647,12 +648,16 @@ mod tests {
             Some(&mut script),
             &frame,
             &names,
-            &mut |realm, old, new| {
+            &mut |guid, realm, old, new| {
+                assert_eq!(guid, 0x42, "the actual accepted rename key reaches the app");
                 assert_eq!(shared.get().roster_character(0x42).unwrap().name, "Before");
-                moved.push((realm.to_owned(), old.to_owned(), new.to_owned()));
+                moved.push((guid, realm.to_owned(), old.to_owned(), new.to_owned()));
             },
         );
-        assert_eq!(moved, [("Alpha".into(), "Before".into(), "After".into())]);
+        assert_eq!(
+            moved,
+            [(0x42, "Alpha".into(), "Before".into(), "After".into())]
+        );
         assert_eq!(shared.get().roster_character(0x42).unwrap().name, "After");
         assert_eq!(
             script.eval::<String>("return GetCharacterInfo(1)").unwrap(),

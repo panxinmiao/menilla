@@ -1,0 +1,52 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "NativeSession composition of source player/pet/creature names, live DBC/descriptor getters, packet callback lanes, raw roster identity and the creature saved store; a bounded client node, not complete gameplay parity.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_unit.rs": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27",
+    "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea",
+    "crates/benilla-app/src/ui_unit/held.rs": "115e63cf529cd59ed4cbfa0198bce3788ceba890e1eece850e0bac76ef28d43e",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/glue_session/roster.rs": "ded25133641a073b92bcb1c9b260e9ad6217790be1bf19c951d9068f0a3d7c28",
+    "crates/benilla-app/src/ui_macro/mod.rs": "46c23d1fed3701508e5f276009b14fe36fd7e5cea6664809bbceef02ac417f1d",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/names.rs": "5ababefa4291bc2c33c46130b78d05a8b6184a081056306c2bda96a6e1f47921",
+    "crates/benilla-app/src/names/live.rs": "1039a119cd294df51f75e3e68bbd9eec44098d505797ecee0096de2b4102028b",
+    "crates/benilla-app/src/creature_type.rs": "7dbd893762f27851454a5c58750449743ec432be30f96825843e56d737264862",
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/mod.rs": "6b15c8f8ba727ed276c29c9244c255e422dc1a2e744328adc59d768a61512c6e",
+    "crates/menilla-app/src/client/host.rs": "df57e8cb5d0b2e7b27b26c25a0bf63a7c66b08914bb0a79e62463c1eb7ec772c",
+    "crates/menilla-app/src/client/catalogs.rs": "100ba5de86cb57414c73fa001f8075da1070918769ca0fca98f3815c9bbebf26",
+    "crates/menilla-app/src/client/world/mod.rs": "30b2f4048bc708be1848533fce630870445d2ebcc6c313b6736877dd5e68604b",
+    "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
+    "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc",
+    "crates/menilla-app/src/native/mod.rs": "b4137534ae75fe416a99db49fe2bce1854973a7355774b4b0e0604a35b1da176"
+  },
+  "contracts": [
+    "NameCache commits at the admitted packet handler before any direct auxiliary callback. FieldNotice-equivalent debts queue until after bindings.event at ends_its_packet, before another packet; all RefCell object/name borrows end before hosted Lua.",
+    "Unit-name/classification signals resolve the current unit tokens through the live host; missing auxiliary, corpse, plate and tooltip owners remain typed unbound_names, also counted in native JSON audits.",
+    "NamesWatch runs at actual CreateHook, DisplayWatch, entry field and ReactivatedEnd positions. ObjectWorld emits display/revive preflight at original NotifyBlock boundaries before field edges, including unbridged units; renderer ignores this metadata-only marker.",
+    "Connected clears unsaved player/pet names, traits and callback waits, then seeds the actual self name without invented traits. Disconnect clears player pending/pets and separately creature pending. UI teardown frees waits after listeners/saves, even when no VM existed; ordinary worldport retains the name stores.",
+    "WDB PreUpdate loads by the independent raw roster pending-pick identity, then ticks on every virtual delta without a state/loading gate. SavedAnswer captures actual creature wire bytes before the decoded reply; exit flush is once, and ordinary logout adds no WDB flush.",
+    "Raw roster metadata is drained before accepted GUID renames; displayed GlueMgr epoch filtering cannot change cache identity. Enter sets pending GUID and sends even if the raw row is absent. World UI creation seats the current pending raw row when present and the actual realm; no row creates no character identity.",
+    "Account-data digest handlers receive the identity present at the net phase before this drain roster/character edges. Bindings and chat register their original sections even without a character identity; only character-scoped file reads/restore require that identity.",
+    "Live identity asks player/pet names only as owning source permits; held creature names read cached templates. PlayerNameQuery is read-only, RecordAsk player callbacks register only on a missed Event lookup, and ItemBuildName has no unit-name callback.",
+    "Actual ChrRaces/ChrClasses preserve existing rows with blank localized columns. Held/unheld identity and immutable PlayerRecord use the same rule. Creature type preserves positive form, template including authoritative zero, then source race fallback; family requires the actual family and food tables together."
+  ],
+  "validation": {
+    "installed": "Read-only installed zhCN MPQs, actual stock GlueXML/FrameXML, normal constructor and pump, memory transport only. Per-packet names, entry retry, raw roster realm/header/body persistence plus original login/entry/logout regression.",
+    "limits": "No external server/account, OS input acceptance, GPU/nameplate screenshot or complete gameplay claim. Prior GPU evidence is frozen at c0f3688a, not rerun by these CPU/headless gates."
+  },
+  "remaining": [
+    "Direct battlefield/dialog/trade/chat/auction reply consumers, corpse plate, nameplate and tooltip callbacks remain unbound. Group token projection and the complete source field-watch/notice inventory remain separate owners.",
+    "Other seven saved-query families, inventory, selection/picking, relations/reputation/group, combat/spells/actions/auras, quests/social/trade, addon persistence, transport timetables and full presentation/input parity remain incomplete.",
+    "UnitState reaction=0 is an explicit missing relations feed, not source relation parity; unheld party/guild/tooltip state is not fabricated.",
+    "ShapeshiftForm is loaded independently for the pure creature-type reader rather than through the original complete Spells resource. When Spell.dbc fails but the form table loads, this extracted reader does not reproduce that resource-failure coupling; spell ownership is still pending.",
+    "CacheIdentity extracts raw identity metadata only; unattended reconnect auto-pick/WOW_CHAR policy is not newly implemented here."
+  ]
+}

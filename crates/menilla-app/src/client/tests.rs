@@ -489,6 +489,10 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     );
     assert!(matches!(
         harness.commands.try_recv().unwrap(),
+        ClientCommand::NameQuery { guid: 0x43 }
+    ));
+    assert!(matches!(
+        harness.commands.try_recv().unwrap(),
         ClientCommand::SetActiveMover { guid: 0x42 }
     ));
     assert!(matches!(
@@ -501,7 +505,7 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     ));
     assert!(
         harness.commands.is_empty(),
-        "one mover claim, then the original RaidFrame and HelpFrame entry requests"
+        "the earlier peer create asks its name before our mover claim and stock UI entry requests"
     );
     ui.script
         .hosted(&mut ui.host, |script| {

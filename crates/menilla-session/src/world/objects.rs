@@ -47,6 +47,9 @@ pub enum ObjectNotice {
     ReactivatedEnd(u64),
     Destroyed(u64),
     CreateHook(u64),
+    /// One source notify block's display/revive preflight, before its field
+    /// watchers. This also runs on a reactivated unit before its bridge returns.
+    DisplayWatch(u64),
     Field {
         guid: u64,
         kind: ObjectType,
@@ -467,12 +470,28 @@ impl ObjectWorld {
                                 continue;
                             };
                             if let Some(moved) = pass.copies.get(&guid) {
+                                let sent = |index: u16| match &block {
+                                    NotifyBlock::Values(sent) => sent.contains(&index),
+                                    _ => true,
+                                };
+                                // Source notify resolves the display once before
+                                // the entry/type watchers, for this original block.
+                                // The field-event bridge gate does not stop these.
+                                if matches!(kind, ObjectType::Unit | ObjectType::Player)
+                                    && moved.iter().any(|&(index, old, new)| {
+                                        sent(index)
+                                            && (index
+                                                == benilla_protocol::field::FIELD_UNIT_DISPLAYID
+                                                || (index
+                                                    == benilla_protocol::field::FIELD_UNIT_HEALTH
+                                                    && old as i32 <= 0
+                                                    && new as i32 > 0))
+                                    })
+                                {
+                                    out.push(ObjectNotice::DisplayWatch(guid));
+                                }
                                 for &(index, old, new) in moved {
-                                    let sent = match &block {
-                                        NotifyBlock::Values(sent) => sent.contains(&index),
-                                        _ => true,
-                                    };
-                                    if sent {
+                                    if sent(index) {
                                         out.push(ObjectNotice::Field {
                                             guid,
                                             kind,
@@ -518,5 +537,93 @@ fn type_id(ty: Option<ObjectType>) -> u8 {
         Some(ObjectType::GameObject) => 5,
         Some(ObjectType::DynamicObject) => 6,
         Some(ObjectType::Corpse) => 7,
+    }
+}
+
+#[cfg(test)]
+mod names_watch_tests {
+    use super::*;
+
+    #[test]
+    fn display_preflight_keeps_original_blocks_and_runs_before_an_unbridged_entry() {
+        let mut world = ObjectWorld::default();
+        let guid = u64::from(guid::HIGH_UNIT) << 48 | 299 << 24 | 1;
+        world.apply(&SessionEvent::ObjectCreate {
+            guid,
+            kind: EntityKind::Unit,
+            display_id: Some(10),
+            position: [0.; 3],
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[(2, 9), (3, 299), (22, u32::MAX), (131, 10)])
+                .into_created(ObjectType::Unit),
+        });
+        assert_eq!(
+            world.apply(&SessionEvent::ObjectUpdateEnd).unwrap(),
+            [ObjectNotice::CreateHook(guid)]
+        );
+        world.apply(&SessionEvent::ObjectsRemoved(vec![guid]));
+        world.apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(3, 300), (22, 1), (131, 11)]),
+        });
+        // These remain separate notify blocks even for the same guid. Only
+        // the last block includes a display edge; an entry alone is no rebuild.
+        world.apply(&SessionEvent::ObjectNotify {
+            guid,
+            block: NotifyBlock::Values(vec![3]),
+        });
+        world.apply(&SessionEvent::ObjectNotify {
+            guid,
+            block: NotifyBlock::Values(vec![131]),
+        });
+        let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+        assert!(matches!(notices.as_slice(), [
+            ObjectNotice::DisplayWatch(g),
+            ObjectNotice::Field { index: 3, bridged: false, .. },
+            ObjectNotice::Field { index: 22, old: u32::MAX, new: 1, bridged: false, .. },
+            ObjectNotice::Field { index: 131, bridged: false, .. },
+            ObjectNotice::Field { index: 3, bridged: false, .. },
+            ObjectNotice::DisplayWatch(g2),
+            ObjectNotice::Field { index: 131, bridged: false, .. },
+            ObjectNotice::ReactivatedEnd(g3),
+        ] if *g == guid && *g2 == guid && *g3 == guid));
+
+        world.apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(22, 2)]),
+        });
+        assert!(matches!(
+            world
+                .apply(&SessionEvent::ObjectUpdateEnd)
+                .unwrap()
+                .as_slice(),
+            [ObjectNotice::Field {
+                index: 22,
+                old: 1,
+                new: 2,
+                bridged: true,
+                ..
+            }]
+        ));
+        world.apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(22, u32::MAX)]),
+        });
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        world.apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(22, 1)]),
+        });
+        assert!(matches!(
+            world.apply(&SessionEvent::ObjectUpdateEnd).unwrap().as_slice(),
+            [ObjectNotice::DisplayWatch(g), ObjectNotice::Field { index: 22, .. }]
+                if *g == guid
+        ));
     }
 }

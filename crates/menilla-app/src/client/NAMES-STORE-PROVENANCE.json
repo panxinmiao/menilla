@@ -1,0 +1,47 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Creature template raw-answer file owner extracted from source WdbFile<NameCache>; no player/pet or other seven saved-query persistence families.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c",
+    "crates/benilla-app/src/wdb/tests.rs": "43b2061dc0eed6cd492177453d6ee45808c7e6a7773fb31e8a78621de2a306a5",
+    "crates/benilla-app/src/local_state.rs": "9f7795cf6d9c330de3d37bb60e9a4e96c6b9c93321bba3b9df92c3dd137dbee6",
+    "crates/benilla-app/src/names.rs": "5ababefa4291bc2c33c46130b78d05a8b6184a081056306c2bda96a6e1f47921",
+    "crates/benilla-app/src/query_cache.rs": "76c86d1615a64f8dd177b82281086d59b8906f888fb4d465be02a316ca8c8a91",
+    "crates/benilla-app/src/ui_macro/mod.rs": "46c23d1fed3701508e5f276009b14fe36fd7e5cea6664809bbceef02ac417f1d",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-formats/src/locale.rs": "50797400658cdb30f8d418ba892b1b03287c62f5682bcf23dd2d02bbde62ea43"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/names_store.rs": "8ef6eca6271e7e7bd1f4fd406446c9481d86be4552df49be4e886974b9a6c953",
+    "crates/menilla-app/src/client/names_store/codec.rs": "3926d56acf971fa167193d6e33ac5a21947f4b50d7331ab4f158e125a81d71cb",
+    "crates/menilla-app/src/client/names_store/tests.rs": "06622c7b229c96587a2c877f123f354241f689831e938a024143b508e7a91d5d",
+    "crates/menilla-app/src/client/names_store/README.md": "78671c2176a04d4fa663c8b5b52b9509ca1b70560c544f7de1e4adf10a44231d"
+  },
+  "behavior": [
+    "Exact source creaturecache tag/build/locale/format/realm header, original protocol bodies, sorted valid keys with available bytes, source zero-key terminator acceptance, refusal raw-body removal, and decoded-only record exclusion.",
+    "Source PreUpdate load then save has no state/loading gate: load needs roster pending_pick identity; save accumulates actual virtual Time delta on every frame, resets to zero at each 10-second check, and answers do not restart it. Application exit flush ignores the interval; ordinary Logout does not add a new WDB flush.",
+    "Realm transition attempts the old write before clearing old records and bytes and loading the new exact realm. Source continues this transition after old-write failure; this port reports that failure explicitly and does not claim the discarded old bank was persisted or carry it into another realm.",
+    "Disk records pass shared protocol parse_server/decode and names::file_creature with no live callbacks. A live record present before initial load wins over disk. Per-entry parse failure leaves other valid entries available.",
+    "Guarded explicit state_home cache path only; no-home mode neither reads nor writes nor cleans retired files. Existing ancestor links and installation boundaries are checked before file access and again after creating atomic-write parents. Cleanup is restricted to the exact source retired token.tsv path.",
+    "Atomic create/write_all/sync_all/rename success alone advances saved generation and clears dirty bytes. Stable-realm failures preserve both for a later check. Read/write/guard failures return to the session; a retired-file removal failure remains an explicit nonfatal log warning while loading continues."
+  ],
+  "interface": {
+    "CreatureStoreFile": "new(StateStore, Locale); load_realm(&str, &mut NameCache) -> Result<()>; keep_answer(&SessionEvent) -> bool; tick(delta_virtual:f32, &NameCache) -> Result<()>; flush(&NameCache) -> Result<()>.",
+    "NameCache": "Uses the shared creature_store/_mut, generation, get, iter, clear, and names::file_creature. The lifecycle owner clears creature pending asks on Disconnected and frees UI callbacks without firing them at source teardown."
+  },
+  "validation": {
+    "static": "Scoped rustfmt/diff checks passed; source and adapted LF hashes refreshed.",
+    "integration": "Root NativeSession now invokes ungated virtual PreUpdate load/tick, raw SavedAnswer keep before decoded filing, disconnect pending clear and application-exit flush.",
+    "symlink_case": "Captured successful test output alone does not prove actual link traversal occurred.",
+    "scope": "No new GPU run, OS-input acceptance, live external server/account persistence acceptance or full-client completion is claimed."
+  },
+  "remaining_boundaries": [
+    "This node persists creatures only. GameObjectTemplates, ItemNames, Items, GossipState, QuestLog, PageTexts and MailOpen original SavedAnswer families are unbound; retaining only their protocol events does not establish their persistent stores.",
+    "Player and pet names remain source session-only. The separate QueryCache/NameCache owner and NativeSession callback/descriptor wiring retain their own provenance and validation.",
+    "This file owner is not a stock .wdb compatibility claim. Source token collisions can share one file path; its exact realm header prevents serving a different realm and a later valid write can replace that file.",
+    "The source drops the old realm bank after a failed transition flush; explicit error reporting does not make that failed write lossless. These template records can be re-queried.",
+    "No live external-server persistence acceptance or full-client end-to-end acceptance is claimed by isolated file/CPU tests."
+  ]
+}

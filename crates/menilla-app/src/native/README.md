@@ -21,6 +21,17 @@ link. Glue models render to their original Model widget's ARTWORK slot. World
 actors use their actual descriptor/model/equipment data; an unanswered item
 query delays that actor instead of inventing equipment.
 
+Player, pet and creature names now use the source query-cache states and real
+command sender. Creates and entry/display changes initiate their original
+lookups; answers commit before their callbacks, and unit-name/classification
+signals flush at the same packet boundary through live hosted getters. Creature
+type, class, race and family words come from the installed DBCs. Missing plate,
+tooltip and auxiliary callback owners remain explicit `unbound_names` debts.
+The creature template file retains original reply bodies and source build,
+locale and realm headers in the guarded state directory. Player/pet names stay
+session-only. The file format is upstream's `creaturecache.bin`, not a claim of
+stock `.wdb` compatibility. See `client/NAMES-INTEGRATION-PROVENANCE.json`.
+
 `Client::update` keeps real network time, unclamped interface time and source
 virtual time separate. Input, animation and simulation use virtual time. The
 native Myth app opts into the source 250 ms virtual-delta cap; other Myth
@@ -66,7 +77,7 @@ still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.
 
-`unbound_events`, `unbound_arrivals`, `unbound_departures`, `unbound_motion` and
-`unbound_actions` remain visible in the session/audit. An unimplemented Lua
+`unbound_events`, `unbound_arrivals`, `unbound_departures`, `unbound_motion`,
+`unbound_names` and `unbound_actions` remain visible in the session/audit. An unimplemented Lua
 world action raises an explicit unavailable-action error. Passing the native
 entry fixture does not mean those counters are zero or establish gameplay parity.

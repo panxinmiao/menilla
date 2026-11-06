@@ -2,6 +2,7 @@
 //! The world receives original events and selected records; no object state is
 //! synthesized here. This module does not create a second window or game loop.
 mod account_data;
+mod cache_identity;
 mod catalogs;
 mod chat;
 pub mod clock;
@@ -9,7 +10,11 @@ pub mod cvars;
 pub mod glue_scene;
 mod host;
 mod logout;
+mod names;
+mod names_store;
+mod names_watch;
 pub mod policy;
+mod query_cache;
 pub mod realmlist;
 mod state;
 mod world;
@@ -38,6 +43,7 @@ use std::{
 pub use catalogs::ClientCatalogs;
 use host::SharedState;
 pub use host::{ClientHost, HostAction};
+pub use names::{NameDebt, NameSignal};
 pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;
@@ -112,6 +118,8 @@ pub struct SessionFrame {
     pub unbound_arrivals: Vec<u64>,
     /// Source movement effects without an installed animation/control owner.
     pub unbound_motion: Vec<menilla_session::world::motion::MotionEffect>,
+    /// Name-answer callbacks whose gameplay/presentation owner is not installed.
+    pub unbound_names: Vec<NameDebt>,
     /// Loads after the source Objects leg, not raw posted NEW_WORLD packets.
     pub world_loads: Vec<control::WorldDestination>,
     pub unbound_departures: usize,
@@ -148,6 +156,10 @@ pub struct NativeSession {
     binding_readers: Rc<RefCell<account_data::BindingReaders>>,
     ui_clock: Rc<RefCell<clock::UiClock>>,
     pending_glue_load: Option<GlueScreen>,
+    creature_file: names_store::CreatureStoreFile,
+    name_lane: Vec<NameDebt>,
+    names_watch: names_watch::NamesWatch,
+    cache_identity: cache_identity::CacheIdentity,
 }
 
 impl NativeSession {
@@ -199,6 +211,7 @@ impl NativeSession {
             files.persistent(),
         )));
         let account_files = Rc::new(RefCell::new(files));
+        let creature_file = names_store::CreatureStoreFile::new(store.clone(), chain.locale());
         manager.set_notices(
             GlueNotice::ALL
                 .map(|notice| NoticeState::from_cvar(cvars.get(notice.cvar()).unwrap_or("0"))),
@@ -216,6 +229,7 @@ impl NativeSession {
             controller: Default::default(),
             account_data: account_data.clone(),
             account_files: account_files.clone(),
+            names: Default::default(),
             errors: Vec::new(),
             commands: handles.commands.clone(),
         }));
@@ -253,6 +267,10 @@ impl NativeSession {
             binding_readers: Default::default(),
             ui_clock: Default::default(),
             pending_glue_load: None,
+            creature_file,
+            name_lane: Vec::new(),
+            names_watch: Default::default(),
+            cache_identity: Default::default(),
         };
         session
             .controller()
@@ -413,6 +431,11 @@ impl NativeSession {
                 .errors
                 .push(format!("save client configuration: {error:#}"));
         }
+        if let Err(error) = self.creature_file.flush(&self.shared.borrow().names) {
+            output
+                .errors
+                .push(format!("save creature cache: {error:#}"));
+        }
         self.io.login_abandon.fetch_add(1, Ordering::SeqCst);
         let _ = self.io.realm.send(menilla_session::RealmRequest::Close);
         if !output.errors.is_empty() {
@@ -426,26 +449,24 @@ impl NativeSession {
         if let Some(mut glue) = self.parked_glue.take() {
             self.shared.borrow_mut().sync_cvars(&mut glue.script);
         }
-        let record = self
-            .shared
-            .borrow()
-            .player_record
-            .clone()
-            .context("world entry has no confirmed roster identity")?;
-        let race = self
-            .shared
-            .borrow()
-            .player_character
+        // The source seats the pending raw roster row when this VM is born.
+        // A missing row seats no identity; a stale displayed Glue roster must
+        // neither invent one nor prevent the actual Enter request from sending.
+        let character = self.cache_identity.pending_row().cloned();
+        let record = character
             .as_ref()
-            .context("world entry has no confirmed roster row")?
-            .race;
+            .map(|row| world::record(row, &self.catalogs));
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.player_record = record.clone();
+            shared.player_character = character.clone();
+        }
         let catalogs = self.catalogs.clone();
         let shared = self.shared.clone();
         let store = self.store.clone();
-        let realm = shared
-            .borrow()
-            .cvars
-            .get("realmName")
+        let realm = self
+            .cache_identity
+            .realm_name()
             .unwrap_or_default()
             .to_owned();
         let billing = self.billing;
@@ -453,8 +474,7 @@ impl NativeSession {
         let addons = self.addon_reply.clone();
         let chat_reader = self.chat_reader.clone();
         let chat_catalogs = self.catalogs.clone();
-        let chat_realm = realm.clone();
-        let chat_name = record.name.clone();
+        let file_identity = self.cache_identity.identity();
         let account_data = self.account_data.clone();
         let account_files = self.account_files.clone();
         let reader_shared = self.shared.clone();
@@ -475,8 +495,13 @@ impl NativeSession {
                 shared.borrow().cvars.seed_vm(script);
                 script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
-                script.set_player_record(record.clone());
-                script.set_unit("player", Some(world::roster_seat(&record, race, &catalogs)));
+                if let (Some(record), Some(character)) = (&record, &character) {
+                    script.set_player_record(record.clone());
+                    script.set_unit(
+                        "player",
+                        Some(world::roster_seat(record, character.race, &catalogs)),
+                    );
+                }
                 if let Some(rows) = &catalogs.exhaustion {
                     script.set_exhaustion_rows(rows.clone());
                 }
@@ -513,7 +538,7 @@ impl NativeSession {
                         ),
                         || {
                             script.fire_event("VARIABLES_LOADED", vec![]);
-                            let binding_identity = Some((chat_realm.clone(), chat_name.clone()));
+                            let binding_identity = file_identity.clone();
                             let held = account_data::BINDINGS
                                 .map(|section| !account_data.borrow_mut().register(section));
                             let mut diffs = [None, None];
@@ -542,34 +567,36 @@ impl NativeSession {
                             );
                             let chat_settled =
                                 account_data.borrow_mut().register(account_data::CHAT);
-                            let chat_text = if chat_settled {
-                                match account_files
-                                    .borrow()
-                                    .chat_text(&(chat_realm.clone(), chat_name.clone()))
-                                {
-                                    Ok(text) => text,
-                                    Err(error) => {
-                                        reader_shared
-                                            .borrow_mut()
-                                            .errors
-                                            .push(format!("read chat settings: {error:#}"));
-                                        None
+                            if let Some((chat_realm, chat_name)) = &file_identity {
+                                let chat_text = if chat_settled {
+                                    match account_files
+                                        .borrow()
+                                        .chat_text(&(chat_realm.clone(), chat_name.clone()))
+                                    {
+                                        Ok(text) => text,
+                                        Err(error) => {
+                                            reader_shared
+                                                .borrow_mut()
+                                                .errors
+                                                .push(format!("read chat settings: {error:#}"));
+                                            None
+                                        }
                                     }
-                                }
-                            } else {
-                                None
-                            };
-                            chat_reader.borrow_mut().register(
-                                script,
-                                &chat_realm,
-                                &chat_name,
-                                if chat_settled {
-                                    chat::Section::Settled(chat_text.as_deref())
                                 } else {
-                                    chat::Section::Pending
-                                },
-                                &chat_catalogs.chat_channels,
-                            );
+                                    None
+                                };
+                                chat_reader.borrow_mut().register(
+                                    script,
+                                    chat_realm,
+                                    chat_name,
+                                    if chat_settled {
+                                        chat::Section::Settled(chat_text.as_deref())
+                                    } else {
+                                        chat::Section::Pending
+                                    },
+                                    &chat_catalogs.chat_channels,
+                                );
+                            }
                             script.arm_player_login();
                         },
                     )
@@ -594,6 +621,7 @@ impl NativeSession {
         // unsupported transfer explicit; never turn its local coordinates into
         // invented world coordinates or acknowledge an absent deck.
         let notices = self.shared.borrow_mut().objects.world_load();
+        self.names_watch.clear();
         for notice in &notices {
             bindings.object_notice(notice, self.world_ui.as_mut());
         }
@@ -613,6 +641,7 @@ impl NativeSession {
         // active-player token. Keep the Lua state/identity until its events and
         // saves finish; those are not object-manager state.
         self.shared.borrow_mut().objects.clear();
+        self.names_watch.clear();
         self.shared.borrow_mut().positions.clear_session();
         if let Some(mut ui) = self.world_ui.take() {
             ui.script.hosted(&mut ui.host, |script| {
@@ -638,6 +667,9 @@ impl NativeSession {
                 .borrow_mut()
                 .shut_down_ui(std::time::Instant::now());
         }
+        // This source tail also runs when the session never acquired a VM.
+        // With a VM, logout listeners and saved variables precede the cleanup.
+        self.shared.borrow_mut().names.free_store_callbacks();
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
@@ -647,6 +679,35 @@ impl NativeSession {
         self.entry_cover_presented = false;
         self.parked_glue = None;
         self.arrived = false;
+    }
+
+    /// Cache writes and object commits have finished before entering a hosted
+    /// callback. Signals resolve tokens at this place, never from a frame snapshot.
+    fn deliver_name_debt(
+        &mut self,
+        debt: NameDebt,
+        bindings: &mut impl WorldHost,
+        output: &mut SessionFrame,
+    ) {
+        if let (NameDebt::Signal { guid, signal }, Some(ui)) = (debt, &mut self.world_ui) {
+            ui.script.hosted(&mut ui.host, |script| {
+                benilla_ui::script::origin::within(
+                    benilla_ui::script::origin::Origin::Allowed(
+                        "ui_unit::field_events::signal_unit",
+                    ),
+                    || {
+                        for token in script.unit_tokens_of(guid) {
+                            script.fire_event(
+                                signal.event_name(),
+                                vec![benilla_ui::script::ScriptValue::Str(token)],
+                            );
+                        }
+                    },
+                )
+            });
+        } else if !bindings.name_debt(debt, self.world_ui.as_mut()) {
+            output.unbound_names.push(debt);
+        }
     }
 
     fn apply_effects(&mut self, effects: PolicyEffects, output: &mut SessionFrame) {
@@ -731,6 +792,24 @@ impl NativeSession {
             self.install_glue(screen)?;
         }
         let mut output = SessionFrame::default();
+        // Source saved-store PreUpdate is independent of world/UI state. Its
+        // identity is the raw roster's pending pick, not a stale player snapshot
+        // or GlueMgr's filtered/displayed roster.
+        if let Some((realm, _)) = self.cache_identity.identity() {
+            if let Err(error) = self
+                .creature_file
+                .load_realm(&realm, &mut self.shared.borrow_mut().names)
+            {
+                output
+                    .errors
+                    .push(format!("load creature cache: {error:#}"));
+            }
+        }
+        if let Err(error) = self.creature_file.tick(dt, &self.shared.borrow().names) {
+            output
+                .errors
+                .push(format!("save creature cache: {error:#}"));
+        }
         let posted = std::mem::take(&mut self.worldports);
         if !posted.is_empty() {
             // NEW_WORLD posts a timer: the old objects remain readable through
@@ -789,6 +868,25 @@ impl NativeSession {
             glue.tick_paced(ui_frame.delta);
             self.ui_clock.borrow_mut().finish_tick(&glue.script);
         }
+        // Account-data digests run in the net phase, before SessionEdges drains
+        // this batch's roster/character edges. Only metadata is copied here;
+        // all object/name reads and packet callbacks remain live per packet.
+        let account_identity_at_net = self.cache_identity.identity();
+        // Source SessionEdges drains raw roster metadata before the GlueMgr's
+        // accepted rename applier. Even a stale list in this drain precedes that
+        // GUID rename; it must not overwrite the newly accepted name afterward.
+        for event in &news {
+            self.cache_identity.record_event(
+                event,
+                matches!(
+                    event,
+                    SessionEvent::Disconnected {
+                        end: SessionEnd::Lost,
+                        ..
+                    }
+                ) && !self.policy.environment().unattended,
+            );
+        }
         for event in &news {
             let frame = FrameContext {
                 now_ms: elapsed.as_millis() as u32,
@@ -798,10 +896,12 @@ impl NativeSession {
             };
             let store = &self.store;
             let errors = &mut output.errors;
-            let mut rename = |realm: &str, old: &str, new: &str| {
+            let cache_identity = &mut self.cache_identity;
+            let mut rename = |guid: u64, realm: &str, old: &str, new: &str| {
                 if let Err(error) = store.rename_character(realm, old, new) {
                     errors.push(error.to_string());
                 }
+                cache_identity.rename(guid, new);
             };
             let handled = if let Some(glue) = &mut self.glue {
                 let (script, host) = (&mut glue.script, &mut glue.host);
@@ -838,18 +938,28 @@ impl NativeSession {
                 std::time::Instant::now(),
                 bindings.motion_world(),
             );
-            let account_identity = {
-                let shared = self.shared.borrow();
-                shared.player_record.as_ref().map(|r| {
-                    (
-                        shared.cvars.get("realmName").unwrap_or_default().to_owned(),
-                        r.name.clone(),
-                    )
-                })
+            let saved_name = self.creature_file.keep_answer(event);
+            let name_debts = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState { names, objects, .. } = &mut *shared;
+                names.apply_event(event, objects)
             };
+            let name_handled = name_debts.is_some();
+            for debt in name_debts.into_iter().flatten() {
+                if debt.is_notice() {
+                    self.name_lane.push(debt);
+                } else {
+                    self.deliver_name_debt(debt, bindings, &mut output);
+                }
+            }
+            if matches!(event, SessionEvent::Disconnected { .. }) {
+                let mut shared = self.shared.borrow_mut();
+                shared.names.clear_pending();
+                shared.names.creature_store_mut().clear_pending();
+            }
             output.errors.extend(self.account_data.borrow_mut().event(
                 event,
-                account_identity.clone(),
+                account_identity_at_net.clone(),
                 &mut *self.account_files.borrow_mut(),
                 &self.io.commands,
             ));
@@ -960,6 +1070,8 @@ impl NativeSession {
             if !handled
                 && notices.is_none()
                 && !control_handled
+                && !name_handled
+                && !saved_name
                 && !matches!(
                     event,
                     SessionEvent::Connected { .. }
@@ -976,6 +1088,16 @@ impl NativeSession {
             }
             let notices = notices.unwrap_or_default();
             for notice in &notices {
+                {
+                    let shared = self.shared.borrow();
+                    self.name_lane.extend(self.names_watch.notice(
+                        notice,
+                        &shared.objects,
+                        &shared.names,
+                        Some(&self.catalogs.creatures),
+                        &self.io.commands,
+                    ));
+                }
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().objects.arrive(*guid);
                     let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
@@ -1032,6 +1154,7 @@ impl NativeSession {
             match event {
                 SessionEvent::Connected {
                     self_guid,
+                    name,
                     billing,
                     tutorial_flags,
                     addon_info,
@@ -1044,6 +1167,11 @@ impl NativeSession {
                     }
                     self.parked_glue = self.glue.take();
                     self.shared.borrow_mut().objects.begin(*self_guid);
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.names.clear_world_session();
+                        shared.names.insert_player(*self_guid, name.clone(), None);
+                    }
                     self.account_data.borrow_mut().reset();
                     self.billing = *billing;
                     self.tutorial_flags = tutorial_flags.clone();
@@ -1104,6 +1232,11 @@ impl NativeSession {
                 menilla_session::world::ends_its_packet(event),
                 self.world_ui.as_mut(),
             );
+            if menilla_session::world::ends_its_packet(event) {
+                for debt in std::mem::take(&mut self.name_lane) {
+                    self.deliver_name_debt(debt, bindings, &mut output);
+                }
+            }
         }
         self.shared.borrow_mut().objects.advance_motion(
             std::time::Instant::now(),
@@ -1155,10 +1288,12 @@ impl NativeSession {
             run: &self.run,
         };
         let store = &self.store;
-        let mut rename = |realm: &str, old: &str, new: &str| {
+        let cache_identity = &mut self.cache_identity;
+        let mut rename = |guid: u64, realm: &str, old: &str, new: &str| {
             if let Err(error) = store.rename_character(realm, old, new) {
                 output.errors.push(error.to_string());
             }
+            cache_identity.rename(guid, new);
         };
         if let Some(glue) = &mut self.glue {
             let (script, host) = (&mut glue.script, &mut glue.host);
@@ -1204,7 +1339,8 @@ impl NativeSession {
         let (logins, parks) = self.manager.take_requests(frame.generation);
         for request in parks {
             if let ParkRequest::Char(CharRequest::Enter(guid)) = &request {
-                match self.manager.get().roster_character(*guid).cloned() {
+                self.cache_identity.enter(*guid);
+                match self.cache_identity.pending_row().cloned() {
                     Some(character) => {
                         self.shared.borrow_mut().player_record =
                             Some(world::record(&character, &self.catalogs));
@@ -1212,10 +1348,8 @@ impl NativeSession {
                         output.entries.push(character);
                     }
                     None => {
-                        output
-                            .errors
-                            .push(format!("No server roster record for character {guid:#x}"));
-                        continue;
+                        self.shared.borrow_mut().player_record = None;
+                        self.shared.borrow_mut().player_character = None;
                     }
                 }
             }
@@ -1267,5 +1401,7 @@ fn seed_realmlist(script: &UiScript, realmlist: &Realmlist) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod names_integration_tests;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -226,6 +226,7 @@ struct Client {
     unbound_events: usize,
     unbound_arrivals: usize,
     unbound_motion: usize,
+    unbound_names: usize,
     unbound_actions: usize,
     unbound_departures: usize,
     was_focused: bool,
@@ -280,6 +281,7 @@ impl Client {
             unbound_events: 0,
             unbound_arrivals: 0,
             unbound_motion: 0,
+            unbound_names: 0,
             unbound_actions: 0,
             unbound_departures: 0,
             was_focused: false,
@@ -364,6 +366,7 @@ impl Client {
         self.unbound_events += frame.unbound_events.len();
         self.unbound_arrivals += frame.unbound_arrivals.len();
         self.unbound_motion += frame.unbound_motion.len();
+        self.unbound_names += frame.unbound_names.len();
         self.unbound_departures += frame.unbound_departures;
         for action in frame.actions {
             use crate::client::{control::ControlEffect, HostAction};
@@ -717,7 +720,7 @@ impl Client {
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
             "errors":self.errors,"unbound_events":self.unbound_events,"unbound_arrivals":self.unbound_arrivals,
-            "unbound_motion":self.unbound_motion,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
+            "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
             "mover_settling":self.session.controller().borrow().settling(),"virtual_seconds":self.virtual_elapsed.as_secs_f64()})
     }
 }

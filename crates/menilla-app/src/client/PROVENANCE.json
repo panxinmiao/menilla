@@ -84,5 +84,6 @@
     "Startup movie rendering, source name-filter providers, addon discovery and per-addon saved-variable stores",
     "Non-session CVar engine callbacks are explicit HostAction requests; accepted values do not prove those engine controls work."
   ],
-  "validation": "Installed MPQ test exercises original control/session, deferred actual FrameXML load, real self-create/value events, per-packet borrowed health and shutdown/flat-save order through in-memory channels, with no external login or full native/GPU claim."
+  "validation": "Installed MPQ test exercises original control/session, deferred actual FrameXML load, real self-create/value events, per-packet borrowed health and shutdown/flat-save order through in-memory channels, with no external login or full native/GPU claim.",
+  "names_node": "The real names/cache/identity composition and exact remaining callback owners are tracked by NAMES-INTEGRATION-PROVENANCE.json; prior query-cache absence in historical node descriptions is superseded only for player/pet/creature names."
 }

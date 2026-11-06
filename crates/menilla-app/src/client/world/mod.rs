@@ -12,6 +12,11 @@ use menilla_world::ui::StockUi;
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    /// Name handler callbacks at their source handler or packet-lane position.
+    /// The cache is committed, and no later packet has been applied yet.
+    fn name_debt(&mut self, _debt: super::NameDebt, _ui: Option<&mut StockUi<ClientHost>>) -> bool {
+        false
+    }
     /// The source sweep's gameplay-window owners, while the old descriptors live.
     fn before_world_leave(&mut self, _ui: &mut StockUi<ClientHost>) -> bool {
         false
@@ -84,17 +89,10 @@ use menilla_session::world::ObjectWorld;
 /// The source's immutable char-enum identity copy at Enter World. It supplies
 /// no health, level, power or object existence before the real create arrives.
 pub(super) fn record(row: &Character, catalogs: &ClientCatalogs) -> PlayerRecord {
-    let pair = |a: Option<&str>, b: Option<&str>| a.zip(b).map(|(a, b)| (a.into(), b.into()));
     PlayerRecord {
         name: row.name.clone(),
-        race: pair(
-            catalogs.create.race_name(row.race),
-            catalogs.create.race_file(row.race),
-        ),
-        class: pair(
-            catalogs.classes.name(u32::from(row.class)),
-            catalogs.classes.file(u32::from(row.class)),
-        ),
+        race: race_names(catalogs.races.as_ref(), row.race),
+        class: class_names(Some(&catalogs.classes), row.class),
         sex: match row.gender {
             0 => 2,
             1 => 3,
@@ -141,64 +139,196 @@ impl UnitTokenObjects for Tokens<'_> {
     }
 }
 pub(super) struct Identity<'a> {
+    pub guid: u64,
     pub fields: &'a ObjectFields,
     pub catalogs: &'a ClientCatalogs,
-    pub name: Option<&'a str>,
+    pub names: &'a super::names::NameCache,
+    pub commands: Option<&'a crossbeam_channel::Sender<menilla_session::ClientCommand>>,
+}
+/// Source UnitNames: an absent table/row has no identity, but an existing row
+/// pushes both columns, including blank strings. Held and unheld reads agree.
+fn race_names(table: Option<&benilla_formats::ChrRaces>, race: u8) -> Option<(String, String)> {
+    table?
+        .names(u32::from(race))
+        .map(|(name, file)| (name.to_string(), file.to_string()))
+}
+fn class_names(table: Option<&benilla_formats::ChrClasses>, class: u8) -> Option<(String, String)> {
+    let table = table?;
+    let class = u32::from(class);
+    table.has_row(class).then(|| {
+        (
+            table.name(class).unwrap_or_default().to_string(),
+            table.file(class).unwrap_or_default().to_string(),
+        )
+    })
 }
 impl UnitIdentityRead for Identity<'_> {
     fn name(&self) -> Option<String> {
-        self.name.map(str::to_string)
+        let ask = self
+            .commands
+            .map_or(super::query_cache::Ask::Read, super::query_cache::Ask::New);
+        self.names
+            .resolve_unit(self.guid, Some(self.fields), ask)
+            .map(str::to_string)
     }
     fn race(&self) -> Option<(String, String)> {
-        let race = self.fields.unit_race()?;
-        Some((
-            self.catalogs.create.race_name(race)?.into(),
-            self.catalogs.create.race_file(race)?.into(),
-        ))
+        race_names(self.catalogs.races.as_ref(), self.fields.unit_race()?)
     }
     fn class(&self) -> Option<(String, String)> {
-        let class = u32::from(self.fields.unit_class()?);
-        Some((
-            self.catalogs.classes.name(class)?.into(),
-            self.catalogs.classes.file(class)?.into(),
-        ))
+        class_names(Some(&self.catalogs.classes), self.fields.unit_class()?)
     }
     fn family(&self) -> Option<String> {
-        None
-    } // Creature query/family cache owner is not installed yet.
+        // Source ui_pet_stats::family_for: descriptor entry, cached template,
+        // and the loaded family word. This read never asks for a record.
+        let entry = self.fields.object_entry().filter(|&entry| entry != 0)?;
+        let family = self.names.creature_record(entry)?.pet_family;
+        Some(
+            self.catalogs
+                .pet_families
+                .as_ref()?
+                .0
+                .get(family)?
+                .name
+                .clone(),
+        )
+    }
 }
+/// The name/catalog part of the live unit state. Relations, group records and
+/// guild ownership remain separate; no roster row is invented for an unheld guid.
 pub(super) fn live_state(
     objects: &ObjectWorld,
     guid: u64,
     catalogs: &ClientCatalogs,
-    record: Option<&PlayerRecord>,
+    names: &super::names::NameCache,
+    commands: Option<&crossbeam_channel::Sender<menilla_session::ClientCommand>>,
+    player: bool,
 ) -> UnitState {
     let Some(object) = objects.object(guid).filter(|o| o.is_unit()) else {
-        return UnitState::default();
+        // Source held::unheld_state and traits_from_name_cache: read only, even
+        // when the guid is not a player's, and without implying an object exists.
+        let mut state = UnitState {
+            guid,
+            name: names
+                .resolve_player(guid, super::query_cache::Ask::Read)
+                .map(str::to_string),
+            ..Default::default()
+        };
+        if let Some((race, class, gender)) = names.player_traits(guid) {
+            let race = race_names(catalogs.races.as_ref(), race);
+            let class = class_names(Some(&catalogs.classes), class);
+            state.race = race.as_ref().map(|(name, _)| name.clone());
+            state.race_file = race.map(|(_, file)| file);
+            state.class = class.as_ref().map(|(name, _)| name.clone());
+            state.class_file = class.map(|(_, file)| file);
+            state.sex = [2, 3, 1, 6].get(usize::from(gender)).copied().unwrap_or(0);
+        }
+        return state;
     };
-    let name = record
-        .filter(|_| objects.active_player() == Some(guid))
-        .map(|r| r.name.as_str());
     let identity = Identity {
+        guid,
         fields: &object.fields,
         catalogs,
-        name,
+        names,
+        // Source player_snapshot is read-only; another held unit's state lookup
+        // asks its missing player/pet name as StateSources::unit_state does.
+        commands: if player { None } else { commands },
     };
     let race = identity.race();
     let class = identity.class();
+    let types = super::names::creature_type::CreatureTypeSources {
+        names: Some(names),
+        forms: catalogs.shapeshift_forms.as_ref(),
+        words: catalogs.creature_types.as_ref(),
+    };
+    let creature_type = types.of(&object.fields);
+    let is_player_object = matches!(
+        object.fields.object_type(),
+        Some(benilla_protocol::messages::ObjectType::Player)
+    );
+    let class_id = object.fields.unit_class();
     let mut state = UnitState {
         // Pinned source ui_unit::snapshot: held units exist. The source explicitly
         // has not implemented the reference's NOT_SELECTABLE gate yet.
         exists: true,
         has_object: true,
-        is_player: benilla_protocol::guid::is_player(guid),
+        is_connected: true,
+        guid,
+        is_player: player || benilla_protocol::guid::is_player(guid),
         name: identity.name(),
+        creature_type,
+        creature_type_name: types.word(creature_type).map(str::to_string),
         race: race.as_ref().map(|p| p.0.clone()),
         race_file: race.map(|p| p.1),
         class: class.as_ref().map(|p| p.0.clone()),
         class_file: class.map(|p| p.1),
+        has_relic_slot: is_player_object
+            && class_id.is_some_and(|class| catalogs.classes.has_relic_slot(u32::from(class))),
+        damage_bonus_stat: is_player_object
+            .then(|| {
+                class_id.and_then(|class| catalogs.classes.damage_bonus_stat(u32::from(class)))
+            })
+            .flatten(),
+        pvp_team: object
+            .fields
+            .unit_race()
+            .and_then(|race| catalogs.race_teams.get(&race).copied())
+            .unwrap_or(-1),
+        tooltip: benilla_ui::script::UnitTooltipFacts {
+            health: object.fields.unit_health().unwrap_or(0),
+            ..Default::default()
+        },
         ..Default::default()
     };
     state.set_object(UnitObject::read(&reads::DescriptorRead(&object.fields)));
+    if !state.is_player {
+        if let Some(record) = object
+            .fields
+            .object_entry()
+            .filter(|&entry| entry != 0)
+            .and_then(|entry| names.creature_record(entry))
+        {
+            state.subtitle = record.subname.clone();
+            state.rank = super::names::gated_rank(Some(record), Some(&object.fields));
+            state.civilian = record.civilian;
+            state.racial_leader = record.racial_leader;
+        }
+    }
     state
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::{class_names, race_names};
+
+    #[test]
+    fn race_identity_keeps_blank_columns_of_existing_rows() {
+        let table = benilla_formats::ChrRaces::from_rows([
+            (4, "Night Elf", "NightElf"),
+            (9, "", "Goblin"),
+            (10, "", ""),
+        ]);
+        assert_eq!(
+            race_names(Some(&table), 9),
+            Some(("".into(), "Goblin".into()))
+        );
+        assert_eq!(race_names(Some(&table), 10), Some(("".into(), "".into())));
+        assert_eq!(race_names(Some(&table), 11), None);
+        assert_eq!(race_names(None, 4), None);
+    }
+
+    #[test]
+    fn class_identity_keeps_blank_columns_but_not_missing_rows() {
+        let table = benilla_formats::ChrClasses::from_rows([
+            (1, "Warrior", "WARRIOR"),
+            (6, "", "DEATHKNIGHT"),
+            (10, "", ""),
+        ]);
+        assert_eq!(
+            class_names(Some(&table), 6),
+            Some(("".into(), "DEATHKNIGHT".into()))
+        );
+        assert_eq!(class_names(Some(&table), 10), Some(("".into(), "".into())));
+        assert_eq!(class_names(Some(&table), 9), None);
+        assert_eq!(class_names(None, 1), None);
+    }
 }

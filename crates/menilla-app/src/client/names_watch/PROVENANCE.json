@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source unit/player HeldDisplay metadata latch and source object-notify name watcher over canonical ObjectWorld. It is independent of model residency and does not own descriptors, movement or renderer publication.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/names.rs": "5ababefa4291bc2c33c46130b78d05a8b6184a081056306c2bda96a6e1f47921",
+    "crates/benilla-formats/src/creatures.rs": "a9268ff31358291e2609d9852cada6937ede10a3e5c7e88c36b23159f0dfaae3"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/names_watch.rs": "9e8e385e5cd878309283a38d17d99565b7e25c3902c0f8539eeba8e313d0dfc6",
+    "crates/menilla-app/src/client/names_watch/tests.rs": "ad29bf4ba30f5861f57c8b1818d7308291cde6c0d09c72ce8f7840fff102a2c7",
+    "crates/menilla-session/src/world/objects.rs": "85ce5fe5f9c2f5682c682944e6aa35916312dd2694b18ddf51c26264a3222127",
+    "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc"
+  },
+  "source_addresses": [
+    "0x5fb88b",
+    "0x60afb0",
+    "0x60b15b",
+    "0x60abe0",
+    "0x60ae10",
+    "0x604600",
+    "0x604651",
+    "0x604835",
+    "0x5fbe28",
+    "0x491a00"
+  ],
+  "preserved": [
+    "CreateHook for a unit/player resolves records_row from actual UNIT_FIELD_DISPLAYID, including the catalog first-row fallback. A missing/empty catalog latches None, not a guessed model/display.",
+    "The pinned create implementation stamps display metadata before lookup_fields; lookup_fields sends a player/pet name lookup before the creature-template lookup. No prose-derived eager creature ask is added.",
+    "Released and Reactivated retain held records. Destroyed and explicit whole-world clear remove them. Model release/redress is not the metadata latch lifetime.",
+    "Each original NotifyBlock emits DisplayWatch before its field edges only if that block contains a display edge or signed health <=0 to >0. It does not guess blocks from same-guid adjacency or scan the completed frame.",
+    "The source preflight and entry type watchers still run while the field-event bridge is absent: source !bridged only filters FieldNotice::Unit, not these type watchers.",
+    "DisplayWatch and ReactivatedEnd compare actual source display_records_differ against held records. Only a genuine rebuild updates the row and asks the creature record; an unchanged, equivalent or unknown display does not retry a refused key.",
+    "At the entry type watcher, resolve_creature uses Ask::Event and canonical descriptor entry. A hit returns TooltipUnit, PlateGate, UNIT_NAME_UPDATE NoticeLane debt in source order; a miss waits for its answer.",
+    "Queries run synchronously at each notice. The host must append returned debt at that notice place and flush the current packet lane before the next packet. No callback or descriptor is replayed per frame."
+  ],
+  "integration": {
+    "module": "client::names_watch; NativeSession owns the watcher and dispatches it at each actual object-notice place",
+    "notice": "NamesWatch::notice(&mut self, &ObjectNotice, &ObjectWorld, &NameCache, Option<&CreatureCatalog>, &Sender<ClientCommand>) -> Vec<NameDebt>",
+    "clear": "NamesWatch::clear on full object-world teardown; per-object Destroyed notices also remove rows",
+    "session_marker": "ObjectNotice::DisplayWatch(u64) is metadata preflight, not a model rebuild/render command. Native render owner may ignore it; existing actual Field/ReactivatedEnd rendering remains independently owned.",
+    "installed_fixture": "The app-owned names_integration_tests.rs fixture drives NativeSession::with_io, stock GlueXML/FrameXML, real protocol decode, canonical descriptors and the production packet lane. Only the transport uses the existing in-memory channel harness."
+  },
+  "boundaries": [
+    "The host owns source PostInit token/arrival placement and NoticeLane delivery. This producer returning debt is not evidence a tooltip, plate or Lua listener consumed it.",
+    "No rendering root, animation age, mount model, target/selection, faction or object-field simulation is added.",
+    "The existing ObjectWorld last-write copy and original notify-block iteration remain unchanged; this node adds only a preflight marker at those real block boundaries."
+  ],
+  "validation": {
+    "selectors": [
+      "client::names_watch::tests",
+      "world::objects::names_watch_tests",
+      "client::names_integration_tests::installed_native_names_commit_at_packet_places_and_use_raw_roster_cache_identity"
+    ],
+    "cases": [
+      "real pet create query order and display-row fallback",
+      "refusal stays quiet over released same-record reactivation; real changed records retry and destroyed/new create resets lifetime",
+      "cached entry notification after display preflight while unbridged; uncached entry asks without immediate debt",
+      "original notify block identity, preflight-before-entry order, unbridged type watches, signed health revival versus positive health increment",
+      "actual NativeSession pet-create query ordering, committed-cache direct callbacks and packet-end UNIT_NAME_UPDATE listeners reading each packet name before the next packet within one pump",
+      "actual entry refusal remains quiet between events and a changed descriptor entry performs the source retry; unavailable auxiliary name owners remain in SessionFrame.unbound_names",
+      "raw roster cache identity remains independent of the displayed/selected character and realm CVar; actual periodic WDB save retains the raw response body and the raw-roster realm header"
+    ],
+    "acceptance_boundary": "No GPU rendering, external network/server, OS input or full-client parity acceptance is inferred from these headless CPU and installed-MPQ session tests."
+  }
+}

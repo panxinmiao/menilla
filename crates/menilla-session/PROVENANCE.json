@@ -36,7 +36,17 @@
     "Extract CGlueMgr, QueueEstimate, realm policy, EnvPin and ordered requests without ECS traits or Bevy imports.",
     "Retain source client-address citations, in-call GlueSignal::Resume ordering, PIN redaction and integer queue arithmetic.",
     "Inherited Menilla extensions in the merged source include RealmListEmptied, explicit roster failure and patch/survey verbs; source hashes identify the actual composite input.",
-    "Application still owns sockets, catalogs, addon discovery, state paths, world loading and the Myth window. This crate alone is not a networked client."
+    "Application still owns sockets, catalogs, addon discovery, state paths, world loading and the Myth window. This crate alone is not a networked client.",
+    "The application adapter forwards the actual accepted Outgoing::Renamed GUID with realm/old/new to its synchronous rename callback, after the VM old-row check and before manager/VM record mutation, so the separate source Roster identity can apply rename by GUID as pinned631 does."
   ],
-  "tests": "Retained source core and synchronous VM tests; Bevy/window/network integration tests excluded. New public-host integration tests are separate."
+  "tests": "Retained source core and synchronous VM tests; Bevy/window/network integration tests excluded. New public-host integration tests are separate.",
+  "adapted_sha256_lf": {
+    "crates/menilla-session/src/machine/adapter.rs": "b09ff9a4c91d3f024458ff8cc70c43eea6c4cd9a5b3ea9c1e04b98886975638a",
+    "crates/menilla-session/src/machine_tests.rs": "a095fa2a4fc0198c834a01354c139e59fe7f0395d8fde24b4f99fe5d03dbda49"
+  },
+  "adapter_validation": {
+    "cpu": "Includes stale_authentication_is_ignored_and_rename_preserves_host_order with accepted GUID and old-manager-record visibility inside the callback.",
+    "integration": "NativeSession both callbacks now apply guarded file rename and independent CacheIdentity::rename by actual GUID before manager/VM mutation.",
+    "scope": "No new GPU run, OS-input acceptance, live external account/server acceptance or full-client completion is claimed by these adapter gates."
+  }
 }

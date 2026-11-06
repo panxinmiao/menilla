@@ -1,0 +1,48 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Independent source Roster identity metadata for cache frame-head identity, separate from GlueMgr display/epoch policy, world player snapshots and CVars.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/glue_session/roster.rs": "ded25133641a073b92bcb1c9b260e9ad6217790be1bf19c951d9068f0a3d7c28",
+    "crates/benilla-app/src/glue_session/edges.rs": "70239304baa0bd3c4555baae9d00ad20a7f777738f33a1aaf0d7c294d6bb4c6a",
+    "crates/benilla-app/src/glue_session/mod.rs": "23f7079da17a802d36e740402802988f498a0a3ba618643a7b651780a06ab61e",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/net.rs": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538",
+    "crates/benilla-app/src/ui_macro/mod.rs": "46c23d1fed3701508e5f276009b14fe36fd7e5cea6664809bbceef02ac417f1d",
+    "crates/benilla-app/src/ui_script/glue_mgr.rs": "15661ab2dd5baed5cadeb4eceeba71ba45269ab66ddc1ef154688cd9ee308372",
+    "crates/benilla-app/src/account_data/mod.rs": "52f05f2f38fc7427b67db0b4c6d97c2e07c730040a58c855b1f96f0c09854205",
+    "crates/benilla-app/src/bindings.rs": "b92ad82e8c6ac35103f3d25b3268dfba1b09f3b44b8cb86ae6eafad87b7aaa9d",
+    "crates/benilla-app/src/ui_chat/settings.rs": "eba323f2c5edf379c851f31b007ca63891e966c8c719fb1591d450da4b2c8e5b",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/cache_identity.rs": "1b18fe681a355abe8d797c64c0e0c182b1f720e14a24ade5715803e3b93fb1dc"
+  },
+  "behavior": [
+    "Source net::on_character_list converts every raw CharacterList to CharListMessage without epoch, generation or cause filtering. Independent Roster::apply_roster_policy drains every message in order and replaces characters and realm, including realm=None; GlueMgr accepted/displayed roster gating is a different owner.",
+    "Source send_pick assigns pending_pick immediately before sending CharRequest::Enter. Connected and current world self identity do not set or replace it. identity needs that pending GUID to match the latest raw roster and uses the roster realm name, with the explicit source Realm fallback only when realm metadata is absent.",
+    "SessionEdges chains logout, connected, login-refusal, all roster messages and session-over disconnect in every state after network Update. Only logout, login refusal and a source session_over disconnect clear pending_pick. This metadata extractor directly applies the commuting clear/replace mutations at each event; the actual Enter/send and source reconnect policy remain with NativeSession.",
+    "Source session_over is Lost outside an unattended run. An unattended Lost keeps its pending pick for reconnect; passing the actual source session_over fact avoids reading process environment again in this pure helper.",
+    "Source Outgoing::Renamed applies Roster::rename at the accepted applier place after its old-row/file check. The helper exposes rename(guid,name) for that exact point, removes the rename flag on a matching row and ignores absent GUIDs; it intentionally does not apply a raw CharRenamed event.",
+    "The application drains all raw cache-identity metadata before manager event callbacks so same-drain accepted rename follows every raw CharacterList, matching SessionEdges before UiDrain. pending_row and realm_name expose only the actual pending GUID match and raw realm; the separate identity helper alone applies the source Realm fallback.",
+    "NativeSession captures account_identity_at_net before applying this drained batch of raw roster metadata. AccountDataMd5 reconciles using that source Net-phase identity; UpdateAccountData then uses AccountData own identity captured by its last digest. Later SessionEdges metadata or accepted rename in the same drain cannot redirect those earlier account-data reads/writes.",
+    "The actual world VM seats an optional pending raw roster record and the raw realm_name at its load, while file readers capture ui_macro::identity semantics including the source Realm fallback. Bindings sections 2/3 and chat section 7 register after VARIABLES_LOADED; chat registration is unconditional even with no roster identity, and absent identity skips only its file seat/restore rather than inventing a character.",
+    "Actual Enter requests assign pending GUID and are sent even when no roster row currently matches. UI shutdown frees name callbacks after shutdown listeners/account-data timer arming, including when no world VM exists. These source-phase corrections are now wired in NativeSession."
+  ],
+  "interface": {
+    "CacheIdentity": "Default; record_event(&SessionEvent, session_over:bool) for every event in the drained batch before manager handling; enter(guid:u64) immediately before actual Enter send; pending_row()->Option<&Character>; realm_name()->Option<&str> from the actual latest raw metadata; identity()->Option<(String,String)> at WDB PreUpdate load; rename(guid,name) at accepted rename applier after the drained raw rosters.",
+    "ownership": "Exactly pending GUID, latest raw Vec<Character> and Option<RealmInfo>. No CVar/player/selected-row fallback, no new GlueMgr, no world object pose or descriptors.",
+    "SharedGlueMgr rename callback": "apply_event/frame/flush_with now accept FnMut(u64, &str, &str, &str), ordered as guid, realm, old, new. Only actual accepted Outgoing::Renamed with an existing VM row invokes it, before manager/VM roster mutation."
+  },
+  "validation": {
+    "static": "Scoped rustfmt/diff checks passed. Read-only source review completed for accepted rename, optional raw-roster VM seat, source account-data Net-phase identity capture, unconditional chat registration and no-VM callback cleanup.",
+    "integration": "Installed real-MPQ headless tests: installed_native_names_commit_at_packet_places_and_use_raw_roster_cache_identity and installed_glue_controls_drive_the_native_session_and_keep_logout_link. Root NativeSession record/Enter/frame-head/rename and source account/chat identity wiring is complete for this node.",
+    "scope": "These are CPU and installed-MPQ headless composition checks. No new GPU run, OS-input acceptance, live external account/server acceptance or full-client completion is claimed."
+  },
+  "remaining_boundaries": [
+    "This helper extracts cache identity metadata only. It does not implement the unattended reconnect auto-answer, WOW_CHAR or WOW_CHARSELECT_PICK policy, GlueMgr epoch acceptance or user-facing roster presentation.",
+    "The manager adapter and NativeSession now carry and apply the source accepted rename GUID at the callback place after raw metadata drain. Raw CharRenamed still does not directly mutate identity; broader Glue manager behavior retains its own adaptation boundary.",
+    "Central CPU and installed-MPQ headless composition gates passed as recorded. They do not establish GPU presentation, real-account persistence reconciliation, OS input or full-client end-to-end acceptance."
+  ]
+}

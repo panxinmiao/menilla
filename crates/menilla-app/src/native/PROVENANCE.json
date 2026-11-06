@@ -47,23 +47,23 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "bf54b2916d6c81dbd6bfc3bef9eead6c511c30fd2ec6ed3857a943874130a8c8",
+    "crates/menilla-app/src/native/mod.rs": "b4137534ae75fe416a99db49fe2bce1854973a7355774b4b0e0604a35b1da176",
     "crates/menilla-app/src/native/cover.rs": "1059e1c455a69410a6f83dc09b3dc835ec5abd9506d7c8e6e2414c90c30b2dc0",
     "crates/menilla-app/src/native/objects.rs": "9067cd1aa8d61ebbb2bb56e91b2b27313c46dfdcbe80a3e2dcc8732b78f3ec06",
     "crates/menilla-app/src/native/camera.rs": "0d64207a0b5a17d1f448a147e4bfe7435dab1a7c04f66c45690326bb9c2a8bc1",
     "crates/menilla-app/src/native/tests.rs": "b3c696ecf83e51bda4f651f39617155c4575ccf67725db9dcf7fe838e95c8007",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "f7e6c06a8d1569dc84b65be68d4fe06e6890af83639c9a14a52ea29cd65249bc",
-    "crates/menilla-app/src/client/mod.rs": "98fd81590c6f423f675bc28e26771e2ec8fd35c29aeee4c954c4f9ec2fc8fcca",
-    "crates/menilla-app/src/client/tests.rs": "fc3fa6015c5e0ead69dd658614638676ddb2220d3059aa62b9e4cf3c920dacc9",
-    "crates/menilla-app/src/client/host.rs": "0d0363c5a5ccefea8ddd442e2b89567e360ab4ebae6faaba1231f457f53ecdd9",
+    "crates/menilla-app/src/client/mod.rs": "6b15c8f8ba727ed276c29c9244c255e422dc1a2e744328adc59d768a61512c6e",
+    "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
+    "crates/menilla-app/src/client/host.rs": "df57e8cb5d0b2e7b27b26c25a0bf63a7c66b08914bb0a79e62463c1eb7ec772c",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
     "crates/menilla-world/src/ui/input.rs": "a29d60c6bf3498ec8360a8aff60c530519407abacaa66e6c2e7c19a36d212d5e",
     "crates/menilla/Cargo.toml": "615d4fa4813de00509f9ce2cd0cb9f65a75fa249b9aa444a89ec68d824263380",
     "crates/menilla/build.rs": "e7cb4ebb8739e1cd372461d43470bba74723c487d8bc803e8be38e71433d19d0",
     "crates/menilla/src/main.rs": "ca9f4b28c9f55822029a6288953aee01329fde9a22fe3166a673120c69fc945a"
   },
-  "adapted_hash_status": "Frozen production/test source after the CPU, installed session, actor-clock/reactivation and GPU7 gates. The separately recorded native binary startup check is not an OS input acceptance.",
+  "adapted_hash_status": "Current native composition after the names node. Historical phase-3 GPU/actor evidence below belongs to c0f3688a; names CPU/headless validation and current adapted files are recorded in client/NAMES-INTEGRATION-PROVENANCE.json.",
   "engine_checkpoint": {
     "revision": "d3990c54d01439a30851be36371e82b54335457c",
     "scope": "Generic behavior-state-preserving rebind and configurable native frame cap. Engine commit identity alone is not client acceptance."
@@ -132,5 +132,10 @@
       "Actual FrameXML OnLoad sees nonzero before-step process time; 1.82-second stall reaches OnUpdate and GetTime whole; atomic anchor matches its frame.",
       "A replacement VM preserves process-time origin and pre-tick frame-rate ring; covered frames process queued events and advance GetTime without OnUpdate or an accumulated reveal delta."
     ]
+  },
+  "names_node": {
+    "provenance": "client/NAMES-INTEGRATION-PROVENANCE.json",
+    "base_commit": "c0f3688a183898c7a7b5d914b08f7594e503d9e2",
+    "validation": "112 app CPU + 142 session + 2 installed headless cases passed. unbound_names is now counted; no phase-4 GPU acceptance claim."
   }
 }
