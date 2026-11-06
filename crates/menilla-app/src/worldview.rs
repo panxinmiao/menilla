@@ -6,13 +6,13 @@ use std::{
     time::Instant,
 };
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use benilla_formats::Chain;
 use clap::Parser;
 use menilla_world::{FlyInput, ViewOptions, WorldView};
 use myth::resources::input::{Key, MouseButton};
 use myth::{
-    egui::{UiPass, UiPassNode, egui},
+    egui::{egui, UiPass, UiPassNode},
     prelude::*,
     renderer::graph::core::{GraphBlackboard, HookStage},
 };
@@ -20,9 +20,9 @@ use myth::{
 use super::profiling::FrameProfile;
 use super::ui::preview::{ActorPreview, PreviewContext, PreviewKind};
 use super::{
-    AppExit, BuildId,
     sound::ViewerAudio,
     ui::{ViewerUi, ViewerWorld},
+    AppExit, BuildId,
 };
 
 #[derive(Clone, Parser)]
@@ -203,8 +203,10 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         std::env::set_var("WOW_NOSOUND", "1");
     }
     println!(
-        "menilla {} {} · Myth backend · benilla baseline 03b99f49",
-        build.version, build.short
+        "menilla {} {} · Myth backend · shared benilla source {} (kernel revisions per provenance)",
+        build.version,
+        build.short,
+        &menilla_assets::upstream_revision()[..8]
     );
     println!(
         "read-only data: {} · map: {} · no gameplay",
@@ -266,6 +268,8 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         };
         let mut audit = serde_json::json!({
             "baseline": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+            "baseline_scope": "initial adapted Myth kernels; individual mechanism updates retain their own provenance",
+            "shared_source_revision": menilla_assets::upstream_revision(),
             "backend": "Myth", "game_attached": false,"preview_identity_fixture":{"class_id":options.preview_class,"class":preview_unit.class,"race":preview_unit.race,"level":preview_unit.level,"source":"standalone UI preview; no account/combat rules"},
             "initial": initial, "world": world.audit(&engine),
             "simulated_seconds": steps as f64 / 60.0,
@@ -289,7 +293,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
                     previews.render(&engine, &world, &mut wow_ui, 1. / 60.)?;
                 }
                 wow_ui.tick(1. / 60.);
-                wow_ui.prepare_render(&mut engine);
+                wow_ui.prepare_render(&engine);
                 let (composer, gamma) = world
                     .compose(&mut engine)
                     .context("Myth did not compose the unified world")?;

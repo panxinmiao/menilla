@@ -6,6 +6,7 @@ fn animated_alpha() -> MaterialAnimation {
         positions: vec![],
         normals: vec![],
         uvs: vec![],
+        uvs2: vec![],
         indices: vec![],
         texture: None,
         skin_slot: None,
@@ -51,6 +52,7 @@ fn animated_alpha() -> MaterialAnimation {
         env_map: false,
         stage1: None,
         combine: 0,
+        order: None,
     };
     MaterialAnimation::for_model(&mesh, 0., ModelAnimationKind::Unit, true, false)
 }

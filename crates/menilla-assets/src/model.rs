@@ -597,6 +597,13 @@ pub(super) fn apply_sample_with_pipeline(
     }
     surface.set_uv_offset(Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.));
     surface.set_uv_affine(Vec4::from_array(sample.uv_affine));
+    surface.set_stage1_uv_offset(Vec4::new(
+        sample.stage1_uv_offset[0],
+        sample.stage1_uv_offset[1],
+        contract.uniforms.stage1[3],
+        0.0,
+    ));
+    surface.set_stage1_uv_affine(Vec4::from_array(sample.stage1_uv_affine));
 }
 
 struct ModelLease {
@@ -1027,6 +1034,7 @@ fn publish_source_model_with_batches(
     {
         ensure!(
             mesh.positions.len() == mesh.uvs.len()
+                && (mesh.uvs2.is_empty() || mesh.uvs2.len() == mesh.positions.len())
                 && mesh
                     .indices
                     .iter()
@@ -1057,6 +1065,12 @@ fn publish_source_model_with_batches(
             "uv",
             Attribute::new_planar(&mesh.uvs, wgpu::VertexFormat::Float32x2),
         );
+        if !mesh.uvs2.is_empty() {
+            geometry.set_attribute(
+                "uv1",
+                Attribute::new_planar(&mesh.uvs2, wgpu::VertexFormat::Float32x2),
+            );
+        }
         geometry.set_indices_u32(&mesh.indices);
         if mesh.normals.len() == positions.len() {
             let normals = match prepared_mesh {
@@ -1481,6 +1495,121 @@ fn publish_sequence(
 #[cfg(test)]
 mod doodad_rig_tests {
     use super::*;
+    use myth::resources::RenderableMaterialTrait;
+
+    fn uv1_model() -> crate::DecodedModel {
+        let mut model = crate::DecodedModel::static_mesh(
+            "uv1-base",
+            vec![
+                [-1., -1., -2.],
+                [1., -1., -2.],
+                [1., 1., -2.],
+                [-1., 1., -2.],
+            ],
+            vec![[0., 0., 1.]; 4],
+            vec![[0.25, 0.5]; 4],
+            vec![0, 1, 2, 0, 2, 3],
+            vec![255; 4],
+            [1, 1],
+        )
+        .unwrap();
+        let mesh = &mut model.meshes[0];
+        mesh.emissive = true;
+        mesh.two_sided = true;
+        mesh.uvs2 = vec![[0.75, 0.5]; 4];
+        mesh.stage1 = Some(benilla_formats::TextureStage {
+            texture: Some("uv1-colors".into()),
+            wrap_x: false,
+            wrap_y: false,
+            env_map: false,
+            combine: 1,
+            uv_anim: None,
+            uv_seq: None,
+            uv_rot_seq: None,
+            uv_scale_seq: None,
+        });
+        model.textures.insert(
+            "uv1-colors".into(),
+            crate::DecodedTexture {
+                width: 2,
+                height: 1,
+                mips: vec![vec![255, 0, 0, 255, 0, 255, 0, 255]],
+            },
+        );
+        model
+    }
+
+    #[test]
+    fn second_uv_stream_survives_interleaved_publication_and_selects_its_own_sampler() {
+        let assets = AssetServer::new();
+        let published = publish_decoded_model(&assets, &uv1_model(), None).unwrap();
+        let prefab = assets.prefabs.get(published.handle).unwrap();
+        let mesh = prefab.nodes[1].mesh.as_ref().unwrap();
+        let geometry = assets.geometries.get(mesh.geometry).unwrap();
+        let uv = geometry
+            .get_attribute("uv1")
+            .expect("second vertex UV stream");
+        let bytes = uv.data.as_ref().unwrap();
+        for i in 0..4 {
+            let offset = uv.offset as usize + i * uv.stride as usize;
+            let x = f32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap());
+            assert_eq!(x, 0.75);
+        }
+        assert!(geometry.static_vertex_streams());
+        let material = assets.materials.get(mesh.material).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        assert_eq!(surface.stage1_uv_offset().z, 1.0);
+        assert!(surface.shader_defines().contains("HAS_STAGE1_MAP"));
+    }
+
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn gpu_second_uv_stage_samples_authored_coordinates_and_its_independent_transform() {
+        use myth::prelude::*;
+        let mut engine = Engine::new(RendererInitConfig::default(), RendererSettings::default());
+        pollster::block_on(engine.init_headless(32, 32, None)).unwrap();
+        let published = publish_decoded_model(&engine.assets, &uv1_model(), None).unwrap();
+        let prefab = engine.assets.prefabs.get(published.handle).unwrap();
+        let mesh = prefab.nodes[1].mesh.as_ref().unwrap().clone();
+        let material = engine.assets.materials.get(mesh.material).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        let scene = engine.scene_manager.create_active();
+        scene.background.set_mode(BackgroundMode::color(0., 0., 0.));
+        scene
+            .tone_mapping
+            .set_mode(myth::resources::ToneMappingMode::Linear);
+        scene.tone_mapping.set_exposure(1.);
+        scene.tone_mapping.set_gamma(1.);
+        scene.bloom.set_enabled(false);
+        scene.ssao.set_enabled(false);
+        scene.ssgi.set_enabled(false);
+        scene.ssr.set_enabled(false);
+        scene.ssss.set_enabled(false);
+        scene.add_mesh(mesh);
+        let camera = scene.add_camera(Camera::new_perspective(60., 1., 0.1));
+        scene.active_camera = Some(camera);
+        let mut render = |offset: f32| {
+            let mut sample = crate::material_animation::MaterialSample::default();
+            sample.stage1_uv_offset = [offset, 0.];
+            apply_sample(surface, &uv1_model().meshes[0], sample);
+            for _ in 0..2 {
+                engine.update(0.);
+                engine.compose_frame().unwrap().render();
+            }
+            let pixels = engine.readback_pixels().unwrap();
+            pixels[(16 * 32 + 16) * 4..(16 * 32 + 16) * 4 + 4].to_vec()
+        };
+        let green = render(0.);
+        assert!(
+            green[1] > 150 && green[0] < 10,
+            "UV1 must select green: {green:?}"
+        );
+        let red = render(-0.5);
+        assert!(
+            red[0] > 150 && red[1] < 10,
+            "stage1-only scroll must select red: {red:?}"
+        );
+    }
 
     // Retained from the replaced Game publisher: sharing must not pin resources.
     #[test]

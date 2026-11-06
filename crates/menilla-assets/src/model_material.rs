@@ -98,7 +98,7 @@ impl ModelBlendState {
     }
 }
 
-/// The seven vec4 rows have the source `WowModelExt`/`ModelParams` order.
+/// The eight vec4 rows have the source `WowModelExt`/`ModelParams` order.
 /// The backend can upload them directly, without interpreting their fields again.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[repr(C)]
@@ -110,6 +110,7 @@ pub struct ModelUniforms {
     pub sidn: [f32; 4],
     pub anim_slots: [f32; 4],
     pub stage1: [f32; 4],
+    pub stage1_uv: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -126,16 +127,13 @@ pub struct ModelMaterialContract {
     pub uniforms: ModelUniforms,
 }
 
-/// The source M2 loader only publishes a named, generated-coordinate stage 1.
-/// Non-env stages require a second vertex UV stream, unsupported upstream too.
+/// The source M2 loader publishes a named generated-coordinate or UV-set-1 stage.
 /// The WMO loader always publishes one stage, regardless of a synthetic input.
 pub fn accepted_stage1(mesh: &RenderSubmesh) -> Option<&TextureStage> {
     if mesh.wmo_batch.is_some() {
         return None;
     }
-    mesh.stage1
-        .as_ref()
-        .filter(|s| s.env_map && s.texture.is_some())
+    mesh.stage1.as_ref().filter(|s| s.texture.is_some())
 }
 
 impl ModelMaterialContract {
@@ -237,8 +235,14 @@ impl ModelMaterialContract {
                     flag(stage1.is_some()),
                     stage1.map_or(0.0, |s| f32::from(s.combine)),
                     source_combine.map_or(0.0, |p| f32::from(p) + 1.0),
-                    0.0,
+                    flag(stage1.is_some_and(|s| !s.env_map)),
                 ],
+                stage1_uv: {
+                    let uv = stage1
+                        .and_then(|s| s.uv_anim.as_ref())
+                        .map_or([0.0; 2], |a| a.sample(0.0));
+                    [0.0, 0.0, uv[0], uv[1]]
+                },
             },
         }
     }

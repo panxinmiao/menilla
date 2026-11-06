@@ -1,7 +1,7 @@
 # Menilla
 
 Menilla is the Myth backend fork of benilla, pinned at
-[`03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3`](https://github.com/samwhosung/benilla/commit/03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3).
+[`63167449d89a65dfc4f62400cacb1bbf54d9f1ff`](https://github.com/samwhosung/benilla/commit/63167449d89a65dfc4f62400cacb1bbf54d9f1ff).
 `UPSTREAM.json` records the baseline. Retain upstream copyright and licenses.
 
 ```text
@@ -17,6 +17,10 @@ shader, animation and audio implementations were extracted with file hashes in
 crate's `crates/menilla-audio/UPSTREAM.json`. Old adapted algorithms retain their original revision;
 updating the workspace baseline does not imply those ports gained new upstream fixes.
 
+The full-client migration retains this shared-source pin while adapting the complete
+application. Synchronous Lua calls, live reads and per-packet callbacks keep their
+source order.
+
 ## Source and runtime boundary
 
 Format parsers, MPQ patch chain, Lua interpreter, FrameXML/UI core and protocol
@@ -27,6 +31,7 @@ sources remain in their original crates. The `menilla-*` crates contain the Myth
 | `menilla-assets` | Textures, MCNK layer arrays, M2/WMO geometry, materials, skeletons, clips and resource leases |
 | `menilla-world` | Residency, camera, rooms/portals, source lighting, sky/weather/liquids, shared source UI/preview/music hosts, model effects and ordered composition |
 | `menilla-app` | Window/input composition and session bindings over the shared source UI, preview and sound modules |
+| `menilla-session` | Engine-independent source Glue manager, ordered requests, native auth/realm/character/world socket cycle and command encoding |
 | `menilla-ffx` | Shared FFX GPU/graph, scalar frame and LUT; also consumed by the game through Cargo |
 | `menilla-audio` | Incubating audio device, mixer, bus and voice lifecycle, with menilla's vendored Kira |
 
@@ -107,6 +112,33 @@ clocks remain separate source inputs.
 The game now consumes `menilla-ffx` and the incubating `menilla-audio`; its native/Web transport schemas and gameplay
 are unchanged. Remaining game-owned WoW adapters still require later subsystem
 cutovers.
+
+`menilla-session` exposes the source session and native IO independently of the
+viewer; its [integration contract](../crates/menilla-session/README.md) preserves
+in-call Glue callbacks, ordered park requests, cancellation generations and
+same-link logout/re-entry. The optional `menilla-app/native-client` feature adds
+`client::NativeSession`, which composes that transport with the stock Glue UI,
+source login policy, CVar table, localized catalogs and explicit account-state
+storage. Its [host contract](../crates/menilla-app/src/client/README.md) distinguishes
+world events and pending application actions from completed engine work.
+The complete application's object manager, window, world lifecycle and packet-to-UI
+hosts still need to consume those outputs. The viewer does not connect to a realm
+by depending on this workspace.
+
+`StockUi::load_glue_with_external_scene` transfers ownership of the login,
+selection and creation `ModelFFX` scenes before the first stock UI draw batch.
+The caller must render the retained `UiScript::glue_scene` request with the source
+scene backend; other UI model panes retain their existing rendering path. The
+session integration checks exercise original controls and same-link logout using
+explicit test channels. They do not prove a rendered login background, server
+login or entry into a live world.
+
+The shared parsers and UI use the current source pin. Source texture-stage UV1
+coordinates and independent transforms are adapted in the world and model-pane
+backends (`menilla-assets/src/texture_stage.PROVENANCE.json`); one-sided movement
+overlap uses its separately recorded update. New upstream vertex lighting and
+transparent batch sorting still require their own Myth ports. Each source-kernel
+provenance remains authoritative rather than inheriting the workspace pin.
 
 ## Upstream updates
 

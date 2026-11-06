@@ -1,4 +1,6 @@
 //! Myth application composition. WoW parsing, Lua and FrameXML stay in their upstream crates.
+#[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
+pub mod client;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod profiling;
 pub mod sound;

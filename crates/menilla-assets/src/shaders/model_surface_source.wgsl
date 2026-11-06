@@ -5,6 +5,13 @@ fn wow_env_uv(p_view: vec3<f32>, n_view: vec3<f32>) -> vec2<f32> {
     return refl.xy * 0.5 + vec2<f32>(0.5, 0.5);
 }
 
+// benilla 63167449: each texture stage applies its own translation/rotation/scale.
+fn wow_uv_affine(uv_t: vec2<f32>, affine: vec4<f32>) -> vec2<f32> {
+    let d = (uv_t - vec2<f32>(0.5, 0.5)) * vec2<f32>(1.0 + affine.z, 1.0 + affine.w);
+    let c = 1.0 + affine.x;
+    return vec2<f32>(0.5 + d.x * c - d.y * affine.y, 0.5 + d.x * affine.y + d.y * c);
+}
+
 // Stage 1's colour combine on `prev`, the stage-0 result, by gx preset as the default device,
 // Direct3D, maps it (`0x80a25c` = 4, 4, 13, 7, 5, 12 as `D3DTOP`, args TEXTURE and CURRENT, which
 // the device never changes): 0 and 1 modulate, 2 BLENDTEXTUREALPHA interpolates by the texel's

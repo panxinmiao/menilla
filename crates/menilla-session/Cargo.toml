@@ -1,0 +1,22 @@
+[package]
+name = "menilla-session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Engine-independent WoW GlueXML session manager and native parked network cycle"
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+benilla-protocol = { path = "../benilla-protocol" }
+benilla-ui = { path = "../benilla-ui" }
+benilla-formats = { path = "../benilla-formats", default-features = false }
+crossbeam-channel = "0.5"
+log = "0.4"
+
+[dev-dependencies]
+benilla-srp = { path = "../benilla-srp" }
+num-bigint = "0.4.6"
+sha1.workspace = true

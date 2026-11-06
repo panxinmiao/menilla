@@ -32,7 +32,10 @@ Read `docs/MENILLA.md` for the fork's active boundary and commands.
 
 - Keep engine-independent upstream crates byte-for-byte unless a demonstrated
   backend requirement actually needs a separately documented change.
-- Put Myth bindings in the `menilla-*` crates. Keep shared formats, Lua and UI engine-independent.
+- Put Myth bindings in the `menilla-*` crates. Keep shared formats, protocol, Lua and UI engine-independent.
+- Preserve synchronous script calls, live getters and per-packet notification order.
+  A shared-source upgrade does not upgrade every extracted Myth algorithm: retain
+  each mechanism's actual provenance until its changed behavior is ported.
 - Preserve source coordinates, units, algorithms, clocks, sampling and execution
   order. Record incomplete mechanisms explicitly; do not add guessed substitutes.
 - No Survivors skill data, auto attacks, cards, waves, unlocks, accounts or saves.

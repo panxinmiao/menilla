@@ -1,0 +1,42 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source": [
+    {
+      "path": "crates/benilla-app/src/ui_script/glue_mgr.rs",
+      "sha256": "15661ab2dd5baed5cadeb4eceeba71ba45269ab66ddc1ef154688cd9ee308372"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_script/glue_mgr_tests.rs",
+      "sha256": "5ca770e1556219c1b77b80c1f41bcf459680dc07f57ce934a8f701a1a325dba1"
+    },
+    {
+      "path": "crates/benilla-app/src/glue_session/queue.rs",
+      "sha256": "84aeaf0a4a7da1fa5f0237c4982f491827e1669fffd738d8498c90254d82bcb1"
+    },
+    {
+      "path": "crates/benilla-app/src/glue_session/realm.rs",
+      "sha256": "6014839f8dc2153d7fd29c86abf66d638353154b3a304e77c135af56198ba647"
+    },
+    {
+      "path": "crates/benilla-app/src/glue_session/login.rs",
+      "sha256": "3fd0f8b40bf9ce3a93e8f0c931526435292d70e208f3c8e624118a3b9cc1dfb6"
+    },
+    {
+      "path": "crates/benilla-app/src/run_mode.rs",
+      "sha256": "8c6ffa8b82c0180873b134fd264db7a8252c716d7da3cb8d453c478269128e70"
+    },
+    {
+      "path": "crates/benilla-app/src/net.rs",
+      "sha256": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538"
+    }
+  ],
+  "adaptation": [
+    "Extract CGlueMgr, QueueEstimate, realm policy, EnvPin and ordered requests without ECS traits or Bevy imports.",
+    "Retain source client-address citations, in-call GlueSignal::Resume ordering, PIN redaction and integer queue arithmetic.",
+    "Inherited Menilla extensions in the merged source include RealmListEmptied, explicit roster failure and patch/survey verbs; source hashes identify the actual composite input.",
+    "Application still owns sockets, catalogs, addon discovery, state paths, world loading and the Myth window. This crate alone is not a networked client."
+  ],
+  "tests": "Retained source core and synchronous VM tests; Bevy/window/network integration tests excluded. New public-host integration tests are separate."
+}

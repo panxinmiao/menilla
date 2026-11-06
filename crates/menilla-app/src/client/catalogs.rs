@@ -1,0 +1,64 @@
+//! Original startup DBCs used by the glue records and character-create verbs.
+use anyhow::{Context, Result};
+use benilla_formats::{
+    AreaTableCatalog, Chain, CharCreateCatalog, ChrClasses, CreatureCatalog, FactionCatalog,
+};
+use menilla_session::{realm::RealmTables, RosterNames};
+
+pub struct ClientCatalogs {
+    pub create: CharCreateCatalog,
+    pub classes: ChrClasses,
+    pub factions: FactionCatalog,
+    pub creatures: CreatureCatalog,
+    pub areas: AreaTableCatalog,
+    pub realms: RealmTables,
+    pub region: u32,
+}
+
+impl ClientCatalogs {
+    pub fn load(chain: &mut Chain) -> Result<Self> {
+        let region = benilla_formats::client_region(chain);
+        let categories = match benilla_formats::load_realm_categories(chain, region) {
+            Ok(rows) => Some(rows),
+            Err(error) => {
+                log::warn!("realm list: Cfg_Categories.dbc failed to load; the source untabbed list stands: {error:#}");
+                None
+            }
+        };
+        let types = match benilla_formats::load_realm_configs(chain) {
+            Ok(rows) => rows,
+            Err(error) => {
+                log::warn!("realm list: Cfg_Configs.dbc failed to load; the source Normal type remains: {error:#}");
+                Default::default()
+            }
+        };
+        Ok(Self {
+            create: CharCreateCatalog::load(chain).context("character creation DBCs")?,
+            classes: benilla_formats::load_chr_classes(chain).context("ChrClasses.dbc")?,
+            factions: benilla_formats::load_faction_catalog(chain).context("faction DBCs")?,
+            creatures: benilla_formats::load_creature_catalog(chain)
+                .context("creature model DBCs")?,
+            areas: benilla_formats::load_area_table_catalog(chain).context("AreaTable.dbc")?,
+            realms: RealmTables { categories, types },
+            region,
+        })
+    }
+
+    pub fn roster_names(&self) -> RosterNames<'_> {
+        RosterNames {
+            areas: Some(&self.areas),
+            create: Some(&self.create),
+            classes: Some(&self.classes),
+            creatures: Some(&self.creatures),
+        }
+    }
+
+    pub fn creation(&self) -> benilla_ui::script::GlueCreateCatalog {
+        menilla_world::ui::glue_catalog::build(
+            &self.create,
+            &self.classes,
+            &self.factions,
+            &self.creatures,
+        )
+    }
+}

@@ -1,0 +1,50 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source": [
+    {
+      "path": "crates/benilla-app/src/net.rs",
+      "sha256": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538"
+    },
+    {
+      "path": "crates/benilla-app/src/net/io.rs",
+      "sha256": "6669c118f508d2db76a1144fc56520b10b584d5c84061efe401243cca6ab18b3"
+    },
+    {
+      "path": "crates/benilla-app/src/net/io/wire_trace.rs",
+      "sha256": "b0fa31952ebce3326d67a7f03a34066eab4445ae2ac45449ab1e5db8bf3712c4"
+    },
+    {
+      "path": "crates/benilla-app/src/net/io/fake.rs",
+      "sha256": "a831580333076621b3c75b8af7d10f3bc194d7e191f7ea341e110dd5121c284f"
+    },
+    {
+      "path": "crates/benilla-app/src/net/io/cycle_tests.rs",
+      "sha256": "ec836b0bfd9915123fa8320d401caf958e87f7370fcf3a086e3494f8ab6c6fab"
+    },
+    {
+      "path": "crates/benilla-app/src/glue_session/roster.rs",
+      "sha256": "ded25133641a073b92bcb1c9b260e9ad6217790be1bf19c951d9068f0a3d7c28"
+    },
+    {
+      "path": "crates/benilla-app/src/wdb.rs",
+      "sha256": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c"
+    },
+    {
+      "path": "crates/benilla-assets/src/world_assets/mod.rs",
+      "sha256": "707d5c438086ffa98ce4decc7388d3b9e5eee477782600de5e9eccc80bec5618"
+    },
+    {
+      "path": "crates/benilla-world/src/thread_qos.rs",
+      "sha256": "9601264690d12675c8dbf40dc60c0f6e2dfa5029a323c681be4f30c83a5be219"
+    }
+  ],
+  "adaptation": [
+    "Retain the full parked login/realm/character/world cycle, single world writer, ordered park requests, cancellation generations, writer reclaim, keepalive cadence and inline pong clock. All ClientCommand variants/opcode mappings remain source-owned.",
+    "Replace Bevy log macros with log and engine asset lock/QoS dependencies with the same tiny independent mechanisms. Install optional host trace hooks before spawn_net so packet redaction and the shared application trace retain one sink/clock. No trace file is opened here.",
+    "Only the source WDB answer opcode predicate belongs here: SavedAnswer precedes decoded events; persistence and cache ownership remain in the client host.",
+    "Retain original source loopback realmd/world handshake fixtures and cycle/RTT/redaction tests. The character fixture is the unchanged source test initializer.",
+    "Native TCP IO only. Host runtime still owns credentials submission, session policy, catalog/asset loading, world state and Myth presentation; this extraction alone is not complete client migration."
+  ]
+}

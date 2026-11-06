@@ -1,0 +1,73 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source": [
+    {
+      "path": "crates/benilla-app/src/glue_session/login.rs",
+      "sha256": "3fd0f8b40bf9ce3a93e8f0c931526435292d70e208f3c8e624118a3b9cc1dfb6"
+    },
+    {
+      "path": "crates/benilla-app/src/run_mode.rs",
+      "sha256": "8c6ffa8b82c0180873b134fd264db7a8252c716d7da3cb8d453c478269128e70"
+    },
+    {
+      "path": "crates/benilla-app/src/realmlist.rs",
+      "sha256": "78852542884f747c60aeafb54e51c5b921b3851045b8a8c20106e5a1901e1f64"
+    },
+    {
+      "path": "crates/benilla-app/src/cvars/mod.rs",
+      "sha256": "3540bc0c814e224958c97dafa5aa2476a342c7d8cf572a9be0349df93bd82e01"
+    },
+    {
+      "path": "crates/benilla-app/src/cvars/table.rs",
+      "sha256": "d535b5b6adb7e4bf38f748dbdbef1a6a95b3ccd114f5a5bc2c6be71bd70332cc"
+    },
+    {
+      "path": "crates/benilla-app/src/cvars/inert.rs",
+      "sha256": "d5e08dc6dbefbb337279a2e76c93ec4450a7045b35c9895102de282390c95483"
+    },
+    {
+      "path": "crates/benilla-app/src/cvars/listing.rs",
+      "sha256": "9ce200f91657c50adf64d74c6515dad9740d122c8712a20499800ec8acb549c1"
+    },
+    {
+      "path": "crates/benilla-app/src/local_state.rs",
+      "sha256": "9f7795cf6d9c330de3d37bb60e9a4e96c6b9c93321bba3b9df92c3dd137dbee6"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_script/glue_mgr.rs",
+      "sha256": "15661ab2dd5baed5cadeb4eceeba71ba45269ab66ddc1ef154688cd9ee308372"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_script/lifecycle.rs",
+      "sha256": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2"
+    },
+    {
+      "path": "crates/benilla-app/assets/ui/AccountLoginRealmlist.xml",
+      "sha256": "57881984f234a3dab6997e240ead4371571933d2debf7e1332aa455acfe41aa6"
+    },
+    {
+      "path": "crates/benilla-app/src/player/camera_view.rs",
+      "sha256": "8d727d7130bd3ddd3f994e5177da3b54728f4e09271e52c90b90cdfa28ada9b1"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_chat/combat.rs",
+      "sha256": "f69140a1e3ae04490439ef7ec5c985ce20e544ec39f56dcf4e0bdd60803c4d26"
+    }
+  ],
+  "adaptation": [
+    "NativeSession composes the same SharedGlueMgr, original protocol events and StockUi<ClientHost>; no additional window, VM interpreter or object/gameplay simulation.",
+    "Extract source LoginIntent, account guard, retry/cancellation law, Realmlist normalization and complete CVar row/registry laws without Bevy.",
+    "CVar table camera/combat constants are resolved to their identical source string values; locale comes from the actual archive chain.",
+    "The upstream-owned AccountLoginRealmlist XML is byte-copied; stock GlueXML continues to load from read-only user MPQs.",
+    "Persist only in explicitly configured state_home, reject canonical installation/ancestor/junction destinations, and keep source atomic config and character-state path rules.",
+    "Source login actions remain deferred until captured-generation park requests have left. The application receives real selected roster records and world-owned session packets."
+  ],
+  "remaining": [
+    "Actual native window/client launcher and world entry-load hold/object/UI host bindings",
+    "Startup movie rendering, source name-filter providers, addon discovery/SavedVariables, account-data and other full client domains",
+    "Non-session CVar engine callbacks are explicit HostAction requests; those engine controls are not claimed working merely because a value was accepted."
+  ],
+  "validation": "The installed Glue integration uses real stock controls and source events with in-memory channels only, and no process environment credentials."
+}

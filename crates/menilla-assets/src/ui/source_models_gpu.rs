@@ -195,7 +195,7 @@ impl ModelGpu {
                     });
                     let uniform = ctx.device.create_buffer(&wgpu::BufferDescriptor {
                         label: Some("WoW UI model material tracks"),
-                        size: 176,
+                        size: (13 * 16) as u64,
                         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
                         mapped_at_creation: false,
                     });
@@ -393,7 +393,7 @@ fn pipeline(
         bind_group_layouts: &[Some(layout)],
         immediate_size: 0,
     });
-    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {label:Some("Source M2 HUD material"),layout:Some(&layout),vertex:wgpu::VertexState {module:shader,entry_point:Some("vs_model"),compilation_options:Default::default(),buffers:&[wgpu::VertexBufferLayout {array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x3,3=>Float32x3,4=>Float32x4]}]},fragment:Some(wgpu::FragmentState {module:shader,entry_point:Some("fs_model"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState {format:wgpu::TextureFormat::Rgba16Float,blend:c.blend.gpu_state(),write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState {cull_mode:(!c.two_sided).then_some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(c.depth_write),depth_compare:Some(if c.depth_test {wgpu::CompareFunction::GreaterEqual}else{wgpu::CompareFunction::Always}),stencil:Default::default(),bias:Default::default()}),multisample:Default::default(),multiview_mask:None,cache:None})
+    device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {label:Some("Source M2 HUD material"),layout:Some(&layout),vertex:wgpu::VertexState {module:shader,entry_point:Some("vs_model"),compilation_options:Default::default(),buffers:&[wgpu::VertexBufferLayout {array_stride:std::mem::size_of::<Vertex>() as u64,step_mode:wgpu::VertexStepMode::Vertex,attributes:&wgpu::vertex_attr_array![0=>Float32x3,1=>Float32x2,2=>Float32x2,3=>Float32x3,4=>Float32x3,5=>Float32x4]}]},fragment:Some(wgpu::FragmentState {module:shader,entry_point:Some("fs_model"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState {format:wgpu::TextureFormat::Rgba16Float,blend:c.blend.gpu_state(),write_mask:wgpu::ColorWrites::ALL})]}),primitive:wgpu::PrimitiveState {cull_mode:(!c.two_sided).then_some(wgpu::Face::Back),..Default::default()},depth_stencil:Some(wgpu::DepthStencilState {format:wgpu::TextureFormat::Depth32Float,depth_write_enabled:Some(c.depth_write),depth_compare:Some(if c.depth_test {wgpu::CompareFunction::GreaterEqual}else{wgpu::CompareFunction::Always}),stencil:Default::default(),bias:Default::default()}),multisample:Default::default(),multiview_mask:None,cache:None})
 }
 
 #[cfg(feature = "test-support")]

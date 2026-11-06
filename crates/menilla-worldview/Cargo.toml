@@ -8,9 +8,13 @@ description = "The world viewer: the engine with no game attached, which keeps t
 [lints]
 workspace = true
 
+[features]
+default = ["dev"]
+dev = ["menilla-app/dev"]
+
 [dependencies]
 # Only the engine, never a game crate: a world concept that needs the game fails to build here.
-menilla-app = { path = "../menilla-app" }
+menilla-app = { path = "../menilla-app", default-features = false }
 
 [build-dependencies]
 benilla-buildstamp = { path = "../benilla-buildstamp" }

@@ -1,13 +1,14 @@
 {
   "repository": "https://github.com/samwhosung/benilla",
-  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
-  "commit_time_utc": "2026-10-29T17:47:06Z",
+  "commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "commit_time_utc": "2026-11-05T12:24:49Z",
   "baseline_branch": "upstream/main",
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
   "engine_path": "../myth-engine",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
+  "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
     "benilla-assets",
     "benilla-world",

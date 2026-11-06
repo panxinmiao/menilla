@@ -868,6 +868,7 @@ struct BoundBatch {
     fading: MaterialHandle,
     original_visible: bool,
     animation: MaterialAnimation,
+    stage1_uv_set: f32,
     material_cache: cache::CachedMaterial,
     published_animation: Option<PublishedAnimation>,
 }
@@ -876,6 +877,8 @@ struct BoundBatch {
 struct AnimationUniforms {
     uv_offset: Vec4,
     uv_affine: Vec4,
+    stage1_uv_offset: Vec4,
+    stage1_uv_affine: Vec4,
     tint: Vec3,
     instance: Vec4,
     highlight: Vec4,
@@ -886,6 +889,8 @@ impl AnimationUniforms {
         let uniforms = surface.uniforms();
         uniforms.uv_offset == self.uv_offset
             && uniforms.uv_affine == self.uv_affine
+            && uniforms.stage1_uv_offset == self.stage1_uv_offset
+            && uniforms.stage1_uv_affine == self.stage1_uv_affine
             && uniforms.tint.truncate() == self.tint
             && uniforms.instance == self.instance
             && uniforms.highlight == self.highlight
@@ -895,6 +900,8 @@ impl AnimationUniforms {
         let mut uniforms = surface.uniforms_mut();
         uniforms.uv_offset = self.uv_offset;
         uniforms.uv_affine = self.uv_affine;
+        uniforms.stage1_uv_offset = self.stage1_uv_offset;
+        uniforms.stage1_uv_affine = self.stage1_uv_affine;
         uniforms.tint.x = self.tint.x;
         uniforms.tint.y = self.tint.y;
         uniforms.tint.z = self.tint.z;
@@ -997,6 +1004,7 @@ impl InstanceMaterials {
                 fading,
                 original_visible,
                 animation: descriptor.animation,
+                stage1_uv_set: descriptor.steady.uniforms.stage1[3],
                 material_cache: Default::default(),
                 published_animation: None,
             });
@@ -1055,6 +1063,13 @@ impl InstanceMaterials {
             };
             let uv_offset = Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0.0, 0.0);
             let uv_affine = Vec4::from_array(sample.uv_affine);
+            let stage1_uv_offset = Vec4::new(
+                sample.stage1_uv_offset[0],
+                sample.stage1_uv_offset[1],
+                batch.stage1_uv_set,
+                0.0,
+            );
+            let stage1_uv_affine = Vec4::from_array(sample.stage1_uv_affine);
             let shader_alpha = if frame.quantize_alpha {
                 menilla_assets::source_auras::quantized_alpha(fade)
             } else {
@@ -1065,6 +1080,8 @@ impl InstanceMaterials {
             let uniforms = AnimationUniforms {
                 uv_offset,
                 uv_affine,
+                stage1_uv_offset,
+                stage1_uv_affine,
                 tint: Vec3::from_array(sample.tint),
                 instance,
                 highlight,
@@ -1377,10 +1394,14 @@ mod tests {
         // pipeline. Repeating this exact animation frame must restore its own
         // UV/alpha fields while preserving the other writer's source tag.
         surface.set_uv_offset(Vec4::ONE);
+        surface.set_stage1_uv_offset(Vec4::ONE);
+        surface.set_stage1_uv_affine(Vec4::ONE);
         surface.set_instance(Vec4::ZERO);
         surface.set_source_tag(42);
         scene.update(&Input::default(), 0.0);
         assert_eq!(surface.uv_offset(), Vec4::ZERO);
+        assert_eq!(surface.stage1_uv_offset(), Vec4::ZERO);
+        assert_eq!(surface.stage1_uv_affine(), Vec4::ZERO);
         assert_eq!(surface.instance().w, 0.5);
         assert_eq!(surface.source_tag(), 42);
         assert_eq!(surface.highlight(), Vec3::splat(0.2).extend(0.0));

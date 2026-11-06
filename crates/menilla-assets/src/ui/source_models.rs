@@ -129,6 +129,19 @@ impl Model {
                 | ((benilla_formats::FogPolicy::Off as u16) << 4))
                 as f32;
             let (uv, affine) = uv_rows(mesh, slot, cursor, clock);
+            let (stage1_uv, stage1_affine) = crate::model_material::accepted_stage1(mesh)
+                .filter(|s| !s.env_map)
+                .map_or(([0.0; 2], [0.0; 4]), |s| {
+                    uv_channel_rows(
+                        s.uv_anim.as_deref(),
+                        s.uv_seq.as_deref(),
+                        s.uv_rot_seq.as_deref(),
+                        s.uv_scale_seq.as_deref(),
+                        slot,
+                        cursor,
+                        clock,
+                    )
+                });
             let u = contract.uniforms;
             let mut rows = [
                 u.clutter_fade,
@@ -147,6 +160,8 @@ impl Model {
                     0.,
                     0.,
                 ],
+                [stage1_uv[0], stage1_uv[1], 0.0, 0.0],
+                stage1_affine,
             ];
             // A pane's model tag quantizes alpha to six bits before the fragment reads it.
             rows[9][3] = ((alpha.min(1.) * 63.).round() as u32).max(1) as f32 / 63.;
@@ -186,6 +201,7 @@ impl Model {
                         (1000. + p.z) / (2000. - 0.1),
                     ],
                     uv: mesh.uvs[i],
+                    uv1: mesh.uvs2.get(i).copied().unwrap_or([0.0; 2]),
                     normal: n.to_array(),
                     view: view.to_array(),
                     color: mesh.vertex_colors.get(i).copied().unwrap_or([1.; 4]),
@@ -234,7 +250,7 @@ pub struct Frame {
 pub struct Batch {
     pub index: usize,
     pub contract: ModelMaterialContract,
-    pub rows: [[f32; 4]; 11],
+    pub rows: [[f32; 4]; 13],
     pub vertices: Vec<Vertex>,
 }
 #[repr(C)]
@@ -242,6 +258,7 @@ pub struct Batch {
 pub struct Vertex {
     pub position: [f32; 3],
     pub uv: [f32; 2],
+    pub uv1: [f32; 2],
     pub normal: [f32; 3],
     pub view: [f32; 3],
     pub color: [f32; 4],
@@ -255,13 +272,31 @@ fn uv_rows(
     cursor: f32,
     clock: f64,
 ) -> ([f32; 2], [f32; 4]) {
-    let seed = mesh.uv_anim.as_ref().map_or([0.; 2], |a| a.sample(0.));
-    let animated = mesh.uv_anim.is_some()
-        || mesh.uv_seq.is_some()
-        || mesh.uv_rot_seq.is_some()
-        || mesh.uv_scale_seq.is_some();
-    let uv = if animated && (mesh.uv_anim.is_some() || mesh.uv_seq.is_some()) {
-        let v = match (&mesh.uv_seq, &mesh.uv_anim) {
+    uv_channel_rows(
+        mesh.uv_anim.as_ref(),
+        mesh.uv_seq.as_ref(),
+        mesh.uv_rot_seq.as_ref(),
+        mesh.uv_scale_seq.as_ref(),
+        slot,
+        cursor,
+        clock,
+    )
+}
+
+fn uv_channel_rows(
+    single: Option<&benilla_formats::UvAnim>,
+    sequences: Option<&benilla_formats::SeqLoops<[f32; 2]>>,
+    rotation: Option<&benilla_formats::SeqLoops<[f32; 4]>>,
+    scaling: Option<&benilla_formats::SeqLoops<[f32; 2]>>,
+    slot: Option<usize>,
+    cursor: f32,
+    clock: f64,
+) -> ([f32; 2], [f32; 4]) {
+    let seed = single.map_or([0.; 2], |a| a.sample(0.));
+    let animated =
+        single.is_some() || sequences.is_some() || rotation.is_some() || scaling.is_some();
+    let uv = if animated && (single.is_some() || sequences.is_some()) {
+        let v = match (sequences, single) {
             (Some(s), _) => s
                 .seq(slot)
                 .map_or([0.; 2], |a| a.sample(a.clock(cursor, clock))),
@@ -275,14 +310,10 @@ fn uv_rows(
     } else {
         seed
     };
-    let q = mesh
-        .uv_rot_seq
-        .as_ref()
+    let q = rotation
         .and_then(|s| s.seq(slot))
         .map_or([0., 0., 0., 1.], |a| a.sample(a.clock(cursor, clock)));
-    let scale = mesh
-        .uv_scale_seq
-        .as_ref()
+    let scale = scaling
         .and_then(|s| s.seq(slot))
         .map_or([1.; 2], |a| a.sample(a.clock(cursor, clock)));
     let (cos, sin) = benilla_formats::rotation_2x2(q);

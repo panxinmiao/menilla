@@ -44,6 +44,17 @@ use glam::Vec3;
 use myth::assets::AssetServer;
 use std::sync::Arc;
 
+/// The shared parser/UI source pin. Adapted kernels keep their own provenance.
+pub fn upstream_revision() -> &'static str {
+    static SOURCE: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
+    SOURCE.get_or_init(|| {
+        serde_json::from_str(include_str!("../../../UPSTREAM.json"))
+            .expect("UPSTREAM.json is compiled repository metadata")
+    })["commit"]
+        .as_str()
+        .expect("UPSTREAM.json records a source revision")
+}
+
 /// WoW yards into Myth's Y-up render space. The determinant is +1.
 pub fn wow_to_myth(p: [f32; 3]) -> Vec3 {
     Vec3::new(-p[1], p[2], -p[0])

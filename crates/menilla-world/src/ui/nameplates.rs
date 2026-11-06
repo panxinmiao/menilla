@@ -14,6 +14,7 @@ mod border;
 pub struct SourceHostState {
     pub plate_bits: u8,
     pub world: crate::runtime::source_environment_config::SourceWorldOptions,
+    plate_clicks: Vec<benilla_ui::script::PlateClick>,
 }
 impl SourceHostState {
     /// Run inside the verb, before Lua resumes; all other calls belong to the application.
@@ -24,12 +25,26 @@ impl SourceHostState {
                 true
             }
             ScriptCall::Console(line) => self.world.console(line),
+            // Snapshot consumers take these after input. A network client handles
+            // PlateClick in its own CallHost before delegating source-only verbs.
+            ScriptCall::PlateClick(click) => {
+                self.plate_clicks.push(*click);
+                true
+            }
             _ => false,
         }
     }
     pub fn world_entry(&mut self) {
         self.plate_bits = 0;
+        self.plate_clicks.clear();
     }
+}
+
+/// The existing snapshot-consumer click API; live clients use `PlateClick` in-call.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NamePlateClick {
+    pub key: u64,
+    pub button: String,
 }
 
 /// Actual descriptor/body facts. Unknown levels stay None; no owner, health,
@@ -301,8 +316,18 @@ impl<H: UiHost> StockUi<H> {
                 .sync(script, bits, view, units, self.size, self.font_dpi)
         });
     }
-    pub fn take_nameplate_clicks(&mut self) -> Vec<benilla_ui::script::nameplate::NamePlateClick> {
-        self.script.take_nameplate_clicks()
+    pub fn take_nameplate_clicks(&mut self) -> Vec<NamePlateClick> {
+        std::mem::take(&mut self.host.source_state_mut().plate_clicks)
+            .into_iter()
+            .map(|click| NamePlateClick {
+                key: click.guid,
+                button: match click.action {
+                    benilla_ui::script::PlateAction::Select => "LeftButton",
+                    benilla_ui::script::PlateAction::Interact => "RightButton",
+                }
+                .into(),
+            })
+            .collect()
     }
     pub fn hovered_nameplate(&self) -> Option<u64> {
         self.script.hovered_nameplate()
@@ -383,12 +408,14 @@ mod tests {
         let at = runtime.rects[0].center();
         let seam = 720. / 768.;
         let (x, y) = (at.x / seam, 768. - at.y / seam);
-        script.mouse_move(x, y);
-        script.mouse_button(x, y, "LeftButton", true);
-        script.mouse_button(x, y, "LeftButton", false);
-        let clicks = script.take_nameplate_clicks();
+        script.hosted(&mut host, |script| {
+            script.mouse_move(x, y);
+            script.mouse_button(x, y, "LeftButton", true);
+            script.mouse_button(x, y, "LeftButton", false);
+        });
+        let clicks = std::mem::take(&mut host.source.plate_clicks);
         assert_eq!(clicks.len(), 1);
-        assert_eq!(clicks[0].key, 2);
+        assert_eq!(clicks[0].guid, 2);
         script
             .hosted(&mut host, |s| s.run("HideNameplates()"))
             .unwrap();

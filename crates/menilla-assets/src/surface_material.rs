@@ -55,6 +55,11 @@ pub struct WowSurfaceUniforms {
     /// Source affine row: [cos-1, sin, scale.x-1, scale.y-1].
     #[uniform]
     pub uv_affine: Vec4,
+    /// Stage 1 translation xy; z selects authored UV set 1 instead of reflection UVs.
+    #[uniform]
+    pub stage1_uv_offset: Vec4,
+    #[uniform]
+    pub stage1_uv_affine: Vec4,
     /// Instance body tint RGB and fade alpha, independent of coverage alpha.
     #[uniform(default = "Vec4::ONE")]
     pub instance: Vec4,
@@ -208,6 +213,12 @@ impl WowSurfaceMaterial {
         material.set_sidn(Vec4::from_array(source.sidn));
         material.set_clutter_fade(Vec4::from_array(source.clutter_fade));
         material.set_uv_offset(Vec4::new(source.sun_scale[2], source.sun_scale[3], 0., 0.));
+        material.set_stage1_uv_offset(Vec4::new(
+            source.stage1_uv[2],
+            source.stage1_uv[3],
+            source.stage1[3],
+            0.,
+        ));
         material.set_alpha_test(contract.alpha_reference.unwrap_or(0.));
         *material.settings_mut() = myth::resources::material::MaterialSettings {
             alpha_mode: match contract.alpha_lane {

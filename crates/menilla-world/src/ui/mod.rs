@@ -195,6 +195,7 @@ impl StockUi<ViewerHost> {
             width,
             height,
             glue,
+            false,
             world,
             ViewerHost::default(),
             None,
@@ -223,6 +224,32 @@ impl<H: UiHost> StockUi<H> {
             width,
             height,
             true,
+            false,
+            ViewerWorld::default(),
+            host,
+            Some(font_atlas),
+            prepare,
+            after_files,
+        )
+    }
+    /// Load GlueXML whose perspective scene belongs to the application's source
+    /// scene renderer. Ownership is installed before the first UI batch rebuild;
+    /// the caller must render `UiScript::glue_scene()` through that scene renderer.
+    pub fn load_glue_with_external_scene(
+        chain: Arc<Chain>,
+        width: f32,
+        height: f32,
+        host: H,
+        font_atlas: source_text::UiFontAtlas,
+        prepare: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+        after_files: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_shared(
+            chain,
+            width,
+            height,
+            true,
+            true,
             ViewerWorld::default(),
             host,
             Some(font_atlas),
@@ -247,6 +274,7 @@ impl<H: UiHost> StockUi<H> {
             width,
             height,
             false,
+            false,
             ViewerWorld::default(),
             host,
             Some(font_atlas),
@@ -259,6 +287,7 @@ impl<H: UiHost> StockUi<H> {
         width: f32,
         height: f32,
         glue: bool,
+        external_glue_scene: bool,
         world: ViewerWorld,
         mut host: H,
         font_atlas: Option<source_text::UiFontAtlas>,
@@ -305,6 +334,25 @@ impl<H: UiHost> StockUi<H> {
                     (f.len() > 4 && f[3] != "?").then(|| (f[1], f[3]))
                 }),
         );
+        if !glue {
+            // The source tooltip walks localized DBC rows in file order, excluding hidden races.
+            let races = benilla_formats::load_chr_races(&chain)
+                .context("loading stock item requirement race names")?;
+            let classes = benilla_formats::load_chr_classes(&chain)
+                .context("loading stock item requirement class names")?;
+            script.set_item_req_names(
+                races
+                    .visible_in_file_order()
+                    .into_iter()
+                    .map(|(id, name)| (id, name.to_owned()))
+                    .collect(),
+                classes
+                    .in_file_order()
+                    .into_iter()
+                    .map(|(id, name)| (id, name.to_owned()))
+                    .collect(),
+            );
+        }
         prepare(&mut script, &mut host)?;
         let model = source_models::Model::load(&chain)?;
         if !glue {
@@ -474,7 +522,7 @@ impl<H: UiHost> StockUi<H> {
             render: Default::default(),
             status: String::new(),
             glue,
-            external_glue_scene: false,
+            external_glue_scene,
             validation_probe: None,
         };
         ui.rebuild();
@@ -504,9 +552,9 @@ impl<H: UiHost> StockUi<H> {
         self.sync_source_cvars();
         self.font_atlas.begin_frame(self.font_dpi);
     }
-    /// The application draws the original select/create ModelFFX stage with
-    /// its standing actor. Keep its native frame, input, camera facts and child
-    /// controls, while omitting only that externally composed 3-D pane here.
+    /// The application draws the original login/select/create ModelFFX stage.
+    /// Keep its native frame, input, camera facts and child controls, while
+    /// omitting only that externally composed 3-D pane here.
     /// Other source model panes retain their ordinary renderer.
     pub fn set_external_glue_scene(&mut self, external: bool) {
         if self.external_glue_scene != external {
@@ -1032,7 +1080,7 @@ return names[1], cooldown:GetName()
                 Err(e)=>serde_json::json!({"state_error":e.to_string()}),
             }
         });
-        serde_json::json!({"source_environment":self.source_environment_config().diagnostics(),"nameplates":self.nameplates.diagnostics(),"source_cvars":SourceUiConfig::read(&self.script),"source_ui_size":self.source_screen().size.to_array(),"source_ui_stretch":self.source_screen().stretch,"backend":"Myth source FrameXML GPU","upstream":"03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
+        serde_json::json!({"source_environment":self.source_environment_config().diagnostics(),"nameplates":self.nameplates.diagnostics(),"source_cvars":SourceUiConfig::read(&self.script),"source_ui_size":self.source_screen().size.to_array(),"source_ui_stretch":self.source_screen().stretch,"backend":"Myth source FrameXML GPU","upstream":menilla_assets::upstream_revision(),"adapter_provenance":"Per-module source records; shared source revision does not imply complete backend parity","stock_files":self.loaded_files,"stock_frames":self.loaded_frames,"load_warnings":self.load_warnings,"errors":self.errors,"visible":self.visible,"glue":self.glue,"draws":self.draws.len(),"submitted_frames":self.render.submitted_frames(),"textures":self.textures.len(),"missing_textures":self.missing,"ui_calls":self.host.diagnostics()["calls"],"unavailable_requests":self.host.diagnostics()["unavailable_requests"],"source_gamma_blending":true,"source_fonts":true,"minimap":self.minimap_interior.evidence(),"model_backend":"source orthographic M2 file panes and independent actual-actor portrait/character views","status":self.status,"validation_probe":self.validation_probe,"validation_model_state":validation_state,"model_scenes":self.pane_scenes.values().map(|s|s.diagnostics()).collect::<Vec<_>>()})
     }
     fn push_texture(&mut self, width: u32, height: u32, rgba: Vec<u8>) -> usize {
         let id = self.textures.len();

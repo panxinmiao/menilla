@@ -14,16 +14,15 @@ use crate::strings::{fill, Arg, Strings};
 use super::build::{note_miss, CacheWait};
 use super::names::*;
 
-/// The reference resolves the class name from ChrClasses.dbc. Engine-free
-/// hosts publish that locale through FrameXML's class-file-token name table;
-/// retain the old English name when a host has not supplied that table/row.
-fn localized_class_name(lua: &Lua, english: &str) -> String {
+/// A host's existing FrameXML class-name table can localize an English catalog;
+/// retain the catalog's own label when that table or row is absent.
+fn localized_class_name(lua: &Lua, name: &str) -> String {
     let names: Option<Table> = lua.globals().get("LOCALIZED_CLASS_NAMES_MALE").ok();
     let translated: Option<String> =
-        names.and_then(|names| names.get(english.to_ascii_uppercase()).ok());
+        names.and_then(|names| names.get(name.to_ascii_uppercase()).ok());
     translated
         .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| english.to_owned())
+        .unwrap_or_else(|| name.to_owned())
 }
 
 /// What a source knows beyond the template: an item object's fields, or a block source's name and
@@ -210,7 +209,7 @@ pub(in crate::script) struct BuilderFlags {
 
 /// The deepest product build a recipe line nests. Deviation: the reference recurses without a
 /// bound (`0x52dbce` builds the product whatever the depth), so a product that teaches a recipe
-/// for itself would recurse until the stack overflows; benilla stops here, so a cyclic
+/// for itself would recurse until the stack overflows; benilla stops here because that way a cyclic
 /// `Spell.dbc` chain cannot crash the client.
 const MAX_PRODUCT_DEPTH: u8 = 4;
 
@@ -281,12 +280,16 @@ pub(super) fn render_view_flagged(
                 view
             })
             .flatten();
-        let equipped: std::collections::HashSet<u32> = model
-            .inventory_slots
-            .iter()
-            .flatten()
-            .map(|s| s.item_id)
-            .collect();
+        // The worn item ids as the call runs (`0x6228a0`), off the doll's keys, for a set alone.
+        let equipped: std::collections::HashSet<u32> = if set_view.is_some() {
+            crate::script::worn::worn_keys(lua, &model)
+                .iter()
+                .flatten()
+                .map(|&(_, id)| id)
+                .collect()
+        } else {
+            std::collections::HashSet::new()
+        };
         (
             crate::script::requirements::player_req(lua, &model),
             known,
@@ -580,7 +583,7 @@ pub(super) fn render_view_flagged(
         }
         // Stats in the display order of `0x808e88` (4,3,7,5,6,1,0, then 8,9,2,10 and zero padding;
         // `0x52c6b0..0x52c801`), not wire order. Deviation: the reference's padding repeats a mana
-        // stat once per zero entry; not emulated, since only the internal test ring 6674 has one.
+        // stat once per zero entry; not emulated, because only the internal test ring 6674 has one.
         const STAT_DISPLAY_ORDER: [u32; 7] = [4, 3, 7, 5, 6, 1, 0];
         for &want in &STAT_DISPLAY_ORDER {
             for &(t, val) in &v.stats {
@@ -703,42 +706,24 @@ pub(super) fn render_view_flagged(
             live = true;
         }
     }
-    if v.allowable_class > 0
-        && (v.allowable_class & full_mask(&CLASS_NAMES)) != full_mask(&CLASS_NAMES)
-    {
-        let list: Vec<String> = CLASS_NAMES
-            .iter()
-            .filter(|&&(id, _)| v.allowable_class & (1 << (id - 1)) != 0)
-            .map(|&(_, n)| localized_class_name(lua, n))
-            .collect();
-        if !list.is_empty() {
-            let class = req.head().class_id;
-            let ok = class > 0 && v.allowable_class & (1 << (class - 1)) != 0;
-            keyed(
-                "ITEM_CLASSES_ALLOWED",
-                &[Arg::S(&list.join(", "))],
-                req_color(ok),
-                false,
-            )?;
+    // The race and class lines (`0x52ce14`..`0x52d2c9`), white when met, else red.
+    let race_class = {
+        let model = lua.app_data_ref::<Model>().expect("model app_data");
+        let mut names = model.item_req_names.clone();
+        for (_, name) in &mut names.classes {
+            *name = localized_class_name(lua, name);
         }
-    }
-    if v.allowable_race > 0 && (v.allowable_race & full_mask(&RACE_NAMES)) != full_mask(&RACE_NAMES)
-    {
-        let list: Vec<&str> = RACE_NAMES
-            .iter()
-            .filter(|&&(id, _)| v.allowable_race & (1 << (id - 1)) != 0)
-            .map(|&(_, n)| n)
-            .collect();
-        if !list.is_empty() {
-            let race = req.head().race_id;
-            let ok = race > 0 && v.allowable_race & (1 << (race - 1)) != 0;
-            keyed(
-                "ITEM_RACES_ALLOWED",
-                &[Arg::S(&list.join(", "))],
-                req_color(ok),
-                false,
-            )?;
-        }
+        let head = req.head();
+        race_class_lines(
+            &names,
+            v.allowable_race,
+            v.allowable_class,
+            head.race_id,
+            head.class_id,
+        )
+    };
+    for line in &race_class {
+        keyed(line.key, &[Arg::S(&line.text)], req_color(line.ok), false)?;
     }
     // Only a required level above 1 prints (`0x52d2cf`).
     if v.required_level > 1 {
@@ -1026,7 +1011,6 @@ fn lock_lines(lua: &Lua, v: &ItemTemplateView, inst: Option<&ItemInstance>) -> O
                 let entry = first.index;
                 let name = model.item_templates.get(&entry).map(|t| t.name.clone());
                 if name.is_none() && entry != 0 {
-                    model.item_stat_asks.insert(entry);
                     note_miss(model, CacheWait::Template(entry));
                 }
                 name.map(|arg| LockSubLine {

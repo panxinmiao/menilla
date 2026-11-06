@@ -1,13 +1,13 @@
 //! Pinned benilla-world collision/one_sided.rs, replacing ECS queries by static
 //! source collision shapes. Face winding, edge ties, skin and plane order remain.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
-use crate::{Vec3, velocity_project::project_velocity};
+use crate::{velocity_project::project_velocity, Vec3};
 use parry3d::{
     bounding_volume::Aabb,
     math::Pose3,
     partitioning::{Bvh, BvhBuildStrategy},
-    query::{ShapeCastOptions, ShapeCastStatus, cast_shapes, contact},
-    shape::{Capsule as ParryCapsule, Shape, SharedShape, SupportMap, TriMesh, Triangle},
+    query::{cast_shapes, contact, ShapeCastOptions, ShapeCastStatus},
+    shape::{Capsule as ParryCapsule, Shape, SharedShape, TriMesh, Triangle},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -267,7 +267,25 @@ pub struct BodyHit {
 
 const FACING_EPS: f32 = f32::from_bits(0xb727_c5ac);
 const DOT_EPSILON: f32 = 0.005;
+/// The backface band, 1/36 yd (`[0x7ff9c8]` holds −1/36): `0x632830` drops a facet whose part inside the
+/// volume lies wholly more than this behind a leading face along the motion ([`Band`]).
 const BACKFACE_BAND: f32 = 1.0 / 36.0;
+
+/// `0x632830`'s all-behind bound (`[0x80dff4]`, −2^-20): a clipped vertex above it is ahead of the
+/// face, and the facet is a contact.
+const BEHIND_EPS: f32 = f32::from_bits(0xb580_0000);
+
+/// The polygon clip's band (`[0x80dfec]`, 1/720 yd, `0x6318c0`).
+const CLIP_EPS: f32 = f32::from_bits(0x3ab6_0b61);
+
+/// The volume's bevel normal, horizontal and vertical parts (`[0x80dfe4]`, `[0x80dfe0]`): the
+/// sine and cosine of 61.6°.
+const BEVEL_H: f32 = f32::from_bits(0x3f61_3036);
+const BEVEL_V: f32 = f32::from_bits(0x3ef3_86a4);
+
+/// The bevels' rise per yard out from the apex, `BEVEL_H / BEVEL_V` (`[0x80c740]`, `0x631c0b`).
+const BEVEL_RISE: f32 = f32::from_bits(0x3fec_b91b);
+
 const EDGE_TIE: f32 = 1.0e-3;
 
 fn direction(v: Vec3) -> Option<(Vec3, f32)> {
@@ -281,13 +299,241 @@ fn bounds(shape: &Capsule, position: Vec3, growth: f32) -> Aabb {
         aabb.maxs + Vec3::splat(growth),
     )
 }
-fn behind_the_band(tri: &Triangle, pose: &Pose3, shape: &Capsule, dir: Vec3) -> bool {
-    let lead = shape.shape.support_point(pose, dir).dot(dir);
-    [tri.a, tri.b, tri.c]
-        .into_iter()
-        .map(|v| v.dot(dir) - lead)
-        .fold(f32::MIN, f32::max)
-        < -BACKFACE_BAND
+/// A plane `n·q + d`, with `q` inside at or below zero, as the reference stores its planes.
+#[derive(Clone, Copy)]
+struct Plane {
+    n: Vec3,
+    d: f32,
+}
+
+impl Plane {
+    fn eval(&self, q: Vec3) -> f32 {
+        self.n.dot(q) + self.d
+    }
+
+    /// `0x6329e0`: the travel along the unit `dir` after which the plane reaches `q`, negative
+    /// behind it; `n·q + d` undivided when `|n·dir|` is below 2^-22.
+    fn travel_to(&self, q: Vec3, dir: Vec3) -> f32 {
+        let den = self.n.dot(dir);
+        if den.abs() < f32::from_bits(0x3480_0000) {
+            self.eval(q)
+        } else {
+            self.eval(q) / den
+        }
+    }
+}
+
+/// A convex polygon of at most 15 vertices, the reference's clip buffer (`0x6318c0`).
+#[derive(Clone, Copy)]
+struct Poly {
+    v: [Vec3; 15],
+    len: usize,
+}
+
+impl Poly {
+    fn triangle(t: [Vec3; 3]) -> Self {
+        let mut v = [Vec3::ZERO; 15];
+        v[..3].copy_from_slice(&t);
+        Self { v, len: 3 }
+    }
+
+    fn verts(&self) -> &[Vec3] {
+        &self.v[..self.len]
+    }
+
+    /// `0x6318c0`: keeps the part inside `plane` with the 1/720 band: wholly inside within the
+    /// band is untouched, wholly outside within it is emptied, and a crossing is emitted only
+    /// from a vertex more than the band inside. Fewer than three vertices empty it.
+    fn clip(&mut self, plane: &Plane) {
+        if self.len == 0 {
+            return;
+        }
+        let mut s = [0.0f32; 15];
+        for (s, v) in s.iter_mut().zip(self.verts()) {
+            *s = -plane.eval(*v);
+        }
+        let s = &s[..self.len];
+        if s.iter().copied().fold(f32::INFINITY, f32::min) > -CLIP_EPS {
+            return;
+        }
+        if s.iter().copied().fold(f32::NEG_INFINITY, f32::max) < CLIP_EPS {
+            self.len = 0;
+            return;
+        }
+        let old = self.v;
+        let mut out = 0;
+        let mut emit = |p: Vec3, out: &mut usize| {
+            if *out < 15 {
+                self.v[*out] = p;
+                *out += 1;
+            }
+        };
+        let cross = |p: usize, c: usize| old[p] + (old[c] - old[p]) * (s[p] / (s[p] - s[c]));
+        let mut prev = self.len - 1;
+        for cur in 0..self.len {
+            // At or above zero is inside, and so is NaN (`0x6319e7`).
+            let inside = |s: f32| s.is_nan() || s >= 0.0;
+            match (inside(s[prev]), inside(s[cur])) {
+                (true, true) => emit(old[cur], &mut out),
+                (false, true) => {
+                    if s[cur] > CLIP_EPS {
+                        emit(cross(prev, cur), &mut out);
+                    }
+                    emit(old[cur], &mut out);
+                }
+                (true, false) => {
+                    if s[prev] > CLIP_EPS {
+                        emit(cross(prev, cur), &mut out);
+                    }
+                }
+                (false, false) => {}
+            }
+            prev = cur;
+        }
+        self.len = if out < 3 { 0 } else { out };
+    }
+}
+
+/// The vertex indices of each volume face, in plane order (`0x631be0`'s index bytes).
+const VOLUME_FACES: [&[usize]; 9] = [
+    &[1, 2, 6, 5],
+    &[3, 4, 8, 7],
+    &[2, 3, 7, 6],
+    &[4, 1, 5, 8],
+    &[5, 6, 7, 8],
+    &[0, 1, 2],
+    &[0, 3, 4],
+    &[0, 2, 3],
+    &[0, 4, 1],
+];
+
+/// The reference's backface band for one sweep: its moving volume (`0x631440`, `0x631be0`), a box
+/// of half-width `r` up to `h` over four 61.6° bevels whose apex is the feet, placed at the
+/// capsule's feet with its radius and height, and each leading face's swept prism (`0x632460`,
+/// `0x632f80`). Coordinates are relative to the feet, on the world axes.
+struct Band {
+    planes: [Plane; 9],
+    dir: Vec3,
+    /// Each leading face's index and prism edge planes; a degenerate prism skips its face.
+    leading: [(usize, [Plane; 4], usize); 9],
+    count: usize,
+    feet: Vec3,
+}
+
+impl Band {
+    /// The band of `shape` at `center` sweeping `len` along `dir`, floored at 1/36 yd
+    /// (`[0x7ff9d0]`) as `0x632ba0` floors its sweep.
+    fn new(shape: &Capsule, center: Vec3, dir: Vec3, len: f32) -> Self {
+        let aabb = shape.shape.compute_aabb(&Pose3::from_translation(center));
+        let r = 0.5 * (aabb.maxs.x - aabb.mins.x).max(aabb.maxs.z - aabb.mins.z);
+        let feet = Vec3::new(center.x, aabb.mins.y, center.z);
+        Self::of_volume(feet, r, aabb.maxs.y - aabb.mins.y, dir, len)
+    }
+
+    /// The band of the volume of half-width `r` and height `h` standing at `feet`.
+    fn of_volume(feet: Vec3, r: f32, h: f32, dir: Vec3, len: f32) -> Self {
+        let s = dir * len.max(BACKFACE_BAND);
+        let (a, b, w) = (BEVEL_H, BEVEL_V, r * BEVEL_RISE);
+        let plane = |x, y, z, d| Plane {
+            n: Vec3::new(x, y, z),
+            d,
+        };
+        // Local world axes: up is +Y, so the reference's (x, y, z) is our (x, z, y).
+        let planes = [
+            plane(-1.0, 0.0, 0.0, -r),
+            plane(1.0, 0.0, 0.0, -r),
+            plane(0.0, 0.0, 1.0, -r),
+            plane(0.0, 0.0, -1.0, -r),
+            plane(0.0, 1.0, 0.0, -h),
+            plane(-a, -b, 0.0, 0.0),
+            plane(a, -b, 0.0, 0.0),
+            plane(0.0, -b, a, 0.0),
+            plane(0.0, -b, -a, 0.0),
+        ];
+        let corners = [(-r, -r), (-r, r), (r, r), (r, -r)];
+        let mut verts = [Vec3::ZERO; 9];
+        for (i, (x, z)) in corners.into_iter().enumerate() {
+            verts[1 + i] = Vec3::new(x, w, z);
+            verts[5 + i] = Vec3::new(x, h, z);
+        }
+        let mut leading = [(0, [planes[0]; 4], 0); 9];
+        let mut count = 0;
+        'faces: for (k, face) in VOLUME_FACES.iter().enumerate() {
+            // A face leads when `s·n > 0` (`0x6322ff`, `0x632ddd`).
+            if planes[k].n.dot(s) <= 0.0 {
+                continue;
+            }
+            let m = face.len();
+            let mut prism = [planes[0]; 4];
+            for j in 0..m {
+                let (a, b) = (verts[face[j]], verts[face[(j + 1) % m]]);
+                let c = (b - a).cross(s);
+                if c.length_squared() < f32::from_bits(0x3580_0000) {
+                    continue 'faces; // an edge along the motion bounds nothing (`0x6325b5`)
+                }
+                let n = c.normalize();
+                let mut p = Plane { n, d: -n.dot(a) };
+                // The vertex off the edge: the triangle's next, the quad's previous (`0x632629`).
+                let off = verts[face[if m == 3 { (j + 2) % 3 } else { (j + 3) % 4 }]];
+                if p.eval(off) > 0.0 {
+                    p = Plane { n: -n, d: -p.d };
+                }
+                prism[j] = p;
+            }
+            leading[count] = (k, prism, m);
+            count += 1;
+        }
+        Self {
+            planes,
+            dir,
+            leading,
+            count,
+            feet,
+        }
+    }
+
+    /// Whether a facet the body overlaps, its vertices relative to [`Self::feet`], is a contact:
+    /// some leading face keeps it (`0x632700`, `0x632830`). The facet is clipped to the face's
+    /// prism; a clipped vertex ahead of the face keeps it; else it is clipped by the volume's other
+    /// planes, and a vertex left within [`BACKFACE_BAND`] behind the face keeps it.
+    ///
+    /// Deviation: a facet ahead of the face is kept at any distance, where `0x632700` keeps it only
+    /// when its distance is at most the sweep length (`0x6327e2`), reset for each face (`0x632324`,
+    /// `0x632e15`), the distance being the least of the clipped vertices' `max(t, 0)`
+    /// (`0x632888`-`0x63289a`), because the capsule bulges past the volume's bevels (0.2 yd up, a
+    /// half-width of 0.305 against 0.108), so a facet the capsule already overlaps is held as a
+    /// contact rather than passed through, as before the clip.
+    fn keeps(&self, tri: [Vec3; 3]) -> bool {
+        self.leading[..self.count].iter().any(|&(k, prism, m)| {
+            let mut poly = Poly::triangle(tri);
+            for p in &prism[..m] {
+                poly.clip(p);
+            }
+            let face = &self.planes[k];
+            let ahead = |poly: &Poly, bound: f32| {
+                poly.verts()
+                    .iter()
+                    .any(|&v| face.travel_to(v, self.dir) > bound)
+            };
+            if poly.len == 0 {
+                return false;
+            }
+            if ahead(&poly, BEHIND_EPS) {
+                return true;
+            }
+            for (i, p) in self.planes.iter().enumerate() {
+                if i != k {
+                    poly.clip(p);
+                }
+            }
+            poly.len > 0 && ahead(&poly, -BACKFACE_BAND)
+        })
+    }
+
+    /// Source geometry is already placed in the host's local world coordinates.
+    fn keeps_triangle(&self, tri: &Triangle) -> bool {
+        self.keeps([tri.a, tri.b, tri.c].map(|v| v - self.feet))
+    }
 }
 
 impl BodyWorld {
@@ -304,6 +550,7 @@ impl BodyWorld {
         let a1 = bounds(shape, from + movement, skin_width);
         let swept = Aabb::new(a0.mins.min(a1.mins), a0.maxs.max(a1.maxs));
         let pose = Pose3::from_translation(from);
+        let band = Band::new(shape, from, dir, len);
         let mut best: Option<BodyHit> = None;
         let mut best_toi = max_toi;
         for id in self.bvh.intersect_aabb(&swept) {
@@ -334,7 +581,7 @@ impl BodyWorld {
                         continue;
                     };
                     if hit.status == ShapeCastStatus::PenetratingOrWithinTargetDist
-                        && behind_the_band(&tri, &pose, shape, dir)
+                        && !band.keeps_triangle(&tri)
                     {
                         continue;
                     }
@@ -414,11 +661,13 @@ impl BodyWorld {
         position: Vec3,
         prediction: f32,
         motion: Vec3,
+        sweep_len: f32,
         mut callback: impl FnMut(u64, Vec3, Vec3, f32) -> bool,
     ) {
         let Some((dir, _)) = direction(motion) else {
             return;
         };
+        let band = Band::new(shape, position, dir, sweep_len);
         let grown = bounds(shape, position, prediction);
         let pose = Pose3::from_translation(position);
         'outer: for id in self.bvh.intersect_aabb(&grown) {
@@ -437,9 +686,7 @@ impl BodyWorld {
                     else {
                         continue;
                     };
-                    if c.normal1.dot(n) <= 0.
-                        || (c.dist < 0. && behind_the_band(&tri, &pose, shape, dir))
-                    {
+                    if c.normal1.dot(n) <= 0. || (c.dist < 0. && !band.keeps_triangle(&tri)) {
                         continue;
                     }
                     if !callback(body.source_id, c.point1, c.normal1, c.dist) {
@@ -513,6 +760,7 @@ impl BodyWorld {
                 position,
                 skin_width * 2.,
                 motion,
+                (time_left * velocity).length(),
                 |_, _, mut normal, _| {
                     for existing in planes.iter_mut() {
                         if normal.dot(*existing) >= 0.996_194_7 {
@@ -540,5 +788,96 @@ impl BodyWorld {
             position,
             projected_velocity: velocity,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn world_with_quad(vertices: [Vec3; 4], indices: [[usize; 3]; 2]) -> BodyWorld {
+        BodyWorld::new(&BodyGeometry {
+            meshes: vec![BodyMesh {
+                source_id: 0,
+                audience: BodyAudience::Terrain,
+                shape: BodyShape::Triangles(
+                    indices
+                        .map(|triangle| triangle.map(|i| vertices[i].to_array()))
+                        .to_vec(),
+                ),
+            }],
+            resident: true,
+            ..Default::default()
+        })
+        .unwrap()
+    }
+
+    // Upstream's feet-overlap fixtures: the volume's bevels retain support even
+    // when the flat floor has passed the capsule's leading support plane.
+    #[test]
+    fn the_band_keeps_support_reached_by_the_volume_bevels() {
+        let capsule = Capsule::new(0.4, 1.8);
+        let floor = |slope: f32| {
+            world_with_quad(
+                [
+                    Vec3::new(-5., -slope, -5.),
+                    Vec3::new(5., slope, -5.),
+                    Vec3::new(5., slope, 5.),
+                    Vec3::new(-5., -slope, 5.),
+                ],
+                [[0, 2, 1], [0, 3, 2]],
+            )
+        };
+        for (world, depth) in [(floor(0.5), 0.05), (floor(0.), 0.05), (floor(0.), 0.3)] {
+            let center = Vec3::new(0., 0.9 - depth, 0.);
+            let hit = world
+                .cast_mover(&capsule, center, Vec3::NEG_Y * 0.2, 0.02)
+                .expect("the reference volume still reaches the supporting floor");
+            assert_eq!(hit.collision_distance, 0.);
+            let mut contacts = 0;
+            world.for_each_contact(&capsule, center, 0.04, Vec3::NEG_Y, 0.2, |_, _, _, _| {
+                contacts += 1;
+                true
+            });
+            assert!(
+                contacts > 0,
+                "the slide must retain the same supporting plane"
+            );
+        }
+    }
+
+    // Upstream's slanted wall: its far vertices lie ahead, but the portion inside
+    // the swept body has passed every leading face by more than 1/36 yard.
+    #[test]
+    fn the_band_measures_only_the_facet_inside_the_body() {
+        let wall = |y: f32, z: f32| Vec3::new(-0.05 + 0.2 * y + 0.1 * z, y, z);
+        let world = world_with_quad(
+            [
+                wall(-1., -10.),
+                wall(-1., 10.),
+                wall(3., 10.),
+                wall(3., -10.),
+            ],
+            [[0, 1, 2], [0, 2, 3]],
+        );
+        let capsule = Capsule::new(0.4, 1.8);
+        let center = Vec3::new(0., 0.9, 0.);
+        assert!(world
+            .cast_mover(&capsule, center, Vec3::X * 0.2, 0.02)
+            .is_none());
+        let mut contacts = 0;
+        world.for_each_contact(&capsule, center, 0.04, Vec3::X, 0.2, |_, _, _, _| {
+            contacts += 1;
+            true
+        });
+        assert_eq!(contacts, 0, "the passed wall must not become a slide plane");
+        let slide = world.slide_mover(
+            &capsule,
+            center,
+            Vec3::X,
+            Duration::from_secs_f32(0.2),
+            |_| {},
+        );
+        assert!((slide.position.x - 0.2).abs() < 1e-6);
     }
 }

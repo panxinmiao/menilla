@@ -9,7 +9,7 @@ $$ endif
 struct SurfaceVertex {
     @builtin(position) @invariant position: vec4<f32>,
     @location({{ loc.next() }}) uv: vec2<f32>,
-    @location({{ loc.next() }}) env_uv: vec2<f32>,
+    @location({{ loc.next() }}) stage1_uv: vec2<f32>,
     @location({{ loc.next() }}) color: vec4<f32>,
     @location({{ loc.next() }}) world_normal: vec3<f32>,
     $$ if WOW_SOURCE_LIGHTING is defined
@@ -101,8 +101,8 @@ $$ endif
     $$ if HAS_UV
     out.uv = in.uv;
     $$ endif
-    out.env_uv = vec2<f32>(0.0);
-    if ((u32(u_material.modes.x) & 4096u) != 0u || u_material.modes.y > 0.5) {
+    out.stage1_uv = vec2<f32>(0.0);
+    if ((u32(u_material.modes.x) & 4096u) != 0u || (u_material.modes.y > 0.5 && u_material.stage1_uv_offset.z < 0.5)) {
         $$ if SHADOW_PASS
         let camera_view = u_shadow_light.main_view;
         $$ else
@@ -110,9 +110,13 @@ $$ endif
         $$ endif
         let p_view = (camera_view * world_pos).xyz;
         let n_view = normalize((camera_view * vec4<f32>(out.world_normal, 0.0)).xyz);
-        out.env_uv = wow_env_uv(p_view, n_view);
-        if ((u32(u_material.modes.x) & 4096u) != 0u) { out.uv = out.env_uv; }
+        let env_uv = wow_env_uv(p_view, n_view);
+        if (u_material.modes.y > 0.5 && u_material.stage1_uv_offset.z < 0.5) { out.stage1_uv = env_uv; }
+        if ((u32(u_material.modes.x) & 4096u) != 0u) { out.uv = env_uv; }
     }
+    $$ if HAS_UV1
+    if (u_material.stage1_uv_offset.z > 0.5) { out.stage1_uv = in.uv1; }
+    $$ endif
     out.color = vec4<f32>(1.0);
     $$ if HAS_COLOR
     out.color = in.color;
@@ -135,7 +139,11 @@ fn surface(in: SurfaceVertex) -> vec4<f32> {
     $$ endif
     var tex1 = vec4<f32>(1.0);
     $$ if HAS_STAGE1_MAP
-    tex1 = textureSample(t_stage1_map, s_stage1_map, in.env_uv);
+    var uv1 = in.stage1_uv;
+    if (u_material.stage1_uv_offset.z > 0.5) {
+        uv1 = wow_uv_affine(uv1 + u_material.stage1_uv_offset.xy, u_material.stage1_uv_affine);
+    }
+    tex1 = textureSample(t_stage1_map, s_stage1_map, uv1);
     $$ endif
     $$ if WOW_SOURCE_LIGHTING is defined
     if (u_material.source_enabled == 0u) { discard; }

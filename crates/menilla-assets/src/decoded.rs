@@ -1,11 +1,11 @@
 //! Canonical CPU model payload. Geometry is in Myth axes; authored curves remain raw.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{
     BlpMipChain, Chain, GlobalSeqBone, ModelAnimation, ModelBlend, RenderSubmesh, Skeleton,
 };
 use glam::{Mat4, Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::Arc,
@@ -123,6 +123,7 @@ fn empty_mesh() -> RenderSubmesh {
         positions: vec![],
         normals: vec![],
         uvs: vec![],
+        uvs2: vec![],
         indices: vec![],
         texture: None,
         skin_slot: None,
@@ -159,6 +160,7 @@ fn empty_mesh() -> RenderSubmesh {
         env_map: false,
         stage1: None,
         combine: 0,
+        order: None,
     }
 }
 

@@ -1046,8 +1046,9 @@ pub(crate) fn boot_cvar(name: &str) -> Option<String> {
 /// callbacks and push the registry's writes into the mirror, so the look's rates and the camera's
 /// dynamics have moved before the world's mouse reads them. A Lua verb's write ran its callback
 /// inside its call already ([`CvarSteps`]), as the reference's `CVar::Set` (`0x63df50`) calls it
-/// inside the write (`0x63df7d`). A new VM is seeded by [`sync_cvars`], which drains its writes
-/// first as well.
+/// inside the write (`0x63df7d`). The host's writes outside any call since the last packets (the
+/// tip cursor's, the fullscreen size) reach the mirror here, ahead of the frame's packets. A new VM
+/// is seeded by [`sync_cvars`], which drains its writes first as well.
 pub(crate) fn sync_input_cvars(mut vm: crate::script_calls::VmWith<CvarSteps<'static>>) {
     vm.turn(|script, mut steps| steps.sync(script))
 }
@@ -1168,7 +1169,8 @@ const HEADER: &str = "\
 /// Dirty and one quiet second since the last change: save, so a crash loses at most that second.
 /// Deviation: the reference's `SaveConfig` (`0x63d980`) writes only at world entry (`0x46b6f6`),
 /// at the leave-world tail (`0x490c35`-`0x490c64`) and at shutdown (`0x63daf0`), so a crash or a
-/// kill loses every change since; here a player's settings survive one.
+/// kill loses every change since; here a player's settings survive one because the config saves a
+/// quiet second after a change.
 fn save_config_when_quiet(mut cvars: ResMut<Cvars>) {
     if cvars.dirty && cvars.last_change.is_none_or(|t| t.elapsed() >= SAVE_QUIET) {
         write_config(&mut cvars);
@@ -1246,6 +1248,7 @@ fn publish_filter_policy(filter: Res<benilla_assets::TexFilterSetting>) {
 mod tests {
     use super::*;
     use crate::chat_bubble::BubbleConfig;
+    use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
     use crate::minimap::MinimapZoom;
     use crate::nameplates::NameConfig;
     use crate::player::camera::{FollowConfig, FollowStyle, LookConfig};
@@ -1335,7 +1338,7 @@ mod tests {
     }
 
     /// The three register sites that pick their default by locale (`0x603368`, `0x63a738`), at
-    /// all eight indices: AutoInteract is "1" on koKR (1) alone, gxWindow and gxMaximize "1" on
+    /// all eight indices: AutoInteract is "1" on koKR (1) alone, violenceLevel "1" there and "2" elsewhere, gxWindow and gxMaximize "1" on
     /// zhCN (4) alone, and every other row boots the same on every locale. The table and `Cvars`
     /// agree at each index, and the default the registry restores is the locale's.
     #[test]
@@ -1348,11 +1351,17 @@ mod tests {
             benilla_formats::Locale::from_index(4).unwrap().name(),
             "zhCN"
         );
-        let on_at = [("AutoInteract", 1), ("gxWindow", 4), ("gxMaximize", 4)];
+        // `violenceLevel` is the locale's cap, koKR's "1" (`0x86c3f8`) and "2" elsewhere.
+        let on_at = [
+            ("AutoInteract", 1, "1", "0"),
+            ("gxWindow", 4, "1", "0"),
+            ("gxMaximize", 4, "1", "0"),
+            ("violenceLevel", 1, "1", "2"),
+        ];
         for locale in 0..8 {
             let cvars = Cvars::for_locale(locale);
-            for (name, on) in on_at {
-                let want = if locale == on { "1" } else { "0" };
+            for (name, on, yes, no) in on_at {
+                let want = if locale == on { yes } else { no };
                 assert_eq!(cvars.get(name), Some(want), "{name} at locale {locale}");
                 assert_eq!(
                     cvars.default_of(name),
@@ -1361,7 +1370,7 @@ mod tests {
                 );
                 assert_eq!(registered_default(name, locale), Some(want));
             }
-            for row in all_rows().filter(|r| !on_at.iter().any(|(n, _)| *n == r.name)) {
+            for row in all_rows().filter(|r| !on_at.iter().any(|(n, ..)| *n == r.name)) {
                 assert_eq!(
                     row.default_for(locale),
                     row.default,
@@ -1377,8 +1386,9 @@ mod tests {
     /// initial value; a locale that does not leaves every knob where it was.
     #[test]
     fn a_locale_default_reaches_its_knob_at_load() {
+        let env = CvarEnv::hold();
         let boot = |locale: usize| {
-            let mut app = cvar_app();
+            let mut app = cvar_app_in(&env);
             app.insert_resource(Cvars::for_locale(locale));
             app.update();
             let video = *res::<VideoConfig>(&app);
@@ -1479,6 +1489,10 @@ mod tests {
             ClickConfig::default().deselect_on_click
         );
         assert_eq!(
+            d["targetNearestDistance"],
+            crate::target::TabRange::default().0
+        );
+        assert_eq!(
             d["mouseInvertPitch"] != 0.0,
             LookConfig::default().invert_pitch
         );
@@ -1499,6 +1513,11 @@ mod tests {
             follow.tracking_style.cvar().parse::<f32>().unwrap()
         );
         assert_eq!(d["cameraYawSmoothSpeed"], follow.yaw_speed);
+        assert_eq!(d["cameraPitchSmoothSpeed"], follow.pitch_speed);
+        assert_eq!(d["cameraDistanceSmoothSpeed"], follow.distance_speed);
+        assert_eq!(d["cameraSmoothTimeMin"], follow.time_min);
+        assert_eq!(d["cameraSmoothTimeMax"], follow.time_max);
+        assert_eq!(d["cameraViewBlendStyle"], follow.view_blend_style as f32);
         assert_eq!(FollowStyle::default(), FollowStyle::Smart);
         assert_eq!(d["autoLootDefault"] != 0.0, LootConfig::default().auto_loot);
         assert_eq!(
@@ -1768,11 +1787,37 @@ mod tests {
         assert_eq!(res::<RenderScale>(&app).0, *RENDER_SCALE_RANGE.end());
         apply(&mut app, "renderscale", "0");
         assert_eq!(res::<RenderScale>(&app).0, *RENDER_SCALE_RANGE.start());
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).lod, 1);
+        apply(&mut app, "shadowLOD", "0");
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).lod, 0);
+        apply(&mut app, "shadowlod", "1");
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).lod, 1);
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).bias, 0.1);
+        apply(&mut app, "shadowBias", "0.25");
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).bias, 0.25);
+        apply(&mut app, "shadowbias", "0");
+        assert_eq!(res::<crate::blob_shadow::ShadowSettings>(&app).bias, 0.0);
+        // `violenceLevel` stores its integer, and out of 0..=2 (this test's locale caps at 2) the cap.
+        use crate::creature_anim::blood::ViolenceLevel;
+        assert_eq!(*res::<ViolenceLevel>(&app), ViolenceLevel(2));
+        apply(&mut app, "violenceLevel", "1");
+        assert_eq!(*res::<ViolenceLevel>(&app), ViolenceLevel(1));
+        apply(&mut app, "violencelevel", "0");
+        assert_eq!(*res::<ViolenceLevel>(&app), ViolenceLevel(0));
+        apply(&mut app, "violenceLevel", "7");
+        assert_eq!(*res::<ViolenceLevel>(&app), ViolenceLevel(2));
+        apply(&mut app, "violenceLevel", "-1");
+        assert_eq!(*res::<ViolenceLevel>(&app), ViolenceLevel(2));
         assert!(!res::<crate::perf::FpsJournalSetting>(&app).0);
         apply(&mut app, "fpsJournal", "1");
         assert!(res::<crate::perf::FpsJournalSetting>(&app).0);
         apply(&mut app, "fpsjournal", "0");
         assert!(!res::<crate::perf::FpsJournalSetting>(&app).0);
+        assert!(res::<SoundConfig>(&app).liquid_sounds);
+        apply(&mut app, "MapWaterSounds", "0");
+        assert!(!res::<SoundConfig>(&app).liquid_sounds);
+        apply(&mut app, "mapwatersounds", "1");
+        assert!(res::<SoundConfig>(&app).liquid_sounds);
         // Enable flags: any nonzero is on, zero is off (the client's int-parse + != 0).
         apply(&mut app, "EnableMusic", "0");
         assert!(!res::<SoundConfig>(&app).music_enabled);
@@ -1780,6 +1825,8 @@ mod tests {
         assert!(res::<SoundConfig>(&app).enabled);
         apply(&mut app, "deselectonclick", "0");
         assert!(!res::<ClickConfig>(&app).deselect_on_click);
+        apply(&mut app, "targetnearestdistance", "20");
+        assert_eq!(res::<crate::target::TabRange>(&app).0, 20.0);
         apply(&mut app, "MouseInvertPitch", "1");
         assert!(res::<LookConfig>(&app).invert_pitch);
         apply(&mut app, "mousespeed", "1.4");
@@ -2344,6 +2391,12 @@ mod tests {
                 "Shadow bias must be in the range (0, 1)",
                 "0.5",
             ),
+            (
+                "shadowLOD",
+                "2",
+                "Shadow LOD must be in the range (0, 1)",
+                "0",
+            ),
         ] {
             let before = res::<Cvars>(&app).get(name).unwrap().to_string();
             assert_eq!(
@@ -2522,19 +2575,12 @@ mod tests {
 
     #[test]
     fn a_change_saves_after_one_quiet_second_with_no_exit() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-cvar-quiet-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
-        let _u = EnvGuard::unset("WOW_UI_SCALE");
-        let _f = EnvGuard::unset("WOW_FARCLIP");
-        let _d = EnvGuard::unset("WOW_CLUTTER_DENSITY");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
 
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
         app.update();
         app.world_mut()
             .non_send_resource_mut::<UiScript>()
@@ -2565,19 +2611,15 @@ mod tests {
     /// boot reads the row.
     #[test]
     fn the_old_saved_account_file_moves_into_config_toml_once() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-cvar-acct-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::create_dir_all(&tmp).unwrap();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
         let old = tmp.join("account");
         std::fs::write(&old, "PLAYER\n").unwrap();
 
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
         app.update();
         assert_eq!(res::<Cvars>(&app).get("accountName"), Some("PLAYER"));
         let glue = app
@@ -2596,7 +2638,7 @@ mod tests {
 
         // The next boot reads the row; a stale file beside it is not read over it.
         std::fs::write(&old, "STALE").unwrap();
-        let mut next = cvar_app();
+        let mut next = cvar_app_in(&env);
         next.update();
         assert_eq!(res::<Cvars>(&next).get("accountName"), Some("PLAYER"));
         std::fs::remove_dir_all(&tmp).ok();
@@ -2607,20 +2649,16 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_old_saved_account_file_outlives_a_failed_save() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
         use std::os::unix::fs::PermissionsExt;
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-cvar-acct2-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
         std::fs::create_dir_all(&tmp).unwrap();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
         let old = tmp.join("account");
         std::fs::write(&old, "PLAYER").unwrap();
 
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
         app.update();
         // The folder turns read-only: the write of `config.toml` fails (unless the run is root's,
         // which no mode stops).
@@ -2636,7 +2674,7 @@ mod tests {
         std::fs::write(&old, "PLAYER").unwrap();
 
         std::fs::write(tmp.join("config.toml"), "not [ toml").unwrap();
-        let mut bad = cvar_app();
+        let mut bad = cvar_app_in(&env);
         bad.update();
         assert_eq!(res::<Cvars>(&bad).get("accountName"), Some("PLAYER"));
         assert!(
@@ -2674,16 +2712,9 @@ mod tests {
 
     #[test]
     fn a_lua_setcvar_lands_in_config_toml_end_to_end() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-cvar-e2e-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
-        let _u = EnvGuard::unset("WOW_UI_SCALE");
-        let _f = EnvGuard::unset("WOW_FARCLIP");
-        let _d = EnvGuard::unset("WOW_CLUTTER_DENSITY");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
         crate::local_state::write_atomic(
             &tmp.join("config.toml"),
@@ -2691,7 +2722,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
 
         // Startup: the file's MusicVolume reaches the knob; Update: the VM table seeds from it.
         app.update();
@@ -2723,9 +2754,91 @@ mod tests {
         std::fs::remove_dir_all(&tmp).ok();
     }
 
+    /// What a CVar host reads from the environment when it is built and when it loads
+    /// ([`session_values`], [`crate::video::windowed_env`], [`crate::local_state::home`]); the
+    /// persistence variables are `ENV_LOCK`'s own, the window ones are the capture tests'.
+    const HOST_ENV: [&str; 13] = [
+        "WOW_WIN",
+        "WOW_CAPTURE",
+        "WOW_CAPTURE_UI",
+        "WOW_UI_SCALE",
+        "WOW_FARCLIP",
+        "WOW_CLUTTER_DENSITY",
+        "WOW_NOVSYNC",
+        "WOW_TRILINEAR",
+        "WOW_ANISO",
+        "WOW_MSAA",
+        "WOW_RENDER_SCALE",
+        "WOW_HOST",
+        "BENILLA_HOME",
+    ];
+
+    /// [`HOST_ENV`] cleared for an attended run with no state folder, until dropped. The caller
+    /// holds `ENV_LOCK`. `background_run` counts any env under a run-driving prefix
+    /// (`WOW_UNATTENDED`, `WOW_RIG…`), so it is answered with `WOW_BG=0`, which forces no.
+    fn scrub_host_env() -> Vec<EnvGuard> {
+        let mut guards: Vec<_> = HOST_ENV.into_iter().map(EnvGuard::unset).collect();
+        guards.push(EnvGuard::set("WOW_BG", "0"));
+        guards
+    }
+
+    /// `ENV_LOCK` held with [`HOST_ENV`] cleared, so a client built under it reads the same
+    /// environment whichever tests run beside it. A test that sets variables of its own (a state
+    /// folder) sets them after this. Not reentrant: the one thread holds one, builds its clients
+    /// with [`cvar_app_in`] and takes no `ENV_LOCK` of its own.
+    struct CvarEnv {
+        // Dropped first: the variables come back while the lock is still held.
+        _scrubbed: Vec<EnvGuard>,
+        _lock: std::sync::MutexGuard<'static, ()>,
+    }
+
+    impl CvarEnv {
+        fn hold() -> Self {
+            let lock = ENV_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            Self {
+                _scrubbed: scrub_host_env(),
+                _lock: lock,
+            }
+        }
+    }
+
+    /// A [`cvar_app`] and the environment it was built under, which it keeps for as long as the
+    /// test has it: its load reads the environment again.
+    struct CvarApp {
+        app: App,
+        // After `app`, so the client is gone before the variables come back.
+        _env: CvarEnv,
+    }
+
+    impl std::ops::Deref for CvarApp {
+        type Target = App;
+        fn deref(&self) -> &App {
+            &self.app
+        }
+    }
+
+    impl std::ops::DerefMut for CvarApp {
+        fn deref_mut(&mut self) -> &mut App {
+            &mut self.app
+        }
+    }
+
+    /// A client with a real CVar host, hermetic: it holds [`CvarEnv`] for its life. A test that
+    /// builds a second client, or sets variables of its own, holds one itself and builds with
+    /// [`cvar_app_in`].
+    fn cvar_app() -> CvarApp {
+        let env = CvarEnv::hold();
+        CvarApp {
+            app: cvar_app_in(&env),
+            _env: env,
+        }
+    }
+
     /// A client with a real CVar host: every knob resource a callback writes, the callbacks,
     /// [`CvarPlugin`] and a VM for the mirror.
-    fn cvar_app() -> App {
+    fn cvar_app_in(_env: &CvarEnv) -> App {
         let mut app = App::new();
         app.add_plugins(bevy::MinimalPlugins)
             .insert_resource(SoundConfig::default())
@@ -2756,6 +2869,7 @@ mod tests {
             .init_resource::<crate::ui_gamma::DisplayGamma>()
             .init_resource::<ClickConfig>()
             .init_resource::<crate::target::AssistAttack>()
+            .init_resource::<crate::target::TabRange>()
             .init_resource::<LootConfig>()
             .init_resource::<NameConfig>()
             .init_resource::<ClutterConfig>()
@@ -2778,10 +2892,70 @@ mod tests {
             .init_resource::<crate::perf::FpsJournalSetting>()
             .init_resource::<crate::text_filter::TextFilterSwitches>()
             .init_resource::<crate::game_tip::GameTipSetting>()
+            .init_resource::<crate::blob_shadow::ShadowSettings>()
+            .init_resource::<crate::creature_anim::blood::ViolenceLevel>()
             .init_resource::<crate::player::Approach>()
             .add_plugins(CvarPlugin);
         app.insert_non_send_resource(UiScript::new().unwrap());
         app
+    }
+
+    /// A test built on [`cvar_app`] reads the same environment whichever tests run beside it: a
+    /// capture that sets the window variables under `ENV_LOCK` on another thread leaves the build
+    /// waiting for the lock, and it then sees the attended default, not that run's windowed one.
+    #[test]
+    fn a_cvar_app_is_built_outside_another_tests_window_variables() {
+        use std::sync::mpsc;
+        let (set_tx, set_rx) = mpsc::channel();
+        let (go_tx, go_rx) = mpsc::channel();
+        let capture = std::thread::spawn(move || {
+            let _l = ENV_LOCK
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _w = EnvGuard::set("WOW_WIN", "800x600");
+            let _c = EnvGuard::set("WOW_CAPTURE", "ui-trainer");
+            set_tx.send(()).unwrap();
+            go_rx.recv().unwrap();
+            // Held for as long as a capture test builds its client: far past the build below.
+            std::thread::sleep(std::time::Duration::from_millis(250));
+        });
+        set_rx.recv().unwrap();
+        go_tx.send(()).unwrap();
+        let app = cvar_app();
+        assert_eq!(
+            res::<VideoConfig>(&app).display,
+            crate::video::DisplayMode::Fullscreen
+        );
+        drop(app);
+        capture.join().unwrap();
+    }
+
+    /// The scrub leaves nothing a CVar host reads: no window variable, no state folder, and no
+    /// run-driving variable the list does not name; it gives them back.
+    #[test]
+    fn the_host_environment_is_scrubbed_and_comes_back() {
+        use crate::video::windowed_env;
+        let _l = ENV_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _set: Vec<_> = HOST_ENV
+            .into_iter()
+            .map(|k| EnvGuard::set(k, "1"))
+            .collect();
+        let _run = EnvGuard::set("WOW_UNATTENDED", "1");
+        assert!(windowed_env(), "the premise: a run that owns its window");
+
+        let scrub = scrub_host_env();
+        assert!(!windowed_env(), "the prefix scan too, whatever is set");
+        for key in HOST_ENV {
+            assert!(std::env::var_os(key).is_none(), "{key}");
+        }
+        drop(scrub);
+        assert!(windowed_env());
+        for key in HOST_ENV {
+            assert_eq!(std::env::var(key).as_deref(), Ok("1"), "{key}");
+        }
+        assert!(std::env::var_os("WOW_BG").is_none());
     }
 
     /// A host write, its latch committed at once, and its callbacks run before this returns.
@@ -2982,16 +3156,9 @@ mod tests {
 
     #[test]
     fn a_minimap_setzoom_reaches_the_knob_and_the_file() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-mmzoom-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
-        let _u = EnvGuard::unset("WOW_UI_SCALE");
-        let _f = EnvGuard::unset("WOW_FARCLIP");
-        let _d = EnvGuard::unset("WOW_CLUTTER_DENSITY");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
         // The previous session left the outdoor map zoomed right in.
         crate::local_state::write_atomic(
@@ -3000,7 +3167,7 @@ mod tests {
         )
         .unwrap();
 
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
         app.update();
 
         assert_eq!(app.world().resource::<MinimapZoom>().outdoor, 5);
@@ -3419,17 +3586,9 @@ mod tests {
     /// [`CvarLoad`].
     #[test]
     fn the_loaded_file_reaches_a_knob_before_anything_ordered_after_cvar_load() {
-        use crate::local_state::test_env::{EnvGuard, ENV_LOCK};
-        let _l = ENV_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let env = CvarEnv::hold();
         let tmp = std::env::temp_dir().join(format!("benilla-cvar-load-{}", std::process::id()));
         std::fs::remove_dir_all(&tmp).ok();
-        let _c = EnvGuard::unset("WOW_CAPTURE");
-        let _u = EnvGuard::unset("WOW_UI_SCALE");
-        let _f = EnvGuard::unset("WOW_FARCLIP");
-        let _d = EnvGuard::unset("WOW_CLUTTER_DENSITY");
-        let _m = EnvGuard::unset("WOW_MSAA");
         let _h = EnvGuard::set("BENILLA_HOME", tmp.to_str().unwrap());
         crate::local_state::write_atomic(
             &tmp.join("config.toml"),
@@ -3445,7 +3604,7 @@ mod tests {
         ) {
             seen.0 = Some((sound.music, msaa.samples));
         }
-        let mut app = cvar_app();
+        let mut app = cvar_app_in(&env);
         app.init_resource::<SeenAtStartup>()
             .add_systems(Startup, after_load.after(CvarLoad));
         app.update();
@@ -3473,10 +3632,6 @@ mod tests {
                 "TextStatusBar.lua reads it on each CVAR_UPDATE",
             ),
             ("gxApi", "pfUI's system tooltip names the backend"),
-            (
-                "cameraPitchSmoothSpeed",
-                "UIOptionsFrame.lua's Save writes it at a quarter of the Auto Follow Speed slider",
-            ),
             (
                 "useUiScale",
                 "UIOptionsFrame.lua and OptionsFrame.lua branch on it to gate the uiScale slider",
