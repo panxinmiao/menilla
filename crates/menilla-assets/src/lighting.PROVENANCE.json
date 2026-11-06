@@ -1,0 +1,62 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source vertex primary lighting and stage-0 composition for model surfaces; exact entity birth/ground-shade chase. This does not assert complete client or render-order parity.",
+  "source_sha256": {
+    "crates/benilla-assets/src/shaders/wow_model.wgsl": "dffb198b1f68283b04cbba01305e7df800cffca7f7c1982960fcf5e590656ac7",
+    "crates/benilla-assets/src/materials.rs": "2929dcfb40efcdb468fe3492c917e5f332e5b4250eb8735f9fb32d61b547d8f5",
+    "crates/benilla-world/src/entity_shade.rs": "95d247feb924c4dd503cca0577a971d30ca45ae5146c2c1b6908107c208964c4",
+    "crates/benilla-world/src/lighting/global_light.rs": "e27bc788d36ae61d81874aad1d2efca5899e88e16864bedf51eaf2bd407c8494",
+    "crates/benilla-world/src/lighting/sh.rs": "6bffe139c66c7a360d6529ee760bbdee2960ecdb7c7812d295d5ba01876bac38"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/model_lighting.rs": "82a79937f82170ac0ee8cf88d760af13f67b5580ddc78b06aa92ddf6d2be7695",
+    "crates/menilla-assets/src/source_entity_light.rs": "77b670f624f035de2d14c597d96c01b7c3d3aadddf141020b1426ba9cfe6aac9",
+    "crates/menilla-assets/src/shaders/model_lighting_source.wgsl": "c0827b6d511f65ead800b9ec97d1a154aa07cc9be2585bff334f22e670dc703f",
+    "crates/menilla-assets/src/shaders/model_point_source.wgsl": "058098924ff5a92719bc064ca42d5ee80b2d69db83d00b443b623a02d61c20e7",
+    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "ee60c3459fedc71e46d6f544008cf7ce989fe7f6a315d430c3c09cfba42597e0",
+    "crates/menilla-assets/src/shaders/model_surface_source.wgsl": "43e4d43244a5eb7a20a41bb9259a0066b0b5bd8610a3f9d7a6a785c6beff7e42",
+    "crates/menilla-assets/src/ui/source_models.wgsl": "47aba68578575f2d715f3a2faa9df7157e99a8eaa726e2d1c76fd76a7d79b406",
+    "crates/menilla-assets/src/effects/mod.rs": "c3a4e7fa383ef5a0d9fd1a9e2fdc4fdb36358c1d098ee61cd408518025358038",
+    "crates/menilla-assets/src/effects/shaders/wow_effect.wgsl": "5d4fc15e11d3387b1eb4aa74d065bf284363c85ec28255daf3a9d32fff24e42d",
+    "crates/menilla-world/src/effects/lighting.rs": "8626f21c4e37cc9efcc38d7c2c0cef4650ab6542ed26a58cec4a23db1359d991",
+    "crates/menilla-world/src/effects/kernel/ground.rs": "5dd1ddf4801ab5c0bfb8072def7cadba57311c23e33beeb39e153a4e7cf1d16e",
+    "crates/menilla-world/src/runtime/source_render/tests.rs": "2ff92f8a5ab4e51f3ef1318f0b0880ab7da861976ed6c328c2cb250803ea59c9"
+  },
+  "behavior": [
+    "World, depth and shadow entry points light and saturate the primary at vertices; only that primary is raster-interpolated. Fragment composition consumes the bare texel, never divides out vertex colour.",
+    "M2 SH intensity remains unclamped (2.5 lit entities, 1.0 ordinary doodads, 0.5 shaded); E and interior probes preserve negative ringing and values above one until the source program's actual clamp.",
+    "M2Color and body tint multiply E inside the final primary clamp. E clamps first exactly when a point light is bound, including a bound light with zero RGB. The nearest-three selector carries its bound count through GPU and CPU geometry-child paths.",
+    "WMO WINDOW saturates only its ambient byte addition before adding diffuse. MOCV participates inside the lit primary clamp; TRANS weights the interpolated lit primary against MOCV in the fragment, and INT keeps its explicit final framebuffer clamp. WMO texture alpha is independent of MOCV alpha.",
+    "Unlit, Mod/Mod2x, authored alpha stages, fog, source gamma blending and final output policy retain their source order. File-pane UI and geometry-particle/ChildDraw shaders use the same vertex-primary kernel.",
+    "A new GroundShade starts at intensity 1.0 and retains it while terrain is unavailable. The first valid sample sets only the target; the source 0x40555555 step chases 2.5 lit, 0.5 shadowed or 1.0 indoor without snapping or overshoot."
+  ],
+  "public_cpu_api": [
+    "lighting_terms supplies raw vertex sums and no longer takes a fragment alpha argument. vertex_primary_rgb returns a saturated primary; lit_stage0_rgb accepts an already interpolated primary and bare texel.",
+    "point_light_sum retains the RGB-only convenience result. point_light_sum_counted and vertex_point_lighting retain RGB plus bound count; FxLighting.points and its GPU vertex attribute carry all four components."
+  ],
+  "boundaries": [
+    "Existing packed-row, probe allocation, world classification and clock ownership retain their separately recorded provenance; this port does not claim those entire modules match the new shared-source pin.",
+    "Ordinary effect-quad lighting and non-lighting effects behavior retain their separate source boundary; this node updates model/geometry consumers of the shared surface kernel.",
+    "The separate geometry-child FX vertex schema still has UV0 only and generates stage-1 coordinates; authored UV1 and its independent transform remain a separate FX adaptation.",
+    "Transparent draw ordering and depth-prime ownership are separate adapters. No engine change is needed for this lighting node because source frame and probe bindings are already vertex-visible."
+  ],
+  "validation_contracts": {
+    "cpu": [
+      "source_entity_light::ground_shade_tests::a_new_light_holds_one_until_sampled_then_chases_without_a_spawn_snap",
+      "source_entity_light::ground_shade_tests::room_and_wmo_laws_override_the_retained_ground_sample",
+      "model_lighting::vertex_light_tests::a_dark_bound_point_still_selects_the_model_programs_extra_clamp",
+      "model_lighting::vertex_light_tests::wmo_window_and_trans_keep_material_colour_inside_the_lit_pass_clamp",
+      "runtime::source_render::tests::entity_equipment_inherits_body_state_and_live_transform_without_flushing_scene"
+    ],
+    "native_gpu_ignored": "model_lighting::vertex_light_tests::gpu_primary_is_lit_before_interpolation_and_preserves_bound_point_and_wmo_laws",
+    "gpu_observations": [
+      "Actual published triangle with distinct normals and saturated vertex primaries, checked against source closed-form barycentric colour",
+      "Material tint and body tint inside the final clamp, without points and with a dark bound point",
+      "WMO WINDOW with zero MOCV alpha and independent texture coverage; TRANS lit-pass weighting with SIDN",
+      "Actual geometry-child effect pipeline with counted point-light vertex layout",
+      "File-pane UI shader module validation; this does not assert UI model pixel coverage"
+    ]
+  }
+}

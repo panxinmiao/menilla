@@ -11,16 +11,16 @@
     "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-assets/src/model.rs": "c704c3ab1cd1afde9ef39364091493d4d637ac8914b5f84f5a9de8ff12512bdd",
-    "crates/menilla-assets/src/model_material.rs": "33e700371aa86de22ed6f60d5908a78f7e01c2210f307f0430c4936ebb754fff",
+    "crates/menilla-assets/src/model.rs": "67f38b68c8bac276fda5235825629345163b9468bc3a2b8990e947475057638d",
+    "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/surface_material.rs": "ce7af1d4ef17e554348aba91c69a69f4e0fbca45df87e06de5f3ee41afc5f010",
     "crates/menilla-assets/src/material_animation.rs": "c8b34a70ef0784a8f61674cf00641ddb1373b789509a627a3b7a46fb4c86750c",
-    "crates/menilla-assets/src/shaders/model_surface_source.wgsl": "f7cb9cceb28681910e0505bc5afe7c5eb047ca0362c81acef63a87b5ebc44cc1",
-    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "b7f8978dd9a0aeb66af9e19ab9beb089eeefc2b47245e54b5a52f59ed77c57fa",
+    "crates/menilla-assets/src/shaders/model_surface_source.wgsl": "43e4d43244a5eb7a20a41bb9259a0066b0b5bd8610a3f9d7a6a785c6beff7e42",
+    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "ee60c3459fedc71e46d6f544008cf7ce989fe7f6a315d430c3c09cfba42597e0",
     "crates/menilla-assets/src/ui/source_models.rs": "b7e3fbc8f79d5bf2d0a259c3f495b14e13b67c545ed05e58de66b9d2c8d05381",
     "crates/menilla-assets/src/ui/source_models_gpu.rs": "07c3c8796ccc0777d99a5c579760f2df6dcfca9acd9a93171eb6e15a34df60ef",
-    "crates/menilla-assets/src/ui/source_models.wgsl": "b6019b9706e3a59175d3414ada27403da7ec49a491f8f59ed1815750f70a4596",
-    "crates/menilla-world/src/runtime/wow_material_animation.rs": "bd52e057990005c5a5098cb2c2c67189d014d98251985e1fe64dd7e668941f65"
+    "crates/menilla-assets/src/ui/source_models.wgsl": "47aba68578575f2d715f3a2faa9df7157e99a8eaa726e2d1c76fd76a7d79b406",
+    "crates/menilla-world/src/runtime/wow_material_animation.rs": "2e4d3388fb1ccf4f066c6265cfe55cfdcc3c7413e10da0c762267399763c5574"
   },
   "behavior": [
     "Publish authored uvs2 as Myth uv1 in the existing immutable interleaved stream; absent UV1 remains zero in the shader, never aliases UV0.",
@@ -31,8 +31,7 @@
     "World material publication matches, writes and caches both stage-1 uniforms under the existing publication gate, with a canonical coordinate selector."
   ],
   "remaining_differences": [
-    "model_lighting_source.wgsl remains its earlier port. Latest upstream computes and clamps primary lighting per vertex before interpolation; the current Myth kernel still evaluates its lighting surface in the fragment with vertex point-light inputs.",
-    "Latest upstream removes the older min(intensity,1) SH deviation and changes material-tint/clamp ordering plus WMO window/TRANS lighting details. These require a coherent separate lighting migration and are not included here."
+    "The separate geometry-particle/ChildDraw FX renderer still has a UV0-only vertex schema and generated stage-1 coordinates. Authored UV1 and stage-1 transforms in that path require their own adaptation."
   ],
   "validation_contracts": {
     "cpu": [
@@ -41,5 +40,8 @@
       "existing world publication-gate restoration test now checks both stage-1 uniforms"
     ],
     "native_gpu_ignored": "gpu_second_uv_stage_samples_authored_coordinates_and_its_independent_transform"
-  }
+  },
+  "related_adaptations": [
+    "lighting.PROVENANCE.json"
+  ]
 }

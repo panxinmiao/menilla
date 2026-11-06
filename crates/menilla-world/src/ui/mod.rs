@@ -196,6 +196,7 @@ impl StockUi<ViewerHost> {
             height,
             glue,
             false,
+            true,
             world,
             ViewerHost::default(),
             None,
@@ -225,6 +226,7 @@ impl<H: UiHost> StockUi<H> {
             height,
             true,
             false,
+            true,
             ViewerWorld::default(),
             host,
             Some(font_atlas),
@@ -248,6 +250,7 @@ impl<H: UiHost> StockUi<H> {
             chain,
             width,
             height,
+            true,
             true,
             true,
             ViewerWorld::default(),
@@ -275,6 +278,34 @@ impl<H: UiHost> StockUi<H> {
             height,
             false,
             false,
+            true,
+            ViewerWorld::default(),
+            host,
+            Some(font_atlas),
+            prepare,
+            after_files,
+        )
+    }
+    /// Load only the real world interface files for an application-owned entry.
+    /// No viewer units, VARIABLES_LOADED, PLAYER_LOGIN or PLAYER_ENTERING_WORLD
+    /// are injected. The application reads its saved state after files, fires
+    /// VARIABLES_LOADED, arms login, then runs arrival from the real self create.
+    pub fn load_world_files_with_host(
+        chain: Arc<Chain>,
+        width: f32,
+        height: f32,
+        host: H,
+        font_atlas: source_text::UiFontAtlas,
+        prepare: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+        after_files: impl FnOnce(&mut UiScript, &mut H) -> Result<()>,
+    ) -> Result<Self> {
+        Self::open_shared(
+            chain,
+            width,
+            height,
+            false,
+            false,
+            false,
             ViewerWorld::default(),
             host,
             Some(font_atlas),
@@ -288,6 +319,7 @@ impl<H: UiHost> StockUi<H> {
         height: f32,
         glue: bool,
         external_glue_scene: bool,
+        viewer_load_tail: bool,
         world: ViewerWorld,
         mut host: H,
         font_atlas: Option<source_text::UiFontAtlas>,
@@ -307,7 +339,7 @@ impl<H: UiHost> StockUi<H> {
             height: size.1,
         };
         script.set_screen_resolutions(vec![mode], Some(mode));
-        if !glue {
+        if !glue && viewer_load_tail {
             script.set_unit("player", world.player.clone());
             script.set_unit("target", world.target.clone());
             script.set_zone_texts(world.zone.clone());
@@ -430,8 +462,12 @@ impl<H: UiHost> StockUi<H> {
                         .into(),
                 );
             }
-            if let Err(e) = script.hosted(&mut host, |s| s.run("UIParent_ManageFramePositions()")) {
-                errors.push(format!("stock managed positions: {e}"));
+            if viewer_load_tail {
+                if let Err(e) =
+                    script.hosted(&mut host, |s| s.run("UIParent_ManageFramePositions()"))
+                {
+                    errors.push(format!("stock managed positions: {e}"));
+                }
             }
         }
         script.clear_instruction_budget();
@@ -440,7 +476,7 @@ impl<H: UiHost> StockUi<H> {
         if glue {
             // Original glue build tail, benilla-app/ui_script/glue.rs::build_vm.
             script.hosted(&mut host, |s| s.fire_event("FRAMES_LOADED", vec![]));
-        } else {
+        } else if viewer_load_tail {
             script.hosted(&mut host, |s| {
                 s.fire_event("VARIABLES_LOADED", vec![]);
                 // The source chat-cache burst is between VARIABLES_LOADED and

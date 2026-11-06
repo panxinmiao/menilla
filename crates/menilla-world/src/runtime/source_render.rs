@@ -5,7 +5,6 @@ use super::scene_state::{EnvironmentState, RenderSample, WorldLightSample};
 use super::source_visibility::LiveWorlds;
 use crate::runtime::wow_material_animation::{self, SourceLightingFrame, SourceLightingInputs};
 use menilla_assets::{
-    DecodedModel,
     model_lighting::ModelLightHeader,
     source_entity_light::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
@@ -13,9 +12,10 @@ use menilla_assets::{
     source_light_gpu::{SourceLightBindings, SourceLightPublication, SourceLightPublisher},
     source_wmo_portal::{CameraVerdict, PlacementId},
     source_world_lights::StaticM2LightInput,
+    DecodedModel,
 };
 use myth::{math::Vec3A, prelude::*};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, HashMap},
     sync::{Arc, Weak},
@@ -313,6 +313,7 @@ impl SourceRenderer {
         root: NodeHandle,
         model: &DecodedModel,
     ) {
+        menilla_assets::source_order_metadata::set_parent_key(scene, root, anchor);
         let Some(entity) = self.entities.get_mut(&anchor) else {
             return;
         };
@@ -728,7 +729,11 @@ fn sync_static(
                 }
             },
         };
-        if shadowed { 0.2 } else { 0.6 }
+        if shadowed {
+            0.2
+        } else {
+            0.6
+        }
     };
     let base = OPAQUE | binding.probe_slot.map_or(0, |s| u32::from(s) << 6);
     binding.part.materials.publish_each(|batch, _| {

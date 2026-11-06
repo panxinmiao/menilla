@@ -45,3 +45,6 @@ pub mod wow_material_animation;
 pub mod actor_pose;
 
 pub mod source_input;
+
+pub mod source_order;
+pub mod source_zfill;

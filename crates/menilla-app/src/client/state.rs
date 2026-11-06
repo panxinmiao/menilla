@@ -6,6 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+#[derive(Clone)]
 pub(super) struct StateStore {
     home: Option<PathBuf>,
     installation: PathBuf,
@@ -120,6 +121,73 @@ impl StateStore {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error.into()),
         }
+        Ok(())
+    }
+
+    pub fn read_saved_variables(&self, script: &mut benilla_ui::script::UiScript) -> Result<()> {
+        let Some(home) = &self.home else {
+            return Ok(());
+        };
+        let path = home.join("saved-variables.lua");
+        self.guard(&path)?;
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                let lost = script.load_flat_saved_variables(&bytes);
+                // Original ui_saved::keep_chunk_era_copy: preserve the older
+                // chunk-format file before replacing it with the flat grammar.
+                const OLD_HEADER:&[u8]=b"-- Written at logout/exit from the live values; executed as a Lua chunk at UI load.";
+                if lost > 0
+                    && bytes
+                        .windows(OLD_HEADER.len())
+                        .any(|part| part == OLD_HEADER)
+                {
+                    let bak = path.with_extension("lua.bak");
+                    let tmp = path.with_extension("lua.bak.tmp");
+                    self.guard(&bak)?;
+                    self.guard(&tmp)?;
+                    if !bak.exists() {
+                        let result = (|| -> Result<()> {
+                            let mut file = std::fs::File::create(&tmp)?;
+                            file.write_all(&bytes)?;
+                            file.sync_all()?;
+                            drop(file);
+                            std::fs::rename(&tmp, &bak)?;
+                            Ok(())
+                        })();
+                        if let Err(error) = result {
+                            script.hold_saved_file(&path);
+                            log::warn!("cannot preserve legacy saved variables: {error:#}; source file held");
+                        }
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                script.hold_saved_file(&path);
+                log::warn!("saved variables: cannot read {}: {error}", path.display());
+            }
+        }
+        Ok(())
+    }
+    pub fn write_saved_variables(&self, script: &benilla_ui::script::UiScript) -> Result<()> {
+        let Some(home) = &self.home else {
+            return Ok(());
+        };
+        let path = home.join("saved-variables.lua");
+        let tmp = path.with_extension("lua.tmp");
+        self.guard(&path)?;
+        self.guard(&tmp)?;
+        if script.saved_file_held(&path) {
+            return Ok(());
+        }
+        std::fs::create_dir_all(home)?;
+        self.guard(&path)?;
+        self.guard(&tmp)?;
+        let mut file = std::fs::File::create(&tmp)?;
+        file.write_all(&script.saved_variables_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&tmp, &path)?;
         Ok(())
     }
 

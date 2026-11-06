@@ -102,7 +102,7 @@ pub fn project(batch: &mut FxBatch, order: [usize; 4], receivers: &Receivers<'_>
     let mut lighting = batch.lighting.as_ref().map(|light| {
         (
             order.map(|i| light.normals.get(i).copied().unwrap_or([0.; 3])),
-            order.map(|i| light.points.get(i).copied().unwrap_or([0.; 3])),
+            order.map(|i| light.points.get(i).copied().unwrap_or([0.; 4])),
         )
     });
     let ex = corners[1] - corners[0] + corners[3] - corners[2];

@@ -13,12 +13,57 @@ Supply `Environment::from_process`, an environment-pinned `Realmlist`,
 chooses those startup inputs. The capture flag disables IO in `connect` and
 persistence. `with_io` supports an existing transport or a channels-only test.
 
-Forward actual OS input with `on_event` and run `pump` once per frame. Consume
-its original `world_events` with the real client's world-entry load hold and
-object/subsystem handlers. `entries` contains the server's selected roster
-record; it does not create a replacement game state. The existing park drain
-is sent before deferred login cancellation changes its captured generation.
-Logout rebuilds the original character-select VM on the same link.
+Forward actual OS input with `on_event` and run `pump` once per frame. `Connected`
+parks the Glue VM and holds subsequent inbound world events. Present the real
+loading cover, then call `entry_cover_presented`; a headless owner explicitly
+acknowledges its no-cover path. The next pump folds the dying Glue CVars and
+loads original FrameXML onto a fresh VM. Roster data supplies identity only:
+the player does not exist and health remains zero until the real create.
+The load fires `VARIABLES_LOADED` and arms login. The actual self-create notify
+claims the mover and fires the core login/world-enter event segment.
+
+The source object manager keeps live and released descriptor stores, retained
+out-of-range data, type-specific FIFO reuse, pending play holds, create versus
+values merging, first/second-pass notify placement and last-write copies. Each
+event is applied before the next. `pump_with` exposes that synchronous event
+and packet-end boundary, with the source VM and original object notices;
+dispatching a returned frame's entire event vector afterward cannot replace
+that callback. Live Lua object/token/identity/player reads borrow the canonical
+stores at the getter's place, rather than a frame snapshot. `world_events`
+retains the original event stream for consumers; avoid applying the core
+object events again. `unbound_events` and `unbound_arrivals` explicitly report
+the gameplay and arrival-cascade owners this core does not implement.
+`pump_with_world_host` also supplies source-positioned `before_arrival` and
+`after_world_enter_events` legs around the core login events; the latter runs
+inside the source sound-suppression bracket. Full subsystem owners use those
+legs to preserve ordering rather than applying missing work after login.
+Its `object_notice` callback runs each notice in order, so a preceding field
+callback finishes before self-arrival commits control/mover restoration.
+
+`entries` contains the server's selected roster record. The park drain is sent
+before deferred cancellation changes its captured generation. Logout clears
+canonical descriptors before the loaded VM's leave/logout events, then saves
+retained Lua state and rebuilds original character select on the same link.
+This follows the pinned Rust's net teardown before its deferred `OnExit` sweep;
+the separate worldport lifecycle remains unbound. An entry that
+ends before its UI loaded writes no saved variables.
+
+The stock UIParent's unconditional `RequestBattlefieldPositions` poll has a
+scoped source owner: raw queue statuses select the active slot; idle polls clear
+only teammates and retain the flag carrier; active polls send the real command
+at most once per 5000 ms on the source monotonic `Instant` clock. Queue/positions
+packets still report as unbound for their other tutorial, score, status-event,
+name-cache and map-projection owners. This poll does not imply those UI families
+are implemented.
+
+The original `RaidFrame` and `HelpFrame` entry listeners now send their real
+`RequestRaidInfo` and `GetGMTicket` packets synchronously. Ticket get, status
+and delete verbs preserve call order without coalescing; ticket writes, Stuck,
+raid/ticket reply presentation and the other group owners remain unbound.
+Each world VM also receives the real `Exhaustion.dbc` rows, retaining the
+source shipped-table fallback on load failure. `GetRestState` still returns
+nil before a real player/rest byte arrives; the integration fixture supplies
+the server's normal-rest-state byte rather than changing that getter law.
 
 The CVar registry preserves source defaults, locale-dependent defaults,
 validation callbacks, latch/reset slots and config composition. The session
@@ -34,15 +79,21 @@ and must stay outside the installation and within that home. A collision
 keeps character files under their old name; a file move error never cancels
 the server-confirmed VM/roster rename.
 
-This module supplies a session bootstrap/pump, not a second native window or
-a finished full client. Startup movie rendering, name-filter providers,
-addon discovery/SavedVariables and world/account-data bindings remain separate
-integration work. `PROVENANCE.json` records the source boundary.
+This module supplies an integrated session and world-entry core, not a second
+native window or a finished full client. The full field-watch/lane inventory,
+spell/action/aura/window arrival legs, selection/relations, cache query families,
+account-data readers, addon discovery/per-addon saves, movement simulation and
+Myth actor presentation remain separate owners. The descriptor-only combat
+derivation is the source's generic-unit path; active-player equipment/skills
+are not claimed implemented. `PROVENANCE.json` and the session world's source
+record identify these boundaries.
 
 The ignored installed test
 `client::tests::installed_glue_controls_drive_the_native_session_and_keep_logout_link`
-loads the real stock files, clicks their Login and EnterWorld buttons and
-delivers real protocol event types. Its IO is in-memory channels only, with
+loads the real stock files, clicks Realmlist/Login/EnterWorld, acknowledges the
+entry cover, loads FrameXML and delivers actual self-create/value/end events.
+It checks per-packet live health, self-create login timing, a single mover claim
+and descriptor teardown before shutdown events and saved-state publication. Its IO is in-memory channels only, with
 no network workers or environment credentials. Run it explicitly with
 `MYTH_WOW_DATA` and `--features native-client -- --ignored`; it does not prove
 GPU presentation, native input or a live server session.

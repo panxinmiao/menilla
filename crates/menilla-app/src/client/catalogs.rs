@@ -13,6 +13,8 @@ pub struct ClientCatalogs {
     pub areas: AreaTableCatalog,
     pub realms: RealmTables,
     pub region: u32,
+    pub race_teams: std::collections::HashMap<u8, i8>,
+    pub exhaustion: Option<Vec<(u8, String, f64)>>,
 }
 
 impl ClientCatalogs {
@@ -33,6 +35,23 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            exhaustion: match benilla_formats::load_exhaustion(chain) {
+                Ok(rows) => Some(
+                    rows.into_iter()
+                        .map(|r| (r.id as u8, r.name, f64::from(r.factor)))
+                        .collect(),
+                ),
+                Err(error) => {
+                    log::error!(
+                        "ui_unit: Exhaustion.dbc failed — shipped-table fallback holds: {error:#}"
+                    );
+                    None
+                }
+            },
+            race_teams: benilla_formats::load_race_pvp_teams(chain).unwrap_or_else(|error| {
+                log::warn!("race PvP teams failed to load; no race has a faction group: {error:#}");
+                Default::default()
+            }),
             create: CharCreateCatalog::load(chain).context("character creation DBCs")?,
             classes: benilla_formats::load_chr_classes(chain).context("ChrClasses.dbc")?,
             factions: benilla_formats::load_faction_catalog(chain).context("faction DBCs")?,

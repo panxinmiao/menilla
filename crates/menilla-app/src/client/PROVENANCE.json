@@ -54,6 +54,18 @@
     {
       "path": "crates/benilla-app/src/ui_chat/combat.rs",
       "sha256": "f69140a1e3ae04490439ef7ec5c985ce20e544ec39f56dcf4e0bdd60803c4d26"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_unit.rs",
+      "sha256": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_party/calls.rs",
+      "sha256": "fac7911dd75308910f2e107042416c8731a469ff3b4872444ceb2146d6102dd6"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_gm_ticket.rs",
+      "sha256": "b9a16cea0e343bd34ddf3473f5cb13512967216064425066a354f129412af71f"
     }
   ],
   "adaptation": [
@@ -62,12 +74,15 @@
     "CVar table camera/combat constants are resolved to their identical source string values; locale comes from the actual archive chain.",
     "The upstream-owned AccountLoginRealmlist XML is byte-copied; stock GlueXML continues to load from read-only user MPQs.",
     "Persist only in explicitly configured state_home, reject canonical installation/ancestor/junction destinations, and keep source atomic config and character-state path rules.",
-    "Source login actions remain deferred until captured-generation park requests have left. The application receives real selected roster records and world-owned session packets."
+    "Source login actions remain deferred until captured-generation park requests have left. The application receives real selected roster records and world-owned session packets.",
+    "Consume engine-free source world hold/object lifetime core, additive deferred FrameXML factory and direct descriptor live reads; source world segments and remaining owners are recorded in menilla-session/WORLD-PROVENANCE.json.",
+    "Preserve source Exhaustion DBC feed and synchronous RequestRaidInfo/ticket get/status/delete sends; ticket writes/casts, reply presentation and remaining group owners stay unbound."
   ],
   "remaining": [
-    "Actual native window/client launcher and world entry-load hold/object/UI host bindings",
-    "Startup movie rendering, source name-filter providers, addon discovery/SavedVariables, account-data and other full client domains",
-    "Non-session CVar engine callbacks are explicit HostAction requests; those engine controls are not claimed working merely because a value was accepted."
+    "Actual native window/client launcher, complete source gameplay handler/field-watch/lane inventory and Myth actor presentation",
+    "Remaining spell/action/aura/window arrival legs, selection/relations, query caches, movement/transport and account-data domains",
+    "Startup movie rendering, source name-filter providers, addon discovery and per-addon saved-variable stores",
+    "Non-session CVar engine callbacks are explicit HostAction requests; accepted values do not prove those engine controls work."
   ],
-  "validation": "The installed Glue integration uses real stock controls and source events with in-memory channels only, and no process environment credentials."
+  "validation": "Installed MPQ test exercises original control/session, deferred actual FrameXML load, real self-create/value events, per-packet borrowed health and shutdown/flat-save order through in-memory channels, with no external login or full native/GPU claim."
 }

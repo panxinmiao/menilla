@@ -78,6 +78,7 @@ struct PortraitOutputStamp {
 }
 
 pub struct ActorPreview {
+    source_order: crate::runtime::source_order::SourceOrder,
     renderer: Renderer,
     scene: Scene,
     view: ViewInstance,
@@ -142,6 +143,7 @@ impl ActorPreview {
         }
         lights.publish_frame(&header, Vec3::ZERO, &[])?;
         Ok(Self {
+            source_order: crate::runtime::source_order::SourceOrder::preview(),
             renderer,
             scene,
             view: ViewInstance::new(),
@@ -380,6 +382,9 @@ impl ActorPreview {
             }
         }
         self.camera.update_view_projection(&self.camera_world);
+        let order = self
+            .source_order
+            .prepare(&mut self.scene, &engine.assets, self.camera_world);
         let publication = self.scene.publish_frame();
         let Some(composer) = self.renderer.begin_view(
             &publication,
@@ -397,6 +402,7 @@ impl ActorPreview {
         let source = &source;
         let ffx = &mut self.ffx;
         composer
+            .with_transparent_order(order)
             .add_custom_pass(HookStage::BeforePostProcess, move |_, bb| {
                 source.set(bb.scene_color);
                 bb

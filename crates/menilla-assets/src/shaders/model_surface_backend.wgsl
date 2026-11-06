@@ -14,7 +14,7 @@ struct SurfaceVertex {
     @location({{ loc.next() }}) world_normal: vec3<f32>,
     $$ if WOW_SOURCE_LIGHTING is defined
     @location({{ loc.next() }}) world_position: vec3<f32>,
-    @location({{ loc.next() }}) point_lit: vec3<f32>,
+    @location({{ loc.next() }}) primary: vec3<f32>,
     $$ endif
     $$ if HAS_VELOCITY_TARGET is defined
     @location({{ loc.next() }}) curr_unjittered_clip_position: vec4<f32>,
@@ -72,13 +72,13 @@ $$ endif
     out.world_normal = wow_normalize(model_normal * local_normal);
     $$ if WOW_SOURCE_LIGHTING is defined
     out.world_position = world_pos.xyz;
-    out.point_lit = vec3<f32>(0.0);
+    var point_lit = vec4<f32>(0.0);
     if (u_material.source_enabled != 0u && u_material.model_flags.x <= 0.5 && u_material.model_flags.z <= 0.5) {
         let absolute_position = world_pos.xyz + u_material.source_origin.xyz;
         var anchor = model_world[3].xyz + u_material.source_origin.xyz;
         if (u_material.source_anchor.w > 0.5) { anchor = u_material.source_anchor.xyz; }
         if (u_material.clutter_fade.w > 0.5) { anchor = wow_mcnk_cell_anchor(absolute_position); }
-        out.point_lit = wow_point_light_sum(absolute_position, out.world_normal, anchor);
+        point_lit = wow_point_light_sum(absolute_position, out.world_normal, anchor);
     }
     $$ endif
     $$ if SHADOW_PASS
@@ -121,6 +121,28 @@ $$ endif
     $$ if HAS_COLOR
     out.color = in.color;
     $$ endif
+    $$ if WOW_SOURCE_LIGHTING is defined
+    var lighting: WowLightingInput;
+    for (var row = 0u; row < 21u; row += 1u) { lighting.header[row] = st_source_frame[row]; }
+    lighting.model_flags = u_material.model_flags;
+    lighting.sun_scale = u_material.sun_scale;
+    lighting.tint = u_material.tint;
+    lighting.sidn = u_material.sidn;
+    lighting.clutter_fade = u_material.clutter_fade;
+    lighting.tag = u_material.source_tag;
+    if ((lighting.model_flags.z > 0.5 && lighting.model_flags.x <= 0.5) || lighting.sun_scale.x >= 1.5) {
+        let probe_slot = (lighting.tag >> 6u) & 0x1fffu;
+        for (var row = 0u; row < 7u; row += 1u) { lighting.probe[row] = st_source_probes[probe_slot * 7u + row]; }
+    }
+    lighting.vertex_color = out.color * u_material.color;
+    lighting.anim_tint = u_material.tint.rgb;
+    lighting.instance = u_material.instance;
+    lighting.highlight = u_material.highlight.rgb;
+    if ((lighting.tag & 0x80000000u) != 0u) { lighting.highlight = lighting.header[0].rgb; }
+    lighting.normal = out.world_normal;
+    lighting.point_lit = point_lit;
+    out.primary = wow_vertex_primary(lighting);
+    $$ endif
     return out;
 }
 
@@ -156,10 +178,6 @@ fn surface(in: SurfaceVertex) -> vec4<f32> {
     input.clutter_fade = vec4<f32>(u_material.clutter_fade.xy, u_material.modes.x, u_material.clutter_fade.w);
     input.stage1 = vec4<f32>(u_material.modes.yzw, 0.0);
     input.tag = u_material.source_tag;
-    if ((input.model_flags.z > 0.5 && input.model_flags.x <= 0.5) || input.sun_scale.x >= 1.5) {
-        let slot = (input.tag >> 6u) & 0x1fffu;
-        for (var row = 0u; row < 7u; row += 1u) { input.probe[row] = st_source_probes[slot * 7u + row]; }
-    }
     input.tex0 = tex0;
     input.tex1 = tex1;
     input.vertex_color = in.color * u_material.color;
@@ -167,14 +185,13 @@ fn surface(in: SurfaceVertex) -> vec4<f32> {
     input.has_vertex_color = true;
     $$ else
     input.has_vertex_color = false;
-    input.tex0 *= u_material.color;
+    input.tex0.a *= u_material.color.a;
     $$ endif
     input.anim_tint = u_material.tint.rgb;
     input.instance = u_material.instance;
     input.highlight = u_material.highlight.rgb;
     if ((input.tag & 0x80000000u) != 0u) { input.highlight = input.header[0].rgb; }
-    input.normal = in.world_normal;
-    input.point_lit = in.point_lit;
+    input.primary = in.primary;
     $$ if SHADOW_PASS
     input.eye_depth = -(u_shadow_light.main_view * vec4<f32>(in.world_position, 1.0)).z;
     $$ else

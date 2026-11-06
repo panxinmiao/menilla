@@ -1,9 +1,9 @@
 //! Original WMO minimap containment, portal window and per-group tile grid.
 //! Adapted from benilla 7a403d05 minimap/interior.rs and minimap_grid.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use myth::prelude::{Quat, Vec3};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 struct Portal {

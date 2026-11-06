@@ -237,6 +237,7 @@ pub struct PublishedModel {
     pub ribbon_emitters: Arc<[benilla_formats::RibbonEmitterDef]>,
     pub(super) materials: Vec<(MaterialHandle, Arc<RenderSubmesh>)>,
     source_batches: Vec<Arc<RenderSubmesh>>,
+    pub(super) source_order_ranges: Vec<std::ops::Range<usize>>,
     pub(super) global_bones: Vec<benilla_formats::GlobalSeqBone>,
     pub(super) skeleton: Skeleton,
     // Only cache templates have no lease. Every public publication owns one.
@@ -263,6 +264,9 @@ impl PublishedModel {
                 })
                 .collect(),
         }
+    }
+    pub fn source_batches(&self) -> impl Iterator<Item = &RenderSubmesh> {
+        self.source_batches.iter().map(AsRef::as_ref)
     }
     pub fn source_batch_shared(&self, index: usize) -> Option<Arc<RenderSubmesh>> {
         self.source_batches.get(index).cloned()
@@ -1235,6 +1239,16 @@ fn publish_source_model_with_batches(
         ribbon_emitters: source.ribbons,
         materials,
         source_batches,
+        source_order_ranges: prepared
+            .into_iter()
+            .filter_map(|m| m.metadata["appearance"]["attachments"].as_array())
+            .flatten()
+            .filter_map(|row| {
+                let start = row["mesh_start"].as_u64()? as usize;
+                let count = row["mesh_count"].as_u64()? as usize;
+                Some(start..start.checked_add(count)?)
+            })
+            .collect(),
         global_bones,
         skeleton: skeleton.clone(),
         _lease: Some(Arc::new(lease)),

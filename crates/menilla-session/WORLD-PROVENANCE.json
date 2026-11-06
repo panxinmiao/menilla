@@ -1,0 +1,77 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source": [
+    {
+      "path": "crates/benilla-app/src/net/apply.rs",
+      "sha256": "eead84673c5e2606f1a94e3567d350582b32151336fba1ba96c6d8466b9dd815"
+    },
+    {
+      "path": "crates/benilla-app/src/net/handlers.rs",
+      "sha256": "17ddab9ce61f6d34d69ec407cc60ce71f98d2daa781f2e076bc6020389a85d20"
+    },
+    {
+      "path": "crates/benilla-app/src/net/objects/update.rs",
+      "sha256": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55"
+    },
+    {
+      "path": "crates/benilla-app/src/net/objects/arrival.rs",
+      "sha256": "4da07e924bff3fa07c17e838631d2b4d2b188823d83b29dcaabcfec3f57b4730"
+    },
+    {
+      "path": "crates/benilla-app/src/net.rs",
+      "sha256": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_unit.rs",
+      "sha256": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_char.rs",
+      "sha256": "8a5b7b38bf9f10790bb31e9e45f1f5e4c03711edeeb7ae2631eea4b6710d2959"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_script/lifecycle.rs",
+      "sha256": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_world_enter.rs",
+      "sha256": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_saved.rs",
+      "sha256": "30f12b692c446dab7d531a06b0718a64f1907ac8b61563f1d6267c475e2ebc0e"
+    },
+    {
+      "path": "crates/benilla-app/src/local_state.rs",
+      "sha256": "9f7795cf6d9c330de3d37bb60e9a4e96c6b9c93321bba3b9df92c3dd137dbee6"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_battlefield.rs",
+      "sha256": "915055897d6e07503a896e8b9f8f268fbeabfb69328617a7cd8bd42b8a603495"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_battlefield_positions.rs",
+      "sha256": "7bb33a3bc0624cf1015949f06d134a99195c4da838c2f43688a994a0488bdd8f"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_dialog_verbs.rs",
+      "sha256": "711d40586d69ee20f41336092b1b872bb4e3eaa287217d37a9b982185604656e"
+    }
+  ],
+  "adaptation": [
+    "InboundHold receives original executor facts explicitly; packet-boundary predicate is retained exactly.",
+    "ObjectWorld owns canonical protocol descriptors in live/released tables; Myth entity and GPU owners consume notices without becoming object identity.",
+    "Retain source type FIFO reuse, pending holds, first/second notify passes and last-write copy semantics. Full source movement/transport/spline create payloads remain available as original events.",
+    "NativeSession consumes the core: explicit cover acknowledgement, deferred original FrameXML load, immutable char-enum identity, direct borrowed descriptor reads, self-create-triggered core lifecycle, descriptor teardown before shutdown events and retained Lua state saved afterward.",
+    "Scoped UIParent RequestBattlefieldPositions owner observes actual status/positions packets, preserves source active-slot/zero-map law, clears only idle teammates and sends through the real command channel on the source 5000-ms Instant gate; other battlefield UI/cache/projection owners remain unbound."
+  ],
+  "unbound": [
+    "Full field-watch, item, query-cache and lane owner inventory beyond raw descriptor changes.",
+    "Spell-book/action/aura and window/reset legs surrounding the core self-arrival/login segment.",
+    "Canonical movement controller, transport simulation, Myth actor creation and render submission.",
+    "Active-player equipment/skill combat reads, full relation/group/cache families and per-addon/account-data persistence."
+  ],
+  "validation": "Root owns builds. Pure hold/object laws and expanded original-MPQ native entry test are scoped evidence; no external server/credentials or native/GPU full-client claim."
+}

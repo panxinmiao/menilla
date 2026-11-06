@@ -7,6 +7,7 @@ mod host;
 pub mod policy;
 pub mod realmlist;
 mod state;
+mod world;
 
 use anyhow::{bail, Context, Result};
 use benilla_formats::Chain;
@@ -16,6 +17,7 @@ use menilla_session::{
     io::{spawn_net, NetHandles},
     pin::EnvPin,
     realm::RunModeRealm,
+    world::{InboundHold, ObjectNotice, ObjectWorld},
     CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
 };
 use menilla_world::ui::{source_text, StockUi};
@@ -35,6 +37,7 @@ pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;
 use state::StateStore;
+pub use world::WorldHost;
 
 /// The caller chooses the real source screen. Startup movie presentation remains
 /// a separate application capability; this session bootstrap never fabricates it.
@@ -94,10 +97,17 @@ pub struct SessionFrame {
     pub actions: Vec<HostAction>,
     pub errors: Vec<String>,
     pub exit: Option<PolicyExit>,
+    /// Canonical object changes in source notify order, for actual render owners.
+    pub object_notices: Vec<ObjectNotice>,
+    /// World event families this core has no gameplay handler for yet.
+    pub unbound_events: Vec<SessionEvent>,
+    /// Arrivals whose remaining spell/action/window cascade owners are unbound.
+    pub unbound_arrivals: Vec<u64>,
 }
 
 pub struct NativeSession {
     pub glue: Option<StockUi<ClientHost>>,
+    pub world_ui: Option<StockUi<ClientHost>>,
     pub manager: SharedGlueMgr,
     pub catalogs: Rc<ClientCatalogs>,
     pub state: ClientState,
@@ -109,6 +119,13 @@ pub struct NativeSession {
     run: RunModeRealm,
     size: (u32, u32),
     addon_reply: Option<Vec<benilla_protocol::messages::AddonRecord>>,
+    inbound: InboundHold,
+    pending_entry_load: bool,
+    entry_cover_presented: bool,
+    parked_glue: Option<StockUi<ClientHost>>,
+    billing: benilla_protocol::messages::Billing,
+    tutorial_flags: Option<Vec<u8>>,
+    arrived: bool,
 }
 
 impl NativeSession {
@@ -161,9 +178,15 @@ impl NativeSession {
             cvars,
             realmlist,
             actions: Vec::new(),
+            objects: ObjectWorld::default(),
+            player_record: None,
+            player_character: None,
+            positions: Default::default(),
+            commands: handles.commands.clone(),
         }));
         let mut session = Self {
             glue: None,
+            world_ui: None,
             manager,
             catalogs,
             state: match options.initial_screen {
@@ -178,6 +201,13 @@ impl NativeSession {
             run: options.run,
             size: options.size,
             addon_reply: None,
+            inbound: InboundHold::default(),
+            pending_entry_load: false,
+            entry_cover_presented: false,
+            parked_glue: None,
+            billing: Default::default(),
+            tutorial_flags: None,
+            arrived: false,
         };
         session.install_glue(options.initial_screen)?;
         Ok(session)
@@ -193,7 +223,7 @@ impl NativeSession {
             self.chain.clone(),
             self.size.0 as f32,
             self.size.1 as f32,
-            ClientHost::new(self.shared.clone()),
+            ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, _| {
                 shared.borrow().cvars.seed_vm(script);
@@ -248,13 +278,160 @@ impl NativeSession {
         if let Some(glue) = &mut self.glue {
             glue.resize(size.0, size.1);
         }
+        if let Some(world) = &mut self.world_ui {
+            world.resize(size.0, size.1);
+        }
     }
 
     /// Forward actual OS records through the same StockUi path as the viewer.
     pub fn on_event(&mut self, event: &winit::event::WindowEvent, scale: f64) -> bool {
         self.glue
             .as_mut()
-            .is_some_and(|glue| glue.on_event(event, scale))
+            .or(self.world_ui.as_mut())
+            .is_some_and(|ui| ui.on_event(event, scale))
+    }
+
+    pub fn entry_load_pending(&self) -> bool {
+        self.pending_entry_load
+    }
+    /// The actual present owner calls this after drawing the entry cover. A
+    /// headless embedding may acknowledge its no-cover path explicitly as well.
+    pub fn entry_cover_presented(&mut self) {
+        self.entry_cover_presented = true;
+    }
+    pub fn objects(&self) -> std::cell::Ref<'_, ObjectWorld> {
+        std::cell::Ref::map(self.shared.borrow(), |s| &s.objects)
+    }
+
+    fn install_world(&mut self) -> Result<()> {
+        if let Some(mut glue) = self.parked_glue.take() {
+            self.shared.borrow_mut().sync_cvars(&mut glue.script);
+        }
+        let record = self
+            .shared
+            .borrow()
+            .player_record
+            .clone()
+            .context("world entry has no confirmed roster identity")?;
+        let race = self
+            .shared
+            .borrow()
+            .player_character
+            .as_ref()
+            .context("world entry has no confirmed roster row")?
+            .race;
+        let catalogs = self.catalogs.clone();
+        let shared = self.shared.clone();
+        let store = self.store.clone();
+        let realm = shared
+            .borrow()
+            .cvars
+            .get("realmName")
+            .unwrap_or_default()
+            .to_owned();
+        let billing = self.billing;
+        let tutorial = self.tutorial_flags.clone();
+        let addons = self.addon_reply.clone();
+        for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
+            self.shared.borrow_mut().cvars.set_read_only(name, true);
+        }
+        let atlas = source_text::load_chain(self.chain.clone())?;
+        let mut ui = StockUi::load_world_files_with_host(
+            self.chain.clone(),
+            self.size.0 as f32,
+            self.size.1 as f32,
+            ClientHost::new(self.shared.clone(), self.catalogs.clone()),
+            atlas,
+            move |script, _| {
+                shared.borrow().cvars.seed_vm(script);
+                script.set_realm_name(&realm);
+                script.set_player_record(record.clone());
+                script.set_unit("player", Some(world::roster_seat(&record, race, &catalogs)));
+                if let Some(rows) = &catalogs.exhaustion {
+                    script.set_exhaustion_rows(rows.clone());
+                }
+                for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
+                    script.set_cvar_read_only(name, true);
+                }
+                script.set_billing(
+                    billing.time_remaining,
+                    billing.time_rested,
+                    billing.plan_flags,
+                );
+                script.set_tutorial_bank(tutorial);
+                if let Some(records) = addons {
+                    script.note_addon_info_records(
+                        records
+                            .into_iter()
+                            .map(|r| benilla_ui::script::AddonReply {
+                                name: r.name,
+                                status: r.status,
+                                revision: r.revision,
+                                url: r.url,
+                            })
+                            .collect(),
+                    );
+                }
+                Ok(())
+            },
+            move |script, host| {
+                store.read_saved_variables(script)?;
+                script.hosted(host, |script| {
+                    benilla_ui::script::origin::within(
+                        benilla_ui::script::origin::Origin::Allowed(
+                            "ui_script::lifecycle::load_ingame_ui_seated",
+                        ),
+                        || {
+                            script.fire_event("VARIABLES_LOADED", vec![]);
+                            script.arm_player_login();
+                        },
+                    )
+                });
+                Ok(())
+            },
+        )?;
+        self.shared.borrow_mut().sync_cvars(&mut ui.script);
+        self.world_ui = Some(ui);
+        self.pending_entry_load = false;
+        Ok(())
+    }
+
+    fn end_world(&mut self, output: &mut SessionFrame) {
+        // Pinned source net::session removes the avatar and clears the object
+        // manager before OnExit's sweep/shutdown. ViewLog cannot resurrect the
+        // active-player token. Keep the Lua state/identity until its events and
+        // saves finish; those are not object-manager state.
+        self.shared.borrow_mut().objects.clear();
+        self.shared.borrow_mut().positions.clear_session();
+        if let Some(mut ui) = self.world_ui.take() {
+            ui.script.hosted(&mut ui.host, |script| {
+                benilla_ui::script::origin::within(
+                    benilla_ui::script::origin::Origin::Allowed(
+                        "ui_script::lifecycle::shut_down_session",
+                    ),
+                    || {
+                        if self.arrived {
+                            script.fire_event("PLAYER_LEAVING_WORLD", vec![]);
+                        }
+                        script.fire_event("PLAYER_LOGOUT", vec![]);
+                    },
+                )
+            });
+            self.shared.borrow_mut().sync_cvars(&mut ui.script);
+            if let Err(error) = self.store.write_saved_variables(&ui.script) {
+                output.errors.push(error.to_string());
+            }
+            output.errors.extend(ui.errors);
+            output.errors.extend(ui.script.errors());
+        }
+        let mut shared = self.shared.borrow_mut();
+        for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
+            shared.cvars.set_read_only(name, false);
+        }
+        self.pending_entry_load = false;
+        self.entry_cover_presented = false;
+        self.parked_glue = None;
+        self.arrived = false;
     }
 
     fn apply_effects(&mut self, effects: PolicyEffects, output: &mut SessionFrame) {
@@ -269,11 +446,43 @@ impl NativeSession {
         }
     }
 
-    /// Pump the real transport and source manager. The application must consume
-    /// world_events with an entry-load hold before constructing its world VM.
+    /// Pump the transport, source session manager and world-entry/object core.
+    /// Missing gameplay handlers are reported explicitly in the returned frame.
     pub fn pump(&mut self, elapsed: Duration, dt: f32) -> Result<SessionFrame> {
+        self.pump_with(elapsed, dt, |_, _, _, _| {})
+    }
+
+    /// Each admitted source event and its object notices, synchronously before
+    /// the next event. `packet_end` is the source multipart packet boundary.
+    /// Other subsystem owners bind here; collecting events until frame end loses
+    /// the state that a packet's Lua listeners must read.
+    pub fn pump_with(
+        &mut self,
+        elapsed: Duration,
+        dt: f32,
+        visit: impl FnMut(&SessionEvent, &[ObjectNotice], bool, Option<&mut StockUi<ClientHost>>),
+    ) -> Result<SessionFrame> {
+        self.pump_with_world_host(elapsed, dt, &mut world::Visitor(visit))
+    }
+
+    /// Bind additional real arrival/subsystem legs at their source positions.
+    pub fn pump_with_world_host(
+        &mut self,
+        elapsed: Duration,
+        dt: f32,
+        bindings: &mut impl WorldHost,
+    ) -> Result<SessionFrame> {
         let mut output = SessionFrame::default();
-        let news: Vec<_> = self.io.events.try_iter().collect();
+        if self.pending_entry_load
+            && self.entry_cover_presented
+            && self.state == ClientState::InWorld
+        {
+            self.install_world()?;
+        }
+        let mut news = self.inbound.release(self.pending_entry_load, false);
+        for event in self.io.events.try_iter() {
+            self.inbound.admit(event, &mut news);
+        }
         // Source UiTick precedes UiDrain::drive_glue_mgr: Glue OnUpdate sees the
         // manager's previous frame before this drain's login/authentication news.
         // A VM rebuilt by a lifecycle edge first ticks on the following frame.
@@ -324,13 +533,87 @@ impl NativeSession {
             {
                 output.world_events.push(event.clone());
             }
+            let notices = self.shared.borrow_mut().objects.apply(event);
+            self.shared.borrow_mut().positions.observe(event);
+            if !handled
+                && notices.is_none()
+                && !matches!(
+                    event,
+                    SessionEvent::Connected { .. }
+                        | SessionEvent::LoggedOut
+                        | SessionEvent::Disconnected { .. }
+                        | SessionEvent::CharacterLoginFailed { .. }
+                )
+            {
+                output.unbound_events.push(event.clone());
+            }
+            let notices = notices.unwrap_or_default();
+            for notice in &notices {
+                if let ObjectNotice::SelfArrival(guid) = notice {
+                    self.shared.borrow_mut().objects.arrive(*guid);
+                    let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
+                    if claimed
+                        && self
+                            .io
+                            .commands
+                            .send(menilla_session::ClientCommand::SetActiveMover { guid: *guid })
+                            .is_err()
+                    {
+                        output.errors.push("The world command owner closed".into());
+                    }
+                    bindings.object_notice(notice, self.world_ui.as_mut());
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script.seat_player_guid(*guid);
+                        ui.script.set_player_control(true);
+                        let before = bindings.before_arrival(*guid, ui);
+                        ui.script.hosted(&mut ui.host, |script| {
+                            benilla_ui::script::origin::within(
+                                benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                                || {
+                                    // Only the proven core lifecycle segment. Spell-book,
+                                    // action, aura and window reset owners remain explicit.
+                                    script.open_world_enter();
+                                    script.fire_world_enter_events();
+                                },
+                            )
+                        });
+                        let after = bindings.after_world_enter_events(*guid, ui);
+                        ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
+                        self.arrived = true;
+                        if !before || !after {
+                            output.unbound_arrivals.push(*guid);
+                        }
+                    }
+                } else {
+                    bindings.object_notice(notice, self.world_ui.as_mut());
+                }
+            }
+            output.object_notices.extend(notices.iter().cloned());
             match event {
-                SessionEvent::Connected { .. } => {
+                SessionEvent::Connected {
+                    self_guid,
+                    billing,
+                    tutorial_flags,
+                    addon_info,
+                    ..
+                } => {
                     self.state = ClientState::InWorld;
                     self.manager.world_entered();
-                    self.glue = None;
+                    if let Some(glue) = &mut self.glue {
+                        self.shared.borrow_mut().sync_cvars(&mut glue.script);
+                    }
+                    self.parked_glue = self.glue.take();
+                    self.shared.borrow_mut().objects.begin(*self_guid);
+                    self.billing = *billing;
+                    self.tutorial_flags = tutorial_flags.clone();
+                    if let Some(records) = addon_info {
+                        self.addon_reply = Some(records.clone());
+                    }
+                    self.pending_entry_load = true;
+                    self.entry_cover_presented = false;
                 }
                 SessionEvent::LoggedOut | SessionEvent::CharacterLoginFailed { .. } => {
+                    self.end_world(&mut output);
                     self.state = ClientState::CharSelect;
                     if self.glue.is_none() {
                         self.install_glue(GlueScreen::CharSelect)?;
@@ -339,10 +622,13 @@ impl NativeSession {
                 SessionEvent::Disconnected {
                     end: SessionEnd::Lost,
                     ..
-                } if !self.policy.environment().unattended => {
-                    self.state = ClientState::Login;
-                    if self.glue.is_none() {
-                        self.install_glue(GlueScreen::Login)?;
+                } => {
+                    self.end_world(&mut output);
+                    if !self.policy.environment().unattended {
+                        self.state = ClientState::Login;
+                        if self.glue.is_none() {
+                            self.install_glue(GlueScreen::Login)?;
+                        }
                     }
                 }
                 SessionEvent::AddonInfo { records } => {
@@ -371,6 +657,18 @@ impl NativeSession {
                 }
                 _ => {}
             }
+            bindings.event(
+                event,
+                &notices,
+                menilla_session::world::ends_its_packet(event),
+                self.world_ui.as_mut(),
+            );
+        }
+        if let Some(ui) = &mut self.world_ui {
+            ui.tick(dt);
+            self.shared.borrow_mut().sync_cvars(&mut ui.script);
+            output.errors.extend(ui.errors.iter().cloned());
+            output.errors.extend(ui.script.errors());
         }
         let frame = FrameContext {
             now_ms: elapsed.as_millis() as u32,
@@ -429,7 +727,12 @@ impl NativeSession {
         for request in parks {
             if let ParkRequest::Char(CharRequest::Enter(guid)) = &request {
                 match self.manager.get().roster_character(*guid).cloned() {
-                    Some(character) => output.entries.push(character),
+                    Some(character) => {
+                        self.shared.borrow_mut().player_record =
+                            Some(world::record(&character, &self.catalogs));
+                        self.shared.borrow_mut().player_character = Some(character.clone());
+                        output.entries.push(character);
+                    }
                     None => {
                         output
                             .errors

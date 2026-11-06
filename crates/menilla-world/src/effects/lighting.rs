@@ -59,7 +59,7 @@ pub fn quad_light(batch: &mut FxBatch, lit: bool, committed: Option<[f32; 3]>) {
 /// Geometry particles are world-root ChildDraw models in the source. They
 /// always use ShadeSel::Lit and their OWN normal, never the owner's room probe
 /// or the quad's N=world-up approximation. Point light is a source vertex term;
-/// fragment SH stays in the shared source model shader after interpolation.
+/// the shared source model shader saturates its primary before interpolation.
 pub fn geometry_light(
     batch: &mut FxBatch,
     source: &RenderSubmesh,
@@ -88,7 +88,7 @@ pub fn geometry_light(
         .iter()
         .zip(&batch.vertices)
         .map(|(n, v)| {
-            frame.map_or([0.; 3], |f| {
+            frame.map_or([0.; 4], |f| {
                 vertex_point_lighting(
                     &contract.uniforms,
                     &f.points,
@@ -197,7 +197,7 @@ pub fn model_mesh_light(
             Vec3::ZERO
         };
         light.normals[i] = n.to_array();
-        light.points[i] = frame.map_or([0.; 3], |f| {
+        light.points[i] = frame.map_or([0.; 4], |f| {
             vertex_point_lighting(
                 &contract.uniforms,
                 &f.points,

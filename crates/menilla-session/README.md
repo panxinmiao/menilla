@@ -45,9 +45,13 @@ surface. Optional `io::install_trace_hooks` uses the application's existing
 trace sink and clock; packet redaction stays here. Tracing opens no file in
 this crate.
 
+`world::InboundHold`, `ends_its_packet` and `ObjectWorld` supply the source
+entry-load and descriptor-lifetime core, consumed by `NativeSession`. See
+`WORLD-PROVENANCE.json` for what is retained and which subsystem hooks remain
+unbound. The world module does not create a render entity or infer game rules.
+
 The application still owns credential/account policy, retry pacing, local
-state paths, addon loading, world entry/load holds, object mirrors, gameplay
-UI bindings and Myth presentation. It must explicitly handle every
+state paths, addon loading, gameplay UI bindings and Myth presentation. It must explicitly handle every
 `GlueLogin` variant; forwarding only `Submit` leaves cancellation and logout
 incomplete. Native IO does not supply a browser TCP transport. This crate
 alone is not a completed networked Myth client.

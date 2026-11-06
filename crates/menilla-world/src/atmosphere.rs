@@ -4,10 +4,11 @@ use super::{
     environment::{
         drift::{DriftFrame, UnderwaterDrift},
         ffx::{
-            self, FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
+            self,
             graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
+            FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
         },
-        sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
+        sky::{resolve_skybox, skyboxes::SourceSkyboxes, SkyFrame, SourceSkyScene},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
 };
@@ -16,30 +17,30 @@ use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
     effects::WowEffectPass,
     environment::{
-        atmosphere_assets::{EnvironmentAssets, load_environment_assets},
+        atmosphere_assets::{load_environment_assets, EnvironmentAssets},
         liquid_assets::load_liquid_assets,
-        liquid_gpu::{PublishedLiquidWorld, publish_world},
+        liquid_gpu::{publish_world, PublishedLiquidWorld},
         sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
     model_lighting::{ModelLightHeader, ResolvedModelLighting},
     source_light_gpu::SourceLightBindings,
     source_wmo_portal::{
-        CameraVerdict, PreparedEnvironment, SourceGroundQuery, visibility::ExteriorGate,
+        visibility::ExteriorGate, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
     },
 };
 use myth::{
     assets::AssetServer,
     prelude::*,
     renderer::{
-        HDR_TEXTURE_FORMAT, Renderer,
         graph::{
-            FrameComposer,
             core::{
                 GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
                 TemplateFullscreenPass, TextureDesc, TextureNodeId,
             },
+            FrameComposer,
         },
+        Renderer, HDR_TEXTURE_FORMAT,
     },
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
@@ -71,6 +72,7 @@ pub struct AtmosphereWind {
 }
 
 pub struct Atmosphere {
+    source_order: crate::runtime::source_order::SourceOrder,
     config: crate::runtime::source_environment_config::SourceEnvironmentConfig,
     sky: SourceSkyScene,
     sky_paths: BTreeSet<String>,
@@ -131,6 +133,7 @@ impl Atmosphere {
         let sky = SourceSkyScene::spawn(assets, scene, &data.sky, lights.clone(), false);
         let liquid = publish_world(assets, scene, env, &data.liquid, origin, lights)?;
         Ok(Self {
+            source_order: Default::default(),
             config: Default::default(),
             sky,
             sky_paths: resident_sky_paths(env),
@@ -499,6 +502,13 @@ impl Atmosphere {
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
         ffx::configure_source_view(engine);
         self.prepare(engine);
+        let order = {
+            let scene = engine.scene_manager.active_scene_mut()?;
+            scene.prepare_render();
+            let camera = scene.active_camera?;
+            let world = scene.world_transform(camera)?;
+            self.source_order.prepare(scene, &engine.assets, world)
+        };
         let gamma = Rc::new(Cell::new(None));
         let output = gamma.clone();
         let (far, near) = effects.passes();
@@ -510,6 +520,7 @@ impl Atmosphere {
         let decode = self.decode.as_ref()?;
         let composer = engine
             .compose_frame()?
+            .with_transparent_order(order)
             .add_custom_pass(
                 HookStage::AfterTransparentDepth(-57_000),
                 move |graph, bb| {

@@ -104,12 +104,13 @@ pub enum FxBlend {
 }
 
 /// Source draw state. Quad Scene lighting is fragment world-up; geometry uses
-/// the shared authored model surface program with real interpolated normals.
+/// the shared authored model surface program with a primary colour lit per vertex.
 #[derive(Clone, Debug)]
 pub struct FxLighting {
     pub rows: [[f32; 4]; 16],
     pub normals: Vec<[f32; 3]>,
-    pub points: Vec<[f32; 3]>,
+    /// Point-light RGB and bound count, including lights contributing zero RGB.
+    pub points: Vec<[f32; 4]>,
     pub texture1: Option<usize>,
     pub sampler1: usize,
 }
@@ -137,7 +138,7 @@ impl FxLighting {
     pub fn model(
         contract: crate::model_material::ModelMaterialContract,
         normals: Vec<[f32; 3]>,
-        points: Vec<[f32; 3]>,
+        points: Vec<[f32; 4]>,
         tint: [f32; 4],
     ) -> Self {
         let u = contract.uniforms;
@@ -167,7 +168,7 @@ impl FxLighting {
 struct GpuVertex {
     vertex: FxVertex,
     normal: [f32; 3],
-    point: [f32; 3],
+    point: [f32; 4],
     draw: u32,
 }
 impl From<FxVertex> for GpuVertex {
@@ -175,7 +176,7 @@ impl From<FxVertex> for GpuVertex {
         Self {
             vertex,
             normal: [0.; 3],
-            point: [0.; 3],
+            point: [0.; 4],
             draw: 0,
         }
     }
@@ -390,8 +391,8 @@ impl WowEffectPass {
                     || (!l.points.is_empty() && l.points.len() != batch.vertices.len())
                     || l.normals
                         .iter()
-                        .chain(&l.points)
                         .flatten()
+                        .chain(l.points.iter().flatten())
                         .any(|v| !v.is_finite())
             }) {
                 self.rejected_batches += 1;
@@ -417,7 +418,7 @@ impl WowEffectPass {
                             .as_ref()
                             .and_then(|l| l.points.get(i))
                             .copied()
-                            .unwrap_or([0.; 3]),
+                            .unwrap_or([0.; 4]),
                         draw: draw_index,
                     }
                 }));
@@ -1251,7 +1252,7 @@ fn effect_pipeline_for_target(
             module: shader, entry_point: Some("vs_effect"), compilation_options: Default::default(),
             buffers: &[wgpu::VertexBufferLayout {
                 array_stride: size_of::<GpuVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x3, 5 => Uint32],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x4, 5 => Uint32],
             }],
         },
         primitive: wgpu::PrimitiveState { cull_mode: if key.two_sided { None } else { Some(wgpu::Face::Back) }, ..Default::default() },

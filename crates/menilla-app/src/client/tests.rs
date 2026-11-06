@@ -10,7 +10,7 @@ struct Harness {
     events: Sender<SessionEvent>,
     login: Receiver<LoginRequest>,
     park: Receiver<ParkRequest>,
-    _commands: Receiver<ClientCommand>,
+    commands: Receiver<ClientCommand>,
 }
 
 fn transport() -> (NetHandles, Harness) {
@@ -33,7 +33,7 @@ fn transport() -> (NetHandles, Harness) {
             events,
             login,
             park,
-            _commands: commands,
+            commands,
         },
     )
 }
@@ -100,6 +100,57 @@ fn park_after_source_frames(
         session.manager.get().state,
         script.glue_screen()
     );
+}
+
+#[derive(Default)]
+struct NoticeProbe {
+    healths: Vec<u32>,
+    exists: Vec<bool>,
+    control: Vec<(&'static str, bool)>,
+}
+impl WorldHost for NoticeProbe {
+    fn object_notice(
+        &mut self,
+        notice: &menilla_session::world::ObjectNotice,
+        ui: Option<&mut StockUi<ClientHost>>,
+    ) {
+        use menilla_session::world::ObjectNotice;
+        let label = match notice {
+            ObjectNotice::Field {
+                guid: 0x43,
+                index: 22,
+                ..
+            } => Some("earlier field"),
+            ObjectNotice::CreateHook(0x42) => Some("self hook"),
+            ObjectNotice::SelfArrival(0x42) => Some("self arrival"),
+            _ => None,
+        };
+        if let Some(label) = label {
+            self.control
+                .push((label, ui.unwrap().host.shared.borrow().objects.control_lost));
+        }
+    }
+    fn event(
+        &mut self,
+        event: &SessionEvent,
+        _: &[menilla_session::world::ObjectNotice],
+        end: bool,
+        ui: Option<&mut StockUi<ClientHost>>,
+    ) {
+        if matches!(event, SessionEvent::ObjectUpdateEnd) {
+            assert!(end);
+            let ui = ui.unwrap();
+            let (health, exists) = ui
+                .script
+                .hosted(&mut ui.host, |s| {
+                    s.run("NATIVE_LAST_PACKET_HEALTH=UnitHealth('player')")?;
+                    s.eval::<(u32, bool)>("return UnitHealth('player'), UnitExists('player') == 1")
+                })
+                .unwrap();
+            self.healths.push(health);
+            self.exists.push(exists);
+        }
+    }
 }
 
 /// Stock MPQ GUI input and actual source event types through the app composition.
@@ -290,6 +341,185 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         connected.world_events.as_slice(),
         [SessionEvent::Connected { .. }]
     ));
+    assert!(session.entry_load_pending());
+    assert!(session.world_ui.is_none());
+    harness
+        .events
+        .send(SessionEvent::PlayedTime {
+            total: 12,
+            level: 3,
+        })
+        .unwrap();
+    let held = pump_clean(&mut session, &mut elapsed);
+    assert!(
+        held.world_events.is_empty(),
+        "the world burst waits behind the actual UI load"
+    );
+    session.entry_cover_presented();
+    let loaded = pump_clean(&mut session, &mut elapsed);
+    assert!(
+        matches!(
+            loaded.unbound_events.as_slice(),
+            [SessionEvent::PlayedTime {
+                total: 12,
+                level: 3
+            }]
+        ),
+        "unbound world families are reported, never fabricated"
+    );
+    assert!(!session.entry_load_pending());
+    let ui = session.world_ui.as_mut().unwrap();
+    assert_eq!(
+        ui.script
+            .hosted(&mut ui.host, |s| s.eval::<(String, bool, u32, bool)>(
+                "return UnitName('player'), UnitExists('player') == 1, UnitHealth('player'), GetRestState() == nil"
+            ))
+            .unwrap(),
+        ("Nativeprobe".into(), false, 0, true),
+        "roster identity does not create a player object or fire login"
+    );
+    ui.script.hosted(&mut ui.host,|s|s.run(
+        "NATIVE_ENTRY_EVENTS = {} \
+         local f = CreateFrame('Frame') f:RegisterEvent('PLAYER_LOGIN') f:RegisterEvent('PLAYER_ENTERING_WORLD') \
+         f:RegisterEvent('PLAYER_LOGOUT') f:RegisterEvent('PLAYER_LEAVING_WORLD') \
+         RegisterForSave('NATIVE_LOGOUT_HEALTH') RegisterForSave('NATIVE_LEAVE_HEALTH') \
+         RegisterForSave('NATIVE_LAST_PACKET_HEALTH') RegisterForSave('NATIVE_LOGOUT_NAME') \
+         f:SetScript('OnEvent', function() \
+           if event == 'PLAYER_LOGOUT' then NATIVE_LOGOUT_HEALTH=UnitHealth('player') NATIVE_LOGOUT_NAME=UnitName('player') \
+           elseif event == 'PLAYER_LEAVING_WORLD' then NATIVE_LEAVE_HEALTH=UnitHealth('player') \
+           else table.insert(NATIVE_ENTRY_EVENTS,event..':'..UnitHealth('player')) end end)"
+    )).unwrap();
+    let create = SessionEvent::ObjectCreate {
+        guid: 0x42,
+        kind: benilla_protocol::EntityKind::Player,
+        display_id: None,
+        position: [0.; 3],
+        orientation: 0.,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: benilla_protocol::ObjectFields::from_pairs(&[
+            (2, 0x19),
+            (22, 100),
+            (28, 100),
+            (34, 1),
+            (36, 0x0101),
+            // A normal player create carries rest state 2 in PLAYER_BYTES_2.
+            // Zero intentionally makes GetRestState return nil in the source;
+            // it must not be papered over with a getter default.
+            (194, 2 << 24),
+        ])
+        .into_created(benilla_protocol::messages::ObjectType::Player),
+    };
+    let mut peer = create.clone();
+    if let SessionEvent::ObjectCreate { guid, .. } = &mut peer {
+        *guid = 0x43;
+    }
+    harness.events.send(peer).unwrap();
+    harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    pump_clean(&mut session, &mut elapsed);
+    session.shared.borrow_mut().objects.control_lost = true;
+    for event in [
+        SessionEvent::ObjectValues {
+            guid: 0x43,
+            fields: benilla_protocol::ObjectFields::from_pairs(&[(22, 90)]),
+        },
+        create,
+        SessionEvent::ObjectUpdateEnd,
+        SessionEvent::ObjectValues {
+            guid: 0x42,
+            fields: benilla_protocol::ObjectFields::from_pairs(&[(22, 75)]),
+        },
+        SessionEvent::ObjectUpdateEnd,
+        SessionEvent::ObjectValues {
+            guid: 0x42,
+            fields: benilla_protocol::ObjectFields::from_pairs(&[(22, 60), (46, 0x0200_0000)]),
+        },
+        SessionEvent::ObjectUpdateEnd,
+    ] {
+        harness.events.send(event).unwrap();
+    }
+    let mut probe = NoticeProbe::default();
+    elapsed += Duration::from_millis(10);
+    let world = session
+        .pump_with_world_host(elapsed, 0.01, &mut probe)
+        .unwrap();
+    assert!(world.errors.is_empty(), "{:?}", world.errors);
+    assert_eq!(
+        probe.healths,
+        vec![100, 75, 60],
+        "each packet's synchronous listener reads that packet, before the next one"
+    );
+    assert_eq!(
+        probe.exists,
+        vec![true, true, true],
+        "pinned source does not implement the NOT_SELECTABLE existence gate"
+    );
+    assert_eq!(
+        probe.control,
+        vec![
+            ("earlier field", true),
+            ("self hook", true),
+            ("self arrival", false)
+        ],
+        "each notice callback runs before the next arrival's control restore"
+    );
+    assert_eq!(
+        world.unbound_arrivals,
+        vec![0x42],
+        "the remaining cascade owners are explicitly unbound"
+    );
+    let ui = session.world_ui.as_mut().unwrap();
+    assert_eq!(
+        ui.script
+            .hosted(&mut ui.host, |script| script
+                .eval::<u8>("return GetRestState()"))
+            .unwrap(),
+        2,
+        "the source rest getter reads the actual create byte and Exhaustion rows"
+    );
+    assert_eq!(
+        ui.script
+            .eval::<String>("return table.concat(NATIVE_ENTRY_EVENTS, ',')")
+            .unwrap(),
+        "PLAYER_LOGIN:100,PLAYER_ENTERING_WORLD:100"
+    );
+    assert!(matches!(
+        harness.commands.try_recv().unwrap(),
+        ClientCommand::SetActiveMover { guid: 0x42 }
+    ));
+    assert!(matches!(
+        harness.commands.try_recv().unwrap(),
+        ClientCommand::RequestRaidInfo
+    ));
+    assert!(matches!(
+        harness.commands.try_recv().unwrap(),
+        ClientCommand::GmTicketGet
+    ));
+    assert!(
+        harness.commands.is_empty(),
+        "one mover claim, then the original RaidFrame and HelpFrame entry requests"
+    );
+    ui.script
+        .hosted(&mut ui.host, |script| {
+            script.run("DeleteGMTicket(); GetGMTicket(); GetGMStatus(); GetGMTicket()")
+        })
+        .unwrap();
+    assert!(
+        matches!(
+            harness.commands.try_iter().collect::<Vec<_>>().as_slice(),
+            [
+                ClientCommand::GmTicketDelete,
+                ClientCommand::GmTicketGet,
+                ClientCommand::GmTicketSystemStatus,
+                ClientCommand::GmTicketGet,
+            ]
+        ),
+        "source ticket verbs send synchronously in call order without coalescing"
+    );
     harness.events.send(SessionEvent::LoggedOut).unwrap();
     let logout = pump_clean(&mut session, &mut elapsed);
     assert_eq!(session.state, ClientState::CharSelect);
@@ -310,6 +540,35 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     assert!(
         harness.login.try_recv().is_err(),
         "logout did not start another account login"
+    );
+    assert!(session.world_ui.is_none());
+    assert!(session.objects().active_player().is_none());
+    let saved = session.store.clone();
+    let mut readback = UiScript::new().unwrap();
+    saved.read_saved_variables(&mut readback).unwrap();
+    assert_eq!(
+        readback.eval::<u32>("return NATIVE_LOGOUT_HEALTH").unwrap(),
+        0,
+        "pinned source clears the descriptor manager before PLAYER_LOGOUT"
+    );
+    assert_eq!(
+        readback.eval::<u32>("return NATIVE_LEAVE_HEALTH").unwrap(),
+        0,
+        "pinned Rust defers the leave sweep until after its net teardown"
+    );
+    assert_eq!(
+        readback
+            .eval::<u32>("return NATIVE_LAST_PACKET_HEALTH")
+            .unwrap(),
+        60,
+        "Lua session state retains the prior packet fact through shutdown/save"
+    );
+    assert_eq!(
+        readback
+            .eval::<String>("return NATIVE_LOGOUT_NAME")
+            .unwrap(),
+        "Nativeprobe",
+        "immutable roster identity outlives the object manager"
     );
 }
 

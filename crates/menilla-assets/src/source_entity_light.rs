@@ -6,19 +6,19 @@
 //! `GroundShade::advance`, and releases it on replacement/despawn/map teardown.
 //! Parts (including gear) read this root's law; their cached slots never own it.
 //! No material, GPU upload, ECS walk, particle or billboard write occurs here.
+//! GroundShade's birth/target/chase law follows benilla `63167449d89a65dfc4f62400cacb1bbf54d9f1ff`.
 use crate::source_prop_light::{fold_interior_probe, interior_light_up, PropLobeLight, PropProbes};
 use crate::source_wmo_portal::lighting::{IndoorVerdict, LightAttach};
 use crate::source_wmo_portal::{CameraVerdict, PreparedEnvironment, WmoRoom};
 use crate::source_world_lights::cap96;
 use glam::{Affine3A, Vec3};
 
-const SHADE_RAMP_PER_SEC: f32 = 3.3333 / 2.0;
+// 63167449 entity_shade: `[0x810808]` is 0x40555555 intensity units/s.
+const SHADE_RAMP_PER_SEC: f32 = 3.333_333_3 / 2.0;
 const SHADE_RESAMPLE_DIST_SQ: f32 = 0.25;
 const AMBIENT_RAMP_PER_SEC: f32 = 2.0;
 const DAYNIGHT_T: f32 = 0.75;
-// Preserve the pinned source's intentional 1.0 outdoor intensity target. Its
-// shader caps intensity at 1; changing this independently changes ramp timing.
-const LIT_T: f32 = 0.75;
+const LIT_T: f32 = 0.0;
 const RAMP_EPS: f32 = 1.0 / 640.0;
 const INTERIOR_RESAMPLE_DIST_SQ: f32 = 1e-4;
 
@@ -42,8 +42,8 @@ pub struct GroundShade {
 impl Default for GroundShade {
     fn default() -> Self {
         Self {
-            t: LIT_T,
-            target: LIT_T,
+            t: DAYNIGHT_T,
+            target: DAYNIGHT_T,
             last_pos: Vec3::ZERO,
             sampled: false,
             indoor: false,
@@ -100,10 +100,7 @@ impl GroundShade {
             if let ShadeResolve::Ready(shadowed) = sample() {
                 self.target = if shadowed { 1.0 } else { LIT_T };
                 self.last_pos = pos;
-                if !self.sampled {
-                    self.t = self.effective_target();
-                    self.sampled = true;
-                }
+                self.sampled = true;
             }
         }
         let target = self.effective_target();
@@ -403,4 +400,58 @@ fn floor168(c: [u8; 3]) -> [f32; 3] {
         return c.map(|v| f32::from(v) / 255.0);
     }
     c.map(|v| ((u32::from(v) * 168) / u32::from(max)) as f32 / 255.0)
+}
+
+#[cfg(test)]
+mod ground_shade_tests {
+    use super::*;
+
+    #[test]
+    fn a_new_light_holds_one_until_sampled_then_chases_without_a_spawn_snap() {
+        let mut node = GroundShade::default();
+        assert_eq!(node.intensity(), 1.0);
+        node.advance(Vec3::ZERO, 0.1, || ShadeResolve::Pending);
+        assert_eq!(
+            node.intensity(),
+            1.0,
+            "an unloaded tile is not a lit sample"
+        );
+        node.advance(Vec3::ZERO, 0.1, || ShadeResolve::Ready(false));
+        assert!((node.intensity() - 1.333_333_3).abs() < 1e-6);
+        for _ in 0..24 {
+            node.advance(Vec3::ZERO, 1.0 / 60.0, || panic!("no movement resample"));
+        }
+        assert_eq!(node.intensity(), 2.5);
+        assert!(node.ramps_settled());
+
+        node.advance(Vec3::X, 0.3, || ShadeResolve::Ready(true));
+        assert!((node.intensity() - 1.5).abs() < 1e-6);
+        node.advance(Vec3::X, 1.0, || panic!("the previous sample remains valid"));
+        assert_eq!(
+            node.intensity(),
+            0.5,
+            "the chase stops on its shadow target"
+        );
+    }
+
+    #[test]
+    fn room_and_wmo_laws_override_the_retained_ground_sample() {
+        let mut node = GroundShade::default();
+        node.on_wmo = true;
+        node.advance(Vec3::ZERO, 1.0, || ShadeResolve::Ready(true));
+        assert_eq!(node.intensity(), 2.5, "an exterior WMO skips ground shadow");
+        node.indoor = true;
+        node.advance(Vec3::ZERO, 0.1, || panic!("no movement resample"));
+        assert!((node.intensity() - 2.166_666_7).abs() < 1e-6);
+        node.advance(Vec3::ZERO, 1.0, || panic!("no movement resample"));
+        assert_eq!(
+            node.intensity(),
+            1.0,
+            "indoor law overrides the exterior WMO"
+        );
+        node.indoor = false;
+        node.on_wmo = false;
+        node.advance(Vec3::ZERO, 1.0, || panic!("retain the shadowed sample"));
+        assert_eq!(node.intensity(), 0.5);
+    }
 }

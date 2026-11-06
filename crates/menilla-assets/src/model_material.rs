@@ -198,6 +198,9 @@ impl ModelMaterialContract {
             } else if context.sky_depth {
                 // sky_order::WMO_SKYBOX_BIAS - FAR_KEY_PULL + batch rung.
                 -6.0e4 - 0.99 + (f32::from(context.batch_order) * 0.015625).min(0.9)
+            } else if mesh.order.is_some() {
+                // Source M2 composite order replaces the old batch-index bias.
+                0.0
             } else {
                 (f32::from(context.batch_order) * 1e-3).min(0.9)
             },

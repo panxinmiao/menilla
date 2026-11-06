@@ -276,9 +276,32 @@ fn entity_equipment_inherits_body_state_and_live_transform_without_flushing_scen
             .translation,
         Vec3A::new(107., 3., 209.)
     );
-    assert_eq!(read(body).0, OPAQUE | (191 << 6));
+    // 0x670e75 creates intensity 1; 0x69e770 advances it by 3.3333333/s
+    // toward 2.5 after the first outdoor sample. This 0.1s frame therefore
+    // publishes t=(2.5-(1+3.3333333*0.1))/2, byte round(255*t)=149.
+    let intensity = 1.0_f32 + 3.333_333_3 * 0.1;
+    let shade_byte = (((2.5 - intensity) / 2.0) * 255.0).round() as u32;
+    assert_eq!(read(body).0, OPAQUE | (shade_byte << 6));
     assert_eq!(read(body).2, 1.);
     assert_eq!(renderer.publisher.with_probes(|p| p.occupancy().0), 0);
+    sync_entity(
+        &mut renderer.publisher,
+        renderer.entities.get_mut(&body).unwrap(),
+        &scene,
+        &mut LiveWorlds::new(&scene),
+        &sample,
+        0.4,
+    );
+    assert_eq!(
+        read(body),
+        read(gear),
+        "the held part shares the whole chase"
+    );
+    assert_eq!(
+        read(body).0,
+        OPAQUE,
+        "the outdoor ramp stops at intensity 2.5"
+    );
     renderer.release(gear);
     assert_eq!(renderer.entities[&body].parts.len(), 1);
     renderer.release(body);

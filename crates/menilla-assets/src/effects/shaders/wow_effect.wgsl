@@ -18,28 +18,49 @@ struct Vertex {
     @location(1) uv: vec2<f32>,
     @location(2) color: vec4<f32>,
     @location(3) normal:vec3<f32>,
-    @location(4) point:vec3<f32>,
+    @location(4) point:vec4<f32>,
     @location(5) draw:u32,
 };
 struct Fragment {
     @builtin(position) position: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) normal:vec3<f32>,
-    @location(3) point:vec3<f32>,
+    @location(2) primary:vec3<f32>,
     @location(4) @interpolate(flat) draw:u32,
     @location(5) eye_depth:f32,
     @location(6) env_uv:vec2<f32>,
 };
+// Geometry particles and ChildDraw models use the same per-vertex primary as
+// ordinary models; the point term retains its bound count from the host.
+fn child_light_input(draw:u32, color:vec4<f32>)->WowLightingInput {
+    let base=draw*16u;
+    var i:WowLightingInput;
+    i.header=view.light;
+    i.clutter_fade=draw_rows[base]; i.model_flags=draw_rows[base+1u];
+    i.sun_scale=draw_rows[base+2u]; i.tint=draw_rows[base+3u];
+    i.sidn=draw_rows[base+4u]; i.stage1=draw_rows[base+6u];
+    i.vertex_color=color; i.anim_tint=draw_rows[base+7u].xyz;
+    i.instance=vec4<f32>(1.0,1.0,1.0,round(clamp(draw_rows[base+7u].w,0.0,1.0)*63.0)/63.0);
+    i.tag=u32(round(i.instance.w*63.0));
+    if draw_rows[base+8u].w>0.5 { i.tag |= 0x40000000u; }
+    for(var p=0u;p<7u;p++){ i.probe[p]=draw_rows[base+9u+p]; }
+    i.has_vertex_color=true; i.alpha_ref=draw_rows[base+8u].y;
+    return i;
+}
 @vertex fn vs_effect(v: Vertex) -> Fragment {
     var out: Fragment;
     out.position = view.view_projection * vec4<f32>(v.position, 1.0);
     out.uv = v.uv;
     out.color = v.color;
-    out.normal=v.normal; out.point=v.point; out.draw=v.draw;
+    out.draw=v.draw; out.primary=vec3<f32>(0.0);
     let p_view=(view.view_from_world*vec4<f32>(v.position,1.0)).xyz;
     out.eye_depth=-p_view.z;
     let base=v.draw*16u;
+    if draw_rows[base+8u].x>1.5 {
+        var lighting=child_light_input(v.draw,v.color);
+        lighting.normal=v.normal; lighting.point_lit=v.point;
+        out.primary=wow_vertex_primary(lighting);
+    }
     // Source celestial sprites sit at the fixed reverse-Z far plane.
     if draw_rows[base+8u].x<1.5 && draw_rows[base+8u].w>0.5 { out.position.z=0.0; }
     out.env_uv=vec2<f32>(0.0);
@@ -65,22 +86,10 @@ fn authored(in: Fragment) -> vec4<f32> {
     }
     if view.light[5].w>0.0 && in.eye_depth>view.light[5].w { discard; }
     if mode.x>1.5 {
-        var i:WowLightingInput;
-        i.header=view.light;
-        i.clutter_fade=draw_rows[base]; i.model_flags=draw_rows[base+1u];
-        i.sun_scale=draw_rows[base+2u]; i.tint=draw_rows[base+3u];
-        i.sidn=draw_rows[base+4u]; i.stage1=draw_rows[base+6u];
+        var i=child_light_input(in.draw,in.color);
         i.tex0=tex; i.tex1=vec4<f32>(1.0);
         if i.stage1.x>0.5 { i.tex1=second; }
-        i.vertex_color=in.color;
-        i.anim_tint=draw_rows[base+7u].xyz;
-        // Source ChildDraw alpha uses its six-bit MeshTag, independently of RGB tint.
-        i.instance=vec4<f32>(1.0,1.0,1.0,round(clamp(draw_rows[base+7u].w,0.0,1.0)*63.0)/63.0);
-        i.tag=u32(round(i.instance.w*63.0));
-        if mode.w>0.5 { i.tag |= 0x40000000u; }
-        for(var p=0u;p<7u;p++){ i.probe[p]=draw_rows[base+9u+p]; }
-        i.has_vertex_color=true;
-        i.normal=in.normal; i.point_lit=in.point; i.eye_depth=in.eye_depth; i.alpha_ref=mode.y;
+        i.primary=in.primary; i.eye_depth=in.eye_depth;
         return wow_model_surface(i);
     }
     var c=tex*in.color;

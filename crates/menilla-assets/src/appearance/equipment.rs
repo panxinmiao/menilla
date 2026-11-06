@@ -425,6 +425,11 @@ pub(super) fn append_item(
             // `attachment.position - bone.pivot` offset under the live joint.
             mesh.positions[i] = (p + offset).to_array();
         }
+        if let Some(order) = mesh.order.as_mut() {
+            order.center = (Vec3::from_array(order.center()) + offset)
+                .to_array()
+                .map(f32::to_bits);
+        }
         vertex_count += mesh.positions.len();
         mesh.joints = vec![[point.bone, 0, 0, 0]; mesh.positions.len()];
         mesh.weights = vec![[1.0, 0.0, 0.0, 0.0]; mesh.positions.len()];

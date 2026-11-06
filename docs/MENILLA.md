@@ -121,9 +121,13 @@ same-link logout/re-entry. The optional `menilla-app/native-client` feature adds
 source login policy, CVar table, localized catalogs and explicit account-state
 storage. Its [host contract](../crates/menilla-app/src/client/README.md) distinguishes
 world events and pending application actions from completed engine work.
-The complete application's object manager, window, world lifecycle and packet-to-UI
-hosts still need to consume those outputs. The viewer does not connect to a realm
-by depending on this workspace.
+The session now consumes the source entry hold, loads FrameXML after an explicit
+cover acknowledgement, borrows canonical live/released descriptors for Lua reads,
+and performs the core lifecycle at real self-create notification. Per-notice and
+packet callbacks preserve the places for remaining field-watch/arrival owners.
+The complete window, movement, actor presentation and packet-to-UI inventory still
+need to consume those outputs. The viewer does not connect to a realm by depending
+on this workspace.
 
 `StockUi::load_glue_with_external_scene` transfers ownership of the login,
 selection and creation `ModelFFX` scenes before the first stock UI draw batch.
@@ -136,9 +140,13 @@ login or entry into a live world.
 The shared parsers and UI use the current source pin. Source texture-stage UV1
 coordinates and independent transforms are adapted in the world and model-pane
 backends (`menilla-assets/src/texture_stage.PROVENANCE.json`); one-sided movement
-overlap uses its separately recorded update. New upstream vertex lighting and
-transparent batch sorting still require their own Myth ports. Each source-kernel
-provenance remains authoritative rather than inheriting the workspace pin.
+overlap uses its separately recorded update. Vertex lighting and source ground-shade
+chasing now follow `menilla-assets/src/lighting.PROVENANCE.json`. Scene M2 composite
+ordering and depth-prime ownership follow
+`menilla-world/src/runtime/SOURCE-ORDER-PROVENANCE.json` and require the Myth revision
+in `UPSTREAM.json`. Exact M2/particle/ribbon cross-kind interleaving and the separate
+geometry-child FX UV1 schema remain incomplete. Each source-kernel provenance stays
+authoritative rather than inheriting the workspace pin.
 
 ## Upstream updates
 

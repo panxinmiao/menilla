@@ -115,3 +115,5 @@ pub mod source_pose;
 
 #[cfg(feature = "ui")]
 pub mod ui;
+
+pub mod source_order_metadata;

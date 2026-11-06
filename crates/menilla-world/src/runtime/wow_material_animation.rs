@@ -104,6 +104,12 @@ pub fn install_with_lighting(
     lights: Option<Arc<menilla_assets::source_light_gpu::SourceLightBindings>>,
 ) -> Result<usize> {
     super::source_equipment::install(scene, root, model, clock)?;
+    menilla_assets::source_order_metadata::install(
+        scene,
+        root,
+        model.meshes.iter(),
+        Some(&model.metadata),
+    );
     let id = format!("wow-materials-{root:?}");
     if scene.behavior_instances().any(|b| b.metadata().id == id) {
         return Ok(0);

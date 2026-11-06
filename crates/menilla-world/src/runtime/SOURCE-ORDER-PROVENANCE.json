@@ -1,0 +1,58 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "M2 source transparent subsequence on accepted Myth scene draws, source depth-fill copies and model-frame NoDepthFill. Native effects remain their own far/near graph passes.",
+  "source_sha256": {
+    "crates/benilla-formats/src/models/sort_order.rs": "cb8d44f03c9dc0a944b0ad3514edcb93ee5fbcf573afe777e5603e688b027b88",
+    "crates/benilla-world/src/model_render/order.rs": "b7c27f1c886cf7dfd1abcc115495226f6da9c2e733c372038ab12b4078ecf877",
+    "crates/benilla-world/src/zfill.rs": "c9a3e3db79d337433522e2e87af75f6c5f682394825054e6550c649bf45fd355",
+    "crates/benilla-world/src/model_render.rs": "342ba5deab8d8d1d4783b180a5bf68fec8b5728c976b9d2ac78a633ab8953484",
+    "crates/benilla-assets/src/materials.rs": "2929dcfb40efcdb468fe3492c917e5f332e5b4250eb8735f9fb32d61b547d8f5"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/source_order_metadata.rs": "df4ecf08c25ea504cc1828c6e52f2f5fb2c1c0598f21a5a87bfe9ae960761e31",
+    "crates/menilla-assets/src/model.rs": "67f38b68c8bac276fda5235825629345163b9468bc3a2b8990e947475057638d",
+    "crates/menilla-assets/src/model_runtime.rs": "a033094c9c08bc9338831a7332f038320207b6cc26452dca8c16bba43bbe309d",
+    "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
+    "crates/menilla-assets/src/appearance/equipment.rs": "ec7081982611ca4101711fa5ef020603736e0dc1b747fa4094daebe4a649b47e",
+    "crates/menilla-world/src/runtime/source_order.rs": "57c2d2a98e6138ac9ceac743b001c58de85efbf9244b109d10b84e6b21d0cc76",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "b9f6ad461227b564f3979aef38a0eff26160c801b0a17bc123b9fd29c14b33e2",
+    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "10d67c020ad535507c801b3cd5e38b5e2b18704235ddd1ead04a1c6946a40932",
+    "crates/menilla-world/src/atmosphere.rs": "2038962ac839df71bf3b844943e8481590df5e17dacdee846ed13cead3411480",
+    "crates/menilla-world/src/presentation/preview.rs": "2617c0f749299e9e2e9a52874a4d7ef384b104d614c1759f58783506d9ff3f1e",
+    "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af"
+  },
+  "behavior": [
+    "Use the unchanged benilla-formats BatchOrder/transparent_cmp, including signed planes, fill-copy priority, shader, squared batch/instance distance, fixed instance key, layer and opaque-tail keys. Preserve source band comparison and stable depth head-merge with ordinary accepted scene draws.",
+    "Capture each instantiated batch leaf rather than its shared material. Generic Myth ordering matches generational node, geometry and material only after source acceptance. The cohort cannot admit dead, hidden or stale-identity draws; each rendering view owns its own cohort.",
+    "Ordinary M2 batches use source band zero, replacing the former batch-index float bias. WMO batch biases and source sky bands retain their separate law.",
+    "Retain compact prepared-appearance attachment ranges in PublishedModel so equipment retains its own instance ID while sharing its parent origin key. Move an attached batch authored centre with the same bind-mesh translation as its vertices.",
+    "Under depth fill use the parent instance origin key and f32::MAX batch depth for authored depth writers. Preview views use each batch centre and create no depth copies. Like the pinned upstream adapter, centres are bind-pose points transformed by their batch frame, not independently resampled centre-bone poses. Myth native leaves retain full model-local skinned vertices, so no billboard pivot is subtracted unless the actual representation was rebased.",
+    "During 0<instance alpha<1 clone only authored depth-tested/writing non-multiply batches. Copy the live skin/geometry/morph binding, delegate the same material uniforms/textures/publication gate, mask all main colour attachments, write depth with reverse-Z raster bias -8 and retire copies/materials after the fade episode.",
+    "Native Atmosphere and ActorPreview call the consumer before frame publication; render-only settlement advances no source clocks or simulation. Myth stable-filters nonmonotonic composite draw streams by explicit hook depth segment, preserving the application subsequence inside each segment.",
+    "The existing depth-prime GPU case also probes the generic colour mask with a built-in rigid opaque UnlitMaterial: Off masked pixels must equal Required masked pixels, then removing the mask must expose the same blocker. Post-DPE MainPrepass diagnostics must report submitted GPU-only work with no CPU fallback for both Required frames."
+  ],
+  "generic_engine_seams": [
+    "myth_render::TransparentOrderCohort and FrameComposer::with_transparent_order; accepted physical command frame-source identity, exact merge depth, and range submission.",
+    "MaterialPipelineOverrides::color_write_mask applied to direct and GPU-scene main colour targets. No WoW keys or zfill rules reside in Myth."
+  ],
+  "remaining_differences": [
+    "Native particles, ribbons and geometry-particle/ChildDraw effects still use existing far/near custom graph passes. Their exact cross-kind interleaving with parent M2 batches is not implemented by this node.",
+    "Explicit graph hook segments impose their depth boundaries on the composite sequence. The cohort preserves source order within each segment and submits each accepted draw once; it does not bypass native FX pass placement.",
+    "Actual installed MPQ content, login/character world transitions and whole-client visual parity require root runtime validation; the focused pixel fixtures are not a full client claim.",
+    "M2 surfaces and depth-prime wrappers are transparent custom materials and remain CPU-direct even when GPU Scene is enabled. The separate built-in opaque probe validates generic GPU Scene colour-write policy; it does not claim GPU Scene support for M2 twins."
+  ],
+  "validation_contracts": {
+    "native_gpu_ignored": [
+      "source_order_world_and_no_depth_fill_preview_change_actual_pixels",
+      "source_order_segments_nonmonotonic_depths_and_rejects_stale_material_identity",
+      "source_order_depth_prime_masks_colour_preserves_later_colour_and_retires"
+    ],
+    "cpu": [
+      "cached_native_appearance_keeps_attachment_instances_on_actual_mesh_leaves"
+    ],
+    "generic_gpu_scene_observer": "depth-prime case checks MainPrepass.live_backend, live_gpu_submissions, live_cpu_submissions, attempt Submitted and queue_submitted; an adapter without indirect primitive support fails this explicitly ignored native-GPU probe."
+  },
+  "shared_source_extension": "BatchOrder retains the documented serde transport derives in the engine-free workspace; transparent_cmp is unchanged from the pinned source."
+}

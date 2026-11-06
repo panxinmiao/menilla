@@ -191,6 +191,12 @@ impl PublishedModel {
             scene.node(root).is_some(),
             "source model runtime root is missing"
         );
+        crate::source_order_metadata::install_ranges(
+            scene,
+            root,
+            self.source_batches(),
+            &self.source_order_ranges,
+        );
         // Upstream Static placements without riders, material tracks or events
         // have no animation host. Keep source clip metadata in the publication.
         if matches!(kind, ModelAnimationKind::PlacedDoodad)

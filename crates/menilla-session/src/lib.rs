@@ -10,6 +10,7 @@ pub mod pin;
 pub mod queue;
 pub mod realm;
 mod requests;
+pub mod world;
 
 pub use commands::{addon_wire_chat_type, ChatKind, ClientCommand, MoveKind};
 pub use machine::{FrameContext, GlueMgr, RosterNames, ScreenState, SharedGlueMgr};

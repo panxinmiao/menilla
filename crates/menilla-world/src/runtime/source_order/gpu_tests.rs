@@ -1,0 +1,400 @@
+//! Small real-GPU fixtures for the source-order consumer. These assert visible
+//! blending/depth behavior rather than a second copy of the key comparator.
+use super::*;
+use menilla_assets::surface_material::WowSurfaceMaterial;
+use myth::{
+    assets::MaterialHandle,
+    renderer::{
+        graph::core::{
+            HookStage, RdgAttemptOutcome, RdgSceneSubmissionBackend, RdgSceneSubmissionFamily,
+        },
+        GpuDrivenMode, RenderPath, RendererInitConfig, RendererSettings,
+    },
+    resources::AntiAliasingMode,
+    scene::{BehaviorMetadata, BehaviorOwner},
+};
+use std::sync::Mutex;
+
+const SIZE: u32 = 32;
+struct Fixture {
+    engine: Engine,
+    camera_world: Affine3A,
+    red: NodeHandle,
+    blue: NodeHandle,
+    red_material: MaterialHandle,
+}
+fn surface(rgb: Vec3, depth_write: bool) -> WowSurfaceMaterial {
+    let material = WowSurfaceMaterial::default();
+    material.set_color(rgb.extend(1.));
+    material.set_instance(Vec4::new(1., 1., 1., 0.5));
+    {
+        let mut settings = material.settings_mut();
+        settings.alpha_mode = AlphaMode::Blend;
+        settings.blend_state = Some(wgpu::BlendState::ALPHA_BLENDING);
+        settings.depth_write = depth_write;
+        settings.side = Side::Double;
+    }
+    material
+}
+impl Fixture {
+    fn new(depth_write: bool) -> Self {
+        let mut engine = Engine::new(
+            RendererInitConfig::default(),
+            RendererSettings {
+                path: RenderPath::HighFidelity,
+                ..Default::default()
+            },
+        );
+        pollster::block_on(engine.init_headless(SIZE, SIZE, None)).expect("headless ordering GPU");
+        let red_material = engine
+            .assets
+            .materials
+            .add(Material::new_custom(surface(Vec3::X, depth_write)));
+        let blue_material = engine
+            .assets
+            .materials
+            .add(Material::new_custom(surface(Vec3::Z, false)));
+        let geometry = engine.assets.geometries.add(Geometry::new_plane(4., 4.));
+        let scene = engine.scene_manager.create_active();
+        scene.set_background_color(0., 0., 0.);
+        crate::atmosphere::Atmosphere::configure_scene(scene);
+        let root = scene.create_node_with_name("source model");
+        let red = scene.add_mesh_to_parent(Mesh::new(geometry, red_material), root);
+        let blue = scene.add_mesh_to_parent(Mesh::new(geometry, blue_material), root);
+        let mut camera = Camera::new_perspective(45., 1., 0.1);
+        camera.aa_mode = AntiAliasingMode::None;
+        let camera = scene.add_camera(camera);
+        scene
+            .edit_node(camera)
+            .set_position(0., 0., 5.)
+            .look_at(Vec3::ZERO);
+        scene.active_camera = Some(camera);
+        let mut metadata = BehaviorMetadata::new("fixture source batches");
+        metadata.owner = BehaviorOwner::Node(root);
+        scene
+            .add_behavior(
+                metadata,
+                Bindings {
+                    root,
+                    // The red's high plane loses under depth fill; its farther centre
+                    // wins in a NoDepthFill model frame. Physical quads are coincident.
+                    batches: vec![
+                        Batch {
+                            node: red,
+                            order: BatchOrder {
+                                plane: 1,
+                                depth_write,
+                                center: [1., 0., 0.].map(f32::to_bits),
+                                ..Default::default()
+                            },
+                            pivot: Vec3::ZERO,
+                            instance: 1,
+                            primes_depth: depth_write,
+                        },
+                        Batch {
+                            node: blue,
+                            order: BatchOrder {
+                                plane: 0,
+                                center: [-1., 0., 0.].map(f32::to_bits),
+                                ..Default::default()
+                            },
+                            pivot: Vec3::ZERO,
+                            instance: 1,
+                            primes_depth: false,
+                        },
+                    ],
+                    parent_key: Mutex::new(None),
+                },
+            )
+            .unwrap();
+        engine.update(0.);
+        let camera_world = engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .world_transform(camera)
+            .unwrap();
+        Self {
+            engine,
+            camera_world,
+            red,
+            blue,
+            red_material,
+        }
+    }
+    fn source(&mut self, order: &mut SourceOrder) -> [u8; 4] {
+        let cohort = order.prepare(
+            self.engine.scene_manager.active_scene_mut().unwrap(),
+            &self.engine.assets,
+            self.camera_world,
+        );
+        self.render(cohort, false)
+    }
+    fn render(&mut self, order: TransparentOrderCohort, segmented: bool) -> [u8; 4] {
+        let composer = self
+            .engine
+            .compose_frame()
+            .unwrap()
+            .with_transparent_order(order);
+        if segmented {
+            composer
+                .add_custom_pass(HookStage::AfterTransparentDepth(-5), |_, bb| bb)
+                .render();
+        } else {
+            composer.render();
+        }
+        let pixels = self
+            .engine
+            .readback_pixels()
+            .expect("ordering pixel readback");
+        pixels[(((SIZE / 2) * SIZE + SIZE / 2) * 4) as usize..][..4]
+            .try_into()
+            .unwrap()
+    }
+    fn entry(&self, node: NodeHandle, merge_depth: f32) -> TransparentOrderEntry {
+        let scene = self.engine.scene_manager.active_scene().unwrap();
+        let mesh = scene.mesh(node).unwrap();
+        TransparentOrderEntry {
+            draw: TransparentDrawIdentity {
+                node,
+                geometry: mesh.geometry,
+                material: mesh.material,
+            },
+            merge_depth,
+        }
+    }
+    fn cohort(&self, entries: Vec<TransparentOrderEntry>) -> TransparentOrderCohort {
+        TransparentOrderCohort::new(
+            self.engine.scene_manager.active_scene().unwrap().id(),
+            entries,
+        )
+        .unwrap()
+    }
+}
+fn red_after_blue(pixel: [u8; 4]) {
+    assert!(
+        pixel[0] > pixel[2] + 15 && pixel[2] > 15,
+        "red must blend after a still-visible blue contribution: {pixel:?}"
+    );
+}
+fn blue_after_red(pixel: [u8; 4]) {
+    assert!(
+        pixel[2] > pixel[0] + 15 && pixel[0] > 15,
+        "blue must blend after a still-visible red contribution: {pixel:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
+    let mut fixture = Fixture::new(false);
+    let mut world = SourceOrder::default();
+    red_after_blue(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+    let mut preview = SourceOrder::preview();
+    blue_after_red(fixture.source(&mut preview));
+    assert_eq!(
+        preview.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    assert_eq!(preview.depth_primes(), 0);
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn source_order_segments_nonmonotonic_depths_and_rejects_stale_material_identity() {
+    let mut fixture = Fixture::new(false);
+    let red = fixture.entry(fixture.red, -3.);
+    let blue = fixture.entry(fixture.blue, -7.);
+    // The application order is deliberately nonmonotonic in real view depth.
+    blue_after_red(fixture.render(fixture.cohort(vec![red, blue]), false));
+    red_after_blue(fixture.render(fixture.cohort(vec![red, blue]), true));
+    let mut stale_red = fixture.entry(fixture.red, -5.);
+    stale_red.draw.material = blue.draw.material;
+    // A stale material on the correct live leaf must not enter the cohort.
+    blue_after_red(fixture.render(
+        fixture.cohort(vec![fixture.entry(fixture.blue, -5.), stale_red]),
+        false,
+    ));
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
+    let mut fixture = Fixture::new(true);
+    // Isolate the fading depth-writing surface: its prime must contribute no
+    // colour, but must let the later strict reverse-Z colour fragment pass.
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.blue)
+        .set_visible(false);
+    let mut preview = SourceOrder::preview();
+    let reference = fixture.source(&mut preview);
+    assert!(
+        reference[0] > 30 && reference[2] < 5,
+        "visible control: {reference:?}"
+    );
+    let mut world = SourceOrder::default();
+    let primed = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 1);
+    assert_eq!(
+        world.last_order().iter().filter(|(_, copy)| *copy).count(),
+        1
+    );
+    for channel in 0..4 {
+        assert!(
+            primed[channel].abs_diff(reference[channel]) <= 2,
+            "prime changes coverage/depth only: {primed:?} vs {reference:?}"
+        );
+    }
+    let previous_twin = world.primes.twin(fixture.red).unwrap();
+    let previous_material = fixture
+        .engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .mesh(previous_twin)
+        .unwrap()
+        .material;
+    fixture
+        .engine
+        .assets
+        .materials
+        .update(
+            fixture.red_material,
+            Material::new_custom(surface(Vec3::X, true)),
+        )
+        .unwrap();
+    let replaced = fixture.source(&mut world);
+    assert!(replaced[0].abs_diff(primed[0]) <= 2);
+    assert_ne!(
+        world.primes.twin(fixture.red),
+        Some(previous_twin),
+        "replacing a material at the same handle replaces the delegated source"
+    );
+    assert!(
+        fixture
+            .engine
+            .assets
+            .materials
+            .get(previous_material)
+            .is_none(),
+        "the previous prime releases its private material"
+    );
+    let material = fixture
+        .engine
+        .assets
+        .materials
+        .get(fixture.red_material)
+        .unwrap();
+    material
+        .as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .set_instance(Vec4::ONE);
+    let opaque = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(
+        opaque[0] > primed[0] + 15,
+        "fade completion reaches full colour: {opaque:?} vs {primed:?}"
+    );
+
+    // Source Blend/custom twins intentionally stay CPU-direct. Exercise the
+    // same generic colour-write policy through a real GPU-Scene-compatible
+    // rigid opaque material, with post-DPE backend facts rather than a mode
+    // flag standing in for actual GPU submission.
+    assert!(
+        fixture
+            .engine
+            .renderer
+            .gpu_driven_capabilities()
+            .unwrap()
+            .supports_indirect_primitives(),
+        "GPU Scene mask probe requires indirect primitives"
+    );
+    let blocker = UnlitMaterial::new(Vec4::new(0., 1., 0., 1.));
+    blocker.pipeline_overrides_mut().color_write_mask = Some(wgpu::ColorWrites::empty());
+    let blocker = fixture.engine.assets.materials.add(blocker);
+    let behind = fixture
+        .engine
+        .assets
+        .materials
+        .add(UnlitMaterial::new(Vec4::new(0., 0., 1., 1.)));
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        scene.remove_node(fixture.red);
+        scene.remove_node(fixture.blue);
+        let front = scene.spawn_plane(4., 4., blocker, &fixture.engine.assets);
+        scene
+            .edit_node(front)
+            .set_cast_shadows(false)
+            .set_receive_shadows(false);
+        let back = scene.spawn_plane(4., 4., behind, &fixture.engine.assets);
+        scene
+            .edit_node(back)
+            .set_position(0., 0., -1.)
+            .set_cast_shadows(false)
+            .set_receive_shadows(false);
+    }
+    let direct_masked = fixture.source(&mut world);
+    assert_main_backend(&fixture.engine, RdgSceneSubmissionBackend::CpuDirect);
+    assert!(
+        direct_masked[..3].iter().all(|&channel| channel < 5),
+        "masked blocker still occludes the farther blue surface: {direct_masked:?}"
+    );
+    fixture
+        .engine
+        .renderer
+        .set_gpu_driven_mode(GpuDrivenMode::Required);
+    let gpu_masked = fixture.source(&mut world);
+    assert_main_backend(&fixture.engine, RdgSceneSubmissionBackend::GpuDriven);
+    assert_eq!(
+        gpu_masked, direct_masked,
+        "the accepted GPU Scene main pipeline must honour the same empty colour mask"
+    );
+    let blocker = fixture.engine.assets.materials.get(blocker).unwrap();
+    blocker
+        .as_unlit()
+        .unwrap()
+        .pipeline_overrides_mut()
+        .color_write_mask = None;
+    let gpu_visible = fixture.source(&mut world);
+    assert_main_backend(&fixture.engine, RdgSceneSubmissionBackend::GpuDriven);
+    assert!(
+        gpu_visible[1] > 30 && gpu_visible[0] < 5 && gpu_visible[2] < 5,
+        "removing the mask exposes the same real GPU Scene blocker: {gpu_visible:?}"
+    );
+}
+
+fn assert_main_backend(engine: &Engine, expected: RdgSceneSubmissionBackend) {
+    let diagnostics = engine
+        .renderer
+        .latest_rdg_diagnostics()
+        .expect("mask submission diagnostics");
+    assert_eq!(diagnostics.outcome(), RdgAttemptOutcome::Submitted);
+    assert!(diagnostics.queue_submitted());
+    let main = diagnostics.scene_submission_family(RdgSceneSubmissionFamily::MainPrepass);
+    assert_eq!(main.live_backend(), expected);
+    if expected == RdgSceneSubmissionBackend::GpuDriven {
+        assert!(main.live_gpu_submissions() > 0);
+        assert_eq!(
+            main.live_cpu_submissions(),
+            0,
+            "GPU mask probe may not fall back"
+        );
+    } else {
+        assert!(main.live_cpu_submissions() > 0);
+        assert_eq!(main.live_gpu_submissions(), 0);
+    }
+    eprintln!(
+        "SOURCE_ORDER_MASK_OBSERVED backend={:?} cpu={} gpu={} queue_submitted=true",
+        main.live_backend(),
+        main.live_cpu_submissions(),
+        main.live_gpu_submissions()
+    );
+}

@@ -1,4 +1,4 @@
-// Direct source functions from benilla 7a403d0506fc4958f9aedb1f358d8032e3720240 wow_model.wgsl.
+// Direct source functions from benilla 63167449d89a65dfc4f62400cacb1bbf54d9f1ff wow_model.wgsl.
 // Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 fn wow_env_uv(p_view: vec3<f32>, n_view: vec3<f32>) -> vec2<f32> {
     let refl = normalize(p_view - 2.0 * dot(p_view, n_view) * n_view);
@@ -56,8 +56,8 @@ fn wow_normalize(v: vec3<f32>) -> vec3<f32> {
 }
 
 // The production fullbright lane delegates to the same source surface program.
-// Its existing world-light binding is intentionally absent until the complete
-// scene gamma/lighting route is migrated; this adapter adds no invented light.
+// This explicit fullbright route has no world-light binding; source-lit models
+// bind their scene owner and pass an interpolated vertex primary instead.
 fn wow_fullbright_surface(tex0: vec4<f32>, tex1: vec4<f32>, vertex_color: vec4<f32>,
     anim_tint: vec3<f32>, instance: vec4<f32>, highlight: vec3<f32>, modes: vec4<f32>, alpha_ref: f32) -> vec4<f32> {
     var i: WowLightingInput;
