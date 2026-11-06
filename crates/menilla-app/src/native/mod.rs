@@ -217,6 +217,8 @@ struct Client {
     world: Option<WorldView>,
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
+    picking: menilla_world::presentation::actors::picking::ClientPicking,
+    cursor: Option<[f32; 2]>,
     item_asks: std::collections::HashSet<u32>,
     destination: Option<(u32, [f32; 3], f32)>,
     data: PathBuf,
@@ -227,6 +229,8 @@ struct Client {
     unbound_arrivals: usize,
     unbound_motion: usize,
     unbound_names: usize,
+    unbound_reputations: usize,
+    unbound_group: usize,
     unbound_actions: usize,
     unbound_departures: usize,
     was_focused: bool,
@@ -272,6 +276,8 @@ impl Client {
             world: None,
             motion: None,
             camera: Default::default(),
+            picking: Default::default(),
+            cursor: None,
             item_asks: Default::default(),
             destination: None,
             data: options.data()?,
@@ -282,6 +288,8 @@ impl Client {
             unbound_arrivals: 0,
             unbound_motion: 0,
             unbound_names: 0,
+            unbound_reputations: 0,
+            unbound_group: 0,
             unbound_actions: 0,
             unbound_departures: 0,
             was_focused: false,
@@ -309,12 +317,18 @@ impl Client {
         }
         self.session.set_interface_covered(self.cover.active);
         let controller = self.session.controller();
+        let click_pointer_continuous = self.was_focused;
         let mouse = {
             let mut control = controller.borrow_mut();
-            let (right, left) = control.primary_buttons();
+            let (right, _) = control.primary_buttons();
             let both_rise = control.take_both_button_handoff();
             let enabled = focused && !self.cover.active && self.world.is_some();
-            let delta = if enabled && self.was_focused && (right || left) {
+            self.camera.sync_look(&control);
+            let delta = if enabled
+                && self.was_focused
+                && control.is_looking()
+                && control.camera_word_held()
+            {
                 engine.input.relative_mouse_delta()
             } else {
                 Vec2::ZERO
@@ -324,6 +338,24 @@ impl Client {
                 .active_ui_mut()
                 .map_or(0, |ui| ui.take_world_wheel());
             self.camera.rig.sync_cvars(&|key| self.session.cvar(key));
+            if let Some(ui) = &mut self.session.world_ui {
+                // Source releases inside UI run before the look session has
+                // charged this frame; they read its raw requested travel.
+                let travel = if focused {
+                    self.camera
+                        .rig
+                        .click_travel(engine.input.relative_mouse_delta().to_array())
+                } else {
+                    [0.; 2]
+                };
+                ui.host
+                    .seat_click_context(crate::client::world_input::ClickContext {
+                        now: self.virtual_elapsed.as_secs_f32(),
+                        covering: self.cover.active,
+                        inspect: false,
+                        frame_travel: Some(travel),
+                    });
+            }
             if enabled {
                 self.camera
                     .rig
@@ -363,14 +395,54 @@ impl Client {
                 loading: false,
             },
         )?;
+        // The source look phase follows the UI records. Charge only a click
+        // still armed after those calls, including one newly armed by OnUpdate.
+        let pointer_held = {
+            let controller = self.session.controller();
+            let controller = controller.borrow();
+            controller.is_looking() && controller.camera_word_held()
+        };
+        let click_motion = if focused
+            && click_pointer_continuous
+            && !self.cover.active
+            && self.world.is_some()
+            && pointer_held
+        {
+            engine.input.relative_mouse_delta()
+        } else {
+            Vec2::ZERO
+        };
+        if let Some(ui) = &mut self.session.world_ui {
+            ui.host
+                .charge_click_travel(self.camera.rig.click_travel(click_motion.to_array()));
+            ui.host
+                .seat_click_context(crate::client::world_input::ClickContext {
+                    now: self.virtual_elapsed.as_secs_f32(),
+                    covering: self.cover.active,
+                    inspect: false,
+                    frame_travel: Some([0.; 2]),
+                });
+        }
         self.unbound_events += frame.unbound_events.len();
         self.unbound_arrivals += frame.unbound_arrivals.len();
         self.unbound_motion += frame.unbound_motion.len();
         self.unbound_names += frame.unbound_names.len();
+        self.unbound_reputations += frame.unbound_reputations.len();
+        self.unbound_group += frame.unbound_group.len();
         self.unbound_departures += frame.unbound_departures;
         for action in frame.actions {
             use crate::client::{control::ControlEffect, HostAction};
             match action {
+                HostAction::SoundCue(cue) => {
+                    self.audio
+                        .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                }
+                HostAction::MessageSound(row) if row.type_tag == 0x44 => {
+                    if let Some(cue) = row.sound {
+                        self.audio
+                            .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                    }
+                }
                 HostAction::Control(ControlEffect::CameraTurn { delta }) => {
                     self.camera.rig.turn_yaw(delta)
                 }
@@ -582,6 +654,24 @@ impl Client {
             // Streaming may advance the geometry revision here; it is consumed
             // at the next frame's camera seat, without advancing clocks twice.
             world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
+            if let Some(ui) = &mut self.session.world_ui {
+                crate::client::world_input::dispatch(
+                    &mut ui.script,
+                    &mut ui.host,
+                    &mut |_| false,
+                    engine,
+                    world,
+                    &mut self.picking,
+                    self.cursor,
+                    engine.size(),
+                    crate::client::world_input::ClickContext {
+                        now: self.virtual_elapsed.as_secs_f32(),
+                        covering: self.cover.active,
+                        inspect: false,
+                        frame_travel: Some([0.; 2]),
+                    },
+                );
+            }
             self.session.controller().borrow_mut().settle_after_stream(
                 &self.session.objects(),
                 self.virtual_elapsed.as_secs_f32(),
@@ -720,7 +810,7 @@ impl Client {
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
             "errors":self.errors,"unbound_events":self.unbound_events,"unbound_arrivals":self.unbound_arrivals,
-            "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
+            "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_reputations":self.unbound_reputations,"unbound_group":self.unbound_group,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
             "mover_settling":self.session.controller().borrow().settling(),"virtual_seconds":self.virtual_elapsed.as_secs_f64()})
     }
 }
@@ -771,7 +861,7 @@ impl AppHandler for NativeClient {
         };
         app
     }
-    fn on_event(&mut self, _engine: &mut Engine, window: &dyn Window, event: &dyn Any) -> bool {
+    fn on_event(&mut self, engine: &mut Engine, window: &dyn Window, event: &dyn Any) -> bool {
         let Some(event) = event.downcast_ref::<winit::event::WindowEvent>() else {
             return false;
         };
@@ -781,6 +871,7 @@ impl AppHandler for NativeClient {
         if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
             if !self.cursor_grabbed {
                 self.cursor = Some(*position);
+                client.cursor = Some([position.x as f32, position.y as f32]);
             }
         }
         if let winit::event::WindowEvent::Resized(size) = event {
@@ -801,6 +892,42 @@ impl AppHandler for NativeClient {
         if client.cover.active {
             return true;
         }
+        if let (Some(world), Some(ui)) = (&client.world, &mut client.session.world_ui) {
+            let size = engine.size();
+            let cursor = self.cursor.map(|p| [p.x as f32, p.y as f32]);
+            let travel = if native(window).has_focus() {
+                client
+                    .camera
+                    .rig
+                    .click_travel(engine.input.relative_mouse_delta().to_array())
+            } else {
+                [0.; 2]
+            };
+            let context = crate::client::world_input::ClickContext {
+                now: client.virtual_elapsed.as_secs_f32(),
+                covering: client.cover.active,
+                // No inspector toggle is admitted by this native client.
+                inspect: false,
+                frame_travel: Some(travel),
+            };
+            return ui.on_event_with(
+                event,
+                f64::from(window.scale_factor()),
+                |script, host, input| {
+                    crate::client::world_input::dispatch(
+                        script,
+                        host,
+                        input,
+                        engine,
+                        world,
+                        &mut client.picking,
+                        cursor,
+                        size,
+                        context,
+                    )
+                },
+            );
+        }
         client
             .session
             .on_event(event, f64::from(window.scale_factor()))
@@ -813,8 +940,10 @@ impl AppHandler for NativeClient {
             return;
         };
         let focused = native(window).has_focus();
-        let (right, left) = client.session.controller().borrow().primary_buttons();
-        let grab = focused && !client.cover.active && client.world.is_some() && (right || left);
+        let grab = focused
+            && !client.cover.active
+            && client.world.is_some()
+            && client.session.controller().borrow().is_looking();
         if grab != self.cursor_grabbed {
             use winit::window::CursorGrabMode;
             if grab {

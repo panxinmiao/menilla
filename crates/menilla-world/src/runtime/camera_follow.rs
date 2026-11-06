@@ -205,6 +205,11 @@ impl SourceFollow {
         self.cancel();
     }
 
+    pub(super) fn look_edge(&mut self, sticky: bool) {
+        self.sticky = sticky;
+        self.cancel();
+    }
+
     fn cancel(&mut self) {
         if self.arm.take().is_some() {
             self.cancellations += 1;

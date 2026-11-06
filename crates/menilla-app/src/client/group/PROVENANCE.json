@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Engine-independent source GroupState/cells/member records/pets and GroupRoster projection; canonical packet appliers, typed ordered group obligations, source live roster/record readers and actual hosted signal/token/field consumers. Generic pre-deactivate observation remains inside menilla-session without group types.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_party/mod.rs": "7d0cc7648e6b696b3038140f01abddb27e591d5de19e14dc5e3dc3d3d28d1391",
+    "crates/benilla-app/src/ui_party/cells.rs": "61897978fb8b870017f8e7bac7715b6a2e4f9f77ee5f9ea736d1d80884d38237",
+    "crates/benilla-app/src/ui_party/records.rs": "0f0a56a1632441846de5a8006cf89a8d1847d691070161ffdffff4a1e168d8ab",
+    "crates/benilla-app/src/ui_party/net.rs": "aba7e1b3ab37160e34714b89aa5f54f21f4f94f8e84214f37a347aa7748bf5f9",
+    "crates/benilla-app/src/ui_party/live.rs": "0225aae04f246639c73e4a718803c742e54db70762d5d36a9a9bacc53e93388c",
+    "crates/benilla-app/src/ui_party/feed.rs": "622285b86b5ef794bc0959f9ad5b26f7b77702595c724fa696269f15f69afe36",
+    "crates/benilla-app/src/ui_party/pets.rs": "1ebbbeda2fd303e7bab71c04a2d5c53281d44fa80b06f5c63a89032aba4f3bfa",
+    "crates/benilla-app/src/spell/group_relation.rs": "0ad476b68453310e1596cb88b237e142ea3ed0a71d6bc25f46d354fd25030d49",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea",
+    "crates/benilla-app/src/ui_unit/held.rs": "115e63cf529cd59ed4cbfa0198bce3788ceba890e1eece850e0bac76ef28d43e",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/group.rs": "a003e7c6c9e94751371d469e1b2b6cf5227f8f3defc4ace06bcc076f8f4df204",
+    "crates/menilla-app/src/client/group/cells.rs": "020d3f2c939f95403f322bd5ed66a6fcde17f6af44472e08d7c0c41f24590814",
+    "crates/menilla-app/src/client/group/debt.rs": "41e2cb8c5ed11173875053a80661694fc9fed4aecb61841279b10d0dd6c54fd8",
+    "crates/menilla-app/src/client/group/line.rs": "470170fc48c160206ffc92e82adcd4dbcb315229e9bb157e20eb3988ae4a1cd7",
+    "crates/menilla-app/src/client/group/net.rs": "014d56c75cdea30f112e53d0464b020ff8e476ebe71511c4618ddce316adda28",
+    "crates/menilla-app/src/client/group/records.rs": "e3d0661fe4b84789cb25359b2e48631699439f155cb30ad3f75b8a5b494595fc",
+    "crates/menilla-app/src/client/group/records_tests.rs": "fa73a3c1b04f59ca8acc4c59b158ee12a86e740b27a139833f0ffd80a53f7178",
+    "crates/menilla-app/src/client/group/roster.rs": "4f60120cdd2afe0a044c5b4b1f2f6047af842f6dcdfd3866ca47916f118834b8",
+    "crates/menilla-app/src/client/group/state.rs": "9930ed9444aade5161c72ed150092712d88cfd88462bbb15710284dad3a65fdd",
+    "crates/menilla-app/src/client/group/state_tests.rs": "8605fb0a39e41a0a39e796aa1ed21cefe8c88ee9d22e47e52a95374caa5f335a",
+    "crates/menilla-app/src/client/group/tests.rs": "e6ff14904898274b07c3c88f2c147b9cb1f6a56b613585bb73c1542561c17a67",
+    "crates/menilla-app/src/client/group_host.rs": "2cf13be2c4c548cb4c59abfce12baf34e2cdf92d69148a04237f9e31c4a62ebb",
+    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db"
+  },
+  "preserved": [
+    "Retain source GroupState members, own_flags, raid rows including the stored self row, slots_emptied, leader/index, loot_stored, stats, raid marks, saved lockouts and ordered Seat/Notice/Row name callbacks. A HashSet is not the canonical group state.",
+    "Party slots preserve packet subgroup/order/count/zero-guid rules. Leave/kick/disband empty party slots immediately and can retain raid rows/ranks; only the source following list drops them. The source relation GroupRoster projects these two actual tables.",
+    "Each source signal captures immutable cells and records at its original write place. Hosted delivery temporarily binds both group_view and the matching GroupRoster projection, restoring the canonical packet-end projection afterward. No writable descriptor or pose simulation is copied.",
+    "The original source name lookup order, per-list party seat waits, raid row pending counts, cancelled row callbacks on raid rebuild, surviving dropped-roster callbacks, status-0 callback order and PlayerName cache-first listener order remain intact.",
+    "Net list appliers use real NameCache Event/Read policies, seed actual source 1/1 member placeholders, send independent party then raid stats requests (a shared row is requested twice), and request raid-target icons only at the source condition/place.",
+    "Delta/full member stats and aura patches retain source mechanics. Record-change notices retain source numeric event ids, status/power mask suppression, old/new pet token refreshes, tooltip/plate/name/portrait order and pet field order.",
+    "Unheld membership and pets use live CHARM then SUMMON when held and the source record fallback when absent. Party pet token fallback requires online; raid pet token fallback does not. MemberOrPet still requires online records. Active self can match without a descriptor but its pet needs the actual descriptor.",
+    "Group live reads answer cells, raid rows, membership, RowQuery/GroupRowsQuery, member-or-pet and by-name roster queries from the current source read view. Unheld unit state uses source member/pet records and name traits without manufacturing descriptors.",
+    "Hosted delivery performs source basic group signals, raid icon refresh, ready-check engine calls, saved-instance events, tutorial triggering through the existing host owner, actual token flag writes and field signals. Invite sound becomes the real native audio cue action. Invite popup precedes its separate typed DisplayError obligation.",
+    "Source pre-deactivate observer runs after a successful play-state hold gate and immediately before removal, so previous removals in the same packet are already visible. Default apply_at/unhold remain no-op observer wrappers; deferred unhold invokes the same observer once. Destroy of an already released object does not deactivate twice.",
+    "Group deactivate helpers snapshot the actual live descriptors/pet/name and canonical raw WoW position through source ftol low words, with committed zone supplied explicitly. Stats requests run once per containing table. Source worldport destructor pass walks stored members and snapshots without PARTY_MEMBER_DISABLE.",
+    "Disconnected clears source socket-session group state but preserves process loot_stored and log numbering. Logout/worldport is not an invented group reset; free_store_callbacks remains separate explicit teardown."
+  ],
+  "integration": {
+    "event": "GroupState::event(event,objects,names,session_self_guid,commands)->Option<Vec<GroupDebt>>; call after names has filed PlayerName, then publish GroupRoster::of(group) and enqueue returned typed debt at this packet place.",
+    "host": "group_host::read_live(shared,catalogs,area,ask), unheld_state(shared,catalogs,guid,player), roster_aura_slots(shared,guid); NativeSession::deliver_group_debt consumes actual bound families and reports false consumers through WorldHost::group_debt / SessionFrame.unbound_group.",
+    "deactivate": "ObjectWorld::apply_at_observed(event,now,motion_world,&mut FnMut(&ObjectWorld,u64)); split canonical group/names/objects/commands borrows and call group_host::deactivate_member(...,disable=true) without entering Lua. Take source Disable debt at the original packet place.",
+    "worldport": "Before old object-world clear, group_host::deactivate_roster(group,objects,names,committed_zone,unknown_object,commands); snapshot only, no Disable. Root application owns this actual lifecycle call.",
+    "unhold": "Use ObjectWorld::unhold_observed when a real play-state hold ends and an app owner needs deactivate callbacks; ordinary unhold keeps compatibility through a no-op observer."
+  },
+  "boundaries": [
+    "UI message-catalog DisplayError lines, questgiver re-ask, tooltip/plate/portrait consumers and selection Deselect consumption remain typed obligations until the actual corresponding owner accepts them; returning a debt alone is not acceptance.",
+    "Canonical committed area/zone feed is not installed in this node. Raid held-row area can remain None; deactivate committed_zone=None is the source pre-commit zero branch, not evidence that real location/zone transitions are complete.",
+    "The source absent-MapCatalog branch displays map id text for saved-instance names. Loading the real map-name resource remains an application catalog integration boundary.",
+    "Group-local monotonic producer stamps preserve order within the group effect stream; the NativeSession packet owner must retain their correct placement among other packet producers. This does not introduce an independent frame replay or claim complete NoticeLane parity.",
+    "Party/raid command send verbs and sandbox echo machinery from source calls.rs are not ported by this state/relations node. Source state/record/query correctness does not imply all group UI commands work.",
+    "No GPU, external server/account, OS-input, performance or full-client-parity acceptance is claimed."
+  ],
+  "validation": {
+    "selectors": [
+      "client::group",
+      "world::objects::lifecycle_observer_tests"
+    ],
+    "selected_source_tests": {
+      "state": 11,
+      "records": 6
+    },
+    "new_packet_adapter_tests": 3,
+    "new_lifecycle_observer_tests": 2,
+    "contracts": [
+      "source slot/raid write phases and immutable signal view",
+      "name waits across rebuild/drop/refusal in registration order",
+      "empty slots with retained raid rows; solo raid and subgroup behavior",
+      "delta/full stats, online-bit retention, record aura and party/raid pet differences",
+      "independent per-table stats requests and source placeholder bars",
+      "offline member vs departed unheld-pet selection teardown",
+      "actual remove order and held destroy/unhold/duplicate-destroy lifecycle observation"
+    ]
+  },
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/group/state.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  }
+}

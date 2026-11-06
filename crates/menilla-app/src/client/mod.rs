@@ -2,12 +2,15 @@
 //! The world receives original events and selected records; no object state is
 //! synthesized here. This module does not create a second window or game loop.
 mod account_data;
+mod attack;
 mod cache_identity;
 mod catalogs;
 mod chat;
 pub mod clock;
 pub mod cvars;
 pub mod glue_scene;
+mod group;
+mod group_host;
 mod host;
 mod logout;
 mod names;
@@ -16,8 +19,18 @@ mod names_watch;
 pub mod policy;
 mod query_cache;
 pub mod realmlist;
+mod relation_host;
+mod relation_watch;
+mod relations;
+mod reputation_host;
+mod reputations;
+mod selection;
+mod selection_click;
+mod selection_host;
 mod state;
+mod tutorial;
 mod world;
+pub(crate) mod world_input;
 
 use anyhow::{bail, Context, Result};
 use benilla_formats::Chain;
@@ -40,13 +53,18 @@ use std::{
     time::Duration,
 };
 
+pub use attack::{AttackDebt, CastOperation};
 pub use catalogs::ClientCatalogs;
+pub use group::{GroupDebt, GroupEffect, GroupFieldNotice};
 use host::SharedState;
 pub use host::{ClientHost, HostAction};
 pub use names::{NameDebt, NameSignal};
 pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;
+pub use reputations::ReputationDebt;
+pub use selection_click::ClickBoundary;
+pub use selection_host::SelectionBoundary;
 use state::StateStore;
 pub use world::motion::control;
 pub use world::motion::BodyMotionWorld;
@@ -120,6 +138,8 @@ pub struct SessionFrame {
     pub unbound_motion: Vec<menilla_session::world::motion::MotionEffect>,
     /// Name-answer callbacks whose gameplay/presentation owner is not installed.
     pub unbound_names: Vec<NameDebt>,
+    pub unbound_reputations: Vec<ReputationDebt>,
+    pub unbound_group: Vec<GroupDebt>,
     /// Loads after the source Objects leg, not raw posted NEW_WORLD packets.
     pub world_loads: Vec<control::WorldDestination>,
     pub unbound_departures: usize,
@@ -157,7 +177,11 @@ pub struct NativeSession {
     ui_clock: Rc<RefCell<clock::UiClock>>,
     pending_glue_load: Option<GlueScreen>,
     creature_file: names_store::CreatureStoreFile,
-    name_lane: Vec<NameDebt>,
+    name_lane: Vec<(u64, relation_host::FieldNotice)>,
+    reputation_lane: Vec<(u64, reputation_host::ReputationNotice)>,
+    group_lane: Vec<GroupDebt>,
+    selection_releases: Vec<(group::GroupStamp, u64, bool)>,
+    attack_lane: Vec<(u64, AttackDebt)>,
     names_watch: names_watch::NamesWatch,
     cache_identity: cache_identity::CacheIdentity,
 }
@@ -230,6 +254,22 @@ impl NativeSession {
             account_data: account_data.clone(),
             account_files: account_files.clone(),
             names: Default::default(),
+            reputations: Default::default(),
+            group: Default::default(),
+            group_view: None,
+            group_roster: Default::default(),
+            tutorials: Default::default(),
+            selection: Default::default(),
+            attack: Default::default(),
+            selection_reports: Default::default(),
+            selection_cursor: Default::default(),
+            tab_history: Default::default(),
+            last_enemy: Default::default(),
+            world_elapsed: 0.,
+            tab_projection: None,
+            click: Default::default(),
+            hover_guid: None,
+            interaction_guid: None,
             errors: Vec::new(),
             commands: handles.commands.clone(),
         }));
@@ -269,6 +309,10 @@ impl NativeSession {
             pending_glue_load: None,
             creature_file,
             name_lane: Vec::new(),
+            reputation_lane: Vec::new(),
+            group_lane: Vec::new(),
+            selection_releases: Vec::new(),
+            attack_lane: Vec::new(),
             names_watch: Default::default(),
             cache_identity: Default::default(),
         };
@@ -620,7 +664,38 @@ impl NativeSession {
         // A carried ship needs the timetable/retained-deck owner. Keep this
         // unsupported transfer explicit; never turn its local coordinates into
         // invented world coordinates or acknowledge an absent deck.
-        let notices = self.shared.borrow_mut().objects.world_load();
+        let unknown = self
+            .world_ui
+            .as_ref()
+            .map(|ui| ui.script.unknown_object_text());
+        let notices = {
+            let mut shared = self.shared.borrow_mut();
+            let SharedState {
+                group,
+                objects,
+                names,
+                commands,
+                attack,
+                selection,
+                click,
+                ..
+            } = &mut *shared;
+            group_host::deactivate_roster(
+                group,
+                objects,
+                names,
+                None,
+                unknown.as_deref(),
+                commands,
+            );
+            // The sweep owns selection teardown; the object-manager destruction
+            // must never leave a held reference to its old incarnation.
+            selection.target = None;
+            selection.lit = None;
+            attack.clear_units();
+            click.disarm();
+            objects.world_load()
+        };
         self.names_watch.clear();
         for notice in &notices {
             bindings.object_notice(notice, self.world_ui.as_mut());
@@ -641,6 +716,15 @@ impl NativeSession {
         // active-player token. Keep the Lua state/identity until its events and
         // saves finish; those are not object-manager state.
         self.shared.borrow_mut().objects.clear();
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.selection.clear_with_no_world();
+            shared.attack.reset();
+            shared.click.disarm();
+            shared.hover_guid = None;
+            shared.interaction_guid = None;
+            shared.tab_projection = None;
+        }
         self.names_watch.clear();
         self.shared.borrow_mut().positions.clear_session();
         if let Some(mut ui) = self.world_ui.take() {
@@ -670,6 +754,8 @@ impl NativeSession {
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.shared.borrow_mut().names.free_store_callbacks();
+        self.shared.borrow_mut().tutorials.world_leave();
+        self.shared.borrow_mut().group.free_store_callbacks();
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
@@ -749,6 +835,7 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
     ) -> Result<SessionFrame> {
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
+        self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
         self.pump_with_clocks(elapsed, dt, Duration::from_secs_f32(dt), bindings)
     }
 
@@ -788,6 +875,7 @@ impl NativeSession {
     ) -> Result<SessionFrame> {
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
         self.ui_clock.borrow_mut().begin_frame(ui_frame);
+        self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
         if let Some(screen) = self.pending_glue_load.take() {
             self.install_glue(screen)?;
         }
@@ -933,11 +1021,66 @@ impl NativeSession {
             {
                 output.world_events.push(event.clone());
             }
-            let notices = self.shared.borrow_mut().objects.apply_at(
-                event,
-                std::time::Instant::now(),
-                bindings.motion_world(),
-            );
+            let unknown = self
+                .world_ui
+                .as_ref()
+                .map(|ui| ui.script.unknown_object_text());
+            let notices = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    objects,
+                    group,
+                    names,
+                    commands,
+                    selection,
+                    ..
+                } = &mut *shared;
+                let releases = &mut self.selection_releases;
+                objects.apply_at_observed(
+                    event,
+                    std::time::Instant::now(),
+                    bindings.motion_world(),
+                    &mut |objects, guid| {
+                        group_host::deactivate_member(
+                            group,
+                            objects,
+                            names,
+                            guid,
+                            None,
+                            unknown.as_deref(),
+                            commands,
+                            true,
+                        );
+                        let me = objects
+                            .self_guid()
+                            .map(|guid| (guid, objects.object(guid).map(|o| &o.fields)));
+                        let keeps =
+                            group.member_or_pet(guid, me, |g| objects.object(g).map(|o| &o.fields));
+                        if selection.unit_released(guid, keeps) {
+                            releases.push((group::stamp(), guid, false));
+                        }
+                    },
+                )
+            };
+            if notices
+                .as_ref()
+                .is_some_and(|notes| notes.iter().any(|n| matches!(n, ObjectNotice::Released(_))))
+            {
+                // Group-kept release drops only the held identity, quietly.
+                self.seat_selection_lifetime();
+            }
+            let attack_handled = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    objects, attack, ..
+                } = &mut *shared;
+                if let SessionEvent::PetSpells(spells) = event {
+                    attack.pet_guid(spells.pet_guid);
+                }
+                attack.event(event, objects, |debt| {
+                    self.attack_lane.push((group::stamp(), debt))
+                })
+            };
             let saved_name = self.creature_file.keep_answer(event);
             let name_debts = {
                 let mut shared = self.shared.borrow_mut();
@@ -947,10 +1090,31 @@ impl NativeSession {
             let name_handled = name_debts.is_some();
             for debt in name_debts.into_iter().flatten() {
                 if debt.is_notice() {
-                    self.name_lane.push(debt);
+                    self.name_lane
+                        .push((group::stamp(), relation_host::FieldNotice::Name(debt)));
                 } else {
                     self.deliver_name_debt(debt, bindings, &mut output);
                 }
+            }
+            let reputation_handled = self.reputation_event(event, bindings, &mut output);
+            let group_debts = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    group,
+                    group_roster,
+                    objects,
+                    names,
+                    commands,
+                    ..
+                } = &mut *shared;
+                let debts = group.event(event, objects, names, objects.self_guid(), commands);
+                *group_roster = group::GroupRoster::of(group);
+                debts
+            };
+            let group_handled = group_debts.is_some();
+            self.group_lane.extend(group_debts.into_iter().flatten());
+            if let SessionEvent::TutorialFlags(flags) = event {
+                self.shared.borrow_mut().tutorials.apply_flags(flags);
             }
             if matches!(event, SessionEvent::Disconnected { .. }) {
                 let mut shared = self.shared.borrow_mut();
@@ -1071,6 +1235,9 @@ impl NativeSession {
                 && notices.is_none()
                 && !control_handled
                 && !name_handled
+                && !reputation_handled
+                && !group_handled
+                && !attack_handled
                 && !saved_name
                 && !matches!(
                     event,
@@ -1082,6 +1249,7 @@ impl NativeSession {
                         | SessionEvent::CharacterLoginFailed { .. }
                         | SessionEvent::AccountDataMd5(_)
                         | SessionEvent::UpdateAccountData(_)
+                        | SessionEvent::TutorialFlags(_)
                 )
             {
                 output.unbound_events.push(event.clone());
@@ -1089,14 +1257,70 @@ impl NativeSession {
             let notices = notices.unwrap_or_default();
             for notice in &notices {
                 {
+                    let mut shared = self.shared.borrow_mut();
+                    let SharedState {
+                        objects,
+                        selection,
+                        attack,
+                        group,
+                        ..
+                    } = &mut *shared;
+                    attack.notice(notice);
+                    match *notice {
+                        ObjectNotice::CreateHook(guid) | ObjectNotice::ReactivatedEnd(guid) => {
+                            if let Some(object) = objects.object(guid) {
+                                if object.is_unit() {
+                                    selection.object_held(guid, object);
+                                }
+                                if object.fields.created_as()
+                                    == Some(benilla_protocol::messages::ObjectType::Player)
+                                {
+                                    group.member_object(guid, true);
+                                }
+                            }
+                        }
+                        ObjectNotice::Field {
+                            guid,
+                            kind:
+                                benilla_protocol::messages::ObjectType::Unit
+                                | benilla_protocol::messages::ObjectType::Player,
+                            index: benilla_protocol::field::FIELD_UNIT_HEALTH,
+                            old,
+                            new,
+                            ..
+                        } if old as i32 > 0 && new as i32 <= 0 => {
+                            // The final OnDied selection leg is owned; the earlier
+                            // cast/loot/death presentation cascade remains explicit.
+                            self.selection_releases.push((group::stamp(), guid, true));
+                        }
+                        _ => {}
+                    }
+                }
+                if matches!(
+                    notice,
+                    ObjectNotice::CreateHook(_) | ObjectNotice::ReactivatedEnd(_)
+                ) {
+                    self.seat_selection_lifetime();
+                }
+                {
                     let shared = self.shared.borrow();
-                    self.name_lane.extend(self.names_watch.notice(
-                        notice,
-                        &shared.objects,
-                        &shared.names,
-                        Some(&self.catalogs.creatures),
-                        &self.io.commands,
-                    ));
+                    self.name_lane.extend(
+                        relation_watch::notice(notice, &shared.objects)
+                            .into_iter()
+                            .map(|n| (group::stamp(), relation_host::FieldNotice::Relation(n))),
+                    );
+                    self.name_lane.extend(
+                        self.names_watch
+                            .notice(
+                                notice,
+                                &shared.objects,
+                                &shared.names,
+                                Some(&self.catalogs.creatures),
+                                &self.io.commands,
+                            )
+                            .into_iter()
+                            .map(|n| (group::stamp(), relation_host::FieldNotice::Name(n))),
+                    );
                 }
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().objects.arrive(*guid);
@@ -1117,6 +1341,17 @@ impl NativeSession {
                         ui.script.seat_player_guid(*guid);
                         ui.script.set_player_control(true);
                         let before = bindings.before_arrival(*guid, ui);
+                        ui.script.host_out(|script| {
+                            benilla_ui::script::origin::within(
+                                benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                                || {
+                                    ui.host.selection_call(
+                                        script,
+                                        &benilla_ui::script::ScriptCall::ClearTarget,
+                                    );
+                                },
+                            );
+                        });
                         ui.script.hosted(&mut ui.host, |script| {
                             benilla_ui::script::origin::within(
                                 benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
@@ -1151,6 +1386,11 @@ impl NativeSession {
                 }
             }
             output.object_notices.extend(notices.iter().cloned());
+            {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState { group, objects, .. } = &mut *shared;
+                self.group_lane.extend(group.take_debts(objects));
+            }
             match event {
                 SessionEvent::Connected {
                     self_guid,
@@ -1175,6 +1415,13 @@ impl NativeSession {
                     self.account_data.borrow_mut().reset();
                     self.billing = *billing;
                     self.tutorial_flags = tutorial_flags.clone();
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.tutorials.world_enter();
+                        if let Some(flags) = tutorial_flags {
+                            shared.tutorials.apply_flags(flags);
+                        }
+                    }
                     if let Some(records) = addon_info {
                         self.addon_reply = Some(records.clone());
                     }
@@ -1233,8 +1480,90 @@ impl NativeSession {
                 self.world_ui.as_mut(),
             );
             if menilla_session::world::ends_its_packet(event) {
-                for debt in std::mem::take(&mut self.name_lane) {
-                    self.deliver_name_debt(debt, bindings, &mut output);
+                use relation_host::PacketNotice as N;
+                let mut ordered: Vec<_> = std::mem::take(&mut self.group_lane)
+                    .into_iter()
+                    .map(|debt| (debt.at, N::Group(debt)))
+                    .collect();
+                ordered.extend(
+                    std::mem::take(&mut self.selection_releases)
+                        .into_iter()
+                        .map(|(at, guid, died)| (at, N::Selection { guid, died })),
+                );
+                ordered.extend(
+                    std::mem::take(&mut self.name_lane)
+                        .into_iter()
+                        .map(|(at, n)| (at, N::Field(n))),
+                );
+                ordered.extend(
+                    std::mem::take(&mut self.reputation_lane)
+                        .into_iter()
+                        .map(|(at, n)| (at, N::Reputation(n))),
+                );
+                ordered.extend(
+                    std::mem::take(&mut self.attack_lane)
+                        .into_iter()
+                        .map(|(at, n)| (at, N::Attack(n))),
+                );
+                ordered.sort_by_key(|(at, _)| *at);
+                for (_, debt) in ordered {
+                    benilla_ui::script::origin::within(
+                        benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                        || match debt {
+                            N::Group(debt) => {
+                                if let GroupEffect::Deselect { guid } = debt.effect {
+                                    if let Some(ui) = &mut self.world_ui {
+                                        ui.script.host_out(|script| {
+                                            ui.host.teardown_selection(script, guid)
+                                        });
+                                    }
+                                } else {
+                                    self.deliver_group_debt(debt, bindings, &mut output);
+                                }
+                            }
+                            N::Selection { guid, died } => {
+                                if died {
+                                    let mut shared = self.shared.borrow_mut();
+                                    shared.attack.died(guid);
+                                    shared.actions.push(HostAction::SelectionBoundary(
+                                        SelectionBoundary::DiedBeforeSelection { guid },
+                                    ));
+                                }
+                                if let Some(ui) = &mut self.world_ui {
+                                    ui.script.host_out(|script| {
+                                        if died {
+                                            ui.host.died_selection(script, guid)
+                                        } else {
+                                            ui.host.teardown_selection(script, guid)
+                                        }
+                                    });
+                                }
+                            }
+                            N::Field(n) => self.deliver_field_notice(n, bindings, &mut output),
+                            N::Reputation(n) => self.deliver_reputation_notice(n),
+                            N::Attack(debt) => {
+                                if let (AttackDebt::CombatEdge(engaged), Some(ui)) =
+                                    (&debt, &mut self.world_ui)
+                                {
+                                    ui.script.hosted(&mut ui.host, |s| {
+                                        s.fire_event(
+                                            if *engaged {
+                                                "PLAYER_ENTER_COMBAT"
+                                            } else {
+                                                "PLAYER_LEAVE_COMBAT"
+                                            },
+                                            vec![],
+                                        )
+                                    });
+                                } else {
+                                    self.shared
+                                        .borrow_mut()
+                                        .actions
+                                        .push(HostAction::Attack(debt));
+                                }
+                            }
+                        },
+                    );
                 }
             }
         }
@@ -1255,7 +1584,51 @@ impl NativeSession {
             bindings.control_frame(&mut shared.objects, &commands)
         };
         self.control_effects(control_output.effects);
+        {
+            let mut shared = self.shared.borrow_mut();
+            let SharedState {
+                objects,
+                names,
+                reputations,
+                group,
+                group_roster,
+                selection,
+                last_enemy,
+                ..
+            } = &mut *shared;
+            let relations = relations::LiveRelations {
+                objects,
+                names,
+                factions: Some(&self.catalogs.factions),
+                reputations,
+                roster: Some(group_roster),
+                self_guid: objects.self_guid(),
+            };
+            last_enemy.sample(
+                selection,
+                &selection::SelectAudience {
+                    relations,
+                    group: Some(group.as_of_now()),
+                    creature_types: self.catalogs.creature_types.as_ref(),
+                },
+            );
+        }
         if let Some(ui) = &mut self.world_ui {
+            let published = self
+                .shared
+                .borrow_mut()
+                .tutorials
+                .tick(std::time::Instant::now());
+            for id in published {
+                ui.script.hosted(&mut ui.host, |s| {
+                    tutorial::fire_published(s, id, |cue| {
+                        self.shared
+                            .borrow_mut()
+                            .actions
+                            .push(HostAction::SoundCue(cue))
+                    })
+                });
+            }
             self.ui_clock.borrow().prepare_tick(&mut ui.script);
             if self.interface_covered {
                 ui.tick_covered(ui_frame.delta);
@@ -1403,5 +1776,7 @@ fn seed_realmlist(script: &UiScript, realmlist: &Realmlist) -> Result<()> {
 
 #[cfg(test)]
 mod names_integration_tests;
+#[cfg(test)]
+mod selection_integration_tests;
 #[cfg(test)]
 pub(crate) mod tests;

@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source Selection/SelectCommit/SelectDebt, stop/send/wire/pet/swing continuations, synchronous selection VM signal points, canonical ByName/TAB and target hold/release/world-teardown foundations. Root host owns actual operation consumers.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/target/mod.rs": "644e8184345722ab19d8ebe18ad2342cd902dc52e3c84ce366edbf54b1aba2e2",
+    "crates/benilla-app/src/target/scan.rs": "98138040797dba9100effa1e1ced733916486ca66e94e531d20a6fd3f733b8a3",
+    "crates/benilla-app/src/target/by_name.rs": "a4a79ec24aff37c19aa2bfd389f4fcd3dfc7b7004b3b428ccd751d8bfb1efee9",
+    "crates/benilla-app/src/target/script.rs": "1c8ecb7ef5a03841d904081db7f4c6dbac57ccf842366ecff2080b37d34542b6",
+    "crates/benilla-app/src/target/click.rs": "e2e460795029afedf6c133aa4415e7987705c6c4bf9733f0b5e56e344d68e25f",
+    "crates/benilla-app/src/target/release.rs": "c24b0e12621218d1eece1a2d83c532abc90d5ca68803b2eb56ed7ef0d763a7fa",
+    "crates/benilla-app/src/target/front.rs": "ba0e892ddfba4219e91c55cc9de958fa90a2c170bd40f7712a9ba0d39b5a2076",
+    "crates/benilla-app/src/target/died.rs": "99a5505fc2fee22d8f071bc3ec8d918f6a712ed0b515fdaf7e5ac45d6f7d1f5a",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/script_calls/tests/selection.rs": "fc8561f739817b13f1c8257916fd81ddcdcabf416ccbf1d23ec2ac2aeb7755f4",
+    "crates/benilla-ui/src/script/unit/by_name.rs": "a0f3414658743c52906af77740e65c91b103697522a431dad7892d096265ef2a",
+    "crates/benilla-ui/src/script/host.rs": "94a69dc2978021df0725ea998aa3e2449ea0f54517917c1a626d0b10e9112730"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/selection.rs": "1d3829a629493f7949b334888d9d61961449b93167716ebf334f3c61dffcfcf9",
+    "crates/menilla-app/src/client/selection/by_name.rs": "b3699ae164ea6f02176a344be514069e41db4974bf580d9e50eda8ade1d5b6e5",
+    "crates/menilla-app/src/client/selection/host.rs": "97ebe5a72985462e31c70338ffc2f129f6ff692967fc9255f783f0375e629de9",
+    "crates/menilla-app/src/client/selection/tab.rs": "6f37194861d16666e805606223c7a6a5a0f4a03bf4a2aa0faf656930cfe02211",
+    "crates/menilla-app/src/client/selection/tests.rs": "6ae85d533336bed1483adb15d971fd10459a548a963e33f55a3a71248bc75bb0",
+    "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a"
+  },
+  "preserved_laws": [
+    "Selection GUID survives independently of its held object. ObjectRef uses canonical guid/allocation identity only; true allocation advances the generation, release/reactivation/relist preserve it. No copied descriptor/pose world is created. Held/reactivated selections are unlit; release preserves a GUID only when actual member-or-pet facts say so.",
+    "Charmed and cursor-front early returns, IsSelectable before dedup, outgoing last stamp, old loot close, attack latch read, stop head, pet leg, temporarily zeroed globals, post-tutorial wire and post-listener re-swing retain source order.",
+    "SelectDebt banks one send/wire/stop and ordered swings. The same CallHost is lent by UiScript.signal_point inside the selecting apply, so nested selecting listeners finish before the original operation continues. A frame-end event replay is not used.",
+    "ByName reuses the engine-independent original benilla-ui resolver with cached held names and source GroupAsOf party/raid passes, requiring a canonical active object and measuring canonical live positions at the call. No name query is sent by a sweep.",
+    "TAB retains the owning pinned Rust documented Classic-priority deviation: screen tier, weighted priority/fighting-me bonus, 4-second history, side reset, reverse/wrap, source validity/critter/range gates and only enemy-side re-swing verdict. It is not replaced with the reference 1.12 cone.",
+    "Actual same-call camera projection is borrowed through TabProjection; no camera uses the source off-screen tier. Vertical +1 yard is applied in raw WoW Z before host projection.",
+    "LastEnemy keeps the source documented frame-sampled deviation including CanAttack-rising retry, and its five-conjunct live object/lit/health/mount/attackability gate. Streaming under an unlit GUID does not stamp it.",
+    "Deselect setter stamps last while direct release teardown leaves it. clear_with_no_world stamps/clears and performs no send or event, as source no-object-manager teardown.",
+    "died_deselect is only the source final selection leg after earlier death/cancel listeners. It does not claim the entire OnDied cascade.",
+    "A mouse press stores ObjectRef and reads that same allocation, including its source released store, at release. A later new allocation under a reused GUID never lends its descriptors to the old Entity-like reference."
+  ],
+  "integration_contract": {
+    "core": "Construct SelectCommit over fresh canonical audiences and actual SelectionSeam operations. No trait method supplies a fabricated default latch, loot, cursor or successful cast.",
+    "group": "SelectAudience.group is Option<GroupAsOf>, allowing old-raid/phase-specific source cells and records during group signal listeners rather than reading the packet-end final GroupState.",
+    "vm": "Capture host::Signalled before core mutation; call host::settle inside CallHost::apply/host_out with no SharedState borrow across Lua. SelectionVm owns reports/tutorial bank, commit_views, usable owner and payment operations.",
+    "input": "selection_click implements ordinary world/plate left selection and the source arm/defer boundary; the native owner supplies a same-record real scene trace, frame clock and requested camera travel. See CLICK-PROVENANCE.json for actual missing click legs."
+  },
+  "validation": {
+    "selectors": [
+      "client::selection::tab::tests",
+      "client::selection::tests",
+      "client::selection_integration_tests::installed_native_selection_relations_reputation_are_live_and_nested_calls_send_in_order (ignored; installed MPQs required)"
+    ],
+    "original_pure_tab_cases": 7,
+    "new_composed_boundary_cases": 3,
+    "composed_cases": [
+      "original nested retarget listener order uses real canonical ObjectWorld and AttackState; both re-swings read the listener selection",
+      "clear listener selects again without the outer call re-signalling its nested pick",
+      "real release/reactivation keep-guid/unlit behavior and last memory preservation"
+    ],
+    "limits": [
+      "Scoped tests provide explicit source cast facts only as a test fixture; production missing CastCore remains typed by attack owner",
+      "Current final source/host/native changes still require fresh parent Cargo and installed/GPU gates; the presence of composed tests does not claim OS-input or external-account acceptance."
+    ]
+  },
+  "remaining_owners": [
+    "Root selection_host/native integration validation and actual consumers of typed operation debts",
+    "Source cast cursor/queued cast/auto-repeat/loot/action-usable consumer families not fully bound by this module",
+    "OnDied earlier legs, interaction latch release, quest markers/death presentation/cast listeners",
+    "Full cast/item/drop/interaction/hover/plate presentation/nonunit names families; ordinary left selection is separately implemented by selection_click"
+  ],
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/selection_integration_tests.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  }
+}

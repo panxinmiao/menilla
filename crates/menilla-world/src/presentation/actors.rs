@@ -6,6 +6,8 @@ use myth::prelude::*;
 use std::collections::BTreeMap;
 
 mod collision;
+pub mod picking;
+pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
 mod source;

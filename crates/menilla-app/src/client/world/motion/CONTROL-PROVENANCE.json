@@ -19,7 +19,7 @@
     "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "0bcf36e4c50063a8cfa7806ad5c935b5b80ea581f31b528c45a2f29f2b26649e",
+    "crates/menilla-app/src/client/world/motion/control.rs": "d418a170a8e98971d402f7298589c5b10780d97b9d850023c6b256aa5c6c5239",
     "crates/menilla-app/src/client/world/motion.rs": "2e3d02feffa57361c7e22cd2866de258df83d5b9021c9241b677daacb2d38761"
   },
   "ownership_and_order": [
@@ -54,5 +54,12 @@
       "Near teleport counter acknowledged once while old spline and endpoint acknowledgement remain cancelled",
       "Not-ready to ready publication releases WorldportAck in the same post-stream phase without self-create, duplicate ACK or another physics step; held movement resumes once on the following input frame"
     ]
+  },
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion/control.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
   }
 }

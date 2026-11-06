@@ -1,0 +1,241 @@
+//! A scoped native input host over the actual current Myth scene and camera.
+//! The scene borrow ends with this OS record; no raw engine pointer or cached
+//! hover is substituted for the source press-time trace.
+use super::{host::SharedState, relations, selection, selection_click, ClientHost};
+use benilla_protocol::EntityKind;
+use benilla_ui::script::*;
+use menilla_session::world::ObjectBody;
+use menilla_world::{
+    presentation::actors::picking::{ClientPickFacts, ClientPicking, ClientProjection},
+    runtime::source_picking::{PickKey, PickKind, PickOutcome, PickRay},
+    WorldView,
+};
+use myth::prelude::Engine;
+pub(crate) use selection_click::ClickContext;
+use std::rc::Rc;
+
+impl selection::TabProjection for ClientProjection {
+    fn viewport(&self) -> Option<[f32; 2]> {
+        Some([self.size.0 as f32, self.size.1 as f32])
+    }
+    fn screen(&self, p: [f32; 3]) -> Option<[f32; 2]> {
+        self.screen_wow(p)
+    }
+}
+
+impl ClientHost {
+    pub(crate) fn seat_click_context(&mut self, context: ClickContext) {
+        self.shared.borrow_mut().click.set_context(context);
+    }
+    pub(crate) fn seat_pick_camera(&mut self, projection: Option<ClientProjection>) {
+        self.shared.borrow_mut().tab_projection =
+            projection.map(|p| Rc::new(p) as Rc<dyn selection::TabProjection>);
+    }
+    pub(crate) fn charge_click_travel(&mut self, travel: [f32; 2]) {
+        self.shared.borrow_mut().click.add_travel(travel);
+    }
+}
+
+fn facts(shared: &SharedState, guid: u64) -> Option<ClientPickFacts> {
+    let object = shared.objects.object(guid)?;
+    let ObjectBody::World { kind, .. } = object.body else {
+        return None;
+    };
+    let self_guid = shared.objects.self_guid();
+    let f = &object.fields;
+    let (kind, admitted, selectable) = match kind {
+        EntityKind::Unit | EntityKind::Player => (
+            // Source halo priority reads signed health, not the visual
+            // unit_reads_dead (Feign Death or stand-state) predicate.
+            PickKind::Unit {
+                alive: !f.unit_is_dead(),
+            },
+            shared.objects.active_player() != Some(guid)
+                && !relations::is_possessed_by(Some(f), self_guid),
+            relations::is_selectable(Some(f), self_guid),
+        ),
+        EntityKind::Corpse => (
+            PickKind::Corpse {
+                lootable: f.corpse_lootable(),
+            },
+            true,
+            true,
+        ),
+        // GameObject rendering exists, but native template/interaction gates
+        // (including GENERIC/meeting-stone eligibility) have no owner yet.
+        // Keep that lane unbound rather than admitting every rendered GO.
+        _ => return None,
+    };
+    Some(ClientPickFacts {
+        kind,
+        admitted,
+        selectable,
+        mounted: f.unit_mount_display_id() != 0,
+    })
+}
+
+type Picker<'a> =
+    dyn FnMut(&SharedState, Option<[f32; 2]>) -> Option<selection_click::ClickPick> + 'a;
+struct InputHost<'a> {
+    host: &'a mut ClientHost,
+    pick: &'a mut Picker<'a>,
+}
+impl CallHost for InputHost<'_> {
+    fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
+        if self.host.click_call(script, &call, Some(&mut *self.pick)) {
+            Some(Box::new(|_| {}))
+        } else {
+            self.host.apply(script, call)
+        }
+    }
+    fn read_item(&mut self, key: ItemKey, read: &mut dyn FnMut(&dyn ItemRead)) -> bool {
+        self.host.read_item(key, read)
+    }
+    fn read_unit_object(&mut self, guid: u64, read: &mut dyn FnMut(&dyn UnitObjectRead)) -> bool {
+        self.host.read_unit_object(guid, read)
+    }
+    fn read_unit_tokens(&mut self, read: &mut dyn FnMut(&dyn UnitTokenObjects)) -> bool {
+        self.host.read_unit_tokens(read)
+    }
+    fn read_unit_identity(
+        &mut self,
+        guid: u64,
+        read: &mut dyn FnMut(&dyn UnitIdentityRead),
+    ) -> bool {
+        self.host.read_unit_identity(guid, read)
+    }
+    fn read_unit_stats(
+        &mut self,
+        guid: u64,
+        read: &mut dyn FnMut(&dyn UnitObjectRead, &dyn CombatRead),
+    ) -> bool {
+        self.host.read_unit_stats(guid, read)
+    }
+    fn read_own_stats(&mut self, read: &mut dyn FnMut(Option<&dyn CombatRead>)) -> bool {
+        self.host.read_own_stats(read)
+    }
+    fn read_self(&mut self, read: &mut dyn FnMut(&dyn SelfRead)) -> bool {
+        self.host.read_self(read)
+    }
+    fn read_unit_auras(
+        &mut self,
+        guid: u64,
+        read: &mut dyn FnMut(Option<&dyn AuraListRead>),
+    ) -> bool {
+        self.host.read_unit_auras(guid, read)
+    }
+    fn read_live(&mut self, ask: &mut live::LiveAsk<'_>) -> bool {
+        self.host.read_live(ask)
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn dispatch(
+    script: &mut UiScript,
+    host: &mut ClientHost,
+    input: &mut dyn FnMut(&mut UiScript) -> bool,
+    engine: &Engine,
+    world: &WorldView,
+    cache: &mut ClientPicking,
+    cursor: Option<[f32; 2]>,
+    size: (u32, u32),
+    context: selection_click::ClickContext,
+) -> bool {
+    let projection = world.client_camera_projection(engine, size);
+    dispatch_trace(
+        script,
+        host,
+        input,
+        projection,
+        cursor,
+        context,
+        &mut |shared, ray| {
+            world.client_pick_ray(engine, cache, ray, pick_guids(shared), |g| facts(shared, g))
+        },
+    )
+}
+
+fn pick_guids(shared: &SharedState) -> Vec<u64> {
+    let mut listed: Vec<_> = shared
+        .objects
+        .objects()
+        .map(|(g, o)| (o.listed, g))
+        .collect();
+    listed.sort_unstable();
+    listed.into_iter().map(|(_, guid)| guid).collect()
+}
+
+/// The scoped input path takes a live ray tracer, never a cached hover. A
+/// projection shared by its trace and world-point reconstruction keeps both at
+/// one physical pixel and one camera sample.
+#[allow(clippy::too_many_arguments)]
+fn dispatch_trace(
+    script: &mut UiScript,
+    host: &mut ClientHost,
+    input: &mut dyn FnMut(&mut UiScript) -> bool,
+    projection: Option<ClientProjection>,
+    cursor: Option<[f32; 2]>,
+    context: ClickContext,
+    trace: &mut dyn FnMut(&SharedState, PickRay) -> anyhow::Result<PickOutcome>,
+) -> bool {
+    host.seat_pick_camera(projection);
+    host.seat_click_context(context);
+    let mut errors = Vec::new();
+    let mut pick = |shared: &SharedState, at: Option<[f32; 2]>| {
+        let pixel = at.or(cursor)?;
+        let projection = projection?;
+        let ray = projection.ray(pixel)?;
+        let outcome = match trace(shared, ray) {
+            Ok(p) => p,
+            Err(e) => {
+                errors.push(format!("world press trace: {e:#}"));
+                return None;
+            }
+        };
+        let mut pick = selection_click::ClickPick::default();
+        if let Some(hit) = outcome.unit {
+            let PickKey::Unit(guid) = hit.key else {
+                unreachable!()
+            };
+            pick.unit_distance = hit.distance;
+            pick.refused = hit.refused;
+            match hit.kind {
+                PickKind::Corpse { .. } => pick.corpse = Some(guid),
+                _ if !hit.refused => {
+                    pick.unit = shared
+                        .objects
+                        .object(guid)
+                        .map(|o| selection::ObjectRef::of(guid, o))
+                }
+                _ => {}
+            }
+        }
+        if let Some(hit) = outcome.object {
+            let PickKey::Object(guid) = hit.key else {
+                unreachable!()
+            };
+            pick.object = Some(guid);
+            pick.object_distance = hit.distance;
+        }
+        pick.world_distance = outcome.world_distance.unwrap_or(f32::INFINITY);
+        pick.world_point = outcome
+            .world_distance
+            .and_then(|d| projection.world_hit_wow(ray, d));
+        pick.ray = Some(menilla_assets::myth_to_wow(ray.direction));
+        Some(pick)
+    };
+    let consumed = script.hosted(
+        &mut InputHost {
+            host,
+            pick: &mut pick,
+        },
+        input,
+    );
+    host.finish_click_record(script, &mut pick);
+    host.shared.borrow_mut().errors.extend(errors);
+    consumed
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "world_input_tests.rs"]
+mod tests;

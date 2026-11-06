@@ -21,6 +21,8 @@ use menilla_session::{
     ClientCommand,
 };
 use std::time::Duration;
+mod look;
+pub use look::LookEdges;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ControlClock {
@@ -91,6 +93,7 @@ pub enum ControlEffect {
 #[derive(Default, Debug)]
 pub struct ControlOutput {
     pub effects: Vec<ControlEffect>,
+    pub look: LookEdges,
     pub handled: bool,
     pub committed: bool,
 }
@@ -125,6 +128,7 @@ struct Inbox {
 #[derive(Default)]
 pub struct SelfController {
     inputs: Inputs,
+    look: look::LookSession,
     pub wire: WireState,
     mover: MoverState,
     swim: swim::SwimState,
@@ -273,6 +277,7 @@ impl SelfController {
         sender: &Sender<ClientCommand>,
     ) -> ControlOutput {
         let mut out = ControlOutput::default();
+        let mouse_before = self.inputs.mouse();
         let before = self.body(objects).map(|(_, r)| {
             (
                 !r.fields.unit_is_dead() && !self.mover.modes.rooted,
@@ -306,6 +311,7 @@ impl SelfController {
             _ => return out,
         };
         out.handled = true;
+        out.look = self.look.bound(input, mouse_before);
         if changed
             && matches!(
                 input,

@@ -1,4 +1,4 @@
-//! Pinned 03b99f4 `interact/pick.rs` and `target/hover.rs` on resident Myth models.
+//! Pinned631 `interact/pick.rs` and `target/hover.rs` on resident Myth models.
 //! Exact posed triangles precede the normal-inflated retry; only the latter uses
 //! priority and the sticky pick. A strictly nearer world trace rejects the result.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
@@ -7,23 +7,27 @@ use super::{
 };
 use menilla_assets::{
     source_pick::{self, Hit, PickMeshRef},
-    DecodedModel,
+    DecodedModel, PublishedModel,
 };
 use myth::prelude::*;
 use std::{
     cell::{Cell, RefCell},
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{Arc, Weak},
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "source_picking/contract_tests.rs"]
+mod contract_tests;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickKey {
     Unit(u64),
     Object(u64),
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickKind {
     Unit { alive: bool },
+    Corpse { lootable: bool },
     Object { interactive: bool },
 }
 impl PickKind {
@@ -31,9 +35,16 @@ impl PickKind {
         match self {
             Self::Unit { alive: true } => 3,
             Self::Unit { alive: false } => 2,
+            Self::Corpse { lootable: true } => 2,
+            Self::Corpse { lootable: false } => 0,
             Self::Object { interactive: true } => 1,
             Self::Object { interactive: false } => 0,
         }
+    }
+}
+impl PickKind {
+    fn unit_lane(self) -> bool {
+        !matches!(self, Self::Object { .. })
     }
 }
 pub struct Candidate<'a> {
@@ -45,6 +56,40 @@ pub struct Candidate<'a> {
 pub struct StaticModel<'a> {
     pub root: NodeHandle,
     pub model: &'a Arc<DecodedModel>,
+}
+pub struct PublishedStaticModel<'a> {
+    pub root: NodeHandle,
+    pub model: &'a PublishedModel,
+}
+/// Policy belongs to the canonical host. A refused unit stays in the trace.
+pub struct SourceCandidate<'a> {
+    pub geometry: Candidate<'a>,
+    pub mounted: bool,
+    pub selectable: bool,
+}
+impl<'a> From<Candidate<'a>> for SourceCandidate<'a> {
+    fn from(geometry: Candidate<'a>) -> Self {
+        Self {
+            geometry,
+            mounted: false,
+            selectable: true,
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PickHit {
+    pub key: PickKey,
+    pub kind: PickKind,
+    pub distance: f32,
+    pub refused: bool,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PickOutcome {
+    pub unit: Option<PickHit>,
+    pub object: Option<PickHit>,
+    /// Includes a refused nearer unit, so a caller cannot select through it.
+    pub nearest: Option<PickHit>,
+    pub world_distance: Option<f32>,
 }
 #[derive(Clone, Copy)]
 pub struct PickRay {
@@ -91,7 +136,6 @@ pub fn screen_ray(
 struct Instance {
     model: Weak<DecodedModel>,
     batches: Vec<(usize, NodeHandle)>,
-    bones: Vec<Option<NodeHandle>>,
     sequence: Option<MaterialSequence>,
     bounds: Option<(Vec3, Vec3)>,
     conservative_radius: Option<f32>,
@@ -102,16 +146,16 @@ impl Instance {
         root: NodeHandle,
         model: &Arc<DecodedModel>,
         conservative_radius: Option<f32>,
+        roots: &HashSet<NodeHandle>,
     ) -> Self {
-        let mut nodes = HashMap::new();
         let mut batches = Vec::new();
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
+            if node != root && roots.contains(&node) {
+                continue;
+            }
             if let Some(view) = scene.node(node) {
                 stack.extend_from_slice(view.children());
-            }
-            if let Some(name) = scene.name(node) {
-                nodes.insert(name.to_owned(), node);
             }
             if scene.mesh(node).is_some() {
                 if let Some(batch) = super::source_batch_index(scene, node) {
@@ -124,11 +168,6 @@ impl Instance {
         Self {
             model: Arc::downgrade(model),
             batches,
-            bones: model
-                .bones
-                .iter()
-                .map(|bone| nodes.get(&bone.name).copied())
-                .collect(),
             sequence: super::pose::material_sequence_reader(scene, root),
             bounds,
             conservative_radius,
@@ -192,17 +231,6 @@ impl Instance {
                 b,
             );
         }
-        let palette: Option<Vec<Mat4>> = (!model.bones.is_empty())
-            .then(|| {
-                self.bones
-                    .iter()
-                    .zip(&model.bones)
-                    .map(|(node, bone)| {
-                        Some(Mat4::from(live_world(scene, (*node)?)?) * bone.inverse_bind)
-                    })
-                    .collect::<Option<Vec<_>>>()
-            })
-            .flatten();
         self.batches
             .iter()
             .filter_map(|&(batch, node)| {
@@ -213,11 +241,15 @@ impl Instance {
                 if opaque_only && !source_pick::occludes_pick(true, mesh.blend) {
                     return None;
                 }
-                let streams = PickMeshRef::from(mesh);
-                if mesh.billboard.is_none() && !mesh.joints.is_empty() {
+                // Native publication retains model-local vertices for billboard
+                // bones as well. It does not detach/rebase a card around pivot.
+                let mut streams = PickMeshRef::from(mesh);
+                streams.pivot = Vec3::ZERO;
+                if scene.skin_binding(node).is_some() {
+                    let palette = world_palette(scene, node)?;
                     source_pick::ray_posed_mesh_ref(
                         streams,
-                        palette.as_deref()?,
+                        &palette,
                         ray.origin,
                         ray.direction,
                         inflate,
@@ -236,6 +268,112 @@ impl Instance {
     }
 }
 
+/// Read the same skin binding as the GPU, with current local affine overrides.
+/// Attached meshes cancel their model transform; detached ones keep their bind
+/// snapshot, exactly as Scene::update_skeletons does before the vertex stage.
+fn world_palette(scene: &Scene, node: NodeHandle) -> Option<Vec<Mat4>> {
+    let binding = scene.skin_binding(node)?;
+    let skeleton = scene.skeleton_pool.get(binding.skeleton)?;
+    if skeleton.bones.len() != skeleton.inverse_bind_matrices().len() {
+        return None;
+    }
+    let prefix = match binding.bind_mode {
+        myth::scene::BindMode::Attached => Affine3A::IDENTITY,
+        myth::scene::BindMode::Detached => live_world(scene, node)? * binding.bind_matrix_inv,
+    };
+    skeleton
+        .bones
+        .iter()
+        .zip(skeleton.inverse_bind_matrices())
+        .map(|(bone, inverse)| Some(Mat4::from(prefix * live_world(scene, *bone)? * *inverse)))
+        .collect()
+}
+
+struct PublishedInstance {
+    identity: Weak<benilla_formats::RenderSubmesh>,
+    batches: Vec<(usize, NodeHandle)>,
+}
+impl PublishedInstance {
+    fn attach(
+        scene: &Scene,
+        root: NodeHandle,
+        identity: &Arc<benilla_formats::RenderSubmesh>,
+        roots: &HashSet<NodeHandle>,
+    ) -> Self {
+        let mut pending = vec![root];
+        let mut batches = Vec::new();
+        while let Some(node) = pending.pop() {
+            if node != root && roots.contains(&node) {
+                continue;
+            }
+            if let Some(view) = scene.node(node) {
+                pending.extend_from_slice(view.children());
+            }
+            if scene.mesh(node).is_some() {
+                if let Some(index) = super::source_batch_index(scene, node) {
+                    batches.push((index, node));
+                }
+            }
+        }
+        batches.sort_by_key(|(i, _)| *i);
+        Self {
+            identity: Arc::downgrade(identity),
+            batches,
+        }
+    }
+    fn cast(&self, scene: &Scene, model: &PublishedModel, ray: PickRay) -> Option<f32> {
+        // Published source batches are WoW-space; Geometry is Myth-space. Borrow
+        // their unchanged streams and apply the exact basis once in the matrix.
+        let basis = Mat4::from_cols(
+            Vec3::NEG_Z.extend(0.),
+            Vec3::NEG_X.extend(0.),
+            Vec3::Y.extend(0.),
+            Vec4::W,
+        );
+        self.batches
+            .iter()
+            .filter_map(|(batch, node)| {
+                if !visible(scene, *node) || !scene.mesh(*node).is_some_and(|m| m.visible) {
+                    return None;
+                }
+                let mesh = model.source_batch(*batch)?;
+                if !source_pick::occludes_pick(true, mesh.blend) {
+                    return None;
+                }
+                let streams = PickMeshRef {
+                    positions: &mesh.positions,
+                    normals: &mesh.normals,
+                    joints: &mesh.joints,
+                    weights: &mesh.weights,
+                    indices: &mesh.indices,
+                    pivot: Vec3::ZERO,
+                };
+                if scene.skin_binding(*node).is_some() {
+                    let palette = world_palette(scene, *node)?
+                        .into_iter()
+                        .map(|m| m * basis)
+                        .collect::<Vec<_>>();
+                    source_pick::ray_posed_mesh_ref(
+                        streams,
+                        &palette,
+                        ray.origin,
+                        ray.direction,
+                        false,
+                    )
+                } else {
+                    source_pick::ray_submesh_ref(
+                        streams,
+                        live_world(scene, *node)? * Affine3A::from_mat4(basis),
+                        ray.origin,
+                        ray.direction,
+                        false,
+                    )
+                }
+            })
+            .min_by(f32::total_cmp)
+    }
+}
+
 /// Generational instance links are collected once; cold geometry stays owned by
 /// the asset payload. Queries skin only ray-admitted candidates, never the scene.
 #[derive(Default)]
@@ -245,11 +383,15 @@ pub struct PickState {
     sticky_unit: Cell<Option<PickKey>>,
     sticky_object: Cell<Option<PickKey>>,
     queries: Cell<u32>,
+    published: RefCell<HashMap<NodeHandle, PublishedInstance>>,
+    roots: RefCell<HashSet<NodeHandle>>,
 }
 impl PickState {
     pub fn reset(&self) {
         self.instances.borrow_mut().clear();
         self.model_spheres.borrow_mut().clear();
+        self.published.borrow_mut().clear();
+        self.roots.borrow_mut().clear();
         self.sticky_unit.set(None);
         self.sticky_object.set(None);
     }
@@ -261,62 +403,93 @@ impl PickState {
         candidates: impl IntoIterator<Item = Candidate<'a>>,
         statics: impl IntoIterator<Item = StaticModel<'a>>,
     ) -> Option<(PickKey, f32)> {
+        self.pick_source(
+            scene,
+            ray,
+            world,
+            candidates.into_iter().map(SourceCandidate::from),
+            statics,
+            std::iter::empty(),
+        )
+        .nearest
+        .map(|hit| (hit.key, hit.distance))
+    }
+
+    pub fn pick_source<'a>(
+        &self,
+        scene: &Scene,
+        ray: PickRay,
+        world: &CollisionWorld,
+        candidates: impl IntoIterator<Item = SourceCandidate<'a>>,
+        statics: impl IntoIterator<Item = StaticModel<'a>>,
+        published_statics: impl IntoIterator<Item = PublishedStaticModel<'a>>,
+    ) -> PickOutcome {
+        let candidates: Vec<_> = candidates
+            .into_iter()
+            .filter(|c| visible(scene, c.geometry.root))
+            .collect();
+        let statics: Vec<_> = statics.into_iter().collect();
+        let published_statics: Vec<_> = published_statics.into_iter().collect();
+        let roots: HashSet<_> = candidates
+            .iter()
+            .map(|c| c.geometry.root)
+            .chain(statics.iter().map(|c| c.root))
+            .chain(published_statics.iter().map(|c| c.root))
+            .collect();
         let mut instances = self.instances.borrow_mut();
+        let mut published = self.published.borrow_mut();
+        let mut previous_roots = self.roots.borrow_mut();
+        if *previous_roots != roots {
+            // A separately published attachment/mount owns its own batch ids;
+            // its leaves must not also be interpreted as its parent's batches.
+            instances.clear();
+            published.clear();
+            *previous_roots = roots.clone();
+        }
         let mut model_spheres = self.model_spheres.borrow_mut();
         let query = self.queries.get().wrapping_add(1);
         self.queries.set(query);
         if query.is_multiple_of(64) {
-            instances.retain(|&root, instance| {
-                scene.node(root).is_some() && instance.model.strong_count() > 0
-            });
-            model_spheres.retain(|_, sphere| sphere.model.strong_count() > 0);
+            instances.retain(|root, i| scene.node(*root).is_some() && i.model.strong_count() > 0);
+            published
+                .retain(|root, i| scene.node(*root).is_some() && i.identity.strong_count() > 0);
+            model_spheres.retain(|_, m| m.model.strong_count() > 0);
         }
-        let candidates: Vec<_> = candidates
-            .into_iter()
-            .filter(|candidate| visible(scene, candidate.root))
-            .collect();
         let mut admitted = Vec::new();
         let mut exact = Vec::new();
         for (index, candidate) in candidates.iter().enumerate() {
-            let radius = model_sphere(&mut model_spheres, candidate.model);
-            if !conservative_admits(scene, candidate.root, radius, ray) {
+            let c = &candidate.geometry;
+            let radius = model_sphere(&mut model_spheres, c.model);
+            if !candidate.mounted && !conservative_admits(scene, c.root, radius, ray) {
                 continue;
             }
-            let instance = instance(
-                &mut instances,
-                scene,
-                candidate.root,
-                candidate.model,
-                radius,
-            );
-            if !instance.admits(scene, candidate.root, candidate.model, ray) {
+            let instance = instance(&mut instances, scene, c.root, c.model, radius, &roots);
+            if !candidate.mounted && !instance.admits(scene, c.root, c.model, ray) {
                 continue;
             }
             admitted.push(index);
             if let Some(distance) = instance.cast(
                 scene,
-                candidate.root,
-                candidate.model,
+                c.root,
+                c.model,
                 ray,
                 false,
                 false,
-                matches!(candidate.kind, PickKind::Unit { .. }),
+                c.kind.unit_lane(),
             ) {
                 exact.push(Hit {
                     id: index as u64,
-                    priority: candidate.kind.priority(),
+                    priority: c.kind.priority(),
                     distance,
                 });
             }
         }
-        // Source occlusion is compared after the unbounded object pick. Reuse
-        // the retained terrain/WMO BVH, then only opaque drawn map-doodad batches.
         let mut occlusion = world
             .ray_pick(ray.origin, ray.direction, f32::MAX)
             .unwrap_or(f32::INFINITY);
-        for model in statics {
-            if !visible(scene, model.root)
-                || !model
+        for c in statics {
+            if !visible(scene, c.root)
+                || !c
                     .model
                     .meshes
                     .iter()
@@ -324,75 +497,99 @@ impl PickState {
             {
                 continue;
             }
-            let radius = model_sphere(&mut model_spheres, model.model);
-            if !conservative_admits(scene, model.root, radius, ray) {
+            let radius = model_sphere(&mut model_spheres, c.model);
+            if !conservative_admits(scene, c.root, radius, ray) {
                 continue;
             }
-            let instance = instance(&mut instances, scene, model.root, model.model, radius);
-            if !instance.admits(scene, model.root, model.model, ray) {
+            let i = instance(&mut instances, scene, c.root, c.model, radius, &roots);
+            if !i.admits(scene, c.root, c.model, ray) {
                 continue;
             }
-            if let Some(distance) =
-                instance.cast(scene, model.root, model.model, ray, false, true, false)
-            {
-                occlusion = occlusion.min(distance);
+            if let Some(t) = i.cast(scene, c.root, c.model, ray, false, true, false) {
+                occlusion = occlusion.min(t);
             }
         }
-        let choose_lane = |unit: bool, sticky: Option<PickKey>, halo_enabled: bool| {
-            let in_lane =
-                |index: usize| matches!(candidates[index].kind, PickKind::Unit { .. }) == unit;
-            let previous = candidates
-                .iter()
-                .position(|c| Some(c.key) == sticky)
-                .map(|i| i as u64);
+        for c in published_statics {
+            if !visible(scene, c.root) {
+                continue;
+            }
+            let Some(identity) = c.model.source_batch_shared(0) else {
+                continue;
+            };
+            let entry = published
+                .entry(c.root)
+                .or_insert_with(|| PublishedInstance::attach(scene, c.root, &identity, &roots));
+            if !entry.identity.ptr_eq(&Arc::downgrade(&identity)) {
+                *entry = PublishedInstance::attach(scene, c.root, &identity, &roots);
+            }
+            if let Some(t) = entry.cast(scene, c.model, ray) {
+                occlusion = occlusion.min(t);
+            }
+        }
+        let lane = |unit: bool, sticky: Option<PickKey>, halo: bool| {
+            let in_lane = |i: usize| candidates[i].geometry.kind.unit_lane() == unit;
             source_pick::choose(
-                exact.iter().copied().filter(|hit| in_lane(hit.id as usize)),
+                exact.iter().copied().filter(|h| in_lane(h.id as usize)),
                 || {
-                    if !halo_enabled {
+                    if !halo {
                         return Vec::new();
                     }
                     admitted
                         .iter()
                         .copied()
-                        .filter(|&i| in_lane(i))
+                        .filter(|i| in_lane(*i))
                         .filter_map(|index| {
-                            let c = &candidates[index];
-                            // Skinless unit bounds participate only in the exact leg upstream.
+                            let c = &candidates[index].geometry;
                             if unit && c.model.bones.is_empty() {
                                 return None;
                             }
                             let distance = instances[&c.root]
                                 .cast(scene, c.root, c.model, ray, true, false, false)?;
+                            // Sticky is the logical owner's identity, on EVERY model,
+                            // not the first candidate index that happens to match it.
                             Some(Hit {
                                 id: index as u64,
-                                priority: c.kind.priority(),
+                                priority: if sticky == Some(c.key) {
+                                    u32::MAX
+                                } else {
+                                    c.kind.priority()
+                                },
                                 distance,
                             })
                         })
                         .collect()
                 },
-                previous,
+                None,
                 occlusion,
             )
         };
-        // Preserve the fixed upstream host order and its explicit split-pick
-        // limitation: unit exact/halo first, then GO exact; a unit suppresses
-        // only the GO halo. The final hover/cursor takes the nearer, unit at tie.
-        let unit = choose_lane(true, self.sticky_unit.get(), true);
-        self.sticky_unit
-            .set(unit.map(|hit| candidates[hit.id as usize].key));
-        let object = choose_lane(false, self.sticky_object.get(), unit.is_none());
-        self.sticky_object
-            .set(object.map(|hit| candidates[hit.id as usize].key));
-        let hit = match (unit, object) {
-            (Some(unit), Some(object)) => Some(if object.distance < unit.distance {
-                object
-            } else {
-                unit
-            }),
-            (unit, object) => unit.or(object),
+        let describe = |hit: Hit| {
+            let c = &candidates[hit.id as usize];
+            PickHit {
+                key: c.geometry.key,
+                kind: c.geometry.kind,
+                distance: hit.distance,
+                refused: matches!(c.geometry.kind, PickKind::Unit { .. }) && !c.selectable,
+            }
         };
-        hit.map(|hit| (candidates[hit.id as usize].key, hit.distance))
+        let unit = lane(true, self.sticky_unit.get(), true).map(describe);
+        self.sticky_unit.set(unit.map(|h| h.key));
+        // Source GO halo is shut only by a published unit target; a corpse or
+        // refused unit occupies a different result slot and does not shut it.
+        let unit_target =
+            unit.is_some_and(|h| matches!(h.kind, PickKind::Unit { .. }) && !h.refused);
+        let object = lane(false, self.sticky_object.get(), !unit_target).map(describe);
+        self.sticky_object.set(object.map(|h| h.key));
+        let nearest = match (unit, object) {
+            (Some(a), Some(b)) => Some(if b.distance < a.distance { b } else { a }),
+            (a, b) => a.or(b),
+        };
+        PickOutcome {
+            unit,
+            object,
+            nearest,
+            world_distance: occlusion.is_finite().then_some(occlusion),
+        }
     }
 }
 fn instance<'a>(
@@ -401,12 +598,13 @@ fn instance<'a>(
     root: NodeHandle,
     model: &Arc<DecodedModel>,
     radius: Option<f32>,
+    roots: &HashSet<NodeHandle>,
 ) -> &'a Instance {
     let entry = instances
         .entry(root)
-        .or_insert_with(|| Instance::attach(scene, root, model, radius));
+        .or_insert_with(|| Instance::attach(scene, root, model, radius, roots));
     if !entry.model.ptr_eq(&Arc::downgrade(model)) {
-        *entry = Instance::attach(scene, root, model, radius);
+        *entry = Instance::attach(scene, root, model, radius, roots);
     }
     entry
 }

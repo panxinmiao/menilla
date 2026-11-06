@@ -138,6 +138,10 @@ impl Default for SmartPivot {
 }
 
 impl SmartPivot {
+    /// Source stop_view_flights keeps the live bias and drops its flight.
+    pub(super) fn stop(&mut self) {
+        self.bias.snap(self.bias.live());
+    }
     /// The bias, radians, positive up: part of the view and the body's aim, never the seat's.
     pub(super) fn bias(&self) -> f32 {
         self.bias.live()

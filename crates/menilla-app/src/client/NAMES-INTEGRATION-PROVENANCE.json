@@ -19,13 +19,13 @@
     "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "6b15c8f8ba727ed276c29c9244c255e422dc1a2e744328adc59d768a61512c6e",
-    "crates/menilla-app/src/client/host.rs": "df57e8cb5d0b2e7b27b26c25a0bf63a7c66b08914bb0a79e62463c1eb7ec772c",
+    "crates/menilla-app/src/client/mod.rs": "1577468fd2ee50928140991686fb54c3cd71666b8aea0c1ff500a5f807ae4358",
+    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
     "crates/menilla-app/src/client/catalogs.rs": "100ba5de86cb57414c73fa001f8075da1070918769ca0fca98f3815c9bbebf26",
-    "crates/menilla-app/src/client/world/mod.rs": "30b2f4048bc708be1848533fce630870445d2ebcc6c313b6736877dd5e68604b",
+    "crates/menilla-app/src/client/world/mod.rs": "587ad8ce884aad8629cb05a65f0a2002c5212c5b3c8b960a3589c4358a16be7e",
     "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc",
-    "crates/menilla-app/src/native/mod.rs": "b4137534ae75fe416a99db49fe2bce1854973a7355774b4b0e0604a35b1da176"
+    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9"
   },
   "contracts": [
     "NameCache commits at the admitted packet handler before any direct auxiliary callback. FieldNotice-equivalent debts queue until after bindings.event at ends_its_packet, before another packet; all RefCell object/name borrows end before hosted Lua.",
@@ -48,5 +48,14 @@
     "UnitState reaction=0 is an explicit missing relations feed, not source relation parity; unheld party/guild/tooltip state is not fabricated.",
     "ShapeshiftForm is loaded independently for the pure creature-type reader rather than through the original complete Spells resource. When Spell.dbc fails but the form table loads, this extracted reader does not reproduce that resource-failure coupling; spell ownership is still pending.",
     "CacheIdentity extracts raw identity metadata only; unattended reconnect auto-pick/WOW_CHAR policy is not newly implemented here."
-  ]
+  ],
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/world/mod.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  }
 }

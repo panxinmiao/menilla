@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Arm/disarm/release press latch, source requested-angle drag test and ordinary left world/plate selection through shared SelectCommit/VM settlement. Native scene tracer is borrowed only during each real input record; released picks are never replaced by a new hover.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/target/arm.rs": "9cf2b970893e741a8a1768f46cde6794cc3c88ee21a04d4d7d87e6720d28c674",
+    "crates/benilla-app/src/target/click.rs": "e2e460795029afedf6c133aa4415e7987705c6c4bf9733f0b5e56e344d68e25f",
+    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53",
+    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd",
+    "crates/benilla-app/src/script_calls/world_click.rs": "5beb81706520cd4d1c59601ba9674cf1edf7fb5c9fc71dd0882fed6c975667ca",
+    "crates/benilla-app/src/ui_action/drop_item.rs": "2ec293ec9eacdf261af4667f0fb194fa5666ee4577faa013237563b69a0d8fbf",
+    "crates/benilla-ui/src/script/input_verbs.rs": "56667941f247bfc6f834bc14d759fcb9532f2447af90db378371de9b6a648a3b",
+    "crates/benilla-ui/src/script/nameplate.rs": "739b5dbb15efb69f87df4cbfbb354369492f3629e7b42db56fd477a80e893065",
+    "crates/benilla-ui/src/script/host.rs": "94a69dc2978021df0725ea998aa3e2449ea0f54517917c1a626d0b10e9112730"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/selection_click.rs": "e6c002c53c994d727ac25a9462889cc965b835b1bcebf1af7172f8dfe156054a"
+  },
+  "preserved_laws": [
+    "Arm traces inside the call, using ClickPress.at and actual scene. Cover, eaten left press and inspect admission disarm; release consumes the armed latch once. It does not pick again.",
+    "Split unit/corpse/refused/GameObject and terrain press slots retain the source left-selection distinction; corpse or refused hits preserve selection, terrain/empty-world clear uses deselectOnClick and cursor-payload sky exception.",
+    "Press clock is the source f32 virtual elapsed. Requested yaw/pitch travel accumulates before pitch clamp; release also charges current frame motion. Strict 0.200s free window, 0.800s ceiling, yaw2.25deg/pitch2deg travel thresholds are retained. When the native motion owner is absent the middle interval yields a typed unknown rather than invented zero motion.",
+    "A no-tracer nested Arm remains untraced; its Release and all following queued ClickCalls wait. The real input record tail traces it and drains the steps in order, with the source 16-pass bound. A missing trace is a typed failure, never fabricated empty sky.",
+    "Ordinary world left selection uses source direct commit_owing with allocation-bound press descriptors; plate left selection uses source SelectFront. World charmed router and plate direct-object route remain distinct. Greeting is ordered before select as an explicit unbound debt.",
+    "Every selection uses the shared synchronous host settlement and current live audience. Nested target-change listeners finish inside the selecting command before its continuation sends/swings."
+  ],
+  "integration_contract": {
+    "picker": "PickProvider(&SharedState, Option<[f32;2]>) -> Option<ClickPick>; Some(default) is actual empty sky, None means unavailable owner. No SharedState borrow survives into Lua.",
+    "frame": "Native sets ClickState.context before every input record, including actual frame-travel, and charges add_travel once per frame only after the records. A release already consumed the latch, preventing double charge.",
+    "nested": "ClientHost fallback handles click calls with no picker, deferring an untraced arm. Scoped native host calls finish_click_record before returning the OS record.",
+    "identity": "ObjectRef uses ObjectRecord.allocation, not list/relist order. Same allocation may read the released pool as source Entity/ObjectStore does; true destroy/reuse cannot read the new object."
+  },
+  "validation": {
+    "selectors": [
+      "client::selection_click::tests"
+    ],
+    "small_cases": 3,
+    "limits": [
+      "Pure threshold/latch checks are not proof of actual GPU picking, OS pointer dispatch, nameplate creation or full right-click/item/cast interactions."
+    ]
+  },
+  "remaining_owners": [
+    "Right Action route, GO/Corpse interaction, auto-loot/reclaim, doors, transport/lock/cursor classification, actual spell cast/ground bind/location refusal callbacks and queued casts.",
+    "World and plate object trade/feed legs, item drops and their listeners. Payload-bearing world unit selection is conservatively surfaced as PayloadSelect rather than claimed complete; plate route currently supports ordinary left selection but does not implement trade/feed.",
+    "NPC greeting audio, hover UPDATE_MOUSEOVER_UNIT/tooltip/cursor/nameplate presentation and right plate interaction. These are typed boundaries, not successful no-ops.",
+    "Native scoped tracer and frame-motion owner validation, scene eligibility and GPU/OS acceptance are owned by parent integration."
+  ]
+}

@@ -3,6 +3,7 @@
 use benilla_protocol::messages::ObjectType;
 use benilla_protocol::{guid, EntityKind, NotifyBlock, ObjectFields, SessionEvent};
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum ObjectBody {
@@ -24,8 +25,44 @@ pub struct ObjectRecord {
     pub body: ObjectBody,
     pub motion: super::motion::ObjectMotion,
     pub listed: u64,
+    /// Canonical allocation identity. Re-listing/reactivation never changes it.
+    pub allocation: u64,
     holds: u32,
     release_pending: bool,
+}
+
+/// Original notify-block facts. A multiword watcher compares the last write's
+/// whole copy, but runs at the first field its original block visited, even if
+/// that particular dword did not change. Shared by that block's field notices.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotifyContext {
+    sent: Option<Arc<[u16]>>,
+    moved: Arc<[(u16, u32, u32)]>,
+}
+impl NotifyContext {
+    /// Source Notified::fired for a whole-dword range, without schema policy.
+    pub fn first_changed_visit(&self, range: std::ops::Range<u16>) -> Option<u16> {
+        if !self
+            .moved
+            .iter()
+            .any(|&(index, old, new)| range.contains(&index) && old != new)
+        {
+            return None;
+        }
+        match &self.sent {
+            Some(sent) => range
+                .into_iter()
+                .find(|index| sent.binary_search(index).is_ok()),
+            None => Some(range.start),
+        }
+    }
+    /// The source's last-write copy for any dword in this notify block.
+    pub fn edge(&self, index: u16) -> Option<(u32, u32)> {
+        self.moved
+            .binary_search_by_key(&index, |&(field, _, _)| field)
+            .ok()
+            .map(|at| (self.moved[at].1, self.moved[at].2))
+    }
 }
 impl ObjectRecord {
     pub fn is_unit(&self) -> bool {
@@ -57,6 +94,16 @@ pub enum ObjectNotice {
         old: u32,
         new: u32,
         bridged: bool,
+        notify: Arc<NotifyContext>,
+    },
+    /// A real notify visit with no edge at this dword. A changed multiword
+    /// range can still fire here; this is not an invented field-value change.
+    FieldVisit {
+        guid: u64,
+        kind: ObjectType,
+        index: u16,
+        bridged: bool,
+        notify: Arc<NotifyContext>,
     },
     SelfArrival(u64),
 }
@@ -73,6 +120,7 @@ pub struct ObjectWorld {
     reuse: HashMap<u8, VecDeque<u64>>,
     pass: UpdatePass,
     next_listed: u64,
+    next_allocation: u64,
     pub(super) self_guid: Option<u64>,
     active_player: Option<u64>,
     pub(super) mover: Option<u64>,
@@ -89,6 +137,7 @@ impl Default for ObjectWorld {
             reuse: Default::default(),
             pass: Default::default(),
             next_listed: 0,
+            next_allocation: 0,
             self_guid: None,
             active_player: None,
             mover: None,
@@ -101,11 +150,15 @@ impl Default for ObjectWorld {
 }
 impl ObjectWorld {
     pub fn begin(&mut self, self_guid: u64) {
+        let next_allocation = self.next_allocation;
         *self = Self::default();
+        self.next_allocation = next_allocation;
         self.self_guid = Some(self_guid);
     }
     pub fn clear(&mut self) {
+        let next_allocation = self.next_allocation;
         *self = Self::default();
+        self.next_allocation = next_allocation;
     }
     /// Worldport's Objects leg destroys live and released objects, but keeps
     /// the session's self guid and real movement clock resource. The earlier
@@ -190,13 +243,22 @@ impl ObjectWorld {
         }
     }
     pub fn unhold(&mut self, guid: u64) -> Vec<ObjectNotice> {
+        self.unhold_observed(guid, &mut |_, _| {})
+    }
+    /// The actual deferred release has the same pre-deactivate observer as a
+    /// packet release; a still-held object has no deactivate side effects.
+    pub fn unhold_observed(
+        &mut self,
+        guid: u64,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
+    ) -> Vec<ObjectNotice> {
         let release = self.live.get_mut(&guid).is_some_and(|r| {
             r.holds = r.holds.saturating_sub(1);
             r.holds == 0 && r.release_pending
         });
         let mut notices = Vec::new();
         if release {
-            self.release(guid, &mut notices);
+            self.release(guid, &mut notices, before_deactivate);
         }
         notices
     }
@@ -218,14 +280,21 @@ impl ObjectWorld {
         self.pass.reactivated.push(guid);
         out.push(ObjectNotice::Reactivated(guid));
     }
-    fn release(&mut self, guid: u64, out: &mut Vec<ObjectNotice>) {
+    fn release(
+        &mut self,
+        guid: u64,
+        out: &mut Vec<ObjectNotice>,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
+    ) {
         if self.live.get(&guid).is_some_and(|r| r.holds > 0) {
             self.live.get_mut(&guid).unwrap().release_pending = true;
             return;
         }
-        let Some(mut r) = self.live.remove(&guid) else {
+        if !self.live.contains_key(&guid) {
             return;
-        };
+        }
+        before_deactivate(self, guid);
+        let mut r = self.live.remove(&guid).unwrap();
         r.motion.release();
         self.reuse
             .entry(type_id(r.fields.created_as()))
@@ -284,11 +353,13 @@ impl ObjectWorld {
                     out.push(ObjectNotice::Destroyed(old));
                 }
             }
+            self.next_allocation += 1;
             let mut r = ObjectRecord {
                 fields: fields.clone(),
                 body,
                 motion: Default::default(),
                 listed: 0,
+                allocation: self.next_allocation,
                 holds: 0,
                 release_pending: false,
             };
@@ -323,6 +394,19 @@ impl ObjectWorld {
         event: &SessionEvent,
         now: std::time::Instant,
         world: Option<&dyn super::motion::MotionWorld>,
+    ) -> Option<Vec<ObjectNotice>> {
+        self.apply_at_observed(event, now, world, &mut |_, _| {})
+    }
+    /// Observe each actual deactivate after its play-state hold gate and before
+    /// removal. The old descriptor, pet and canonical pose are readable here;
+    /// preceding removals in the same packet have already committed. The
+    /// observer must not enter Lua or mutate this object world.
+    pub fn apply_at_observed(
+        &mut self,
+        event: &SessionEvent,
+        now: std::time::Instant,
+        world: Option<&dyn super::motion::MotionWorld>,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
     ) -> Option<Vec<ObjectNotice>> {
         let mut out = Vec::new();
         match event {
@@ -425,10 +509,10 @@ impl ObjectWorld {
                     if self.self_guid == Some(*guid) {
                         continue;
                     }
-                    self.release(*guid, &mut out);
+                    self.release(*guid, &mut out, before_deactivate);
                 }
                 for guid in guids.iter().filter(|g| guid::first_pass(**g)) {
-                    self.release(*guid, &mut out);
+                    self.release(*guid, &mut out, before_deactivate);
                 }
             }
             SessionEvent::ObjectDestroyed(guid) => {
@@ -436,7 +520,9 @@ impl ObjectWorld {
                     out.push(ObjectNotice::Destroyed(*guid));
                 } else if self.live.get(guid).is_some_and(|r| r.holds > 0) {
                     self.live.get_mut(guid).unwrap().release_pending = true;
-                } else if self.live.remove(guid).is_some() {
+                } else if self.live.contains_key(guid) {
+                    before_deactivate(self, *guid);
+                    self.live.remove(guid);
                     if self.mover == Some(*guid) {
                         self.mover = None;
                     }
@@ -490,8 +576,27 @@ impl ObjectWorld {
                                 {
                                     out.push(ObjectNotice::DisplayWatch(guid));
                                 }
-                                for &(index, old, new) in moved {
-                                    if sent(index) {
+                                let notify = Arc::new(NotifyContext {
+                                    sent: match &block {
+                                        NotifyBlock::Values(fields) => {
+                                            Some(Arc::from(fields.clone()))
+                                        }
+                                        _ => None,
+                                    },
+                                    moved: Arc::from(moved.clone()),
+                                });
+                                // Changed ranges can begin at an unchanged visited
+                                // dword. Values retain every original mask bit. A
+                                // whole-descriptor visit need only reach the last
+                                // moved dword: no changed watch begins after it.
+                                let visits: Vec<u16> = match &block {
+                                    NotifyBlock::Values(fields) => fields.clone(),
+                                    _ => moved.last().map_or_else(Vec::new, |&(last, _, _)| {
+                                        (0..=last).collect()
+                                    }),
+                                };
+                                for index in visits {
+                                    if let Some((old, new)) = notify.edge(index) {
                                         out.push(ObjectNotice::Field {
                                             guid,
                                             kind,
@@ -499,6 +604,15 @@ impl ObjectWorld {
                                             old,
                                             new,
                                             bridged: !away.contains(&guid),
+                                            notify: notify.clone(),
+                                        });
+                                    } else if !moved.is_empty() {
+                                        out.push(ObjectNotice::FieldVisit {
+                                            guid,
+                                            kind,
+                                            index,
+                                            bridged: !away.contains(&guid),
+                                            notify: notify.clone(),
                                         });
                                     }
                                 }
@@ -625,5 +739,271 @@ mod names_watch_tests {
             [ObjectNotice::DisplayWatch(g), ObjectNotice::Field { index: 22, .. }]
                 if *g == guid
         ));
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_observer_tests {
+    use super::*;
+
+    fn create(world: &mut ObjectWorld, guid: u64, pet: Option<u64>) {
+        let mut fields = vec![(2, 0x19), (22, 37)];
+        if let Some(pet) = pet {
+            fields.extend([(8, pet as u32), (9, (pet >> 32) as u32)]);
+        }
+        world.apply(&SessionEvent::ObjectCreate {
+            guid,
+            kind: EntityKind::Player,
+            display_id: None,
+            position: [12., -3., 7.],
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&fields).into_created(ObjectType::Player),
+        });
+    }
+
+    #[test]
+    fn deactivate_reads_old_fields_but_preceding_removals_have_already_committed() {
+        let (owner, pet) = (8, 9);
+        let mut world = ObjectWorld::default();
+        create(&mut world, owner, Some(pet));
+        create(&mut world, pet, None);
+        let mut seen = Vec::new();
+        let mut observe = |objects: &ObjectWorld, guid| {
+            let fields = &objects.object(guid).expect("before removal").fields;
+            seen.push((guid, fields.unit_health(), objects.object(pet).is_some()));
+        };
+        let notices = world
+            .apply_at_observed(
+                &SessionEvent::ObjectsRemoved(vec![pet, owner]),
+                std::time::Instant::now(),
+                None,
+                &mut observe,
+            )
+            .unwrap();
+        assert_eq!(seen, [(pet, Some(37), true), (owner, Some(37), false)]);
+        assert_eq!(
+            notices,
+            [ObjectNotice::Released(pet), ObjectNotice::Released(owner)]
+        );
+        assert!(world.object(owner).is_none());
+        assert_eq!(
+            world.released(owner).unwrap().fields.unit_pet_guid(),
+            Some(pet)
+        );
+    }
+
+    #[test]
+    fn held_destroy_defers_deactivate_to_unhold_and_released_destroy_never_repeats_it() {
+        let mut world = ObjectWorld::default();
+        create(&mut world, 8, None);
+        assert!(world.hold(8));
+        let mut seen = Vec::new();
+        let mut observe = |objects: &ObjectWorld, guid| {
+            assert!(objects.object(guid).is_some());
+            seen.push(guid);
+        };
+        assert!(world
+            .apply_at_observed(
+                &SessionEvent::ObjectDestroyed(8),
+                std::time::Instant::now(),
+                None,
+                &mut observe
+            )
+            .unwrap()
+            .is_empty());
+        assert!(world.object(8).is_some());
+        assert_eq!(
+            world.unhold_observed(8, &mut observe),
+            [ObjectNotice::Released(8)]
+        );
+        assert_eq!(
+            world
+                .apply_at_observed(
+                    &SessionEvent::ObjectDestroyed(8),
+                    std::time::Instant::now(),
+                    None,
+                    &mut observe
+                )
+                .unwrap(),
+            [ObjectNotice::Destroyed(8)]
+        );
+        assert!(world
+            .apply_at_observed(
+                &SessionEvent::ObjectDestroyed(8),
+                std::time::Instant::now(),
+                None,
+                &mut observe
+            )
+            .unwrap()
+            .is_empty());
+        assert_eq!(seen, [8]);
+
+        create(&mut world, 9, None);
+        let mut live_seen = Vec::new();
+        let mut live_observe = |objects: &ObjectWorld, guid| {
+            live_seen.push(objects.object(guid).unwrap().fields.unit_health());
+        };
+        assert_eq!(
+            world
+                .apply_at_observed(
+                    &SessionEvent::ObjectDestroyed(9),
+                    std::time::Instant::now(),
+                    None,
+                    &mut live_observe
+                )
+                .unwrap(),
+            [ObjectNotice::Destroyed(9)]
+        );
+        assert_eq!(live_seen, [Some(37)]);
+        assert!(world.object(9).is_none());
+        assert!(world.released(9).is_none());
+    }
+}
+
+#[cfg(test)]
+mod notify_identity_tests {
+    use super::*;
+
+    fn create(world: &mut ObjectWorld, guid: u64, high_owner: u32) -> Vec<ObjectNotice> {
+        world
+            .apply(&SessionEvent::ObjectCreate {
+                guid,
+                kind: EntityKind::Unit,
+                display_id: None,
+                position: [0.; 3],
+                orientation: 0.,
+                scale: 1.,
+                speeds: None,
+                mover: None,
+                transport_progress: None,
+                transport: None,
+                spline: None,
+                fields: ObjectFields::from_pairs(&[(2, 9), (10, 0), (11, high_owner), (22, 37)])
+                    .into_created(ObjectType::Unit),
+            })
+            .unwrap()
+    }
+
+    #[test]
+    fn allocation_survives_relisting_but_never_reuses_a_destroyed_identity() {
+        let mut world = ObjectWorld::default();
+        world.begin(7);
+        assert_eq!(create(&mut world, 8, 0), [ObjectNotice::Allocated(8)]);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        let original = world.object(8).unwrap().allocation;
+        let listed = world.object(8).unwrap().listed;
+        assert!(create(&mut world, 8, 0).is_empty());
+        assert_eq!(world.object(8).unwrap().allocation, original);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+
+        world.apply(&SessionEvent::ObjectsRemoved(vec![8]));
+        assert_eq!(world.released(8).unwrap().allocation, original);
+        world.apply(&SessionEvent::ObjectsNear(vec![8]));
+        assert_eq!(world.object(8).unwrap().allocation, original);
+        assert!(world.object(8).unwrap().listed > listed);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+
+        world.apply(&SessionEvent::ObjectDestroyed(8));
+        create(&mut world, 8, 0);
+        let recreated = world.object(8).unwrap().allocation;
+        assert!(recreated > original);
+        world.clear();
+        create(&mut world, 8, 0);
+        let after_clear = world.object(8).unwrap().allocation;
+        assert!(after_clear > recreated);
+        world.begin(7);
+        create(&mut world, 8, 0);
+        let after_begin = world.object(8).unwrap().allocation;
+        assert!(after_begin > after_clear);
+        world.world_load();
+        create(&mut world, 8, 0);
+        assert!(world.object(8).unwrap().allocation > after_begin);
+    }
+
+    #[test]
+    fn reuse_fifo_retirement_does_not_give_a_new_guid_the_old_allocation() {
+        let mut world = ObjectWorld::default();
+        create(&mut world, 8, 0);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        let old = world.object(8).unwrap().allocation;
+        world.apply(&SessionEvent::ObjectsRemoved(vec![8]));
+        assert_eq!(
+            create(&mut world, 9, 0),
+            [ObjectNotice::Destroyed(8), ObjectNotice::Allocated(9)]
+        );
+        let replacement = world.object(9).unwrap().allocation;
+        assert!(replacement > old);
+        assert!(world.released(8).is_none());
+        create(&mut world, 8, 0);
+        assert!(world.object(8).unwrap().allocation > replacement);
+    }
+
+    #[test]
+    fn notify_range_uses_original_visits_and_the_last_write_copy() {
+        let mut world = ObjectWorld::default();
+        create(&mut world, 8, 0);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        world.apply(&SessionEvent::ObjectValues {
+            guid: 8,
+            fields: ObjectFields::from_pairs(&[(10, 0), (11, 1)]),
+        });
+        world.apply(&SessionEvent::ObjectValues {
+            guid: 8,
+            fields: ObjectFields::from_pairs(&[(11, 2)]),
+        });
+        let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+        assert!(matches!(
+            notices.first(),
+            Some(ObjectNotice::FieldVisit { index: 10, .. })
+        ));
+        let anchors: Vec<_> = notices
+            .iter()
+            .filter_map(|notice| match notice {
+                ObjectNotice::Field { index, notify, .. }
+                | ObjectNotice::FieldVisit { index, notify, .. } => {
+                    assert_eq!(notify.edge(10), None, "unchanged low word is not an edge");
+                    assert_eq!(notify.edge(11), Some((1, 2)));
+                    Some((*index, notify.first_changed_visit(10..14)))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(anchors, [(10, Some(10)), (11, Some(10)), (11, Some(11))]);
+    }
+
+    #[test]
+    fn shown_create_visits_an_unchanged_low_word_before_the_changed_high_word() {
+        let mut world = ObjectWorld::default();
+        create(&mut world, 8, 0);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        create(&mut world, 8, 1);
+        let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+        assert!(!notices
+            .iter()
+            .any(|n| matches!(n, ObjectNotice::CreateHook(_))));
+        let anchor = notices.iter().find_map(|n| match n {
+            ObjectNotice::FieldVisit {
+                index: 10, notify, ..
+            } => Some(notify),
+            _ => None,
+        });
+        let anchor = anchor.expect("all-fields create notify visits the low word");
+        assert_eq!(anchor.first_changed_visit(10..14), Some(10));
+        assert_eq!(anchor.edge(10), None);
+        assert_eq!(anchor.edge(11), Some((0, 1)));
+        assert_eq!(
+            notices
+                .iter()
+                .filter(|n| matches!(n, ObjectNotice::Field { .. }))
+                .count(),
+            1,
+            "visits never masquerade as changed descriptor values"
+        );
     }
 }

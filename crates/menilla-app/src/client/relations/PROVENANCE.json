@@ -1,0 +1,58 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Complete source relation predicates and descriptor/selection gates, borrowed canonical live UnitRelations/RelationQuery adapter; no copied frame RelationSnapshot in production.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde",
+    "crates/benilla-app/src/target/relations/tests.rs": "fa0bf88cfe93301ba9ad6e0183f4b320fee477c3b4c091b21f4b01a3c5173623",
+    "crates/benilla-app/src/target/relations/fixture.rs": "587ded244e1fc682f02b0d3a51324b1cbed8e526892bd6f57f210062cd4b2fc0",
+    "crates/benilla-app/src/target/price_discount.rs": "4b80cef290eb80f8628fbc6867252f275f84a50d458bfe98f387a5621373d5c1",
+    "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea",
+    "crates/benilla-app/src/ui_unit.rs": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27",
+    "crates/benilla-ui/src/script/unit/relations.rs": "39da52395a171b87429834125fa691ff888fab512fc1b3a5ac6c351744eb5433"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/relations.rs": "c76881b8f59f6ba0298cea5803848c8570a811460ec0c3a52bc0966c75ffdb7b",
+    "crates/menilla-app/src/client/relations/fixture.rs": "d03727baabb4957058228547007d0e6a6214d3b2bb74533922e6999acbb00739",
+    "crates/menilla-app/src/client/relations/live_tests.rs": "2c3228ee8054b3e87847fca33a2df62e9719d9ed61598f8e725c16c518bd453e",
+    "crates/menilla-app/src/client/relations/tests.rs": "3bc9ec7aa1b2cfa0a5e041d816d852e561f3c2f962787bfb95ebba074eaa0e27"
+  },
+  "preserved_laws": [
+    "All source branches of reaction/controller/duel/party/reputation/template/persuaded, can_attack/can_assist/is_pvp/can_cooperate/can_interact and both_at_least_neutral are retained. Parameter order is not symmetric.",
+    "FactionCatalog is borrowed directly, replacing only the source Arc resource wrapper. Missing catalogs retain source neutral/failure paths. Reputations indexes remain 64-slot indexes; forced_rank remains keyed by faction id and the owning source documented clamp to seven is preserved.",
+    "ObjectFields replaces only the ObjectStore newtype; descriptor field getters, zero behavior and unit typemask are unchanged. Creature template ghost visibility reads the live NameCache by descriptor entry, not GUID bits.",
+    "LiveRelations keeps no actor/object/position copy. Each query resolves current canonical held units. Released objects never count as held even while their storage remains reusable.",
+    "Source SelfGuid is passed explicitly and may survive a worldport before a new active-player object. me() still requires its actual active object, while me_guid() falls back to the active object GUID as the owning source does.",
+    "held_reaction preserves source player-zero versus other-unit Neutral+1 before the active object, and player_reaction preserves zero until that object is present.",
+    "All 21 original relation test selectors are preserved, including four conditional installed-data cases. The owning ECS-only active-player identity test is adapted to ObjectWorld create/world_load transitions; it does not fabricate a SelfPlayer component state outside the canonical representation.",
+    "Test-only role fixtures keep Arc catalog ownership solely to retain original tests without cloning the catalog. Unused source test snapshot fixture methods were omitted; no snapshot is used by the production adapter."
+  ],
+  "integration_contract": {
+    "host": "Borrow ObjectWorld, NameCache, actual FactionCatalog, Reputations, source GroupRoster and real session SelfGuid at the call. answer_live handles RelationQuery; raw reaction is the source internal 0..7 scale. The original UI query/binding owns Lua conversions.",
+    "world": "Use held_reaction for UnitHeld/UnitState, player_reaction for reverse tooltip direction and the same Relations for ring/cursor/attack decisions; do not keep independent friendly/hostile approximations.",
+    "ingress": "Packet and synchronous verb owners update the same reputation/group/canonical descriptors before their source callbacks. This module does not consume SessionEvents or synthesize standings/party membership.",
+    "selection": "is_selectable, is_possessed_by, corpse_friendly and faction_group_mask retain source gates for root-owned SetSelection/picking. A working relation helper does not claim selection or click completion."
+  },
+  "validation": {
+    "selectors": [
+      "client::relations::tests",
+      "client::relations::live_tests"
+    ],
+    "original_relation_cases": 21,
+    "conditional_installed_data_cases": 4,
+    "new_live_adapter_cases": 2,
+    "boundaries": [
+      "No external server or account",
+      "Canonical hosted typed RelationQuery regression is not an OS-input or full target fixture",
+      "No GPU or complete client acceptance claimed"
+    ]
+  },
+  "remaining_owners": [
+    "Root host/world integration and Selection/SelectCommit/SelectDebt lifecycle",
+    "Reputations packet/list/synchronous verb owner and actual callback debts",
+    "GroupState/RosterCells/member/pet release facts and notification consumers",
+    "Posed pick/InputHost press arm, cursor/cast/trade/feed/loot/action/attack consumers"
+  ]
+}

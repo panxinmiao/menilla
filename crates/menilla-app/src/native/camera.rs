@@ -13,6 +13,7 @@ pub(super) struct FollowCamera {
     pub rig: CameraRig,
     collision: Option<(u64, CollisionWorld)>,
     followed: Option<u64>,
+    look_epoch: u64,
 }
 impl Default for FollowCamera {
     fn default() -> Self {
@@ -24,10 +25,18 @@ impl Default for FollowCamera {
             rig,
             collision: None,
             followed: None,
+            look_epoch: 0,
         }
     }
 }
 impl FollowCamera {
+    pub fn sync_look(&mut self, control: &crate::client::control::SelfController) {
+        let (epoch, sticky) = control.look_camera_state();
+        if self.look_epoch != epoch {
+            self.rig.apply_source_look_edge(sticky);
+            self.look_epoch = epoch;
+        }
+    }
     pub fn world_loaded(&mut self) {
         // Different worlds may reuse the same numeric geometry revision.
         // The wire handler already seats yaw; pitch and zoom remain live.
@@ -68,7 +77,7 @@ impl FollowCamera {
         let controller = session.controller();
         let controller = controller.borrow();
         let command = controller.command_word();
-        let (right, left) = controller.primary_buttons();
+        self.sync_look(&controller);
         let moving = record.animation_motion();
         let origin = menilla_assets::wow_to_myth(world.origin_wow());
         let feet = menilla_assets::wow_to_myth(pose.position) - origin;
@@ -77,7 +86,7 @@ impl FollowCamera {
             facing: pose.orientation,
             enabled,
             command,
-            look_held: right || left,
+            look_held: controller.is_looking(),
         });
         let camera_pose = self.rig.update_subject(
             CameraSubject {

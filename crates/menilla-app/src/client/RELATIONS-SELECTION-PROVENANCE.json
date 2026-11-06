@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P5 native relationship/reputation/group/selection composition, real synchronous Lua and native current-scene picking; bounded node, not a complete combat or WoW client.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/target/mod.rs": "644e8184345722ab19d8ebe18ad2342cd902dc52e3c84ce366edbf54b1aba2e2",
+    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde",
+    "crates/benilla-app/src/target/release.rs": "c24b0e12621218d1eece1a2d83c532abc90d5ca68803b2eb56ed7ef0d763a7fa",
+    "crates/benilla-app/src/target/arm.rs": "9cf2b970893e741a8a1768f46cde6794cc3c88ee21a04d4d7d87e6720d28c674",
+    "crates/benilla-app/src/target/click.rs": "e2e460795029afedf6c133aa4415e7987705c6c4bf9733f0b5e56e344d68e25f",
+    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/script_calls/world_click.rs": "5beb81706520cd4d1c59601ba9674cf1edf7fb5c9fc71dd0882fed6c975667ca",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/tutorial.rs": "bca7954397d5e8ab6795e79c3adb6e3b128d800e29a6230f3549561f775a0306",
+    "crates/benilla-app/src/net/reputations.rs": "635aa84a8dc1bcce1bfbde26b31f3fd4e5fe5e15843961de81e5b4a110cf9953",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/ui_unit.rs": "3cf53b72fff0c9558032d6929d98602d5fd580fc029d22a3f9e26e7f0439ad27",
+    "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea",
+    "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50",
+    "crates/benilla-app/src/ui_script/input.rs": "0b1cb608a8662dc03d2927567ce742c299469df022b677ed7468147fc2c0e5f1",
+    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/mod.rs": "1577468fd2ee50928140991686fb54c3cd71666b8aea0c1ff500a5f807ae4358",
+    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
+    "crates/menilla-app/src/client/reputation_host.rs": "6c2c30f04ac68128f84ca9707a4369c84632c9da2b9c4efbdb5b1d924f8ec6fe",
+    "crates/menilla-app/src/client/relation_host.rs": "d716c730c47aa4686b4b0ed0da7d2984faf3f7188974b65f99351734cf2b586b",
+    "crates/menilla-app/src/client/tutorial.rs": "17a4ef5fa4b7a8c33ff1d6678735972a636aa3ab1b2c03a1598e6beeb1ba684d",
+    "crates/menilla-app/src/client/selection_host.rs": "c127b4fb62acb790cef0e5455e78a4e0284273b4f310632195d91ca45ee3d6c6",
+    "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
+    "crates/menilla-app/src/client/world_input.rs": "cd854370b50e1d3c55068fbe216181b3f4b9307dfb7c5b36db8deaa2c387b39a",
+    "crates/menilla-app/src/client/world/mod.rs": "587ad8ce884aad8629cb05a65f0a2002c5212c5b3c8b960a3589c4358a16be7e",
+    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9",
+    "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
+    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
+    "crates/menilla-world/src/ui/mod.rs": "be63e5552cb5f42a93ead11fce884777d8b771be8686b5d85715aa8c2cb39347",
+    "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
+    "crates/menilla-app/src/client/world_input_tests.rs": "49ff38fc86cbb98c54f78d71073e957c575b7eee51d889a6713af5171514fee5"
+  },
+  "contracts": [
+    "All relationship getters read canonical objects, original catalogs and the shared reputation/group owners at the call; no secondary pose or friendliness store.",
+    "Original selection settlement re-lends the host at its Lua points and reads mutable words again after nested callbacks; the report queue has one monotonic order across tutorial and attack reports.",
+    "Canonical object allocation identities survive release/reactivation. NotifyContext records actual visited and changed dwords; FieldVisit carries no invented value change.",
+    "Party/raid phase views are immutable views of the actual staged owner, not held objects. Group-kept release and reattach quietly update the VM selection seat.",
+    "Reputation list mutations happen before their next source write, and notifications remain at packet end. Field relationship and name debts preserve their shared order.",
+    "Native press picking borrows the actual current Myth scene/camera; source skin palette, draw visibility, terrain/WMO pick geometry and M2 render geometry are used. A press is latched through release.",
+    "Native packet/OnUpdate click arms use the live frame clock and frame-tail real tracer; current-record arms settle before the record returns. No engine pointer outlives a scoped borrow.",
+    "Unit attack words clear with object destruction. Pet attack/process words retain their independent lifecycle; selection does not invent successful cast or loot ownership.",
+    "Absent consumers stay typed obligations and native audit counts include group and reputation. No real account, external server or writable installation is used by validation."
+  ],
+  "limits": [
+    "Full cast/action/aura/combat, right-click interaction, loot, trade/feed, quests and inventory remain separate owners.",
+    "Mouseover/tooltip, target ring/nameplate colours and gates, greeting/error speech and remaining group/reputation auxiliary consumers are not claimed complete.",
+    "Independent mounted models await their renderer; GameObject pick eligibility awaits its actual template/interaction owner. Current ordinary actor clicks admit resident published unit/corpse geometry.",
+    "No OS input or external server acceptance. Source TAB retains its documented Classic priority deviation.",
+    "Prior GPU/window/performance results are historical; they are not implicitly rerun by refreshing adapted hashes."
+  ]
+}

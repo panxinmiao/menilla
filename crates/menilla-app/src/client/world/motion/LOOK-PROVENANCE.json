@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual stock mouse binding Look calls, one canonical primary-command store and camera-mode metadata; synchronous freelook UI edges; physical-pixel press tracer and native frame-motion handoff. Additive to CONTROL-PROVENANCE.json, not a replacement for its earlier source kernels or validation.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd",
+    "crates/benilla-app/src/player/press.rs": "3e384674d00a80593b37893146f27d6015fda1fa65c53f91a8dde9313caf5383",
+    "crates/benilla-app/src/player/input.rs": "d3f5a73f9cfc6258d2d6ce9894fe9c05658beb7cf7a6fe9730ee92eceb2947bb",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53",
+    "crates/benilla-ui/src/script/input_verbs.rs": "56667941f247bfc6f834bc14d759fcb9532f2447af90db378371de9b6a648a3b",
+    "crates/benilla-ui/src/script/pointer.rs": "eaed19b552b439db1b058334722913908974bf125386e35fbb5c34e4fd564481"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/world/motion/control.rs": "d418a170a8e98971d402f7298589c5b10780d97b9d850023c6b256aa5c6c5239",
+    "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
+    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
+    "crates/menilla-app/src/client/world_input.rs": "cd854370b50e1d3c55068fbe216181b3f4b9307dfb7c5b36db8deaa2c387b39a",
+    "crates/menilla-app/src/client/world_input_tests.rs": "49ff38fc86cbb98c54f78d71073e957c575b7eee51d889a6713af5171514fee5",
+    "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
+    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9",
+    "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
+    "crates/menilla-world/src/runtime/camera_follow.rs": "163434246c389aec084d39ce964101ca3ae9544c781e593680940cacbfe57050",
+    "crates/menilla-world/src/runtime/camera_source/dynamics.rs": "a99677a907428d5ce1dccdbec7fac88078336fc1d28152da3a315c9f20ea9e36"
+  },
+  "preserved": [
+    "MouselookStart/Stop move the same TurnOrAction held bit as bound input and reuse the real SelfController input effects. A changed first primary enters freelook; the second primary does not enter another mode, and both-button handoff remains the existing controller owner.",
+    "A bound Stop records whether it cleared that primary before its subsequent MouseRelease. Only a changed last-primary release leaves freelook and writes sticky. A Stop that cleared no bit cannot end a toggled session. A bit held across a toggle leave cannot manufacture another rise.",
+    "ToggleMouseMove changes camera mode without inventing a held mouse command. Its leave disarms the click. Source word_held excludes FEAR alone and retains pending pitch and streamed movement emitter latches through the actual controller swim/wire state.",
+    "LookSession stores only source camera-mode/edge/sticky metadata. Canonical body pose and descriptors remain in ObjectWorld; no writable pose simulation or renderer pointer is retained.",
+    "The host publishes source freelook entry immediately: nameplate mouse disabled, mouseover cleared, world mouseover unpublished and WorldFrame focused. Leave enables nameplate mouse and requests pointer repick. FreelookQuery reads camera mode; IsMouselooking reads the actual TurnOrAction bit.",
+    "Native grabs the cursor from actual camera mode, not primary-button OR. The camera consumes one changed look epoch to stop current source yaw/bias flights and apply sticky. Body mouse handoff remains gated by the real right primary.",
+    "One scoped physical-pixel projection supplies the press ray and world-point reconstruction. Candidate order uses canonical listed order, source unit halo alive priority uses signed health rather than visual feign/stand-dead state, and source targeting word remains genuinely empty until a migrated cast owner can write it.",
+    "UI Release reads this frame raw requested camera travel before the look phase; the still-armed click is charged once after UI pump, then frame-tail settle uses zero additional travel. Engine frame-input reset separates later OS records from that charged frame. Release consumes its stored press and does not invoke the tracer again."
+  ],
+  "validation": {
+    "selectors": [
+      "client::world::motion::control::look::tests",
+      "client::world_input::tests::installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_click_clears"
+    ],
+    "look_cases": 3,
+    "installed_generated_gpu_cases": 1,
+    "contracts": [
+      "scripted and bound primaries share one store; last release sticky and both-button handoff",
+      "unchanged Stop cannot end toggled camera mode; first real primary takes it over",
+      "toggle leave disarms without clearing held input; duplicate held start does not re-enter; FEAR/pitch/stream latches use source word_held",
+      "real StockUi physical events at DPI=2 trace the posed rendered model once at press; real camera movement clears its GPU pixels before release, while release still selects that original allocation; next empty click deselects and synchronous Lua target signals observe both commits"
+    ],
+    "limits": [
+      "Installed fixture injects native WindowEvent values; it is not OS-device acceptance.",
+      "The generated render fixture loads one real stock VM and a real tiny skinned model, not an installed whole map or external server/account."
+    ]
+  },
+  "boundaries": [
+    "Saved views, timed pitch/yaw view channels, MoveView axes, zoom/sheath commands and the wider camera/world-entry pipeline retain their respective existing owners; this Look entry does not claim full camera parity.",
+    "Passive hover UPDATE_MOUSEOVER_UNIT/cursor/tooltip/nameplate publication and cast targeting-word writers remain distinct owners. GameObject template interaction eligibility and right-click/cast/item/corpse actions are not inferred from rendered geometry.",
+    "Current actors publish merged body/worn geometry; separate mount display roots are still absent. Geometry-level same-GUID multi-root support does not claim mount presentation is complete.",
+    "SourcePickState world-occlusion refresh now preserves logical sticky picks on a same-scene geometry revision and resets only on a scene change; see runtime/source_picking.PROVENANCE.json for its actual kernel/GPU gate.",
+    "No external network/account, complete OS-input session, performance or full-client parity acceptance is claimed."
+  ]
+}

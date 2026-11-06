@@ -13,7 +13,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/names_watch.rs": "9e8e385e5cd878309283a38d17d99565b7e25c3902c0f8539eeba8e313d0dfc6",
     "crates/menilla-app/src/client/names_watch/tests.rs": "ad29bf4ba30f5861f57c8b1818d7308291cde6c0d09c72ce8f7840fff102a2c7",
-    "crates/menilla-session/src/world/objects.rs": "85ce5fe5f9c2f5682c682944e6aa35916312dd2694b18ddf51c26264a3222127",
+    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc"
   },
   "source_addresses": [
@@ -66,5 +66,12 @@
       "raw roster cache identity remains independent of the displayed/selected character and realm CVar; actual periodic WDB save retains the raw response body and the raw-roster realm header"
     ],
     "acceptance_boundary": "No GPU rendering, external network/server, OS input or full-client parity acceptance is inferred from these headless CPU and installed-MPQ session tests."
+  },
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-session/src/world/objects.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
   }
 }

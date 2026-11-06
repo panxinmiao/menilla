@@ -667,14 +667,29 @@ impl<H: UiHost> StockUi<H> {
         }
     }
     pub fn on_event(&mut self, event: &WindowEvent, scale: f64) -> bool {
+        self.on_event_with(event, scale, |script, host, dispatch| {
+            script.hosted(host, dispatch)
+        })
+    }
+    /// Lend a caller's scoped input audience alongside the original host. A
+    /// native scene picker can borrow the actual scene for this OS record,
+    /// without storing an engine pointer or replaying a later frame's hover.
+    pub fn on_event_with(
+        &mut self,
+        event: &WindowEvent,
+        scale: f64,
+        run: impl FnOnce(&mut UiScript, &mut H, &mut dyn FnMut(&mut UiScript) -> bool) -> bool,
+    ) -> bool {
         self.set_window_scale(scale);
         self.sync_source_cvars();
         if !self.visible {
             return false;
         }
-        let taken = self
-            .script
-            .hosted(&mut self.host, |s| self.input.event(s, event, self.size));
+        let input = &mut self.input;
+        let size = self.size;
+        let taken = run(&mut self.script, &mut self.host, &mut |script| {
+            input.event(script, event, size)
+        });
         self.errors.extend(self.script.take_errors());
         self.errors.extend(self.input.take_errors());
         if std::env::var_os("MENILLA_UI_INPUT_TRACE").is_some() {

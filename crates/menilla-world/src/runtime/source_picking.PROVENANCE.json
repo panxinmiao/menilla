@@ -1,5 +1,5 @@
 {
-  "upstream_commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "upstream_commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
   "sources": [
     {
@@ -12,7 +12,11 @@
     },
     {
       "path": "crates/benilla-world/src/collision.rs",
-      "sha256": "d54fb2200ec58b224ca772dad4e5129c5844925326aa7fd41596b5fabdf5c1fa"
+      "sha256": "db79988a2d1f7ff0395ba00e28d8a01a96f7a8ad5793632274add4c3fb685145"
+    },
+    {
+      "path": "crates/benilla-world/src/interact/mod.rs",
+      "sha256": "4b018a712ca43215c61ffac874dd66888b10d437641b13f67f3c1e0514879aa3"
     }
   ],
   "functions": [
@@ -29,22 +33,57 @@
     "0x480eb4",
     "0x69c0f0"
   ],
-  "adapter": "Resident DecodedModel streams, generational Myth node/palette links, existing CollisionWorld body BVH; screen pixels use same-frame unjittered camera projection. A Weak-validated shared model sphere cache performs conservative ray rejection before collecting cold instance node/bone links; absent or incomplete source bounds bypass this optimization.",
+  "adapter": "Resident decoded Myth streams and borrowed PublishedModel raw WoW render batches; actual Scene skin bindings, inverse binds, per-batch affine palettes and generational roots. WorldView publishes source camera projection and read-only canonical-guid/facts adapter. The retained world trace contains ADT/WMO walking faces, while static map-doodad occlusion uses only drawn opaque render geometry.",
   "preserved": [
-    "two-sided exact triangle test before normal-inflated retry",
-    "authored sequence sphere broad phase",
-    "sticky and alive/dead/interactive halo ranking",
-    "strict nearer world trace rejects the chosen object",
-    "hidden roots and batches are not selectable",
-    "static map-doodad opaque render batches occlude; their collision hulls do not",
-    "unit exact/halo then GameObject exact/conditional halo; separate sticky caches preserve fixed upstream split-host behavior"
+    "Source exact triangles precede the one-model-unit normal-inflated retry; nearest exact hit ignores priority, halo ranks sticky owner then source alive/dead/corpse/object priority and distance.",
+    "Every model root for a logical GUID receives sticky priority; separately supplied body/worn/mount roots retain independent batch indices and shared owner identity. Mounted candidates bypass both conservative and playing body spheres.",
+    "Unit/player/corpse lane precedes GameObject exact and conditional halo; only a graded unit target suppresses the GO halo, while corpse/refused slots do not. The nearer refused hit remains the nearest result and prevents behind-object selection.",
+    "Corpse priority is source lootable 2, else 0; it occupies the unit lane but never receives the normal unit selectable refusal.",
+    "A strictly nearer world hit rejects a lane result; ties keep the object. Returned world distance and press-time projection/ray support actual source point/ray consumers.",
+    "Actual node/mesh visibility and ancestor gates select drawn parts. Posed mesh queries read Scene skin_binding and Skeleton inverse_bind_matrices with current local affine overrides, including billboard/parent-frame bones and detached bind semantics.",
+    "Native billboard vertices remain in full model coordinates; no detached-card pivot subtraction or missing billboard skinning is applied.",
+    "WorldView static doodad roots and their exact published source batches are paired using actual placement model_keys/colliders. Raw source coordinates are transformed through the exact WoW-to-Myth basis; no physical M2/GO hull is used for pick occlusion.",
+    "Terrain and WMO walking source faces form a revision/scene-keyed pick cache. Water and camera-only WMO triangles stay outside the pick body audience.",
+    "Pending redress picks the old currently rendered model; source Arc/weak identity invalidates instance links when the actual decoded publication changes. Candidate/root-set changes invalidate nested-part links without discarding logical sticky identities.",
+    "The previous public Candidate/PickState::pick entry remains available; the policy-aware source path adds corpse, grading, multiple roots, published static streams and full lane outcomes."
   ],
   "deviations": [
-    "Without a passive source sequence reader the broad phase conservatively unions authored source sequence spheres and bind geometry bounds; it cannot reject a valid known pose.",
-    "No network target-word or faction grading: the host supplies its admitted IDs and gameplay interaction facts."
+    "Without a passive source sequence reader the decoded broad phase conservatively unions authored sequence spheres and bind bounds; an absent sphere bypasses rejection. Published static geometry uses no fabricated animated bind-box broad rejection.",
+    "Canonical target-word/faction/possession/self/GO-type admission and IsSelectable facts are supplied by the app callback. This world adapter does not duplicate descriptors or import menilla-session.",
+    "The current actor renderer publishes merged body/19-slot worn geometry but no separate mount display graph. The kernel and explicit additional-root API support real multi-root owners; the adapter does not invent absent mounts or claim their rendering is complete.",
+    "Screen pixels are physical; native DPI conversion and the actual press/hover/TAB callback placement remain app-owned. Right-click/cast/corpse actions are not inferred from a geometry hit."
   ],
   "replaced_game_files": [
     "crates/survivors_client/src/presentation/wow_world/picking.rs"
   ],
-  "validation": "Retained moving-camera fixture moved to the provider; extended existing collision fixture to distinguish two-sided mouse occlusion from one-sided walking and exclude water. Execution recorded by the consumer node."
+  "validation": {
+    "selectors": [
+      "runtime::source_picking::tests",
+      "runtime::source_picking::contract_tests"
+    ],
+    "existing_cpu_cases": 1,
+    "new_cpu_cases": 2,
+    "new_ignored_gpu_cases": 1,
+    "contracts": [
+      "same-frame moving-camera unprojection",
+      "sticky identity across distinct nested model roots with separate batch streams",
+      "refused/corpse versus graded-unit GO halo and nearest refusal blocking",
+      "actual generated skinned billboard GPU pixels versus decoded and published-static ray hits, then current affine pose change before transform propagation"
+    ],
+    "boundary": "No external network/account, OS-input, mount renderer, target-word policy, gameplay action or full-client-parity acceptance is claimed."
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/runtime/source_picking.rs": "fe9b1c09f121a0471a78c1de8cb87b0c2770f57181351f6d7c617589bddd29b6",
+    "crates/menilla-world/src/runtime/source_picking/contract_tests.rs": "a6526bbd86deec7ff907dd0ab9f1dec2650cd4c906f63c8022f6f3b30a0f5a20",
+    "crates/menilla-world/src/presentation/actors/picking.rs": "ca55acd59151e3bfb7852e40c522e3c574179ef6a4ce1bff44755aff3bb96929",
+    "crates/menilla-world/src/presentation/actors.rs": "e6e0c3433a8756099a84bc3e4273a90eb387c616758800cb4b91b2aec95de003"
+  },
+  "upstream_diff": "git diff 03b99f4..63167449: target/hover.rs and interact/pick.rs are byte-identical; collision.rs changes only camera prose. The world adapter now implements previously unbound source lane/part mechanisms; a baseline pin alone was not treated as proof.",
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors/picking.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  }
 }

@@ -82,7 +82,7 @@ the server-confirmed VM/roster rename.
 
 This module supplies an integrated session and world-entry core, not a second
 native window or a finished full client. The full field-watch/lane inventory,
-spell/action/aura/window arrival legs, selection/relations, cache query families,
+spell/action/aura/window arrival legs, remaining cache query families,
 macro/layout readers, durable chat channel/write ownership, addon discovery and
 per-addon saves remain separate owners. The native launcher composes the source
 self/remote controller, world loading, camera and Myth actor presentation; their
@@ -124,3 +124,9 @@ and descriptor teardown before shutdown events and saved-state publication. Its 
 no network workers or environment credentials. Run it explicitly with
 `MYTH_WOW_DATA` and `--features native-client -- --ignored`; it does not prove
 GPU presentation, native input or a live server session.
+
+The next node binds live relations, reputation/group data, source selection
+continuations and native press-time picking. See `RELATIONS-SELECTION-PROVENANCE.json`
+for its contracts and the
+still-unbound spell, interaction and presentation owners. It supersedes older
+phase-3/4 statements that all selection/relations/group reads are unbound.

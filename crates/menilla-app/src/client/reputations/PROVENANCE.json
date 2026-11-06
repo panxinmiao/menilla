@@ -1,0 +1,49 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "One shared 64-slot source reputation/forced-reaction store, live FactionQuery/ReputationBook reads, original reputation packet mutations and synchronous reputation verbs.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/reputations.rs": "635aa84a8dc1bcce1bfbde26b31f3fd4e5fe5e15843961de81e5b4a110cf9953",
+    "crates/benilla-app/src/net/reputations/log.rs": "9d0c938a4eb3f8ea1382791bc6a86f3cd2f6ae7dee68e7f237f56b23224628cb",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/net/session/reputation_tests.rs": "8b11450ea0de8e8c3f36a470eac5d19646027f50cc8c898e2c309b470cecc8c2",
+    "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50",
+    "crates/benilla-app/src/ui_reputation_call_tests.rs": "7220250491c828a2fed1b88b5c79f6b99a62066da764da23d80fc82fd015e650",
+    "crates/benilla-app/src/combat_log/chat.rs": "caefac8c7f8bca66caa8aa8f12c246651b4325785f3c47543242e82d79e4ae48",
+    "crates/benilla-ui/src/script/reputation.rs": "079b1c89a526016b713fd68b1c6b7346de65f30e849f8ac327cb806f4d9f39f7",
+    "crates/benilla-formats/src/factions.rs": "6b8f52ce546cefa9180f20b9d10bbe4d2e25f3f0282dd36e78e4ce5dad8ca9b1"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/reputations.rs": "c9a34568116305069bf06529917c2e90cd5a449371e155c6b32d817e6a1346eb",
+    "crates/menilla-app/src/client/reputations/event.rs": "5943795a12b2e5a711305783b2879fdeabc00f018898b3ee1ad8c8229f276f8e",
+    "crates/menilla-app/src/client/reputations/live.rs": "1efca7890e25884aad83a0091776a464e077e5dd33977eef75393c1b114cdc21",
+    "crates/menilla-app/src/client/reputations/tests.rs": "4fb8d07b013b883ce5d397544ffeb49fb5f04aab3d1a20b9f039f428184b2d91"
+  },
+  "interface": {
+    "store": "Reputations Default+Clone shares the actual Arc slots and forced table. slot/flags/standing(usize), set_slots/set_flags/set_standing/set_forced, forced_rank(factionu32), forced(), tear_down(). from_slots/empty retained for source behavior tests.",
+    "event": "event(&SessionEvent, Option<&FactionCatalog>, Option<PlayerFacts>, emit:FnMut(ReputationDebt))->bool. Invoke on a shared-handle clone outside any SharedState RefCell borrow. Consume each List immediately before the next store write; queue UpdateFaction and reaction notices for this packet end. Unimplemented real consumers return explicit debts rather than fabricated events.",
+    "call": "apply_call(ReputationCall, Option<PlayerFacts>, &Sender<ClientCommand>, emit)->Option<CallTail>. Sends actual wire commands inside the call; host returns the source VM tail. NotInCombat debt must be handled at the synchronous input-error place. A closed command owner produces explicit SendFailed debt.",
+    "live": "PlayerFacts::read(&canonicalSelfFields), then live::answer_live for original FactionQuery/ReputationBook, or faction/book/faction_standing/faction_standings/slot_rank helpers. Do not substitute char-enum race/class or rendered actor state."
+  },
+  "behavior": [
+    "Exactly 64 source slots, out-of-range reads zero and writes drop; Initialize replaces all and zero-fills the remainder. Forced table replaces whole, first matching faction row wins, clones read changes live. Teardown zeros both tables only at session end, never an ordinary worldport.",
+    "Wire standing excludes the DBC base. Pane rows require source slot_for race/class membership; faction_standings retains wire standing with zero base even when the pane excludes a faction. Book rows sort by faction ID; watched ties choose the lowest faction ID. Source rank bounds and optimistic flag semantics remain unchanged.",
+    "Visible emits the adder and first-contact rank line before writing VISIBLE, then sorts and signals once only when newly listed. AtWar copies only wire bit 0x02, edits without sorting and signals once even unchanged or invalid.",
+    "Delta is processed entry by entry: standing stored; only entry zero can queue its change line with old flags; first listing/rank line before flag write; rank-based AT_WAR write and later existing-row rank line. Hidden suppresses chat/reveal but not rank/reaction latches. Missing player/catalog skips rank rule; a slot with no faction is Neutral.",
+    "Delta always bumps questgiver reask and emits a final list op and UPDATE_FACTION, even for empty/invalid entries. Changed flags add one sort signal; changed rank requests quest-log rebuild and player reaction refresh once per message. Actual held level as signed i32 >=10 triggers reputation tutorial.",
+    "Native ingress does not batch reputation mutations ahead of their consumers: handler emit preserves intermediate store reads and packet-end callbacks finish before the next packet. Therefore the Bevy rewind/log staging is replaced by this explicit execution contract; deferring List debts until event returns violates it and is not supported.",
+    "AtWar refuses in combat without send/write; PEACE_FORCED clears the local requested-war bit but still sends the asked war bool. Inactive writes immediately then returns the real VM sort/signal tail. Watch requires held self and compares its actual watched descriptor field without optimistic mutation."
+  ],
+  "validation": {
+    "static": "rustfmt +1.98.1 --edition 2021 --config skip_children=true and scoped diff check passed. No Cargo by this agent.",
+    "cpu": "PENDING root central client::reputations::tests (9 behavioral tests, including an actual hosted Lua verb/live-read check).",
+    "integration": "PENDING root NativeSession/ClientHost/catalog and packet-lane integration. No GPU or live-account acceptance claimed."
+  },
+  "remaining_boundaries": [
+    "Actual chat/combat-faction log, questgiver reask, quest-log rank refresh, reaction sweep, tutorial and synchronous input-error consumers are emitted as typed debts. Missing consumers must remain unbound, not treated as successful no-ops.",
+    "FactionCatalog loading, canonical held-self selection, per-packet UPDATE_FACTION dispatch and live host wiring remain root-owned. The shared engine-independent pane/Lua types are reused without editing benilla-*.",
+    "The no-Bevy direct handler execution contract must consume List operations at their original write position. It does not provide a general replacement for all upstream stamped lanes or claim unrelated callback systems are ported.",
+    "No full-client completion, GPU presentation, OS-input or external-server/account acceptance is established by these scoped checks."
+  ]
+}

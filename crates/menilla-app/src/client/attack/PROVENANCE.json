@@ -1,0 +1,57 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Selection melee attack state/seam: actual Engaged and AttackStopInFlight words, possessed pet latch, source StartAttack/StopAttack descriptor and target gates, ordered real wire sends and explicit unbound cast/loot/animation effects.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830",
+    "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5",
+    "crates/benilla-app/src/creature_anim/impact.rs": "bdc0ec2400474fc5f0dcee13c4df2433b9bb2f5dc70f8c73bdf9101d10925063",
+    "crates/benilla-app/src/player/posture.rs": "99aa5fb8b47b008739ba9a8aa6ed8d2af5dda102f922f51185fc654cb5ba741c",
+    "crates/benilla-app/src/player/state.rs": "c247a4adabe1602d879a5c960bf7d5a7dbb01701c3d09e4088d955b2f76ff1c2",
+    "crates/benilla-app/src/tutorial.rs": "bca7954397d5e8ab6795e79c3adb6e3b128d800e29a6230f3549561f775a0306",
+    "crates/benilla-app/src/ui_pet/mod.rs": "4b820bd254b5ec0a1c38bae23acb99f14a9603a0ea770a71b33cb58d0665ee17",
+    "crates/benilla-app/src/ui_pet/drain.rs": "74025b638c0e715a64de08f47a8dc3fe40ac2f74173b6995f6c22c92ad243d1b",
+    "crates/benilla-app/src/ui_pet/net.rs": "9c2cc2631980e3d2d6e64afc17b6273c0332e04a57d90d1cce57c1b6e6a5464a",
+    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/attack.rs": "b5120c82da358a4f59172edc6b16a74fe361f25562134cb42ffb8e4db24c1a8c",
+    "crates/menilla-app/src/client/attack/cast.rs": "d9b93db6d4bce4a4a363831524e6026e52f0687b45922b197cad21d6ceab73a8",
+    "crates/menilla-app/src/client/attack/tests.rs": "46e332f5098d5bfff0ccb48ed635961a3c9a4895b9f4df0faeb80308d1c1e68e"
+  },
+  "interface": {
+    "AttackState": "Default; event(&SessionEvent,&ObjectWorld,emit)->bool for actual AttackStart/Stop; attack_target/engaged(guid); notice(Allocated/Destroyed) clears a real lifetime, released/reactivated retain; died(guid), reset(); pet_guid(rawPetSpellsGUID) clears PetAttackLatch only on GUID change.",
+    "AttackSeam": "state/objects/commands/casts/emit borrowed for one synchronous source step; player_is_charmed, engaged, start_gate, close_loot_on, stop_head, stop_send, stop_save, start_head, start_tail, start, call_pet_off. Emit collects typed debts and does not run Lua under state borrow; Selection settles tutorials and cast callbacks at source signal points.",
+    "continuations": "StartTarget::{Unheld,Refused,Attackable}; StartHead::{Go,Returned,Stop(StopTail)}; opaque Copy StopTail carries actual self GUID from stop_head. stop_send returns Option<bool>: None is missing queued-slot owner, not a known empty slot. Selection bool adapter may advance only while retaining that explicit unbound debt, and must not claim the cast leg completed.",
+    "AttackCast": "precast returns Known(None/Some(PrecastFacts)) or Unbound; cancellation/busy/auto-repeat methods report whether their actual owner handled the leg. UnboundCast declares missing capability. Global saved-cast cancellation takes no actor and is still owed if the player disappears between signal points."
+  },
+  "behavior": [
+    "Server AttackStart updates only a held attacker and then owes its self combat edge. AttackStop clears its target/stop word, owes pending swing text flush, then self leave-combat edge. AttackTargetChanged exposes the actual Engaged word to missing animation/ready-idle consumers rather than synthesizing combat animation.",
+    "Local StopAttack early-outs unless a held self is actually engaged. Its Food/Drink tutorials use the real canonical signed-ratio LowVitals helper in source order. The send issues AttackStop and sets stop-in-flight before queued-slot cancellation; Engaged remains until server echo/death, and the saved cast cancel is a later separate leg.",
+    "Local StartAttack silently returns for pacification/control loss or unheld target, while a refused held target runs the real stop head. Known ranged precast cancels first; stand-up uses source descriptor/precast gates and sends before swing. Start tail skips everything for interrupt flag0x8; otherwise sends Swing only if not engaged or stop-in-flight, stores the target immediately, then sheath/busy/auto-repeat effects.",
+    "Unknown precast is not known empty. UnboundCast produces a precise missing-operation debt and does not guess past conditional start gates. Determinate stop packets still send and leave explicit queued-slot/save debts. This is a real packet/state owner with an explicitly incomplete spell continuation, not full combat adaptation.",
+    "Possessed pet call-off reads PLAYER_FARSIGHT plus the shared source is_possessed_by comparator over canonical fields. It sends the real latched bar GUID and lowers it, returning bool for the selecting caller PET_BAR_UPDATE. Ordinary pet attack-latch arming remains the future validated pet-press owner.",
+    "Source Entity lifetime is represented by canonical GUID plus the actual Allocated/Destroyed boundaries; no rendered root or duplicate pose owns attack identity. New allocation and actual died() clear the old word; ordinary release/reactivation retains it. pet_guid reflects only its own source latch metadata, not a completed PetBar store."
+  ],
+  "validation": {
+    "static": "rustfmt +1.98.1 --edition 2021 --config skip_children=true and scoped diff check passed. No Cargo by this agent.",
+    "cpu": "PENDING root central client::attack::tests: 7 behavioral tests use real canonical ObjectWorld creates/server attack packets, source descriptor gates, actual channel sends, explicit unknown-cast behavior and possessed-pet fields.",
+    "integration": "PENDING root SelectionSeam/NativeSession/ClientHost binding. No GPU or live-account/full-combat acceptance claimed."
+  },
+  "remaining_boundaries": [
+    "CastCore, precast lifecycle, queued spell slots/saved cast, spell cooldowns/reports and auto-repeat remain unbound. Known cast fixtures test the extracted source contract but do not supply a production spell owner. Missing operations remain typed debts; no false/None value is labeled complete combat.",
+    "LootState/Items close is unbound and emits LootCloseUnbound. No guessed loot source or LootRelease is sent. Reaction/selection/cursor correctness retains the separate source owners.",
+    "Posture local apply, sheath driver, pending swing impacts/combat chat edges and Engaged animation consumers remain explicit typed debts until native consumers bind them. Sending a swing does not establish full visible combat feedback.",
+    "Root must feed actual object lifetime/death/session-end boundaries and the actual changed PetSpells GUID; this module does not claim full pet book or death-handler migration.",
+    "No Bevy, source benilla-* modification, full spell/combat adaptation, GPU presentation, OS-input or real-account/server acceptance is included in this scoped owner."
+  ],
+  "p5_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/attack.rs"
+    ],
+    "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  }
+}

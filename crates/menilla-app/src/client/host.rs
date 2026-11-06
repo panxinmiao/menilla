@@ -17,6 +17,12 @@ pub enum HostAction {
     Glue(benilla_ui::script::GlueRequest),
     Unbound(ScriptCall),
     Control(super::world::motion::control::ControlEffect),
+    SoundCue(&'static str),
+    ReactionColour(u64),
+    MessageSound(&'static benilla_ui::messages::MessageRecord),
+    Attack(super::AttackDebt),
+    SelectionBoundary(super::SelectionBoundary),
+    ClickBoundary(super::selection_click::ClickBoundary),
 }
 
 pub(super) struct SharedState {
@@ -32,11 +38,47 @@ pub(super) struct SharedState {
     pub account_data: Rc<RefCell<super::account_data::AccountData>>,
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
     pub names: super::names::NameCache,
+    pub reputations: super::reputations::Reputations,
+    pub group: super::group::GroupState,
+    pub group_view: Option<super::group::GroupView>,
+    pub group_roster: super::group::GroupRoster,
+    pub tutorials: super::tutorial::TutorialState,
+    pub selection: super::selection::Selection,
+    pub attack: super::attack::AttackState,
+    pub selection_reports: super::selection_host::Reports,
+    pub selection_cursor: super::selection_host::SelectionCursor,
+    pub tab_history: super::selection::TabHistory,
+    pub last_enemy: super::selection::LastEnemy,
+    pub world_elapsed: f64,
+    pub tab_projection: Option<Rc<dyn super::selection::TabProjection>>,
+    pub click: super::selection_click::ClickState,
+    pub hover_guid: Option<u64>,
+    pub interaction_guid: Option<u64>,
     pub errors: Vec<String>,
     pub commands: crossbeam_channel::Sender<menilla_session::ClientCommand>,
 }
 
 impl SharedState {
+    pub fn relations<'a>(
+        &'a self,
+        catalogs: &'a ClientCatalogs,
+    ) -> super::relations::LiveRelations<'a> {
+        super::relations::LiveRelations {
+            objects: &self.objects,
+            names: &self.names,
+            factions: Some(&catalogs.factions),
+            reputations: &self.reputations,
+            roster: Some(&self.group_roster),
+            self_guid: self.objects.self_guid(),
+        }
+    }
+
+    pub fn reputation_player(&self) -> Option<super::reputations::PlayerFacts> {
+        self.objects
+            .active_player()
+            .and_then(|guid| self.objects.object(guid))
+            .map(|object| super::reputations::PlayerFacts::read(&object.fields))
+    }
     /// The accepted VM write reaches the registry and the realmlist callback before
     /// Lua resumes. Other callbacks remain explicit requests for their real owner.
     pub fn sync_cvars(&mut self, script: &mut UiScript) {
@@ -63,7 +105,56 @@ pub struct ClientHost {
     pub(super) shared: Rc<RefCell<SharedState>>,
     source: SourceHostState,
     unavailable: u64,
-    catalogs: Rc<ClientCatalogs>,
+    pub(super) catalogs: Rc<ClientCatalogs>,
+}
+
+pub(super) fn trigger_tutorial(script: &mut UiScript, shared: &Rc<RefCell<SharedState>>, id: u32) {
+    let published = shared.borrow_mut().tutorials.fire_now(id);
+    if let Some(published) = published {
+        super::tutorial::fire_published(script, published, |cue| {
+            shared.borrow_mut().actions.push(HostAction::SoundCue(cue));
+        });
+    }
+}
+
+/// The source keyed error surface: keep the call's input context and suppress
+/// empty UI text. Message audio is owed separately to its real sound owner.
+pub(super) fn display_key(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    key: &'static str,
+) {
+    use benilla_ui::{messages::MsgKind, script::ScriptValue};
+    let record = benilla_ui::messages::by_key(key);
+    if let Some(record) = record {
+        shared
+            .borrow_mut()
+            .actions
+            .push(HostAction::MessageSound(record));
+    }
+    let text = script
+        .lua()
+        .globals()
+        .get::<String>(key)
+        .unwrap_or_default();
+    if text.is_empty() {
+        return;
+    }
+    let event = match record.map_or(MsgKind::Error, |r| r.kind) {
+        MsgKind::Info => "UI_INFO_MESSAGE",
+        MsgKind::Error => "UI_ERROR_MESSAGE",
+        MsgKind::Chat => {
+            shared
+                .borrow_mut()
+                .actions
+                .push(HostAction::Unbound(ScriptCall::DisplayError(key)));
+            return;
+        }
+    };
+    let input = script.input_events();
+    script.with_input_events(input, |script| {
+        script.fire_event(event, vec![ScriptValue::Str(text)])
+    });
 }
 
 pub(super) fn control_effects(
@@ -93,6 +184,20 @@ pub(super) fn control_effects(
 }
 
 impl ClientHost {
+    fn look_edges(&mut self, script: &mut UiScript, edges: super::control::LookEdges) {
+        if edges.disarm_click {
+            self.shared.borrow_mut().click.disarm();
+        }
+        if edges.entered {
+            script.set_nameplate_mouse(false);
+            script.set_unit("mouseover", None);
+            script.publish_world_mouseover(None);
+            script.focus_world_frame();
+        } else if edges.left {
+            script.set_nameplate_mouse(true);
+            script.repick_hover();
+        }
+    }
     /// The render callback reads the same object store as this synchronous VM.
     pub fn objects(&self) -> std::cell::Ref<'_, menilla_session::world::ObjectWorld> {
         std::cell::Ref::map(self.shared.borrow(), |state| &state.objects)
@@ -110,6 +215,30 @@ impl ClientHost {
 
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
+        if self.click_call(script, &call, None) {
+            return Some(Box::new(|_| {}));
+        }
+        if self.selection_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Tutorial(call) = &call {
+            let published = {
+                let mut shared = self.shared.borrow_mut();
+                let commands = shared.commands.clone();
+                shared.tutorials.apply(*call, &commands)
+            };
+            let shared = self.shared.clone();
+            return Some(Box::new(move |script| {
+                if let Some(published) = published {
+                    super::tutorial::fire_published(script, published, |cue| {
+                        shared.borrow_mut().actions.push(HostAction::SoundCue(cue));
+                    });
+                }
+            }));
+        }
+        if let ScriptCall::Reputation(call) = &call {
+            return super::reputation_host::apply_call(&self.shared, *call);
+        }
         if matches!(call, ScriptCall::CvarWritten) {
             self.shared.borrow_mut().sync_cvars(script);
             return Some(Box::new(|_| {}));
@@ -133,6 +262,20 @@ impl CallHost for ClientHost {
                 return Some(Box::new(|_| {}));
             }
         }
+        if let ScriptCall::Look(call) = &call {
+            let output = {
+                let shared = self.shared.borrow();
+                let output = shared.controller.borrow_mut().look_call(
+                    *call,
+                    &shared.objects,
+                    &shared.commands,
+                );
+                output
+            };
+            self.look_edges(script, output.look);
+            control_effects(script, &self.shared, output.effects);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::Input(input) = &call {
             let output = {
                 let shared = self.shared.borrow();
@@ -144,6 +287,7 @@ impl CallHost for ClientHost {
                 output
             };
             if output.handled {
+                self.look_edges(script, output.look);
                 control_effects(script, &self.shared, output.effects);
                 return Some(Box::new(|_| {}));
             }
@@ -307,6 +451,40 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         let shared = self.shared.borrow();
+        let relations = shared.relations(&self.catalogs);
+        if ask.answer(|_: &benilla_ui::script::FreelookQuery| {
+            Some(shared.controller.borrow().is_looking())
+        }) || ask.answer(|_: &benilla_ui::script::MouselookingQuery| {
+            Some(shared.controller.borrow().primary_buttons().0)
+        }) {
+            return true;
+        }
+        if ask.answer(|_: &benilla_ui::script::SelectionQuery| {
+            Some(benilla_ui::script::SelectionGlobals {
+                target: shared.selection.guid.unwrap_or(0),
+                npc: shared.interaction_guid.unwrap_or(0),
+            })
+        }) {
+            return true;
+        }
+        if super::group_host::read_live(&shared, &self.catalogs, None, ask) {
+            return true;
+        }
+        if ask.answer(|_: &benilla_ui::script::TutorialsEnabledQuery| {
+            Some(shared.tutorials.enabled())
+        }) {
+            return true;
+        }
+        if relations.answer_live(ask)
+            || super::reputations::live::answer_live(
+                ask,
+                Some(&self.catalogs.factions),
+                &shared.reputations,
+                shared.reputation_player(),
+            )
+        {
+            return true;
+        }
         if super::names::live::answer_live(
             ask,
             &shared.names,
@@ -322,13 +500,19 @@ impl CallHost for ClientHost {
             };
             object.is_unit().then_some(UnitHeld::Held {
                 is_player: query.0.player || benilla_protocol::guid::is_player(query.0.guid),
-                // Relations are a separate owner; keep its unresolved answer.
-                reaction: 0,
+                reaction: relations
+                    .held_reaction(query.0.guid, query.0.player)
+                    .unwrap_or(0),
             })
         }) {
             return true;
         }
         ask.answer(|query: &UnitStateQuery| {
+            if let Some(state) =
+                super::group_host::unheld_state(&shared, &self.catalogs, query.guid, query.player)
+            {
+                return Some(UnitStateAnswer::Unheld(state));
+            }
             if shared
                 .objects
                 .object(query.guid)
@@ -336,7 +520,7 @@ impl CallHost for ClientHost {
             {
                 return None;
             }
-            let state = super::world::live_state(
+            let mut state = super::world::live_state(
                 &shared.objects,
                 query.guid,
                 &self.catalogs,
@@ -344,6 +528,10 @@ impl CallHost for ClientHost {
                 Some(&shared.commands),
                 query.player,
             );
+            state.reaction = relations
+                .held_reaction(query.guid, query.player)
+                .unwrap_or(0);
+            state.player_reaction = relations.player_reaction(query.guid).unwrap_or(0);
             Some(if state.has_object {
                 UnitStateAnswer::Held(state)
             } else {

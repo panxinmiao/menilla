@@ -12,6 +12,20 @@ use menilla_world::ui::StockUi;
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    fn reputation_debt(
+        &mut self,
+        _debt: &super::ReputationDebt,
+        _ui: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        false
+    }
+    fn group_debt(
+        &mut self,
+        _debt: super::GroupDebt,
+        _ui: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        false
+    }
     /// Name handler callbacks at their source handler or packet-lane position.
     /// The cache is committed, and no later packet has been applied yet.
     fn name_debt(&mut self, _debt: super::NameDebt, _ui: Option<&mut StockUi<ClientHost>>) -> bool {

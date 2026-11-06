@@ -1,0 +1,45 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Canonical relation-field notification adapter: source reaction/name/colour subsequence and three unit-event bridges, retaining whole-dword notify-range comparison and original first-visited anchors. Canonical allocation identity replaces rendering/list-order identity for latched entity references.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/target/mod.rs": "644e8184345722ab19d8ebe18ad2342cd902dc52e3c84ce366edbf54b1aba2e2",
+    "crates/benilla-protocol/src/events.rs": "92b24c47d0fbdbd3817696bcb57f14641f4266290db0a4d11851486c42d008f1",
+    "crates/benilla-protocol/src/messages/update_object/fields/mod.rs": "0e5654dc4ff8dcd199728e00be2bb2718d81f6e64b73f33ed03c34374982a5b6"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/relation_watch.rs": "a101e3abfa8aa1c09cb5c04af49f2005d1d6e476b764dcdd9f8e1b043ef760e5",
+    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db"
+  },
+  "interface": {
+    "ObjectRecord.allocation": "Monotonically unique within one ObjectWorld, incremented only by its true Allocated branch. Ordinary release, reactivation, near/relist and an already-live create retain it; begin, clear and world_load preserve the counter. Destruction and FIFO retirement cannot lend an old allocation identity to a new record.",
+    "NotifyContext": "Shared original sent-mask and last-write-copy facts per notify block; first_changed_visit(Range<u16>) gives the first original visited whole dword when any dword of that range moved, while edge(index) exposes only an actual changed edge. Source Values masks and moved copies are ascending.",
+    "ObjectNotice.FieldVisit": "A source notify visit with no value edge. Needed when a multiword callback fires at an unchanged low word, including a block that visited that low word before a later packet write moved its high word. It never masquerades as ObjectNotice::Field. Shown-create All visits are bounded to the last moved dword since no changed range can begin after it.",
+    "relation_watch::notice": "Call on Field and FieldVisit in the ordered canonical notice walk; append results to the same packet notification lane as names, then deliver before the next packet. Existing changed-edge consumers continue to match only Field.",
+    "RelationNotice": "Colour, Gate, Tooltip, Signal{guid,event}, Bridge{guid,event}, Tutorial(id), in source callback order. Signal fans out current unit tokens; Bridge additionally requires script.unit_has_field_watchers. Colour/gate/tooltip must retain explicit debt until their actual presentation owner is bound.",
+    "relation_watch::refresh": "Held primary GUID, SUMMON, CHARM, then active-player sorted held-unit sweep excluding itself and its charmer-else-summoner-owned units; Colour before UNIT_FACTION per nonzero GUID, without deduplication."
+  },
+  "contracts": [
+    "Type OWNERS spans CHARMEDBY and SUMMONEDBY (10..14), names Gate before reaction; PERSUADED (18..20) and FACTION_TEMPLATE (35..36) refresh without that gate. They compare the entire last-write copy and run once at the original block first-visited field, which need not have changed.",
+    "UNIT_FLAGS: flipped 0x4080 and flipped 0x1000 each independently refresh; both may run. The active player newly PvP-flagged then owes the actual PvP tutorial. DYNAMIC_FLAGS tap bit0x4 directly signals UNIT_FACTION without adding a colour refresh.",
+    "PLAYER_FLAGS: flipped 0x180 refreshes, then any changed bit signals PLAYER_FLAGS_CHANGED. PLAYER_BYTES3 byte2 name update precedes byte3 name update plus reaction; the duel-team dword refresh follows at its own field place.",
+    "The active player own CHARMEDBY object watch is a separate second reaction after type OWNERS. Source reactivation filters only FieldNotice::Unit; this own Plate/Signal reaction survives the temporary absence of the unit-event bridge. Generic Unit faction/flags/dynamic-flags bridges remain suppressed until ReactivatedEnd.",
+    "Unit bridges run behind type watches at their source field positions and additionally check the VM live field-watch registration at delivery. Type signals are not suppressed by that registration gate.",
+    "Bevy Entity identity is represented by canonical GUID plus allocation metadata. It is distinct from listed ordering and from rendered model roots, and keeps a latched released record readable without accepting a subsequent destroyed/reallocated record."
+  ],
+  "validation": {
+    "static": "rustfmt +1.98.1 --edition 2021 --config skip_children=true and scoped git diff --check passed. No Cargo by this agent.",
+    "cpu": "PENDING root central gate: client::relation_watch::tests (7 behavior tests) plus menilla_session::world::objects::notify_identity_tests (4 behavior tests). Uses real ObjectWorld creates, original Values masks, last-write copies, held release/reactivation, FIFO retirement and reset boundaries.",
+    "integration": "NativeSession relation_host packet-lane consumer is root-owned. Its final central/integration gate is not claimed by this extraction. No GPU, OS-input, external-server or real-account acceptance."
+  },
+  "remaining_boundaries": [
+    "This is the relation/name/colour subsequence of the listed watchers, not full field_watch adaptation. Other flags arms (input, usability, regen, taxi, pet attack, skinnable, aura), posture, ghost/resting/honor/drunk, guild, spell, item, quest, gossip and action-bar owners remain separate.",
+    "Name entry/display/cache lookups remain in NamesWatch/NameCache. Other name-gate producers such as UNIT_BYTES1 and guild-tag watchers are not supplied by this adapter.",
+    "Colour/nameplate rendering and tooltip reflow are explicit host debts where no actual owner is bound; emitting their notice does not claim those presentation systems completed.",
+    "NotifyContext first_changed_visit intentionally accepts whole-dword ranges only. A future partial-byte watcher must retain the source byte mask rather than treating any bit in the dword as its own edge.",
+    "Canonical ObjectWorld base descriptor/movement/lifecycle extraction retains its existing WORLD-PROVENANCE.json and MOTION-PROVENANCE.json scope; this file documents only the additional notify-visit and allocation-identity contract."
+  ]
+}

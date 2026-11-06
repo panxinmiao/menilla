@@ -257,8 +257,28 @@ impl CameraRig {
     pub fn reset_source_follow(&mut self) {
         self.source_follow.reset();
     }
+    /// A real source freelook entry/leave stops the existing yaw/bias flights.
+    /// Native applies this once for each changed controller camera-mode epoch.
+    pub fn apply_source_look_edge(&mut self, sticky: bool) {
+        self.source_follow.look_edge(sticky);
+        self.smart_pivot.stop();
+    }
     pub fn facing_yaw(&self) -> f32 {
         self.yaw
+    }
+    /// Source LookConfig::click_travel: the same live rates as camera rotation,
+    /// absolute travel per axis before the pitch clamp.
+    pub fn click_travel(&self, motion: [f32; 2]) -> [f32; 2] {
+        let look = LookConfig {
+            invert_pitch: self.look_invert_pitch,
+            sensitivity: self.look_sensitivity,
+            yaw_speed: self.look_yaw_speed,
+            pitch_speed: self.look_pitch_speed,
+        };
+        [
+            (motion[0] * look.yaw_rate()).abs(),
+            (motion[1] * look.pitch_rate()).abs(),
+        ]
     }
     /// The source SetPitch handoff includes the current smart-pivot bias.
     pub fn movement_pitch(&self) -> f32 {
