@@ -1,7 +1,7 @@
 //! Resident source environment, one camera verdict, and Myth instance publication.
 //! Algorithms live in benilla-assets; this adapter owns renderer/node lifetimes only.
 use super::effects::EffectPolicy;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
 use menilla_assets::{
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
@@ -200,6 +200,7 @@ impl WorldRooms {
         name_set: u16,
         at: [f32; 3],
         rotation: [f32; 3],
+        scale: f32,
     ) -> Result<()> {
         self.own_source();
         if self.raw.wmo_placements.iter().any(|p| p.id == id) {
@@ -221,7 +222,7 @@ impl WorldRooms {
             id,
             model,
             name_set,
-            transform: environment_extract::source_transform(at, rotation, 1.),
+            transform: environment_extract::source_transform(at, rotation, scale),
         });
         let placement = self.raw.wmo_placements.last().unwrap();
         let model = &self.raw.wmo_models[placement.model as usize];
@@ -292,6 +293,17 @@ impl WorldRooms {
             .as_ref()
             .and_then(|g| g.cast_down(point, f32::INFINITY))
     }
+    pub(crate) fn publish_body_hulls(&mut self, hulls: Arc<Vec<[Vec3; 3]>>) {
+        self.body_hulls = hulls;
+        let raw = self
+            .shared_raw
+            .clone()
+            .unwrap_or_else(|| Arc::new(self.raw.clone()));
+        *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
+            raw,
+            &self.body_hulls,
+        )));
+    }
     pub fn ground_query(&self) -> Option<Arc<SourceGroundQuery>> {
         self.ground.read().clone()
     }
@@ -314,71 +326,7 @@ impl WorldRooms {
             binding.prop_frame = None;
             return Ok(0);
         }
-        let constant_materials = !model.has_rig && !model.has_material_animation();
-        let mut parts = Vec::new();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            if let Some(n) = scene.node(node) {
-                pending.extend_from_slice(n.children());
-            }
-            let Some(index) = scene
-                .name(node)
-                .and_then(|n| n.strip_prefix("batch_"))
-                .and_then(|s| s.split('_').next())
-                .and_then(|s| s.parse::<usize>().ok())
-            else {
-                continue;
-            };
-            let Some(mesh) = scene.mesh(node) else {
-                continue;
-            };
-            let Some(source) = model.source_batch_shared(index) else {
-                continue;
-            };
-            let mut bound = mesh_bound(&source.positions);
-            // Source cull_bound unions an animated M2's authored band with each
-            // batch's bind AABB; a WMO keeps the particular batch's own bound.
-            if !model.clips.is_empty() {
-                if let Some(authored) = model.authored_bounds {
-                    let a = menilla_assets::wow_to_myth(authored.bbox_min);
-                    let b = menilla_assets::wow_to_myth(authored.bbox_max);
-                    let (lo, hi) = (a.min(b), a.max(b));
-                    if hi.cmpgt(lo).any() {
-                        bound = Some(if let Some(stat) = bound {
-                            Aabb::from_min_max(
-                                (Vec3::from(stat.center) - Vec3::from(stat.half_extents)).min(lo),
-                                (Vec3::from(stat.center) + Vec3::from(stat.half_extents)).max(hi),
-                            )
-                        } else {
-                            Aabb::from_min_max(lo, hi)
-                        });
-                    }
-                }
-            }
-            let constant = constant_materials.then(|| {
-                (
-                    scene.node(node).is_some_and(|n| n.visible),
-                    MaterialAnimation::for_model(
-                        &source,
-                        0.,
-                        ModelAnimationKind::PlacedDoodad,
-                        !model.clips.is_empty(),
-                        false,
-                    )
-                    .current()
-                    .alpha,
-                )
-            });
-            parts.push(Part {
-                node,
-                material: mesh.material,
-                source,
-                group: model.batch_groups.get(index).copied().flatten(),
-                bound,
-                constant,
-                last_published: None,
-            });
-        }
+        let (constant_materials, parts) = model_parts(scene, root, model);
         let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
             PartGate::default();
             parts.len()
@@ -436,6 +384,51 @@ impl WorldRooms {
             admission: None,
         });
         Ok(count)
+    }
+    /// A source re-dress changes parts, never this unit's room/light/fade owner.
+    pub fn redress_model(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        model: &PublishedModel,
+    ) -> Result<()> {
+        let (constant_materials, parts) = model_parts(scene, root, model);
+        let binding = self
+            .bindings
+            .iter_mut()
+            .find(|binding| binding.root == root)
+            .context("redress room owner missing")?;
+        let gates = parts
+            .iter()
+            .map(|part| {
+                binding
+                    .parts
+                    .iter()
+                    .find(|old| old.node == part.node)
+                    .and_then(|old| old.last_published)
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>();
+        *binding.gate.0.write() = gates;
+        let handles = parts
+            .iter()
+            .map(|p| (p.node, p.material, p.source.clone(), p.constant))
+            .collect();
+        binding.parts = parts;
+        binding.model = model.clone();
+        binding.local_bound = Aabb::from_min_max(model.bounds_min, model.bounds_max);
+        binding.local_center = (model.bounds_min + model.bounds_max) * 0.5;
+        binding.geometry_frame = None;
+        if !constant_materials {
+            let id = format!("menilla-room-publication-{root:?}");
+            let publication = scene
+                .behavior_mut::<VisibilityPublication>(&id)
+                .context("redress room publication missing")?;
+            publication.parts = handles;
+            publication.assets = assets.clone();
+        }
+        Ok(())
     }
     pub fn set_material_admission(&mut self, root: NodeHandle, admission: InstanceAdmission) {
         if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
@@ -865,6 +858,75 @@ impl WorldRooms {
             .collect();
         Ok(())
     }
+}
+
+fn model_parts(scene: &Scene, root: NodeHandle, model: &PublishedModel) -> (bool, Vec<Part>) {
+    let constant_materials = !model.has_rig && !model.has_material_animation();
+    let mut parts = Vec::new();
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let Some(n) = scene.node(node) {
+            pending.extend_from_slice(n.children());
+        }
+        let Some(index) = scene
+            .name(node)
+            .and_then(|n| n.strip_prefix("batch_"))
+            .and_then(|s| s.split('_').next())
+            .and_then(|s| s.parse::<usize>().ok())
+        else {
+            continue;
+        };
+        let Some(mesh) = scene.mesh(node) else {
+            continue;
+        };
+        let Some(source) = model.source_batch_shared(index) else {
+            continue;
+        };
+        let mut bound = mesh_bound(&source.positions);
+        // Source cull_bound unions an animated M2's authored band with each
+        // batch's bind AABB; a WMO keeps the particular batch's own bound.
+        if !model.clips.is_empty() {
+            if let Some(authored) = model.authored_bounds {
+                let a = menilla_assets::wow_to_myth(authored.bbox_min);
+                let b = menilla_assets::wow_to_myth(authored.bbox_max);
+                let (lo, hi) = (a.min(b), a.max(b));
+                if hi.cmpgt(lo).any() {
+                    bound = Some(if let Some(stat) = bound {
+                        Aabb::from_min_max(
+                            (Vec3::from(stat.center) - Vec3::from(stat.half_extents)).min(lo),
+                            (Vec3::from(stat.center) + Vec3::from(stat.half_extents)).max(hi),
+                        )
+                    } else {
+                        Aabb::from_min_max(lo, hi)
+                    });
+                }
+            }
+        }
+        let constant = constant_materials.then(|| {
+            (
+                scene.node(node).is_some_and(|n| n.visible),
+                MaterialAnimation::for_model(
+                    &source,
+                    0.,
+                    ModelAnimationKind::PlacedDoodad,
+                    !model.clips.is_empty(),
+                    false,
+                )
+                .current()
+                .alpha,
+            )
+        });
+        parts.push(Part {
+            node,
+            material: mesh.material,
+            source,
+            group: model.batch_groups.get(index).copied().flatten(),
+            bound,
+            constant,
+            last_published: None,
+        });
+    }
+    (constant_materials, parts)
 }
 
 fn publish_terrain_visibility(

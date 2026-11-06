@@ -1,0 +1,64 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Canonical session objects to Myth source display/appearance/animation publication; actorless network WorldView; synchronous resident walking/camera collision and body-focus load facts.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/entities/display.rs": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
+    "crates/benilla-app/src/entities/live_display.rs": "434f941478fd6dd9c2b8c00ebebd79c2356305b64665fcde96953193830f2fbe",
+    "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+    "crates/benilla-app/src/entities/attach/char_skin.rs": "eec0bc9b01a71aae0eaad02c15bea8b5971f58d30be58af85f015afc3c6e4684",
+    "crates/benilla-app/src/entities/attach/redress.rs": "643a183d4116739791f373f1de2fe8e63f75d408692ad3ccdf8bcb15e5e90cf1",
+    "crates/benilla-app/src/entities/attach/preview.rs": "29af69c5774764cfdd3994f3f4fc6c484b55078f1db9aa5be7b2efeccb8fe7fd",
+    "crates/benilla-app/src/entities/equipment/resolve.rs": "3237cda654f606fe705773b1e4aa484212d7f9fa8490ca3b20155d1b4a515a28",
+    "crates/benilla-app/src/entities/equipment/spawn.rs": "35c6fe7c2de4fe6243c7bf8dbedbb7664db55f905154bd644a78ba97ccc54213",
+    "crates/benilla-app/src/entities/corpse.rs": "f707f278ecf1dd3436ba66db42e7ee21072b6bb2f5224bb2f057a03b790e178a",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48",
+    "crates/benilla-world/src/weather/mod.rs": "f13322865e527ea7d999140ed5b79cef3ae4f0ba0c695e64a767932939521f6b"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
+    "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
+    "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
+    "crates/menilla-world/src/presentation/actors.rs": "d5cdc55e1cf1a379450f5d7117689404cff7e1f0afa67050b3ff02cffec1cf86",
+    "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
+    "crates/menilla-world/src/presentation/actors/world.rs": "6900ee34ac2dc4ba6b2d39be3c577317231be712ff82cecc4a679db2dd7458c9",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "00deac6d1a7d012e3170fb1fd6cdf216f7721478d0d43fca2a8f50240919f843",
+    "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "8e7cfef52d7fae1158466f804056e8ba6faf0b4aa2220a2ea5a530a5e0632195",
+    "crates/menilla-world/src/interior.rs": "15f7f1e2050e933f87016d169e7abd4f7284ad30c34f1d1fa36bd17dd5acbeb2",
+    "crates/menilla-world/src/lib.rs": "27d4c31549378d8f3389b250cc31ea9268abe471d7f01194dbd06fb88a3274cf",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "a3e092f2101de3a6614d48d7a83469350d745d660f2051dcc119e5d201a328ea",
+    "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
+  },
+  "ownership": "ObjectWorld owns descriptors, simulation, transport and spline clocks. This adapter borrows those facts at each source synchronous notice.",
+  "redress": "Same-display player wardrobe changes preserve actual body root/joints, mixer/actions/event intervals, source driver/pose state, global channels and body FX host. Rebind actual render parts and standing material clocks; never seek/replay a new body to mimic continuity.",
+  "validation": {
+    "cpu": "Scale retarget from current shown value and item refusal/entry-to-display resolution.",
+    "gpu_fixture": "installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels (ignored installed-MPQ/headless-GPU case; root runs and records outcomes separately).",
+    "native": "Covers source entry/cover/clock/TransferPending-Aborted/camera retention, guarded Lua movement/source sends, posted worldport/ACK and logout. Not OS input or a live realm acceptance.",
+    "reactivation_and_nonzero_clock": "Actual canonical removed/near/values/end notices republish real M2/mixer/source-pose, and the same fixture verifies nonzero app-clock birth/increments/redress continuity.",
+    "world_body_color": "Actual native ordinary/forced-Direct/unlit single-variable captures at the same virtual time establish intact colorful atlas sampling and the blue source SH primary. Test-only unlit flag restored by RAII. Production lighting unchanged; details in README.",
+    "world_cpu": "Installed GPU cases remain separately reported."
+  },
+  "engine_seams": [
+    "App::with_max_frame_delta(Duration): default 100ms; native source client uses 250ms.",
+    "Scene::behavior_mut<L>: idle-time typed state rebinding preserves behavior lifecycle."
+  ],
+  "remaining": [
+    "Full mount/parent and source body-facing/pitch/bank/terrain-conform graph",
+    "SourceBodyState display-base/aura alpha, camera self fade and source appear/despawn visual lifetimes are not connected to network actors.",
+    "Full gameobject transient/state/custom animation dispatch; corpse drowned verdict",
+    "WorldView uses the assets material host; the full source wow_material_animation/source_equipment/source_render item consumers still need a coherent owner integration.",
+    "World spell/aura/combat visual dispatch and full item emitter/animation/light graph",
+    "Cinematic/farsight focus; ordinary body focus is implemented",
+    "Existing extracted source kernels retain their individual provenance; this record does not upgrade them",
+    "Real cast/melee and model-event audio/footfall/shake input/output owners; no fabricated combat requests.",
+    "Server TimeSpeed/game minute is not yet connected to scene time-of-day; ViewOptions.minute still defaults to 720. This is separate from the now-injected virtual animation clock and real weather state time."
+  ],
+  "clocks": {
+    "virtual": "Native load_client_at initializes absolute app virtual time before placement/material/body registration. set_client_clock runs before packet hooks; client world.update never adds delta again. Actor pose consumes this one owner instead of a second caller timestamp.",
+    "real": "update_at real timestamp retains source Time<Real> weather state. External-clock client light/fog chasing takes source virtual dt. Legacy viewer remains self-driven."
+  }
+}

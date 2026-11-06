@@ -26,6 +26,8 @@ myth.workspace = true
 menilla-assets = { path = "../menilla-assets", default-features = false }
 benilla-formats = { path = "../benilla-formats", default-features = false }
 benilla-dbc = { path = "../benilla-dbc" }
+benilla-protocol = { path = "../benilla-protocol" }
+menilla-movement = { path = "../menilla-movement" }
 benilla-m2 = { path = "../benilla-m2" }
 serde_json = "1"
 wgpu = "29.0.4"
@@ -42,6 +44,9 @@ winit = { workspace = true, optional = true }
 menilla-audio = { path = "../menilla-audio", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# Shared object descriptors also import the protocol's SRP/random dependencies.
+# Browser builds use real JavaScript entropy; native builds keep their OS source.
+getrandom = { version = "0.2.17", features = ["js"] }
 wasm-bindgen = { version = "=0.2.122", optional = true }
 wasm-bindgen-futures = { version = "=0.4.72", optional = true }
 js-sys = { version = "=0.3.99", optional = true }
@@ -52,3 +57,4 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graph
 
 [dev-dependencies]
 pollster.workspace = true
+menilla-session = { path = "../menilla-session" }

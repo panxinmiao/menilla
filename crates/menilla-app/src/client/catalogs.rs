@@ -15,6 +15,7 @@ pub struct ClientCatalogs {
     pub region: u32,
     pub race_teams: std::collections::HashMap<u8, i8>,
     pub exhaustion: Option<Vec<(u8, String, f64)>>,
+    pub chat_channels: benilla_formats::ChatChannelsCatalog,
 }
 
 impl ClientCatalogs {
@@ -35,6 +36,8 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            chat_channels: benilla_formats::load_chat_channels_catalog(chain)
+                .context("ChatChannels.dbc")?,
             exhaustion: match benilla_formats::load_exhaustion(chain) {
                 Ok(rows) => Some(
                     rows.into_iter()

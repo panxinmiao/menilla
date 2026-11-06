@@ -104,6 +104,7 @@ impl Fixture {
                         },
                     ],
                     parent_key: Mutex::new(None),
+                    no_depth_fill: std::sync::atomic::AtomicBool::new(false),
                 },
             )
             .unwrap();
@@ -253,6 +254,53 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
             "prime changes coverage/depth only: {primed:?} vs {reference:?}"
         );
     }
+    let root = fixture
+        .engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(fixture.red)
+        .unwrap()
+        .parent()
+        .unwrap();
+    menilla_assets::source_order_metadata::set_no_depth_fill(
+        fixture.engine.scene_manager.active_scene().unwrap(),
+        root,
+        true,
+    );
+    let widget = fixture.source(&mut world);
+    assert_eq!(
+        world.depth_primes(),
+        0,
+        "ModelFFX flags 5 suppress this root's fill"
+    );
+    assert!(
+        fixture
+            .engine
+            .assets
+            .materials
+            .get(fixture.red_material)
+            .unwrap()
+            .as_custom::<WowSurfaceMaterial>()
+            .unwrap()
+            .settings()
+            .depth_write,
+        "NoDepthFill never changes the colour batch's depth-write state"
+    );
+    for channel in 0..4 {
+        assert!(widget[channel].abs_diff(reference[channel]) <= 2);
+    }
+    menilla_assets::source_order_metadata::set_no_depth_fill(
+        fixture.engine.scene_manager.active_scene().unwrap(),
+        root,
+        false,
+    );
+    fixture.source(&mut world);
+    assert_eq!(
+        world.depth_primes(),
+        1,
+        "an ordinary model retains its depth fill"
+    );
     let previous_twin = world.primes.twin(fixture.red).unwrap();
     let previous_material = fixture
         .engine

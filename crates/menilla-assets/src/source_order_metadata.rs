@@ -3,7 +3,7 @@ use benilla_formats::{BatchOrder, ModelBlend, RenderSubmesh};
 use myth::prelude::*;
 use myth::scene::{BehaviorMetadata, BehaviorOwner};
 use std::sync::{
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     Mutex,
 };
 
@@ -19,6 +19,7 @@ pub struct Bindings {
     pub root: NodeHandle,
     pub batches: Vec<Batch>,
     pub parent_key: Mutex<Option<NodeHandle>>,
+    pub no_depth_fill: AtomicBool,
 }
 impl SceneLogic for Bindings {}
 
@@ -53,13 +54,37 @@ pub(crate) fn install_ranges<'a>(
     if scene.behavior_instances().any(|b| b.metadata().id == id) {
         return;
     }
+    let batches = gather_batches(scene, root, meshes, ranges, &[]);
+    if batches.is_empty() {
+        return;
+    }
+    let mut owner = BehaviorMetadata::new(id);
+    owner.owner = BehaviorOwner::Node(root);
+    scene
+        .add_behavior(
+            owner,
+            Bindings {
+                root,
+                batches,
+                parent_key: Mutex::new(None),
+                no_depth_fill: AtomicBool::new(false),
+            },
+        )
+        .expect("source-order owner is live and its ID is unique");
+}
+
+fn gather_batches<'a>(
+    scene: &Scene,
+    root: NodeHandle,
+    meshes: impl IntoIterator<Item = &'a RenderSubmesh>,
+    ranges: &[std::ops::Range<usize>],
+    previous: &[Batch],
+) -> Vec<Batch> {
     static INSTANCES: AtomicU64 = AtomicU64::new(1);
-    let instance = INSTANCES.fetch_add(1, Ordering::Relaxed);
-    let attachments = ranges
-        .iter()
-        .cloned()
-        .map(|range| (range, INSTANCES.fetch_add(1, Ordering::Relaxed)))
-        .collect::<Vec<_>>();
+    let instance = previous.first().map_or_else(
+        || INSTANCES.fetch_add(1, Ordering::Relaxed),
+        |batch| batch.instance,
+    );
     let mut nodes = Vec::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
@@ -83,7 +108,26 @@ pub(crate) fn install_ranges<'a>(
             }
         }
     }
-    let batches = meshes
+    let attachments = ranges
+        .iter()
+        .cloned()
+        .map(|range| {
+            let surviving = nodes
+                .iter()
+                .filter(|(index, _)| range.contains(index))
+                .find_map(|(_, node)| {
+                    previous
+                        .iter()
+                        .find(|batch| batch.node == *node)
+                        .map(|batch| batch.instance)
+                });
+            (
+                range,
+                surviving.unwrap_or_else(|| INSTANCES.fetch_add(1, Ordering::Relaxed)),
+            )
+        })
+        .collect::<Vec<_>>();
+    meshes
         .into_iter()
         .enumerate()
         .filter_map(|(index, mesh)| {
@@ -105,22 +149,31 @@ pub(crate) fn install_ranges<'a>(
                     && !matches!(mesh.blend, ModelBlend::Mod | ModelBlend::Mod2x),
             })
         })
-        .collect::<Vec<_>>();
-    if batches.is_empty() {
+        .collect::<Vec<_>>()
+}
+
+/// Rebind mesh leaves while retaining the living body/item instance keys and flags.
+pub(crate) fn rebind_ranges<'a>(
+    scene: &mut Scene,
+    root: NodeHandle,
+    meshes: impl IntoIterator<Item = &'a RenderSubmesh>,
+    ranges: &[std::ops::Range<usize>],
+) {
+    let previous = scene
+        .behavior_instances()
+        .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
+        .find(|b| b.root == root)
+        .map(|b| b.batches.clone());
+    let Some(previous) = previous else {
+        install_ranges(scene, root, meshes, ranges);
         return;
+    };
+    let batches = gather_batches(scene, root, meshes, ranges, &previous);
+    if let Some(binding) =
+        scene.behavior_mut::<Bindings>(&format!("wow-transparent-order-{root:?}"))
+    {
+        binding.batches = batches;
     }
-    let mut owner = BehaviorMetadata::new(id);
-    owner.owner = BehaviorOwner::Node(root);
-    scene
-        .add_behavior(
-            owner,
-            Bindings {
-                root,
-                batches,
-                parent_key: Mutex::new(None),
-            },
-        )
-        .expect("source-order owner is live and its ID is unique");
 }
 
 pub fn set_parent_key(scene: &Scene, root: NodeHandle, parent: NodeHandle) {
@@ -133,6 +186,18 @@ pub fn set_parent_key(scene: &Scene, root: NodeHandle, parent: NodeHandle) {
             .parent_key
             .lock()
             .expect("source sort parent poisoned") = Some(parent);
+    }
+}
+
+/// Source model creation flag 4: a ModelFFX backdrop sorts each batch by its
+/// centre and has no depth-prime twin. Models standing beside it keep their law.
+pub fn set_no_depth_fill(scene: &Scene, root: NodeHandle, no_fill: bool) {
+    if let Some(binding) = scene
+        .behavior_instances()
+        .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
+        .find(|b| b.root == root)
+    {
+        binding.no_depth_fill.store(no_fill, Ordering::Relaxed);
     }
 }
 

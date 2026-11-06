@@ -57,7 +57,7 @@ pub struct ModelSourceInfo {
     pub ribbons: Arc<[benilla_formats::RibbonEmitterDef]>,
 }
 impl ModelSourceInfo {
-    fn from_m2(bytes: &[u8]) -> Result<Self> {
+    pub fn from_m2(bytes: &[u8]) -> Result<Self> {
         Ok(Self {
             bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
             markers: benilla_formats::parse_m2_event_markers(bytes)?,

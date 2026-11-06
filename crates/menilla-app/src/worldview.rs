@@ -355,7 +355,7 @@ fn ensure_parent(path: &std::path::Path) -> Result<()> {
 
 /// Resolve the existing parent before creating output, so a junction cannot send
 /// a report or screenshot back into the read-only installation.
-fn guard_output_path(path: &std::path::Path, data: &std::path::Path) -> Result<()> {
+pub(crate) fn guard_output_path(path: &std::path::Path, data: &std::path::Path) -> Result<()> {
     let source = std::fs::canonicalize(if data.is_dir() {
         data
     } else {

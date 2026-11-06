@@ -15,6 +15,7 @@ pub const TARGET_PORTRAIT_TEXTURE: usize = usize::MAX - 1;
 pub const PLAYER_PORTRAIT_TEXTURE: usize = usize::MAX - 2;
 pub const MINIMAP_COMPOSITE_TEXTURE: usize = usize::MAX - 3;
 pub const FONT_ATLAS_TEXTURE: usize = usize::MAX - 4;
+pub const GLUE_SCENE_TEXTURE: usize = usize::MAX - 5;
 pub const GAMMA_SHADER: &str = include_str!("gamma.wgsl");
 pub struct TexturePixels {
     pub wrap: bool,

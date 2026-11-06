@@ -72,6 +72,94 @@ impl InstanceAdmission {
 }
 
 impl PublishedModel {
+    /// Rebind only a source character's standing render parts. The behavior and
+    /// source channel clocks survive; newly revealed parts acquire a new clock.
+    pub(crate) fn rebind_runtime_materials(
+        &self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+    ) -> Result<()> {
+        let id = format!("menilla-material-clocks-{root:?}");
+        let standing = scene
+            .behavior_instances()
+            .find(|b| b.metadata().id == id)
+            .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>())
+            .context("standing material behavior missing")?;
+        let clocks = standing
+            .batches
+            .iter()
+            .map(|b| (b.node, (b.animation.clone(), b.original_visible)))
+            .collect::<HashMap<_, _>>();
+        let attached = standing.clock.get();
+        let mut host = self.clone();
+        host.materials.clear();
+        let mut batches = Vec::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if let Some(view) = scene.node(node) {
+                pending.extend_from_slice(view.children());
+            }
+            let Some(index) = scene
+                .name(node)
+                .and_then(|name| name.strip_prefix("batch_"))
+                .and_then(|name| name.split('_').next())
+                .and_then(|name| name.parse::<usize>().ok())
+            else {
+                continue;
+            };
+            let Some(mesh) = scene.mesh(node) else {
+                continue;
+            };
+            let source = self
+                .source_batch_shared(index)
+                .context("redress source batch missing")?;
+            let original = assets
+                .materials
+                .get(mesh.material)
+                .context("redress material missing")?;
+            let surface = original
+                .as_custom::<WowSurfaceMaterial>()
+                .context("redress material backend differs")?
+                .clone();
+            let own = assets.materials.add(Material::new_custom(surface));
+            let (animation, original_visible) = clocks.get(&node).cloned().unwrap_or_else(|| {
+                (
+                    MaterialAnimation::for_model(
+                        &source,
+                        attached as f32,
+                        ModelAnimationKind::Unit,
+                        true,
+                        false,
+                    ),
+                    true,
+                )
+            });
+            scene.mesh_mut(node).unwrap().material = own;
+            host.materials.push((own, source));
+            batches.push(BoundMaterial {
+                node,
+                own,
+                animation,
+                original_visible,
+            });
+        }
+        let runtime = scene
+            .behavior_mut::<InstanceMaterials>(&id)
+            .context("standing material owner removed")?;
+        let old = std::mem::replace(&mut runtime.batches, batches);
+        runtime.host = host;
+        for batch in old {
+            assets.materials.remove(batch.own);
+        }
+        crate::source_order_metadata::rebind_ranges(
+            scene,
+            root,
+            self.source_batches(),
+            &self.source_order_ranges,
+        );
+        Ok(())
+    }
     /// No alpha, UV or tint channels means no material clock state to advance.
     pub fn has_material_animation(&self) -> bool {
         self.materials.iter().any(|(_, source)| {

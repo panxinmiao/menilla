@@ -455,7 +455,13 @@ impl<H: UiHost> StockUi<H> {
                 script.set_default_bindings(benilla_ui::script::keybind::parse_bindings_wtf(
                     &String::from_utf8_lossy(&bytes),
                 ));
-                script.load_binding_set(1);
+                // The source native load seeds only set 0 before its section
+                // readers run. A pending account/character pair must leave the
+                // live table empty until section 3 chooses it. The standalone
+                // viewer retains its explicit no-account-data load tail.
+                if viewer_load_tail {
+                    script.load_binding_set(1);
+                }
             } else {
                 warnings.push(
                     "WTF\\DefaultBindings.wtf absent; source commands have no default bindings"
@@ -626,6 +632,21 @@ impl<H: UiHost> StockUi<H> {
         }
         self.errors.extend(self.script.take_errors());
         self.rebuild();
+    }
+    /// The interface's source FrameStep is independent of a capped virtual
+    /// physics step; a valid long main-thread stall reaches OnUpdate whole.
+    pub fn tick_paced(&mut self, delta: std::time::Duration) {
+        self.tick(delta.as_secs_f32());
+    }
+    /// An opaque loading layer still advances GetTime and queued events, but
+    /// runs neither update/draw walk nor layout/hover rebuilding underneath it.
+    /// The next uncovered tick receives only its own frame's elapsed time.
+    pub fn tick_covered(&mut self, delta: std::time::Duration) {
+        self.begin_frame();
+        self.script.hosted(&mut self.host, |script| {
+            script.tick_covered(delta.as_secs_f32())
+        });
+        self.errors.extend(self.script.take_errors());
     }
     pub fn set_visible(&mut self, visible: bool) {
         if self.visible != visible {

@@ -125,17 +125,20 @@ The session now consumes the source entry hold, loads FrameXML after an explicit
 cover acknowledgement, borrows canonical live/released descriptors for Lua reads,
 and performs the core lifecycle at real self-create notification. Per-notice and
 packet callbacks preserve the places for remaining field-watch/arrival owners.
-The complete window, movement, actor presentation and packet-to-UI inventory still
-need to consume those outputs. The viewer does not connect to a realm by depending
-on this workspace.
+The `menilla` executable now consumes those outputs through one native Myth
+window, source self/remote movement, real resident collision, live actor
+presentation and posted world transfer. Its [composition contract](../crates/menilla-app/src/native/README.md)
+lists the remaining gameplay/packet-to-UI families. The viewer does not connect
+to a realm by depending on this workspace.
 
 `StockUi::load_glue_with_external_scene` transfers ownership of the login,
 selection and creation `ModelFFX` scenes before the first stock UI draw batch.
 The caller must render the retained `UiScript::glue_scene` request with the source
 scene backend; other UI model panes retain their existing rendering path. The
 session integration checks exercise original controls and same-link logout using
-explicit test channels. They do not prove a rendered login background, server
-login or entry into a live world.
+explicit test channels. The installed native GPU fixture additionally renders
+login/select/create, actual map entry, movement and ordinary worldport. These
+checks do not prove an external server login or full gameplay acceptance.
 
 The shared parsers and UI use the current source pin. Source texture-stage UV1
 coordinates and independent transforms are adapted in the world and model-pane

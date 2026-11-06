@@ -45,6 +45,7 @@ pub(super) struct Gpu {
     external_model_groups: Vec<Option<wgpu::BindGroup>>,
     premultiplied: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     character_group: Option<wgpu::BindGroup>,
+    glue_group: Option<wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
     player_group: Option<wgpu::BindGroup>,
     vertices: Option<wgpu::Buffer>,
@@ -68,6 +69,8 @@ pub struct RenderData {
     pub font_uploads: Vec<super::source_text::CellUpload>,
     character_preview: Option<wgpu::TextureView>,
     character_preview_dirty: bool,
+    glue_scene: Option<wgpu::TextureView>,
+    glue_scene_dirty: bool,
     target_portrait: Option<wgpu::TextureView>,
     target_portrait_dirty: bool,
     player_portrait: Option<wgpu::TextureView>,
@@ -130,6 +133,13 @@ impl RenderData {
     }
     pub fn has_character_preview(&self) -> bool {
         self.character_preview.is_some()
+    }
+    pub fn set_glue_scene_view(&mut self, view: Option<wgpu::TextureView>) {
+        self.glue_scene = view;
+        self.glue_scene_dirty = true;
+    }
+    pub fn has_glue_scene(&self) -> bool {
+        self.glue_scene.is_some()
     }
 }
 pub struct WowUiNode<'a> {
@@ -316,7 +326,8 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 &gpu.map_sampler,
             );
         }
-        if !self.pass.model_frames.is_empty() && !gpu.premultiplied.contains_key(&self.gamma_format)
+        if (!self.pass.model_frames.is_empty() || self.pass.glue_scene.is_some())
+            && !gpu.premultiplied.contains_key(&self.gamma_format)
         {
             gpu.premultiplied.insert(
                 self.gamma_format,
@@ -330,6 +341,16 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             );
         }
 
+        if self.pass.glue_scene_dirty
+            || (self.pass.glue_scene.is_some() && gpu.glue_group.is_none())
+        {
+            gpu.glue_group = self
+                .pass
+                .glue_scene
+                .as_ref()
+                .map(|view| map_group(ctx.device, gpu, view));
+            self.pass.glue_scene_dirty = false;
+        }
         if self.pass.character_preview_dirty
             || (self.pass.character_preview.is_some() && gpu.character_group.is_none())
         {
@@ -542,7 +563,9 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         } else {
                             u8::from(d.circular) as f32
                         },
-                        if super::source_models::texture_slot(d.texture).is_some() {
+                        if super::source_models::texture_slot(d.texture).is_some()
+                            || d.texture == super::GLUE_SCENE_TEXTURE
+                        {
                             3.
                         } else if d.texture == super::MINIMAP_COMPOSITE_TEXTURE {
                             2.
@@ -692,7 +715,9 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                     continue;
                 }
                 p.set_scissor_rect(x, y, right - x, bottom - y);
-                if super::source_models::texture_slot(d.texture).is_some() {
+                if super::source_models::texture_slot(d.texture).is_some()
+                    || d.texture == super::GLUE_SCENE_TEXTURE
+                {
                     let Some(pipeline) = gpu.premultiplied.get(&self.gamma_format) else {
                         continue;
                     };
@@ -708,6 +733,11 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         .and_then(Option::as_ref)
                         .or_else(|| gpu.model_gpu.get(slot).and_then(|m| m.group(0)))
                     else {
+                        continue;
+                    };
+                    group
+                } else if d.texture == super::GLUE_SCENE_TEXTURE {
+                    let Some(group) = gpu.glue_group.as_ref() else {
                         continue;
                     };
                     group
@@ -869,6 +899,7 @@ impl Gpu {
             external_model_groups: Vec::new(),
             premultiplied: HashMap::new(),
             character_group: None,
+            glue_group: None,
             target_group: None,
             player_group: None,
             vertices: None,

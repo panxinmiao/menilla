@@ -3789,8 +3789,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -4853,6 +4855,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5449c8c750f1a07ea702bbd212bd999fceece9b3d1508b17023b3e174583124b"
 
 [[package]]
+name = "menilla"
+version = "0.3.0"
+dependencies = [
+ "benilla-buildstamp",
+ "menilla-app",
+]
+
+[[package]]
 name = "menilla-app"
 version = "0.3.0"
 dependencies = [
@@ -4869,8 +4879,10 @@ dependencies = [
  "image",
  "js-sys",
  "log",
+ "md-5",
  "menilla-assets",
  "menilla-audio",
+ "menilla-movement",
  "menilla-session",
  "menilla-world",
  "myth-engine",
@@ -4956,7 +4968,9 @@ dependencies = [
  "benilla-srp",
  "benilla-ui",
  "crossbeam-channel",
+ "glam 0.32.1",
  "log",
+ "menilla-movement",
  "num-bigint",
  "sha1",
 ]
@@ -4980,13 +4994,17 @@ dependencies = [
  "benilla-dbc",
  "benilla-formats",
  "benilla-m2",
+ "benilla-protocol",
  "benilla-ui",
  "bytemuck",
+ "getrandom 0.2.17",
  "js-sys",
  "log",
  "menilla-assets",
  "menilla-audio",
  "menilla-ffx",
+ "menilla-movement",
+ "menilla-session",
  "myth-engine",
  "parking_lot",
  "parry3d",

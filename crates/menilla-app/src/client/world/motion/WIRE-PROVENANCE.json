@@ -1,0 +1,57 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Pure self-movement send history and wire emitter; no engine, physics ownership or duplicate current body pose.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/player/movement_net.rs": "24b658b6c6ddd184a092bc709adeeeff1972ee809c9f4004c3329ec15da593f1",
+    "crates/benilla-app/src/player/wire_in.rs": "ee11015d931fdec398478a4cdd04a9095abf09faa8f3547f0ae182eaa20ea87b",
+    "crates/benilla-app/src/player/state.rs": "c247a4adabe1602d879a5c960bf7d5a7dbb01701c3d09e4088d955b2f76ff1c2",
+    "crates/benilla-app/src/player/flags.rs": "1adbba746da191c85b6b0c793bde11437519155b8a154c15f2cb64c06b90e9ec"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/world/motion/wire.rs": "2017f402e5cac439336dd6ba630302ca6d037641fb993c7287f1c3b7fccc6a32"
+  },
+  "extraction": [
+    "The movement_net production branches are retained in source order. Replace Player field access with WireState history plus this call's raw-WoW WirePose. Remove only Bevy logging/movement-trace side writes and engine-coordinate conversion; canonical pose conversion remains the controller's responsibility.",
+    "The ordered stream is skip report, forced-speed acknowledgements, knock acknowledgement, jump/land, swim edge, queued pitch-key opcode, walk toggle, forward/strafe/turn transitions, throttled facing then pitch, transport edge heartbeat, 500ms flagful heartbeat and exact resting-position reconcile.",
+    "Keep outbound flag mask, airborne translation silence, the one air-nudge exception, no trailing landing Stop, normalized facing, unordered/0.1 facing-pitch throttle, sent-copy semantics and original launch quad echo. Speed/knock acknowledgements update the reported position but do not rearm the move heartbeat deadline.",
+    "Hold skip accumulates and sends once on release with its residue dropped. Gated skip emits whole ms each refused frame with a carried fraction, pushes the deadline by only the emitted gated time, and sends only for a named active mover.",
+    "Command-press emission carries the pre-integration live pose and previous wire pitch. It drains forward, strafe, turn and queued pitch in that order, updates sent history, then leaves the frame stream no duplicate axis transition.",
+    "wire_in mode application remains the controller owner: Root parks the old wire word and clears arc/pitch before ack; Hover latches launch before ack. ack_mode only sends the applied modes and returns exact precast/input-tick facts. It does not mutate movement broadcaster history.",
+    "Undriven speed acks strip both airborne bits and drop ON_TRANSPORT if no transport tail exists. Standalone heartbeat and park keep their separate source history rules."
+  ],
+  "remaining_boundaries": [
+    "The controller must supply raw WoW current pos/yaw, launch momentum and transport-local pose; this module does not infer any of them from a previous render transform.",
+    "Mode application, server packet ordering, active-mover claims, control handoffs, near/worldport settlement and canonical self pose are integrated by the controller/session owners, not by this pure wire module.",
+    "The pinned source itself collapses multiple knockbacks received in one frame to the last before this emitter; do not claim it acks an earlier discarded launch.",
+    "The source emitter deliberately keeps a flagful heartbeat gate broader than the reference 0x200f gate and batches settle-hold skip until release; these documented upstream deviations are retained, not silently redesigned.",
+    "Focused channel traces inspect real outbound ClientCommand payloads but do not replace encrypted socket serialization or an actual server movement acceptance run."
+  ],
+  "validation": {
+    "cpu_selector": "client::world::motion::wire::tests",
+    "cases": 11,
+    "contracts": [
+      "strict release/speed/knock/axis drain order and exact launch echo",
+      "pre-integration press and no duplicate frame transitions",
+      "airborne silence and full fall-time land",
+      "air-nudge exception and airborne walk toggle",
+      "shared facing/pitch throttle and source sent copies",
+      "NaN unordered throttle compare",
+      "StopSwim without a synthetic StopPitch",
+      "16/17/16 gated residue and hold-only deadline policy",
+      "500ms heartbeat, deck edge and exact resting drift",
+      "speed acknowledgement pose report and undriven tail mask",
+      "Root park before ack and exact input/precast result"
+    ],
+    "installed_gpu_gate": {
+      "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    },
+    "evidence_boundary": [
+      "The source controls, packets and Myth GPU are real, but IO uses a synthetic channels-only server. No external credentials, encrypted login/server movement acceptance, combat or transport run is claimed.",
+      "Headless queue submission does not prove OS display present, cursor capture, keyboard/focus/DPI/clipboard behavior or native window acceptance.",
+      "The GPU fixture uses explicit 30 Hz steps. The separate CPU UiClock regressions cover the 1.82-second stall and covered-event clock behavior; this is not a whole-client frame pacing/performance or long-stall visual claim.",
+      "Passing this bounded fixture does not close the unimplemented source owners already listed in this manifest."
+    ]
+  }
+}

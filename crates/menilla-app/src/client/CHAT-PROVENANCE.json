@@ -1,0 +1,52 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Pure source chat-cache parser/renderer and VM-bound section reader notification burst; no file system, fake channel roster or account-data settlement.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_chat/settings.rs": "eba323f2c5edf379c851f31b007ca63891e966c8c719fb1591d450da4b2c8e5b",
+    "crates/benilla-app/src/ui_chat/edit.rs": "4bb287b4c719e2fc2456863bb642f410f75c55a706b3868349cc60992ba6d0f8",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/account_data/mod.rs": "52f05f2f38fc7427b67db0b4c6d97c2e07c730040a58c855b1f96f0c09854205",
+    "crates/benilla-app/src/account_data/sections.rs": "871a3aee83c64798ce3b6fb2d09e4e8075b06d95bacb0a5e07566c637d73db41",
+    "crates/benilla-ui/src/script/chat_window.rs": "a68175884a7e4fc39783a0d057a21330b55c774c78fe6cd7f9fe65bfc301479d",
+    "crates/benilla-formats/src/chat_channels.rs": "273e6d364614bbf9a4c9bdaa950791adbc9293a2e2471f587c5b8f213b1dc6a8"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/chat.rs": "ede493ffc9ebf7f2009aef5d211f26cbec506bac40f4aab3484c2fd6ee954bad"
+  },
+  "cause": "Native world startup omitted settings::restore_chat_looks between VARIABLES_LOADED and arm_player_login. The source loader fires UPDATE_CHAT_WINDOWS then the entire UPDATE_CHAT_COLOR registry burst even on a settled missing file; without it stock FloatingChatFrame initialization never replaces its XML background state.",
+  "behavior": [
+    "Reader::register memoizes VM session and actual realm/character identity. Section::Pending preserves a held reader: no table restore, no notification burst and no write snapshot. Settled(None) means an actual confirmed absent file, not merely that the caller has not loaded it yet.",
+    "Keep the complete case-insensitive pinned source parser and writer grammar: VERSION/ADDEDVERSION, recruitment option, durable custom channels and zone mask, every color registry row and every window name/font/RGBA-byte/lock/dock/shown/message/channel record. Preserve older one-line window rows, added-version group backfill and the documented upstream unmarked-writer repair.",
+    "A no-file reader seeds window 1 channel shortcuts from actual ChatChannels.dbc auto-join rows and otherwise keeps ChatWindowLook::stock. A marked file retains its deliberate zone mask rather than inventing joined channels.",
+    "After reading, set the source recruitment mode, invoke the explicit before-burst hook for the real channel owner, apply colors/looks, then fire UPDATE_CHAT_WINDOWS once and UPDATE_CHAT_COLOR for every registry row, file or no file, using the original f32 byte renormalization.",
+    "A settled section can replay only the reader registered for that same VM. Writer snapshots reject replaced VMs, pending/unrestored sections and a missing real durable zone mask. Lua setting writes use the source one-second quiet debounce; teardown rewrites a restored section whole even without a dirty change."
+  ],
+  "remaining_boundaries": [
+    "NativeSession now exports and calls the reader between VARIABLES_LOADED and arm_player_login, and replays section-7 debts synchronously before the next packet using the VM-captured identity. The pure module does not create another Lua VM or infer an account-data settlement.",
+    "Configured state_home starts section 7 pending; the source AccountData owner now reconciles server digests and actual downloads. A server that sends none leaves it pending on purpose. Registration never fabricates a no-file result.",
+    "Actual durable channel masks, guild-recruitment cascade and zone/custom join walk require the real channel owner. Returned Restored facts and the before-burst hook are the integration seam; this module sends no guessed joins.",
+    "write_snapshot returns exact source grammar only. Guarded local paths, atomic save, before-logout account-data flush and section-7 upload scheduling remain native state/account-data owner responsibilities; it never writes an unread character cache."
+  ],
+  "validation": {
+    "cpu_selector": "client::chat::tests",
+    "cases": 3,
+    "contracts": [
+      "pending section emits no events and cannot overwrite persistence; real settled bytes retain exact user RGBA and replacement VM cannot save",
+      "settled missing file seeds actual channel rows and fires the complete window/color burst once",
+      "marked file preserves full saved window/color/group/custom-channel facts through the writer grammar"
+    ],
+    "installed_probe": "Native fixture logs NATIVE_CHAT_DIAGNOSTICS and NATIVE_CHAT_QUAD before world capture to separate source table/extract inputs from GPU composition. No shader tint substitution was introduced.",
+    "installed_gpu_gate": {
+      "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    },
+    "evidence_boundary": [
+      "The source controls, packets and Myth GPU are real, but IO uses a synthetic channels-only server. No external credentials, encrypted login/server movement acceptance, combat or transport run is claimed.",
+      "Headless queue submission does not prove OS display present, cursor capture, keyboard/focus/DPI/clipboard behavior or native window acceptance.",
+      "The GPU fixture uses explicit 30 Hz steps. The separate CPU UiClock regressions cover the 1.82-second stall and covered-event clock behavior; this is not a whole-client frame pacing/performance or long-stall visual claim.",
+      "Passing this bounded fixture does not close the unimplemented source owners already listed in this manifest."
+    ]
+  },
+  "account_data_owner": "ACCOUNT-DATA-PROVENANCE.json records the actual section-7 MD5/check/download owner and guarded native FileStore. Configured state no longer relies on a permanently unbound Pending placeholder; the session must feed every packet in order and run owed readers at its stamp."
+}

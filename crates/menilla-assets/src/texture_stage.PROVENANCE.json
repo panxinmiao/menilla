@@ -11,7 +11,7 @@
     "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-assets/src/model.rs": "67f38b68c8bac276fda5235825629345163b9468bc3a2b8990e947475057638d",
+    "crates/menilla-assets/src/model.rs": "574ede9e06d99f58a4ed959fd9e3ca30b97b4d4ce0a2e0e6447b195ed2796e24",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/surface_material.rs": "ce7af1d4ef17e554348aba91c69a69f4e0fbca45df87e06de5f3ee41afc5f010",
     "crates/menilla-assets/src/material_animation.rs": "c8b34a70ef0784a8f61674cf00641ddb1373b789509a627a3b7a46fb4c86750c",
@@ -43,5 +43,6 @@
   },
   "related_adaptations": [
     "lighting.PROVENANCE.json"
-  ]
+  ],
+  "native_client_boundary": "The native Glue adapter makes ModelSourceInfo::from_m2 public. The decoder and texture-stage algorithms are unchanged; its adapted file hash is refreshed without changing the original mechanism revision."
 }

@@ -1,6 +1,7 @@
 //! Myth resource backend for the pinned benilla format parsers.
 //! Source WoW coordinates, material selection and keyframe order remain upstream-owned.
 pub mod billboard;
+pub mod client_redress;
 pub mod coords;
 pub mod effects;
 pub mod environment;

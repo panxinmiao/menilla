@@ -16,6 +16,7 @@ pub enum HostAction {
     Cvar(CvarChanged),
     Glue(benilla_ui::script::GlueRequest),
     Unbound(ScriptCall),
+    Control(super::world::motion::control::ControlEffect),
 }
 
 pub(super) struct SharedState {
@@ -26,6 +27,11 @@ pub(super) struct SharedState {
     pub player_record: Option<benilla_ui::script::PlayerRecord>,
     pub player_character: Option<benilla_protocol::Character>,
     pub positions: super::world::battlefield::PositionsPoll,
+    pub logout: super::logout::Logout,
+    pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
+    pub account_data: Rc<RefCell<super::account_data::AccountData>>,
+    pub account_files: Rc<RefCell<super::account_data::FileStore>>,
+    pub errors: Vec<String>,
     pub commands: crossbeam_channel::Sender<menilla_session::ClientCommand>,
 }
 
@@ -59,7 +65,38 @@ pub struct ClientHost {
     catalogs: Rc<ClientCatalogs>,
 }
 
+pub(super) fn control_effects(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    effects: impl IntoIterator<Item = super::world::motion::control::ControlEffect>,
+) {
+    use super::world::motion::control::ControlEffect;
+    for effect in effects {
+        if let ControlEffect::PlayerControl { in_control } = effect {
+            script.set_player_control(in_control);
+            script.fire_event(
+                if in_control {
+                    "PLAYER_CONTROL_GAINED"
+                } else {
+                    "PLAYER_CONTROL_LOST"
+                },
+                vec![],
+            );
+        } else {
+            shared
+                .borrow_mut()
+                .actions
+                .push(HostAction::Control(effect));
+        }
+    }
+}
+
 impl ClientHost {
+    /// The render callback reads the same object store as this synchronous VM.
+    pub fn objects(&self) -> std::cell::Ref<'_, menilla_session::world::ObjectWorld> {
+        std::cell::Ref::map(self.shared.borrow(), |state| &state.objects)
+    }
+
     pub(super) fn new(shared: Rc<RefCell<SharedState>>, catalogs: Rc<ClientCatalogs>) -> Self {
         Self {
             shared,
@@ -75,6 +112,40 @@ impl CallHost for ClientHost {
         if matches!(call, ScriptCall::CvarWritten) {
             self.shared.borrow_mut().sync_cvars(script);
             return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Session(request) = &call {
+            let mut shared = self.shared.borrow_mut();
+            let active = shared.objects.active_player().is_some();
+            let commands = shared.commands.clone();
+            let account_data = shared.account_data.clone();
+            let account_files = shared.account_files.clone();
+            let mut errors = Vec::new();
+            let handled = shared.logout.request(*request, active, &commands, || {
+                errors.extend(
+                    account_data
+                        .borrow_mut()
+                        .flush(&mut *account_files.borrow_mut(), &commands),
+                );
+            });
+            shared.errors.extend(errors);
+            if handled {
+                return Some(Box::new(|_| {}));
+            }
+        }
+        if let ScriptCall::Input(input) = &call {
+            let output = {
+                let shared = self.shared.borrow();
+                let output =
+                    shared
+                        .controller
+                        .borrow_mut()
+                        .input(*input, &shared.objects, &shared.commands);
+                output
+            };
+            if output.handled {
+                control_effects(script, &self.shared, output.effects);
+                return Some(Box::new(|_| {}));
+            }
         }
         // These verbs have no cached answer: the source owner sends inside the
         // Lua call. In particular, two ticket calls remain two ordered packets.

@@ -1,0 +1,81 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native Glue VM ModelFFX background, select/create standing appearance, pet, scene clocks/camera, authored light/fog and FFX; private same-device target composed in the original UI Artwork slot.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_script/glue_scene.rs": "9f1bbba58b4cf6dfbfb0186747bd2f2645aa37f77285e10f9150471f395d9280",
+    "crates/benilla-app/src/portrait/glue_booth.rs": "72632396c8df4fc116422daf1497dcd98b1e8939b9ce1d725dc764c90f094359",
+    "crates/benilla-app/src/portrait/framing.rs": "e61a8856f20966d8f5d96dbb52c17e8dfc03f5e0dd1544d465d0b96fec2f2a7c",
+    "crates/benilla-app/src/entities/attach/preview.rs": "29af69c5774764cfdd3994f3f4fc6c484b55078f1db9aa5be7b2efeccb8fe7fd",
+    "crates/benilla-ui/src/script/glue_select.rs": "1d44e4fb8cc8f344f0fc50c25d42dc9295dcd37906e36cc62ae6ce584059557f",
+    "crates/benilla-ui/src/widget/kinds/mod.rs": "5dab0d65a9cbeb76e5e4a83c417e8e3d0104b7dcaf353827accf0593bbc42d48",
+    "crates/benilla-formats/src/models/records.rs": "adc1726bfd7e7fbb7a773a8943f453c17b84cc6470444977e79fec01da6798d3",
+    "crates/benilla-formats/src/creature_families.rs": "8677751c2da390661ba8659e21be6cc047114ea7fcf963176f8983be163300eb",
+    "crates/benilla-world/src/ffx_glow.rs": "c4d560790a9e14319c78fee3646186cd072b7818493a5be43cd200a8c33f903d"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/glue_scene.rs": "c9633ad585c1b1aa568e73c227162ff4369eb1fa25a2d8621a5c7012b5eae134",
+    "crates/menilla-assets/src/ui/mod.rs": "7afa41541e3db1024714f2ed2b07a2e1d047a04e804b18664239a2296c84c8d9",
+    "crates/menilla-assets/src/ui/gpu.rs": "2c898f5f60d7e410e9f4e3ce53599b2f4446f2e1cbcf6b4ad7ca2471d68d9dff",
+    "crates/menilla-world/src/ui/draw.rs": "a474ea3142f520fbd2726943a3e4a3220972e7833ed16a4826c76356e799b458",
+    "crates/menilla-world/src/ui/gpu.rs": "bfa434991005bf33ab49be45f3f8b8d67368d6c46cf4803ce9d70b0717fe6fa6",
+    "crates/menilla-world/src/runtime/actor_pose/offworld.rs": "7431e47ba9a80e0b4d40f02aba172c4538e4db056b2a50d535799cb7a7732226",
+    "crates/benilla-formats/src/models/records.rs": "05915ff5f957a080647afb7cc056e844a614b70fce0a559e50add07939a18151"
+  },
+  "interface": {
+    "new": "GlueSceneRenderer::new(&Engine, Chain, (u32,u32)) -> Result<Self>",
+    "update": "update(&mut self, &Engine, Option<&UiScript>, Option<&benilla_protocol::Character>, dt:f32) -> Result<()>",
+    "render": "render(&mut self, &Engine) -> Result<()>",
+    "composition": "texture_view() -> Option<wgpu::TextureView>; StockUi::set_glue_scene_view before prepare_render; main composer remains the window owner.",
+    "roster_authority": "standing is the actual roster record named by UiScript::glue_standing_guid, supplied by the native session host.",
+    "appearance_dependency": "menilla_assets::appearance::client::prepare is the shared full source wardrobe orchestrator for both Glue and network actors; this renderer does not duplicate its compositor."
+  },
+  "behavior": [
+    "A Glue VM session change clears stage ownership. Each live (pane handle, SetModel instance) retains one scene. The topmost shown ModelFFX is current; with none shown, the last pane retains its instance and its clock stops. Source pane_clock_step_ms truncates each visible frame to whole milliseconds, from scene time zero.",
+    "Background pose forces sequence zero to loop. A same-body creation redress retains its source attach age; a body-path change or stage-instance replacement starts a new age. Source material and emitter readers share the per-stage clock.",
+    "Read InstalledCamera.file/index, including an older file retained across SetModel. Missing camera index selects the source orthographic projection; perspective uses the authored still camera, diagonal field-of-view/aspect law, roll and at least 1000 yd far plane. Perspective aspect uses the clamped rounded pane viewport; orthographic framing uses its raw layout rectangle and source +/-500 layout-depth span.",
+    "Map each source skeleton bone name to its actual Myth node; the generic animation rig is a DFS of every named node and its indices are not M2 attachment indices. After the background palette updates, StageSeats resolves authored attachments 0 and 1 with live bone frames and raw pivot subtraction, then composes the child turn/scale under the whole bone affine before decomposing source TRS. This runs before standing/pet pose and FX readers. Only the character takes select/create facing. Pet model, textures and scale come from actual roster/DBC family and level rows.",
+    "Roster flags control helmet/cloak and ghost rig. Creation uses the actual CharStartOutfit display rows. Both Glue wardrobes use source unit sheath 1 (melee) and omit ranged slot 17; item sheath is a distinct fact. Shared wardrobe output retains its source M2 info for real emitter registration.",
+    "Stage background has the source model-frame flags 5 NoDepthFill; standing/pet retain normal depth fill in the same view. Per-root source-order metadata implements this mixed policy; see runtime/SOURCE-ORDER-PROVENANCE.json.",
+    "The renderer uses the existing native EffectsRuntime, source gamma/FFX graph, source lights/fog and transparent-order cohort. It captures its private scene HDR, wires actual model effects, then presents the per-Glue FFX pin; it does not create a second main-window composer.",
+    "A raw unorm view of the gamma-encoded private output is sampled by the UI premultiplied path at the ModelFFX Artwork draw, preserving later controls/strata, pane opacity and clipping. Display gamma decodes at the existing final UI boundary."
+  ],
+  "remaining_differences": [
+    "Ghost selection uses the exact ghost lighting rig and FFX pin, but the source visual kit 989 char-proc tint/alpha and its attachment effects are not instantiated yet.",
+    "The source Held HandsClosed masked pose overlay is not yet installed by the offworld standing owner. Visible held item geometry and source placement are prepared, but grip pose parity is incomplete.",
+    "Guild tabards initially retain their own art; the source guild-query and returned crest redress path is not connected to this renderer yet.",
+    "Source flags 5 permits loose M2 names and substitutes the reference ErrorCube on a load failure. The current owner resolves actual read-only Chain/MPQ model names and reports a load error; those fallback/loose-file semantics are incomplete.",
+    "A hidden retained stage stops its clocks and is not rendered, but the current owner still evaluates a dt=0 Scene update instead of parking all source animation/emitter readers. This has not been accepted as the source AnimParked work policy.",
+    "The UI quad clamps the pane float rectangle while the source camera viewport rounds it to pixels; subpixel pane coverage and a fully empty/off-window pane require a focused follow-up. Stock non-empty integer-coordinate panes are the current native path.",
+    "Native FX still use the existing custom graph pass boundaries, so exact cross-kind interleaving of parent M2 batches and effects remains the separate source-order boundary.",
+    "Compilation and the orthographic CPU contract are separate from installed-MPQ/GPU/OS-input acceptance. No whole-client visual parity is claimed here."
+  ],
+  "validation": {
+    "cpu_selectors": [
+      "client::glue_scene::tests::orthographic_model_frame_maps_the_authored_layout_to_the_pane_corners",
+      "client::glue_scene::tests::stage_attachment_indexes_source_bones_instead_of_myth_named_node_order"
+    ],
+    "related_gpu_selector": "source_order_depth_prime_masks_colour_preserves_later_colour_and_retires includes the per-root NoDepthFill toggle.",
+    "runtime": "The original missing select body was fixed by authored-bone-name mapping instead of DFS rig indices; the installed select image was directly inspected and shows actual human skin/hair/underwear and the standing position. The same-fixture unlit world control is diagnostic evidence, not a change to source lighting. Remaining Glue differences are not closed by this pass.",
+    "installed_gpu_gate": {
+      "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    },
+    "evidence_boundary": [
+      "The source controls, packets and Myth GPU are real, but IO uses a synthetic channels-only server. No external credentials, encrypted login/server movement acceptance, combat or transport run is claimed.",
+      "Headless queue submission does not prove OS display present, cursor capture, keyboard/focus/DPI/clipboard behavior or native window acceptance.",
+      "The GPU fixture uses explicit 30 Hz steps. The separate CPU UiClock regressions cover the 1.82-second stall and covered-event clock behavior; this is not a whole-client frame pacing/performance or long-stall visual claim.",
+      "Passing this bounded fixture does not close the unimplemented source owners already listed in this manifest."
+    ]
+  },
+  "shared_source_extension": {
+    "path": "crates/benilla-formats/src/models/records.rs",
+    "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+    "source_sha256_lf": "adc1726bfd7e7fbb7a773a8943f453c17b84cc6470444977e79fec01da6798d3",
+    "adapted_sha256_lf": "05915ff5f957a080647afb7cc056e844a614b70fce0a559e50add07939a18151",
+    "existing_local_extension_commit": "3fa686a080224ad99dd09580576e1524f7564d46",
+    "description": "The existing engine-free Worker transport seam adds serde::Serialize and serde::Deserialize derives only to M2Light and WmoLight. The previous source-hash entry incorrectly named this adapted working-tree file. Removing exactly those two derive additions reproduces the pinned631 Git blob byte-for-byte; parser, camera and lighting-record algorithms are unchanged.",
+    "transport_documentation": "crates/benilla-formats/WEB-PLATFORM.md",
+    "audit": "Compared git show 63167449d89a65dfc4f62400cacb1bbf54d9f1ff:crates/benilla-formats/src/models/records.rs directly with normalized working-tree bytes; only the two serde derive additions differ."
+  }
+}

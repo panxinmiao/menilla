@@ -8,7 +8,10 @@ use myth::{
     prelude::*,
     renderer::{TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry},
 };
-use std::collections::HashMap;
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::Ordering,
+};
 
 #[derive(Default)]
 pub struct SourceOrder {
@@ -59,21 +62,23 @@ impl SourceOrder {
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         let mut entries = Vec::<(NodeHandle, Option<NodeHandle>, Batch)>::new();
+        let mut no_fill_roots = HashSet::new();
         for source in scene
             .behavior_instances()
             .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
         {
+            let no_fill = self.no_depth_fill || source.no_depth_fill.load(Ordering::Relaxed);
+            if no_fill {
+                no_fill_roots.insert(source.root);
+            }
             let parent = *source
                 .parent_key
                 .lock()
                 .expect("source sort parent poisoned");
-            entries.extend(
-                source
-                    .batches
-                    .iter()
-                    .copied()
-                    .map(|b| (source.root, parent, b)),
-            );
+            entries.extend(source.batches.iter().copied().map(|mut b| {
+                b.primes_depth &= !no_fill;
+                (source.root, parent, b)
+            }));
         }
         let batches: Vec<_> = entries.iter().map(|(_, _, b)| *b).collect();
         self.primes
@@ -130,7 +135,8 @@ impl SourceOrder {
             else {
                 continue;
             };
-            let point = if self.no_depth_fill { center } else { anchor };
+            let no_fill = no_fill_roots.contains(&key_root);
+            let point = if no_fill { center } else { anchor };
             for (node, copy) in std::iter::once((batch.node, false))
                 .chain(self.primes.twin(batch.node).map(|node| (node, true)))
             {
@@ -147,7 +153,7 @@ impl SourceOrder {
                 keys.push(Key {
                     order: batch.order,
                     key_depth: squared(point),
-                    batch_depth: if !self.no_depth_fill && batch.order.depth_write {
+                    batch_depth: if !no_fill && batch.order.depth_write {
                         f32::MAX
                     } else {
                         squared(center)

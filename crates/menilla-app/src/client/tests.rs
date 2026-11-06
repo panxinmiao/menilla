@@ -6,14 +6,14 @@ use menilla_session::{
 };
 use std::sync::{atomic::AtomicU64, Mutex};
 
-struct Harness {
-    events: Sender<SessionEvent>,
-    login: Receiver<LoginRequest>,
-    park: Receiver<ParkRequest>,
-    commands: Receiver<ClientCommand>,
+pub(crate) struct Harness {
+    pub(crate) events: Sender<SessionEvent>,
+    pub(crate) login: Receiver<LoginRequest>,
+    pub(crate) park: Receiver<ParkRequest>,
+    pub(crate) commands: Receiver<ClientCommand>,
 }
 
-fn transport() -> (NetHandles, Harness) {
+pub(crate) fn transport() -> (NetHandles, Harness) {
     let (events, event_rx) = crossbeam_channel::unbounded();
     let (login_tx, login) = crossbeam_channel::unbounded();
     let (park_tx, park) = crossbeam_channel::unbounded();
@@ -38,7 +38,7 @@ fn transport() -> (NetHandles, Harness) {
     )
 }
 
-fn character() -> Character {
+pub(crate) fn character() -> Character {
     Character {
         guid: 0x42,
         name: "Nativeprobe".into(),
@@ -523,12 +523,17 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     harness.events.send(SessionEvent::LoggedOut).unwrap();
     let logout = pump_clean(&mut session, &mut elapsed);
     assert_eq!(session.state, ClientState::CharSelect);
-    assert!(session.glue.is_some());
+    assert!(
+        session.glue.is_none(),
+        "logout posts the replacement Glue VM for the next before-step clock"
+    );
     assert!(session.manager.host().connected());
     assert!(matches!(
         logout.world_events.as_slice(),
         [SessionEvent::LoggedOut]
     ));
+    pump_clean(&mut session, &mut elapsed);
+    assert!(session.glue.is_some());
     assert!(matches!(
         park_after_source_frames(&mut session, &harness, &mut elapsed),
         ParkRequest::Char(CharRequest::Enumerate)

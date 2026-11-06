@@ -19,6 +19,78 @@ enum KeyName {
 #[cfg(test)]
 mod screen_tests {
     use super::*;
+    fn binding_script() -> UiScript {
+        let mut script = UiScript::new().unwrap();
+        let rows = benilla_ui::bindings_xml::parse(
+            r#"<Bindings>
+            <Binding name="PROBE_A" runOnUp="true">table.insert(trace, 'A:'..keystate)</Binding>
+            <Binding name="PROBE_B" runOnUp="true">table.insert(trace, 'B:'..keystate)</Binding>
+        </Bindings>"#,
+        )
+        .unwrap();
+        script.register_bindings(&rows);
+        script.set_default_bindings(vec![
+            ("BUTTON2".into(), "PROBE_A".into()),
+            ("W".into(), "PROBE_B".into()),
+        ]);
+        script.load_binding_set(1);
+        script.run("trace={}").unwrap();
+        script
+    }
+    fn button(feed: &mut InputFeed, script: &mut UiScript, state: ElementState) {
+        feed.event(
+            script,
+            &WindowEvent::MouseInput {
+                device_id: winit::event::DeviceId::dummy(),
+                state,
+                button: MouseButton::Right,
+            },
+            (1024, 768),
+        );
+    }
+    #[test]
+    fn mouse_release_uses_press_binding_even_when_the_live_key_was_changed() {
+        let mut script = binding_script();
+        let mut feed = InputFeed {
+            pointer: Some((500., 400.)),
+            ..Default::default()
+        };
+        button(&mut feed, &mut script, ElementState::Pressed);
+        script.run("SetBinding('BUTTON2','PROBE_B')").unwrap();
+        button(&mut feed, &mut script, ElementState::Released);
+        assert_eq!(
+            script.eval::<Vec<String>>("return trace").unwrap(),
+            ["A:down", "A:up"]
+        );
+        assert!(feed.take_errors().is_empty());
+    }
+    #[test]
+    fn focus_loss_releases_keyboard_but_keeps_primary_mouse_until_its_release() {
+        let mut script = binding_script();
+        let mut feed = InputFeed {
+            pointer: Some((500., 400.)),
+            ..Default::default()
+        };
+        button(&mut feed, &mut script, ElementState::Pressed);
+        feed.key(
+            &mut script,
+            KeyCode::KeyW,
+            &Key::Character("w".into()),
+            true,
+            None,
+        );
+        feed.event(&mut script, &WindowEvent::Focused(false), (1024, 768));
+        assert_eq!(
+            script.eval::<Vec<String>>("return trace").unwrap(),
+            ["A:down", "B:down", "B:up"]
+        );
+        feed.pointer = Some((500., 400.));
+        button(&mut feed, &mut script, ElementState::Released);
+        assert_eq!(
+            script.eval::<Vec<String>>("return trace").unwrap(),
+            ["A:down", "B:down", "B:up", "A:up"]
+        );
+    }
     #[test]
     fn stretched_screen_hit_uses_the_same_cells_as_the_source_widget() {
         let mut script = UiScript::new().unwrap();
@@ -70,6 +142,7 @@ pub(super) struct InputFeed {
     held: HashSet<&'static str>,
     keys: HashMap<KeyCode, String>,
     binding_latches: Vec<(KeyCode, String)>,
+    mouse_latches: Vec<(MouseButton, String)>,
     errors: Vec<String>,
     mods: ModifiersState,
     wheel: WheelNotches,
@@ -159,6 +232,12 @@ impl InputFeed {
                 self.errors.push(format!("binding release {command}: {e}"));
             }
         }
+        for (_, command) in self.mouse_latches.drain(..) {
+            if let Err(e) = s.execute_binding(&command, false) {
+                self.errors
+                    .push(format!("mouse binding release {command}: {e}"));
+            }
+        }
         for (_, name) in self.keys.drain() {
             s.key_up(&name);
         }
@@ -197,6 +276,45 @@ impl InputFeed {
                 let payload_press =
                     down && name == "LeftButton" && !self.over && s.world_press_consumed();
                 let consumed = s.mouse_button(x, y, name, down) || payload_press;
+                // bindings.rs::button_leg runs after the interface's walk.
+                // An up received by the UI drops a latch without executing it;
+                // a world up executes the command its down actually selected.
+                let reached_ui = consumed || held;
+                let latched = self.mouse_latches.iter().position(|(b, _)| b == button);
+                let token = match button {
+                    MouseButton::Left => Some("BUTTON1"),
+                    MouseButton::Right => Some("BUTTON2"),
+                    MouseButton::Middle => Some("BUTTON3"),
+                    MouseButton::Forward => Some("BUTTON4"),
+                    MouseButton::Back => Some("BUTTON5"),
+                    _ => None,
+                };
+                let command = if down {
+                    if reached_ui || self.mods.super_key() || latched.is_some() {
+                        None
+                    } else {
+                        token.and_then(|t| self.binding(s, t)).map(|command| {
+                            self.mouse_latches.push((*button, command.clone()));
+                            command
+                        })
+                    }
+                } else if reached_ui {
+                    if let Some(i) = latched {
+                        self.mouse_latches.remove(i);
+                    }
+                    None
+                } else if let Some(i) = latched {
+                    Some(self.mouse_latches.remove(i).1)
+                } else if !self.mods.super_key() {
+                    token.and_then(|t| self.binding(s, t))
+                } else {
+                    None
+                };
+                if let Some(command) = command {
+                    if let Err(e) = s.execute_binding(&command, down) {
+                        self.errors.push(format!("mouse binding {command}: {e}"));
+                    }
+                }
                 if down {
                     if consumed {
                         self.held.insert(name);
@@ -254,7 +372,11 @@ impl InputFeed {
             }
             WindowEvent::Ime(winit::event::Ime::Commit(text)) => s.char_input(text),
             WindowEvent::Focused(false) => {
+                // Source WM_ACTIVATE releases the keyboard's directions; its
+                // primary mouse channels survive while the OS cursor is free.
+                let mouse_latches = std::mem::take(&mut self.mouse_latches);
                 self.suspend(s);
+                self.mouse_latches = mouse_latches;
                 false
             }
             WindowEvent::CursorLeft { .. } => {
@@ -275,6 +397,31 @@ impl InputFeed {
                 self.to_world += step;
             }
         }
+    }
+    fn binding(&self, script: &UiScript, token: &str) -> Option<String> {
+        let prefix = format!(
+            "{}{}{}",
+            if self.mods.alt_key() { "ALT-" } else { "" },
+            if self.mods.control_key() { "CTRL-" } else { "" },
+            if self.mods.shift_key() { "SHIFT-" } else { "" }
+        );
+        let chord = format!("{prefix}{token}");
+        let keys = script.binding_keys();
+        keys.iter()
+            .find(|(key, _)| key == &chord)
+            .or_else(|| {
+                let fallback = if self.mods.alt_key() {
+                    chord.strip_prefix("ALT-")
+                } else if self.mods.control_key() {
+                    chord.strip_prefix("CTRL-")
+                } else if self.mods.shift_key() {
+                    chord.strip_prefix("SHIFT-")
+                } else {
+                    None
+                }?;
+                keys.iter().find(|(key, _)| key == fallback)
+            })
+            .map(|(_, command)| command.clone())
     }
     fn key(
         &mut self,

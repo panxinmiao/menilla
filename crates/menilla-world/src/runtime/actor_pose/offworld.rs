@@ -3,7 +3,7 @@ use crate::runtime::{
     pose::{self, EquipmentPose},
     wow_material_animation::SceneClock,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use menilla_assets::{DecodedModel, PreparedRig};
 use myth::{
     prelude::*,
@@ -22,6 +22,31 @@ pub fn install(
     idle: &str,
     clock: &SceneClock,
 ) -> Result<()> {
+    install_inner(scene, root, model, idle, clock, clock.now(), false)
+}
+
+/// Glue BoothMotion::Loop runs the idle sequence repeatedly even when its file
+/// flag is one-shot. A redress of the same body retains its original age anchor.
+pub fn install_looping_at(
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &DecodedModel,
+    idle: &str,
+    clock: &SceneClock,
+    attached: f64,
+) -> Result<()> {
+    install_inner(scene, root, model, idle, clock, attached, true)
+}
+
+fn install_inner(
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &DecodedModel,
+    idle: &str,
+    clock: &SceneClock,
+    attached: f64,
+    force_loop: bool,
+) -> Result<()> {
     if model.bones.is_empty() {
         return Ok(());
     }
@@ -31,12 +56,14 @@ pub fn install(
         "UI source pose already installed"
     );
     let bound = bind(scene, root, model, idle)?;
-    scene.animation_mixers.get_mut(root).context("UI model rig missing")?
+    scene
+        .animation_mixers
+        .get_mut(root)
+        .context("UI model rig missing")?
         .set_pose_evaluation_enabled(false);
     let sequence = bound.source.animations[bound.clip].seq_index;
-    let attached = clock.now();
     let duration = bound.source.animations[bound.clip].duration;
-    let looping = bound.source.animations[bound.clip].looping;
+    let looping = force_loop || bound.source.animations[bound.clip].looping;
     let read_clock = clock.clone();
     pose::install_material_reader(
         scene,
@@ -59,6 +86,7 @@ pub fn install(
             attached,
             pose: EquipmentPose::default(),
             error: None,
+            force_loop,
         },
     )?;
     menilla_assets::billboard::claim_source_pose_palette(scene, root)?;
@@ -84,20 +112,36 @@ pub fn sample_at(
 /// Retain an inspection cursor through subsequent ordinary animation updates.
 /// This owner never advances a clock.
 pub fn install_fixed(
-    scene: &mut Scene, root: NodeHandle, model: &DecodedModel, name: &str,
-    time: f32, global_time: f64,
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &DecodedModel,
+    name: &str,
+    time: f32,
+    global_time: f64,
 ) -> Result<()> {
-    if model.bones.is_empty() { return Ok(()); }
+    if model.bones.is_empty() {
+        return Ok(());
+    }
     let bound = bind(scene, root, model, name)?;
-    scene.animation_mixers.get_mut(root).context("inspection model rig missing")?
+    scene
+        .animation_mixers
+        .get_mut(root)
+        .context("inspection model rig missing")?
         .set_pose_evaluation_enabled(false);
     let sequence = bound.source.animations[bound.clip].seq_index;
     pose::install_material_reader(scene, root, Arc::new(move || Some((sequence, time))))?;
     let mut metadata = BehaviorMetadata::new(format!("wow-actor-pose-{root:?}"));
     metadata.owner = BehaviorOwner::Node(root);
     metadata.phase = BehaviorPhase::AfterAnimation;
-    scene.add_behavior(metadata, FixedPose { bound, time, global_time,
-        pose: EquipmentPose::default() })?;
+    scene.add_behavior(
+        metadata,
+        FixedPose {
+            bound,
+            time,
+            global_time,
+            pose: EquipmentPose::default(),
+        },
+    )?;
     menilla_assets::billboard::claim_source_pose_palette(scene, root)?;
     Ok(())
 }
@@ -183,6 +227,7 @@ struct OffworldPose {
     attached: f64,
     pose: EquipmentPose,
     error: Option<String>,
+    force_loop: bool,
 }
 struct BoundPose {
     source: Arc<PreparedRig>,
@@ -198,7 +243,10 @@ struct FixedPose {
 }
 impl SceneLogic for FixedPose {
     fn update(&mut self, scene: &mut Scene, _: &Input, _: f32) {
-        if let Err(error) = self.bound.publish(scene, &mut self.pose, self.time, self.global_time) {
+        if let Err(error) = self
+            .bound
+            .publish(scene, &mut self.pose, self.time, self.global_time)
+        {
             eprintln!("Inspection source pose: {error:#}");
         }
     }
@@ -236,7 +284,11 @@ impl SceneLogic for OffworldPose {
     fn update(&mut self, scene: &mut Scene, _: &Input, _: f32) {
         let now = self.clock.now();
         let clip = &self.bound.source.animations[self.bound.clip];
-        let time = cursor(now - self.attached, clip.duration, clip.looping);
+        let time = cursor(
+            now - self.attached,
+            clip.duration,
+            self.force_loop || clip.looping,
+        );
         if let Err(error) = self.bound.publish(scene, &mut self.pose, time, now) {
             if self.error.is_none() {
                 eprintln!("UI source pose: {error:#}");

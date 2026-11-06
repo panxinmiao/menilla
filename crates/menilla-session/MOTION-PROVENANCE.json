@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "sources": [
+    {"path":"crates/benilla-app/src/net/motion/relay.rs","sha256":"121e486e8dbba083222fe724a7fc4b652af12368ee66e89ba24c7d603cb8c7d3"},
+    {"path":"crates/benilla-app/src/net/motion/remote.rs","sha256":"b2dff3998e284c7a6fbc5cf17730fe23280044ec0299fc84afd9564a997e460e"},
+    {"path":"crates/benilla-app/src/net/motion/spline.rs","sha256":"aa88098f9dd91cccbd9b46b0de549e95df5f3aaf1ce16577a458f78065bcf08f"},
+    {"path":"crates/benilla-app/src/net/motion/modes.rs","sha256":"bd34e7f3b4d17e6ff35027f373b5ce5d706114ee9e5e4cb9b338f13a293c9a4e"},
+    {"path":"crates/benilla-app/src/net/objects.rs","sha256":"4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717"},
+    {"path":"crates/benilla-app/src/transport.rs","sha256":"6f8569a5acef23d92e4b807d607f13816d894cce8561d63c1f34c8f9e4d3c517"},
+    {"path":"crates/benilla-app/src/entities/collision_height.rs","sha256":"9846126ef09d61661f7229b4fdf51efd904abed498ef17d6b4ec2b9255848be1"},
+    {"path":"crates/benilla-app/src/creature_anim/select.rs","sha256":"09e64633b59fbcd6cf2af54e73e2a0a3d198f37d19b3a1a05a4f0a0a4293418c"}
+  ],
+  "adaptation": [
+    "ObjectBody owns the current raw WoW position/yaw; RemoteMotion borrows that pose for apply/reckon and never owns an independently mutable position mirror.",
+    "Preserve forced/create relay seed, ring/window skew law, sender cadence, queued fire-time, prior-frame MoveTick admission, skipped wire time, pre-fire reconcile, jump/fall seed and terminal velocity, per-frame real delta and remaining post-fire window.",
+    "Preserve source spline sampler, create backdating/ridden endpoint snap, complete waypoint list, ground lerp/flying Catmull-Rom, tangent/pitch/bank, end-target second pass, root gate, queue flush, near/far-stop and HeldSpline force semantics.",
+    "Retain source WOW_CREATE_SPLINE, WOW_REMOTE_SNAP, WOW_REMOTE_FLAT and WOW_REMOTE_IDLE_GATE comparison levers.",
+    "Create/relayed rider seats use the held gameobject transport flag and full placement quaternion immediately; per-frame composition waits for a real armed transport pose publication. No route or map is inferred.",
+    "Source release preserves pose/speeds/modes/rider/transport anchor but drops transient mover, queue and path state before reactivation.",
+    "App BodyMotionWorld binds actual resident BodyGeometry, original physical ground-ray query, body-room liquid ownership and source collision-height catalog derivation. It reuses menilla-movement grounded/airborne/fall kernels whose own historical provenance remains in that crate.",
+    "HardLanding, UnnockPrecast and StopAutoMove are explicit effects for their actual animation/control owners; self relays, forced-speed ack and server-ride completion remain with the self controller."
+  ],
+  "remaining": [
+    "Native active-player input, self wire-in/server-ride acknowledgements and worldport settlement are now bound by the app controller; see client/world/motion/CONTROL-PROVENANCE.json for its exact scope and remaining owners.",
+    "Actual boat/lift timetable evaluation, map transition and moving-deck collision publication; set_transport_pose accepts only a real owner's evaluated pose.",
+    "Display-facing goal/filter, strafe body twist and actual animation/precast/control effect consumers remain separate from raw canonical movement.",
+    "The existing source flying sampler's chord-length rather than numerical curve-length parameterization remains unchanged; this port does not claim to fix source deviations."
+  ]
+}

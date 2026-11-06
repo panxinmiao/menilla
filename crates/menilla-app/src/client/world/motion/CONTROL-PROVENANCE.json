@@ -1,0 +1,58 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native self-mover owner over the live ObjectWorld, original binding calls, real resident collision and the source wire emitter. This is not a claim of complete player/controller or full-client parity.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/player/controller.rs": "2ba292f22ff5e1cafbbe380977c431d5b7a7e2428f9012bd69c801c9e137a5f2",
+    "crates/benilla-app/src/player/wire_in.rs": "ee11015d931fdec398478a4cdd04a9095abf09faa8f3547f0ae182eaa20ea87b",
+    "crates/benilla-app/src/player/server_ride.rs": "2f027e9aa75fad9aad675086607bf3fff1a879dc7cbb337cb0df4f3d73a1ac6a",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-app/src/player/state.rs": "c247a4adabe1602d879a5c960bf7d5a7dbb01701c3d09e4088d955b2f76ff1c2",
+    "crates/benilla-app/src/player/press.rs": "3e384674d00a80593b37893146f27d6015fda1fa65c53f91a8dde9313caf5383",
+    "crates/benilla-app/src/player/input.rs": "d3f5a73f9cfc6258d2d6ce9894fe9c05658beb7cf7a6fe9730ee92eceb2947bb",
+    "crates/benilla-app/src/player/flags.rs": "1adbba746da191c85b6b0c793bde11437519155b8a154c15f2cb64c06b90e9ec",
+    "crates/benilla-app/src/player/walk.rs": "ffef8e488e2d82b98bba8f4168e78736a7883bf77d14688e37e3862fdfb9a0cb",
+    "crates/benilla-app/src/player/swim.rs": "94969b60d2d26bcf1631feb4dd3cbf181bb3960470beae43cb9f8a8ba1903210",
+    "crates/benilla-app/src/player/arc.rs": "aa6bd71e6369d779e7fd4f7a9294710a3fb8ac111612b07a2dc1fb4c4a7431eb",
+    "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39",
+    "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/world/motion/control.rs": "0bcf36e4c50063a8cfa7806ad5c935b5b80ea581f31b528c45a2f29f2b26649e",
+    "crates/menilla-app/src/client/world/motion.rs": "2e3d02feffa57361c7e22cd2866de258df83d5b9021c9241b677daacb2d38761"
+  },
+  "ownership_and_order": [
+    "ObjectWorld is the canonical raw-WoW current pose. MoverState.pos is physical-step scratch re-seeded from that pose; WireState keeps sent history only. The same canonical pose feeds descriptors, actors, camera and outbound movement.",
+    "Original BindingInput/HeldInput/FiredInput calls synchronously change held commands and emit pre-step command packets. The existing StockUi binding latches remain the keyboard map; this module adds no parallel key mapping. One-shot jump/walk edges expire even on inactive or world-less frames.",
+    "Preserve source wire-in order: control changes, completed world loads, near teleports, bare self relays, mode acknowledgement, active-mover seize, and physical frame. Forced-speed acknowledgements and the last received knockback are drained by the source emitter.",
+    "Self physics consumes the source virtual ControlClock. Session remote splines/relays separately consume real Instant and real frame delta. Do not substitute elapsed packet time or an independently integrated render pose.",
+    "Near teleport cancels canonical and already captured spline/stopped work, resets the ride and arc, relocates to the actual server pose and acknowledges its counter. A bare self movement teleport retains its separate source mode/arc behavior.",
+    "Native hosts select set_post_stream_settle(true). The input frame keeps its hold while the world streams; settle_after_stream reads that same frame publication after WorldStage::Stream and only releases the hold/WorldportAck. It never repeats physics, consumes input or emits a second movement stream. Default compatibility hosts may supply completed stream facts directly to frame.",
+    "A real WorldDestination is queued only after NativeSession executes the owning Objects leg, not on raw NEW_WORLD receipt. Source focus tile, residency, presentability, six counters and hold/progress deadlines gate WorldportAck. A valid completed world load may acknowledge before the new self-create, which the server sends after that acknowledgement.",
+    "Server rides use the canonical sampled path and actual SourceGroundQuery body hulls: a downward ray from wire height plus 2.5 yards for 6.5 yards, with source water-walk and hover law. Flying or swimming retains wire height; no ray hit retains the server seat. Endpoint correction precedes MoveSplineDone; teleport abort owes no stale spline acknowledgement. Run-mode authors the walk latch only when a ride engages.",
+    "BodyMotionWorld shares real resident ADT/WMO/M2 collision, collision-height derivation and per-body liquid subject with camera surface reads. It never substitutes a flat floor when production geometry or residency is missing.",
+    "The physical primitives come from menilla-movement, whose PROVENANCE.json retains baseline 03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3. This new source ownership integration does not re-label those older extracted kernels as a complete 6316744 re-port.",
+    "An ordinary world-pose Worldport drops the previous transport seat before subsequent movement reports, as wire_in::apply_server_moves does; a carried transport transfer remains a distinct unbound owner."
+  ],
+  "remaining_owners": [
+    "Boat/lift timetable, transport-entry lookup, moving-deck collision and cross-map transport pose publication remain required. An unresolved WorldDestination.transport_entry blocks acknowledgement and emits UnboundTransportEntry; no deck-local position is invented as a world focus.",
+    "Follow/approach/drunk steering, complete posture and mount semantics, display-facing filters and body twist are not all ported by this core mover.",
+    "CancelForInput, AbortCast, AFK, loot, precast and other ControlEffect consumers require their actual subsystem owners. Callers must retain explicit unbound reporting for effects they cannot apply; the mover does not claim success for missing owners.",
+    "OS mouse capture and camera handoff use the native owner. Only actual world-owned RMB motion or a both-button rise should supply facing/pitch; an LMB orbit or an idle pointer must not overwrite another facing writer.",
+    "Local channel/physics tests do not replace an actual encrypted server movement, worldport, fear, charge, taxi or possession acceptance run."
+  ],
+  "validation": {
+    "cpu_selector": "client::world::motion::control::tests",
+    "cases": 7,
+    "contracts": [
+      "WorldportAck waits for actual matching load, not a new self-create, and unresolved transport entry cannot acknowledge",
+      "Original binding emits pre-step movement once and moves the real swept body in source yards",
+      "Opposing commands, autorun order, both-button handoff and one-shot edge lifetime",
+      "Real body-ray ride floor feeds the canonical current pose and endpoint acknowledgement; walk latch survives later path samples",
+      "Flying, swimming and missing-ground rides retain the wire altitude",
+      "Near teleport counter acknowledged once while old spline and endpoint acknowledgement remain cancelled",
+      "Not-ready to ready publication releases WorldportAck in the same post-stream phase without self-create, duplicate ACK or another physics step; held movement resumes once on the following input frame"
+    ]
+  }
+}

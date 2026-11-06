@@ -3,6 +3,7 @@
 //! unsupported event families remain the application's responsibility.
 //! A SelfArrival consumer commits `ObjectWorld::arrive` at that notice's place,
 //! before its UI arrival sequence, not while prebuilding all packet notices.
+pub mod motion;
 mod objects;
 use benilla_protocol::SessionEvent;
 pub use objects::{ObjectBody, ObjectNotice, ObjectRecord, ObjectWorld};

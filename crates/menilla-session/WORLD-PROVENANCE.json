@@ -70,7 +70,7 @@
   "unbound": [
     "Full field-watch, item, query-cache and lane owner inventory beyond raw descriptor changes.",
     "Spell-book/action/aura and window/reset legs surrounding the core self-arrival/login segment.",
-    "Canonical movement controller, transport simulation, Myth actor creation and render submission.",
+    "Self movement controller, transport timetable simulation, Myth actor creation and render submission; remote movement/spline/rider mechanisms are recorded separately in MOTION-PROVENANCE.json.",
     "Active-player equipment/skill combat reads, full relation/group/cache families and per-addon/account-data persistence."
   ],
   "validation": "Root owns builds. Pure hold/object laws and expanded original-MPQ native entry test are scoped evidence; no external server/credentials or native/GPU full-client claim."

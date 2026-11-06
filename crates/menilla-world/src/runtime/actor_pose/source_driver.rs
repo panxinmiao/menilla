@@ -202,6 +202,7 @@ impl SourceState {
     }
     pub(super) fn stats(&self) -> Value {
         json!({"driver":"pinned creature mode/play; actual Myth FrameCrossings actions",
+            "source_age_seconds":self.time,
             "accepted_casts":self.accepted,"requests":self.requested,
             "overlay_active":!self.overlays.is_empty(),"overlay_samples":self.overlays,
             "one_shot_action":self.action,"live":self.live,"ended":self.ended})
@@ -345,9 +346,13 @@ impl PoseBehavior {
                 // Visual feet/death are independent; $DTH survives the
                 // attack/alive gate and is never fabricated from $FSD.
                 source.footplants.extend(
-                    markers.iter().filter(|event| {
-                        crate::runtime::source_model_shakes::footfall_side(&event.ident).is_some()
-                    }).cloned(),
+                    markers
+                        .iter()
+                        .filter(|event| {
+                            crate::runtime::source_model_shakes::footfall_side(&event.ident)
+                                .is_some()
+                        })
+                        .cloned(),
                 );
                 source.model_shakes.extend(
                     markers

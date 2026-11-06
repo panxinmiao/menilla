@@ -7,14 +7,14 @@
 use myth::{
     prelude::*,
     renderer::{
-        HDR_TEXTURE_FORMAT, RenderPath, Renderer,
         graph::{
-            FrameComposer,
             core::{
                 GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
                 TemplateFullscreenPass, TextureDesc,
             },
+            FrameComposer,
         },
+        RenderPath, Renderer, HDR_TEXTURE_FORMAT,
     },
     resources::ToneMappingMode,
 };
@@ -172,3 +172,6 @@ pub mod glue;
 /// Source world-text law, glyph layout and source font atlas consumer.
 #[cfg(feature = "ui")]
 pub mod combat_text;
+
+/// Canonical network object presentation.
+pub mod actors;

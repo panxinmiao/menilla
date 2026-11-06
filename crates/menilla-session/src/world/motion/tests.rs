@@ -1,0 +1,371 @@
+use super::*;
+use benilla_protocol::messages::ObjectType;
+use benilla_protocol::{MoverState, ObjectFields, RelayVerb};
+
+fn create(guid: u64, flags: u32) -> SessionEvent {
+    SessionEvent::ObjectCreate {
+        guid,
+        kind: EntityKind::Player,
+        display_id: None,
+        position: [0.; 3],
+        orientation: 0.,
+        scale: 1.,
+        speeds: Some(MoveSpeeds {
+            walk: 2.5,
+            run: 7.,
+            run_back: 4.5,
+            swim: 4.722222,
+            swim_back: 2.5,
+            turn_rate: std::f32::consts::PI,
+        }),
+        mover: Some(MoverState {
+            flags,
+            pitch: 0.,
+            time: 1000,
+            fall_time: 0,
+            jump: None,
+        }),
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[(2, 0x19), (22, 100), (28, 100)])
+            .into_created(ObjectType::Player),
+    }
+}
+fn relay(guid: u64, time: u32, position: [f32; 3], flags: u32, verb: RelayVerb) -> SessionEvent {
+    SessionEvent::UnitMove {
+        guid,
+        position,
+        orientation: 0.,
+        flags,
+        pitch: 0.,
+        time,
+        verb,
+        fall_time: 0,
+        jump: None,
+        transport: None,
+    }
+}
+fn start() -> (ObjectWorld, Instant) {
+    let mut w = ObjectWorld::default();
+    w.begin(1);
+    let now = Instant::now() + Duration::from_secs(1);
+    // The source tests inject a real-time clock starting at exactly zero ms.
+    // Keep that origin explicit rather than introducing sub-nanosecond f64
+    // rounding into an assertion at the exact queued fire boundary.
+    w.motion_origin = now;
+    (w, now)
+}
+fn x(w: &ObjectWorld, g: u64) -> f32 {
+    w.object(g).unwrap().pose().unwrap().position[0]
+}
+fn path(guid: u64, id: u32, points: Vec<[f32; 3]>, facing: MonsterMoveFacing) -> SessionEvent {
+    SessionEvent::MonsterMove {
+        guid,
+        transport: None,
+        start: points[0],
+        spline_id: id,
+        path: points,
+        facing,
+        stop: false,
+        duration_ms: 1000,
+        flying: false,
+        run_mode: true,
+    }
+}
+
+#[test]
+fn queued_relay_fires_on_the_sender_clock_then_root_stops_the_actual_mover() {
+    let (mut w, t) = start();
+    w.apply_at(&create(2, move_flags::FORWARD), t, None);
+    w.advance_motion(t, Duration::ZERO, None);
+    w.apply_at(
+        &relay(
+            2,
+            1500,
+            [3.5, 0., 0.],
+            move_flags::FORWARD,
+            RelayVerb::Heartbeat,
+        ),
+        t + Duration::from_millis(10),
+        None,
+    );
+    assert_eq!(
+        x(&w, 2),
+        0.,
+        "a future packet has not applied inside its arrival callback"
+    );
+    assert_eq!(w.object(2).unwrap().motion.pending_moves(), 1);
+    w.advance_motion(
+        t + Duration::from_millis(100),
+        Duration::from_millis(100),
+        None,
+    );
+    assert!((x(&w, 2) - 0.7).abs() < 1e-5);
+    w.advance_motion(
+        t + Duration::from_millis(500),
+        Duration::from_millis(400),
+        None,
+    );
+    assert_eq!(
+        x(&w, 2),
+        3.5,
+        "a newly fired packet only advances over the window after its fire-time"
+    );
+    w.apply_at(
+        &SessionEvent::SplineMoveMode {
+            guid: 2,
+            mode: benilla_protocol::SplineMode::Root,
+            apply: true,
+        },
+        t + Duration::from_millis(500),
+        None,
+    );
+    w.advance_motion(
+        t + Duration::from_millis(750),
+        Duration::from_millis(250),
+        None,
+    );
+    assert_eq!(x(&w, 2), 3.5);
+    assert_eq!(
+        w.object(2).unwrap().motion.flags() & move_flags::INTEGRATED,
+        0
+    );
+}
+
+#[test]
+fn wire_skip_advances_only_the_relay_stamp_and_self_moves_remain_with_the_controller() {
+    let (mut told, t) = start();
+    let (mut untold, _) = start();
+    untold.motion_origin = t;
+    for w in [&mut told, &mut untold] {
+        w.apply_at(&create(2, 0), t, None);
+        w.advance_motion(t, Duration::ZERO, None);
+    }
+    told.apply_at(
+        &SessionEvent::MoveTimeSkipped {
+            guid: 2,
+            lag_ms: 300,
+        },
+        t + Duration::from_millis(100),
+        None,
+    );
+    for w in [&mut told, &mut untold] {
+        w.apply_at(
+            &relay(2, 1400, [1., 0., 0.], 0, RelayVerb::Teleport),
+            t + Duration::from_millis(100),
+            None,
+        );
+        w.advance_motion(
+            t + Duration::from_millis(100),
+            Duration::from_millis(100),
+            None,
+        );
+    }
+    assert_eq!(x(&told, 2), 1.);
+    assert_eq!(x(&untold, 2), 0., "teleports never pre-fire reconcile");
+    told.apply_at(&create(1, 0), t, None);
+    assert!(told
+        .apply_at(&relay(1, 0, [90.; 3], 0, RelayVerb::Teleport), t, None)
+        .is_none());
+    assert_eq!(
+        x(&told, 1),
+        0.,
+        "the missing self controller is not silently replaced by a remote mover"
+    );
+}
+
+#[test]
+fn create_progress_joins_a_path_and_object_move_cancels_it_without_losing_descriptors() {
+    let (mut w, t) = start();
+    let mut event = create(2, move_flags::FORWARD);
+    if let SessionEvent::ObjectCreate { spline, .. } = &mut event {
+        *spline = Some(benilla_protocol::CreateSpline {
+            path: vec![[0., 0., 0.], [10., 0., 0.]],
+            id: 77,
+            time_passed_ms: 500,
+            duration_ms: 1000,
+            flying: false,
+            run_mode: true,
+            cyclic: false,
+            facing: MonsterMoveFacing::Angle(1.),
+        });
+    }
+    w.apply_at(&event, t, None);
+    w.advance_motion(t, Duration::ZERO, None);
+    assert_eq!(x(&w, 2), 5.);
+    w.apply_at(
+        &SessionEvent::ObjectValues {
+            guid: 2,
+            fields: ObjectFields::from_pairs(&[(22, 75)]),
+        },
+        t,
+        None,
+    );
+    w.apply_at(
+        &SessionEvent::ObjectMove {
+            guid: 2,
+            position: [20., 0., 0.],
+            orientation: 2.,
+        },
+        t,
+        None,
+    );
+    w.advance_motion(t + Duration::from_millis(200), Duration::ZERO, None);
+    assert_eq!(x(&w, 2), 20.);
+    assert!(w.object(2).unwrap().motion.spline().is_none());
+    assert_eq!(w.object(2).unwrap().fields.unit_health(), Some(75));
+    w.apply_at(&SessionEvent::ObjectsRemoved(vec![2]), t, None);
+    let kept = w.released(2).unwrap();
+    assert!(kept.motion.remote.is_none());
+    assert_eq!(kept.motion.speeds().unwrap().run, 7.);
+    w.apply_at(&SessionEvent::ObjectsNear(vec![2]), t, None);
+    w.advance_motion(t + Duration::from_secs(2), Duration::from_secs(1), None);
+    assert_eq!(
+        x(&w, 2),
+        20.,
+        "released state preserves the seat/speeds, not a live path/replay queue"
+    );
+}
+
+#[test]
+fn path_target_facing_reads_all_targets_after_they_moved_and_far_stop_uses_its_real_speed() {
+    let (mut w, t) = start();
+    for g in [2, 3] {
+        w.apply_at(&create(g, 0), t, None);
+    }
+    w.apply_at(
+        &path(
+            2,
+            1,
+            vec![[0., 0., 0.], [10., 0., 0.]],
+            MonsterMoveFacing::Target(3),
+        ),
+        t,
+        None,
+    );
+    w.apply_at(
+        &path(
+            3,
+            2,
+            vec![[0., 0., 0.], [10., 10., 0.]],
+            MonsterMoveFacing::None,
+        ),
+        t,
+        None,
+    );
+    w.advance_motion(t + Duration::from_secs(1), Duration::from_secs(1), None);
+    assert!(
+        (w.object(2).unwrap().pose().unwrap().orientation - std::f32::consts::FRAC_PI_2).abs()
+            < 1e-6
+    );
+    w.apply_at(
+        &SessionEvent::MonsterMove {
+            guid: 2,
+            transport: None,
+            start: [13., 0., 0.],
+            spline_id: 3,
+            path: vec![],
+            facing: MonsterMoveFacing::None,
+            stop: true,
+            duration_ms: 0,
+            flying: false,
+            run_mode: false,
+        },
+        t + Duration::from_secs(1),
+        None,
+    );
+    assert_eq!(
+        w.object(2).unwrap().motion.spline().unwrap().duration,
+        Duration::from_millis(107)
+    );
+    w.advance_motion(
+        t + Duration::from_millis(1107),
+        Duration::from_millis(107),
+        None,
+    );
+    assert_eq!(x(&w, 2), 13.);
+}
+
+#[test]
+fn rider_is_seated_by_the_full_deck_quaternion_and_unarmed_decks_do_not_tick_it() {
+    let (mut w, t) = start();
+    let q = glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array();
+    let mut deck = create(9, 0);
+    if let SessionEvent::ObjectCreate {
+        kind,
+        position,
+        mover,
+        speeds,
+        fields,
+        transport_progress,
+        ..
+    } = &mut deck
+    {
+        *kind = EntityKind::GameObject;
+        *position = [10., 20., 3.];
+        *mover = None;
+        *speeds = None;
+        *fields = ObjectFields::from_pairs(&[
+            (2, 0x21),
+            (9, 8),
+            (10, q[0].to_bits()),
+            (11, q[1].to_bits()),
+            (12, q[2].to_bits()),
+            (13, q[3].to_bits()),
+            (21, 15),
+        ])
+        .into_created(ObjectType::GameObject);
+        *transport_progress = Some(benilla_protocol::TransportClock {
+            progress_ms: 200,
+            arrived: Some(t),
+        });
+    }
+    w.apply_at(&deck, t, None);
+    let mut rider = create(2, 0);
+    if let SessionEvent::ObjectCreate { transport, .. } = &mut rider {
+        *transport = Some(TransportPose {
+            guid: 9,
+            pos: benilla_protocol::wire::Vector3d {
+                x: 1.,
+                y: 0.,
+                z: 2.,
+            },
+            orientation: 0.25,
+        });
+    }
+    w.apply_at(&rider, t, None);
+    let p = w.object(2).unwrap().pose().unwrap();
+    assert!((p.position[0] - 10.).abs() < 1e-5);
+    assert!((p.position[1] - 21.).abs() < 1e-5);
+    assert_eq!(p.position[2], 5.);
+    w.apply_at(
+        &SessionEvent::ObjectMove {
+            guid: 9,
+            position: [30., 20., 3.],
+            orientation: 0.,
+        },
+        t,
+        None,
+    );
+    w.compose_riders();
+    assert_eq!(
+        w.object(2).unwrap().pose().unwrap(),
+        p,
+        "a create anchor alone has not armed the timetable"
+    );
+    w.set_transport_pose(
+        9,
+        ObjectPose {
+            position: [30., 20., 3.],
+            orientation: 0.,
+            pitch: 0.,
+            bank: 0.,
+        },
+    );
+    w.compose_riders();
+    assert_eq!(
+        w.object(2).unwrap().pose().unwrap().position,
+        [31., 20., 5.]
+    );
+}

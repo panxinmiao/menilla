@@ -95,6 +95,7 @@ struct PlacedObject {
     root: NodeHandle,
     model_keys: Vec<String>,
     holders: usize,
+    colliders: Vec<(NodeHandle, String)>,
 }
 
 struct TileResident {
@@ -108,6 +109,14 @@ struct TileResident {
 /// A complete standalone world view. Keep this owner while its scene is live:
 /// resource publications release only after their scene nodes leave residency.
 pub struct WorldView {
+    scene_handle: myth::assets::SceneHandle,
+    client_mode: bool,
+    client_focus_wow: Option<[f32; 3]>,
+    client_actors: presentation::actors::ClientActors,
+    collision_revision: u64,
+    collision_ready_revision: Option<u64>,
+    client_collision_cache: Option<(u64, menilla_movement::BodyGeometry)>,
+    collision_models: BTreeMap<String, benilla_formats::CollisionMesh>,
     source_config: runtime::source_environment_config::SourceEnvironmentConfig,
     options: ViewOptions,
     chain: Chain,
@@ -124,6 +133,7 @@ pub struct WorldView {
     animation_index: usize,
     paused: bool,
     seconds: f64,
+    client_external_clock: bool,
     scene_clock: SharedSceneClock,
     last_tile: (u32, u32),
     light_catalog: LightCatalog,
@@ -150,6 +160,52 @@ impl WorldView {
         }
     }
     pub fn load(engine: &mut Engine, options: ViewOptions) -> Result<Self> {
+        Self::load_kind(engine, options, false, None)
+    }
+    /// Source world without an inspected/demo actor. The session supplies every actor.
+    pub fn load_client(engine: &mut Engine, options: ViewOptions) -> Result<Self> {
+        Self::load_client_kind(engine, options, None)
+    }
+    /// The client's virtual clock is global across map loads. Set it before any
+    /// source placement/material/body host captures its attachment time.
+    pub fn load_client_at(
+        engine: &mut Engine,
+        options: ViewOptions,
+        virtual_seconds: f64,
+    ) -> Result<Self> {
+        ensure!(
+            virtual_seconds.is_finite() && virtual_seconds >= 0.,
+            "invalid client virtual clock"
+        );
+        Self::load_client_kind(engine, options, Some(virtual_seconds))
+    }
+    fn load_client_kind(
+        engine: &mut Engine,
+        options: ViewOptions,
+        virtual_seconds: Option<f64>,
+    ) -> Result<Self> {
+        let previous = engine.scene_manager.active_handle();
+        let loaded = Self::load_kind(engine, options, true, virtual_seconds);
+        if loaded.is_err() {
+            if let Some(failed) = engine
+                .scene_manager
+                .active_handle()
+                .filter(|handle| Some(*handle) != previous)
+            {
+                engine.scene_manager.remove_scene(failed);
+                if let Some(previous) = previous {
+                    engine.scene_manager.set_active(previous);
+                }
+            }
+        }
+        loaded
+    }
+    fn load_kind(
+        engine: &mut Engine,
+        options: ViewOptions,
+        client_mode: bool,
+        virtual_seconds: Option<f64>,
+    ) -> Result<Self> {
         let load_started = web_time::Instant::now();
         eprintln!("menilla load: opening source");
         ensure!(
@@ -190,13 +246,33 @@ impl WorldView {
         } else {
             16. / 9.
         };
-        let scene = engine.scene_manager.create_active();
+        let scene_handle = engine.scene_manager.create_scene();
+        engine.scene_manager.set_active(scene_handle);
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(scene_handle)
+            .expect("new world scene");
         let camera = camera::ViewCamera::new(scene, aspect);
         let origin = wow_to_myth(options.anchor_wow);
         let last_tile =
             benilla_formats::world_to_tile(options.anchor_wow[0], options.anchor_wow[1]);
-        let actor = scene.create_node_with_name("viewer_actor_pending");
+        let actor = if client_mode {
+            NodeHandle::default()
+        } else {
+            scene.create_node_with_name("viewer_actor_pending")
+        };
+        let initial_seconds = virtual_seconds.unwrap_or(0.);
+        let scene_clock = SharedSceneClock::default();
+        scene_clock.set(initial_seconds);
         let mut view = Self {
+            scene_handle,
+            client_mode,
+            client_focus_wow: client_mode.then_some(options.anchor_wow),
+            client_actors: Default::default(),
+            collision_revision: 1,
+            collision_ready_revision: None,
+            client_collision_cache: None,
+            collision_models: BTreeMap::new(),
             stats: WorldStats {
                 map: options.map.clone(),
                 ..Default::default()
@@ -215,8 +291,9 @@ impl WorldView {
             actor_key: String::new(),
             animation_index: 0,
             paused: false,
-            seconds: 0.,
-            scene_clock: SharedSceneClock::default(),
+            seconds: initial_seconds,
+            client_external_clock: virtual_seconds.is_some(),
+            scene_clock,
             last_tile,
             light_catalog,
             lights: SourceLightPublisher::new(),
@@ -284,8 +361,12 @@ impl WorldView {
             load_started.elapsed().as_secs_f32()
         );
         view.effects.set_ground(view.rooms.ground_callback());
-        view.spawn_actor(engine, ground)?;
-        view.rooms.set_entity(view.actor);
+        if client_mode {
+            view.set_client_camera(engine, view.options.anchor_wow, Quat::IDENTITY)?;
+        } else {
+            view.spawn_actor(engine, ground)?;
+            view.rooms.set_entity(view.actor);
+        }
         eprintln!(
             "menilla load: actor ready {:.2}s",
             load_started.elapsed().as_secs_f32()
@@ -308,6 +389,10 @@ impl WorldView {
             load_started.elapsed().as_secs_f32()
         );
         view.refresh_stats();
+        if client_mode {
+            let collision = view.client_collision_geometry(engine)?;
+            view.client_collision_cache = Some((view.collision_revision, collision));
+        }
         Ok(view)
     }
 
@@ -327,7 +412,9 @@ impl WorldView {
         myth_to_wow(self.camera.position + self.origin)
     }
     pub fn model_path(&self) -> &str {
-        &self.models[&self.actor_key].model.path
+        self.models
+            .get(&self.actor_key)
+            .map_or("", |entry| entry.model.path.as_str())
     }
     pub fn animation_name(&self) -> &str {
         self.models
@@ -339,7 +426,9 @@ impl WorldView {
         self.camera.node
     }
     pub fn animation_count(&self) -> usize {
-        self.models[&self.actor_key].model.clips.len()
+        self.models
+            .get(&self.actor_key)
+            .map_or(0, |entry| entry.model.clips.len())
     }
 
     pub fn fly(&mut self, engine: &mut Engine, input: FlyInput, dt: f32) {
@@ -442,19 +531,29 @@ impl WorldView {
             now.is_finite() && now >= self.wall_seconds,
             "nonmonotonic source wall clock"
         );
-        let environment_dt = (now - self.wall_seconds) as f32;
+        ensure!(dt.is_finite() && dt >= 0., "invalid source frame delta");
+        self.tick_client_scales(engine, dt);
+        // Weather's state clock remains Time<Real>. Light/fog chasing uses the
+        // client's virtual delta, including its source maximum-frame clamp.
+        let environment_dt = if self.client_external_clock {
+            dt
+        } else {
+            (now - self.wall_seconds) as f32
+        };
         self.wall_seconds = now;
-        if !self.paused {
+        if !self.paused && !self.client_external_clock {
             self.seconds += f64::from(dt.max(0.));
         }
         self.scene_clock.set(self.seconds);
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.weather.tick(self.wall_seconds);
         }
-        let eye = self.camera_wow();
-        let tile = benilla_formats::world_to_tile(eye[0], eye[1]);
-        if self.map_tiles.is_some() && tile != self.last_tile {
-            self.stream(engine, eye)?;
+        let focus = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
+        let tile = benilla_formats::world_to_tile(focus[0], focus[1]);
+        if tile != self.last_tile {
+            if self.map_tiles.is_some() {
+                self.stream(engine, focus)?;
+            }
             self.last_tile = tile;
         }
         self.publish_light(engine, environment_dt)?;
@@ -479,7 +578,10 @@ impl WorldView {
     }
 
     pub fn set_animation(&mut self, engine: &mut Engine, index: usize) -> Result<()> {
-        let clip = self.models[&self.actor_key]
+        let clip = self
+            .models
+            .get(&self.actor_key)
+            .context("this world has no inspected actor")?
             .model
             .clips
             .get(index)
@@ -972,7 +1074,7 @@ impl WorldView {
         if wmo {
             let prepared = self.prepared_wmo(path)?;
             self.rooms
-                .load_prepared_wmo(&prepared, placement_id, name_set, at, rotation)?;
+                .load_prepared_wmo(&prepared, placement_id, name_set, at, rotation, scale)?;
         }
         let key = path.to_ascii_lowercase();
         let handle = self.model(engine, path, &key, &[], true)?;
@@ -1027,6 +1129,11 @@ impl WorldView {
                 None,
             )?;
         }
+        let mut colliders = if wmo {
+            Vec::new()
+        } else {
+            vec![(root, path.to_owned())]
+        };
         let mut model_keys = vec![key];
         if wmo {
             for (doodad_index, doodad) in selected {
@@ -1105,6 +1212,7 @@ impl WorldView {
                 )?;
                 self.rooms
                     .bind_wmo_doodad(child, placement_id, doodad_index);
+                colliders.push((child, doodad.model.clone()));
                 model_keys.push(key);
             }
         }
@@ -1114,6 +1222,7 @@ impl WorldView {
                 root,
                 model_keys,
                 holders: 1,
+                colliders,
             },
         );
         Ok(())
@@ -1163,6 +1272,7 @@ impl WorldView {
             }
         }
         self.rooms.rebuild()?;
+        self.collision_revision = self.collision_revision.wrapping_add(1);
         self.effects.set_ground(self.rooms.ground_callback());
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.rebuild_liquid(
@@ -1179,6 +1289,12 @@ impl WorldView {
             .flat_map(|p| p.model_keys.iter().cloned())
             .collect();
         used.insert(self.actor_key.clone());
+        used.extend(
+            self.client_actors
+                .actors
+                .values()
+                .filter_map(|actor| actor.model_key.clone()),
+        );
         self.models.retain(|key, _| used.contains(key));
         self.wmo_sources.retain(|key, _| used.contains(key));
         self.refresh_stats();

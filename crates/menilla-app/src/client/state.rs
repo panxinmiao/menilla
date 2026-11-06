@@ -62,6 +62,10 @@ fn within(path: &Path, root: &Path) -> bool {
 }
 
 impl StateStore {
+    pub(super) fn home(&self) -> Option<&Path> {
+        self.home.as_deref()
+    }
+
     pub fn new(data: &Path, home: Option<PathBuf>) -> Result<Self> {
         let data = std::fs::canonicalize(data).context("resolve read-only WoW data")?;
         let source = if data.is_dir() {
@@ -85,7 +89,7 @@ impl StateStore {
         Ok(store)
     }
 
-    fn guard(&self, path: &Path) -> Result<()> {
+    pub(super) fn guard(&self, path: &Path) -> Result<()> {
         let path = resolve(path)?;
         if within(&path, &self.installation) {
             bail!(

@@ -1,6 +1,8 @@
 //! Myth application composition. WoW parsing, Lua and FrameXML stay in their upstream crates.
 #[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
 pub mod client;
+#[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
+pub mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod profiling;
 pub mod sound;
@@ -23,9 +25,8 @@ pub struct BuildId {
     pub extended: bool,
 }
 
-/// During the backend extraction both launcher packages enter the standalone viewer.
-/// The networked client is not yet wired to Myth.
-#[cfg(not(target_arch = "wasm32"))]
+/// Native session client. The independent viewer calls `worldview::run` directly.
+#[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
 pub fn run(build: BuildId) -> AppExit {
-    worldview::run(build)
+    native::run(build)
 }

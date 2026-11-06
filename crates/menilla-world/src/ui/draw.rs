@@ -293,7 +293,32 @@ impl<H: UiHost> StockUi<H> {
             QuadContent::ModelPane { handle, .. }
                 if self.glue
                     && self.external_glue_scene
-                    && self.script.glue_pane(handle).is_some() => {}
+                    && self.script.glue_pane(handle).is_some() =>
+            {
+                if self.render.has_glue_scene()
+                    && self.script.glue_scene().is_some_and(|p| p.handle == handle)
+                {
+                    // The source viewport rounds and clamps the pane to the window.
+                    // This retained target contains precisely that viewport, not a
+                    // fitted character portrait or a substitute background quad.
+                    let rect = [
+                        r[0].max(0.),
+                        r[1].max(0.),
+                        r[2].min(self.size.0 as f32),
+                        r[3].min(self.size.1 as f32),
+                    ];
+                    self.quad(
+                        rect,
+                        FULL_UV,
+                        [[1., 1., 1., q.alpha]; 4],
+                        menilla_assets::ui::GLUE_SCENE_TEXTURE,
+                        BlendMode::Blend,
+                        false,
+                        false,
+                        clip,
+                    );
+                }
+            }
             QuadContent::ModelPane { .. } if owner == "CharacterModelFrame" => {
                 self.character_rect = Some(egui::Rect::from_min_max(
                     egui::pos2(r[0], r[1]),

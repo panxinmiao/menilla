@@ -278,6 +278,16 @@ impl CameraRig {
             self.yaw += delta;
         }
     }
+    /// The source movement hand-off seats authored wire angles without resetting
+    /// the zoom/height/return clocks as an explicit capture park would.
+    pub fn seat_source_angles(&mut self, facing: f32, pitch: Option<f32>) {
+        if facing.is_finite() {
+            self.yaw = facing;
+        }
+        if let Some(pitch) = pitch.filter(|v| v.is_finite()) {
+            self.pitch = pitch.clamp(-CAM_PITCH_LIMIT, CAM_PITCH_LIMIT);
+        }
+    }
     pub fn apply_input(&mut self, input: CameraInput) {
         if input.reset {
             let pivot = self.pivot.clone();

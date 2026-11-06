@@ -1,9 +1,14 @@
 //! Native session composition over the source GlueXML VM and shared Myth UI host.
 //! The world receives original events and selected records; no object state is
 //! synthesized here. This module does not create a second window or game loop.
+mod account_data;
 mod catalogs;
+mod chat;
+pub mod clock;
 pub mod cvars;
+pub mod glue_scene;
 mod host;
+mod logout;
 pub mod policy;
 pub mod realmlist;
 mod state;
@@ -37,6 +42,8 @@ pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;
 use state::StateStore;
+pub use world::motion::control;
+pub use world::motion::BodyMotionWorld;
 pub use world::WorldHost;
 
 /// The caller chooses the real source screen. Startup movie presentation remains
@@ -103,6 +110,11 @@ pub struct SessionFrame {
     pub unbound_events: Vec<SessionEvent>,
     /// Arrivals whose remaining spell/action/window cascade owners are unbound.
     pub unbound_arrivals: Vec<u64>,
+    /// Source movement effects without an installed animation/control owner.
+    pub unbound_motion: Vec<menilla_session::world::motion::MotionEffect>,
+    /// Loads after the source Objects leg, not raw posted NEW_WORLD packets.
+    pub world_loads: Vec<control::WorldDestination>,
+    pub unbound_departures: usize,
 }
 
 pub struct NativeSession {
@@ -126,6 +138,16 @@ pub struct NativeSession {
     billing: benilla_protocol::messages::Billing,
     tutorial_flags: Option<Vec<u8>>,
     arrived: bool,
+    interface_covered: bool,
+    closed: bool,
+    worldports: Vec<control::WorldDestination>,
+    transfer: Option<(u32, Option<u32>)>,
+    chat_reader: Rc<RefCell<chat::Reader>>,
+    account_data: Rc<RefCell<account_data::AccountData>>,
+    account_files: Rc<RefCell<account_data::FileStore>>,
+    binding_readers: Rc<RefCell<account_data::BindingReaders>>,
+    ui_clock: Rc<RefCell<clock::UiClock>>,
+    pending_glue_load: Option<GlueScreen>,
 }
 
 impl NativeSession {
@@ -169,6 +191,14 @@ impl NativeSession {
             }
         }
         let manager = SharedGlueMgr::default();
+        let files = account_data::FileStore::new(
+            store.clone(),
+            account_data::FileStore::default_bindings(&chain)?,
+        );
+        let account_data = Rc::new(RefCell::new(account_data::AccountData::new(
+            files.persistent(),
+        )));
+        let account_files = Rc::new(RefCell::new(files));
         manager.set_notices(
             GlueNotice::ALL
                 .map(|notice| NoticeState::from_cvar(cvars.get(notice.cvar()).unwrap_or("0"))),
@@ -182,6 +212,11 @@ impl NativeSession {
             player_record: None,
             player_character: None,
             positions: Default::default(),
+            logout: Default::default(),
+            controller: Default::default(),
+            account_data: account_data.clone(),
+            account_files: account_files.clone(),
+            errors: Vec::new(),
             commands: handles.commands.clone(),
         }));
         let mut session = Self {
@@ -208,12 +243,27 @@ impl NativeSession {
             billing: Default::default(),
             tutorial_flags: None,
             arrived: false,
+            interface_covered: false,
+            closed: false,
+            worldports: Vec::new(),
+            transfer: None,
+            chat_reader: Default::default(),
+            account_data,
+            account_files,
+            binding_readers: Default::default(),
+            ui_clock: Default::default(),
+            pending_glue_load: None,
         };
+        session
+            .controller()
+            .borrow_mut()
+            .set_unattended(session.policy.environment().unattended);
         session.install_glue(options.initial_screen)?;
         Ok(session)
     }
 
     fn install_glue(&mut self, screen: GlueScreen) -> Result<()> {
+        let ui_clock = self.ui_clock.clone();
         let atlas = source_text::load_chain(self.chain.clone())?;
         let shared = self.shared.clone();
         let manager = self.manager.clone();
@@ -226,6 +276,7 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, _| {
+                ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 script.set_client_region(catalogs.region as i32);
                 script.set_glue_create_catalog(Rc::new(catalogs.creation()));
@@ -303,7 +354,75 @@ impl NativeSession {
         std::cell::Ref::map(self.shared.borrow(), |s| &s.objects)
     }
 
+    pub fn chain(&self) -> Arc<Chain> {
+        self.chain.clone()
+    }
+
+    pub fn selected_character(&self) -> Option<Character> {
+        self.shared.borrow().player_character.clone()
+    }
+
+    pub fn arrived(&self) -> bool {
+        self.arrived
+    }
+
+    pub fn set_interface_covered(&mut self, covered: bool) {
+        self.interface_covered = covered;
+    }
+
+    pub fn active_ui_mut(&mut self) -> Option<&mut StockUi<ClientHost>> {
+        self.glue.as_mut().or(self.world_ui.as_mut())
+    }
+
+    pub fn cvar(&self, name: &str) -> Option<String> {
+        self.shared.borrow().cvars.get(name).map(str::to_owned)
+    }
+    pub fn controller(&self) -> Rc<RefCell<control::SelfController>> {
+        self.shared.borrow().controller.clone()
+    }
+
+    fn control_effects(&mut self, effects: Vec<control::ControlEffect>) {
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.hosted(&mut ui.host, |script| {
+                benilla_ui::script::origin::within(
+                    benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                    || host::control_effects(script, &self.shared, effects),
+                )
+            });
+        } else {
+            self.shared
+                .borrow_mut()
+                .actions
+                .extend(effects.into_iter().map(HostAction::Control));
+        }
+    }
+
+    /// The native close tail runs once, including a close during entry. Keep the
+    /// same leave/logout/save order as a server completion, then close parked IO.
+    pub fn shutdown(&mut self) -> Result<()> {
+        if std::mem::replace(&mut self.closed, true) {
+            return Ok(());
+        }
+        let mut output = SessionFrame::default();
+        self.end_world(&mut output);
+        if let Some(glue) = &mut self.glue {
+            self.shared.borrow_mut().sync_cvars(&mut glue.script);
+        }
+        if let Err(error) = self.store.save(&mut self.shared.borrow_mut().cvars, true) {
+            output
+                .errors
+                .push(format!("save client configuration: {error:#}"));
+        }
+        self.io.login_abandon.fetch_add(1, Ordering::SeqCst);
+        let _ = self.io.realm.send(menilla_session::RealmRequest::Close);
+        if !output.errors.is_empty() {
+            bail!("client shutdown: {}", output.errors.join("; "));
+        }
+        Ok(())
+    }
+
     fn install_world(&mut self) -> Result<()> {
+        let ui_clock = self.ui_clock.clone();
         if let Some(mut glue) = self.parked_glue.take() {
             self.shared.borrow_mut().sync_cvars(&mut glue.script);
         }
@@ -332,6 +451,15 @@ impl NativeSession {
         let billing = self.billing;
         let tutorial = self.tutorial_flags.clone();
         let addons = self.addon_reply.clone();
+        let chat_reader = self.chat_reader.clone();
+        let chat_catalogs = self.catalogs.clone();
+        let chat_realm = realm.clone();
+        let chat_name = record.name.clone();
+        let account_data = self.account_data.clone();
+        let account_files = self.account_files.clone();
+        let reader_shared = self.shared.clone();
+        let binding_readers = self.binding_readers.clone();
+        let default_keys = self.account_files.borrow().default_keys();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             self.shared.borrow_mut().cvars.set_read_only(name, true);
         }
@@ -343,7 +471,9 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, _| {
+                ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
+                script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
                 script.set_player_record(record.clone());
                 script.set_unit("player", Some(world::roster_seat(&record, race, &catalogs)));
@@ -383,6 +513,63 @@ impl NativeSession {
                         ),
                         || {
                             script.fire_event("VARIABLES_LOADED", vec![]);
+                            let binding_identity = Some((chat_realm.clone(), chat_name.clone()));
+                            let held = account_data::BINDINGS
+                                .map(|section| !account_data.borrow_mut().register(section));
+                            let mut diffs = [None, None];
+                            for i in 0..2 {
+                                if !held[i] {
+                                    diffs[i] = match account_files
+                                        .borrow()
+                                        .binding_diff(i as u8 + 1, binding_identity.as_ref())
+                                    {
+                                        Ok(diff) => diff,
+                                        Err(error) => {
+                                            reader_shared
+                                                .borrow_mut()
+                                                .errors
+                                                .push(format!("read bindings: {error:#}"));
+                                            None
+                                        }
+                                    };
+                                }
+                            }
+                            binding_readers.borrow_mut().register(
+                                script,
+                                binding_identity,
+                                held,
+                                diffs,
+                            );
+                            let chat_settled =
+                                account_data.borrow_mut().register(account_data::CHAT);
+                            let chat_text = if chat_settled {
+                                match account_files
+                                    .borrow()
+                                    .chat_text(&(chat_realm.clone(), chat_name.clone()))
+                                {
+                                    Ok(text) => text,
+                                    Err(error) => {
+                                        reader_shared
+                                            .borrow_mut()
+                                            .errors
+                                            .push(format!("read chat settings: {error:#}"));
+                                        None
+                                    }
+                                }
+                            } else {
+                                None
+                            };
+                            chat_reader.borrow_mut().register(
+                                script,
+                                &chat_realm,
+                                &chat_name,
+                                if chat_settled {
+                                    chat::Section::Settled(chat_text.as_deref())
+                                } else {
+                                    chat::Section::Pending
+                                },
+                                &chat_catalogs.chat_channels,
+                            );
                             script.arm_player_login();
                         },
                     )
@@ -396,7 +583,31 @@ impl NativeSession {
         Ok(())
     }
 
+    fn load_world(
+        &mut self,
+        destination: control::WorldDestination,
+        bindings: &mut impl WorldHost,
+        output: &mut SessionFrame,
+    ) {
+        self.interface_covered = true;
+        // A carried ship needs the timetable/retained-deck owner. Keep this
+        // unsupported transfer explicit; never turn its local coordinates into
+        // invented world coordinates or acknowledge an absent deck.
+        let notices = self.shared.borrow_mut().objects.world_load();
+        for notice in &notices {
+            bindings.object_notice(notice, self.world_ui.as_mut());
+        }
+        output.object_notices.extend(notices);
+        self.controller().borrow_mut().world_loaded(destination);
+        bindings.world_loaded(&destination);
+        self.arrived = false;
+        output.world_loads.push(destination);
+    }
+
     fn end_world(&mut self, output: &mut SessionFrame) {
+        self.worldports.clear();
+        self.transfer = None;
+        self.controller().borrow_mut().reset();
         // Pinned source net::session removes the avatar and clears the object
         // manager before OnExit's sweep/shutdown. ViewLog cannot resurrect the
         // active-player token. Keep the Lua state/identity until its events and
@@ -423,7 +634,11 @@ impl NativeSession {
             }
             output.errors.extend(ui.errors);
             output.errors.extend(ui.script.errors());
+            self.account_data
+                .borrow_mut()
+                .shut_down_ui(std::time::Instant::now());
         }
+        self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             shared.cvars.set_read_only(name, false);
@@ -472,7 +687,90 @@ impl NativeSession {
         dt: f32,
         bindings: &mut impl WorldHost,
     ) -> Result<SessionFrame> {
+        anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
+        self.pump_with_clocks(elapsed, dt, Duration::from_secs_f32(dt), bindings)
+    }
+
+    /// The source Net ladder uses Time<Real>; interface/controller use Time's
+    /// virtual delta. Native hosts must preserve both on a stalled frame.
+    pub fn pump_with_clocks(
+        &mut self,
+        elapsed: Duration,
+        dt: f32,
+        real_delta: Duration,
+        bindings: &mut impl WorldHost,
+    ) -> Result<SessionFrame> {
+        self.pump_with_ui_frame(
+            elapsed,
+            dt,
+            real_delta,
+            clock::UiFrame::unpaced(std::time::Instant::now(), elapsed, real_delta),
+            bindings,
+        )
+    }
+
+    pub fn ui_frame(&self) -> clock::UiFrame {
+        self.ui_clock.borrow().frame()
+    }
+    pub fn record_world_frame(&mut self) {
+        self.ui_clock.borrow_mut().record_world_frame();
+    }
+
+    /// Explicit UI pacing sample, separate from remote and capped controller time.
+    pub fn pump_with_ui_frame(
+        &mut self,
+        elapsed: Duration,
+        dt: f32,
+        real_delta: Duration,
+        ui_frame: clock::UiFrame,
+        bindings: &mut impl WorldHost,
+    ) -> Result<SessionFrame> {
+        anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
+        self.ui_clock.borrow_mut().begin_frame(ui_frame);
+        if let Some(screen) = self.pending_glue_load.take() {
+            self.install_glue(screen)?;
+        }
         let mut output = SessionFrame::default();
+        let posted = std::mem::take(&mut self.worldports);
+        if !posted.is_empty() {
+            // NEW_WORLD posts a timer: the old objects remain readable through
+            // the connection callback and leave sweep at the next tick's head.
+            let called_off = self.shared.borrow_mut().logout.set_world(false);
+            if let Some(ui) = &mut self.world_ui {
+                ui.script.hosted(&mut ui.host, |script| {
+                    benilla_ui::script::origin::within(
+                        benilla_ui::script::origin::Origin::Allowed("ui_logout::leave_world"),
+                        || {
+                            if let Some(signal) = called_off {
+                                signal.fire(script);
+                            }
+                        },
+                    )
+                });
+                if self.arrived {
+                    ui.script.push_sound_suppression();
+                    if !bindings.before_world_leave(ui) {
+                        output.unbound_departures += 1;
+                    }
+                    ui.script.hosted(&mut ui.host, |script| {
+                        benilla_ui::script::origin::within(
+                            benilla_ui::script::origin::Origin::Allowed(
+                                "ui_script::sweep::sweep_on_worldport",
+                            ),
+                            || script.fire_event("PLAYER_LEAVING_WORLD", vec![]),
+                        )
+                    });
+                    if !bindings.after_world_leave(ui) {
+                        output.unbound_departures += 1;
+                    }
+                    ui.script.pop_sound_suppression();
+                }
+            }
+            self.arrived = false;
+            for destination in posted {
+                self.load_world(destination, bindings, &mut output);
+            }
+        }
         if self.pending_entry_load
             && self.entry_cover_presented
             && self.state == ClientState::InWorld
@@ -487,7 +785,9 @@ impl NativeSession {
         // manager's previous frame before this drain's login/authentication news.
         // A VM rebuilt by a lifecycle edge first ticks on the following frame.
         if let Some(glue) = &mut self.glue {
-            glue.tick(dt);
+            self.ui_clock.borrow().prepare_tick(&mut glue.script);
+            glue.tick_paced(ui_frame.delta);
+            self.ui_clock.borrow_mut().finish_tick(&glue.script);
         }
         for event in &news {
             let frame = FrameContext {
@@ -533,16 +833,143 @@ impl NativeSession {
             {
                 output.world_events.push(event.clone());
             }
-            let notices = self.shared.borrow_mut().objects.apply(event);
+            let notices = self.shared.borrow_mut().objects.apply_at(
+                event,
+                std::time::Instant::now(),
+                bindings.motion_world(),
+            );
+            let account_identity = {
+                let shared = self.shared.borrow();
+                shared.player_record.as_ref().map(|r| {
+                    (
+                        shared.cvars.get("realmName").unwrap_or_default().to_owned(),
+                        r.name.clone(),
+                    )
+                })
+            };
+            output.errors.extend(self.account_data.borrow_mut().event(
+                event,
+                account_identity.clone(),
+                &mut *self.account_files.borrow_mut(),
+                &self.io.commands,
+            ));
+            for section in account_data::BINDINGS {
+                if self.world_ui.is_some() && self.account_data.borrow_mut().take_owed(section) {
+                    let identity = self.binding_readers.borrow().registered_identity();
+                    let diff = match self
+                        .account_files
+                        .borrow()
+                        .binding_diff((section - 1) as u8, identity.as_ref())
+                    {
+                        Ok(diff) => diff,
+                        Err(error) => {
+                            output.errors.push(format!("read bindings: {error:#}"));
+                            None
+                        }
+                    };
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script.hosted(&mut ui.host, |script| {
+                            benilla_ui::script::origin::within(
+                                benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                                || {
+                                    self.binding_readers
+                                        .borrow_mut()
+                                        .settled(script, section, diff);
+                                },
+                            )
+                        });
+                    }
+                }
+            }
+            if self.world_ui.is_some()
+                && self.account_data.borrow_mut().take_owed(account_data::CHAT)
+            {
+                let reader_identity = self.chat_reader.borrow().registered_identity();
+                if let (Some(ui), Some(identity)) = (&mut self.world_ui, reader_identity) {
+                    let text = match self.account_files.borrow().chat_text(&identity) {
+                        Ok(text) => text,
+                        Err(error) => {
+                            output.errors.push(format!("read chat settings: {error:#}"));
+                            None
+                        }
+                    };
+                    ui.script.hosted(&mut ui.host, |script| {
+                        benilla_ui::script::origin::within(
+                            benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                            || {
+                                self.chat_reader.borrow_mut().settled(
+                                    script,
+                                    text.as_deref(),
+                                    &self.catalogs.chat_channels,
+                                );
+                            },
+                        )
+                    });
+                }
+            }
+            match event {
+                SessionEvent::TransferPending {
+                    map_id,
+                    transport_entry,
+                    ..
+                } => {
+                    self.transfer = Some((*map_id, *transport_entry));
+                    self.interface_covered = true;
+                }
+                SessionEvent::TransferAborted { .. } => self.transfer = None,
+                SessionEvent::Worldport {
+                    map_id,
+                    position,
+                    orientation,
+                    needs_ack,
+                } => {
+                    let destination = control::WorldDestination {
+                        map_id: *map_id,
+                        position: *position,
+                        orientation: *orientation,
+                        needs_ack: *needs_ack,
+                        transport_entry: self.transfer.take().and_then(|(_, entry)| entry),
+                    };
+                    if *needs_ack {
+                        self.worldports.push(destination);
+                    } else {
+                        self.load_world(destination, bindings, &mut output);
+                    }
+                }
+                _ => {}
+            }
+            let control_output = self.controller().borrow_mut().observe(event);
+            let control_handled = control_output.handled;
+            self.control_effects(control_output.effects);
             self.shared.borrow_mut().positions.observe(event);
+            let logout_signal = self.shared.borrow_mut().logout.event(event);
+            if let (Some(signal), Some(ui)) = (logout_signal, self.world_ui.as_mut()) {
+                ui.script.hosted(&mut ui.host, |script| {
+                    benilla_ui::script::origin::within(
+                        benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
+                        || signal.fire(script),
+                    )
+                });
+            }
+            let effects = self.shared.borrow_mut().objects.take_motion_effects();
+            for effect in effects {
+                if !bindings.motion_effect(&effect, self.world_ui.as_mut()) {
+                    output.unbound_motion.push(effect);
+                }
+            }
             if !handled
                 && notices.is_none()
+                && !control_handled
                 && !matches!(
                     event,
                     SessionEvent::Connected { .. }
+                        | SessionEvent::LogoutResponse { .. }
+                        | SessionEvent::LogoutCancelled
                         | SessionEvent::LoggedOut
                         | SessionEvent::Disconnected { .. }
                         | SessionEvent::CharacterLoginFailed { .. }
+                        | SessionEvent::AccountDataMd5(_)
+                        | SessionEvent::UpdateAccountData(_)
                 )
             {
                 output.unbound_events.push(event.clone());
@@ -562,6 +989,8 @@ impl NativeSession {
                         output.errors.push("The world command owner closed".into());
                     }
                     bindings.object_notice(notice, self.world_ui.as_mut());
+                    let control_output = self.controller().borrow_mut().arrival(*guid);
+                    self.control_effects(control_output.effects);
                     if let Some(ui) = &mut self.world_ui {
                         ui.script.seat_player_guid(*guid);
                         ui.script.set_player_control(true);
@@ -579,6 +1008,17 @@ impl NativeSession {
                         });
                         let after = bindings.after_world_enter_events(*guid, ui);
                         ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
+                        let called_off = self.shared.borrow_mut().logout.set_world(true);
+                        if let Some(signal) = called_off {
+                            ui.script.hosted(&mut ui.host, |s| {
+                                benilla_ui::script::origin::within(
+                                    benilla_ui::script::origin::Origin::Allowed(
+                                        "net::handlers::call",
+                                    ),
+                                    || signal.fire(s),
+                                )
+                            });
+                        }
                         self.arrived = true;
                         if !before || !after {
                             output.unbound_arrivals.push(*guid);
@@ -604,6 +1044,7 @@ impl NativeSession {
                     }
                     self.parked_glue = self.glue.take();
                     self.shared.borrow_mut().objects.begin(*self_guid);
+                    self.account_data.borrow_mut().reset();
                     self.billing = *billing;
                     self.tutorial_flags = tutorial_flags.clone();
                     if let Some(records) = addon_info {
@@ -616,7 +1057,7 @@ impl NativeSession {
                     self.end_world(&mut output);
                     self.state = ClientState::CharSelect;
                     if self.glue.is_none() {
-                        self.install_glue(GlueScreen::CharSelect)?;
+                        self.pending_glue_load = Some(GlueScreen::CharSelect);
                     }
                 }
                 SessionEvent::Disconnected {
@@ -627,7 +1068,7 @@ impl NativeSession {
                     if !self.policy.environment().unattended {
                         self.state = ClientState::Login;
                         if self.glue.is_none() {
-                            self.install_glue(GlueScreen::Login)?;
+                            self.pending_glue_load = Some(GlueScreen::Login);
                         }
                     }
                 }
@@ -664,11 +1105,48 @@ impl NativeSession {
                 self.world_ui.as_mut(),
             );
         }
+        self.shared.borrow_mut().objects.advance_motion(
+            std::time::Instant::now(),
+            real_delta,
+            bindings.motion_world(),
+        );
+        let effects = self.shared.borrow_mut().objects.take_motion_effects();
+        for effect in effects {
+            if !bindings.motion_effect(&effect, self.world_ui.as_mut()) {
+                output.unbound_motion.push(effect);
+            }
+        }
+        let control_output = {
+            let mut shared = self.shared.borrow_mut();
+            let commands = shared.commands.clone();
+            bindings.control_frame(&mut shared.objects, &commands)
+        };
+        self.control_effects(control_output.effects);
         if let Some(ui) = &mut self.world_ui {
-            ui.tick(dt);
+            self.ui_clock.borrow().prepare_tick(&mut ui.script);
+            if self.interface_covered {
+                ui.tick_covered(ui_frame.delta);
+            } else {
+                ui.tick_paced(ui_frame.delta);
+            }
+            self.ui_clock.borrow_mut().finish_tick(&ui.script);
+            output
+                .errors
+                .extend(self.binding_readers.borrow_mut().drain(
+                    &mut ui.script,
+                    &mut self.account_data.borrow_mut(),
+                    &mut self.account_files.borrow_mut(),
+                ));
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
             output.errors.extend(ui.errors.iter().cloned());
             output.errors.extend(ui.script.errors());
+        }
+        if self.state == ClientState::InWorld {
+            output.errors.extend(self.account_data.borrow_mut().tick(
+                std::time::Instant::now(),
+                &mut *self.account_files.borrow_mut(),
+                &self.io.commands,
+            ));
         }
         let frame = FrameContext {
             now_ms: elapsed.as_millis() as u32,
@@ -767,10 +1245,14 @@ impl NativeSession {
         );
         self.apply_effects(effects, &mut output);
         let mut shared = self.shared.borrow_mut();
+        if shared.logout.take_exit() {
+            output.exit = Some(PolicyExit::Success);
+        }
         if let Err(error) = self.store.save(&mut shared.cvars, false) {
             output.errors.push(error.to_string());
         }
         output.actions = std::mem::take(&mut shared.actions);
+        output.errors.extend(std::mem::take(&mut shared.errors));
         Ok(output)
     }
 }
@@ -786,4 +1268,4 @@ fn seed_realmlist(script: &UiScript, realmlist: &Realmlist) -> Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

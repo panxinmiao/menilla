@@ -1,0 +1,74 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native source eight-section account-data storage, MD5 reconciliation, reader debts and save timers; source binding readers and same-frame SaveBindings file drain; section-7 chat reader uses the existing pure source cache parser.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/account_data/mod.rs": "52f05f2f38fc7427b67db0b4c6d97c2e07c730040a58c855b1f96f0c09854205",
+    "crates/benilla-app/src/account_data/check.rs": "bf7a603168003dfbe650f4bef5f0155ee866e870e1dad710bef06c772f5e969e",
+    "crates/benilla-app/src/account_data/sections.rs": "871a3aee83c64798ce3b6fb2d09e4e8075b06d95bacb0a5e07566c637d73db41",
+    "crates/benilla-app/src/bindings.rs": "b92ad82e8c6ac35103f3d25b3268dfba1b09f3b44b8cb86ae6eafad87b7aaa9d",
+    "crates/benilla-app/src/bindings/store.rs": "521d5401ebc50fd95b2c86342494c03b5e5e31f1029eb7a172b215fc69ac974e",
+    "crates/benilla-app/src/local_state.rs": "9f7795cf6d9c330de3d37bb60e9a4e96c6b9c93321bba3b9df92c3dd137dbee6",
+    "crates/benilla-app/src/ui_chat/settings.rs": "eba323f2c5edf379c851f31b007ca63891e966c8c719fb1591d450da4b2c8e5b",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-ui/src/script/keybind.rs": "03fdda210ca1ca44407e559449b2b8359e2c12b71bbba56c40c1aef5c94f7f59"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/account_data.rs": "b491b7ef11456fb736924818f2e523ec8ae31129fd21319a6197f8a067eb80f6",
+    "crates/menilla-app/src/client/account_data/bindings.rs": "64d31aab89b33c4c779e64f9531f41264014413aa99dc16871feb127e1a61fc6",
+    "crates/menilla-app/src/client/account_data/binding_readers.rs": "0c2462abb018aeda4e40b6d0a6f608dbe4959b0b1568410ffdf3fbfd72ab5694",
+    "crates/menilla-app/src/client/chat.rs": "ede493ffc9ebf7f2009aef5d211f26cbec506bac40f4aab3484c2fd6ee954bad",
+    "crates/menilla-world/src/ui/mod.rs": "f7e6c06a8d1569dc84b65be68d4fe06e6890af83639c9a14a52ea29cd65249bc"
+  },
+  "behavior": [
+    "Eight source scope bytes remain [account,character,account,character,account,character,character,character]. Preserve source config-cache/*.wtf, bindings/*.wtf plus legacy *.txt diff, macros/*.txt, layout/*.txt, chat/*.txt, and flat cache.md5 as eight consecutive 16-byte digests. Files stay outside the guarded read-only installation.",
+    "At persistent world entry every record is pending, no reader is registered and no save timer is armed. Stateless capture/test sections do not wait for digests and ignore AccountDataMd5 as the pinned source does. Entry/leave reset preserves the in-memory cache, including when the next cache.md5 cannot open.",
+    "Each server digest meets local MD5, cached MD5 and server MD5 through the unchanged source check law. Changed local data wins; unchanged local data requests changed server data; zero server data uploads any actual local file. A failed/missing open sends no invented contents. Cache reads zero-pad each truncated record and cache writes keep exactly 128 raw bytes.",
+    "A requested section remains pending. Actual UpdateAccountData.contents performs the shared protocol inflation/declared-size check. A zero-sized, invalid or failed-write arrival retains the actual old file but settles the reader exactly as source; invalid stream/write warnings are returned explicitly. Successful section 7 download gets the source writer marker, stripped only from its subsequent wire/digest form.",
+    "Reader registration runs immediately only if its section settled. Every later settlement owes that registered reader again. Each event gets a source-order serial; root drains its debts at that packet place, before the next packet and with no AccountData/FileStore borrow held across Lua.",
+    "Mid-session local saves mark source saved flags without arming an upload. Only UI shutdown arms 30000 ms timers: chat/layout always, bindings/macros when saved, skipping pending sections. The InWorldGated tick sends changed due files; the logout verb flushes armed timers before Logout. Completed world leave drops newly armed shutdown timers unrun, so those files reconcile at next login.",
+    "Binding reader 2 seeds only stored account set 1; reader 3 reads stored character set 2, drops queued SaveBindings requests from before that choice, chooses character/account/default and sends UPDATE_BINDINGS in place. Pending source-native loads seed set 0 without prematurely loading set 1 live. Standalone viewer_load_tail retains its explicit immediate binding load.",
+    "SaveBindings copy/dirty work remains inside its shared Lua core call. The same-frame UiDrain reads the saved snapshot rather than a later live edit, writes the exact diff and full CRLF .wtf, honors held section gates, and on account-set save removes only the captured character diff and empties its character .wtf. It marks the shutdown write without starting a timer.",
+    "Every guarded file operation returns real I/O errors to the session. A binding full-file read can continue through its source-compatible older diff after a failed open while retaining that first warning; failed writes never get silently reported as persisted."
+  ],
+  "interface": {
+    "AccountData": "new(persistent); register/pending/take_owed/owed_at; event(event, identity, &mut SectionStore, sender) -> warnings; tick/flush -> warnings; saved/shut_down_ui/reset.",
+    "FileStore": "new(StateStore, source default keys); default_bindings(Chain); chat_text; binding_diff(account/character); SectionStore raw reads/writes/cache; default_keys. A local chat file writer is intentionally absent until a real channel owner can supply its seated durable mask.",
+    "BindingReaders": "register(script, captured identity, held pair, read diff pair); settled(script, section, diff); registered_identity; drain(script, data, files) -> warnings. Separate reads from Lua application so a reentrant Logout can flush safely.",
+    "ChatReader": "Use registered_identity captured by this VM for arrived reads. Section::Pending is not an absent file. register lies after VARIABLES_LOADED and before arm_player_login; every later section-7 debt invokes settled."
+  },
+  "remaining_boundaries": [
+    "NativeSession/ClientHost integration now invokes registered readers at their packet place and the source load/shutdown phases; the final bounded CPU/GPU gates are recorded here. This does not establish a live external account-data reconciliation run or close the remaining native persistence families.",
+    "Storage/reconciliation covers all eight source sections, but actual VM macros/layout readers and their own native write owners are separate uncompleted mechanisms. Retaining their bytes on disk is not an assertion that those UI subsystems are fully adapted.",
+    "Chat returns exact Restored channel-mask/custom-join/recruitment facts, but the real channel owner and zone/custom join walk remain distinct. Without its seated durable zone mask, Reader::write_snapshot refuses a chat save; UI shutdown must not claim it saved unread or invented chat state.",
+    "A server that sends no digests leaves persistent readers pending, exactly like source. There is no timeout that silently replaces such a section with defaults or marks it reconciled.",
+    "Local read errors are explicitly reported and then follow source no-file/old-set fallback at the session seam. Native handling must not use an unreported I/O failure as proof that a user cache never existed."
+  ],
+  "validation": {
+    "cpu_selectors": [
+      "client::account_data::tests",
+      "client::account_data::binding_readers::tests",
+      "client::account_data::bindings::tests",
+      "client::chat::tests"
+    ],
+    "new_contracts": [
+      "actual compressed section request/download and each settlement reader debt",
+      "UI shutdown 30-second timer, logout flush order and leave cancellation",
+      "size-zero/malformed/refused-write download retaining old user file and exposing errors",
+      "actual guarded native files, source MD5 vector, full binding .wtf/diff compatibility and SaveBindings snapshot/character clear",
+      "pending binding live table empty until character-reader choice; account reread never replaces live character keys"
+    ],
+    "integration": "Static review of root NativeSession confirms VARIABLES_LOADED then bindings readers then chat reader then PLAYER_LOGIN arm; each packet handles account data before draining 2/3/7 debts with captured VM identity and no store/data borrow across Lua. Same-frame UiDrain saves binding snapshots, Logout flush precedes its command, and UI shutdown precedes account-data reset. Source InWorldGated is only the InWorld state predicate, so timers use that exact gate.",
+    "installed_chat_image": "The current outputs/native-client/menilla-native-world.png was inspected: the former white chat background is absent after the source reader burst was restored. This image does not validate unimplemented chat channel joins or persistence writes.",
+    "installed_gpu_gate": {
+      "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    },
+    "evidence_boundary": [
+      "The source controls, packets and Myth GPU are real, but IO uses a synthetic channels-only server. No external credentials, encrypted login/server movement acceptance, combat or transport run is claimed.",
+      "Headless queue submission does not prove OS display present, cursor capture, keyboard/focus/DPI/clipboard behavior or native window acceptance.",
+      "The GPU fixture uses explicit 30 Hz steps. The separate CPU UiClock regressions cover the 1.82-second stall and covered-event clock behavior; this is not a whole-client frame pacing/performance or long-stall visual claim.",
+      "Passing this bounded fixture does not close the unimplemented source owners already listed in this manifest."
+    ]
+  }
+}

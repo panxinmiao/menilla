@@ -1,0 +1,493 @@
+//! One installed-data fixture: a living dressed body survives an actual GPU redress.
+use crate::effects::{EffectsRuntime, OwnerKind};
+use crate::runtime::actor_pose::{ActorPoseSource, CameraFrame};
+use menilla_assets::{
+    appearance::client::{self, ClientAppearanceRequest},
+    material_animation::ModelAnimationKind,
+    SharedSceneClock,
+};
+use myth::prelude::*;
+use myth::resources::AntiAliasingMode;
+
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU"]
+fn installed_reactivated_object_notices_republish_the_actual_model() {
+    use super::{ActorChange, ActorInput, ActorMotionFrame, ActorStatus};
+    use benilla_protocol::{EntityKind, ObjectFields, SessionEvent};
+    use menilla_session::world::{ObjectBody, ObjectNotice, ObjectWorld};
+    let data = benilla_formats::wow_data().expect("installed WoW Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let display = benilla_formats::CharCreateCatalog::load(&mut chain)
+        .unwrap()
+        .body_display(1, 0)
+        .unwrap();
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
+    let app_clock = 12_345.;
+    let mut view = crate::WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        app_clock,
+    )
+    .unwrap();
+    let guid = 0x43;
+    let mut objects = ObjectWorld::default();
+    objects.begin(0x42);
+    let create = SessionEvent::ObjectCreate {
+        guid,
+        kind: EntityKind::Player,
+        display_id: Some(display),
+        position: view.options.anchor_wow,
+        orientation: 0.,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[
+            (0, guid as u32),
+            (2, 0x19),
+            (4, 1f32.to_bits()),
+            (22, 100),
+            (28, 100),
+            (36, 0x0101),
+            (131, display),
+            (132, display),
+            (193, 0),
+            (194, 0),
+        ])
+        .into_created(benilla_protocol::messages::ObjectType::Player),
+    };
+    let publish =
+        |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld, change| {
+            let record = objects.object(guid).unwrap();
+            let ObjectBody::World {
+                kind,
+                position,
+                orientation,
+                ..
+            } = &record.body
+            else {
+                panic!("world object")
+            };
+            view.observe_client_actor(
+                engine,
+                ActorInput {
+                    guid,
+                    kind: *kind,
+                    fields: &record.fields,
+                    position_wow: *position,
+                    orientation: *orientation,
+                },
+                change,
+            )
+            .unwrap()
+        };
+    let animate = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld, dt| {
+        let record = objects.object(guid).unwrap();
+        let ObjectBody::World {
+            kind,
+            position,
+            orientation,
+            ..
+        } = &record.body
+        else {
+            panic!("world object")
+        };
+        let moving = record.animation_motion();
+        view.animate_client_actor(
+            engine,
+            ActorInput {
+                guid,
+                kind: *kind,
+                fields: &record.fields,
+                position_wow: *position,
+                orientation: *orientation,
+            },
+            ActorMotionFrame {
+                movement: menilla_assets::source_creature_animation::MovementState {
+                    speed: moving.speed,
+                    vertical_speed: moving.vertical_speed,
+                    flags: moving.flags,
+                    stand_state: moving.stand_state,
+                    stealthed: moving.stealthed,
+                    flying: moving.flying,
+                },
+                walk_speed: moving.walk_speed,
+                dt,
+            },
+        )
+        .unwrap();
+    };
+    let pose_age = |view: &crate::WorldView| {
+        view.client_actors.actors[&guid]
+            .pose
+            .as_ref()
+            .unwrap()
+            .stats()["source_age_seconds"]
+            .as_f64()
+            .unwrap()
+    };
+    objects.apply(&create).unwrap();
+    assert!(view.client_actor_root(guid).is_none());
+    assert!(objects
+        .apply(&SessionEvent::ObjectUpdateEnd)
+        .unwrap()
+        .contains(&ObjectNotice::CreateHook(guid)));
+    let ActorStatus::Ready(first) = publish(&mut view, &mut engine, &objects, ActorChange::Create)
+    else {
+        panic!("initial model")
+    };
+    assert!(view.client_actor_model(guid).unwrap().drawable_batches > 0);
+    // This is the production pose driver's global time, not a copy of the
+    // external clock field. A newly loaded scene at a late app time starts at
+    // body age zero, then follows only subsequent virtual increments.
+    animate(&mut view, &mut engine, &objects, 0.);
+    assert_eq!(pose_age(&view), 0.);
+    view.set_client_clock(app_clock + 0.25).unwrap();
+    animate(&mut view, &mut engine, &objects, 0.25);
+    view.update_at(&mut engine, 0.25, 90.).unwrap();
+    engine.update(0.25);
+    assert_eq!(pose_age(&view), 0.25);
+    assert_eq!(
+        view.scene_clock.get(),
+        app_clock + 0.25,
+        "world update does not add the same delta twice"
+    );
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(193, 1)]),
+        })
+        .unwrap();
+    for notice in objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap() {
+        if let ObjectNotice::Field {
+            index, old, new, ..
+        } = notice
+        {
+            publish(
+                &mut view,
+                &mut engine,
+                &objects,
+                ActorChange::Field { index, old, new },
+            );
+        }
+    }
+    assert_eq!(
+        view.client_actor_root(guid),
+        Some(first),
+        "actual appearance redress retains the body clock owner"
+    );
+    assert_eq!(pose_age(&view), 0.25);
+    view.set_client_clock(app_clock + 0.5).unwrap();
+    animate(&mut view, &mut engine, &objects, 0.25);
+    view.update_at(&mut engine, 0.25, 90.25).unwrap();
+    engine.update(0.25);
+    assert_eq!(
+        pose_age(&view),
+        0.5,
+        "redress does not reset the actual source global clock"
+    );
+    let removed = objects
+        .apply(&SessionEvent::ObjectsRemoved(vec![guid]))
+        .unwrap();
+    assert_eq!(removed, vec![ObjectNotice::Released(guid)]);
+    view.remove_client_actor(&mut engine, guid);
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(first)
+        .is_none());
+    assert!(view.client_actor_root(guid).is_none());
+    assert_eq!(
+        objects
+            .apply(&SessionEvent::ObjectsNear(vec![guid]))
+            .unwrap(),
+        vec![ObjectNotice::Reactivated(guid)]
+    );
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(22, 101)]),
+        })
+        .unwrap();
+    let notices = objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    assert!(!notices
+        .iter()
+        .any(|n| matches!(n, ObjectNotice::CreateHook(_))));
+    assert!(notices
+        .iter()
+        .any(|n| matches!(n, ObjectNotice::Field { bridged: false, .. })));
+    for notice in notices {
+        match notice {
+            ObjectNotice::Field {
+                index, old, new, ..
+            } => {
+                assert_eq!(
+                    publish(
+                        &mut view,
+                        &mut engine,
+                        &objects,
+                        ActorChange::Field { index, old, new }
+                    ),
+                    ActorStatus::NoDisplay
+                );
+                assert!(
+                    view.client_actor_root(guid).is_none(),
+                    "reactivation fields must not publish early"
+                );
+            }
+            ObjectNotice::ReactivatedEnd(_) => {
+                assert!(matches!(
+                    publish(
+                        &mut view,
+                        &mut engine,
+                        &objects,
+                        ActorChange::ReactivatedEnd
+                    ),
+                    ActorStatus::Ready(_)
+                ));
+            }
+            _ => {}
+        }
+    }
+    let returned = view
+        .client_actor_root(guid)
+        .expect("slot 3 restores the removed visual");
+    assert_ne!(returned, first);
+    assert_eq!(
+        pose_age(&view),
+        0.,
+        "reactivated new body is born at the current app clock"
+    );
+    assert!(view.client_actor_model(guid).unwrap().drawable_batches > 0);
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert!(scene.node(returned).is_some());
+    assert!(scene.animation_mixers.get(returned).is_some());
+    assert!(scene
+        .behavior_instances()
+        .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}")));
+    view.unload(&mut engine);
+}
+
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU"]
+fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels() {
+    let data = benilla_formats::wow_data().expect("installed WoW Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let catalog = benilla_formats::CharCreateCatalog::load(&mut chain).unwrap();
+    let mut request = ClientAppearanceRequest {
+        race: 1,
+        sex: 0,
+        sheath: 1,
+        ..Default::default()
+    };
+    // Both worn sets are actual CharStartOutfit rows; retain the same held model.
+    let dress = |request: &mut ClientAppearanceRequest, class| {
+        for item in catalog.start_outfit(1, class, 0) {
+            let slot = match item.inv_type {
+                1 => 0,
+                3 => 2,
+                4 => 3,
+                5 | 20 => 4,
+                6 => 5,
+                7 => 6,
+                8 => 7,
+                9 => 8,
+                10 => 9,
+                16 => 14,
+                19 => 18,
+                13 | 17 | 21 => 15,
+                14 | 22 | 23 => 16,
+                _ => continue,
+            };
+            request.equipment[slot] = menilla_assets::appearance::virtual_items::VirtualItem {
+                display: item.display_id,
+                inventory_type: Some(item.inv_type),
+                ..Default::default()
+            };
+        }
+    };
+    dress(&mut request, 1);
+    let before = client::prepare(&mut chain, r"Character\Human\Male\HumanMale.mdx", &request)
+        .unwrap()
+        .decoded;
+    let held = [
+        request.equipment[15],
+        request.equipment[16],
+        request.equipment[17],
+    ];
+    request.equipment.fill(Default::default());
+    dress(&mut request, 8);
+    request.equipment[15..18].copy_from_slice(&held);
+    request.skin = 1;
+    let after = client::prepare(&mut chain, r"Character\Human\Male\HumanMale.mdx", &request)
+        .unwrap()
+        .decoded;
+    assert_ne!(
+        before.metadata["appearance"]["body_batches"], after.metadata["appearance"]["body_batches"],
+        "real wardrobe changes visibility"
+    );
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(192, 192, None)).unwrap();
+    let first = menilla_assets::publish_decoded_appearance(
+        &engine.assets,
+        "redress fixture before",
+        &before,
+    )
+    .unwrap();
+    let second =
+        menilla_assets::publish_decoded_appearance(&engine.assets, "redress fixture after", &after)
+            .unwrap();
+    let clock = SharedSceneClock::default();
+    let scene = engine.scene_manager.create_active();
+    crate::presentation::SourceGammaPresentation::configure_tone_mapping(scene);
+    scene.bloom.set_enabled(false);
+    scene.ssao.set_enabled(false);
+    scene.ssgi.set_enabled(false);
+    scene.ssr.set_enabled(false);
+    scene.ssss.set_enabled(false);
+    scene.set_background_color(0., 0., 0.);
+    let mut lens = Camera::new_perspective(35., 1., 0.1);
+    lens.set_aa_mode(AntiAliasingMode::None);
+    let camera = scene.add_camera(lens);
+    scene
+        .edit_node(camera)
+        .set_position(0., 1.1, 5.)
+        .look_at(Vec3::new(0., 1., 0.));
+    scene.active_camera = Some(camera);
+    let root = scene.instantiate(engine.assets.prefabs.get(first.handle).unwrap().as_ref());
+    first
+        .attach_runtime(
+            scene,
+            &engine.assets,
+            root,
+            camera,
+            clock.clone(),
+            ModelAnimationKind::Unit,
+        )
+        .unwrap();
+    let rig = before.source_rig.as_ref().unwrap();
+    let pose =
+        ActorPoseSource::from_prepared_rig(&first.path, &before.metadata, None, rig).unwrap();
+    let _pose = pose
+        .install_with_camera(scene, root, Some(CameraFrame::Node(camera)))
+        .unwrap();
+    menilla_assets::billboard::claim_source_pose_palette(scene, root).unwrap();
+    let idle = first
+        .clips
+        .iter()
+        .find(|clip| Some(clip.sequence) == first.idle_sequence)
+        .unwrap()
+        .name
+        .clone();
+    scene
+        .animation_mixers
+        .get_mut(root)
+        .unwrap()
+        .action(&idle)
+        .unwrap()
+        .play()
+        .set_loop_mode(LoopMode::Loop);
+    let imported_rig = scene
+        .animation_mixers
+        .get(root)
+        .unwrap()
+        .rig()
+        .bones
+        .clone();
+    let body_bones = (0..rig.skeleton.bones.len())
+        .map(|index| {
+            *imported_rig
+                .iter()
+                .find(|&&node| scene.name(node) == Some(format!("m2_bone_{index}").as_str()))
+                .unwrap()
+        })
+        .collect::<Vec<_>>();
+    let mut effects = EffectsRuntime::default();
+    effects.register_model(&chain, &first).unwrap();
+    effects
+        .attach(scene, root, camera, &first, clock.clone(), OwnerKind::Model)
+        .unwrap();
+    for frame in 1..=12 {
+        clock.set(f64::from(frame) / 60.);
+        engine.update(1. / 60.);
+    }
+    engine.render_active_scene();
+    let old_pixels = engine.renderer.readback_pixels().unwrap();
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    let action = scene
+        .animation_mixers
+        .get(root)
+        .unwrap()
+        .get_action(&idle)
+        .unwrap()
+        .clone();
+    let effect_clock = effects
+        .owner_clock(root)
+        .expect("real character event/FX host");
+    assert!(effect_clock.1 > 0.);
+    second
+        .redress_character(scene, &engine.assets, root, &before, &after)
+        .unwrap();
+    assert_eq!(
+        scene.animation_mixers.get(root).unwrap().rig().bones,
+        imported_rig
+    );
+    assert!(body_bones.iter().all(|&node| scene.node(node).is_some()));
+    let continued = scene
+        .animation_mixers
+        .get(root)
+        .unwrap()
+        .get_action(&idle)
+        .unwrap();
+    assert_eq!(continued.time, action.time);
+    assert_eq!(continued.playback_instance(), action.playback_instance());
+    assert_eq!(
+        continued.frame_crossing_step(),
+        action.frame_crossing_step()
+    );
+    assert_eq!(effects.owner_clock(root), Some(effect_clock));
+    assert!(scene
+        .behavior_instances()
+        .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
+        .unwrap()
+        .is_started());
+    // Publish new materials at the very same body/FX time: pixels cannot differ
+    // merely because an animation advanced between the two images.
+    engine.update(0.);
+    engine.render_active_scene();
+    let new_pixels = engine.renderer.readback_pixels().unwrap();
+    assert!(
+        new_pixels
+            .iter()
+            .zip(&old_pixels)
+            .filter(|(a, b)| a != b)
+            .count()
+            > 192,
+        "new source wardrobe reaches actual GPU pixels"
+    );
+    assert_eq!(effects.owner_clock(root), Some(effect_clock));
+    clock.set(13. / 60.);
+    engine.update(1. / 60.);
+    assert!(
+        effects.owner_clock(root).unwrap().1 > effect_clock.1,
+        "same FX host continues rather than restarting"
+    );
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert!(
+        scene
+            .animation_mixers
+            .get(root)
+            .unwrap()
+            .get_action(&idle)
+            .unwrap()
+            .time
+            > action.time
+    );
+}

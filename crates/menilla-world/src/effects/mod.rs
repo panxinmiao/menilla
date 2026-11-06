@@ -206,6 +206,14 @@ impl EffectsRuntime {
     pub fn owners(&self) -> Vec<NodeHandle> {
         self.state.lock().hosts.keys().copied().collect()
     }
+    #[cfg(test)]
+    pub(crate) fn owner_clock(&self, root: NodeHandle) -> Option<(u64, f32)> {
+        self.state
+            .lock()
+            .hosts
+            .get(&root)
+            .map(|host| (host.serial, host.age))
+    }
 
     pub fn register_model(&mut self, chain: &Chain, published: &PublishedModel) -> Result<()> {
         if published.particle_emitters.is_empty()

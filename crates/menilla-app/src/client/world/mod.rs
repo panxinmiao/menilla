@@ -1,6 +1,7 @@
 //! Native world-entry lifecycle and canonical descriptor reads. Object render
 //! notices and unbound gameplay event families stay explicit at the packet seam.
 pub(super) mod battlefield;
+pub mod motion;
 pub(super) mod reads;
 use super::ClientCatalogs;
 use super::ClientHost;
@@ -11,6 +12,36 @@ use menilla_world::ui::StockUi;
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    /// The source sweep's gameplay-window owners, while the old descriptors live.
+    fn before_world_leave(&mut self, _ui: &mut StockUi<ClientHost>) -> bool {
+        false
+    }
+    fn after_world_leave(&mut self, _ui: &mut StockUi<ClientHost>) -> bool {
+        false
+    }
+    /// Objects were destroyed and the next map manager was seated.
+    fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
+    fn control_frame(
+        &mut self,
+        _objects: &mut menilla_session::world::ObjectWorld,
+        _commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+    ) -> motion::control::ControlOutput {
+        Default::default()
+    }
+    /// The loaded world's real collision/liquid audience. Packet catch-up and
+    /// the post-ingress frame ladder use the same owner and monotonic clock.
+    fn motion_world(&self) -> Option<&dyn menilla_session::world::motion::MotionWorld> {
+        None
+    }
+    /// Source animation/control effects emitted by an admitted movement handler.
+    /// False keeps the missing owner explicit in the application's output.
+    fn motion_effect(
+        &mut self,
+        _effect: &menilla_session::world::motion::MotionEffect,
+        _ui: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        false
+    }
     /// Every object lifetime/field/create/arrival notice, in source order.
     /// SelfArrival has committed its control/mover restore when this runs; the
     /// preceding notices have not. No later notice runs ahead of this callback.

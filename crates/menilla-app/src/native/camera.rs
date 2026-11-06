@@ -1,0 +1,117 @@
+//! Source camera controller over the canonical followed body and resident geometry.
+use crate::client::{BodyMotionWorld, NativeSession};
+use anyhow::Result;
+use menilla_world::{
+    runtime::camera::{
+        collision::CollisionWorld, CameraFollowInput, CameraRig, CameraSubject, SubjectState,
+    },
+    WorldView,
+};
+use myth::prelude::*;
+
+pub(super) struct FollowCamera {
+    pub rig: CameraRig,
+    collision: Option<(u64, CollisionWorld)>,
+    followed: Option<u64>,
+}
+impl Default for FollowCamera {
+    fn default() -> Self {
+        let mut rig = CameraRig::default();
+        // setup_player's initial camera. The first actual seizure subsequently
+        // applies LOGIN_PITCH through ControlEffect::CameraSeat.
+        rig.set_orbit_degrees(0., 0.5f32.to_degrees(), 15.);
+        Self {
+            rig,
+            collision: None,
+            followed: None,
+        }
+    }
+}
+impl FollowCamera {
+    pub fn world_loaded(&mut self) {
+        // Different worlds may reuse the same numeric geometry revision.
+        // The wire handler already seats yaw; pitch and zoom remain live.
+        self.collision = None;
+    }
+    pub fn update(
+        &mut self,
+        engine: &mut Engine,
+        world: &mut WorldView,
+        session: &NativeSession,
+        motion: &BodyMotionWorld,
+        dt: f32,
+        enabled: bool,
+    ) -> Result<()> {
+        let objects = session.objects();
+        let Some(guid) = objects.mover().or(objects.active_player()) else {
+            return Ok(());
+        };
+        let Some(record) = objects.object(guid) else {
+            return Ok(());
+        };
+        let Some(pose) = record.pose() else {
+            return Ok(());
+        };
+        if self.followed != Some(guid) {
+            self.rig.reset_source_follow();
+            self.followed = Some(guid);
+        }
+        let revision = world.client_collision_revision();
+        if self
+            .collision
+            .as_ref()
+            .is_none_or(|(old, _)| *old != revision)
+        {
+            self.collision = Some((revision, world.client_camera_collision(engine)?));
+        }
+        self.rig.sync_cvars(&|key| session.cvar(key));
+        let controller = session.controller();
+        let controller = controller.borrow();
+        let command = controller.command_word();
+        let (right, left) = controller.primary_buttons();
+        let moving = record.animation_motion();
+        let origin = menilla_assets::wow_to_myth(world.origin_wow());
+        let feet = menilla_assets::wow_to_myth(pose.position) - origin;
+        let near = self.rig.projection_near().unwrap_or(0.1).clamp(0.01, 0.33);
+        self.rig.set_follow_input(CameraFollowInput {
+            facing: pose.orientation,
+            enabled,
+            command,
+            look_held: right || left,
+        });
+        let camera_pose = self.rig.update_subject(
+            CameraSubject {
+                feet,
+                pivot_height: world.client_camera_pivot(guid, moving.flags & 0x0020_0000 != 0),
+                movement: SubjectState {
+                    move_flags: moving.flags,
+                    taxi: record.fields.unit_flags() & 0x100000 != 0,
+                    mounted: record.fields.unit_mount_display_id() != 0,
+                    facing: pose.orientation,
+                    speed: moving.speed,
+                    command,
+                    track: command & 0x100000 != 0,
+                    fear: command & 0x20000000 != 0,
+                    ..Default::default()
+                },
+                nearclip: near,
+                surface_y: motion.camera_surface(guid, record),
+            },
+            dt,
+            &self.collision.as_ref().unwrap().1,
+        );
+        world.set_client_camera(
+            engine,
+            menilla_assets::myth_to_wow(camera_pose.eye + origin),
+            camera_pose.rotation,
+        )?;
+        // benilla-world/view.rs uses a diagonal FOV, not the standalone viewer's lens.
+        let (w, h) = engine.size();
+        let aspect = w as f32 / h.max(1) as f32;
+        let fovy = std::f32::consts::FRAC_PI_2 / (aspect * aspect + 1.).sqrt();
+        let mut lens = Camera::new_perspective(fovy.to_degrees(), aspect, near);
+        lens.set_far(3000.);
+        world.set_client_camera_lens(engine, lens)?;
+        Ok(())
+    }
+}

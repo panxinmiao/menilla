@@ -1,0 +1,712 @@
+use super::*;
+use crate::runtime::{
+    actor_pose::{ActorPoseSource, CameraFrame},
+    source_creature_animation::{CreatureFrame, SourceCreatureAnimation},
+};
+use crate::{ModelEntry, WorldView};
+use anyhow::{ensure, Context, Result};
+use menilla_assets::{
+    material_animation::ModelAnimationKind,
+    source_creature_animation::{MovementState, Wielded},
+};
+
+impl WorldView {
+    pub fn observe_client_actor(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        change: ActorChange,
+    ) -> Result<ActorStatus> {
+        ensure!(
+            self.client_mode,
+            "network actors require WorldView::load_client"
+        );
+        ensure!(
+            input.position_wow.iter().all(|v| v.is_finite()) && input.orientation.is_finite(),
+            "nonfinite canonical actor pose"
+        );
+        let previous = self.client_actors.actors.remove(&input.guid);
+        // Field delivery precedes CreateHook for new objects; never construct early.
+        if previous.is_none()
+            && !matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd)
+        {
+            return Ok(ActorStatus::NoDisplay);
+        }
+        if self.client_actors.catalogs.is_none() {
+            self.client_actors.catalogs = Some(source::Catalogs::load(&mut self.chain)?);
+        }
+        let catalogs = self.client_actors.catalogs.as_ref().unwrap();
+        let requested_display = source::display(input);
+        let initial_records = matches!(input.kind, EntityKind::Unit | EntityKind::Player)
+            .then(|| catalogs.creatures.records_row(requested_display))
+            .flatten();
+        let mut actor = previous.unwrap_or_else(|| ActorState {
+            kind: input.kind,
+            display: initial_records.unwrap_or(requested_display),
+            records: initial_records,
+            model_key: None,
+            root: None,
+            status: ActorStatus::NoDisplay,
+            scale: ScaleEase::new(source::scale(input)),
+            driver: None,
+            pose: None,
+            decoded: None,
+        });
+        if matches!(input.kind, EntityKind::Unit | EntityKind::Player) && source::rebuild(change) {
+            let now = source::display(input);
+            if actor
+                .records
+                .is_some_and(|held| catalogs.creatures.display_records_differ(now, held))
+            {
+                actor.records = catalogs.creatures.records_row(now);
+                actor.display = actor.records.unwrap_or(now);
+            }
+        }
+        if let Some(scale) = input
+            .fields
+            .object_scale_x()
+            .filter(|scale| scale.is_finite() && *scale > 0.)
+        {
+            actor.scale.retarget(scale);
+        }
+        let desired = source::desired(
+            &mut self.chain,
+            catalogs,
+            &self.client_actors.items,
+            input,
+            actor.display,
+            &mut self.client_actors.decoded_cache,
+        );
+        let result = desired.and_then(|desired| {
+            match desired {
+                source::Desired::Empty => {
+                    if let Some(root) = actor.root.take() {
+                        if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
+                            scene.remove_node(root);
+                        }
+                    }
+                    actor.model_key = None;
+                    actor.driver = None;
+                    actor.pose = None;
+                    actor.decoded = None;
+                    actor.status = ActorStatus::NoDisplay;
+                }
+                source::Desired::Pending(entries) => {
+                    actor.status = ActorStatus::PendingItems(entries)
+                }
+                source::Desired::Model { key, decoded } => {
+                    if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
+                        self.install_client_model(engine, input, &mut actor, key, decoded)?;
+                    }
+                    actor.status = ActorStatus::Ready(actor.root.unwrap());
+                }
+            }
+            if let Some(root) = actor.root {
+                let scene = engine
+                    .scene_manager
+                    .get_scene_mut(self.scene_handle)
+                    .context("client scene removed")?;
+                scene
+                    .edit_node(root)
+                    .set_position_vec(menilla_assets::wow_to_myth(input.position_wow) - self.origin)
+                    .set_rotation(actor_rotation(input))
+                    .set_scale(actor.scale.sample());
+            }
+            Ok(actor.status.clone())
+        });
+        match &result {
+            Ok(_) => {
+                self.client_actors.errors.remove(&input.guid);
+            }
+            Err(error) => {
+                self.client_actors
+                    .errors
+                    .insert(input.guid, format!("{error:#}"));
+            }
+        }
+        self.client_actors.actors.insert(input.guid, actor);
+        result
+    }
+    fn install_client_model(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        actor: &mut ActorState,
+        key: String,
+        decoded: std::sync::Arc<menilla_assets::DecodedModel>,
+    ) -> Result<()> {
+        if !self.models.contains_key(&key) {
+            let model = menilla_assets::publish_decoded_appearance_source(
+                &engine.assets,
+                &key,
+                &decoded,
+                self.lights.bindings(),
+            )?;
+            model.set_source_origin(&engine.assets, self.origin);
+            self.effects.register_model(&self.chain, &model)?;
+            self.rooms.register_m2(&self.chain, &model)?;
+            self.models.insert(key.clone(), ModelEntry { model });
+        }
+        if let (EntityKind::Player, Some(root), Some(previous)) =
+            (input.kind, actor.root, actor.decoded.as_ref())
+        {
+            let display = |model: &menilla_assets::DecodedModel| {
+                model
+                    .source_info
+                    .as_ref()
+                    .and_then(|source| source.display.as_ref())
+                    .map(|facts| facts.display_id)
+            };
+            if display(previous) == display(&decoded)
+                && menilla_assets::client_redress::compatible(previous, &decoded)
+            {
+                let scene = engine
+                    .scene_manager
+                    .get_scene_mut(self.scene_handle)
+                    .context("client scene removed")?;
+                let model = &self.models[&key].model;
+                model.redress_character(scene, &engine.assets, root, previous, &decoded)?;
+                self.rooms
+                    .redress_model(scene, &engine.assets, root, model)?;
+                actor.model_key = Some(key);
+                actor.decoded = Some(decoded);
+                self.refresh_stats();
+                return Ok(());
+            }
+        }
+        let prefab = engine
+            .assets
+            .prefabs
+            .get(self.models[&key].model.handle)
+            .context("client actor prefab missing")?;
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        let root = scene.instantiate(prefab.as_ref());
+        let mut driver = None;
+        let mut pose = None;
+        let installed = (|| {
+            self.attach_runtime(
+                scene,
+                &engine.assets,
+                root,
+                &key,
+                if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
+                    ModelAnimationKind::Unit
+                } else {
+                    ModelAnimationKind::PlacedDoodad
+                },
+            )?;
+            if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
+                self.rooms.set_entity(root);
+                if let Some(rig) = decoded
+                    .source_rig
+                    .as_ref()
+                    .filter(|r| !r.skeleton.bones.is_empty())
+                {
+                    let mut animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
+                    let source = ActorPoseSource::from_prepared_rig(
+                        &self.models[&key].model.path,
+                        &decoded.metadata,
+                        None,
+                        rig,
+                    )?;
+                    let handle = source.install_with_camera(
+                        scene,
+                        root,
+                        Some(CameraFrame::Node(self.camera.node)),
+                    )?;
+                    handle.enable_source_driver(&decoded)?;
+                    menilla_assets::billboard::claim_source_pose_palette(scene, root)?;
+                    let update = animation.sync(
+                        scene,
+                        CreatureFrame {
+                            entity: input.guid,
+                            movement: MovementState {
+                                stand_state: input.fields.unit_stand_state(),
+                                stealthed: input.fields.unit_is_stealthed(),
+                                ..Default::default()
+                            },
+                            model_scale: actor.scale.sample(),
+                            walk_speed: 0.,
+                            dead: input.fields.unit_is_dead(),
+                            engaged: false,
+                            wielded: Wielded::default(),
+                            cast_hold: None,
+                            melee_tick: None,
+                            melee_request: false,
+                            cast_request: None,
+                            dt: 0.,
+                        },
+                        &mut self.client_actors.rng,
+                    )?;
+                    handle.source_frame(
+                        &update,
+                        0.,
+                        self.seconds,
+                        !input.fields.unit_is_dead(),
+                        false,
+                        None,
+                    );
+                    driver = Some(animation);
+                    pose = Some(handle);
+                }
+            } else if input.kind == EntityKind::Corpse {
+                // Unprobed source corpse nodes choose Dead; the source fallback
+                // directory resolves a character's missing Dead to Death.
+                if let Ok(prepared) =
+                    menilla_assets::source_creature_animation::PreparedAnimations::from_metadata(
+                        &decoded.metadata,
+                        false,
+                    )
+                {
+                    if let Some(clip) = menilla_assets::source_creature_animation::find_resolved(
+                        &prepared.animations,
+                        6,
+                        prepared.catalog.as_ref(),
+                    ) {
+                        if let Some(action) = scene
+                            .animation_mixers
+                            .get_mut(root)
+                            .and_then(|m| m.action(&clip.clip_name))
+                        {
+                            action
+                                .play()
+                                .set_loop_mode(LoopMode::Once)
+                                .set_time(clip.duration)
+                                .pause();
+                        }
+                    }
+                }
+            } else if input.kind == EntityKind::GameObject {
+                let path = &self.models[&key].model.path;
+                if let Some(file) = benilla_formats::m2_file_name(path) {
+                    let bytes = self.chain.read(&file)?;
+                    let format = benilla_m2::parse_m2(&mut std::io::Cursor::new(&bytes))
+                        .map_err(|error| anyhow::anyhow!("GameObject animation model: {error}"))?;
+                    if let Some(rest) = menilla_assets::source_gameobject::resolve_rest(
+                        format.model(),
+                        input.fields.gameobject_state().unwrap_or(0),
+                    ) {
+                        if let Some(clip) = rest.slot.and_then(|slot| {
+                            self.models[&key]
+                                .model
+                                .clips
+                                .iter()
+                                .find(|clip| clip.sequence == slot)
+                        }) {
+                            if let Some(action) = scene
+                                .animation_mixers
+                                .get_mut(root)
+                                .and_then(|m| m.action(&clip.name))
+                            {
+                                action
+                                    .play()
+                                    .set_loop_mode(LoopMode::Once)
+                                    .set_time(0.)
+                                    .set_time_scale(if rest.frozen { 0. } else { 1. });
+                            }
+                        }
+                    }
+                }
+            }
+            Ok::<_, anyhow::Error>(())
+        })();
+        if let Err(error) = installed {
+            scene.remove_node(root);
+            return Err(error);
+        }
+        if let Some(previous) = actor.root.replace(root) {
+            scene.remove_node(previous);
+        }
+        actor.model_key = Some(key);
+        actor.driver = driver;
+        actor.pose = pose;
+        actor.decoded = Some(decoded);
+        if input.kind == EntityKind::GameObject {
+            self.collision_revision = self.collision_revision.wrapping_add(1);
+        }
+        self.refresh_stats();
+        Ok(())
+    }
+    /// Absolute projection of the session's already-integrated pose, never a movement tick.
+    pub fn update_client_pose(
+        &mut self,
+        engine: &mut Engine,
+        guid: u64,
+        position_wow: [f32; 3],
+        orientation: f32,
+    ) -> Result<bool> {
+        ensure!(
+            position_wow.iter().all(|v| v.is_finite()) && orientation.is_finite(),
+            "nonfinite canonical actor pose"
+        );
+        self.write_client_pose(
+            engine,
+            guid,
+            position_wow,
+            Quat::from_rotation_y(orientation),
+        )
+    }
+    fn write_client_pose(
+        &mut self,
+        engine: &mut Engine,
+        guid: u64,
+        position_wow: [f32; 3],
+        rotation: Quat,
+    ) -> Result<bool> {
+        let Some(actor) = self.client_actors.actors.get(&guid) else {
+            return Ok(false);
+        };
+        let Some(root) = actor.root else {
+            return Ok(false);
+        };
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        let position = menilla_assets::wow_to_myth(position_wow) - self.origin;
+        let changed = scene
+            .node(root)
+            .is_some_and(|n| n.transform.position != position || n.transform.rotation != rotation);
+        scene
+            .edit_node(root)
+            .set_position_vec(position)
+            .set_rotation(rotation);
+        if changed && actor.kind == EntityKind::GameObject {
+            self.collision_revision = self.collision_revision.wrapping_add(1);
+        }
+        Ok(true)
+    }
+    /// Full descriptor projection keeps GameObject quaternion rotation as well as its canonical seat.
+    pub fn update_client_actor_pose(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+    ) -> Result<bool> {
+        ensure!(
+            input.position_wow.iter().all(|v| v.is_finite()) && input.orientation.is_finite(),
+            "nonfinite actor pose"
+        );
+        self.write_client_pose(
+            engine,
+            input.guid,
+            input.position_wow,
+            actor_rotation(input),
+        )
+    }
+    /// Source player/body driver before the one Engine update; the caller supplies canonical motion.
+    pub fn animate_client_actor(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        mut frame: ActorMotionFrame,
+    ) -> Result<bool> {
+        let Some(actor) = self.client_actors.actors.get_mut(&input.guid) else {
+            return Ok(false);
+        };
+        let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
+            return Ok(false);
+        };
+        ensure!(
+            frame.dt.is_finite() && frame.dt >= 0.,
+            "invalid actor presentation frame"
+        );
+        frame.movement.stand_state = input.fields.unit_stand_state();
+        frame.movement.stealthed = input.fields.unit_is_stealthed();
+        let item = |slot: u8| source::virtual_item(input.fields, slot);
+        let update = driver.sync(
+            engine
+                .scene_manager
+                .get_scene_mut(self.scene_handle)
+                .context("client scene removed")?,
+            CreatureFrame {
+                entity: input.guid,
+                movement: frame.movement,
+                model_scale: actor.scale.sample(),
+                walk_speed: frame.walk_speed,
+                dead: input.fields.unit_is_dead(),
+                engaged: input.fields.unit_flags() & 0x80000 != 0,
+                wielded: Wielded {
+                    main: item(0).class.zip(item(0).subclass),
+                    off: item(1).class.zip(item(1).subclass),
+                    ranged: item(2).class.zip(item(2).subclass),
+                    disarmed: input.fields.unit_flags() & 0x200000 != 0,
+                },
+                cast_hold: None,
+                melee_tick: None,
+                melee_request: false,
+                cast_request: None,
+                dt: frame.dt,
+            },
+            &mut self.client_actors.rng,
+        )?;
+        pose.source_frame(
+            &update,
+            frame.dt,
+            self.seconds,
+            !input.fields.unit_is_dead(),
+            false,
+            None,
+        );
+        Ok(true)
+    }
+    pub fn remove_client_actor(&mut self, engine: &mut Engine, guid: u64) -> bool {
+        self.client_actors.errors.remove(&guid);
+        let Some(actor) = self.client_actors.actors.remove(&guid) else {
+            return false;
+        };
+        if let Some(root) = actor.root {
+            if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
+                scene.remove_node(root);
+            }
+        }
+        if actor.kind == EntityKind::GameObject {
+            self.collision_revision = self.collision_revision.wrapping_add(1);
+        }
+        true
+    }
+    pub fn client_actor_root(&self, guid: u64) -> Option<NodeHandle> {
+        self.client_actors.actors.get(&guid)?.root
+    }
+    /// Authored attachment/box pivot at native SCALE_X. The source camera owns
+    /// its own height chase, independent of the body's render-scale ease.
+    pub fn client_camera_pivot(&self, guid: u64, swimming: bool) -> Option<f32> {
+        let actor = self.client_actors.actors.get(&guid)?;
+        crate::runtime::camera::model_pivot_height(
+            actor.decoded.as_deref()?,
+            actor.scale.to,
+            swimming,
+        )
+    }
+    pub fn client_actor_model(&self, guid: u64) -> Option<&menilla_assets::PublishedModel> {
+        let actor = self.client_actors.actors.get(&guid)?;
+        Some(&self.models.get(actor.model_key.as_ref()?)?.model)
+    }
+    /// Inspect the actual instance surfaces, rather than the immutable source descriptor.
+    pub fn client_actor_material_diagnostics(
+        &self,
+        engine: &Engine,
+        guid: u64,
+    ) -> serde_json::Value {
+        use myth::resources::RenderableMaterialTrait;
+        let Some(actor) = self.client_actors.actors.get(&guid) else {
+            return serde_json::Value::Null;
+        };
+        let Some(scene) = engine.scene_manager.get_scene(self.scene_handle) else {
+            return serde_json::Value::Null;
+        };
+        let mut parts = Vec::new();
+        let mut pending = actor.root.into_iter().collect::<Vec<_>>();
+        while let Some(node) = pending.pop() {
+            if let Some(view) = scene.node(node) {
+                pending.extend_from_slice(view.children());
+            }
+            let Some(mesh) = scene.mesh(node) else {
+                continue;
+            };
+            let Some(material) = engine.assets.materials.get(mesh.material) else {
+                continue;
+            };
+            let Some(surface) =
+                material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+            else {
+                continue;
+            };
+            let map = surface
+                .map()
+                .and_then(|handle| engine.assets.textures.get(handle));
+            parts.push(serde_json::json!({"node":scene.name(node),"has_map":surface.shader_defines().contains("HAS_MAP"),
+                "map":map.as_ref().map(|map|format!("{:?}",map.image)),"image_resident":map.as_ref().is_some_and(|map|engine.assets.images.get(map.image).is_some()),
+                "instance":surface.instance().to_array(),"modes":surface.modes().to_array(),"source_tag":surface.source_tag(),
+                "model_flags":surface.model_flags().to_array(),"sun_scale":surface.sun_scale().to_array(),
+                "source_enabled":surface.source_enabled(),"uv_offset":surface.uv_offset().to_array(),"uv_affine":surface.uv_affine().to_array()}));
+        }
+        serde_json::json!({"parts":parts,"light_header":self.last_light.map(|light|menilla_assets::model_lighting::ModelLightHeader::pack(&light,true).rows)})
+    }
+    pub fn pending_client_items(&self) -> Vec<u32> {
+        self.client_actors
+            .actors
+            .values()
+            .flat_map(|a| match &a.status {
+                ActorStatus::PendingItems(items) => items.as_slice(),
+                _ => &[],
+            })
+            .copied()
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+    /// Actors whose source slot reads are waiting for this particular item reply.
+    /// The caller retains canonical `listed` ordering when dispatching their refreshes.
+    pub fn client_actors_waiting_for(&self, entry: u32) -> Vec<u64> {
+        self.client_actors
+            .actors
+            .iter()
+            .filter_map(|(&guid, actor)| match &actor.status {
+                ActorStatus::PendingItems(items) if items.contains(&entry) => Some(guid),
+                _ => None,
+            })
+            .collect()
+    }
+    pub fn cache_client_item(&mut self, entry: u32, item: &ItemInfo) {
+        self.client_actors.cache_item(entry, item);
+    }
+    /// The source refusal callback decrements its pending ask and draws without that slot.
+    pub fn cache_client_item_missing(&mut self, entry: u32) {
+        self.client_actors.items.insert(
+            entry,
+            menilla_assets::appearance::virtual_items::VirtualItem::default(),
+        );
+    }
+    pub fn seed_client_animation_rng(&mut self, seed: u32) {
+        self.client_actors.rng.seed(seed);
+    }
+    /// Explicit camera projection from the source camera owner, without free-fly integration.
+    pub fn set_client_camera(
+        &mut self,
+        engine: &mut Engine,
+        eye_wow: [f32; 3],
+        rotation: Quat,
+    ) -> Result<()> {
+        ensure!(
+            eye_wow.iter().all(|v| v.is_finite())
+                && rotation.is_finite()
+                && rotation.length_squared() > 1e-10,
+            "invalid client camera"
+        );
+        self.camera.position = menilla_assets::wow_to_myth(eye_wow) - self.origin;
+        let (yaw, pitch, _) = rotation.to_euler(EulerRot::YXZ);
+        self.camera.yaw = yaw;
+        self.camera.pitch = pitch;
+        engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?
+            .edit_node(self.camera.node)
+            .set_position_vec(self.camera.position)
+            .set_rotation(rotation.normalize());
+        Ok(())
+    }
+    pub fn set_client_camera_lens(&mut self, engine: &mut Engine, camera: Camera) -> Result<()> {
+        engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?
+            .set_camera(self.camera.node, camera);
+        Ok(())
+    }
+    pub fn client_presentable(&self) -> bool {
+        self.client_mode
+            && self.collision_ready_revision == Some(self.collision_revision)
+            && self.rooms.prepared().is_some()
+            && self
+                .wmo_sources
+                .values()
+                .all(|wmo| wmo.missing_groups.is_empty())
+            && self.stats.load_errors.is_empty()
+            && self.client_actors.pending() == 0
+            && self.client_actors.errors.is_empty()
+    }
+    pub fn client_load_facts(&self) -> ClientWorldLoadFacts {
+        let focus = self.last_tile;
+        let (ready, total, resident) = if let Some(map) = &self.map_tiles {
+            let at = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
+            let wanted = map.existing_in_radius(at[0], at[1], self.options.tile_radius);
+            (
+                wanted
+                    .iter()
+                    .filter(|tile| self.tiles.contains_key(tile))
+                    .count(),
+                wanted.len(),
+                self.tiles.contains_key(&focus),
+            )
+        } else {
+            (
+                usize::from(!self.placements.is_empty()),
+                1,
+                !self.placements.is_empty(),
+            )
+        };
+        // This loader has no asynchronous merge, placement or graphics task lanes.
+        // Failed source reads remain explicit errors rather than invented queue work.
+        let collision = usize::from(self.collision_ready_revision != Some(self.collision_revision));
+        ClientWorldLoadFacts {
+            focus_tile: Some((focus.0 as i32, focus.1 as i32)),
+            focus_resident: resident,
+            presentable: total > 0 && ready == total && resident && self.client_presentable(),
+            counters: [ready, total, collision, 0, 0, 0],
+        }
+    }
+    /// Ordinary client streaming follows the canonical controlled body, while
+    /// camera rooms, lighting and draw admission continue to use the source eye.
+    pub fn set_client_focus(&mut self, position_wow: [f32; 3]) -> Result<()> {
+        ensure!(self.client_mode, "body focus requires a client world");
+        ensure!(
+            position_wow.iter().all(|v| v.is_finite()),
+            "nonfinite client focus"
+        );
+        self.client_focus_wow = Some(position_wow);
+        Ok(())
+    }
+    /// Publish the one application-owned virtual clock before packet notices,
+    /// animation and world update. It never adds another delta on update.
+    pub fn set_client_clock(&mut self, virtual_seconds: f64) -> Result<()> {
+        ensure!(
+            self.client_mode && self.client_external_clock,
+            "external client clock requires load_client_at"
+        );
+        ensure!(
+            virtual_seconds.is_finite() && virtual_seconds >= self.seconds,
+            "nonmonotonic client virtual clock"
+        );
+        self.seconds = virtual_seconds;
+        self.scene_clock.set(virtual_seconds);
+        Ok(())
+    }
+    pub fn client_progress(&self) -> serde_json::Value {
+        let sources = self.client_actors.actors.iter().filter_map(|(guid,actor)| {
+            let decoded = actor.decoded.as_ref()?;
+            Some(serde_json::json!({"guid":guid,"display":actor.display,
+                "source":decoded.metadata["source_m2"],"race":decoded.metadata["appearance"]["race"],
+                "skin":decoded.metadata["appearance"]["skin"],"body_sources":decoded.metadata["appearance"]["body_texture_sources"],
+                "textures":decoded.textures.keys().collect::<std::collections::BTreeSet<_>>(),
+                "colored_texels":decoded.textures.iter().map(|(name,texture)|(name,texture.mips.first().map_or(0,|mip|mip.chunks_exact(4).filter(|c|c[0].abs_diff(c[1])>8||c[1].abs_diff(c[2])>8).count()))).collect::<std::collections::BTreeMap<_,_>>(),
+                "uv_range":decoded.meshes.iter().map(|mesh|mesh.uvs.iter().fold(([f32::INFINITY;2],[f32::NEG_INFINITY;2]),|(mut lo,mut hi),uv|{for i in 0..2 {lo[i]=lo[i].min(uv[i]);hi[i]=hi[i].max(uv[i]);}(lo,hi)})).collect::<Vec<_>>(),
+                "mesh_textures":decoded.meshes.iter().map(|mesh|&mesh.texture).collect::<Vec<_>>()}))
+        }).collect::<Vec<_>>();
+        serde_json::json!({"resident_tiles":self.tiles.len(),"terrain_chunks":self.stats.terrain_chunks,
+            "placements":self.placements.len(),"actors":self.client_actors.actors.len(),
+            "virtual_seconds":self.seconds,"external_virtual_clock":self.client_external_clock,
+            "actor_sources":sources,
+            "pending_actor_items":self.pending_client_items(),"collision_revision":self.collision_revision,
+            "collision_ready":self.collision_ready_revision==Some(self.collision_revision),
+            "errors":self.stats.load_errors,"actor_errors":self.client_actors.errors,"presentable":self.client_presentable()})
+    }
+    /// Removes only this view's scene. Loading another view never disposes the previous scene implicitly.
+    pub fn unload(self, engine: &mut Engine) {
+        engine.scene_manager.remove_scene(self.scene_handle);
+    }
+    pub(crate) fn tick_client_scales(&mut self, engine: &mut Engine, dt: f32) {
+        if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
+            for actor in self.client_actors.actors.values_mut() {
+                if let Some(root) = actor.root {
+                    scene.edit_node(root).set_scale(actor.scale.advance(dt));
+                }
+            }
+        }
+    }
+}
+fn actor_rotation(input: ActorInput<'_>) -> Quat {
+    if input.kind == EntityKind::GameObject {
+        if let Some(rotation) = input.fields.gameobject_rotation() {
+            if rotation.iter().all(|v| v.is_finite())
+                && Quat::from_array(rotation).length_squared() > 1e-10
+            {
+                return menilla_assets::coords::wow_rotation(rotation);
+            }
+        }
+    }
+    Quat::from_rotation_y(input.orientation)
+}

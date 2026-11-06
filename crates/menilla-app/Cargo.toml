@@ -15,7 +15,7 @@ workspace = true
 test-support = ["menilla-assets/test-support", "menilla-world/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
-native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml"]
+native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5"]
 
 [dependencies]
 anyhow.workspace = true
@@ -39,8 +39,10 @@ benilla-blp = { path = "../benilla-blp" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 arboard = { version = "3.6.1", default-features = false }
 menilla-session = { path = "../menilla-session", optional = true }
+menilla-movement = { path = "../menilla-movement", optional = true }
 benilla-protocol = { path = "../benilla-protocol", optional = true }
 crossbeam-channel = { version = "0.5", optional = true }
+md-5 = { version = "0.10.6", optional = true }
 toml = { version = "0.8", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

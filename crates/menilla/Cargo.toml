@@ -1,0 +1,24 @@
+[package]
+name = "menilla"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The native Myth World of Warcraft client launcher"
+
+[lints]
+workspace = true
+
+[features]
+default = ["dev"]
+dev = ["menilla-app/dev"]
+
+[dependencies]
+menilla-app = { path = "../menilla-app", default-features = false, features = ["native-client"] }
+
+[build-dependencies]
+benilla-buildstamp = { path = "../benilla-buildstamp" }
+
+[[bin]]
+name = "menilla"
+path = "src/main.rs"
+test = false

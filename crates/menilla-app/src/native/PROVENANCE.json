@@ -1,0 +1,136 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Partial native Myth client composition: the actual stock Glue and world UI, source session/object boundaries, real resident scene, self mover and camera in one application loop. This checkpoint is not a finished full-client migration.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/lib.rs": "6a25de395adfdfafd5345db5cc8622a44f4cf844b16dad2ca7b99d2f36885b6b",
+    "crates/benilla-app/src/loading_screen.rs": "70421141ec9a62f8be33d79cde3f742888a58a5fbb89a9f95d2bbd1d171c6e62",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717",
+    "crates/benilla-app/src/ui_logout.rs": "1bf1d10979c012c582a317a3faa294bbbd0a30942d990276776b8f15a959fb3d",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/ui_script/sweep.rs": "a6971b96b5585df96603ecd4fb663304ae872c77406580b20e5a4df359ecfed0",
+    "crates/benilla-app/src/ui_script/mod.rs": "167d5c40735bd7f80d1d95b2bee1410ff308a56d41c59cd027ff34572be5e4cc",
+    "crates/benilla-app/src/ui_script/extract/mod.rs": "2eb16fe35380858a382ada78348eeea59271d3ec0c7efa0841aa7e77e9b253be",
+    "crates/benilla-app/src/player/controller.rs": "2ba292f22ff5e1cafbbe380977c431d5b7a7e2428f9012bd69c801c9e137a5f2",
+    "crates/benilla-app/src/player/wire_in.rs": "ee11015d931fdec398478a4cdd04a9095abf09faa8f3547f0ae182eaa20ea87b",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-app/src/player/setup.rs": "a806ddc90748e149a37d4f4ed558338e444c4dd20c240d05a96f5300d1df2adc",
+    "crates/benilla-app/src/player/input.rs": "d3f5a73f9cfc6258d2d6ce9894fe9c05658beb7cf7a6fe9730ee92eceb2947bb",
+    "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7",
+    "crates/benilla-ui/src/script/input_verbs.rs": "56667941f247bfc6f834bc14d759fcb9532f2447af90db378371de9b6a648a3b",
+    "crates/benilla-world/src/frame_pace.rs": "045205a8e975ab2fa4b59b07ec5d675b4d3045fb37196b72e91a906044de9082",
+    "crates/benilla-world/src/view.rs": "3423830545b6cc1a9ddc4a478f0fea0137b5ad4fedf3abc8ee4d421cc9639607",
+    "crates/benilla-world/src/final_pass.rs": "f760a6d13e2bedd2c6f6cf87bc16b1f29ab04d3eaf2a87b2b8cea1df782a74ae",
+    "crates/benilla-assets/src/coords.rs": "57dfea0e5b9f16a438b9434eeccab292f56a839b30a2dd7a380dd69d080b202b",
+    "crates/benilla-ui/src/script/clock.rs": "b75e9ec96c72c0e21e4c966bb4b2a1d8b5bec5aaa0e8069a5f1eee99a00a657a",
+    "crates/benilla-ui/src/script/tick.rs": "4c465f8eb50bc3642d84277421e40e02d143a84f96f554f9a649f91ff7c47750",
+    "crates/benilla-ui/src/script/client.rs": "32accf8e58ae97e21921904f13d2e80ae54eb2a81dbc0ea75c299ba80abf9c5c"
+  },
+  "adapted_paths": [
+    "crates/menilla-app/src/native/mod.rs",
+    "crates/menilla-app/src/native/cover.rs",
+    "crates/menilla-app/src/native/objects.rs",
+    "crates/menilla-app/src/native/camera.rs",
+    "crates/menilla-app/src/native/tests.rs",
+    "crates/menilla-app/src/client/clock.rs",
+    "crates/menilla-world/src/ui/mod.rs",
+    "crates/menilla-app/src/client/mod.rs",
+    "crates/menilla-app/src/client/tests.rs",
+    "crates/menilla-app/src/client/host.rs",
+    "crates/menilla-app/src/client/logout.rs",
+    "crates/menilla-world/src/ui/input.rs",
+    "crates/menilla/Cargo.toml",
+    "crates/menilla/build.rs",
+    "crates/menilla/src/main.rs"
+  ],
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/mod.rs": "bf54b2916d6c81dbd6bfc3bef9eead6c511c30fd2ec6ed3857a943874130a8c8",
+    "crates/menilla-app/src/native/cover.rs": "1059e1c455a69410a6f83dc09b3dc835ec5abd9506d7c8e6e2414c90c30b2dc0",
+    "crates/menilla-app/src/native/objects.rs": "9067cd1aa8d61ebbb2bb56e91b2b27313c46dfdcbe80a3e2dcc8732b78f3ec06",
+    "crates/menilla-app/src/native/camera.rs": "0d64207a0b5a17d1f448a147e4bfe7435dab1a7c04f66c45690326bb9c2a8bc1",
+    "crates/menilla-app/src/native/tests.rs": "b3c696ecf83e51bda4f651f39617155c4575ccf67725db9dcf7fe838e95c8007",
+    "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
+    "crates/menilla-world/src/ui/mod.rs": "f7e6c06a8d1569dc84b65be68d4fe06e6890af83639c9a14a52ea29cd65249bc",
+    "crates/menilla-app/src/client/mod.rs": "98fd81590c6f423f675bc28e26771e2ec8fd35c29aeee4c954c4f9ec2fc8fcca",
+    "crates/menilla-app/src/client/tests.rs": "fc3fa6015c5e0ead69dd658614638676ddb2220d3059aa62b9e4cf3c920dacc9",
+    "crates/menilla-app/src/client/host.rs": "0d0363c5a5ccefea8ddd442e2b89567e360ab4ebae6faaba1231f457f53ecdd9",
+    "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
+    "crates/menilla-world/src/ui/input.rs": "a29d60c6bf3498ec8360a8aff60c530519407abacaa66e6c2e7c19a36d212d5e",
+    "crates/menilla/Cargo.toml": "615d4fa4813de00509f9ce2cd0cb9f65a75fa249b9aa444a89ec68d824263380",
+    "crates/menilla/build.rs": "e7cb4ebb8739e1cd372461d43470bba74723c487d8bc803e8be38e71433d19d0",
+    "crates/menilla/src/main.rs": "ca9f4b28c9f55822029a6288953aee01329fde9a22fe3166a673120c69fc945a"
+  },
+  "adapted_hash_status": "Frozen production/test source after the CPU, installed session, actor-clock/reactivation and GPU7 gates. The separately recorded native binary startup check is not an OS input acceptance.",
+  "engine_checkpoint": {
+    "revision": "d3990c54d01439a30851be36371e82b54335457c",
+    "scope": "Generic behavior-state-preserving rebind and configurable native frame cap. Engine commit identity alone is not client acceptance."
+  },
+  "coordinate_and_time_contracts": [
+    "Protocol/ObjectWorld position and orientation stay raw WoW facts. The actor, mover and camera convert once into the same local Myth world anchored at WorldView.origin_wow; the native host does not integrate a second render position.",
+    "The live NativeClient measures monotonic now-minus-last on the main thread. Source remote Net motion consumes this full real delta and Instant, while self input/physics/camera consume the separately accumulated virtual delta capped at 250 ms by the application.",
+    "Upstream frame_pace::FrameStep is the interface clock: delta is unclamped, its at/elapsed carry the pacer correction, and before_step seeds each VM before OnLoad. It is not interchangeable with Time<Virtual> or with renderer FrameTime GPU uniforms.",
+    "The native winit loop does not use Bevy pipelined render-time samples. Its interface clock uses directly measured main-thread unclamped frame samples, equivalent to the source pacing-off/manual branch; no Bevy cadence-pacer reconstruction is claimed.",
+    "Process-owned UiClock seeds before XML OnLoad, supplies an unclamped interface step and atomically commits FrameStep.at/script.now after each tick. Replacement VMs preserve process time and the frame-rate ring; GetFramerate is fed before tick, not during files. Logout posts the replacement Glue VM for the next frame head.",
+    "Post-stream self settlement is a separate source phase: controller.frame runs once, WorldView.update publishes this frame load facts, then settle_after_stream releases hold/WorldportAck without another physics or movement emission. Compatibility hosts may still supply completed facts directly to frame.",
+    "The native host supplies one accumulated virtual clock to WorldView::load_client_at before any model attachment and to set_client_clock before packet-place actor hooks. Actor poses and world material clocks read that owner; WorldView.update does not add dt again. A new body starts at age zero even after a late map load; same-body redress preserves age. Weather keeps its distinct measured real clock."
+  ],
+  "composition_and_lifecycle": [
+    "The native host creates one Myth window or the same headless Client loop. The session owns the unmodified installed GlueXML/FrameXML files and one active host; Glue perspective scenes, world scene, UI and loading art compose through their actual render owners.",
+    "Connected raises entry cover using the selected source roster map. Two completed cover queue submissions precede the third source frame blocking UI/scene load, adapting loading_screen::EntryCover.COVER_PRESENT_FRAMES=3 to this serial renderer. A queue submission is not an OS display-present proof.",
+    "Loading art uses Map.dbc to LoadingScreens.dbc and the original loading-bar assets/fit rectangle. Art remains latched while a cover is active. Cover dismissal requires snap, real self-arrival, post-stream settle release and presentability for three submitted ready frames.",
+    "A needs_ack=true Worldport only posts its load. The next pump head executes the proven connection/logout-cancel, leave-sweep and object-destruction core before the actual world_loaded callback and new map publication; old objects remain readable during PLAYER_LEAVING_WORLD. A needs_ack=false initial verify-world executes its Objects leg at that packet place.",
+    "Worldport retains the existing FrameXML VM. WorldportAck waits for actual matching source focus/residency/presentability and source settle clocks, and may precede the new self-create because the server inserts the player after that acknowledgement. Unresolved carried transport entries are explicit errors, never guessed world coordinates or acknowledgements.",
+    "Object notices publish at their synchronous source packet place in listed order. Actor updates read live fields/current canonical motion, and item-template replies refresh only actors awaiting the actual item entry. Frame presentation advances those actors through the existing source model/pose owners.",
+    "Ordinary world loads preserve live camera zoom/pitch, seat the server destination yaw, and invalidate geometry collision caches even if the new world reuses a numeric revision. The camera follows the active mover, falling back to the own player, and uses real body-room liquid and source camera collision.",
+    "The core logout path follows the pinned Rust ownership boundary: canonical descriptors/active-player token are cleared before shutdown leave/logout callbacks, while nonobject UI identity/globals survive through saved-variable output. Worldport leave remains a different path with old descriptors live. The complete source shutdown/sweep family is not implied by these core callbacks.",
+    "TransferPending raises cover at receipt, preserving the old scene and object owner. TransferAborted supplies snap completion so readiness can reveal that same world. Covered UI advances clock and queued events but skips OnUpdate, layout, hover and prepare_render; reveal does not accumulate deferred OnUpdate debt."
+  ],
+  "input_and_host_contracts": [
+    "The installed stock binding table and StockUi InputFeed own keys, key release latches, UI hit/typing arbitration and focus loss. ScriptCall::Input synchronously reaches the shared SelfController; native adds no second WASD map.",
+    "Movement verbs require the original binding guard. An ordinary Lua run of MoveForwardStart is silently refused by the source; the integration fixture uses hosted execute_binding(MOVEFORWARD,down) and asserts the actual held bit before measuring motion.",
+    "World-owned held RMB/LMB capture the OS cursor; look reads relative device motion. Only RMB motion or a both-button rise hands camera facing/pitch back to the mover; LMB orbit and an idle pointer do not overwrite other facing writers. Covered input is suspended through the actual binding owner.",
+    "Presentation never fabricates missing gameplay state. SessionFrame unbound event/arrival/motion/action/departure counters remain explicit when a real owner is absent. Rendering an installed widget does not establish its server/gameplay transaction owner."
+  ],
+  "known_incomplete_source_contracts": [
+    "Complete source route/transport, loading tips, progress and warm owners remain incomplete; receipt-time pending cover, aborted snap and covered UI clock/render gates are integrated and verified.",
+    "The full source worldport timer also has Cooldowns, Manager/per-map and Rolls legs. The core native leave/object/map path does not bind all of those gameplay owners.",
+    "Complete target/selection/field-watch notice lanes, auras and spellbook/action/cast/cooldown owners, combat transaction feeds, inventory/equipment/bank/trade/vendor/loot interactions, quest/gossip/trainers/crafts, groups/raid/pets, and remaining map/minimap/social/chat presentation remain an owner-by-owner migration. Existing partial readers or packet writers do not imply whole-family completion.",
+    "Boat/lift timetable and moving-deck/cross-map transport, follow/approach/drunk steering, full posture/mount/body-twist/scoped/farsight/cinematic/movie behavior, and real consumers for each movement/arrival/leave effect are incomplete. See the more specific client and motion provenance manifests.",
+    "Read-only installation access and guarded external state paths are implemented; installed MPQ payloads remain user-owned and are never bundled. No real account credentials or external login/world server were used for the recorded channel fixture."
+  ],
+  "validation": {
+    "gpu": {
+      "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    },
+    "evidence_boundary": [
+      "The fixture invokes real source controls and queued protocol events in a headless Myth GPU loop. It does not click an OS window, prove cursor lock/keyboard/focus/DPI/clipboard behavior, or establish the pixels actually presented by the desktop compositor.",
+      "The channel harness bypasses external SRP/encrypted socket/server acceptance. No live realm login, real movement anti-cheat, combat, taxi/boat/possession or cross-map server run is claimed.",
+      "The fixture uses explicit 30 Hz time, so it does not prove long-stall UI clocks, cadence-pacer behavior, rendering throughput or actual wall-clock animation pacing. Queue-submitted cover captures do not replace visual/manual acceptance.",
+      "The late-attachment clock case observes the actual production pose age across initial attachment, redress and release/reactivation. Native binary startup is recorded separately; no OS cursor/focus/DPI/clipboard interaction acceptance is implied."
+    ]
+  },
+  "related_provenance": [
+    "crates/menilla-session/PROVENANCE.json",
+    "crates/menilla-session/MOTION-PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/CONTROL-PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/WIRE-PROVENANCE.json",
+    "crates/menilla-world/src/ui/PROVENANCE.json",
+    "crates/menilla-movement/PROVENANCE.json"
+  ],
+  "ui_clock_node": {
+    "provider": "crates/menilla-app/src/client/clock.rs",
+    "world_ui_methods": "StockUi::tick_paced(Duration), StockUi::tick_covered(Duration)",
+    "protocol": "begin_frame at frame head; seed_vm before files; prepare_tick then exactly one paced/covered tick and finish_tick. Record the frame ring after the render phase when client state is InWorld, including covered frames without a world scene, as the source post-Present state predicate requires.",
+    "atomic_reading": "UiClockReading { anchor: Instant, ui_now: f64 }. The pair commits together; finish_tick uses the VM actual f64 accumulation of f32 step, not separately rounded wall elapsed.",
+    "clock_separation": "FrameState.dt remains virtual controller/camera time. The interface frame step is a distinct concept from real remote Net motion even when native unpaced UI delta and real_delta have the same numeric duration.",
+    "cpu_selector": "client::clock::tests",
+    "cases": 2,
+    "contracts": [
+      "Actual FrameXML OnLoad sees nonzero before-step process time; 1.82-second stall reaches OnUpdate and GetTime whole; atomic anchor matches its frame.",
+      "A replacement VM preserves process-time origin and pre-tick frame-rate ring; covered frames process queued events and advance GetTime without OnUpdate or an accumulated reveal delta."
+    ]
+  }
+}

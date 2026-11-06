@@ -44,7 +44,17 @@ const fn client_os() -> u32 {
 /// Off Windows the zone's standard offset is read off the year's January and July, whichever is
 /// not daylight time.
 fn os_time_zone_bias() -> i32 {
-    zone::standard_offset_east().map_or(0, |secs| (secs / 60) as i32)
+    #[cfg(any(unix, windows))]
+    {
+        zone::standard_offset_east().map_or(0, |secs| (secs / 60) as i32)
+    }
+    // Shared descriptors/events also build for browsers. With no supported OS
+    // timezone query, retain the source's query-failure value; this is neither
+    // a claim about the browser's timezone nor a browser TCP login transport.
+    #[cfg(not(any(unix, windows)))]
+    {
+        0
+    }
 }
 
 #[cfg(unix)]

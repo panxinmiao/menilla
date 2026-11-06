@@ -3,6 +3,11 @@ use super::{StockUi, UiHost};
 pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
+    /// The source ModelFFX scene paints at its own ARTWORK callback in the
+    /// original draw list, below its children and later strata.
+    pub fn set_glue_scene_view(&mut self, view: Option<wgpu::TextureView>) {
+        self.render.set_glue_scene_view(view);
+    }
     pub fn set_player_portrait(&mut self, view: wgpu::TextureView) {
         self.render.set_player_portrait(view);
     }

@@ -22,6 +22,7 @@ pub enum ObjectBody {
 pub struct ObjectRecord {
     pub fields: ObjectFields,
     pub body: ObjectBody,
+    pub motion: super::motion::ObjectMotion,
     pub listed: u64,
     holds: u32,
     release_pending: bool,
@@ -63,17 +64,37 @@ struct UpdatePass {
     unshown: HashSet<u64>,
     reactivated: Vec<u64>,
 }
-#[derive(Default)]
 pub struct ObjectWorld {
-    live: HashMap<u64, ObjectRecord>,
+    pub(super) live: HashMap<u64, ObjectRecord>,
     released: HashMap<u64, ObjectRecord>,
     reuse: HashMap<u8, VecDeque<u64>>,
     pass: UpdatePass,
     next_listed: u64,
-    self_guid: Option<u64>,
+    pub(super) self_guid: Option<u64>,
     active_player: Option<u64>,
-    mover: Option<u64>,
+    pub(super) mover: Option<u64>,
     pub control_lost: bool,
+    pub(super) motion_origin: std::time::Instant,
+    pub(super) move_tick: Option<f64>,
+    pub(super) motion_effects: Vec<super::motion::MotionEffect>,
+}
+impl Default for ObjectWorld {
+    fn default() -> Self {
+        Self {
+            live: Default::default(),
+            released: Default::default(),
+            reuse: Default::default(),
+            pass: Default::default(),
+            next_listed: 0,
+            self_guid: None,
+            active_player: None,
+            mover: None,
+            control_lost: false,
+            motion_origin: std::time::Instant::now(),
+            move_tick: None,
+            motion_effects: Vec::new(),
+        }
+    }
 }
 impl ObjectWorld {
     pub fn begin(&mut self, self_guid: u64) {
@@ -82,6 +103,29 @@ impl ObjectWorld {
     }
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+    /// Worldport's Objects leg destroys live and released objects, but keeps
+    /// the session's self guid and real movement clock resource. The earlier
+    /// Sweep leg must run before this call while the old descriptors are live.
+    pub fn world_load(&mut self) -> Vec<ObjectNotice> {
+        let mut objects: Vec<_> = self
+            .live
+            .iter()
+            .chain(self.released.iter())
+            .map(|(&g, r)| (r.listed, g))
+            .collect();
+        objects.sort_unstable();
+        self.live.clear();
+        self.released.clear();
+        self.reuse.clear();
+        self.pass = UpdatePass::default();
+        self.active_player = None;
+        self.mover = None;
+        self.motion_effects.clear();
+        objects
+            .into_iter()
+            .map(|(_, g)| ObjectNotice::Destroyed(g))
+            .collect()
     }
     pub fn object(&self, guid: u64) -> Option<&ObjectRecord> {
         self.live.get(&guid)
@@ -98,7 +142,7 @@ impl ObjectWorld {
     pub fn mover(&self) -> Option<u64> {
         self.mover
     }
-    fn active_mover(&self) -> Option<u64> {
+    pub(super) fn active_mover(&self) -> Option<u64> {
         if self.control_lost {
             None
         } else {
@@ -109,6 +153,9 @@ impl ObjectWorld {
         if self.mover == Some(guid) {
             false
         } else {
+            if let Some(old) = self.mover {
+                self.clear_controlled(old);
+            }
             self.mover = Some(guid);
             true
         }
@@ -173,9 +220,10 @@ impl ObjectWorld {
             self.live.get_mut(&guid).unwrap().release_pending = true;
             return;
         }
-        let Some(r) = self.live.remove(&guid) else {
+        let Some(mut r) = self.live.remove(&guid) else {
             return;
         };
+        r.motion.release();
         self.reuse
             .entry(type_id(r.fields.created_as()))
             .or_default()
@@ -236,6 +284,7 @@ impl ObjectWorld {
             let mut r = ObjectRecord {
                 fields: fields.clone(),
                 body,
+                motion: Default::default(),
                 listed: 0,
                 holds: 0,
                 release_pending: false,
@@ -261,6 +310,17 @@ impl ObjectWorld {
     /// Apply exactly one decoded event. `None` leaves that event to another real
     /// subsystem; `Some` completes this handler before the next event may run.
     pub fn apply(&mut self, event: &SessionEvent) -> Option<Vec<ObjectNotice>> {
+        self.apply_at(event, std::time::Instant::now(), None)
+    }
+    /// The same packet handler with the source real-time clock and, when loaded,
+    /// the actual movement/collision audience. Existing descriptor notices keep
+    /// their packet order; a frame advance is a separate post-ingress operation.
+    pub fn apply_at(
+        &mut self,
+        event: &SessionEvent,
+        now: std::time::Instant,
+        world: Option<&dyn super::motion::MotionWorld>,
+    ) -> Option<Vec<ObjectNotice>> {
         let mut out = Vec::new();
         match event {
             SessionEvent::ObjectCreate {
@@ -303,6 +363,7 @@ impl ObjectWorld {
                 }
                 if let Some(r) = self.live.get_mut(guid) {
                     r.release_pending = false;
+                    r.motion.descriptor_scale(fields);
                     let mut moved = Vec::new();
                     write_fields(&mut r.fields, fields.clone(), &mut moved);
                     self.pass.copies.insert(*guid, moved);
@@ -328,6 +389,8 @@ impl ObjectWorld {
                     }
                     if let Some(r) = self.live.get_mut(guid) {
                         r.release_pending = false;
+                        r.motion.spline = None;
+                        r.motion.one_off_pose(*orientation);
                         if let ObjectBody::World {
                             position: p,
                             orientation: o,
@@ -428,7 +491,12 @@ impl ObjectWorld {
                     out.push(ObjectNotice::ReactivatedEnd(guid));
                 }
             }
-            _ => return None,
+            _ => {
+                self.motion_event(event, now, world)?;
+            }
+        }
+        if let SessionEvent::ObjectCreate { guid, .. } = event {
+            self.seed_motion(*guid, event, now);
         }
         Some(out)
     }

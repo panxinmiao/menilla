@@ -71,3 +71,5 @@ impl CharacterAppearanceRequest {
         Ok(())
     }
 }
+
+pub mod client;
