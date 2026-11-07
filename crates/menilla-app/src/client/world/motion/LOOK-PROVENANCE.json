@@ -11,16 +11,19 @@
     "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
     "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53",
     "crates/benilla-ui/src/script/input_verbs.rs": "56667941f247bfc6f834bc14d759fcb9532f2447af90db378371de9b6a648a3b",
-    "crates/benilla-ui/src/script/pointer.rs": "eaed19b552b439db1b058334722913908974bf125386e35fbb5c34e4fd564481"
+    "crates/benilla-ui/src/script/pointer.rs": "eaed19b552b439db1b058334722913908974bf125386e35fbb5c34e4fd564481",
+    "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
+    "crates/benilla-app/src/spell/targeting/mod.rs": "69af4c2404a9f734f5d58d9c0a164691e6cbb13abb9e66d8dd38711c57cc95cc",
+    "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "d418a170a8e98971d402f7298589c5b10780d97b9d850023c6b256aa5c6c5239",
+    "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
     "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
-    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
-    "crates/menilla-app/src/client/world_input.rs": "cd854370b50e1d3c55068fbe216181b3f4b9307dfb7c5b36db8deaa2c387b39a",
-    "crates/menilla-app/src/client/world_input_tests.rs": "49ff38fc86cbb98c54f78d71073e957c575b7eee51d889a6713af5171514fee5",
+    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
+    "crates/menilla-app/src/client/world_input.rs": "ea4fcde6ff3d82a432281f633709808af6224c8224cd01cd78c6717451778d89",
+    "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9",
+    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
     "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
     "crates/menilla-world/src/runtime/camera_follow.rs": "163434246c389aec084d39ce964101ca3ae9544c781e593680940cacbfe57050",
     "crates/menilla-world/src/runtime/camera_source/dynamics.rs": "a99677a907428d5ce1dccdbec7fac88078336fc1d28152da3a315c9f20ea9e36"
@@ -59,5 +62,15 @@
     "Current actors publish merged body/worn geometry; separate mount display roots are still absent. Geometry-level same-GUID multi-root support does not claim mount presentation is complete.",
     "SourcePickState world-occlusion refresh now preserves logical sticky picks on a same-scene geometry revision and resets only on a scene change; see runtime/source_picking.PROVENANCE.json for its actual kernel/GPU gate.",
     "No external network/account, complete OS-input session, performance or full-client parity acceptance is claimed."
-  ]
+  ],
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion/control.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report.",
+    "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
+  }
 }

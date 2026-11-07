@@ -25,6 +25,52 @@ const PEER: u64 = 0x43;
 const SIZE: (u32, u32) = (1024, 768);
 const PIXEL: [f32; 2] = [512., 384.];
 
+#[test]
+fn source_targeting_pick_uses_word_relations_signed_health_and_immunity_before_grading() {
+    let fields = |health, flags| ObjectFields::from_pairs(&[(22, health), (46, flags)]);
+    let live = fields(1, 0);
+    let dead = fields(0, 0);
+    let signed_dead = fields(u32::MAX, 0);
+    let immune = fields(1, 0x100);
+    let unselectable = fields(1, 0x0200_0000);
+    let input = |fields| UnitBindFacts {
+        fields: Some(fields),
+        creature_type: 0,
+        is_caster: false,
+        in_party: false,
+        in_group: false,
+        assistable: false,
+        attackable: false,
+    };
+    for word in [0, 0x10, 0x20, 0x40, 0x4000, 0x800, 0x4800] {
+        assert!(
+            !unit_pick_admits(word, &input(&live)),
+            "{word:#x} has no unit pick flag"
+        );
+    }
+    assert!(unit_pick_admits(2, &input(&live)));
+    assert!(!unit_pick_admits(2, &input(&dead)));
+    assert!(!unit_pick_admits(2, &input(&signed_dead)));
+    assert!(!unit_pick_admits(2, &input(&immune)));
+    assert!(!relations::is_selectable(Some(&unselectable), Some(ME)));
+    assert!(
+        unit_pick_admits(2, &input(&unselectable)),
+        "targeting skips the ordinary IsSelectable grader"
+    );
+    assert!(!unit_pick_admits(8, &input(&live)));
+    let mut party = input(&live);
+    party.in_party = true;
+    assert!(unit_pick_admits(8, &party));
+    assert!(!unit_pick_admits(0x80, &party));
+    let mut assist = input(&live);
+    assist.assistable = true;
+    assert!(unit_pick_admits(0x100, &assist));
+    let mut attack = input(&live);
+    attack.attackable = true;
+    assert!(unit_pick_admits(0x80, &attack));
+    assert!(!unit_pick_admits(0x100, &attack));
+}
+
 fn create(guid: u64) -> SessionEvent {
     SessionEvent::ObjectCreate {
         guid,
@@ -122,6 +168,7 @@ fn input(
     now: f32,
 ) {
     let projection = projection(engine, camera);
+    let catalogs = ui.host.catalogs.clone();
     // This is the actual scene kernel called by the production WorldView
     // adapter, not a fabricated ClickPick or a release-time hover substitute.
     let mut trace = |shared: &SharedState, ray| {
@@ -130,7 +177,7 @@ fn input(
             if guid != PEER {
                 return None;
             }
-            let fact = facts(shared, guid).filter(|f| f.admitted)?;
+            let fact = facts(shared, &catalogs, guid).filter(|f| f.admitted)?;
             assert!(
                 matches!(fact.kind, PickKind::Unit { alive: true }),
                 "source pick priority ignores visual feign/stand-dead flags"
@@ -250,7 +297,7 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
     ui.script.hosted(&mut ui.host, |script| script.run(
         "UIParent:Hide(); WorldFrame:Show(); PICK_SIGNALS={}; local f=CreateFrame('Frame'); f:RegisterEvent('PLAYER_TARGET_CHANGED'); f:SetScript('OnEvent',function() table.insert(PICK_SIGNALS,UnitName('target') or '<empty>') end)"
     )).unwrap();
-    assert!(!ui.host.shared.borrow().selection_cursor.active());
+    assert!(!ui.host.shared.borrow().spell_state.targeting.active());
     assert!(ui
         .host
         .shared

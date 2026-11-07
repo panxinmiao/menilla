@@ -10,16 +10,15 @@ use super::{
     },
     ClientCatalogs, ClientHost, HostAction,
 };
+use super::{spell_facts::ActualFacts, spells};
 use benilla_ui::script::{
     ScriptCall, SelectionRequest, UiScript, UnitTokenGlobals, UnitTokenParse,
 };
-use std::collections::VecDeque;
+use std::{cell::RefCell, collections::VecDeque, time::Instant};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SelectionBoundary {
     LootClose { outgoing: u64 },
-    SpellCursorBind { guid: u64, may_cast: bool },
-    UsableRefresh,
     DiedBeforeSelection { guid: u64 },
 }
 
@@ -29,21 +28,18 @@ pub(super) enum Report {
 }
 #[derive(Default)]
 pub(super) struct Reports {
-    serial: u64,
     pending: VecDeque<(u64, Report)>,
 }
 impl Reports {
-    pub(super) fn push(&mut self, report: Report) {
-        let at = self.serial;
-        self.serial += 1;
+    fn push_at(&mut self, at: u64, report: Report) {
         self.pending.push_back((at, report));
     }
-    fn take_since(&mut self, mark: u64) -> Vec<Report> {
+    fn take_since(&mut self, mark: u64) -> Vec<(u64, Report)> {
         let mut out = Vec::new();
         let mut i = 0;
         while i < self.pending.len() {
             if self.pending[i].0 >= mark {
-                out.push(self.pending.remove(i).unwrap().1);
+                out.push(self.pending.remove(i).unwrap());
             } else {
                 i += 1;
             }
@@ -51,19 +47,52 @@ impl Reports {
         out
     }
 }
-
 struct Seam<'a> {
-    attack: attack::AttackSeam<'a>,
-    reports: &'a std::cell::RefCell<Vec<Report>>,
-    cursor: &'a SelectionCursor,
+    attack: &'a mut attack::AttackState,
+    spells: &'a mut spells::SpellState,
+    facts: ActualFacts<'a>,
+    catalogs: &'a ClientCatalogs,
+    stages: &'a mut VecDeque<(u64, spells::ladder::CastStage)>,
+    reports: &'a RefCell<Vec<(u64, Report)>>,
     actions: &'a mut Vec<HostAction>,
+}
+impl Seam<'_> {
+    fn with_attack<T>(&mut self, run: impl FnOnce(&mut attack::AttackSeam<'_>) -> T) -> T {
+        let mut cast = spells::AttackCast {
+            state: self.spells,
+            commands: self.facts.commands,
+            self_guid: self.facts.objects.active_player(),
+            catalog: self.catalogs.spells.as_ref().map(|s| &s.catalog),
+        };
+        let mut emit = |debt| {
+            self.reports
+                .borrow_mut()
+                .push((super::group::stamp(), Report::Attack(debt)))
+        };
+        let mut attack = attack::AttackSeam {
+            state: self.attack,
+            objects: self.facts.objects,
+            commands: self.facts.commands,
+            casts: &mut cast,
+            emit: &mut emit,
+        };
+        run(&mut attack)
+    }
 }
 impl SelectionSeam for Seam<'_> {
     fn player_is_charmed(&self) -> bool {
-        self.attack.player_is_charmed()
+        self.facts
+            .objects
+            .self_guid()
+            .and_then(|g| self.facts.objects.object(g))
+            .is_some_and(|o| o.fields.unit_charmed_by().is_some())
     }
     fn engaged(&self) -> bool {
-        self.attack.engaged()
+        self.facts
+            .objects
+            .self_guid()
+            .filter(|&g| self.facts.objects.object(g).is_some())
+            .is_some_and(|g| self.attack.engaged(g))
     }
     fn close_loot_on(&mut self, outgoing: u64) {
         self.actions.push(HostAction::SelectionBoundary(
@@ -71,71 +100,86 @@ impl SelectionSeam for Seam<'_> {
         ));
     }
     fn stop_head(&mut self) -> Option<StopTail> {
-        self.attack.stop_head()
+        self.with_attack(|a| a.stop_head())
     }
     fn stop_send(&mut self, stop: StopTail) -> bool {
-        // None has already emitted a concrete CastUnbound debt; it is not a
-        // claim that queued-slot cancellation succeeded or that it was empty.
-        self.attack.stop_send(stop).unwrap_or(false)
+        self.with_attack(|a| a.stop_send(stop).unwrap_or(false))
     }
     fn stop_save(&mut self) {
-        self.attack.stop_save();
+        self.with_attack(|a| a.stop_save());
     }
     fn call_pet_off(&mut self) -> bool {
-        self.attack.call_pet_off()
+        self.with_attack(|a| a.call_pet_off())
     }
     fn selected_tutorial(&mut self, object: ObjectRef, guid: u64) -> bool {
         self.reports
             .borrow_mut()
-            .push(Report::Selected(object, guid));
+            .push((super::group::stamp(), Report::Selected(object, guid)));
         true
     }
     fn send_selection(&self, guid: u64) {
         if self
-            .attack
+            .facts
             .commands
             .send(menilla_session::ClientCommand::SetSelection { guid })
             .is_err()
         {
-            self.reports
-                .borrow_mut()
-                .push(Report::Attack(AttackDebt::SendFailed("SetSelection")));
+            self.reports.borrow_mut().push((
+                super::group::stamp(),
+                Report::Attack(AttackDebt::SendFailed("SetSelection")),
+            ));
         }
     }
     fn start(&mut self, guid: u64, verdict: StartTarget) -> Option<StopTail> {
-        self.attack.start(guid, verdict)
+        self.with_attack(|a| a.start(guid, verdict))
     }
     fn start_head(&mut self, verdict: StartTarget) -> StartHead {
-        self.attack.start_head(verdict)
+        self.with_attack(|a| a.start_head(verdict))
+    }
+    fn start_cast_head(&mut self, control_lost: bool) -> StartHead {
+        self.with_attack(|a| a.start_head_with_control(StartTarget::Attackable, control_lost))
     }
     fn start_tail(&mut self, guid: u64) {
-        self.attack.start_tail(guid);
+        self.with_attack(|a| a.start_tail(guid));
     }
-    fn bind_pending_cursor(&mut self, _: ObjectRef, guid: u64, may_cast: bool) -> bool {
-        if !self.cursor.active() {
+    fn bind_pending_cursor(&mut self, object: ObjectRef, guid: u64, may_cast: bool) -> bool {
+        if !self.spells.targeting.active() {
             return false;
         }
-        // Only the future cast owner can arm this word. While it stands, bind
-        // consumes selection even when tag 2 refuses; no fake cast is produced.
-        self.actions.push(HostAction::SelectionBoundary(
-            SelectionBoundary::SpellCursorBind { guid, may_cast },
-        ));
+        // An active cursor consumes even a refused bind, but a stale latched
+        // object must never bind a new allocation under the same GUID.
+        if self
+            .facts
+            .objects
+            .object(guid)
+            .is_some_and(|o| o.allocation == object.allocation)
+        {
+            self.facts.engaged = self
+                .facts
+                .objects
+                .active_player()
+                .is_some_and(|g| self.attack.engaged(g));
+            let mark = super::group::stamp().wrapping_add(1);
+            let stage = self
+                .facts
+                .with_cast_context(self.catalogs, may_cast, |ctx| {
+                    self.spells.bind_cursor(
+                        guid,
+                        may_cast,
+                        ctx,
+                        self.facts.commands,
+                        Instant::now(),
+                    )
+                })
+                .flatten();
+            if let Some(stage) = stage {
+                self.stages.push_back((mark, stage));
+            }
+        }
         true
     }
     fn sound_unheld_selection(&mut self) {
         self.actions.push(HostAction::SoundCue("igCharacterSelect"));
-    }
-}
-
-/// The source targeting word starts empty. This client has no admitted writer
-/// for it until the cast owner is migrated; an absent word is real initial state.
-#[derive(Default)]
-pub(super) struct SelectionCursor {
-    word: Option<u32>,
-}
-impl SelectionCursor {
-    pub(super) fn active(&self) -> bool {
-        self.word.is_some()
     }
 }
 
@@ -179,7 +223,6 @@ impl ClientHost {
             selection,
             attack,
             selection_reports,
-            selection_cursor,
             actions,
             commands,
             cvars,
@@ -187,6 +230,14 @@ impl ClientHost {
             last_enemy,
             world_elapsed,
             tab_projection,
+            spell_state,
+            spell_stages,
+            action_state,
+            casting_items,
+            controller,
+            game_time,
+            caster_outdoors,
+            ui_clock,
             ..
         } = &mut *shared;
         let relations = LiveRelations {
@@ -206,20 +257,34 @@ impl ClientHost {
             ),
             creature_types: self.catalogs.creature_types.as_ref(),
         };
-        let mut cast = attack::UnboundCast;
-        let reports = std::cell::RefCell::new(Vec::new());
-        let mut emit = |debt| reports.borrow_mut().push(Report::Attack(debt));
-        let attack = attack::AttackSeam {
-            state: attack,
+        let selected = selection.guid;
+        let engaged = objects.active_player().is_some_and(|g| attack.engaged(g));
+        let clock = ui_clock.borrow().reading();
+        let facts = ActualFacts {
             objects,
+            names,
+            reputations,
+            roster: group_roster,
+            actions: action_state,
+            items: casting_items,
+            controller: controller.as_ref(),
+            cvars,
+            game_time,
+            outdoors: *caster_outdoors,
+            selected,
+            engaged,
+            loot_guid: None,
+            clock,
             commands,
-            casts: &mut cast,
-            emit: &mut emit,
         };
+        let reports = RefCell::new(Vec::new());
         let mut seam = Seam {
             attack,
+            spells: spell_state,
+            facts,
+            catalogs: &self.catalogs,
+            stages: spell_stages,
             reports: &reports,
-            cursor: selection_cursor,
             actions,
         };
         let assist = cvars
@@ -237,8 +302,8 @@ impl ClientHost {
             range,
             tab_projection.as_deref(),
         );
-        for report in reports.into_inner() {
-            selection_reports.push(report);
+        for (stamp, report) in reports.into_inner() {
+            selection_reports.push_at(stamp, report);
         }
         result
     }
@@ -323,6 +388,7 @@ impl ClientHost {
         if let Some(key) = error {
             host::display_key(script, &self.shared, key);
         }
+        self.finish_casts(script);
         selection::host::settle(self, script, &mut at, owed);
         true
     }
@@ -338,7 +404,7 @@ impl ClientHost {
         selection::host::settle(self, script, &mut at, debt);
     }
 
-    fn token_guid(&self, token: &str) -> Option<u64> {
+    pub(super) fn token_guid(&self, token: &str) -> Option<u64> {
         let shared = self.shared.borrow();
         let UnitTokenParse::Unit { base, hops } = benilla_ui::script::parse_unit_token(token)
         else {
@@ -416,88 +482,103 @@ impl SelectionVm for ClientHost {
             .is_some_and(|o| o.is_unit())
     }
     fn report_mark(&self) -> u64 {
-        self.shared.borrow().selection_reports.serial
+        super::group::stamp().wrapping_add(1)
     }
     fn signal_reports(&mut self, script: &mut UiScript, mark: &mut u64) {
-        let reports = {
+        enum Ordered {
+            Selection(Report),
+            Spell(spells::SpellEffect),
+        }
+        let next = super::group::stamp().wrapping_add(1);
+        let (reports, effects) = {
             let mut shared = self.shared.borrow_mut();
-            let reports = shared.selection_reports.take_since(*mark);
-            *mark = shared.selection_reports.serial;
-            reports
+            (
+                shared.selection_reports.take_since(*mark),
+                shared.spell_state.take_effects_since(*mark),
+            )
         };
-        for report in reports {
-            match report {
-                Report::Attack(AttackDebt::Tutorial(id)) => {
-                    host::trigger_tutorial(script, &self.shared, id)
-                }
-                Report::Attack(AttackDebt::SendFailed(command)) => self
-                    .shared
-                    .borrow_mut()
-                    .errors
-                    .push(format!("world command owner closed: {command}")),
-                Report::Attack(debt) => self
-                    .shared
-                    .borrow_mut()
-                    .actions
-                    .push(HostAction::Attack(debt)),
-                Report::Selected(object, guid) => {
-                    let published = {
-                        let mut shared = self.shared.borrow_mut();
-                        let facts = {
-                            let audience = audience(&shared, &self.catalogs);
-                            let Some(record) = audience
-                                .objects()
-                                .object(guid)
-                                .filter(|r| r.allocation == object.allocation)
-                            else {
-                                continue;
-                            };
-                            let rel = &audience.relations;
-                            let unit = rel.unit(guid);
-                            let me = rel.me();
-                            super::tutorial::SelectFacts {
-                                player: record.fields.created_as()
-                                    == Some(benilla_protocol::messages::ObjectType::Player),
-                                me: audience.objects().active_player() == Some(guid),
-                                cooperates: me
-                                    .zip(unit)
-                                    .is_some_and(|(me, unit)| rel.get().can_cooperate(&me, &unit)),
-                                my_level: audience
-                                    .objects()
-                                    .active_player()
-                                    .and_then(|g| audience.fields(g))
-                                    .and_then(|f| f.unit_level())
-                                    .unwrap_or(0) as i32,
-                                attackable: me
-                                    .zip(unit)
-                                    .is_some_and(|(me, unit)| rel.get().can_attack(&me, &unit)),
-                                flight_master: record.fields.unit_npc_flags() & 8 != 0,
-                            }
-                        };
-                        shared.tutorials.selected(facts)
-                    };
-                    if let Some(published) = published {
-                        super::tutorial::fire_published(script, published, |cue| {
-                            self.shared
-                                .borrow_mut()
-                                .actions
-                                .push(HostAction::SoundCue(cue))
-                        });
+        *mark = next;
+        let mut ordered: Vec<_> = reports
+            .into_iter()
+            .map(|(at, r)| (at, Ordered::Selection(r)))
+            .chain(effects.into_iter().map(|(at, e)| (at, Ordered::Spell(e))))
+            .collect();
+        ordered.sort_by_key(|(at, _)| *at);
+        for (stamp, item) in ordered {
+            self.replay_cooldowns(script, Some(stamp));
+            match item {
+                Ordered::Spell(effect) => self.deliver_spell_effect(script, effect),
+                Ordered::Selection(report) => match report {
+                    Report::Attack(AttackDebt::Tutorial(id)) => {
+                        host::trigger_tutorial(script, &self.shared, id)
                     }
-                }
+                    Report::Attack(AttackDebt::SendFailed(command)) => self
+                        .shared
+                        .borrow_mut()
+                        .errors
+                        .push(format!("world command owner closed: {command}")),
+                    Report::Attack(debt) => self
+                        .shared
+                        .borrow_mut()
+                        .actions
+                        .push(HostAction::Attack(debt)),
+                    Report::Selected(object, guid) => {
+                        let published = {
+                            let mut shared = self.shared.borrow_mut();
+                            let facts = {
+                                let audience = audience(&shared, &self.catalogs);
+                                let Some(record) = audience
+                                    .objects()
+                                    .object(guid)
+                                    .filter(|r| r.allocation == object.allocation)
+                                else {
+                                    continue;
+                                };
+                                let rel = &audience.relations;
+                                let unit = rel.unit(guid);
+                                let me = rel.me();
+                                super::tutorial::SelectFacts {
+                                    player: record.fields.created_as()
+                                        == Some(benilla_protocol::messages::ObjectType::Player),
+                                    me: audience.objects().active_player() == Some(guid),
+                                    cooperates: me.zip(unit).is_some_and(|(me, unit)| {
+                                        rel.get().can_cooperate(&me, &unit)
+                                    }),
+                                    my_level: audience
+                                        .objects()
+                                        .active_player()
+                                        .and_then(|g| audience.fields(g))
+                                        .and_then(|f| f.unit_level())
+                                        .unwrap_or(0)
+                                        as i32,
+                                    attackable: me
+                                        .zip(unit)
+                                        .is_some_and(|(me, unit)| rel.get().can_attack(&me, &unit)),
+                                    flight_master: record.fields.unit_npc_flags() & 8 != 0,
+                                }
+                            };
+                            shared.tutorials.selected(facts)
+                        };
+                        if let Some(published) = published {
+                            super::tutorial::fire_published(script, published, |cue| {
+                                self.shared
+                                    .borrow_mut()
+                                    .actions
+                                    .push(HostAction::SoundCue(cue))
+                            });
+                        }
+                    }
+                },
             }
         }
+        self.replay_cooldowns(script, None);
     }
     fn commit_views(&mut self, script: &mut UiScript) {
         script.seat_selection(self.seated());
+        self.commit_cast_views(script);
     }
-    fn usable_refresh(&mut self, _: &mut UiScript) {
-        self.shared
-            .borrow_mut()
-            .actions
-            .push(HostAction::SelectionBoundary(
-                SelectionBoundary::UsableRefresh,
-            ));
+    fn usable_refresh(&mut self, script: &mut UiScript) {
+        self.refresh_action_usable(script, true);
     }
     fn stop_send(&mut self, stop: StopTail) -> bool {
         self.selection_step(false, |c, _, _, _, _, _| c.stop_send(stop))

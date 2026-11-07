@@ -19,13 +19,13 @@
     "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "1577468fd2ee50928140991686fb54c3cd71666b8aea0c1ff500a5f807ae4358",
-    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
-    "crates/menilla-app/src/client/catalogs.rs": "100ba5de86cb57414c73fa001f8075da1070918769ca0fca98f3815c9bbebf26",
-    "crates/menilla-app/src/client/world/mod.rs": "587ad8ce884aad8629cb05a65f0a2002c5212c5b3c8b960a3589c4358a16be7e",
+    "crates/menilla-app/src/client/mod.rs": "beb664a49e1bc88cb08f0edb8c2fbfb89f5d2c9ef26fda2998a70406add6f4ab",
+    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
+    "crates/menilla-app/src/client/catalogs.rs": "b40697ad826d4c2d0b52fcf97bd2edd2dece194ac6b7ef0825d84cd10c0396f6",
+    "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
     "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc",
-    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9"
+    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d"
   },
   "contracts": [
     "NameCache commits at the admitted packet handler before any direct auxiliary callback. FieldNotice-equivalent debts queue until after bindings.event at ends_its_packet, before another packet; all RefCell object/name borrows end before hosted Lua.",
@@ -57,5 +57,12 @@
       "crates/menilla-app/src/native/mod.rs"
     ],
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  },
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
   }
 }

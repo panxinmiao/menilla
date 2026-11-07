@@ -590,6 +590,16 @@ impl Client {
                 world.set_client_focus(body.position)?;
             }
             drop(objects);
+            let actor_guids: Vec<_> = self
+                .session
+                .objects()
+                .objects()
+                .map(|(guid, _)| guid)
+                .collect();
+            let mut combat_frames: std::collections::HashMap<_, _> = actor_guids
+                .into_iter()
+                .filter_map(|g| self.session.actor_combat_frame(g).map(|frame| (g, frame)))
+                .collect();
             let objects = self.session.objects();
             let mut actors: Vec<_> = objects.objects().collect();
             actors.sort_by_key(|(_, object)| object.listed);
@@ -597,7 +607,7 @@ impl Client {
                 if let Some(input) = objects::input(guid, object) {
                     world.update_client_actor_pose(engine, input)?;
                     let moving = object.animation_motion();
-                    world.animate_client_actor(
+                    world.animate_client_actor_combat(
                         engine,
                         input,
                         menilla_world::presentation::actors::ActorMotionFrame {
@@ -612,6 +622,7 @@ impl Client {
                             walk_speed: moving.walk_speed,
                             dt,
                         },
+                        combat_frames.remove(&guid).unwrap_or_default(),
                     )?;
                 }
             }
@@ -725,6 +736,15 @@ impl Client {
         Ok(())
     }
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
+        if let Some(world) = &mut self.world {
+            let guids: Vec<_> = self.session.objects().objects().map(|(g, _)| g).collect();
+            for guid in guids {
+                for event in world.drain_client_actor_combat_events(guid) {
+                    self.session.actor_combat_marker(guid, &event);
+                }
+            }
+        }
+        self.session.collect_combat_presentation();
         self.glue.render(engine)?;
         if let Some(ui) = &mut self.session.glue {
             ui.set_glue_scene_view(self.glue.texture_view());

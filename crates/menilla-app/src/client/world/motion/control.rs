@@ -258,6 +258,18 @@ impl SelfController {
     pub fn stand_state(&self, descriptor: u8) -> u8 {
         self.stand_pending.unwrap_or(descriptor)
     }
+    /// Source Player::move_flags: the last streamed local mover word, rather
+    /// than a newly inferred direction from held keys.
+    pub(crate) fn spell_move_flags(&self, objects: &ObjectWorld) -> u32 {
+        if self.active && self.foreign.is_none() && !self.control_lost {
+            self.wire.move_flags
+        } else {
+            objects
+                .active_player()
+                .and_then(|g| objects.object(g))
+                .map_or(0, |r| r.animation_motion().flags)
+        }
+    }
     pub fn map_id(&self) -> Option<u32> {
         self.map_id
     }

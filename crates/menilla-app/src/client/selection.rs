@@ -102,6 +102,7 @@ pub(crate) trait SelectionSeam {
     fn send_selection(&self, guid: u64);
     fn start(&mut self, guid: u64, verdict: StartTarget) -> Option<StopTail>;
     fn start_head(&mut self, verdict: StartTarget) -> StartHead;
+    fn start_cast_head(&mut self, control_lost: bool) -> StartHead;
     fn start_tail(&mut self, guid: u64);
     /// The source active-cursor bind and early return; inactive returns false.
     fn bind_pending_cursor(&mut self, object: ObjectRef, guid: u64, may_cast: bool) -> bool;
@@ -797,6 +798,17 @@ impl<'a, 'b> SelectCommit<'a, 'b> {
         }
         self.owe(DebtSwing::Tail { guid });
     }
+    /// TryCast's post-send attack_tail uses the original argument, an already
+    /// accepted Attackable verdict, and the attempt's captured OwnControlLost.
+    /// The source start_attack_local does no selection of its own, including
+    /// when the spell's on-self swap bound a different unit.
+    pub(crate) fn start_cast_attack(&mut self, guid: u64, control_lost: bool) {
+        match self.seam.start_cast_head(control_lost) {
+            StartHead::Go => self.seam.start_tail(guid),
+            StartHead::Stop(stop) => self.owe_stop(stop),
+            StartHead::Returned => {}
+        }
+    }
     fn front_takes(&mut self, object: ObjectRef, guid: u64) -> bool {
         self.seam.player_is_charmed() || self.seam.bind_pending_cursor(object, guid, self.may_cast)
     }
@@ -961,6 +973,83 @@ impl<'a, 'b> SelectCommit<'a, 'b> {
     ) -> SelectDebt {
         self.owing(|commit| tab::cycle(mode, reverse, now, history, range, projection, commit))
     }
+
+    /// Source AttackPick::pick, before its listeners and the second resolve.
+    /// The reaction keep test deliberately differs from the final CanAttack.
+    pub(crate) fn pick_for_attack(
+        &mut self,
+        passed: Option<u64>,
+        may_pick: bool,
+        now: f64,
+        history: &mut TabHistory,
+        range: f32,
+        projection: Option<&dyn TabProjection>,
+    ) -> SelectDebt {
+        let kept = passed.or(self.selection.guid).filter(|&guid| {
+            if self.audience.objects().self_guid() == Some(guid) {
+                return false;
+            }
+            self.audience.fields(guid).is_none_or(|fields| {
+                self.audience.relations.me().is_none_or(|me| {
+                    let unit = self.audience.relations.unit_of(guid, fields);
+                    self.audience.relations.get().reaction(&me, &unit) < 4
+                })
+            })
+        });
+        if let Some(guid) = kept {
+            self.owing(|commit| {
+                let object = commit.audience.object(guid);
+                if object.is_some_and(|object| commit.front_takes(object, guid)) {
+                    return;
+                }
+                let attackable = commit.audience.attackable(guid);
+                let old = commit.audience.latches_on(commit.selection.guid);
+                let (_, owed) = commit_owing(
+                    commit.selection,
+                    commit.seam,
+                    object,
+                    guid,
+                    commit.audience.fields(guid),
+                    commit.audience.objects().self_guid(),
+                    attackable,
+                    old,
+                );
+                commit.owe_all(owed);
+            })
+        } else if may_pick {
+            self.target_nearest(
+                benilla_ui::script::NearestMode::Enemy,
+                false,
+                now,
+                history,
+                range,
+                projection,
+            )
+        } else {
+            SelectDebt::default()
+        }
+    }
+}
+
+/// Source AttackPick::settle: read the selection again after all pick listeners.
+pub(crate) fn settle_attack(
+    selection: &Selection,
+    audience: &SelectAudience<'_>,
+) -> Result<Option<u64>, &'static str> {
+    let guid = selection.guid.ok_or("ERR_NO_ATTACK_TARGET")?;
+    let Some(fields) = audience.fields(guid) else {
+        return Ok(None);
+    };
+    let unit = audience.relations.unit_of(guid, fields);
+    if !attack_target_valid(
+        &audience.relations.get(),
+        audience.relations.me().as_ref(),
+        &unit,
+        fields,
+    ) {
+        return Err("ERR_INVALID_ATTACK_TARGET");
+    }
+    Ok(Some(guid))
 }
 
 pub(crate) fn deselect_owing(

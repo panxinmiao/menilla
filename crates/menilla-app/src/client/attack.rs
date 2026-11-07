@@ -298,10 +298,19 @@ impl AttackSeam<'_> {
         }
     }
     pub(crate) fn start_head(&mut self, verdict: StartTarget) -> StartHead {
+        self.start_head_with_control(verdict, self.objects.control_lost)
+    }
+    /// TryCast captures only OwnControlLost in its Attempt. The remaining
+    /// StartGate descriptor facts are read at the post-send attack tail.
+    pub(crate) fn start_head_with_control(
+        &mut self,
+        verdict: StartTarget,
+        control_lost: bool,
+    ) -> StartHead {
         let Some(me) = self.me() else {
             return StartHead::Returned;
         };
-        let gate = self.start_gate();
+        let gate = StartGate::of(self.own(), control_lost);
         if gate.refuses() {
             return StartHead::Returned;
         }

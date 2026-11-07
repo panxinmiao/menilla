@@ -1,0 +1,78 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Single source player spell-book/action-table owner, real staged arrival load, ordered learned/unlearned/supersede edits, live spell action/book reads and independently written usable cache. Spell cast/cooldown/range/usable facts are borrowed from the owning P6 spell runtime.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_action/mod.rs": "918cb9a2e9b30017687dfd1cf2a217dc4ef2bd2452d02c7421bf6d113841c7bf",
+    "crates/benilla-app/src/ui_action/feed.rs": "ca524131aad8d0b209f2074aaae0bc4dc5d7bcd126bc9d6e5c0c499e30ac7e87",
+    "crates/benilla-app/src/ui_action/state.rs": "df371ee23b0442b1c9c8594f0e1235a9abcd8e73c1095d5d3cde90d13b2e49b1",
+    "crates/benilla-app/src/ui_action/spell_slots.rs": "c314a37c713d296168b8c33e399beddc1094a6df68e7040a9a6b603831c9a3e2",
+    "crates/benilla-app/src/ui_action/ranks.rs": "709f6fefe99aefb76564439484924d7a7286b9a7f5d041ec918556a4d82ade2a",
+    "crates/benilla-app/src/ui_action/reactive.rs": "deab6d22eec3e42ab8700661f48bd258a133bc02a6b8780ad2b4a93514054ebf",
+    "crates/benilla-app/src/ui_action/toggle.rs": "a3fd4601c0d3d83be55c186162b5778708062b38a3a6dc9cc90d8f290a1fa7b6",
+    "crates/benilla-app/src/ui_action/weapon_icon.rs": "19f00ff00be06093267d0e8789f3accd5558cef5330a86fe82efd07f69449bfd",
+    "crates/benilla-app/src/ui_action/drain.rs": "8982b6c45b04327edd4dc9e1c334a05633618fd15aff5468131a6c7a54c7579c",
+    "crates/benilla-app/src/ui_spellbook.rs": "37199e9063705ad27d811b2134efc58f1c484c6624939a218f07c127a92cb840",
+    "crates/benilla-app/src/ui_spellbook/live.rs": "7afd927b8ba7b8c3ae4171243c22e36f3343a760f9382603503b925bc87cd012",
+    "crates/benilla-app/src/ui_shapeshift.rs": "02b0791fee013f05b1dc8ba19727cb732ecc0e9361ee37722fe0d693117bf916",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/ui_action/net.rs": "766b793b43b58e4755a17700bf85fde7254c57d104067dcd54d4db57cbf949b0",
+    "crates/benilla-app/src/ui_macro/mod.rs": "46c23d1fed3701508e5f276009b14fe36fd7e5cea6664809bbceef02ac417f1d",
+    "crates/benilla-app/src/spell/usable.rs": "b456a47c22188e85b438860b16796596375947f4bb5dc6e97ffe79cd0bf6d454",
+    "crates/benilla-app/src/ui_shapeshift/live.rs": "7d1fa050a85bfa61f767124d5388848af87cd6c27d9a0a1a9e5a68b9b6e97ca4",
+    "crates/benilla-app/src/spell/cooldowns/live.rs": "02ef434794f491430607da058ed259c2fba39f6c969861fdc8074440849a9b6f",
+    "crates/benilla-app/src/ui_items/feed.rs": "516d7b13921c93f0bee7c37771ffb9c09bcdbd808a5ddc27cf420bff44508455",
+    "crates/benilla-app/src/ui_action/recount.rs": "7e7c5cd1b6f9ad8dc22d0e0aca94024456b6d6e20df78e4c463e3e914618675d",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/actions.rs": "1eee2808515f28effcf91936de74efef9bcedb25603570fd06f11d0c50714075",
+    "crates/menilla-app/src/client/actions/book.rs": "708a5d8c331b8110c66b6f15dcfbe01b6d56d4e78ffb4909f1043ed540c9ee3d",
+    "crates/menilla-app/src/client/actions/forms.rs": "68e7521aed8f2f2b6816732f0fdfa84a1df80932e44b899311290d56696724bf",
+    "crates/menilla-app/src/client/actions/live.rs": "1aeb7583a1fa576abf90a9ba12307fc310eda9a0466041dcb2dc11a87bf44c44",
+    "crates/menilla-app/src/client/actions/net.rs": "ac0721aee2cb8fbcfb5c3e4f67ade8a8043568e793ea9969fb770c2614a49238",
+    "crates/menilla-app/src/client/actions/reactive.rs": "70bc7128d8f52c7ebe932a7b6c59c60ae78513a0eb2ff434b13224fbd33e7bc1",
+    "crates/menilla-app/src/client/actions/slots.rs": "cb2bdde97f0fcb16a8f6e69bd0621f9ca36fad5b82308cf0193b3816ad1a0e7b",
+    "crates/menilla-app/src/client/actions/tests.rs": "65beb0b341bdced30f53a90107d0acfc3e1572359bb6803cb4ce1d998ab8619c",
+    "crates/menilla-app/src/client/actions/toggle.rs": "fb06cf2c68e2bb70b3b228710cc19253b7971346ab9356cf7c426646a0aa2ecb",
+    "crates/menilla-app/src/client/action_host.rs": "08e8a6bf34f3a4ab6de6d6b7af33eba2c132329e40b542cddb1d22f5d5173eae"
+  },
+  "contracts": [
+    "Spells is absent when Spell.dbc fails; forms/ranges/cast-times/durations/radii keep independent empty-table fallbacks. SkillLineCatalog is independently loaded by the session.",
+    "PlayerActions retains source known set, wire-order initial list, duplicate profession/opener registration, unique craft/dispel lists, effect slots and learned ability latches. No writable known-spell set is held by cast/action live views.",
+    "Server action words are staged, not visible, until actual arrival. The load is sorted by wire slot, skips unknown spell words, preserves skipped previous words and sends no SetActionButton. Login rank normalization retains pinned source explicit deviation.",
+    "Learn/unlearn/supersede preserve source list and slot order. Supersede clears and sets spell words with two sends/signals, rebinds macro cache without touching macro word, and that new binding is read by the later unlearn clear.",
+    "Source book order, add gate, tab join, comparator, wrapping rank parsing and CRT qsort are reused. Documented source deviations remain.",
+    "UseAction resolves the current word and routes a spell with original may_cast/on_self flags to the real cast dispatcher. Active-aura, auto-repeat and ground-cursor toggles remain above TryCast with the dispatcher, never invented as successful casts here.",
+    "IsUsableAction reads the source cache only. Slot writes store one pair silently; refresh stores the whole cache, emits changed bar first, reactive SPELL_ACTIVE next, SPELL_UPDATE_USABLE last; cache-only refresh never fires spell usable.",
+    "Live action state obtains actual runtime spell/range/cooldown facts through a lent callback. It stores no extra descriptor, pose, cast history or inferred hostility.",
+    "Arrival replay is split into begin / one-learn / finish operations so actual Lua listeners may run between source language/form changes without a state borrow crossing Lua.",
+    "Item getters require the actual ItemView cache/display adapter. No item-state adapter returns no live answer; the actual missing-record icon fallback is reached only through that owner. Arrival emits ACTIONBAR_SLOT_CHANGED(0) after its quiet slot mirrors.",
+    "The synchronous action host lends actual descriptor equipment icons and item cache/count/hold/range reads. UseAction macros run in CallTail as source EXECUTE_CHAT_LINE events after the host is restored; plain spells pass real may_cast/on_self through the TryCast host after source aura/repeat/ground toggles.",
+    "Connected empties the bar, cached pairs/counts and reactive list and clears Feed Pet; the SpellBook packet/arrival own book-list resets. It does not blanket-reset learned skinning latches or known/profession lists ahead of their actual packet.",
+    "Source arrival book-ready, macro derivation, quiet slot load and late form-edits are separate native continuation places. Item-record recount visits every slot after the previous listener instead of collecting a stale matching-slot snapshot.",
+    "Shapeshift list/form and CooldownQuery families are read synchronously from the one real forms and cooldown owners. Item-copy cooldown keeps the source charged-instance gate; no pet list or item template is invented.",
+    "SpellCanTargetQuery reads source can_target_cursor with the current real CastContext. Native action macro regression exercises CreateMacro/PickupMacro/PlaceAction, real SetActionButton, /target before actual Fireball send and the immediately following line reading the real GCD; it fabricates no success packet.",
+    "The action word6603 retains source ui_action::drain::press_slot special fork: permission first, dead/ghost0x13 through the actual cast reporter, then the real attack validator/toggle. It does not fall into ordinary spell range/GCD/equipment rungs, and on_self is ignored for this source Attack fork."
+  ],
+  "validation": {
+    "static": "Rustfmt 1.98.1 edition2021 skip_children and owned diff-check passed. Central Cargo execution is root-owned; no Cargo by this agent.",
+    "selectors": [
+      "client::actions::book::tests (6 original pure source cases)",
+      "client::actions::toggle::tests (2 original source cases)",
+      "client::actions::tests (8 packet/cache/wire/arrival behavior cases)",
+      "client::casting_integration_tests::installed_macro_action_edits_bar_then_targets_before_cast_and_reads_its_sent_cooldown (parent-owned installed MPQ gate)"
+    ]
+  },
+  "remaining_owners": [
+    "Full item action use/equip/bind/record callbacks and complete inventory UI remain separate owners. Current unknown-item action state keeps explicit unavailable/no-record behavior; item-use route is a typed dependency, never a successful cast.",
+    "Pet spell action live state delegates to the pet runtime; no pet book is invented.",
+    "Macros run through the VM owner; handlers must provide only current existing macro records for clear/replace/read.",
+    "Spell book weapon icons take immutable current equipment record facts; no inventory copy is owned here. Root must lend actual facts or retain the source missing-record fallback.",
+    "Action counts retain their source cache ownership; complete source recount/record callback family remains with inventory/action composition."
+  ]
+}

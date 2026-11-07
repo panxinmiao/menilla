@@ -321,7 +321,7 @@ impl ClientHost {
                 .and_then(|guid| shared.objects.object(guid));
             (
                 own.is_some_and(|object| object.fields.unit_charmed_by().is_some()),
-                shared.selection_cursor.active(),
+                shared.spell_state.targeting.active(),
                 shared
                     .cvars
                     .get("deselectOnClick")
@@ -338,14 +338,43 @@ impl ClientHost {
             return;
         }
         if targeting && !plate {
-            self.click_boundary(ClickBoundary::SpellCursor {
-                guid: pick
-                    .unit
-                    .map(|unit| unit.guid)
-                    .or(pick.corpse)
-                    .or(pick.object),
-                world_point: pick.world_point,
-            });
+            if let Some(object) = pick.unit {
+                let valid = self
+                    .shared
+                    .borrow()
+                    .objects
+                    .object(object.guid)
+                    .is_some_and(|record| record.allocation == object.allocation);
+                if valid {
+                    let mark = super::group::stamp().wrapping_add(1);
+                    let stage = self
+                        .with_spell_context(may_cast, |state, ctx, commands| {
+                            state.bind_cursor(
+                                object.guid,
+                                may_cast,
+                                ctx,
+                                commands,
+                                std::time::Instant::now(),
+                            )
+                        })
+                        .flatten();
+                    if let Some(stage) = stage {
+                        self.shared
+                            .borrow_mut()
+                            .spell_stages
+                            .push_back((mark, stage));
+                    }
+                    self.finish_casts(script);
+                    self.commit_cast_views(script);
+                }
+            } else {
+                // The unit binder is real. Corpse, GO and terrain binders
+                // remain their own source capabilities, with their actual pick.
+                self.click_boundary(ClickBoundary::SpellCursor {
+                    guid: pick.corpse.or(pick.object),
+                    world_point: pick.world_point,
+                });
+            }
             return;
         }
         let mut at = Signalled::capture(self);
@@ -368,6 +397,7 @@ impl ClientHost {
             }
             self.selection_step(false, |commit, _, _, _, _, _| commit.clear_target())
         };
+        self.finish_casts(script);
         selection::host::settle(self, script, &mut at, debt);
     }
 }

@@ -99,6 +99,16 @@ impl BodyMotionWorld {
         let request = self.request(guid, record, pose.position);
         self.surface(guid, self.local(pose.position), self.height(&request))
     }
+    /// The caster's own world-position query, never the render camera's room.
+    /// Canonical pose already includes any retained transport composition.
+    pub fn caster_outdoors(&self, _guid: u64, record: &ObjectRecord) -> Option<bool> {
+        let feet = record.pose()?.position;
+        Some(
+            self.ground
+                .as_ref()?
+                .entity_outdoors(menilla_assets::wow_to_myth(feet)),
+        )
+    }
     pub fn collision_height(&self, guid: u64, record: &ObjectRecord) -> f32 {
         let position = record.pose().map_or([0.; 3], |p| p.position);
         self.height(&self.request(guid, record, position))

@@ -1,0 +1,70 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Pure source aura duration/cache/runtime and canonical held/roster live reads; ordered original notify-range callbacks, cancel continuation and pure body CharProc node laws. Production integration is root-owned; cast/kit/pet/farsight/presentation capability boundaries remain explicit.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_aura.rs": "816bfc6b4c8cd313761209551a59477ca7ab8246ee04ea8c921c6b404fc4b6e6",
+    "crates/benilla-app/src/ui_aura/units.rs": "64f937de8bad22d0d30660698b7ab6116300a6a183ccad37181787a64745b456",
+    "crates/benilla-app/src/aura_visual.rs": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/net.rs": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-world/src/model_fade.rs": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c",
+    "crates/benilla-ui/src/script/aura/mod.rs": "b434a7f5bc4ac796aec07bf17ebbe380a67547d7511e337b69af21fb7dd0af11",
+    "crates/benilla-ui/src/script/aura/player_buff.rs": "1af07d72a283f8ad5eb2b94ab9458c1418f7cfc03069335b8ce0c4d1fa0452c1",
+    "crates/benilla-ui/src/script/aura/read.rs": "2c48980415bf651f997fe60c4a4a08fbea2f5c05b8230af2d4a8597954df5cff"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/auras.rs": "3b1a545d6511d83626df05dbef4b4034639a9962ea18636ac0a89ba72b97da6d",
+    "crates/menilla-app/src/client/auras/cache.rs": "fed5526336e1658fab01dc3bb8e14f0277e09fae84054e99604acb08c231dfa4",
+    "crates/menilla-app/src/client/auras/cancel.rs": "0c71b9ad4208e71cbc36ed2a678836435c078a64d92bc6b41e68b5ee47b98563",
+    "crates/menilla-app/src/client/auras/duration.rs": "c6acefb90fb64256afe5f76df421ea0ed438a7ecffc2505ec76c9bf4b4deb8a1",
+    "crates/menilla-app/src/client/auras/live.rs": "acd14eb28b26c45eb95e6f973047296d1105fe51706bb8296b2de6f42d390e9f",
+    "crates/menilla-app/src/client/auras/notices.rs": "e64f380eccd0299873472ed8aaa58a26842d75fa4b60c35b5841ddb66db6a77e",
+    "crates/menilla-app/src/client/auras/tests.rs": "9d7e62ae240ecee663e9fe45b611499124c6191cf55ed84cd284bdfbe9cb62c3",
+    "crates/menilla-app/src/client/auras/visual.rs": "274f7a17e53ca681562217ec6ef1ce269e5b64475eef454e479a175ec71b32ee",
+    "crates/menilla-app/src/client/aura_host.rs": "248224fd76d3e90b1ef277fcbab2e9384d947dd0c7ef0066d1ccab355047fa50"
+  },
+  "interface": {
+    "Auras": "Owns AuraDurations and PlayerAuraCache. event(event,real_now) takes only AuraDuration and writes no notifications. tear_down(script) drops source VM aura/tracking/unit-GUID projections, then cache and stamps; call after PLAYER_LOGOUT at true session end, never at avatar/worldport teardown or VM reload.",
+    "PlayerAuraCache": "enter_world(objects,spells,real_now) reads the actual active player and returns None without one. rebuild(fields,spells,real_now) returns an immutable PlayerAuraSnapshot. Cache owns only the source packed slot/spell/first flags/first level/current stacks; descriptors remain canonical ObjectWorld state.",
+    "PlayerAuraSnapshot": "publish(script,Publish::Entry) sets tracking then player auras; Publish::Watch sets player auras then tracking. Both fire PLAYER_AURAS_CHANGED after all setters, including a rebuild with unchanged output. Build the snapshot outside any borrowed host state and publish before the next packet.",
+    "AuraLive": "Borrows ObjectWorld, AuraViews, LiveRelations, actual GroupState.stats, AuraDurations and optional AuraClock. read(guid,read) supplies AuraListRead without pushing unit lists. answer_live answers PlayerBuffExpiry only when the atomic clock pair is available.",
+    "AuraViews": "Borrows Option<&actions::Spells>, Option<&actions::PlayerActions>, Option<PetBookView>. Root uses the one action_state.book, never a duplicate learned-spell set. PetBookView borrows an actual pet-bar has_bar and PetActionEntry slice; absence is an absent owner.",
+    "AuraClock": "Current UiFrame real elapsed/sample plus the shared UiClockReading anchor/ui_now. It maps source expiry-array seconds onto the exact GetTime coordinate before or after the VM tick; the controller capped delta is not a valid substitute.",
+    "field_notices": "For each canonical Field/FieldVisit, produces AuraFieldNotice{range_start,object_watch,notice}. Merge stably by original visit/range_start/list with the existing stamped lane. Flags46 type aura signal belongs after relation type arms and before its generic UNIT_FLAGS object bridge.",
+    "AuraNotice": "Unit{guid,bridge} fans out current unit tokens and gates only bridge=true by actual VM field-watch registration. PlayerRebuild runs the cache watcher at its place. Watch(AuraWatch) retains the original slot/flags old/new array, health and allocation identity for actual combat/FX consumers or explicit unbound debt.",
+    "AuraCancel": "end_on_player queues EndPrecast then StopSpellKits. passes_far_sight delegates to the actual shared UpdateFarSight owner; a missing answer yields typed FarSightUnbound and cannot authorize send. On Pass for spell2584 the caller fires AREA_SPIRIT_HEALER_OUT_OF_RANGE and the source host signal point before send issues real CancelAura(spell_id).",
+    "visual": "Pure source AuraNodes/node_for/install/reap/head tint/head animation-rate/cubic alpha ramp. This is body-node data, not actor material/animation publication or kit attachment spawning.",
+    "aura_host": "ClientHost aura_read_unit/aura_read_live borrow actual held/roster data; aura_call binds CancelAura to canonical actual SpellState EndPrecast and a typed native StopSpellKits. FarSight remains an explicit missing shared owner, never an implicit passing gate."
+  },
+  "contracts": [
+    "Player cache removes expired slot/spell records, closes gaps and appends newly occupied slots in ascending slot order; retained records refresh stacks only. A low newly occupied slot therefore appends behind an older higher slot, while UnitBuff reads live slots in ascending order.",
+    "Duration stamps are raw-slot keyed, may arrive before any descriptor aura, persist through empty slots and worldports, and clear only at session end. Negative durations replace/remove the old stamp except i32::MIN, whose source signed-wrap behavior reads 2^31ms. The UI clamps lapsed expiry in its existing GetPlayerBuffTimeLeft reader.",
+    "Known spell display metadata, dispel names, channel bits, DurationIndex rows, tracking, visibility and cancelability are derived from actual SpellCatalog/SpellDurationCatalog plus source fields. Source catalog-miss fail-open aura-display and unknown untilCancelled behavior are retained as documented upstream deviations.",
+    "Held objects supersede group records. Unheld member/pet records keep received slot/spell pairs, count1, level0, flags0, no duration or cancelability. Member offline state hides its aura block. UnitBuff gate does not remove the slots needed by UnitDebuff and tooltips.",
+    "RaidFilter reads current known player spells/dispels and the actual current pet book. It preserves caster-only, AttributesEx3 0x4000, area/persistent-effect, in_pet_book and dispel-type laws. RequiredAuraVision reads the current active player byte with the source wrapping shift and low-byte test.",
+    "Notify span47..101 supplies the aura copy, unit bridge41 and aura-state/combat callback. Active player own cache range47..125 overlaps it; applications bridge107 is113..125. Stable source place yields Watch->bridge41->PlayerRebuild for slot/flags and PlayerRebuild->bridge107 for applications-only changes. Reactivation removes Unit bridges, not type or own cache callbacks.",
+    "CancelPlayerBuff and tracking authorization stay in the unchanged engine-independent UI bindings. The native aura seam names the spell on wire, never the packed cache index, and does not optimistically remove the cache record.",
+    "Pure body procs retain newest-head ownership rather than multiplying nodes, keyed by spell ID, last proc slot at head, exact one-second cubic alpha fade, and raw animation-rate values. Kit and actor owners remain a separate actual consumer."
+  ],
+  "validation": {
+    "static": "rustfmt +1.98.1 --edition2021 --config skip_children=true and scoped git diff --check passed. No Cargo or commit by this agent.",
+    "cpu": "Includes actual Lua duration/cache/cancel and canonical held/roster/watch behavior; no local Cargo run.",
+    "integration": "No new combat GPU/OS-input/external-account/server acceptance claimed."
+  },
+  "remaining_boundaries": [
+    "The source full aura-state kit driver also owns attached models, looping sound stop/fade, state animation pins, spell kit stop behavior and kit resolution. This extraction supplies the exact callback and pure body-node law but cannot claim those actual world consumers are bound. Watch debt must remain visible until they are.",
+    "Cancel EndPrecast is bound to actual SpellState and matching PrecastTail; StopSpellKits is passed to the actual native presentation reaper. Shared FarSight camera/wire UpdateFarSight remains unbound, yielding UnboundFarSight and withholding CancelAura rather than fabricating a passing gate. Complete kit/audio consumers remain separately typed.",
+    "PetBookView supports the source pet arm by borrowing real owner data. The full PetBar/pet book lifecycle has not been recreated by this aura owner; absent data cannot be described as verified pet raid filtering.",
+    "Combat aura/stack log rendering and other gameplay notification consumers must consume AuraWatch at the original stamped place or report it unbound. The callback carries immutable copy data and does not duplicate writable objects.",
+    "Optional BENILLA_AURA_TRACE/BENILLA_AURA_DUMP instrumentation and their VM trace memo were not copied; they do not drive production aura behavior. Source engine-independent Lua getters, filters, argument rules and cancellation authorization remain reused unchanged.",
+    "This scoped owner adds no Bevy dependency, source benilla-* edits, MPQ writes, standalone fixture project, forced renderer appearance or speculative buff attributes."
+  ]
+}

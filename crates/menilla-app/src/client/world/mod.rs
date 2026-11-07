@@ -12,6 +12,9 @@ use menilla_world::ui::StockUi;
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    fn caster_outdoors(&self, _objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
+        None
+    }
     fn reputation_debt(
         &mut self,
         _debt: &super::ReputationDebt,
@@ -251,7 +254,7 @@ pub(super) fn live_state(
     let class = identity.class();
     let types = super::names::creature_type::CreatureTypeSources {
         names: Some(names),
-        forms: catalogs.shapeshift_forms.as_ref(),
+        forms: catalogs.spells.as_ref().map(|spells| &spells.forms),
         words: catalogs.creature_types.as_ref(),
     };
     let creature_type = types.of(&object.fields);

@@ -23,6 +23,19 @@ pub enum HostAction {
     Attack(super::AttackDebt),
     SelectionBoundary(super::SelectionBoundary),
     ClickBoundary(super::selection_click::ClickBoundary),
+    Spell(super::spells::SpellEffect),
+    Aura(super::aura_host::AuraHostAction),
+    Combat(super::combat_presentation::PresentationDebt),
+    Vital(super::combat_watch::VitalNotice),
+    AuraWatch(super::auras::AuraWatch),
+    ActionBoundary(super::actions::ActionBoundary),
+    CombatLog(benilla_protocol::SessionEvent),
+    CastFailureLog {
+        spell_id: u32,
+        reason: u8,
+        arg: Option<u32>,
+        text: String,
+    },
 }
 
 pub(super) struct SharedState {
@@ -37,16 +50,24 @@ pub(super) struct SharedState {
     pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
     pub account_data: Rc<RefCell<super::account_data::AccountData>>,
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
+    pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
     pub names: super::names::NameCache,
     pub reputations: super::reputations::Reputations,
     pub group: super::group::GroupState,
     pub group_view: Option<super::group::GroupView>,
     pub group_roster: super::group::GroupRoster,
     pub tutorials: super::tutorial::TutorialState,
+    pub action_state: super::actions::Actions,
+    pub spell_state: super::spells::SpellState,
+    pub auras: super::auras::Auras,
+    pub game_time: super::game_time::GameTime,
+    pub casting_items: super::casting_inventory::CastingInventory,
+    pub spell_stages: std::collections::VecDeque<(u64, super::spells::ladder::CastStage)>,
+    pub caster_outdoors: Option<bool>,
+    pub combat_presentation: super::combat_presentation::CombatPresentation,
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
     pub selection_reports: super::selection_host::Reports,
-    pub selection_cursor: super::selection_host::SelectionCursor,
     pub tab_history: super::selection::TabHistory,
     pub last_enemy: super::selection::LastEnemy,
     pub world_elapsed: f64,
@@ -221,6 +242,15 @@ impl CallHost for ClientHost {
         if self.selection_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
+        if let Some(tail) = self.action_call(script, &call) {
+            return Some(tail);
+        }
+        if self.combat_call(script, &call)
+            || self.spell_call(script, &call)
+            || self.aura_call(script, &call)
+        {
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::Tutorial(call) = &call {
             let published = {
                 let mut shared = self.shared.borrow_mut();
@@ -273,7 +303,8 @@ impl CallHost for ClientHost {
                 output
             };
             self.look_edges(script, output.look);
-            control_effects(script, &self.shared, output.effects);
+            script.signal_point(self);
+            self.control_effects_here(script, output.effects);
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::Input(input) = &call {
@@ -288,7 +319,8 @@ impl CallHost for ClientHost {
             };
             if output.handled {
                 self.look_edges(script, output.look);
-                control_effects(script, &self.shared, output.effects);
+                script.signal_point(self);
+                self.control_effects_here(script, output.effects);
                 return Some(Box::new(|_| {}));
             }
         }
@@ -435,6 +467,13 @@ impl CallHost for ClientHost {
         });
         true
     }
+    fn read_unit_auras(
+        &mut self,
+        guid: u64,
+        read: &mut dyn FnMut(Option<&dyn benilla_ui::script::AuraListRead>),
+    ) -> bool {
+        self.aura_read_unit(guid, read)
+    }
     fn read_self(&mut self, read: &mut dyn FnMut(&dyn benilla_ui::script::SelfRead)) -> bool {
         let shared = self.shared.borrow();
         if let Some(object) = shared
@@ -450,7 +489,30 @@ impl CallHost for ClientHost {
     }
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
+        if self.read_action_live(ask) || self.aura_read_live(ask) {
+            return true;
+        }
         let shared = self.shared.borrow();
+        if ask.answer(|_: &benilla_ui::script::CastViewNow| {
+            Some(
+                shared.spell_state.view(
+                    &shared.objects,
+                    shared
+                        .objects
+                        .active_player()
+                        .is_some_and(|g| shared.attack.engaged(g)),
+                ),
+            )
+        }) || ask.answer(|_: &benilla_ui::script::TargetingWantsQuery| {
+            Some(benilla_ui::script::TargetingWants {
+                item: shared.spell_state.targeting.wants_item(),
+                location: shared.spell_state.targeting.wants_location(),
+            })
+        }) || ask.answer(|_: &benilla_ui::script::GameTimeQuery| {
+            Some((shared.game_time.hour(), shared.game_time.minute()))
+        }) {
+            return true;
+        }
         let relations = shared.relations(&self.catalogs);
         if ask.answer(|_: &benilla_ui::script::FreelookQuery| {
             Some(shared.controller.borrow().is_looking())
@@ -489,7 +551,7 @@ impl CallHost for ClientHost {
             ask,
             &shared.names,
             &shared.objects,
-            self.catalogs.shapeshift_forms.as_ref(),
+            self.catalogs.spells.as_ref().map(|spells| &spells.forms),
             self.catalogs.creature_types.as_ref(),
         ) {
             return true;

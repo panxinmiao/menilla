@@ -1,0 +1,1111 @@
+//! Source packet/cast animation presentation, separate from spell/attack state.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::{actions::Spells, names::NameCache, spells::SpellEffect};
+use benilla_formats::{SpellVisualCatalog, VisualKit, VisualStages};
+use benilla_protocol::{messages::AttackerState, SessionEvent};
+use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
+use menilla_session::world::{ObjectBody, ObjectNotice, ObjectWorld};
+use menilla_world::{
+    presentation::actors::ActorCombatFrame, runtime::actor_pose::CastAnimationEvent,
+};
+use std::collections::{BTreeMap, VecDeque};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum KitStage {
+    Precast,
+    Cast,
+    Channel,
+}
+/// Real presentation consequences whose downstream owner must either consume
+/// them or expose them as unbound; none is a guessed hit or completed FX play.
+#[derive(Clone, Debug)]
+pub(crate) enum PresentationDebt {
+    Kit {
+        unit: u64,
+        spell_id: u32,
+        kit_id: u32,
+        kit: VisualKit,
+        stage: KitStage,
+        persistent: bool,
+    },
+    StopHold {
+        unit: u64,
+        spell_id: Option<u32>,
+    },
+    Reap {
+        unit: u64,
+        spell_id: u32,
+        force: bool,
+    },
+    Sheath {
+        unit: u64,
+        state: u8,
+    },
+    MeleeImpact {
+        swing: AttackerState,
+        text_only: bool,
+        natural: Option<u8>,
+    },
+    Defense {
+        victim: u64,
+        victim_state: u32,
+    },
+    SwingSlowdown {
+        attacker: u64,
+    },
+    /// Original targets/misses/ammo/location are retained for the actual FX
+    /// owner; this module never launches a projectile or impact on a timer.
+    SpellGoFx(Box<SessionEvent>),
+    ChainTargetsFx(Box<SessionEvent>),
+}
+#[derive(Clone, Copy, Debug)]
+struct Hold {
+    spell_id: u32,
+    anim_id: u16,
+}
+#[derive(Default)]
+struct UnitPresentation {
+    allocation: u64,
+    hold: Option<Hold>,
+    channel: u32,
+    requests: Vec<Request>,
+}
+struct PendingSwing {
+    allocation: u64,
+    serial: u64,
+    swing: AttackerState,
+    defended: bool,
+}
+#[derive(Default)]
+pub(crate) struct CombatPresentation {
+    units: BTreeMap<u64, UnitPresentation>,
+    pending: BTreeMap<u64, PendingSwing>,
+    serial: u64,
+    debts: VecDeque<PresentationDebt>,
+}
+fn stages(
+    spells: Option<&Spells>,
+    visuals: Option<&SpellVisualCatalog>,
+    id: u32,
+    weapon_visual: Option<u32>,
+) -> Option<VisualStages> {
+    let (spells, visuals) = (spells?, visuals?);
+    let row = spells.catalog.get(id)?;
+    let own = visuals.stages(row.visual).copied();
+    if !row.ranged_slot() {
+        return own;
+    }
+    match weapon_visual.and_then(|v| visuals.stages(v)) {
+        Some(weapon) => Some(own.unwrap_or_default().merged_over_weapon(weapon)),
+        None => own,
+    }
+}
+/// PrecastVisuals::resolves at the actual send/START, including real ranged
+/// fallback. The caller supplies only an equipped weapon's authored visual.
+pub(crate) fn precast_resolves(
+    objects: &ObjectWorld,
+    spells: Option<&Spells>,
+    visuals: Option<&SpellVisualCatalog>,
+    unit: u64,
+    id: u32,
+    weapon_visual: Option<u32>,
+) -> bool {
+    let Some(record) = objects.object(unit) else {
+        return false;
+    };
+    matches!(
+        record.body,
+        ObjectBody::World {
+            kind: benilla_protocol::EntityKind::Unit | benilla_protocol::EntityKind::Player,
+            ..
+        }
+    ) && stages(spells, visuals, id, weapon_visual).is_some()
+}
+
+/// Source WeaponVisualSrc read, without asking for or duplicating item state.
+/// The callback must borrow the actual held item-template cache by entry.
+pub(crate) fn ranged_weapon_visual<'a>(
+    objects: &ObjectWorld,
+    unit: u64,
+    displays: Option<&benilla_formats::ItemDisplayCatalog>,
+    held_item: impl FnOnce(u32) -> Option<&'a benilla_protocol::ItemInfo>,
+) -> Option<u32> {
+    let record = objects.object(unit)?;
+    let ObjectBody::World { kind, .. } = &record.body else {
+        return None;
+    };
+    let display = match kind {
+        benilla_protocol::EntityKind::Unit => record.fields.unit_virtual_item_display(2),
+        benilla_protocol::EntityKind::Player => record
+            .fields
+            .player_visible_item_entry(17)
+            .filter(|&entry| entry != 0)
+            .and_then(held_item)
+            .map(|item| item.display_info_id),
+        _ => None,
+    }
+    .filter(|&display| display != 0)?;
+    let visual = displays?.get(display)?.spell_visual;
+    (visual != 0).then_some(visual)
+}
+impl CombatPresentation {
+    fn unit(&mut self, objects: &ObjectWorld, guid: u64) -> Option<&mut UnitPresentation> {
+        let record = objects.object(guid).filter(|r| r.is_unit())?;
+        let state = self.units.entry(guid).or_default();
+        if state.allocation != record.allocation {
+            *state = UnitPresentation {
+                allocation: record.allocation,
+                ..Default::default()
+            };
+        }
+        Some(state)
+    }
+    pub(crate) fn clear(&mut self) {
+        self.units.clear();
+        self.pending.clear();
+        self.debts.clear();
+    }
+    pub(crate) fn notice(&mut self, notice: &ObjectNotice) {
+        match notice {
+            ObjectNotice::Allocated(guid) | ObjectNotice::Destroyed(guid) => {
+                self.units.remove(guid);
+                self.pending.remove(guid);
+            }
+            ObjectNotice::Released(guid) => {
+                self.pending.remove(guid);
+                // Kept::Body preserves descriptors/movement, not render
+                // CastHold or the channel poll's per-entity local memory.
+                self.units.remove(guid);
+            }
+            _ => {}
+        }
+    }
+    pub(crate) fn take_debts(&mut self) -> Vec<PresentationDebt> {
+        self.debts.drain(..).collect()
+    }
+    fn kit(
+        &mut self,
+        objects: &ObjectWorld,
+        unit: u64,
+        id: u32,
+        spells: Option<&Spells>,
+        visuals: Option<&SpellVisualCatalog>,
+        weapon: Option<u32>,
+        stage: KitStage,
+    ) -> Option<VisualKit> {
+        let rows = stages(spells, visuals, id, weapon)?;
+        let kit_id = match stage {
+            KitStage::Precast => rows.precast,
+            KitStage::Cast => rows.cast,
+            KitStage::Channel => rows.channel,
+        };
+        let kit = *visuals?.kit(kit_id)?;
+        self.unit(objects, unit)?;
+        self.debts.push_back(PresentationDebt::Kit {
+            unit,
+            spell_id: id,
+            kit_id,
+            kit,
+            stage,
+            persistent: stage != KitStage::Cast,
+        });
+        Some(kit)
+    }
+    fn start(
+        &mut self,
+        objects: &ObjectWorld,
+        unit: u64,
+        id: u32,
+        spells: Option<&Spells>,
+        visuals: Option<&SpellVisualCatalog>,
+        weapon: Option<u32>,
+    ) {
+        let Some(state) = self.unit(objects, unit) else {
+            return;
+        };
+        let prior = state.hold.map(|h| h.spell_id);
+        self.debts.push_back(PresentationDebt::StopHold {
+            unit,
+            spell_id: None,
+        });
+        if let Some(spell_id) = prior {
+            self.debts.push_back(PresentationDebt::Reap {
+                unit,
+                spell_id,
+                force: true,
+            });
+        }
+        if spells
+            .and_then(|s| s.catalog.get(id))
+            .is_some_and(|d| d.ranged_attack())
+        {
+            self.debts
+                .push_back(PresentationDebt::Sheath { unit, state: 2 });
+        }
+        if let Some(anim_id) = self
+            .kit(
+                objects,
+                unit,
+                id,
+                spells,
+                visuals,
+                weapon,
+                KitStage::Precast,
+            )
+            .and_then(|k| k.positive_anim())
+        {
+            self.unit(objects, unit).unwrap().hold = Some(Hold {
+                spell_id: id,
+                anim_id,
+            });
+        }
+    }
+    pub(crate) fn reap(&mut self, objects: &ObjectWorld, unit: u64, id: u32, force: bool) {
+        let Some(state) = self.unit(objects, unit) else {
+            return;
+        };
+        if state.hold.is_some_and(|h| h.spell_id == id) {
+            state.hold = None;
+        }
+        self.debts.push_back(PresentationDebt::StopHold {
+            unit,
+            spell_id: Some(id),
+        });
+        self.debts.push_back(PresentationDebt::Reap {
+            unit,
+            spell_id: id,
+            force,
+        });
+    }
+    fn go(
+        &mut self,
+        objects: &ObjectWorld,
+        unit: u64,
+        id: u32,
+        spells: Option<&Spells>,
+        visuals: Option<&SpellVisualCatalog>,
+        weapon: Option<u32>,
+        auto_repeat: Option<u32>,
+    ) {
+        if self.unit(objects, unit).is_none() {
+            return;
+        }
+        let channel = spells
+            .and_then(|s| s.catalog.get(id))
+            .is_some_and(|d| d.attributes_ex & 4 != 0)
+            && objects
+                .object(unit)
+                .is_some_and(|r| r.fields.unit_channel_spell() != 0);
+        if !channel {
+            self.reap(objects, unit, id, false);
+        }
+        if let Some(repeat) = auto_repeat {
+            self.reap(objects, unit, repeat, false);
+        }
+        if spells
+            .and_then(|s| s.catalog.get(id))
+            .is_some_and(|d| d.ranged_slot())
+        {
+            self.debts
+                .push_back(PresentationDebt::Sheath { unit, state: 2 });
+        }
+        if let Some(kit) = self.kit(objects, unit, id, spells, visuals, weapon, KitStage::Cast) {
+            if let Some(anim_id) = kit.anim_id {
+                let request = if matches!(anim_id, 8..=10) {
+                    Request::Wound(WoundRequest {
+                        edge: WoundEdge::Spell,
+                        no_wound_anim: false,
+                        proc11_rate_node: false,
+                    })
+                } else {
+                    Request::Emote {
+                        anim_id,
+                        via_player: false,
+                    }
+                };
+                self.unit(objects, unit).unwrap().requests.push(request);
+            }
+        }
+    }
+    /// Logical PrecastEnd is deliberately not a visual Fail: a GO also writes
+    /// that word, while channel/auto-repeat gates independently own its hold.
+    pub(crate) fn spell_effect(
+        &mut self,
+        effect: &SpellEffect,
+        objects: &ObjectWorld,
+        spells: Option<&Spells>,
+        visuals: Option<&SpellVisualCatalog>,
+        weapon_visual: Option<u32>,
+        auto_repeat: Option<u32>,
+    ) -> bool {
+        if spells.is_none() || visuals.is_none() {
+            return false;
+        }
+        match *effect {
+            SpellEffect::PrecastStart { unit, spell_id } => {
+                self.start(objects, unit, spell_id, spells, visuals, weapon_visual)
+            }
+            SpellEffect::AbortCasting { unit, spell_id } => {
+                self.reap(objects, unit, spell_id, false)
+            }
+            SpellEffect::Go {
+                caster, spell_id, ..
+            } => self.go(
+                objects,
+                caster,
+                spell_id,
+                spells,
+                visuals,
+                weapon_visual,
+                auto_repeat,
+            ),
+            _ => return false,
+        }
+        true
+    }
+    /// Additional original packets retain data missing from a reduced cast
+    /// effect. Feed once at packet ingress, not again from the frame renderer.
+    pub(crate) fn event(&mut self, event: &SessionEvent, objects: &ObjectWorld) -> bool {
+        match event {
+            SessionEvent::AttackerState(raw) => {
+                let mut swing = raw.clone();
+                let victim = objects.object(swing.victim).filter(|r| r.is_unit());
+                swing.mark_full_block(victim.is_some());
+                if let Some(attacker) = objects.object(swing.attacker).filter(|r| r.is_unit()) {
+                    self.serial += 1;
+                    let serial = self.serial;
+                    self.debts.push_back(PresentationDebt::Sheath {
+                        unit: swing.attacker,
+                        state: 1,
+                    });
+                    let pending = PendingSwing {
+                        allocation: attacker.allocation,
+                        serial,
+                        swing: swing.clone(),
+                        defended: false,
+                    };
+                    if let Some(old) = self.pending.insert(swing.attacker, pending) {
+                        self.debts.push_back(PresentationDebt::MeleeImpact {
+                            swing: old.swing,
+                            text_only: true,
+                            natural: None,
+                        });
+                    }
+                    self.unit(objects, swing.attacker)
+                        .unwrap()
+                        .requests
+                        .push(Request::Swing {
+                            hit_info: swing.hit_info,
+                        });
+                } else if victim.is_some_and(|r| !r.fields.unit_lootable()) {
+                    self.debts.push_back(PresentationDebt::MeleeImpact {
+                        swing,
+                        text_only: false,
+                        natural: None,
+                    });
+                }
+            }
+            SessionEvent::AttackStop { attacker, .. } => {
+                if objects.object(*attacker).is_some() {
+                    if let Some(old) = self.pending.remove(attacker) {
+                        self.debts.push_back(PresentationDebt::MeleeImpact {
+                            swing: old.swing,
+                            text_only: true,
+                            natural: None,
+                        });
+                    }
+                }
+            }
+            SessionEvent::SpellFailedOther { caster, spell_id } => {
+                self.reap(objects, *caster, *spell_id, false)
+            }
+            SessionEvent::CastResult {
+                spell_id,
+                success: false,
+                ..
+            } => {
+                if let Some(unit) = objects.active_player() {
+                    self.reap(objects, unit, *spell_id, false);
+                }
+            }
+            SessionEvent::SpellGo { .. } => self
+                .debts
+                .push_back(PresentationDebt::SpellGoFx(Box::new(event.clone()))),
+            SessionEvent::SpellChainTargets { .. } => self
+                .debts
+                .push_back(PresentationDebt::ChainTargetsFx(Box::new(event.clone()))),
+            _ => return false,
+        }
+        true
+    }
+    /// Public UNIT_CHANNEL_SPELL is polled, including observers who never
+    /// receive channel packets. No ranged fallback is used on this path.
+    pub(crate) fn frame(
+        &mut self,
+        objects: &ObjectWorld,
+        guid: u64,
+        engaged: bool,
+        spells: Option<&Spells>,
+        visuals: Option<&SpellVisualCatalog>,
+        names: &NameCache,
+    ) -> Option<ActorCombatFrame> {
+        let channel = objects.object(guid)?.fields.unit_channel_spell();
+        let prev = self.unit(objects, guid)?.channel;
+        if channel != prev && spells.is_some() && visuals.is_some() {
+            self.unit(objects, guid)?.channel = channel;
+            if channel != 0 {
+                self.debts.push_back(PresentationDebt::StopHold {
+                    unit: guid,
+                    spell_id: None,
+                });
+                if prev != 0 {
+                    self.debts.push_back(PresentationDebt::Reap {
+                        unit: guid,
+                        spell_id: prev,
+                        force: true,
+                    });
+                }
+                if let Some(anim_id) = self
+                    .kit(
+                        objects,
+                        guid,
+                        channel,
+                        spells,
+                        visuals,
+                        None,
+                        KitStage::Channel,
+                    )
+                    .and_then(|k| k.positive_anim())
+                {
+                    self.unit(objects, guid)?.hold = Some(Hold {
+                        spell_id: channel,
+                        anim_id,
+                    });
+                }
+            } else {
+                self.reap(objects, guid, prev, true);
+            }
+        }
+        let swing_id = self
+            .pending
+            .get(&guid)
+            .filter(|p| {
+                objects
+                    .object(guid)
+                    .is_some_and(|r| r.allocation == p.allocation)
+            })
+            .map(|p| p.serial);
+        let state = self.unit(objects, guid)?;
+        let no_wound_anim = objects
+            .object(guid)
+            .and_then(|r| r.fields.object_entry())
+            .and_then(|entry| names.creature_record(entry))
+            .is_some_and(|row| row.type_flags & 8 != 0);
+        for request in &mut state.requests {
+            if let Request::Wound(wound) = request {
+                wound.no_wound_anim = no_wound_anim;
+            }
+        }
+        Some(ActorCombatFrame {
+            engaged,
+            cast_hold: state.hold.map(|h| h.anim_id),
+            requests: std::mem::take(&mut state.requests),
+            swing_id,
+            ..Default::default()
+        })
+    }
+    /// Call only on the actual actor event drain after Engine.update. $HIT
+    /// never consumes the pending swing; there is no missing-key timer fallback.
+    pub(crate) fn marker(
+        &mut self,
+        objects: &ObjectWorld,
+        names: &NameCache,
+        attacker: u64,
+        event: &CastAnimationEvent,
+    ) {
+        self.tag(objects, names, attacker, &event.ident);
+    }
+    fn tag(&mut self, objects: &ObjectWorld, names: &NameCache, attacker: u64, ident: &[u8; 4]) {
+        let Some(pending) = self.pending.get_mut(&attacker) else {
+            return;
+        };
+        if !objects
+            .object(attacker)
+            .is_some_and(|r| r.allocation == pending.allocation)
+        {
+            self.pending.remove(&attacker);
+            return;
+        }
+        if ident == b"$CPP" {
+            if !pending.defended {
+                pending.defended = true;
+                if matches!(pending.swing.victim_state, 2 | 3 | 5 | 8) {
+                    if objects.object(pending.swing.victim).is_some() {
+                        self.debts.push_back(PresentationDebt::Defense {
+                            victim: pending.swing.victim,
+                            victim_state: pending.swing.victim_state,
+                        });
+                    }
+                    pending.swing.hit_info &= !0x2;
+                }
+            }
+            return;
+        }
+        let natural = match ident {
+            b"$AH0" => Some(Some(0)),
+            b"$AH1" => Some(Some(1)),
+            b"$AH2" => Some(Some(2)),
+            b"$AH3" => Some(Some(3)),
+            b"$CAH" => Some(None),
+            _ => None,
+        };
+        let Some(natural) = natural else {
+            return;
+        };
+        let pending = self.pending.remove(&attacker).unwrap();
+        let swing = pending.swing;
+        if matches!(swing.victim_state, 0 | 2 | 6) {
+            self.debts
+                .push_back(PresentationDebt::SwingSlowdown { attacker });
+        }
+        let victim = objects.object(swing.victim).filter(|r| r.is_unit());
+        if victim.is_some_and(|r| r.fields.unit_lootable()) {
+            return;
+        }
+        if swing.hit_info & 0x2 != 0 {
+            if let Some(victim) = victim {
+                let no_wound_anim = victim
+                    .fields
+                    .object_entry()
+                    .and_then(|e| names.creature_record(e))
+                    .is_some_and(|r| r.type_flags & 8 != 0);
+                if let Some(state) = self.unit(objects, swing.victim) {
+                    state.requests.push(Request::Wound(WoundRequest {
+                        edge: WoundEdge::Melee(swing.hit_info),
+                        no_wound_anim,
+                        proc11_rate_node: false,
+                    }));
+                }
+            }
+        }
+        self.debts.push_back(PresentationDebt::MeleeImpact {
+            swing,
+            text_only: false,
+            natural,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use benilla_formats::{SpellCatalog, SpellDisplay};
+    use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
+    use std::collections::HashMap;
+    const ATTACKER: u64 = 7;
+    const VICTIM: u64 = 8;
+    fn create(o: &mut ObjectWorld, guid: u64) {
+        o.apply(&SessionEvent::ObjectCreate {
+            guid,
+            kind: EntityKind::Unit,
+            display_id: None,
+            position: [0.; 3],
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[(2, 9), (22, 100), (28, 100)])
+                .into_created(ObjectType::Unit),
+        });
+    }
+    fn objects() -> ObjectWorld {
+        let mut o = ObjectWorld::default();
+        create(&mut o, ATTACKER);
+        create(&mut o, VICTIM);
+        o.apply(&SessionEvent::ObjectUpdateEnd);
+        o
+    }
+    fn tables() -> (Spells, SpellVisualCatalog) {
+        let mut spells = Spells::empty_for_tests();
+        spells.catalog = SpellCatalog::from_displays(
+            [100, 200, 300]
+                .into_iter()
+                .map(|id| {
+                    (
+                        id,
+                        SpellDisplay {
+                            id,
+                            visual: 1,
+                            attributes_ex: if id == 300 { 4 } else { 0 },
+                            ..Default::default()
+                        },
+                    )
+                })
+                .collect(),
+        );
+        let visuals = SpellVisualCatalog::from_tables(
+            HashMap::from([(
+                1,
+                VisualStages {
+                    precast: 1,
+                    cast: 2,
+                    channel: 3,
+                    ..Default::default()
+                },
+            )]),
+            HashMap::from([
+                (
+                    1,
+                    VisualKit {
+                        anim_id: Some(52),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    2,
+                    VisualKit {
+                        anim_id: Some(53),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    3,
+                    VisualKit {
+                        anim_id: Some(69),
+                        ..Default::default()
+                    },
+                ),
+            ]),
+        );
+        (spells, visuals)
+    }
+    fn swing(damage: u32, state: u32, hit_info: u32) -> SessionEvent {
+        SessionEvent::AttackerState(AttackerState {
+            attacker: ATTACKER,
+            victim: VICTIM,
+            damage,
+            victim_state: state,
+            hit_info,
+            absorb: 0,
+            resist: 0,
+            blocked: 0,
+            melee_spell_id: 0,
+            school: 0,
+        })
+    }
+    fn full_impacts(debts: &[PresentationDebt]) -> usize {
+        debts
+            .iter()
+            .filter(|d| {
+                matches!(
+                    d,
+                    PresentationDebt::MeleeImpact {
+                        text_only: false,
+                        ..
+                    }
+                )
+            })
+            .count()
+    }
+    #[test]
+    fn actual_visual_row_is_required_and_missing_kit_animation_is_not_a_substitute_hold() {
+        let o = objects();
+        let (s, _) = tables();
+        let mut p = CombatPresentation::default();
+        assert!(!precast_resolves(&o, Some(&s), None, ATTACKER, 100, None));
+        let v = SpellVisualCatalog::from_tables(
+            HashMap::from([(
+                1,
+                VisualStages {
+                    precast: 1,
+                    ..Default::default()
+                },
+            )]),
+            HashMap::from([(
+                1,
+                VisualKit {
+                    anim_id: Some(0),
+                    ..Default::default()
+                },
+            )]),
+        );
+        assert!(
+            precast_resolves(&o, Some(&s), Some(&v), ATTACKER, 100, None),
+            "the source logical precast requires a row, not a positive animation"
+        );
+        p.spell_effect(
+            &SpellEffect::PrecastStart {
+                unit: ATTACKER,
+                spell_id: 100,
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            None
+        );
+    }
+    #[test]
+    fn local_abort_casting_reaps_its_matching_visual_hold_without_waiting_for_echo() {
+        let o = objects();
+        let (s, v) = tables();
+        let mut p = CombatPresentation::default();
+        for effect in [
+            SpellEffect::PrecastStart {
+                unit: ATTACKER,
+                spell_id: 100,
+            },
+            SpellEffect::AbortCasting {
+                unit: ATTACKER,
+                spell_id: 200,
+            },
+        ] {
+            assert!(p.spell_effect(&effect, &o, Some(&s), Some(&v), None, None));
+        }
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            Some(52)
+        );
+        assert!(p.spell_effect(
+            &SpellEffect::AbortCasting {
+                unit: ATTACKER,
+                spell_id: 100
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        ));
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            None
+        );
+        assert!(p.take_debts().iter().any(|d| matches!(
+            d,
+            PresentationDebt::Reap {
+                unit: ATTACKER,
+                spell_id: 100,
+                force: false
+            }
+        )));
+    }
+
+    #[test]
+    fn keyed_go_releases_only_its_hold_and_logical_end_does_not_masquerade_as_visual_fail() {
+        let o = objects();
+        let (s, v) = tables();
+        let mut p = CombatPresentation::default();
+        p.spell_effect(
+            &SpellEffect::PrecastStart {
+                unit: ATTACKER,
+                spell_id: 100,
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            Some(52)
+        );
+        assert!(!p.spell_effect(
+            &SpellEffect::PrecastEnd {
+                unit: ATTACKER,
+                spell_id: 100
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None
+        ));
+        p.spell_effect(
+            &SpellEffect::Go {
+                caster: ATTACKER,
+                spell_id: 200,
+                target: Some(VICTIM),
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        let frame = p
+            .frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default(),
+            )
+            .unwrap();
+        assert_eq!(frame.cast_hold, Some(52));
+        assert!(matches!(
+            frame.requests.as_slice(),
+            [Request::Emote {
+                anim_id: 53,
+                via_player: false
+            }]
+        ));
+        p.spell_effect(
+            &SpellEffect::Go {
+                caster: ATTACKER,
+                spell_id: 100,
+                target: None,
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            None
+        );
+    }
+    #[test]
+    fn channel_is_polled_from_received_fields_and_go_preserves_it_until_matching_clear() {
+        let mut o = objects();
+        let (s, v) = tables();
+        let mut p = CombatPresentation::default();
+        o.apply(&SessionEvent::ObjectValues {
+            guid: ATTACKER,
+            fields: ObjectFields::from_pairs(&[(144, 300)]),
+        });
+        o.apply(&SessionEvent::ObjectUpdateEnd);
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            Some(69)
+        );
+        p.spell_effect(
+            &SpellEffect::Go {
+                caster: ATTACKER,
+                spell_id: 300,
+                target: None,
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            Some(69)
+        );
+        o.apply(&SessionEvent::ObjectValues {
+            guid: ATTACKER,
+            fields: ObjectFields::from_pairs(&[(144, 0)]),
+        });
+        o.apply(&SessionEvent::ObjectUpdateEnd);
+        assert_eq!(
+            p.frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default()
+            )
+            .unwrap()
+            .cast_hold,
+            None
+        );
+    }
+    #[test]
+    fn held_swing_waits_for_attack_key_hit_is_inert_and_cpp_prevents_the_wound() {
+        let o = objects();
+        let mut p = CombatPresentation::default();
+        let names = NameCache::default();
+        p.event(&swing(42, 3, 6), &o);
+        assert_eq!(full_impacts(&p.take_debts()), 0);
+        let frame = p.frame(&o, ATTACKER, true, None, None, &names).unwrap();
+        assert!(matches!(
+            frame.requests.as_slice(),
+            [Request::Swing { hit_info: 6 }]
+        ));
+        assert!(frame.swing_id.is_some());
+        p.tag(&o, &names, ATTACKER, b"$HIT");
+        assert!(p.take_debts().is_empty());
+        p.tag(&o, &names, ATTACKER, b"$CPP");
+        assert!(matches!(
+            p.take_debts().as_slice(),
+            [PresentationDebt::Defense {
+                victim: VICTIM,
+                victim_state: 3
+            }]
+        ));
+        p.tag(&o, &names, ATTACKER, b"$CAH");
+        let impact = p.take_debts();
+        assert_eq!(full_impacts(&impact), 1);
+        assert!(matches!(
+            impact.as_slice(),
+            [PresentationDebt::MeleeImpact {
+                swing: AttackerState { hit_info: 4, .. },
+                text_only: false,
+                ..
+            }]
+        ));
+        assert!(p
+            .frame(&o, VICTIM, false, None, None, &names)
+            .unwrap()
+            .requests
+            .is_empty());
+        p.tag(&o, &names, ATTACKER, b"$AH0");
+        assert!(p.take_debts().is_empty());
+        p.event(&swing(42, 1, 2), &o);
+        p.take_debts();
+        p.tag(&o, &names, ATTACKER, b"$AH3");
+        assert!(matches!(
+            p.frame(&o, VICTIM, false, None, None, &names)
+                .unwrap()
+                .requests
+                .as_slice(),
+            [Request::Wound(WoundRequest {
+                edge: WoundEdge::Melee(2),
+                ..
+            })]
+        ));
+        assert_eq!(
+            o.object(VICTIM).unwrap().fields.unit_health(),
+            Some(100),
+            "presentation cannot apply packet damage to descriptor state"
+        );
+    }
+    #[test]
+    fn supersede_and_stop_flush_only_text_while_destroyed_allocation_never_borrows_a_new_record() {
+        let mut o = objects();
+        let mut p = CombatPresentation::default();
+        p.event(&swing(10, 1, 2), &o);
+        p.take_debts();
+        p.event(&swing(20, 1, 2), &o);
+        let debts = p.take_debts();
+        assert_eq!(full_impacts(&debts), 0);
+        assert!(matches!(
+            debts.as_slice(),
+            [
+                PresentationDebt::Sheath { .. },
+                PresentationDebt::MeleeImpact {
+                    swing: AttackerState { damage: 10, .. },
+                    text_only: true,
+                    ..
+                }
+            ]
+        ));
+        p.event(
+            &SessionEvent::AttackStop {
+                attacker: ATTACKER,
+                victim: VICTIM,
+            },
+            &o,
+        );
+        assert!(matches!(
+            p.take_debts().as_slice(),
+            [PresentationDebt::MeleeImpact {
+                swing: AttackerState { damage: 20, .. },
+                text_only: true,
+                ..
+            }]
+        ));
+        p.event(&swing(30, 1, 2), &o);
+        p.take_debts();
+        let old = o.object(ATTACKER).unwrap().allocation;
+        for notice in o.apply(&SessionEvent::ObjectDestroyed(ATTACKER)).unwrap() {
+            p.notice(&notice);
+        }
+        create(&mut o, ATTACKER);
+        assert_ne!(o.object(ATTACKER).unwrap().allocation, old);
+        p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
+        assert!(p.take_debts().is_empty());
+    }
+    #[test]
+    fn unresolved_attacker_dispatches_in_packet_and_lootable_victim_suppresses_it() {
+        let mut o = ObjectWorld::default();
+        create(&mut o, VICTIM);
+        let mut p = CombatPresentation::default();
+        p.event(&swing(10, 1, 2), &o);
+        assert_eq!(full_impacts(&p.take_debts()), 1);
+        o.apply(&SessionEvent::ObjectValues {
+            guid: VICTIM,
+            fields: ObjectFields::from_pairs(&[(143, 1)]),
+        });
+        p.event(&swing(10, 1, 2), &o);
+        assert!(p.take_debts().is_empty());
+    }
+}

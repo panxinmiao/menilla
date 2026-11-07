@@ -1,0 +1,125 @@
+//! Actual packet/kit animation requests over the existing source actor driver.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::*;
+use crate::{
+    runtime::{actor_pose::CastAnimationEvent, source_creature_animation::CreatureFrame},
+    WorldView,
+};
+use anyhow::{ensure, Context, Result};
+use menilla_assets::source_creature_animation::{Request, Wielded};
+
+#[derive(Clone, Debug, Default)]
+pub struct ActorCombatFrame {
+    /// Presence of the real source Engaged word, not the descriptor combat flag.
+    pub engaged: bool,
+    pub cast_hold: Option<u16>,
+    pub requests: Vec<Request>,
+    /// The pending received swing's identity, for actual M2 tag readback only.
+    pub swing_id: Option<u64>,
+    pub aura_pin: Option<u16>,
+    pub aura_rate: Option<f32>,
+    pub aura_recompute: Option<u16>,
+}
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct ActorCombatReport {
+    pub base_clip: Option<String>,
+    pub upper_clip: Option<String>,
+    pub accepted_one_shot: Option<String>,
+    pub live_one_shot: Option<String>,
+    pub animation_start_serial: u64,
+}
+impl WorldView {
+    /// Before the one Engine update. Existing motion and source mixers supply
+    /// all clocks; this method creates no cast span, swing timer or hit result.
+    pub fn animate_client_actor_combat(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        mut frame: ActorMotionFrame,
+        combat: ActorCombatFrame,
+    ) -> Result<Option<ActorCombatReport>> {
+        let items = &self.client_actors.items;
+        let Some(actor) = self.client_actors.actors.get_mut(&input.guid) else {
+            return Ok(None);
+        };
+        let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
+            return Ok(None);
+        };
+        ensure!(
+            frame.dt.is_finite() && frame.dt >= 0.,
+            "invalid actor presentation frame"
+        );
+        frame.movement.stand_state = input.fields.unit_stand_state();
+        frame.movement.stealthed = input.fields.unit_is_stealthed();
+        let requested = !combat.requests.is_empty();
+        for request in combat.requests {
+            driver.queue_request(request);
+        }
+        driver.set_aura_state(combat.aura_pin, combat.aura_rate, combat.aura_recompute);
+        let item = |slot: u8| {
+            if input.kind == EntityKind::Player {
+                input
+                    .fields
+                    .player_visible_item_entry([15, 16, 17][usize::from(slot)])
+                    .and_then(|entry| items.get(&entry))
+                    .copied()
+                    .unwrap_or_default()
+            } else {
+                super::source::virtual_item(input.fields, slot)
+            }
+        };
+        let update = driver.sync(
+            engine
+                .scene_manager
+                .get_scene_mut(self.scene_handle)
+                .context("client scene removed")?,
+            CreatureFrame {
+                entity: input.guid,
+                movement: frame.movement,
+                model_scale: actor.scale.sample(),
+                walk_speed: frame.walk_speed,
+                dead: input.fields.unit_is_dead(),
+                engaged: combat.engaged,
+                wielded: Wielded {
+                    main: item(0).class.zip(item(0).subclass),
+                    off: item(1).class.zip(item(1).subclass),
+                    ranged: item(2).class.zip(item(2).subclass),
+                    disarmed: input.fields.unit_flags() & 0x200000 != 0,
+                },
+                cast_hold: combat.cast_hold,
+                melee_tick: None,
+                melee_request: false,
+                cast_request: None,
+                dt: frame.dt,
+            },
+            &mut self.client_actors.rng,
+        )?;
+        pose.source_frame(
+            &update,
+            frame.dt,
+            self.seconds,
+            !input.fields.unit_is_dead(),
+            requested,
+            combat.swing_id,
+        );
+        Ok(Some(ActorCombatReport {
+            base_clip: update.base_clip,
+            upper_clip: update.upper_clip,
+            accepted_one_shot: update.accepted_one_shot.map(|a| a.clip),
+            live_one_shot: update.live_one_shot,
+            animation_start_serial: driver.animation_start_serial(),
+        }))
+    }
+    /// After Engine.update/AfterAnimation. These are the already-shared source
+    /// base/overlay crossings; receive-time code must never substitute a timer.
+    pub fn drain_client_actor_combat_events(&self, guid: u64) -> Vec<CastAnimationEvent> {
+        self.client_actors
+            .actors
+            .get(&guid)
+            .and_then(|a| a.pose.as_ref())
+            .map_or_else(Vec::new, |pose| pose.drain_cast_events())
+    }
+    pub fn client_actor_animation_diagnostics(&self, guid: u64) -> Option<serde_json::Value> {
+        Some(self.client_actors.actors.get(&guid)?.pose.as_ref()?.stats())
+    }
+}

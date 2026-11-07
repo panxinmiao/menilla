@@ -146,6 +146,10 @@ impl SelectionSeam for Seam<'_, '_> {
     fn start_head(&mut self, verdict: StartTarget) -> StartHead {
         self.attack.start_head(verdict)
     }
+    fn start_cast_head(&mut self, control_lost: bool) -> StartHead {
+        self.attack
+            .start_head_with_control(StartTarget::Attackable, control_lost)
+    }
     fn start_tail(&mut self, guid: u64) {
         self.attack.start_tail(guid);
     }
@@ -350,6 +354,42 @@ impl host::SelectionVm for Host {
 fn run(host: &mut Host, script: &mut UiScript, text: &str) {
     script.hosted(host, |script| script.run(text)).unwrap();
     assert!(script.errors().is_empty(), "{:?}", script.errors());
+}
+
+#[test]
+fn try_cast_attack_tail_keeps_original_guid_and_captured_control_without_selecting() {
+    let mut host = Host::new();
+    let mut script = UiScript::new().unwrap();
+    run(&mut host, &mut script, "TargetByName('Old',true)");
+    host.wire();
+    let original = 0xf130_0000_9900_0009;
+    assert_eq!(
+        host.commit(|c| c.start_target(original)),
+        StartTarget::Unheld
+    );
+
+    // Source builds StartGate from live own descriptors and the Attempt's
+    // captured control_lost, rather than the current control-lock resource.
+    host.objects.control_lost = true;
+    let debt = host.commit(|c| c.owing(|c| c.start_cast_attack(original, false)));
+    assert_eq!(debt, SelectDebt::default());
+    assert_eq!(host.selection.guid, Some(OLD));
+    assert_eq!(host.wire(), [format!("swing {original:#x}")]);
+
+    host.attack.event(
+        &SessionEvent::AttackStop {
+            attacker: ME,
+            victim: original,
+        },
+        &host.objects,
+        |_| {},
+    );
+    host.objects.control_lost = false;
+    let debt = host.commit(|c| c.owing(|c| c.start_cast_attack(original, true)));
+    assert_eq!(debt, SelectDebt::default());
+    assert_eq!(host.selection.guid, Some(OLD));
+    assert!(host.wire().is_empty());
+    assert!(!host.attack.engaged(ME));
 }
 
 #[test]

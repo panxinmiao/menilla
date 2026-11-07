@@ -22,24 +22,27 @@
     "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea",
     "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50",
     "crates/benilla-app/src/ui_script/input.rs": "0b1cb608a8662dc03d2927567ce742c299469df022b677ed7468147fc2c0e5f1",
-    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd"
+    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd",
+    "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
+    "crates/benilla-app/src/spell/targeting/mod.rs": "69af4c2404a9f734f5d58d9c0a164691e6cbb13abb9e66d8dd38711c57cc95cc",
+    "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "1577468fd2ee50928140991686fb54c3cd71666b8aea0c1ff500a5f807ae4358",
-    "crates/menilla-app/src/client/host.rs": "38c0a4b9712bc96d303d02155c7766976604685eacf108a7af2811d28a8b2fda",
+    "crates/menilla-app/src/client/mod.rs": "beb664a49e1bc88cb08f0edb8c2fbfb89f5d2c9ef26fda2998a70406add6f4ab",
+    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
     "crates/menilla-app/src/client/reputation_host.rs": "6c2c30f04ac68128f84ca9707a4369c84632c9da2b9c4efbdb5b1d924f8ec6fe",
-    "crates/menilla-app/src/client/relation_host.rs": "d716c730c47aa4686b4b0ed0da7d2984faf3f7188974b65f99351734cf2b586b",
+    "crates/menilla-app/src/client/relation_host.rs": "fc45509fff212fd5e3d3cd767cbaaff3fa5a647d7d9499968710ad54e3f87600",
     "crates/menilla-app/src/client/tutorial.rs": "17a4ef5fa4b7a8c33ff1d6678735972a636aa3ab1b2c03a1598e6beeb1ba684d",
-    "crates/menilla-app/src/client/selection_host.rs": "c127b4fb62acb790cef0e5455e78a4e0284273b4f310632195d91ca45ee3d6c6",
+    "crates/menilla-app/src/client/selection_host.rs": "bde3376c2bb107b07344d4001ba39812fa44f69a46ff9e1aad5faeb31d610289",
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
-    "crates/menilla-app/src/client/world_input.rs": "cd854370b50e1d3c55068fbe216181b3f4b9307dfb7c5b36db8deaa2c387b39a",
-    "crates/menilla-app/src/client/world/mod.rs": "587ad8ce884aad8629cb05a65f0a2002c5212c5b3c8b960a3589c4358a16be7e",
-    "crates/menilla-app/src/native/mod.rs": "a74d3eb21db529df7ac74a6610a83f0122ccd8a9a67338dc62af5b454a305aa9",
+    "crates/menilla-app/src/client/world_input.rs": "ea4fcde6ff3d82a432281f633709808af6224c8224cd01cd78c6717451778d89",
+    "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
+    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
     "crates/menilla-world/src/ui/mod.rs": "be63e5552cb5f42a93ead11fce884777d8b771be8686b5d85715aa8c2cb39347",
     "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
-    "crates/menilla-app/src/client/world_input_tests.rs": "49ff38fc86cbb98c54f78d71073e957c575b7eee51d889a6713af5171514fee5"
+    "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a"
   },
   "contracts": [
     "All relationship getters read canonical objects, original catalogs and the shared reputation/group owners at the call; no secondary pose or friendliness store.",
@@ -58,5 +61,12 @@
     "Independent mounted models await their renderer; GameObject pick eligibility awaits its actual template/interaction owner. Current ordinary actor clicks admit resident published unit/corpse geometry.",
     "No OS input or external server acceptance. Source TAB retains its documented Classic priority deviation.",
     "Prior GPU/window/performance results are historical; they are not implicitly rerun by refreshing adapted hashes."
-  ]
+  ],
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
+  }
 }

@@ -12,7 +12,10 @@
     },
     {
       "path": "crates/benilla-formats/src/models/wmo/group.rs",
-      "sha256": "345987414409bfdf15cdac02e31cbfe0d3a49088dbf17f7c167191ff15ca89a0"
+      "sha256": "345987414409bfdf15cdac02e31cbfe0d3a49088dbf17f7c167191ff15ca89a0",
+      "sha256_commit": "3fa686a080224ad99dd09580576e1524f7564d46",
+      "upstream_sha256": "61ae7b22a2daf96ed5e157807b636dccdd72f498b3184b6946cea20f704ccc77",
+      "digest_clarification": "P6 all-manifest audit traced the retained original digest to the local format-exposure commit, whose only delta from the declared upstream baseline is adding serde Serialize/Deserialize to FootprintTris. Original digest and upstream baseline are retained; upstream_sha256 verifies the original upstream blob separately. No runtime algorithm or historical validation is repinned."
     }
   ],
   "adapter": "scene::PreparedWmo retains one root and each admitted group once. Root-only/group-specific stages preserve host bounds and navigation admission before remaining group I/O. Complete publication iterates original group indices, uses unchanged wmo_group_submeshes and physical/camera MOPY masks, environment_extract::group/finish_model and RoomPlacement::group; it does not derive collision from render geometry. Render batch and collision audiences remain distinct.",

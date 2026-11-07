@@ -19,8 +19,8 @@
     "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "d418a170a8e98971d402f7298589c5b10780d97b9d850023c6b256aa5c6c5239",
-    "crates/menilla-app/src/client/world/motion.rs": "2e3d02feffa57361c7e22cd2866de258df83d5b9021c9241b677daacb2d38761"
+    "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
+    "crates/menilla-app/src/client/world/motion.rs": "925c43061d02e69dac2abf6c94e4a0df28d8ee2f898c952f8a5d14a79d953553"
   },
   "ownership_and_order": [
     "ObjectWorld is the canonical raw-WoW current pose. MoverState.pos is physical-step scratch re-seeded from that pose; WireState keeps sent history only. The same canonical pose feeds descriptors, actors, camera and outbound movement.",
@@ -61,5 +61,13 @@
       "crates/menilla-app/src/client/world/motion/control.rs"
     ],
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  },
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion/control.rs",
+      "crates/menilla-app/src/client/world/motion.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
   }
 }

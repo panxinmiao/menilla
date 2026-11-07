@@ -1,0 +1,902 @@
+//! Ordinary player TryCast/ArmCast/SendCast continuation ladder, pinned631.
+//! Each stage returns to the real Lua host before the next stage re-reads state.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::super::actions::Spells;
+use super::*;
+use benilla_formats::{RangeUnit, SpellDisplay};
+use benilla_protocol::messages::{HeldTargets, UseItemTarget};
+use crossbeam_channel::Sender;
+use menilla_session::{world::ObjectWorld, ClientCommand};
+use std::time::Instant;
+
+pub(crate) struct CastContext<'a> {
+    pub spells: Option<&'a Spells>,
+    pub objects: &'a ObjectWorld,
+    pub caster: validator::CasterState<'a>,
+    pub selection: Option<u64>,
+    pub auto_self_cast: bool,
+    pub engaged: bool,
+    pub loot_guid: Option<u64>,
+    pub permitted: bool,
+    pub level: SpellLevel<'a>,
+    pub knows: &'a dyn Fn(u32) -> bool,
+    pub standing: &'a dyn Fn(u32) -> i32,
+    pub pet_learn: &'a dyn Fn(u64, u32) -> Option<validator::PetLearn>,
+    /// Source reagent/tool/equipment/ammunition inventory walk, borrowing the
+    /// actual held item objects and template cache. None is a genuine pass.
+    pub inventory_refusal: &'a dyn Fn(&SpellDisplay) -> Option<(u8, Option<u32>)>,
+    pub unit_bind: &'a dyn Fn(Option<&SpellDisplay>, u16, u64) -> Option<u16>,
+    pub range_caster: RangeUnit,
+    pub range_unit: &'a dyn Fn(u64) -> Option<RangeUnit>,
+    /// The source reporter's precise early exits (DONT_REPORT, missing form/item).
+    pub report_reaches: &'a dyn Fn(u32, u8, Option<u32>) -> bool,
+    pub precast_resolves: &'a dyn Fn(u64, u32) -> bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Attempt {
+    pub spell_id: u32,
+    pub now: Instant,
+    pub on_self: bool,
+    pub attack_guid: Option<u64>,
+    pub control_lost: bool,
+    pub fill: u32,
+    pub word: u16,
+    pub initial: Target,
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CastStage {
+    /// TryCast's Effect[0] == ATTACK fork, after its dead rung and before loot,
+    /// cursor, in-flight, cooldown, power and requirement checks.
+    AttackToggle,
+    AttackPick(Attempt),
+    Pushed(Attempt),
+    Arm(Attempt),
+    Send(Attempt),
+    Sent {
+        attempt: Attempt,
+        spell_id: u32,
+    },
+    AutoRepeatStop {
+        attempt: Attempt,
+        spell_id: u32,
+    },
+    RangeRefused {
+        attempt: Attempt,
+        record: u32,
+        word: u16,
+        reason: u8,
+        reaches: bool,
+        standing: targeting::StandingWord,
+    },
+    /// BindTarget has emptied its own standing word; the signal precedes this send.
+    CursorSend {
+        now: Instant,
+    },
+    /// A cursor sends only the source cursor tail, never a synthetic TryCast attempt.
+    CursorSent {
+        spell_id: u32,
+        now: Instant,
+    },
+    CursorRangeRefused {
+        spell_id: u32,
+        commit: CastCommit,
+        word: u16,
+        in_slot: bool,
+        shown: bool,
+        reason: u8,
+        reaches: bool,
+    },
+    AttackTail(Attempt),
+    Returned,
+    Refused {
+        spell_id: u32,
+        reason: u8,
+        arg: Option<u32>,
+        reaches: bool,
+        at_arm: bool,
+    },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    Implicit,
+    Parked(u64),
+    Unit(u64),
+    Partial { unit: u64, word: u16 },
+    Item(u64),
+    Cursor(u16),
+    Refused(u8),
+    RefusedAtArm(u8),
+}
+impl CastContext<'_> {
+    fn def(&self, id: u32) -> Option<&SpellDisplay> {
+        self.spells.and_then(|s| s.catalog.get(id))
+    }
+    fn selected(&self, a: Attempt) -> Option<u64> {
+        if a.on_self {
+            self.caster.guid
+        } else {
+            self.selection
+        }
+    }
+    pub(crate) fn resolve(
+        &self,
+        a: Attempt,
+        word: u16,
+        record: u32,
+        binds: bool,
+        mods: &SpellModifiers,
+        candidate: bool,
+    ) -> Target {
+        let arm = self.def(a.spell_id);
+        let def = self.def(record);
+        let selected = self.selected(a).filter(|_| candidate);
+        if arm.is_none() {
+            return selected.map_or(Target::Implicit, Target::Unit);
+        }
+        if word == 0 {
+            return Target::Implicit;
+        }
+        if arm.is_some_and(|d| d.implicit_target_a1 == 16) {
+            return Target::Cursor(word | 0x40);
+        }
+        if arm.is_some_and(|d| d.targets_main_hand_item()) {
+            let main = self
+                .caster
+                .fields
+                .player_inv_slot(15)
+                .filter(|g| self.objects.object(*g).is_some());
+            match main.filter(|_| binds) {
+                Some(g) if word & 0x4010 != 0 && word & !0x4010 == 0 => return Target::Item(g),
+                None => return Target::RefusedAtArm(0x2d),
+                _ => {}
+            }
+        }
+        let held = selected.is_some_and(|g| self.objects.object(g).is_some());
+        let long = arm.is_some_and(|d| {
+            self.spells.is_some_and(|s| {
+                mods.min_max_range(
+                    d,
+                    s.ranges.get(d.range_index),
+                    self.range_caster,
+                    benilla_formats::RangeTargets {
+                        target: None,
+                        attack_target: None,
+                    },
+                )
+                .is_some_and(|(_, max)| max > 100.)
+            })
+        });
+        if let Some(g) = selected.filter(|_| !self.auto_self_cast && long && !held) {
+            return Target::Parked(g);
+        }
+        const UNIT_BITS: u16 = 2 | 4 | 8 | 0x80 | 0x100 | 0x200 | 0x400 | 0x8000;
+        if word & !UNIT_BITS != 0 {
+            return if word & 0x60 != 0 && word & UNIT_BITS == 0
+                || word & (0x10 | 0x4000 | 0x800) != 0
+            {
+                Target::Cursor(word)
+            } else {
+                Target::Refused(0x0a)
+            };
+        }
+        let bound = |guid, rest| {
+            if rest == 0 {
+                Target::Unit(guid)
+            } else {
+                Target::Partial {
+                    unit: guid,
+                    word: rest,
+                }
+            }
+        };
+        if let Some(g) = selected.filter(|_| held && binds) {
+            if let Some(rest) = (self.unit_bind)(def, word, g) {
+                return bound(g, rest);
+            }
+        }
+        if self.auto_self_cast && binds {
+            if let Some(g) = self.caster.guid {
+                if let Some(rest) = (self.unit_bind)(def, word, g) {
+                    return bound(g, rest);
+                }
+            }
+        }
+        if word & 0x80 != 0 {
+            Target::RefusedAtArm(if self.selection.is_some() { 0x0a } else { 0x09 })
+        } else {
+            Target::Cursor(word)
+        }
+    }
+    pub(crate) fn range_refusal(
+        &self,
+        d: &SpellDisplay,
+        guid: u64,
+        mods: &SpellModifiers,
+    ) -> Option<u8> {
+        let dist = self
+            .caster
+            .guid
+            .and_then(|g| self.objects.object(g))
+            .and_then(|o| o.pose())
+            .zip(self.objects.object(guid).and_then(|o| o.pose()))
+            .map(|(a, b)| {
+                a.position
+                    .iter()
+                    .zip(b.position)
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum()
+            });
+        validator::cast_range_refusal(
+            d,
+            self.spells.and_then(|s| s.ranges.get(d.range_index)),
+            self.range_caster,
+            (self.range_unit)(guid),
+            dist,
+            mods,
+        )
+    }
+}
+impl SpellState {
+    fn refused_stage(
+        &mut self,
+        id: u32,
+        reason: u8,
+        arg: Option<u32>,
+        ctx: &CastContext<'_>,
+        at_arm: bool,
+        commands: &Sender<ClientCommand>,
+    ) -> CastStage {
+        if self.auto_repeat.0 == Some(id) && reason != 0x17 {
+            self.cancel_repeat_on(ctx.caster.guid, commands);
+        }
+        self.report_line(id, reason, arg);
+        CastStage::Refused {
+            spell_id: id,
+            reason,
+            arg,
+            reaches: (ctx.report_reaches)(id, reason, arg),
+            at_arm,
+        }
+    }
+    pub(crate) fn start_attempt(
+        &mut self,
+        id: u32,
+        on_self: bool,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        if !ctx.permitted {
+            return None;
+        }
+        let def = ctx.def(id);
+        if def.is_some_and(|d| d.effects[0] == benilla_formats::SPELL_EFFECT_TRADE_SKILL) {
+            self.emit(SpellEffect::Boundary("profession opener"));
+            return None;
+        }
+        if ctx.caster.fields.is_dead_or_ghost()
+            && def.is_none_or(|d| d.attributes & benilla_formats::ATTR_CASTABLE_WHILE_DEAD == 0)
+        {
+            return Some(self.refused_stage(id, 0x13, None, ctx, false, commands));
+        }
+        if def.is_some_and(|d| d.is_melee_auto_attack()) {
+            return Some(CastStage::AttackToggle);
+        }
+        if ctx.loot_guid.is_some_and(|g| g != 0) {
+            if let Some(reason) = def.and_then(|d| match d.effects[0] {
+                99 => Some(0x82),
+                127 => Some(0x83),
+                53 | 54 | 92 => Some(0x61),
+                _ => None,
+            }) {
+                return Some(self.refused_stage(id, reason, None, ctx, false, commands));
+            }
+        }
+        if self.slot().map(Inflight::spell_id) == Some(id) {
+            return None;
+        }
+        self.stop_targeting(commands);
+        if self
+            .slot()
+            .is_some_and(|s| !matches!(s, Inflight::Strike(_)))
+        {
+            return Some(self.refused_stage(id, 0x61, None, ctx, false, commands));
+        }
+        if let Some(d) = def {
+            if let Some((reason, arg)) = (ctx.inventory_refusal)(d) {
+                return Some(self.refused_stage(id, reason, arg, ctx, false, commands));
+            }
+            if d.ranged_slot()
+                && !(ctx.caster.fields.player_visible_item_entry(17).is_some()
+                    && ctx.caster.fields.player_visible_item_flags(17) & 1 == 0)
+            {
+                return Some(self.refused_stage(id, 0x18, None, ctx, false, commands));
+            }
+            if d.needs_combo_points() && ctx.caster.fields.player_combo_points().unwrap_or(0) == 0 {
+                return Some(self.refused_stage(
+                    id,
+                    if ctx.caster.fields.unit_class() == Some(4) {
+                        0x46
+                    } else {
+                        0x12
+                    },
+                    None,
+                    ctx,
+                    false,
+                    commands,
+                ));
+            }
+        }
+        let a = Attempt {
+            spell_id: id,
+            now,
+            on_self,
+            attack_guid: ctx.selected(Attempt {
+                spell_id: id,
+                now,
+                on_self,
+                attack_guid: None,
+                control_lost: ctx.objects.control_lost,
+                fill: 0,
+                word: 0,
+                initial: Target::Implicit,
+            }),
+            control_lost: ctx.objects.control_lost,
+            fill: 0,
+            word: def.map_or(0, targeting::cast_target_mask),
+            initial: Target::Implicit,
+        };
+        if def.is_some_and(|d| d.initiates_combat()) && !ctx.engaged {
+            return Some(CastStage::AttackPick(a));
+        }
+        self.attempt_after_pick(a, ctx, commands)
+    }
+    /// Resume after the owning source attack validator, with the selected GUID
+    /// and all descriptors re-read by the host at this actual signal point.
+    pub(crate) fn attempt_after_pick(
+        &mut self,
+        mut a: Attempt,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+    ) -> Option<CastStage> {
+        a.attack_guid = ctx.selected(a);
+        let def = ctx.def(a.spell_id);
+        let leg = ctx.resolve(a, a.word, a.spell_id, true, &self.modifiers, true);
+        a.initial = leg;
+        if let Target::Refused(r) = leg {
+            return Some(self.refused_stage(a.spell_id, r, None, ctx, false, commands));
+        }
+        if let (Some(d), Target::Unit(g) | Target::Partial { unit: g, .. }) = (def, leg) {
+            if Some(g) == ctx.selected(a) {
+                if let Some(r) = ctx.range_refusal(d, g, &self.modifiers) {
+                    return Some(self.refused_stage(a.spell_id, r, None, ctx, false, commands));
+                }
+            }
+        }
+        if self.cooldowns.not_ready(a.spell_id, 0, 0, def, a.now) {
+            if let Some(repeat) = self
+                .auto_repeat
+                .0
+                .filter(|id| ctx.def(*id).is_some_and(|d| d.casting_cancels_autorepeat()))
+            {
+                let _ = commands.send(ClientCommand::CancelCast { spell_id: repeat });
+                self.cancel_repeat_on(ctx.caster.guid, commands);
+            }
+            return Some(self.refused_stage(a.spell_id, 0x3c, None, ctx, false, commands));
+        }
+        if let Some(d) = def {
+            let avail = if (d.power_type as i32) < 0 {
+                ctx.caster.fields.unit_health().unwrap_or(0)
+            } else {
+                ctx.caster
+                    .fields
+                    .unit_power(d.power_type as u8)
+                    .unwrap_or(0)
+            };
+            if (avail as i32)
+                < power::power_cost_at(d, ctx.caster.fields, ctx.level, &self.modifiers)
+            {
+                return Some(self.refused_stage(a.spell_id, 0x4d, None, ctx, false, commands));
+            }
+        }
+        let cast_time = def.map_or(0, |d| {
+            ctx.spells.map_or(0, |s| {
+                s.cast_time_ms(d, Some(ctx.caster.fields), ctx.level, &self.modifiers)
+            })
+        });
+        let form = ctx
+            .spells
+            .and_then(|s| {
+                s.forms
+                    .get(&u32::from(ctx.caster.fields.unit_shapeshift_form()))
+            })
+            .is_some_and(|f| f.is_stance());
+        let inputs = validator::SpellInputs {
+            cast_time_ms: cast_time,
+            form_is_stance: form,
+            standing: ctx.standing,
+            knows: ctx.knows,
+            pet_learn: ctx.pet_learn,
+        };
+        let mut scan = |aura_type| {
+            def.map_or_else(benilla_formats::CcExemption::default, |d| {
+                benilla_formats::cc_exemption(
+                    d,
+                    ctx.caster.fields.unit_aura_ids(),
+                    aura_type,
+                    |id| ctx.def(id),
+                )
+            })
+        };
+        if let Some(r) = validator::caster_refusal(def, &ctx.caster, &inputs, &mut scan) {
+            if let Some(line) = r.line {
+                self.emit(SpellEffect::Line(line));
+            }
+            return r
+                .report
+                .map(|r| self.refused_stage(a.spell_id, r.reason, r.arg, ctx, false, commands));
+        }
+        self.pending.fill_record();
+        self.pending.fill_record_spell(a.spell_id);
+        self.pending.fill_record_item(None);
+        self.pending.set_record_send(CastSend {
+            spell_id: a.spell_id,
+            commit: CastCommit::Spell,
+            packet: ClientCommand::CastSpell {
+                spell_id: a.spell_id,
+                target: None,
+            },
+        });
+        self.push(
+            a.spell_id,
+            if def.is_some_and(|d| d.on_next_swing()) {
+                Held::Strike
+            } else {
+                Held::Cast {
+                    item_flags: None,
+                    item: None,
+                }
+            },
+        );
+        a.fill = self.pending.fills();
+        if a.word != 0 {
+            Some(CastStage::Pushed(a))
+        } else {
+            self.targeting.arm_word(a.spell_id, CastCommit::Spell, 0);
+            self.emit(SpellEffect::Changed);
+            Some(CastStage::Arm(a))
+        }
+    }
+    pub(crate) fn resume(
+        &mut self,
+        stage: CastStage,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+    ) -> Option<CastStage> {
+        match stage {
+            // The actual Selection/Attack host consumes this continuation. No
+            // pending record is filled and no CastSpell packet/GCD is created.
+            CastStage::AttackToggle => None,
+            CastStage::AttackPick(a) => self.attempt_after_pick(a, ctx, commands),
+            CastStage::Pushed(a) => {
+                let commit = self
+                    .pending
+                    .record_send()
+                    .map_or(CastCommit::Spell, |s| s.commit);
+                self.targeting
+                    .arm_word(self.pending.record_spell(), commit, a.word);
+                self.emit(SpellEffect::Changed);
+                Some(CastStage::Arm(a))
+            }
+            CastStage::Arm(a) => {
+                let refilled = self.pending.fills() != a.fill;
+                let (record, word) = match (self.targeting.pending(), refilled) {
+                    (Some((id, _, word)), true) => (id, word),
+                    (Some((_, _, word)), false) => (a.spell_id, word),
+                    (None, false) if a.word == 0 => (a.spell_id, 0),
+                    (None, _) => return Some(CastStage::Send(a)),
+                };
+                let leg = ctx.resolve(
+                    a,
+                    word,
+                    record,
+                    self.pending.record_send().is_some(),
+                    &self.modifiers,
+                    true,
+                );
+                match leg {
+                    Target::Implicit => Some(CastStage::Send(a)),
+                    Target::Parked(g) => {
+                        self.pending.bind_target(g);
+                        Some(CastStage::Send(a))
+                    }
+                    Target::Unit(g) => {
+                        if let Some(d) = ctx.def(record).filter(|_| refilled || leg != a.initial) {
+                            if let Some(r) = ctx.range_refusal(d, g, &self.modifiers) {
+                                let standing = self.targeting.take_word();
+                                self.report_line(record, r, None);
+                                return Some(CastStage::RangeRefused {
+                                    attempt: a,
+                                    record,
+                                    word,
+                                    reason: r,
+                                    reaches: (ctx.report_reaches)(record, r, None),
+                                    standing,
+                                });
+                            }
+                        }
+                        self.bind_unit(record, g);
+                        Some(CastStage::Send(a))
+                    }
+                    Target::Partial { unit, word } => {
+                        let inslot = self.slot().map(Inflight::spell_id) == Some(a.spell_id);
+                        self.pending.clear_if(a.spell_id);
+                        if inslot {
+                            self.targeting.hold_slot();
+                        }
+                        self.pending.hold_target(unit, 2);
+                        self.targeting.narrow(word);
+                        self.emit(SpellEffect::Changed);
+                        None
+                    }
+                    Target::Cursor(word) => {
+                        if !refilled {
+                            let inslot = self.slot().map(Inflight::spell_id) == Some(a.spell_id);
+                            self.pending.clear_if(a.spell_id);
+                            self.targeting
+                                .enter_as(a.spell_id, CastCommit::Spell, word, inslot);
+                        }
+                        self.emit(SpellEffect::Changed);
+                        None
+                    }
+                    Target::Item(g) => {
+                        self.pending.set_record_send(CastSend {
+                            spell_id: record,
+                            commit: CastCommit::Spell,
+                            packet: ClientCommand::CastSpellItem {
+                                spell_id: record,
+                                item_guid: g,
+                            },
+                        });
+                        self.targeting.clear();
+                        self.emit(SpellEffect::Changed);
+                        Some(CastStage::Send(a))
+                    }
+                    Target::Refused(r) | Target::RefusedAtArm(r) => {
+                        self.targeting.clear();
+                        Some(self.refused_stage(a.spell_id, r, None, ctx, true, commands))
+                    }
+                }
+            }
+            CastStage::Send(mut a) => {
+                self.targeting.hide();
+                let Some(send) = self.pending.record_send().cloned() else {
+                    self.emit(SpellEffect::Changed);
+                    return None;
+                };
+                if commands.send(send.packet).is_err() {
+                    self.emit(SpellEffect::SendFailed("CastSpell"));
+                }
+                if send.spell_id != a.spell_id {
+                    a.attack_guid = None;
+                }
+                if let Some(me) = ctx
+                    .caster
+                    .guid
+                    .filter(|&me| (ctx.precast_resolves)(me, send.spell_id))
+                {
+                    self.set_precast(me, send.spell_id, ctx.def(send.spell_id));
+                }
+                self.emit(SpellEffect::Changed);
+                Some(CastStage::Sent {
+                    attempt: a,
+                    spell_id: send.spell_id,
+                })
+            }
+            CastStage::Sent {
+                attempt: a,
+                spell_id,
+            } => {
+                if let Some(d) = ctx.def(spell_id) {
+                    self.cooldowns
+                        .start_gcd(spell_id, d, a.now, &self.modifiers);
+                    if d.ranged_attack() {
+                        self.emit(SpellEffect::Boundary("ranged sheath stance"));
+                    }
+                    if d.auto_repeat() {
+                        self.auto_repeat.0 = Some(spell_id);
+                        self.emit(SpellEffect::AutoRepeat(true));
+                        return Some(CastStage::AutoRepeatStop {
+                            attempt: a,
+                            spell_id,
+                        });
+                    }
+                }
+                Some(CastStage::AttackTail(a))
+            }
+            CastStage::AutoRepeatStop { attempt, spell_id } => {
+                if self.slot().map(Inflight::spell_id) == Some(spell_id) {
+                    self.pop();
+                }
+                Some(CastStage::AttackTail(attempt))
+            }
+            CastStage::RangeRefused {
+                attempt,
+                record,
+                word,
+                reason,
+                reaches,
+                standing,
+            } => {
+                self.report_tail(record, reason, false, reaches, commands);
+                self.targeting.restore_word(standing);
+                let fallback = ctx.resolve(
+                    attempt,
+                    word,
+                    record,
+                    self.pending.record_send().is_some(),
+                    &self.modifiers,
+                    false,
+                );
+                match fallback {
+                    Target::Unit(g) => {
+                        self.bind_unit(record, g);
+                        Some(CastStage::Send(attempt))
+                    }
+                    Target::Cursor(word) => {
+                        let in_slot = self.slot().map(Inflight::spell_id) == Some(record);
+                        self.pending.clear_if(record);
+                        self.targeting
+                            .enter_as(record, CastCommit::Spell, word, in_slot);
+                        self.emit(SpellEffect::Changed);
+                        None
+                    }
+                    Target::Refused(r) | Target::RefusedAtArm(r) => {
+                        self.targeting.clear();
+                        Some(self.refused_stage(attempt.spell_id, r, None, ctx, true, commands))
+                    }
+                    Target::Partial { unit, word } => {
+                        self.pending.hold_target(unit, 2);
+                        self.targeting.narrow(word);
+                        self.emit(SpellEffect::Changed);
+                        None
+                    }
+                    _ => Some(CastStage::Send(attempt)),
+                }
+            }
+            CastStage::CursorSend { now } => {
+                self.targeting.hide();
+                // SendCast reads the completed record after the bind's listeners. A cancel
+                // can have removed its caster, or a nested attempt can have refilled it.
+                let send = self.pending.record_send().cloned()?;
+                if commands.send(send.packet).is_err() {
+                    self.emit(SpellEffect::SendFailed("cursor cast"));
+                }
+                if let Some(caster) = send.commit.unit_caster() {
+                    // The pet bar's TryCast/UnitSent owner is outside this ordinary-player
+                    // ladder; never synthesize a player precast or GCD for that caster.
+                    self.emit(SpellEffect::Boundary("unit caster send tail"));
+                    let _ = caster;
+                    return None;
+                }
+                if let Some(me) = ctx
+                    .caster
+                    .guid
+                    .filter(|&me| (ctx.precast_resolves)(me, send.spell_id))
+                {
+                    self.set_precast(me, send.spell_id, ctx.def(send.spell_id));
+                }
+                self.emit(SpellEffect::Changed);
+                Some(CastStage::CursorSent {
+                    spell_id: send.spell_id,
+                    now,
+                })
+            }
+            CastStage::CursorSent { spell_id, now } => {
+                let def = ctx.def(spell_id);
+                // Source CursorSent pops before its GCD and does not arm auto-repeat,
+                // switch sheath or run the TryCast attempt's attack tail.
+                if def.is_some_and(|d| d.auto_repeat())
+                    && self.slot().map(Inflight::spell_id) == Some(spell_id)
+                {
+                    self.pop();
+                }
+                if let Some(d) = def {
+                    self.cooldowns.start_gcd(spell_id, d, now, &self.modifiers);
+                }
+                None
+            }
+            CastStage::CursorRangeRefused {
+                spell_id,
+                commit,
+                word,
+                in_slot,
+                shown,
+                reason,
+                reaches,
+            } => {
+                self.report_tail(spell_id, reason, false, reaches, commands);
+                // Source merge deliberately re-arms a range-failed cursor that its report
+                // cancelled, keeping the pre-click mode and slot hold. A listener's still
+                // active word stands; the outer bind must not overwrite that word.
+                if !self.targeting.active() {
+                    if in_slot {
+                        let strike = match self.slot() {
+                            Some(Inflight::Strike(id)) => Some(id),
+                            _ => None,
+                        };
+                        self.queued.push(strike, None);
+                    }
+                    self.targeting.enter_as(spell_id, commit, word, in_slot);
+                    if !shown {
+                        self.targeting.hide();
+                    }
+                    let mask = self.pending.record_mask();
+                    self.pending.fill_record();
+                    self.pending.restore_mask(mask);
+                    self.pending.fill_record_item(commit.item_guid());
+                }
+                None
+            }
+            CastStage::AttackTail(_) => Some(CastStage::Returned),
+            CastStage::Returned => {
+                self.emit(SpellEffect::Changed);
+                None
+            }
+            CastStage::Refused {
+                spell_id,
+                reason,
+                arg: _,
+                reaches,
+                at_arm,
+            } => {
+                self.report_tail(spell_id, reason, false, reaches, commands);
+                if at_arm {
+                    self.emit(SpellEffect::Changed);
+                }
+                None
+            }
+        }
+    }
+    /// `SpellCanTargetUnit` / the world-hover unit leg. The bind and hover share the
+    /// exact ordered relation arms, followed by the inclusive min/max range test.
+    pub(crate) fn can_target_cursor(&self, guid: u64, ctx: &CastContext<'_>) -> bool {
+        let Some((id, commit, word)) = self.targeting.pending() else {
+            return false;
+        };
+        if !self.pending.has_caster()
+            || !self.targeting.wants_unit()
+            || commit.unit_caster().is_some()
+            || ctx.objects.object(guid).is_none()
+        {
+            return false;
+        }
+        (ctx.unit_bind)(ctx.def(id), word, guid).is_some()
+            && ctx
+                .def(id)
+                .is_none_or(|d| ctx.range_refusal(d, guid, &self.modifiers).is_none())
+    }
+
+    /// BindTarget's real unit arm for `SpellTargetUnit` and a world click. The host
+    /// consumes an active cursor's click even when this returns None (refused bind,
+    /// partial word, or permission failure), so the player's selection never moves.
+    pub(crate) fn bind_cursor(
+        &mut self,
+        guid: u64,
+        permitted: bool,
+        ctx: &CastContext<'_>,
+        _commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        let (id, commit, word) = self.targeting.pending()?;
+        if !permitted || !self.pending.has_caster() || ctx.objects.object(guid).is_none() {
+            return None;
+        }
+        // Unit caster relations/range must be supplied by that caster's actual owner,
+        // not by this player's context. Pet TryCast is not admitted by this ladder.
+        if commit.unit_caster().is_some() {
+            self.emit(SpellEffect::Boundary("unit caster cursor bind"));
+            return None;
+        }
+        let rest = (ctx.unit_bind)(ctx.def(id), word, guid)?;
+        let range = ctx
+            .def(id)
+            .and_then(|d| ctx.range_refusal(d, guid, &self.modifiers));
+        if rest != 0 && range.is_none() {
+            // Source partial BindTarget is deliberately silent: no Changed and no send.
+            self.pending.hold_target(guid, 0x0002);
+            self.targeting.narrow(rest);
+            return None;
+        }
+        if let Some(reason) = range {
+            let in_slot = self.slot().map(Inflight::spell_id) == Some(id);
+            let shown = self.targeting.shown();
+            self.report_line(id, reason, None);
+            return Some(CastStage::CursorRangeRefused {
+                spell_id: id,
+                commit,
+                word,
+                in_slot,
+                shown,
+                reason,
+                reaches: (ctx.report_reaches)(id, reason, None),
+            });
+        }
+        self.bind_unit_record(id, commit, guid);
+        Some(CastStage::CursorSend { now })
+    }
+
+    /// An unresolved `SpellTargetUnit(token)` is a source local range report whose
+    /// tail can cancel the cursor, rather than a silent invalid-unit bind.
+    pub(crate) fn cursor_unit_missing(
+        &mut self,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+    ) -> Option<CastStage> {
+        let id = self.targeting.spell()?;
+        Some(self.refused_stage(id, validator::ERR_OUT_OF_RANGE, None, ctx, false, commands))
+    }
+
+    pub(crate) fn bind_unit(&mut self, spell: u32, guid: u64) {
+        let commit = self
+            .targeting
+            .pending()
+            .map_or(CastCommit::Spell, |(_, c, _)| c);
+        self.bind_unit_record(spell, commit, guid);
+    }
+    fn bind_unit_record(&mut self, spell: u32, commit: CastCommit, guid: u64) {
+        if self.targeting.in_slot() == Some(spell) {
+            // A cursor holding this slot already passed ITEM_FLAG_PLAYERCAST at its
+            // original push. Re-own its same actual item without a fabricated template.
+            self.pending.push_cast(spell, None, commit.item_guid());
+        }
+        self.pending.bind_target(guid);
+        let target = if self.pending.record_mask() == 0 {
+            UseItemTarget::Unit(guid)
+        } else {
+            UseItemTarget::Held(
+                HeldTargets {
+                    mask: self.pending.record_mask(),
+                    object: self.pending.record_target().unwrap_or(0),
+                    ..Default::default()
+                }
+                .with(UseItemTarget::Unit(guid)),
+            )
+        };
+        let packet = match commit {
+            CastCommit::Spell => match target {
+                UseItemTarget::Unit(guid) => ClientCommand::CastSpell {
+                    spell_id: spell,
+                    target: Some(guid),
+                },
+                target => ClientCommand::CastSpellTargets {
+                    spell_id: spell,
+                    target,
+                },
+            },
+            CastCommit::Item {
+                bag_index,
+                slot,
+                spell_index,
+                ..
+            } => ClientCommand::UseItem {
+                bag_index,
+                slot,
+                spell_index,
+                target,
+            },
+            CastCommit::Pet { caster } => ClientCommand::PetCastSpell {
+                caster_guid: caster,
+                spell_id: spell,
+                target,
+            },
+        };
+        self.pending.set_record_send(CastSend {
+            spell_id: spell,
+            commit,
+            packet,
+        });
+        self.targeting.clear();
+        self.emit(SpellEffect::Changed);
+    }
+}

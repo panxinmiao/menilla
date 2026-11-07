@@ -14,10 +14,11 @@
     "crates/benilla-app/src/ui_pet/mod.rs": "4b820bd254b5ec0a1c38bae23acb99f14a9603a0ea770a71b33cb58d0665ee17",
     "crates/benilla-app/src/ui_pet/drain.rs": "74025b638c0e715a64de08f47a8dc3fe40ac2f74173b6995f6c22c92ad243d1b",
     "crates/benilla-app/src/ui_pet/net.rs": "9c2cc2631980e3d2d6e64afc17b6273c0332e04a57d90d1cce57c1b6e6a5464a",
-    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde"
+    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde",
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/attack.rs": "b5120c82da358a4f59172edc6b16a74fe361f25562134cb42ffb8e4db24c1a8c",
+    "crates/menilla-app/src/client/attack.rs": "4d6184071f8b3e244f1ee450428072bf261c3583ada12eb52f3a674c8e6b928e",
     "crates/menilla-app/src/client/attack/cast.rs": "d9b93db6d4bce4a4a363831524e6026e52f0687b45922b197cad21d6ceab73a8",
     "crates/menilla-app/src/client/attack/tests.rs": "46e332f5098d5bfff0ccb48ed635961a3c9a4895b9f4df0faeb80308d1c1e68e"
   },
@@ -53,5 +54,12 @@
       "crates/menilla-app/src/client/attack.rs"
     ],
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  },
+  "p6_composition_delta": {
+    "contracts": [
+      "TryCast attack-tail uses the attempt-captured control_lost only; all other StartGate facts use current canonical own descriptors. Ordinary StartAttack continues reading the actual current control lock.",
+      "Native selection seam now borrows actual SpellState through spells::AttackCast. UnboundCast remains an explicit missing-capability fixture/interface, not the installed selection implementation."
+    ],
+    "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
   }
 }

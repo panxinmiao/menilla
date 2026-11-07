@@ -6,6 +6,13 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
+    pub spells: Option<super::actions::Spells>,
+    pub spell_visuals: Option<benilla_formats::SpellVisualCatalog>,
+    pub skill_lines: Option<benilla_formats::SkillLineCatalog>,
+    pub item_displays: Option<benilla_formats::ItemDisplayCatalog>,
+    pub item_sub_classes: Option<benilla_formats::ItemSubClassCatalog>,
+    pub spell_focus: Option<benilla_formats::SpellFocusCatalog>,
+    pub spell_mechanics: Option<benilla_formats::SpellMechanicCatalog>,
     pub create: CharCreateCatalog,
     /// UnitRace preserves an existing row's blank columns, unlike glue's maps.
     pub races: Option<benilla_formats::ChrRaces>,
@@ -18,8 +25,6 @@ pub struct ClientCatalogs {
     pub race_teams: std::collections::HashMap<u8, i8>,
     pub exhaustion: Option<Vec<(u8, String, f64)>>,
     pub chat_channels: benilla_formats::ChatChannelsCatalog,
-    /// The source name/type readers borrow these tables without a spell owner.
-    pub shapeshift_forms: Option<std::collections::HashMap<u32, benilla_formats::ShapeshiftForm>>,
     pub creature_types: Option<benilla_formats::CreatureTypeTable>,
     /// The source installs the family resource only when both original tables load.
     pub pet_families: Option<(
@@ -50,20 +55,38 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            item_displays: benilla_formats::load_item_display_catalog(chain).ok(),
+            item_sub_classes: benilla_formats::load_item_sub_classes(chain).ok(),
+            spell_focus: benilla_formats::load_spell_focus_catalog(chain).ok(),
+            spell_mechanics: benilla_formats::load_spell_mechanic_catalog(chain).ok(),
+            spell_visuals: match benilla_formats::load_spell_visual_catalog(chain) {
+                Ok(catalog) => Some(catalog),
+                Err(error) => {
+                    log::warn!("spell visual tables unavailable; actual precast/kit resolution remains absent: {error:#}");
+                    None
+                }
+            },
+            spells: match super::actions::Spells::load(chain) {
+                Ok(spells) => Some(spells),
+                Err(error) => {
+                    log::warn!("spell tables unavailable; the source absent-resource paths stand: {error:#}");
+                    None
+                }
+            },
+            skill_lines: match benilla_formats::load_skill_line_catalog(chain) {
+                Ok(catalog) => Some(catalog),
+                Err(error) => {
+                    log::warn!(
+                        "skill-line tables unavailable; source General fallback stands: {error:#}"
+                    );
+                    None
+                }
+            },
             races: match benilla_formats::load_chr_races(chain) {
                 Ok(rows) => Some(rows),
                 Err(error) => {
                     log::warn!(
                         "ChrRaces.dbc unavailable; live race identity stays absent: {error:#}"
-                    );
-                    None
-                }
-            },
-            shapeshift_forms: match benilla_formats::load_shapeshift_forms(chain) {
-                Ok(rows) => Some(rows),
-                Err(error) => {
-                    log::warn!(
-                        "SpellShapeshiftForm.dbc unavailable; live creature type has no form override: {error:#}"
                     );
                     None
                 }

@@ -1,0 +1,70 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Basic native server-combat animation publication: real visual-row precast gate, keyed cast/channel holds and cast-kit one-shots, actual Engaged input, packet Swing requests with hit-info intact, source M2-key-held melee consequences. Complete spell FX/audio/combat log and weapon/sheath owners remain explicit typed boundaries.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90",
+    "crates/benilla-app/src/creature_anim/precast.rs": "056af14a9cfec619778766ef14209a264ec9a18d7ecf3327e3dce16bd0a3feab",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830",
+    "crates/benilla-app/src/creature_anim/impact.rs": "bdc0ec2400474fc5f0dcee13c4df2433b9bb2f5dc70f8c73bdf9101d10925063",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/creature_anim/driver.rs": "30d988dad1296b89cd65a01cc7cdc016388ca2bad8c77716f0e7672ff1b35121",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863",
+    "crates/benilla-protocol/src/messages/attack.rs": "f83b0f94a490f8c4acccdadd2e3bad9eddc4202df001260453f2e35de17ab516",
+    "crates/benilla-app/src/spell/report.rs": "add83bd822d8e7ae95d1e5c9edee2fa386957eb7a40ff85f67925ff46a9f05c0",
+    "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_presentation.rs": "d10f47d0906bb45c74fa994a7b1f6b71a1d019db928adbad653c7e6be5fe366f",
+    "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "4362f8e17bd0e2d212affd5a7ffe5a3c6adf5e920d6e418394b5e5e87a770627",
+    "crates/menilla-world/src/presentation/actors/world.rs": "fdc00c27bf13261d863107326b6311be9b1a59395d581f9618f8e4a18ec8a854",
+    "crates/menilla-world/src/runtime/source_creature_animation.rs": "8ad93daca38a473e93ac7dd0083b514f73665474d37b32499a0c7c0f9016c6c1"
+  },
+  "interface": {
+    "precast_resolves": "Borrow actual ObjectWorld kind plus actions::Spells and SpellVisualCatalog; accept only a live unit and an effective authored VisualStages row, including exact Attributes&2 ranged fallback. A positive precast animation is not required for the logical source precast word.",
+    "ranged_weapon_visual": "Read NPC virtual slot2 or player visible item entry17; borrow an actual held ItemInfo lookup and ItemDisplayCatalog. No new item cache and no weapon-name heuristic.",
+    "CombatPresentation.spell_effect": "Consume PrecastStart, explicit local AbortCasting and Go at their actual source effect positions, with optional real weapon visual and current auto-repeat spell. PrecastEnd is the logical +0xc8c write and does not masquerade as visual failure. AbortCasting from actual cancel_reaping reaps its keyed visual hold before a server echo. Absence of real spell/visual catalogs declines this presenter.",
+    "CombatPresentation.event": "Receive actual AttackerState/AttackStop, FailedOther/CastResult failure and original SpellGo/SpellChainTargets packets. Original full targets/misses/ammo/locations are preserved as typed FX debt rather than reduced to guessed impacts.",
+    "CombatPresentation.frame": "Borrow canonical objects, actual AttackState engaged word, spell/visual tables and current NameCache. Poll UNIT_CHANNEL_SPELL, consume requests once, preserve keyed hold and source CreatureRecord.type_flags&8 wound refusal, return ActorCombatFrame. Owns no cast duration, HP, movement or spell progression.",
+    "WorldView.animate_client_actor_combat": "Before Engine.update, pass original source Request sequence and CastHold to existing SourceCreatureAnimation. Return actual source selected clips and animation-start serial. Player weapon classes/subclasses borrow actual ClientActors.items by visible slots15/16/17; NPCs read original virtual-item fields and both obey disarm.",
+    "WorldView.drain_client_actor_combat_events": "After Engine.update/AfterAnimation, drain the existing source base/overlay marker crossings. Pass each actual marker to CombatPresentation.marker; it never substitutes a wall-clock timer or receive-time hit.",
+    "PresentationDebt": "Actual kit begin/reap/sound hold/sheath facts, raw melee impacts/defense/whiff slowdown and full GO/chain FX packets. A consumer must bind these or keep them observable as unbound. A typed debt is not successful FX/audio/combat-chat feedback.",
+    "SourceCreatureAnimation.queue_request": "Narrow shared capability: route an actual source Request into the existing source transaction, preserving swing hit-info for offhand/suppress flags. Wounds use the established last-melee/last-spell lanes. Legacy fixed-melee callers retain their original API.",
+    "legacy_actor_api": "ActorMotionFrame remains movement/walk_speed/dt. Existing animate_client_actor delegates a default combat frame and preserves its historical descriptor combat-flag behavior; the native combat path supplies true Engaged separately."
+  },
+  "contracts": [
+    "Source START stops prior hold sound/kit and installs only a positive precast animation. An effective row with no positive animation still resolves the logical precast; no made-up hold clip or cast timer is added. START+GO in one drain applies sequentially and cannot leave an instant hold stuck.",
+    "GO reaps only its matching hold unless channelled while UNIT_CHANNEL_SPELL remains nonzero. The actual running auto-repeat spell is reaped independently. A positive/zero cast-kit animation is a source one-shot (8..10 uses the wound lane); channel is descriptor-polled and uses no ranged fallback.",
+    "Received held-attacker swings retain one pending record and source hit-info. Source Request selects offhand on bit0x4 and suppresses animation on bit0x10000; no bit is replaced by a hardcoded zero. Receiving a packet does not dispatch held victim feedback.",
+    "Actual $AH0..$AH3 or $CAH consumes the one pending record; $HIT does not. $CPP defends once, owes the real defense and clears HitInfo&2 for dodge/parry/block/deflect before impact. The hit record belongs to the attacker, not a particular clip identity, matching source superseding-animation behavior.",
+    "Superseding held swing and AttackStop flush the old record as text-only; destruction/release drops presentation memory without fabricating full feedback. Canonical allocation rejects stale object reuse. Unresolved attacker with held non-lootable victim takes the original immediate-dispatch branch.",
+    "Lootable victims suppress full dispatcher consequences. Whiff slowdown remains its own typed consequence outside that gate. Melee wounds queue only on a full real impact with hit-info bit2; no HP delta is a wound producer, and packet damage never writes canonical health.",
+    "Visual per-entity hold/channel/request memory clears on Released: source Kept::Body retains descriptor/movement facts but not CastHold or the old per-entity channel polling local. Re-entered channel re-arms from its actual field; unrelated process aura durations remain owned by Auras.",
+    "SpellEffect::Chain is the modal-next-spell continuation and is not mislabeled as a beam. Actual visual chain targets come only from the original SpellChainTargets packet.",
+    "Actual cancel_reaping emits AbortCasting only for a held player record caster, nonzero record spell and no AttributesEx&4 keep flag. The presenter consumes that explicit edge, rather than clearing every logical PrecastEnd (which would break channel/GO ownership)."
+  ],
+  "validation": {
+    "static": "rustfmt +1.98.1 --edition2021 --config skip_children=true and scoped git diff --check passed. No Cargo/commit by this agent.",
+    "cpu": "Source fade correctly retires a moving hold-less loop before accepted-action reporting. Fixture now has one complete ID directory and finite117/53 versus held-loop52; all original hit-info, hold/release and AcceptedOneShot assertions retained. Focused rerun pending.",
+    "native_gpu": "Basic combat presentation behavior is checked by 7 canonical tests; real mixer request/clock scope awaits rerun.",
+    "fixture_correction": "Only cfg(test) data changed after app gate. PreparedAnimations consumes the complete source_animation_selection directory. New offhand117 and release53 must be finite one-shots; marking them as hold-less loops invokes the source moving-loop release immediately. Runtime hit-info, transition/fade law and AcceptedOneShot report remain unchanged."
+  },
+  "remaining_boundaries": [
+    "Actual kit models, missile flights/releases/arrivals, world/attached effects, kit sounds/loops, chain beams, weapon trails and camera shakes are represented by real kit/packet debts until complete world/audio consumers bind them. The owner does not play fake instant projectile impacts.",
+    "Defense animations and whiff half-speed response remain typed debt unless their world driver consumers are bound; basic swing animation and impact-key timing do not establish full combat feedback. MeleeImpact displayed/feedback wording and combat lines belong to the separate exact combat/UI owner.",
+    "The existing source animation kernel retains its own original extraction provenance; this mechanism does not silently repin every driver/selector law. Mounted rider routing, complete sheath ceremony/weapon attachment state and other pre-existing unsupported native driver branches are not completed by queue_request.",
+    "Player weapon animation facts use the actual received ItemInfo cache already owned by ClientActors. Missing item/display data yields source absence, not an invented weapon visual. Full item-query/inventory owner completeness remains separate.",
+    "Aura body-node data/pins/rates are accepted by ActorCombatFrame and the existing driver; complete source aura kit/pin lifecycle and alpha/tint material publication are not established merely by exposing those fields.",
+    "No game damage/cast/swing timer, duplicate mutable descriptor or avatar position, source benilla-* edits, new engine system, MPQ writes, external server/account probe or full-client-parity claim is included."
+  ],
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/runtime/source_creature_animation.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
+  }
+}

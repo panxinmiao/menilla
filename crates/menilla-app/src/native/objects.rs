@@ -31,6 +31,13 @@ pub(super) struct Presentation<'a> {
     pub loading: bool,
 }
 impl WorldHost for Presentation<'_> {
+    fn caster_outdoors(&self, objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
+        let guid = objects.active_player()?;
+        if objects.mover() != Some(guid) {
+            return None;
+        }
+        self.motion?.caster_outdoors(guid, objects.object(guid)?)
+    }
     fn world_loaded(&mut self, _: &control::WorldDestination) {
         self.loading = true;
         if let Some(world) = self.world.take() {

@@ -21,9 +21,9 @@
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
     "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
-    "crates/menilla-world/src/presentation/actors.rs": "e6e0c3433a8756099a84bc3e4273a90eb387c616758800cb4b91b2aec95de003",
+    "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
     "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
-    "crates/menilla-world/src/presentation/actors/world.rs": "6900ee34ac2dc4ba6b2d39be3c577317231be712ff82cecc4a679db2dd7458c9",
+    "crates/menilla-world/src/presentation/actors/world.rs": "fdc00c27bf13261d863107326b6311be9b1a59395d581f9618f8e4a18ec8a854",
     "crates/menilla-world/src/presentation/actors/collision.rs": "00deac6d1a7d012e3170fb1fd6cdf216f7721478d0d43fca2a8f50240919f843",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "8e7cfef52d7fae1158466f804056e8ba6faf0b4aa2220a2ea5a530a5e0632195",
@@ -67,5 +67,13 @@
       "crates/menilla-world/src/presentation/actors.rs"
     ],
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  },
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
   }
 }

@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Only canonical descriptor inventory counts, spell equipment/ammo/reagent rungs and their real item-template dependency; no inventory simulation, equip/use UI or saved-query persistence.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_items/mod.rs": "06b18af0365c710692ea838608c4cb4513a9f0758fc758e793eda78b50840787",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/spell/usable.rs": "b456a47c22188e85b438860b16796596375947f4bb5dc6e97ffe79cd0bf6d454",
+    "crates/benilla-app/src/items.rs": "05144292405393ab26dedf9773a31a7aedd4168be279eec60c0165115a206f4d",
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/casting_inventory.rs": "6c7922047ae54c432847639ee52ffc537b8a8e9edb3d7bc50e441538e8c7381f",
+    "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
+    "crates/menilla-app/src/client/casting_inventory/tests.rs": "043c9693a35c6edacbc92584fd4a9db3079b605a0298463f9b1bf05da42e1bda",
+    "crates/menilla-app/src/client/casting_inventory/walk.rs": "1262c0446aa124d82442c28372fa4ac80137a0143a637ac9a43a4b445074f99c"
+  },
+  "contracts": [
+    "Inventory walk retains equipment, each equipped bag then contents, backpack, optional bank, keyring order and actual broken/wrapped/deprecated gates. Missing objects never become fabricated inventory copies. Counts wrap like the source dword sum.",
+    "Totem tools are checked before reagent stacks. A spell with no such requirement naturally passes.",
+    "Equipment searches all 23 source equipment/bag seats, respecting hand masks, disarm, broken/deprecated records and source benefit of doubt for an unresolved object/template. Ammo type requires the actual matching carried projectile; thrown subclass flags bypass ammo.",
+    "Template reads use the P5 source QueryCache Ask policy. Actual ItemTemplate packets replace/refuse records; item CreateHook asks the template. No uniform successful inventory_refusal placeholder is supplied.",
+    "Callback registrations retain order and source dedupe policy. ItemTemplate status-zero remains known=false with no invented record. Source ShowItemCastFailure runs for both record and refusal: native callback redisplays with Ask::Read and the real UNKNOWN-item fallback, does not retry the refused query and does not pop the cast slot.",
+    "IsEquippedAction borrows the original find_item equipment-only walker, independent of stack_count; broken/deprecated/wrapped and missing-object gates are shared with cast inventory facts."
+  ],
+  "validation": {
+    "static": "rustfmt 1.98.1 edition2021 skip_children and scoped diff-check passed; central Cargo is root-owned.",
+    "selector": "client::casting_inventory::tests (7 actual descriptor/cache/requirement behavior tests)"
+  },
+  "remaining_boundaries": [
+    "Complete item-use/equip/bind/UI, saved item cache, countdowns and full record-owner callback inventory are separate nodes.",
+    "Full original Item RefusalWalk dynamic callback-tail/mark extension remains a distinct owner. The native narrow failure callback handles both ready and refused records through the source formatter (including UNKNOWN), without claiming a cast-slot pop or successful item acquisition."
+  ]
+}

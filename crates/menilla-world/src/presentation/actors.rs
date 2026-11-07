@@ -6,6 +6,8 @@ use myth::prelude::*;
 use std::collections::BTreeMap;
 
 mod collision;
+mod combat;
+pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub mod picking;
 pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
 #[cfg(all(test, not(target_arch = "wasm32")))]

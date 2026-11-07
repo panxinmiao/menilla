@@ -1,0 +1,184 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P6 delta only: native shared-owner composition, synchronous TryCast/action/attack host settlement, packet/field/arrival places, cast failure display, combat feedback and game clock. Existing P0-P5 portions retain their own provenance; this is not a repin of their whole algorithms.",
+  "hash_status": "Initial host freeze. Parent refreshes adapted hashes after final integration and records actual central gate results; this draft asserts no gate pass.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/combat_log/feedback.rs": "8b9f6882baa0a2eeba31843cfc501fc8ee9a3e2289bca5f95670116231cd8ce0",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/net/game_time.rs": "a09668581eacca6925a9f0bc83d599979c7b223e13353b3ace5a2a4ebfc8d2e6",
+    "crates/benilla-app/src/net/handlers.rs": "17ddab9ce61f6d34d69ec407cc60ce71f98d2daa781f2e076bc6020389a85d20",
+    "crates/benilla-app/src/player/controller.rs": "2ba292f22ff5e1cafbbe380977c431d5b7a7e2428f9012bd69c801c9e137a5f2",
+    "crates/benilla-app/src/player/press.rs": "3e384674d00a80593b37893146f27d6015fda1fa65c53f91a8dde9313caf5383",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/spell/bind_gates.rs": "12f5e192e8edbb51963a42d298844a59767b4b2e61d32a4dc6f72f069f62e558",
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
+    "crates/benilla-app/src/spell/cast_target.rs": "c72dcab5ec57e8b7f7dea46c71458c0e270ac211eb9cb608e18ef68a19883923",
+    "crates/benilla-app/src/spell/group_relation.rs": "0ad476b68453310e1596cb88b237e142ea3ed0a71d6bc25f46d354fd25030d49",
+    "crates/benilla-app/src/spell/known.rs": "d40fe32bd5d134677ba9f32d507c3b408f503dbf0a9587ec5216090b32f42f59",
+    "crates/benilla-app/src/spell/level.rs": "c8d02eb31ef26f4472a742b051929c92bfc15ab4a95ebeb36bdf943c74c401b0",
+    "crates/benilla-app/src/spell/mod.rs": "8a39cb8594ce7a9a2b192f5ddb49dc48107090e67e957947229750692e2204fd",
+    "crates/benilla-app/src/spell/range_check.rs": "853c9ac58e44c09036fd3304a2faa1b9bfa3ebc36bd6d296faed68d0a8dcde66",
+    "crates/benilla-app/src/spell/range_units.rs": "61a737969c8e383358d1af989ed31e67559188b86260055c08cbf28315070306",
+    "crates/benilla-app/src/spell/report.rs": "add83bd822d8e7ae95d1e5c9edee2fa386957eb7a40ff85f67925ff46a9f05c0",
+    "crates/benilla-app/src/spell/usable.rs": "b456a47c22188e85b438860b16796596375947f4bb5dc6e97ffe79cd0bf6d454",
+    "crates/benilla-app/src/ui_action/cast_fail.rs": "d3a55f940d8a57fe4dc7e9ee621402d57a57136ecda6f75537375fcb3be28c0f",
+    "crates/benilla-app/src/ui_action/drain.rs": "8982b6c45b04327edd4dc9e1c334a05633618fd15aff5468131a6c7a54c7579c",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/ui_action/mod.rs": "918cb9a2e9b30017687dfd1cf2a217dc4ef2bd2452d02c7421bf6d113841c7bf",
+    "crates/benilla-app/src/ui_action/recount.rs": "7e7c5cd1b6f9ad8dc22d0e0aca94024456b6d6e20df78e4c463e3e914618675d",
+    "crates/benilla-app/src/ui_action/state.rs": "df371ee23b0442b1c9c8594f0e1235a9abcd8e73c1095d5d3cde90d13b2e49b1",
+    "crates/benilla-app/src/ui_cast.rs": "5e23837720907bc24ef53a526b2e57dbb0cccd9e2c855acdd54cf5d946bc97fb",
+    "crates/benilla-app/src/ui_cast/views.rs": "83a30fdfd676808b752d4630a144270ce2821f85b0f449164751a08a3bbd21fa",
+    "crates/benilla-app/src/ui_items/mod.rs": "06b18af0365c710692ea838608c4cb4513a9f0758fc758e793eda78b50840787",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/ui_shapeshift.rs": "02b0791fee013f05b1dc8ba19727cb732ecc0e9361ee37722fe0d693117bf916",
+    "crates/benilla-app/src/ui_spellbook.rs": "37199e9063705ad27d811b2134efc58f1c484c6624939a218f07c127a92cb840",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/cast_fail.rs": "d6e585fb70c5c2cc4aba20f285b32a295986cccb42adc73795412909715bdf17",
+    "crates/menilla-app/src/client/combat.rs": "6ce6a6c5d5c5d6ba7492b805f593ba17bee91c845959be32687dfa58a2049467",
+    "crates/menilla-app/src/client/combat_host.rs": "8c779bcc34ab3993aa1e9e984f1613e21ecbb6251d44767c407a931795626f20",
+    "crates/menilla-app/src/client/combat_lane.rs": "1f6e59efdc53a8234f709f9f1cffcf9d12786156b8a1c8c6e97fa484aa80def2",
+    "crates/menilla-app/src/client/combat_watch.rs": "cf697130f0e752da27f45d4d547847d00357919f1727c80f713b0a6c9876330d",
+    "crates/menilla-app/src/client/game_time.rs": "398640298c40332bf3da75117b69cd28aab28e58e81216544e81259327bbc2b5",
+    "crates/menilla-app/src/client/spell_facts.rs": "2970676a9913f72651450dcd6ab958a3c344cc8cd8183871ec22608e2b01b1be",
+    "crates/menilla-app/src/client/spell_host.rs": "6e74d1838649fa20fa3e64bceb996db69d25c1cc56aa49e239ed805ab934f97d",
+    "crates/menilla-app/src/client/catalogs.rs": "b40697ad826d4c2d0b52fcf97bd2edd2dece194ac6b7ef0825d84cd10c0396f6",
+    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
+    "crates/menilla-app/src/client/mod.rs": "beb664a49e1bc88cb08f0edb8c2fbfb89f5d2c9ef26fda2998a70406add6f4ab",
+    "crates/menilla-app/src/client/relation_host.rs": "fc45509fff212fd5e3d3cd767cbaaff3fa5a647d7d9499968710ad54e3f87600",
+    "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
+    "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0"
+  },
+  "adapted_source_owners": {
+    "crates/menilla-app/src/client/cast_fail.rs": [
+      "crates/benilla-app/src/ui_action/cast_fail.rs"
+    ],
+    "crates/menilla-app/src/client/combat.rs": [
+      "crates/benilla-app/src/ui_action/errors.rs",
+      "crates/benilla-app/src/combat_log/feedback.rs"
+    ],
+    "crates/menilla-app/src/client/combat_host.rs": [
+      "crates/benilla-app/src/script_calls.rs",
+      "crates/benilla-app/src/ui_action/drain.rs"
+    ],
+    "crates/menilla-app/src/client/combat_lane.rs": [
+      "crates/benilla-app/src/net/handlers.rs",
+      "crates/benilla-app/src/ui_world_enter.rs",
+      "crates/benilla-app/src/ui_unit/field_events.rs",
+      "crates/benilla-app/src/field_watch.rs",
+      "crates/benilla-app/src/ui_action/recount.rs",
+      "crates/benilla-app/src/net/objects.rs"
+    ],
+    "crates/menilla-app/src/client/combat_watch.rs": [
+      "crates/benilla-app/src/field_watch.rs",
+      "crates/benilla-app/src/ui_unit/field_events.rs"
+    ],
+    "crates/menilla-app/src/client/game_time.rs": [
+      "crates/benilla-app/src/net/game_time.rs"
+    ],
+    "crates/menilla-app/src/client/spell_facts.rs": [
+      "crates/benilla-app/src/spell/cast_target.rs",
+      "crates/benilla-app/src/spell/range_units.rs",
+      "crates/benilla-app/src/spell/range_check.rs",
+      "crates/benilla-app/src/spell/group_relation.rs",
+      "crates/benilla-app/src/spell/bind_gates.rs",
+      "crates/benilla-app/src/spell/known.rs",
+      "crates/benilla-app/src/spell/level.rs",
+      "crates/benilla-app/src/spell/usable.rs",
+      "crates/benilla-app/src/ui_action/state.rs",
+      "crates/benilla-app/src/player/world_focus.rs"
+    ],
+    "crates/menilla-app/src/client/spell_host.rs": [
+      "crates/benilla-app/src/script_calls.rs",
+      "crates/benilla-app/src/spell/cast_send.rs",
+      "crates/benilla-app/src/spell/cast_target.rs",
+      "crates/benilla-app/src/spell/report.rs",
+      "crates/benilla-app/src/ui_cast.rs",
+      "crates/benilla-app/src/ui_cast/views.rs",
+      "crates/benilla-app/src/ui_spellbook.rs",
+      "crates/benilla-app/src/ui_shapeshift.rs"
+    ],
+    "crates/menilla-app/src/client/catalogs.rs": [
+      "crates/benilla-app/src/ui_action/mod.rs",
+      "crates/benilla-app/src/ui_spellbook.rs",
+      "crates/benilla-app/src/ui_items/mod.rs",
+      "crates/benilla-app/src/ui_action/cast_fail.rs"
+    ],
+    "crates/menilla-app/src/client/host.rs": [
+      "crates/benilla-app/src/script_calls.rs",
+      "crates/benilla-app/src/ui_unit/field_events.rs"
+    ],
+    "crates/menilla-app/src/client/mod.rs": [
+      "crates/benilla-app/src/net/handlers.rs",
+      "crates/benilla-app/src/ui_world_enter.rs",
+      "crates/benilla-app/src/ui_script/lifecycle.rs"
+    ],
+    "crates/menilla-app/src/client/relation_host.rs": [
+      "crates/benilla-app/src/field_watch.rs",
+      "crates/benilla-app/src/ui_unit/field_events.rs"
+    ],
+    "crates/menilla-app/src/client/world/mod.rs": [
+      "crates/benilla-app/src/player/world_focus.rs"
+    ],
+    "crates/menilla-app/src/client/world/motion/control.rs": [
+      "crates/benilla-app/src/player/controller.rs",
+      "crates/benilla-app/src/player/press.rs",
+      "crates/benilla-app/src/spell/mod.rs"
+    ]
+  },
+  "companion_manifests": [
+    "actions/PROVENANCE.json",
+    "spells/PROVENANCE.json",
+    "auras/PROVENANCE.json",
+    "casting_inventory/PROVENANCE.json",
+    "COMBAT-PRESENTATION-PROVENANCE.json",
+    "../../../menilla-assets/src/CASTER-OUTDOORS-PROVENANCE.json",
+    "selection/PROVENANCE.json"
+  ],
+  "contracts": [
+    "SharedState retains one Actions, SpellState, CastingInventory and Auras beside the canonical ObjectWorld/selection/attack owners. Fact readers borrow them again at each source signal point; no local damage, duration or hostility simulation substitutes server facts.",
+    "UseAction and player CastSpell/ByName enter real synchronous TryCast with original may_cast and on_self. Macro CallTail restores the host before each EXECUTE_CHAT_LINE, so each selection change settles before later cast lines.",
+    "InitialSpells supplies the single known spell owner and actual cooldown owner; ActionButtons stays staged until arrival. Arrival replays learns, signals SPELLS_CHANGED, derives existing macro records, then quietly loads slots without SetActionButton. ACTIONBAR_SLOT_CHANGED(0) sees every quiet pair and VM mirror.",
+    "The world-enter cascade refreshes the bar cache without reactive/spell-usable events, then stores/signals bonus offset before aura initialization. The arrival tail writes class-family modifiers after logout/world state, then silently applies later form edits. Reload seeds mirrors without resetting words/counts/pairs.",
+    "Health/power/aura-state/flags/combo/form changes retain separate source watch positions. OnShapeshiftFormChanged emits action state, current spell, then bonus offset; it does not invent UPDATE_SHAPESHIFT_FORM as that handler signal.",
+    "ActualFacts lends source range/relation laws, skill-scaled level, real equipment/reagent/ammo requirements, lost-control exemption, canonical caster pose and explicit outdoors input. Unbound pet/item/GO/location/trade targeting does not become an ordinary player cast.",
+    "Cooldown starts project through the atomic UiClockReading anchor/ui_now. Query time can advance relative to the pair, but never re-anchors to wall time or pairs its sampled anchor with unrelated GetTime.",
+    "Cast report/repeat/ground state changes capture effect/report marks before mutation. Nested listeners settle at the source signal point without draining older outer reports.",
+    "Item-template answers update the real query cache and retain callback registration order. Known action-record answers recount one entry once and revisit each slot after the prior listener, observing Lua rewrites to later slots. Tool/reagent failure callbacks redisplay for both records and refusals using Ask::Read and the source UNKNOWN-item string, without retrying the query or popping the cast.",
+    "Damage/heal/melee feedback uses actual packets/animation markers. Descriptor health/power remain server authoritative. Visual/kit/audio/loot/farsight obligations remain typed until a concrete owner consumes them.",
+    "The action word6603 retains source ui_action::drain::press_slot special fork: permission first, dead/ghost0x13 through the actual cast reporter, then the real attack validator/toggle. It does not fall into ordinary spell range/GCD/equipment rungs, and on_self is ignored for this source Attack fork."
+  ],
+  "validation": {
+    "static": "Actions/arrival work was rustfmt 1.98.1 edition2021 checked and scoped diff-check passed. This agent did not invoke Cargo.",
+    "relevant_selectors": [
+      "client::casting_integration_tests",
+      "client::actions::tests",
+      "client::combat::tests",
+      "client::combat_watch::tests",
+      "client::game_time::tests",
+      "client::spells::tests",
+      "source_wmo_portal::runtime::host_tests::entity_outdoors_uses_body_nearest_group_spell_flag_and_exact_terrain_race"
+    ]
+  },
+  "remaining_boundaries": [
+    "Full inventory UI/use/equip/bind/trade/crafting and complete item watcher/refusal-walk callback families are separate owners. Narrow cast requirements and action-record reads use real descriptors/cache; unbound item calls stay observable.",
+    "Pet book/bar/caster requirements and non-unit targeting require their real owners. No synthetic pet state or permissive target branch is supplied.",
+    "World spell kit/projectile/audio/farsight/loot consumers must be bound or remain typed obligations; queuing a presentation debt does not prove playback.",
+    "Installed MPQ headless tests are composition evidence. They do not imply socket-server, native GPU, player-accepted combat or full WoW client completion."
+  ],
+  "p6_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
+    ],
+    "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
+  }
+}

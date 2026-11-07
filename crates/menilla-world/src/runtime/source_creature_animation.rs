@@ -83,6 +83,14 @@ pub struct SourceCreatureAnimation {
 }
 
 impl SourceCreatureAnimation {
+    /// A real source packet/kit request. Preserve hit-info (offhand and the
+    /// animation-suppress bit included); the shared driver owns clip selection.
+    pub fn queue_request(&mut self, request: source::Request) {
+        match request {
+            source::Request::Wound(wound) => self.queue_wound(wound),
+            request => self.pending_kit_requests.push(request),
+        }
+    }
     /// Real source base/upper arm edges. Independent wound tracks, retiming,
     /// weight changes and ordinary pose sampling do not invalidate proc trails.
     pub fn animation_start_serial(&self) -> u64 {
@@ -637,6 +645,7 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     fn fixture() -> (Scene, NodeHandle, DecodedModel) {
+        const ANIMATION_IDS: [u16; 10] = [0, 4, 5, 16, 8, 9, 10, 117, 52, 53];
         let mut model = DecodedModel::static_mesh(
             "driver",
             vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
@@ -659,7 +668,7 @@ mod tests {
             .collect();
         model.meshes[0].joints = vec![[0, 0, 0, 0]; 3];
         model.meshes[0].weights = vec![[1., 0., 0., 0.]; 3];
-        model.clips = [0, 4, 5, 16, 8, 9, 10]
+        model.clips = ANIMATION_IDS
             .into_iter()
             .map(|id| DecodedClip {
                 name: format!("anim{id}"),
@@ -681,7 +690,7 @@ mod tests {
                 })
                 .collect(),
         };
-        let animations: Vec<_> = [0, 4, 5, 16, 8, 9, 10]
+        let animations: Vec<_> = ANIMATION_IDS
             .into_iter()
             .enumerate()
             .map(|(sequence, id)| ModelAnimation {
@@ -690,7 +699,9 @@ mod tests {
                 start_ms: 0,
                 end_ms: 1000,
                 duration: 1.,
-                looping: id != 16,
+                // Authored attacks/releases are finite; 52 is the held loop.
+                // A moving, hold-less loop is reaped by the source fade phase.
+                looping: !matches!(id, 16 | 117 | 53),
                 move_speed: 7.,
                 blend_time: 0.2,
                 bounds_center: [0.; 3],
@@ -724,7 +735,7 @@ mod tests {
         )
         .unwrap();
         model.metadata["source_skeleton"] = json!({"hierarchy_preserved":true,"upper_body_root":1,"bones":[{"index":0,"parent":-1},{"index":1,"parent":0}]});
-        model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready","playable_animation_lookup":[],"catalog_available":false,"catalog_error":null,"sequences":([0,4,5,16,8,9,10].iter().enumerate().map(|(index,id)|json!({"animation_id":id,"sequence_index":index,"duration":1.,"looping":*id!=16,"move_speed":7.,"blend_time":0.2,"frequency":32768,"replay":[2,2],"clip_name":format!("anim{id}")})).collect::<Vec<_>>())});
+        model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready","playable_animation_lookup":[],"catalog_available":false,"catalog_error":null,"sequences":(ANIMATION_IDS.iter().enumerate().map(|(index,id)|json!({"animation_id":id,"sequence_index":index,"duration":1.,"looping":!matches!(*id,16|117|53),"move_speed":7.,"blend_time":0.2,"frequency":32768,"replay":[2,2],"clip_name":format!("anim{id}")})).collect::<Vec<_>>())});
         let assets = myth::assets::AssetServer::new();
         let handle = menilla_assets::publish_model(&assets, &model).unwrap();
         let prefab = assets.prefabs.get(handle).unwrap();
@@ -776,6 +787,50 @@ mod tests {
         let mixer = scene.animation_mixers.get(root).unwrap();
         assert!((mixer.get_action("anim5").unwrap().time - (leg + 0.2)).abs() < 1e-6);
         assert!((mixer.get_action(&accepted.action).unwrap().time - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn packet_requests_keep_hit_info_and_real_cast_hold_release_actions() {
+        let (mut scene, root, model) = fixture();
+        let mut driver = SourceCreatureAnimation::attach(&mut scene, root, &model).unwrap();
+        let mut rng = source::AnimRng::default();
+        driver.sync(&mut scene, frame(None), &mut rng).unwrap();
+        driver.queue_request(source::Request::Swing { hit_info: 0x10000 });
+        let suppressed = driver.sync(&mut scene, frame(None), &mut rng).unwrap();
+        assert!(
+            suppressed.accepted_one_shot.is_none(),
+            "source suppress bit is not erased at the backend"
+        );
+        driver.queue_request(source::Request::Swing { hit_info: 4 });
+        let offhand = driver.sync(&mut scene, frame(None), &mut rng).unwrap();
+        assert_eq!(offhand.accepted_one_shot.unwrap().clip, "anim117");
+
+        // A separate real mixer starts a cast hold without a fabricated end time.
+        let (mut scene, root, model) = fixture();
+        let mut driver = SourceCreatureAnimation::attach(&mut scene, root, &model).unwrap();
+        let mut held = frame(None);
+        held.cast_hold = Some(52);
+        let update = driver.sync(&mut scene, held, &mut rng).unwrap();
+        assert_eq!(update.upper_clip.as_deref(), Some("anim52"));
+        let hold_action = update
+            .event_tracks
+            .iter()
+            .find(|track| track.clip == "anim52")
+            .unwrap()
+            .action
+            .clone();
+        scene.update(&Default::default(), 0.2);
+        let mut held = frame(None);
+        held.cast_hold = Some(52);
+        driver.sync(&mut scene, held, &mut rng).unwrap();
+        let mixer = scene.animation_mixers.get(root).unwrap();
+        assert!((mixer.get_action(&hold_action).unwrap().time - 0.2).abs() < 1e-6);
+        driver.queue_request(source::Request::Emote {
+            anim_id: 53,
+            via_player: false,
+        });
+        let released = driver.sync(&mut scene, frame(None), &mut rng).unwrap();
+        assert_eq!(released.accepted_one_shot.unwrap().clip, "anim53");
     }
 
     #[test]

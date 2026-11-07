@@ -13,10 +13,13 @@
     "crates/benilla-app/src/ui_action/drop_item.rs": "2ec293ec9eacdf261af4667f0fb194fa5666ee4577faa013237563b69a0d8fbf",
     "crates/benilla-ui/src/script/input_verbs.rs": "56667941f247bfc6f834bc14d759fcb9532f2447af90db378371de9b6a648a3b",
     "crates/benilla-ui/src/script/nameplate.rs": "739b5dbb15efb69f87df4cbfbb354369492f3629e7b42db56fd477a80e893065",
-    "crates/benilla-ui/src/script/host.rs": "94a69dc2978021df0725ea998aa3e2449ea0f54517917c1a626d0b10e9112730"
+    "crates/benilla-ui/src/script/host.rs": "94a69dc2978021df0725ea998aa3e2449ea0f54517917c1a626d0b10e9112730",
+    "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
+    "crates/benilla-app/src/spell/targeting/mod.rs": "69af4c2404a9f734f5d58d9c0a164691e6cbb13abb9e66d8dd38711c57cc95cc",
+    "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/selection_click.rs": "e6c002c53c994d727ac25a9462889cc965b835b1bcebf1af7172f8dfe156054a"
+    "crates/menilla-app/src/client/selection_click.rs": "b9c0166767167c67da429f0b6a03c6a5b658d374095993d0e97bf554538648bd"
   },
   "preserved_laws": [
     "Arm traces inside the call, using ClickPress.at and actual scene. Cover, eaten left press and inspect admission disarm; release consumes the armed latch once. It does not pick again.",
@@ -46,5 +49,12 @@
     "World and plate object trade/feed legs, item drops and their listeners. Payload-bearing world unit selection is conservatively surfaced as PayloadSelect rather than claimed complete; plate route currently supports ordinary left selection but does not implement trade/feed.",
     "NPC greeting audio, hover UPDATE_MOUSEOVER_UNIT/tooltip/cursor/nameplate presentation and right plate interaction. These are typed boundaries, not successful no-ops.",
     "Native scoped tracer and frame-motion owner validation, scene eligibility and GPU/OS acceptance are owned by parent integration."
-  ]
+  ],
+  "p6_composition_delta": {
+    "contracts": [
+      "Actual unit-target SpellState cursor bind now runs from an allocation-validated world pick. Plate front reuses the same real selection binder. Corpse, GO, ground, right-click, item/feed/trade and greeting remain explicit independent boundaries.",
+      "Actual world unit pick reads PicksSelf plus the complete standing-word PickFlags relation/liveness/immunity arms, using canonical ActualFacts party/assist/attack reads. Ordinary IsSelectable grading runs outside targeting only. CanTargetUnit range/creature restrictions grade the cast cursor and are not incorrectly used to make a body transparent to the pick. No GO/location/corpse-targeting adapter is implied."
+    ],
+    "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
+  }
 }

@@ -401,56 +401,18 @@ impl WorldView {
         &mut self,
         engine: &mut Engine,
         input: ActorInput<'_>,
-        mut frame: ActorMotionFrame,
+        frame: ActorMotionFrame,
     ) -> Result<bool> {
-        let Some(actor) = self.client_actors.actors.get_mut(&input.guid) else {
-            return Ok(false);
-        };
-        let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
-            return Ok(false);
-        };
-        ensure!(
-            frame.dt.is_finite() && frame.dt >= 0.,
-            "invalid actor presentation frame"
-        );
-        frame.movement.stand_state = input.fields.unit_stand_state();
-        frame.movement.stealthed = input.fields.unit_is_stealthed();
-        let item = |slot: u8| source::virtual_item(input.fields, slot);
-        let update = driver.sync(
-            engine
-                .scene_manager
-                .get_scene_mut(self.scene_handle)
-                .context("client scene removed")?,
-            CreatureFrame {
-                entity: input.guid,
-                movement: frame.movement,
-                model_scale: actor.scale.sample(),
-                walk_speed: frame.walk_speed,
-                dead: input.fields.unit_is_dead(),
+        self.animate_client_actor_combat(
+            engine,
+            input,
+            frame,
+            ActorCombatFrame {
                 engaged: input.fields.unit_flags() & 0x80000 != 0,
-                wielded: Wielded {
-                    main: item(0).class.zip(item(0).subclass),
-                    off: item(1).class.zip(item(1).subclass),
-                    ranged: item(2).class.zip(item(2).subclass),
-                    disarmed: input.fields.unit_flags() & 0x200000 != 0,
-                },
-                cast_hold: None,
-                melee_tick: None,
-                melee_request: false,
-                cast_request: None,
-                dt: frame.dt,
+                ..Default::default()
             },
-            &mut self.client_actors.rng,
-        )?;
-        pose.source_frame(
-            &update,
-            frame.dt,
-            self.seconds,
-            !input.fields.unit_is_dead(),
-            false,
-            None,
-        );
-        Ok(true)
+        )
+        .map(|report| report.is_some())
     }
     pub fn remove_client_actor(&mut self, engine: &mut Engine, guid: u64) -> bool {
         self.client_actors.errors.remove(&guid);

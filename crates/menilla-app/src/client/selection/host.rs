@@ -43,12 +43,12 @@ impl<M> Signalled<M> {
         self.latched = host.attack_latched();
     }
 }
-fn point<H: SelectionVm>(host: &mut H, script: &mut UiScript, mark: &mut H::ReportMark) {
+pub(crate) fn point<H: SelectionVm>(host: &mut H, script: &mut UiScript, mark: &mut H::ReportMark) {
     host.signal_reports(script, mark);
     host.commit_views(script);
     script.signal_point(host);
 }
-fn at_point<H: SelectionVm>(
+pub(crate) fn at_point<H: SelectionVm>(
     host: &mut H,
     script: &mut UiScript,
     at: &mut Signalled<H::ReportMark>,

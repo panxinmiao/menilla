@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source entity/caster outdoors predicate over real resident WMO/terrain and canonical caster feet; no camera-room approximation.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/wmo_portal/interior.rs": "a335b7642b85235b1d8f540c1d71780465dbe0cbee23c8df377f8dbef78dcca4",
+    "crates/benilla-world/src/wmo_portal/seed.rs": "82e5b147b16bb295ed84a3270749f5947a6ab06d2272e7278eb5be68e710c885",
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "bb0c060de0f2a2f63582818c90f80d9b0832f2d5cbbfc6abfa68125bdb18c0e9",
+    "crates/menilla-app/src/client/world/motion.rs": "925c43061d02e69dac2abf6c94e4a0df28d8ee2f898c952f8a5d14a79d953553"
+  },
+  "contracts": [
+    "Faces-only global nearest down-ray at caster feet plus source0.1yd float safety lift, 1000yd bound, source terrain race and placement order. Reuses the existing source body::nearest_claim and seed exactly.",
+    "Only EXTERIOR0x8 and linked-group OUTDOORS_FOR_SPELLS0x8000 decide outdoors. Lighting0x40 and flag0x2000 do not. A miss is outdoors, without camera, hull or up-ray fallback.",
+    "Read-only model/group/placement projection is prepared once with SourceGroundQuery. The owning geometry revision replaces it with current resident geometry. Original graph-or-WMOArea instance admission is retained.",
+    "BodyMotionWorld reads ObjectRecord::pose and converts absolute rawWoW to source-render axes, retaining actual transport composition. No pose/ground owner returns None.",
+    "Inspected source diff7a403d05..63167449: EntityOutdoors, nearest_claim and seed algorithms did not change. Older lighting/room adapter provenance stays on its original pin."
+  ],
+  "validation": {
+    "static": "Rustfmt1.98.1 edition2021 skip_children and scoped diff-check passed; no Cargo by this agent.",
+    "selector": "source_wmo_portal::runtime::host_tests::entity_outdoors_uses_body_nearest_group_spell_flag_and_exact_terrain_race",
+    "covers": [
+      "group flags0/0x8/0x40/0x8000/0x2000",
+      "off-building and bounded ray",
+      "terrain above WMO floor",
+      "nearest second placement"
+    ]
+  },
+  "remaining_boundaries": [
+    "The controller/session publisher owns foreign-mover/reseat hold rules; this method stores no second player pose.",
+    "Query expects the same validated required environment as the resident publisher.",
+    "No real-map GPU, OS input or external-server acceptance by this extraction."
+  ]
+}

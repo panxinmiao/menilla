@@ -2,12 +2,26 @@
 //! The world receives original events and selected records; no object state is
 //! synthesized here. This module does not create a second window or game loop.
 mod account_data;
+mod action_host;
+mod actions;
 mod attack;
+mod aura_host;
+mod auras;
 mod cache_identity;
+mod cast_fail;
+#[cfg(test)]
+mod casting_integration_tests;
+mod casting_inventory;
 mod catalogs;
 mod chat;
 pub mod clock;
+mod combat;
+mod combat_host;
+mod combat_lane;
+mod combat_presentation;
+mod combat_watch;
 pub mod cvars;
+mod game_time;
 pub mod glue_scene;
 mod group;
 mod group_host;
@@ -27,6 +41,9 @@ mod reputations;
 mod selection;
 mod selection_click;
 mod selection_host;
+mod spell_facts;
+mod spell_host;
+mod spells;
 mod state;
 mod tutorial;
 mod world;
@@ -132,7 +149,7 @@ pub struct SessionFrame {
     pub object_notices: Vec<ObjectNotice>,
     /// World event families this core has no gameplay handler for yet.
     pub unbound_events: Vec<SessionEvent>,
-    /// Arrivals whose remaining spell/action/window cascade owners are unbound.
+    /// Arrivals whose remaining gameplay/window cascade owners are unbound.
     pub unbound_arrivals: Vec<u64>,
     /// Source movement effects without an installed animation/control owner.
     pub unbound_motion: Vec<menilla_session::world::motion::MotionEffect>,
@@ -182,6 +199,7 @@ pub struct NativeSession {
     group_lane: Vec<GroupDebt>,
     selection_releases: Vec<(group::GroupStamp, u64, bool)>,
     attack_lane: Vec<(u64, AttackDebt)>,
+    combat_lane: Vec<(u64, combat_lane::CombatNotice)>,
     names_watch: names_watch::NamesWatch,
     cache_identity: cache_identity::CacheIdentity,
 }
@@ -241,6 +259,7 @@ impl NativeSession {
                 .map(|notice| NoticeState::from_cvar(cvars.get(notice.cvar()).unwrap_or("0"))),
         );
         manager.set_pin(options.pin);
+        let ui_clock = Rc::new(RefCell::new(clock::UiClock::default()));
         let shared = Rc::new(RefCell::new(SharedState {
             cvars,
             realmlist,
@@ -253,16 +272,24 @@ impl NativeSession {
             controller: Default::default(),
             account_data: account_data.clone(),
             account_files: account_files.clone(),
+            ui_clock: ui_clock.clone(),
             names: Default::default(),
             reputations: Default::default(),
             group: Default::default(),
             group_view: None,
             group_roster: Default::default(),
             tutorials: Default::default(),
+            action_state: Default::default(),
+            spell_state: Default::default(),
+            auras: Default::default(),
+            game_time: Default::default(),
+            casting_items: Default::default(),
+            spell_stages: Default::default(),
+            caster_outdoors: None,
+            combat_presentation: Default::default(),
             selection: Default::default(),
             attack: Default::default(),
             selection_reports: Default::default(),
-            selection_cursor: Default::default(),
             tab_history: Default::default(),
             last_enemy: Default::default(),
             world_elapsed: 0.,
@@ -305,7 +332,7 @@ impl NativeSession {
             account_data,
             account_files,
             binding_readers: Default::default(),
-            ui_clock: Default::default(),
+            ui_clock,
             pending_glue_load: None,
             creature_file,
             name_lane: Vec::new(),
@@ -313,6 +340,7 @@ impl NativeSession {
             group_lane: Vec::new(),
             selection_releases: Vec::new(),
             attack_lane: Vec::new(),
+            combat_lane: Vec::new(),
             names_watch: Default::default(),
             cache_identity: Default::default(),
         };
@@ -445,10 +473,10 @@ impl NativeSession {
 
     fn control_effects(&mut self, effects: Vec<control::ControlEffect>) {
         if let Some(ui) = &mut self.world_ui {
-            ui.script.hosted(&mut ui.host, |script| {
+            ui.script.host_out(|script| {
                 benilla_ui::script::origin::within(
                     benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
-                    || host::control_effects(script, &self.shared, effects),
+                    || ui.host.control_effects_here(script, effects),
                 )
             });
         } else {
@@ -649,6 +677,10 @@ impl NativeSession {
             },
         )?;
         self.shared.borrow_mut().sync_cvars(&mut ui.script);
+        ui.script.host_out(|s| {
+            ui.host.seed_action_vm(s);
+            ui.host.commit_cast_views(s);
+        });
         self.world_ui = Some(ui);
         self.pending_entry_load = false;
         Ok(())
@@ -696,6 +728,9 @@ impl NativeSession {
             click.disarm();
             objects.world_load()
         };
+        self.shared.borrow_mut().spell_state.world_load();
+        self.shared.borrow_mut().combat_presentation.clear();
+        self.shared.borrow_mut().caster_outdoors = None;
         self.names_watch.clear();
         for notice in &notices {
             bindings.object_notice(notice, self.world_ui.as_mut());
@@ -754,6 +789,13 @@ impl NativeSession {
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.shared.borrow_mut().names.free_store_callbacks();
+        self.shared
+            .borrow_mut()
+            .casting_items
+            .free_store_callbacks();
+        self.shared.borrow_mut().spell_state.session_end();
+        self.shared.borrow_mut().auras.tear_down(None);
+        self.shared.borrow_mut().combat_presentation.clear();
         self.shared.borrow_mut().tutorials.world_leave();
         self.shared.borrow_mut().group.free_store_callbacks();
         self.account_data.borrow_mut().reset();
@@ -876,6 +918,10 @@ impl NativeSession {
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
         self.ui_clock.borrow_mut().begin_frame(ui_frame);
         self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
+        let outdoors = bindings.caster_outdoors(&self.shared.borrow().objects);
+        if let Some(outdoors) = outdoors {
+            self.shared.borrow_mut().caster_outdoors = Some(outdoors);
+        }
         if let Some(screen) = self.pending_glue_load.take() {
             self.install_glue(screen)?;
         }
@@ -1081,6 +1127,7 @@ impl NativeSession {
                     self.attack_lane.push((group::stamp(), debt))
                 })
             };
+            let combat_handled = self.combat_event(event);
             let saved_name = self.creature_file.keep_answer(event);
             let name_debts = {
                 let mut shared = self.shared.borrow_mut();
@@ -1238,6 +1285,7 @@ impl NativeSession {
                 && !reputation_handled
                 && !group_handled
                 && !attack_handled
+                && !combat_handled
                 && !saved_name
                 && !matches!(
                     event,
@@ -1279,20 +1327,6 @@ impl NativeSession {
                                 }
                             }
                         }
-                        ObjectNotice::Field {
-                            guid,
-                            kind:
-                                benilla_protocol::messages::ObjectType::Unit
-                                | benilla_protocol::messages::ObjectType::Player,
-                            index: benilla_protocol::field::FIELD_UNIT_HEALTH,
-                            old,
-                            new,
-                            ..
-                        } if old as i32 > 0 && new as i32 <= 0 => {
-                            // The final OnDied selection leg is owned; the earlier
-                            // cast/loot/death presentation cascade remains explicit.
-                            self.selection_releases.push((group::stamp(), guid, true));
-                        }
                         _ => {}
                     }
                 }
@@ -1302,13 +1336,35 @@ impl NativeSession {
                 ) {
                     self.seat_selection_lifetime();
                 }
+                let mut combat_places = self.combat_object_notice(notice);
                 {
                     let shared = self.shared.borrow();
-                    self.name_lane.extend(
-                        relation_watch::notice(notice, &shared.objects)
-                            .into_iter()
-                            .map(|n| (group::stamp(), relation_host::FieldNotice::Relation(n))),
-                    );
+                    let index = match notice {
+                        ObjectNotice::Field { index, .. }
+                        | ObjectNotice::FieldVisit { index, .. } => *index,
+                        _ => 0,
+                    };
+                    // At flags46 the type reaction/tutorial precedes UnitAura;
+                    // the generic UNIT_FLAGS bridge follows it. Other source
+                    // ranges retain their original start/list ordering.
+                    for n in relation_watch::notice(notice, &shared.objects) {
+                        let bridge = matches!(n, relation_watch::RelationNotice::Bridge { .. });
+                        let position = if index == 46 && !bridge {
+                            combat_places
+                                .iter()
+                                .position(|(_, n)| matches!(n, relation_host::FieldNotice::Aura(_)))
+                                .unwrap_or(combat_places.len())
+                        } else {
+                            combat_places.len()
+                        };
+                        combat_places.insert(
+                            position,
+                            ((index, bridge), relation_host::FieldNotice::Relation(n)),
+                        );
+                    }
+                    combat_places.sort_by_key(|(place, _)| *place);
+                    self.name_lane
+                        .extend(combat_places.into_iter().map(|(_, n)| (group::stamp(), n)));
                     self.name_lane.extend(
                         self.names_watch
                             .notice(
@@ -1345,6 +1401,8 @@ impl NativeSession {
                             benilla_ui::script::origin::within(
                                 benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                                 || {
+                                    ui.host.combat_arrival(script);
+                                    script.open_world_enter();
                                     ui.host.selection_call(
                                         script,
                                         &benilla_ui::script::ScriptCall::ClearTarget,
@@ -1356,12 +1414,13 @@ impl NativeSession {
                             benilla_ui::script::origin::within(
                                 benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                                 || {
-                                    // Only the proven core lifecycle segment. Spell-book,
-                                    // action, aura and window reset owners remain explicit.
-                                    script.open_world_enter();
                                     script.fire_world_enter_events();
                                 },
                             )
+                        });
+                        ui.script.host_out(|script| {
+                            ui.host.combat_world_enter_action_bar(script);
+                            ui.host.aura_entry(script);
                         });
                         let after = bindings.after_world_enter_events(*guid, ui);
                         ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
@@ -1376,6 +1435,8 @@ impl NativeSession {
                                 )
                             });
                         }
+                        ui.script
+                            .host_out(|script| ui.host.combat_arrival_tail(script));
                         self.arrived = true;
                         if !before || !after {
                             output.unbound_arrivals.push(*guid);
@@ -1505,11 +1566,21 @@ impl NativeSession {
                         .into_iter()
                         .map(|(at, n)| (at, N::Attack(n))),
                 );
+                ordered.extend(
+                    std::mem::take(&mut self.combat_lane)
+                        .into_iter()
+                        .map(|(at, n)| (at, N::Combat(n))),
+                );
                 ordered.sort_by_key(|(at, _)| *at);
-                for (_, debt) in ordered {
+                for (at, debt) in ordered {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script
+                            .host_out(|script| ui.host.replay_cooldowns(script, Some(at)));
+                    }
                     benilla_ui::script::origin::within(
                         benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                         || match debt {
+                            N::Combat(n) => self.deliver_combat_notice(n),
                             N::Group(debt) => {
                                 if let GroupEffect::Deselect { guid } = debt.effect {
                                     if let Some(ui) = &mut self.world_ui {
@@ -1565,7 +1636,19 @@ impl NativeSession {
                         },
                     );
                 }
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script
+                        .host_out(|script| ui.host.replay_cooldowns(script, None));
+                }
             }
+        }
+        // Source game_time::tick_game_time follows net ingress in WorldStage::Net,
+        // before movement callbacks and the actual interface OnUpdate walk.
+        if self.state == ClientState::InWorld {
+            self.shared.borrow_mut().game_time.tick_frame(
+                ui_frame.delta.as_secs_f32(),
+                ui_frame.elapsed.as_millis() as u32,
+            );
         }
         self.shared.borrow_mut().objects.advance_motion(
             std::time::Instant::now(),
@@ -1644,6 +1727,8 @@ impl NativeSession {
                     &mut self.account_files.borrow_mut(),
                 ));
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
+            ui.script
+                .host_out(|script| ui.host.refresh_action_usable(script, true));
             output.errors.extend(ui.errors.iter().cloned());
             output.errors.extend(ui.script.errors());
         }
@@ -1751,6 +1836,7 @@ impl NativeSession {
             elapsed.as_secs_f32(),
         );
         self.apply_effects(effects, &mut output);
+        self.collect_combat_presentation();
         let mut shared = self.shared.borrow_mut();
         if shared.logout.take_exit() {
             output.exit = Some(PolicyExit::Success);

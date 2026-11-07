@@ -1,7 +1,10 @@
 //! A scoped native input host over the actual current Myth scene and camera.
 //! The scene borrow ends with this OS record; no raw engine pointer or cached
 //! hover is substituted for the source press-time trace.
-use super::{host::SharedState, relations, selection, selection_click, ClientHost};
+use super::{
+    host::SharedState, relations, selection, selection_click, spell_facts::ActualFacts,
+    spells::targeting::UnitBindFacts, ClientCatalogs, ClientHost,
+};
 use benilla_protocol::EntityKind;
 use benilla_ui::script::*;
 use menilla_session::world::ObjectBody;
@@ -36,7 +39,63 @@ impl ClientHost {
     }
 }
 
-fn facts(shared: &SharedState, guid: u64) -> Option<ClientPickFacts> {
+/// Pinned631 spell/targeting/pick.rs PickFlags. Candidate admission is broader
+/// than CanTargetUnit: creature-type and min/max range grade the cast cursor,
+/// and must not make an out-of-range body transparent to a press trace.
+fn unit_pick_admits(word: u16, facts: &UnitBindFacts<'_>) -> bool {
+    const UNITS: u32 = 0x18;
+    const PARTY: u32 = 0x1_0000;
+    const ASSIST: u32 = 0x2_0000;
+    const ATTACK: u32 = 0x4_0000;
+    const ALIVE: u32 = 0x10_0000;
+    const DEAD: u32 = 0x20_0000;
+    let mut flags = 0;
+    if word & 0x878e != 0 {
+        flags |= UNITS;
+        if word & 0x040c != 0 {
+            flags |= PARTY;
+        }
+        if word & 0x0500 != 0 {
+            flags |= ASSIST;
+        }
+        if word & 0x0480 != 0 {
+            flags |= ATTACK;
+        }
+        flags |= if word & 0x8600 != 0 { DEAD } else { ALIVE };
+    }
+    if word & 0x8000 != 0 {
+        flags |= ASSIST;
+    }
+    if word & 0x0200 != 0 {
+        flags |= ATTACK;
+    }
+    if flags & UNITS == 0 {
+        return false;
+    }
+    if !(flags & (PARTY | ASSIST | ATTACK) == 0
+        || flags & PARTY != 0 && facts.in_party
+        || flags & ASSIST != 0 && facts.assistable
+        || flags & ATTACK != 0 && facts.attackable)
+    {
+        return false;
+    }
+    if flags & (ALIVE | DEAD) != 0 {
+        let alive = facts
+            .fields
+            .and_then(|f| f.unit_health())
+            .is_some_and(|health| health as i32 > 0);
+        if flags & if alive { ALIVE } else { DEAD } == 0 {
+            return false;
+        }
+    }
+    facts.fields.is_none_or(|f| f.unit_flags() & 0x100 == 0)
+}
+
+pub(super) fn facts(
+    shared: &SharedState,
+    catalogs: &ClientCatalogs,
+    guid: u64,
+) -> Option<ClientPickFacts> {
     let object = shared.objects.object(guid)?;
     let ObjectBody::World { kind, .. } = object.body else {
         return None;
@@ -44,16 +103,29 @@ fn facts(shared: &SharedState, guid: u64) -> Option<ClientPickFacts> {
     let self_guid = shared.objects.self_guid();
     let f = &object.fields;
     let (kind, admitted, selectable) = match kind {
-        EntityKind::Unit | EntityKind::Player => (
-            // Source halo priority reads signed health, not the visual
-            // unit_reads_dead (Feign Death or stand-state) predicate.
-            PickKind::Unit {
-                alive: !f.unit_is_dead(),
-            },
-            shared.objects.active_player() != Some(guid)
-                && !relations::is_possessed_by(Some(f), self_guid),
-            relations::is_selectable(Some(f), self_guid),
-        ),
+        EntityKind::Unit | EntityKind::Player => {
+            let targeting = &shared.spell_state.targeting;
+            let picks_self = targeting.picks_self(catalogs.spells.as_ref().map(|s| &s.catalog));
+            let excluded = !picks_self
+                && (shared.objects.active_player() == Some(guid)
+                    || relations::is_possessed_by(Some(f), self_guid));
+            let admitted = !excluded
+                && targeting.pending().is_none_or(|(_, _, word)| {
+                    unit_pick_admits(
+                        word,
+                        &ActualFacts::from_state(shared).unit_facts(catalogs, guid),
+                    )
+                });
+            (
+                // Source halo priority reads signed health, not the visual
+                // unit_reads_dead (Feign Death or stand-state) predicate.
+                PickKind::Unit {
+                    alive: !f.unit_is_dead(),
+                },
+                admitted,
+                targeting.active() || relations::is_selectable(Some(f), self_guid),
+            )
+        }
         EntityKind::Corpse => (
             PickKind::Corpse {
                 lootable: f.corpse_lootable(),
@@ -142,6 +214,7 @@ pub(crate) fn dispatch(
     context: selection_click::ClickContext,
 ) -> bool {
     let projection = world.client_camera_projection(engine, size);
+    let catalogs = host.catalogs.clone();
     dispatch_trace(
         script,
         host,
@@ -150,7 +223,9 @@ pub(crate) fn dispatch(
         cursor,
         context,
         &mut |shared, ray| {
-            world.client_pick_ray(engine, cache, ray, pick_guids(shared), |g| facts(shared, g))
+            world.client_pick_ray(engine, cache, ray, pick_guids(shared), |g| {
+                facts(shared, &catalogs, g)
+            })
         },
     )
 }

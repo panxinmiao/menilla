@@ -10,6 +10,8 @@ use benilla_ui::script::{
 pub(super) enum FieldNotice {
     Name(NameDebt),
     Relation(RelationNotice),
+    Vital(super::combat_watch::VitalNotice),
+    Aura(super::auras::AuraNotice),
 }
 pub(super) enum PacketNotice {
     Field(FieldNotice),
@@ -17,6 +19,7 @@ pub(super) enum PacketNotice {
     Group(super::GroupDebt),
     Selection { guid: u64, died: bool },
     Attack(super::AttackDebt),
+    Combat(super::combat_lane::CombatNotice),
 }
 impl NativeSession {
     pub(super) fn deliver_field_notice(
@@ -25,6 +28,21 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
     ) {
+        let notice = match notice {
+            FieldNotice::Vital(n) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.deliver_vital(s, n));
+                }
+                return;
+            }
+            FieldNotice::Aura(n) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.deliver_aura(s, n));
+                }
+                return;
+            }
+            n => n,
+        };
         let FieldNotice::Relation(notice) = notice else {
             let FieldNotice::Name(debt) = notice else {
                 unreachable!()
