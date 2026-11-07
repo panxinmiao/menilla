@@ -14,6 +14,7 @@ pub struct CreatureFrame {
     pub walk_speed: f32,
     pub dead: bool,
     pub engaged: bool,
+    pub looting: bool,
     pub wielded: source::Wielded,
     pub cast_hold: Option<u16>,
     /// A real accepted core melee result, never proximity/timer inference.
@@ -384,6 +385,7 @@ impl SourceCreatureAnimation {
                 walk_speed: frame.walk_speed,
                 dead: frame.dead,
                 engaged: frame.engaged,
+                looting: frame.looting,
                 cast_hold: hold.as_ref(),
                 wielded: Some(&frame.wielded),
                 requests: &requests,
@@ -645,7 +647,7 @@ mod tests {
     use serde_json::json;
     use std::sync::Arc;
     fn fixture() -> (Scene, NodeHandle, DecodedModel) {
-        const ANIMATION_IDS: [u16; 10] = [0, 4, 5, 16, 8, 9, 10, 117, 52, 53];
+        const ANIMATION_IDS: [u16; 11] = [0, 4, 5, 16, 8, 9, 10, 117, 52, 53, 50];
         let mut model = DecodedModel::static_mesh(
             "driver",
             vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
@@ -755,6 +757,7 @@ mod tests {
             walk_speed: 2.5,
             dead: false,
             engaged: true,
+            looting: false,
             wielded: Default::default(),
             cast_hold: None,
             melee_tick: tick,
@@ -787,6 +790,35 @@ mod tests {
         let mixer = scene.animation_mixers.get(root).unwrap();
         assert!((mixer.get_action("anim5").unwrap().time - (leg + 0.2)).abs() < 1e-6);
         assert!((mixer.get_action(&accepted.action).unwrap().time - 0.2).abs() < 1e-6);
+    }
+
+    #[test]
+    fn actual_loot_fact_arms_kneel_over_cast_hold_and_movement_releases_it() {
+        let (mut scene, root, model) = fixture();
+        let mut driver = SourceCreatureAnimation::attach(&mut scene, root, &model).unwrap();
+        let mut rng = source::AnimRng::default();
+        let mut looting = frame(None);
+        looting.movement = source::MovementState {
+            stand_state: 8,
+            ..Default::default()
+        };
+        looting.looting = true;
+        looting.cast_hold = Some(52);
+        let update = driver.sync(&mut scene, looting, &mut rng).unwrap();
+        assert_eq!(update.base_clip.as_deref(), Some("anim50"));
+        scene.update(&Default::default(), 0.2);
+        let mut moving = frame(None);
+        moving.looting = true;
+        let update = driver.sync(&mut scene, moving, &mut rng).unwrap();
+        assert_eq!(
+            update.base_clip.as_deref(),
+            Some("anim5"),
+            "locomotion outranks the raw latch"
+        );
+        let mut ended = frame(None);
+        ended.movement = Default::default();
+        let update = driver.sync(&mut scene, ended, &mut rng).unwrap();
+        assert_ne!(update.base_clip.as_deref(), Some("anim50"));
     }
 
     #[test]

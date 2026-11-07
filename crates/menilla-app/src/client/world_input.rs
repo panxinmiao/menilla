@@ -253,6 +253,7 @@ fn dispatch_trace(
     context: ClickContext,
     trace: &mut dyn FnMut(&SharedState, PickRay) -> anyhow::Result<PickOutcome>,
 ) -> bool {
+    let catalogs = host.catalogs.clone();
     host.seat_pick_camera(projection);
     host.seat_click_context(context);
     let mut errors = Vec::new();
@@ -277,6 +278,7 @@ fn dispatch_trace(
             match hit.kind {
                 PickKind::Corpse { .. } => pick.corpse = Some(guid),
                 _ if !hit.refused => {
+                    pick.attack_fork = super::loot::attack_fork(shared, &catalogs, guid);
                     pick.unit = shared
                         .objects
                         .object(guid)

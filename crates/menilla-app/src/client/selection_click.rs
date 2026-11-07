@@ -11,6 +11,7 @@ use benilla_ui::script::{ClickCall, ClickMode, PlateAction, PlateClick, ScriptCa
 /// no UI/nameplate; a nameplate invokes its own PlateClick directly.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ClickPick {
+    pub(crate) attack_fork: bool,
     pub(crate) unit: Option<ObjectRef>,
     pub(crate) unit_distance: f32,
     pub(crate) corpse: Option<u64>,
@@ -24,6 +25,7 @@ pub(crate) struct ClickPick {
 impl Default for ClickPick {
     fn default() -> Self {
         Self {
+            attack_fork: false,
             unit: None,
             unit_distance: f32::INFINITY,
             corpse: None,
@@ -219,15 +221,10 @@ impl ClientHost {
                 let release = self.shared.borrow_mut().click.release();
                 match release {
                     Some(Ok((ClickMode::Select, pick))) => {
-                        self.left_pick(script, pick, false, false)
+                        self.left_pick(script, pick, false, true)
                     }
                     Some(Ok((ClickMode::Action, pick))) => {
-                        self.click_boundary(ClickBoundary::RightAction {
-                            unit: pick.unit.map(|unit| unit.guid),
-                            corpse: pick.corpse,
-                            object: pick.object,
-                            world_point: pick.world_point,
-                        })
+                        self.right_pick(script, pick, false, true)
                     }
                     Some(Err(Release::TravelUnbound)) => {
                         self.click_boundary(ClickBoundary::CameraTravelUnbound)
@@ -292,12 +289,18 @@ impl ClientHost {
             return;
         };
         if click.action == PlateAction::Interact {
-            self.click_boundary(ClickBoundary::RightAction {
-                unit: Some(click.guid),
-                corpse: None,
-                object: None,
-                world_point: None,
-            });
+            let attack_fork =
+                super::loot::attack_fork(&self.shared.borrow(), &self.catalogs, click.guid);
+            self.right_pick(
+                script,
+                ClickPick {
+                    unit: Some(object),
+                    attack_fork,
+                    ..Default::default()
+                },
+                true,
+                click.may_cast,
+            );
             return;
         }
         // Plate selection uses SelectFront, unlike the world router's leg.

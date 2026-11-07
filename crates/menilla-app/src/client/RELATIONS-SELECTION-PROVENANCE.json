@@ -28,14 +28,14 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "beb664a49e1bc88cb08f0edb8c2fbfb89f5d2c9ef26fda2998a70406add6f4ab",
-    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
+    "crates/menilla-app/src/client/mod.rs": "7c9761cce88c962dba1405f61fda0f523a4bfa75c5b42becbe6eaa9b1ea63f7b",
+    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
     "crates/menilla-app/src/client/reputation_host.rs": "6c2c30f04ac68128f84ca9707a4369c84632c9da2b9c4efbdb5b1d924f8ec6fe",
-    "crates/menilla-app/src/client/relation_host.rs": "fc45509fff212fd5e3d3cd767cbaaff3fa5a647d7d9499968710ad54e3f87600",
+    "crates/menilla-app/src/client/relation_host.rs": "32e027a3e6eed7fbf0aaf6a5a83a96c23bfe6271cd6c069c4cf5a95dfa804dc1",
     "crates/menilla-app/src/client/tutorial.rs": "17a4ef5fa4b7a8c33ff1d6678735972a636aa3ab1b2c03a1598e6beeb1ba684d",
-    "crates/menilla-app/src/client/selection_host.rs": "bde3376c2bb107b07344d4001ba39812fa44f69a46ff9e1aad5faeb31d610289",
+    "crates/menilla-app/src/client/selection_host.rs": "aba485cf98e4086efb1fdf538994a39e8be6f6cbc6d1926d414d3f0bcd39a280",
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
-    "crates/menilla-app/src/client/world_input.rs": "ea4fcde6ff3d82a432281f633709808af6224c8224cd01cd78c6717451778d89",
+    "crates/menilla-app/src/client/world_input.rs": "a7b103a0f37ed5eb2b11490478d7eeb12412b8a27f2d3ec0327e4723e21b1c77",
     "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
     "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
@@ -68,5 +68,22 @@
       "crates/menilla-app/src/client/mod.rs"
     ],
     "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
+  },
+  "p7_loot_delta": {
+    "manifest": "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "owned_changed_paths": [
+      "crates/menilla-app/src/client/selection_host.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  },
+  "p7_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/relation_host.rs"
+    ],
+    "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
   }
 }

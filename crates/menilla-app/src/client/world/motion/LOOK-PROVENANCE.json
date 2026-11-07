@@ -19,8 +19,8 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
     "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
-    "crates/menilla-app/src/client/host.rs": "f0d8fe9daa473f0c2c5b5094e897ac332eeef8d000e13600f7f733c81e8e2b23",
-    "crates/menilla-app/src/client/world_input.rs": "ea4fcde6ff3d82a432281f633709808af6224c8224cd01cd78c6717451778d89",
+    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
+    "crates/menilla-app/src/client/world_input.rs": "a7b103a0f37ed5eb2b11490478d7eeb12412b8a27f2d3ec0327e4723e21b1c77",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
@@ -72,5 +72,19 @@
     ],
     "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report.",
     "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
+  },
+  "p7_loot_delta": {
+    "manifest": "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "owned_changed_paths": [
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  },
+  "p7_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs"
+    ],
+    "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
   }
 }

@@ -1,0 +1,60 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "baseline": "1a5e4817",
+  "scope": "P7 actual CGItem::Use, single-cell bind confirmation, item/enchant target arm, and common CastCommit item TryCast/Arm/Send. All templates, locations, slots, stacks, charges, locks, equipment and cooldowns are read from their canonical owners.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_items/mod.rs": "06b18af0365c710692ea838608c4cb4513a9f0758fc758e793eda78b50840787",
+    "crates/benilla-app/src/ui_items/drain.rs": "d0a5950b8eef71c27fc845b9232b0805857e6e88da0e1168ffa5eb7c473a77f2",
+    "crates/benilla-app/src/ui_action/drain.rs": "8982b6c45b04327edd4dc9e1c334a05633618fd15aff5468131a6c7a54c7579c",
+    "crates/benilla-app/src/ui_bind_confirm.rs": "894faa028d056c78f84eb1a0f21831d25d1ce19bd37153738b2f4dff8a5b8694",
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
+    "crates/benilla-app/src/spell/targeting/item.rs": "b7fecb2774faa0a33254b45da208ab37df9ba96f118d1a507986765eaf29b985",
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863",
+    "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5",
+    "crates/benilla-app/src/creature_anim/precast.rs": "056af14a9cfec619778766ef14209a264ec9a18d7ecf3327e3dce16bd0a3feab",
+    "crates/benilla-ui/src/script/use_gates.rs": "084f44e62c0c1b236f54fea57eb8e6a9bcff26e8d7a369142ceb1385afcc56e6"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/item_use.rs": "72d38ad42e222bf879c07a81eeae969269d7fad5873bc83b58ef759cea630253",
+    "crates/menilla-app/src/client/item_use_host.rs": "69a251a376d12b2fda9a666c8bdc472c00977a05dbcf2bfb6140332c70654125",
+    "crates/menilla-app/src/client/item_use/bind.rs": "d6f4b6bdb7ff621d6dea14ea645acf0a58733c8b316403b5a3c07dd47d2d3a0b",
+    "crates/menilla-app/src/client/item_use/tests.rs": "c574a95ecebd7a982299b885f30ece195e298dc40200d29e6d684d1ec746bf9a",
+    "crates/menilla-app/src/client/item_use_integration_tests.rs": "a565d5f75f38a43d431b97283466237c2651e1d7d6f484c48a512a4c494f20a7",
+    "crates/menilla-app/src/client/spells/ladder.rs": "7420d315191dad56c7516268b23e2c9f43fdeb804a7cb101b0d7c1333ada3f98",
+    "crates/menilla-app/src/client/spells/commit.rs": "5823b7bdd08be4f802e287aa4187df914ceeda68fd5650ed97c4be7705612678",
+    "crates/menilla-app/src/client/spells/net.rs": "1fecce82d324afb3f173d6d5b54289696902ade0531aecefe828f9d46186806c",
+    "crates/menilla-app/src/client/spells/state.rs": "6c6bb98a540998cc5118e4320cfd0ebc4bbeac872795fd91f269d22e9f284f6d",
+    "crates/menilla-app/src/client/spells/tests.rs": "c427d6dd2ca0c46435bc92531ef9c1baf7b58dffdbd86c4bf38cae18e34af8c6",
+    "crates/menilla-app/src/client/spell_facts.rs": "a0a7703aa798051c8e1c8f20308592d7b125462075784f8c4689e87e08a13edc",
+    "crates/menilla-app/src/client/spell_host.rs": "f4639ab1267eff58aef740a576ed24bcfd46f773899f36b0ec4392cd2aefe1ec"
+  },
+  "contracts": [
+    "UseContainerItem rechecks its original guid at the actual canonical slot; Open returns the real loot owner CallTail. Worn uses resolve the real item object. UseAction uses the original ordered walker, worn-use/carried-equip fork and finite-charge filter, and captures the VM actual lock owner.",
+    "CGItem::Use retains quest/control/equipped ownership/durability/disarm/form/toggle/bonding order. Missing templates take source no-use branches; no item count, charge, binding, health or mana is locally predicted.",
+    "PendingBindOnUse is one cell. Confirmation takes it before the cast permission check; rechecks source locked/requirements facts and suppresses the second question. The protected gate still controls the cast, never a fabricated success.",
+    "Item casts enter the same requirement ladder as spells. The real item entry/category selects cooldown refusal 0x28; the spell power rung is skipped only for item commits. ITEM_FLAG_PLAYERCAST controls the slot and the wire ordinal remains the original template block index.",
+    "The actual source record is re-read after each Lua signal. Spell, Item and accumulated held-target blocks retain their opcode and real bound unit/item/GO. Enchant item picks preserve charter/equip/bind/replace gates and their two separate confirmations.",
+    "Item GO uses the actual item object entry and first matching cached spell block. A cache miss asks through the existing CastingInventory, keeps original GO time/on-hold state and skips pet insert/sweep. The actual found/refused callback consumes that pending record through cooldowns.item_record_landed.",
+    "Precast logical end now carries its actual tail bit. GO uses the source display/cast-flags predicate, explicit failures and repeat clear run the tail; AbortCasting never changes logical +0xc8c or runs a loot tail. Aura cancel retains its independent matched-tail owner.",
+    "The GO item leg tests the source TYPEMASK_ITEM from canonical fields.is_item(), covering both actual item mask 3 and container mask 7; world-update object_type() is not an item classifier."
+  ],
+  "validation": {
+    "static": "rustfmt edition2021 Rust1.98.1 skip_children; git diff --check",
+    "new_behavior_checks": 6,
+    "selectors": [
+      "client::item_use::tests",
+      "client::spells::tests::consumable_commit_skips_spell_power_and_preserves_item_opcode_ordinal_without_a_slot",
+      "client::spells::tests::item_go_template_callback_uses_original_go_time_and_real_item_spell_block",
+      "client::item_use_integration_tests",
+      "client::spells::tests::cached_item_go_uses_the_real_item_mask_for_items_and_containers"
+    ]
+  },
+  "remaining_boundaries": [
+    "Merchant sale and item PageText/letter windows retain the exact original ScriptCall as Unbound until their own vendor/text owner is installed; no false refusal or spell substitutes for them.",
+    "Quest-starter and charter sends use their real protocol targets, while complete quest/petition UI handlers belong to their own subsystem.",
+    "Pet-cast TryCast, trade-target enchant windows, ground/world/minimap picker and corpse cursor seams remain the separately recorded P6 boundaries. No synthetic spatial target or private pet known-spell bank is supplied."
+  ]
+}

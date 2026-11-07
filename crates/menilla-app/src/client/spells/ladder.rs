@@ -31,10 +31,12 @@ pub(crate) struct CastContext<'a> {
     /// The source reporter's precise early exits (DONT_REPORT, missing form/item).
     pub report_reaches: &'a dyn Fn(u32, u8, Option<u32>) -> bool,
     pub precast_resolves: &'a dyn Fn(u64, u32) -> bool,
+    pub item_record: &'a dyn Fn(u32) -> Option<&'a benilla_protocol::messages::ItemInfo>,
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Attempt {
     pub spell_id: u32,
+    pub commit: CastCommit,
     pub now: Instant,
     pub on_self: bool,
     pub attack_guid: Option<u64>,
@@ -103,6 +105,7 @@ pub(crate) enum Target {
     Unit(u64),
     Partial { unit: u64, word: u16 },
     Item(u64),
+    Object(u64),
     Cursor(u16),
     Refused(u8),
     RefusedAtArm(u8),
@@ -126,10 +129,20 @@ impl CastContext<'_> {
         binds: bool,
         mods: &SpellModifiers,
         candidate: bool,
+        own_word: bool,
     ) -> Target {
         let arm = self.def(a.spell_id);
         let def = self.def(record);
         let selected = self.selected(a).filter(|_| candidate);
+        if let CastCommit::Item {
+            on_object: Some(guid),
+            ..
+        } = a.commit
+        {
+            if candidate && binds && (own_word || word & 0x4800 != 0) {
+                return Target::Object(guid);
+            }
+        }
         if arm.is_none() {
             return selected.map_or(Target::Implicit, Target::Unit);
         }
@@ -237,7 +250,7 @@ impl CastContext<'_> {
     }
 }
 impl SpellState {
-    fn refused_stage(
+    pub(crate) fn refused_stage(
         &mut self,
         id: u32,
         reason: u8,
@@ -261,6 +274,17 @@ impl SpellState {
     pub(crate) fn start_attempt(
         &mut self,
         id: u32,
+        on_self: bool,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        self.start_commit_attempt(id, CastCommit::Spell, on_self, ctx, commands, now)
+    }
+    pub(crate) fn start_commit_attempt(
+        &mut self,
+        id: u32,
+        commit: CastCommit,
         on_self: bool,
         ctx: &CastContext<'_>,
         commands: &Sender<ClientCommand>,
@@ -329,10 +353,12 @@ impl SpellState {
         }
         let a = Attempt {
             spell_id: id,
+            commit,
             now,
             on_self,
             attack_guid: ctx.selected(Attempt {
                 spell_id: id,
+                commit,
                 now,
                 on_self,
                 attack_guid: None,
@@ -346,7 +372,10 @@ impl SpellState {
             word: def.map_or(0, targeting::cast_target_mask),
             initial: Target::Implicit,
         };
-        if def.is_some_and(|d| d.initiates_combat()) && !ctx.engaged {
+        if matches!(commit, CastCommit::Spell)
+            && def.is_some_and(|d| d.initiates_combat())
+            && !ctx.engaged
+        {
             return Some(CastStage::AttackPick(a));
         }
         self.attempt_after_pick(a, ctx, commands)
@@ -361,7 +390,7 @@ impl SpellState {
     ) -> Option<CastStage> {
         a.attack_guid = ctx.selected(a);
         let def = ctx.def(a.spell_id);
-        let leg = ctx.resolve(a, a.word, a.spell_id, true, &self.modifiers, true);
+        let leg = ctx.resolve(a, a.word, a.spell_id, true, &self.modifiers, true, true);
         a.initial = leg;
         if let Target::Refused(r) = leg {
             return Some(self.refused_stage(a.spell_id, r, None, ctx, false, commands));
@@ -373,18 +402,34 @@ impl SpellState {
                 }
             }
         }
-        if self.cooldowns.not_ready(a.spell_id, 0, 0, def, a.now) {
-            if let Some(repeat) = self
-                .auto_repeat
-                .0
-                .filter(|id| ctx.def(*id).is_some_and(|d| d.casting_cancels_autorepeat()))
-            {
+        let item = match a.commit {
+            CastCommit::Item { entry, .. } => entry,
+            _ => 0,
+        };
+        let item_category = (ctx.item_record)(item)
+            .and_then(|r| r.use_spell)
+            .filter(|u| u.spell_id == a.spell_id)
+            .map_or(0, |u| u.category);
+        if self
+            .cooldowns
+            .not_ready(a.spell_id, item, item_category, def, a.now)
+        {
+            if let Some(repeat) = self.auto_repeat.0.filter(|id| {
+                !a.commit.is_item() && ctx.def(*id).is_some_and(|d| d.casting_cancels_autorepeat())
+            }) {
                 let _ = commands.send(ClientCommand::CancelCast { spell_id: repeat });
                 self.cancel_repeat_on(ctx.caster.guid, commands);
             }
-            return Some(self.refused_stage(a.spell_id, 0x3c, None, ctx, false, commands));
+            return Some(self.refused_stage(
+                a.spell_id,
+                a.commit.not_ready_reason(),
+                None,
+                ctx,
+                false,
+                commands,
+            ));
         }
-        if let Some(d) = def {
+        if let Some(d) = def.filter(|_| !a.commit.is_item()) {
             let avail = if (d.power_type as i32) < 0 {
                 ctx.caster.fields.unit_health().unwrap_or(0)
             } else {
@@ -438,31 +483,36 @@ impl SpellState {
         }
         self.pending.fill_record();
         self.pending.fill_record_spell(a.spell_id);
-        self.pending.fill_record_item(None);
+        self.pending.fill_record_item(a.commit.item_guid());
         self.pending.set_record_send(CastSend {
             spell_id: a.spell_id,
-            commit: CastCommit::Spell,
-            packet: ClientCommand::CastSpell {
-                spell_id: a.spell_id,
-                target: None,
-            },
+            commit: a.commit,
+            packet: commit::packet_for(a.spell_id, a.commit, UseItemTarget::SelfImplicit),
         });
-        self.push(
-            a.spell_id,
-            if def.is_some_and(|d| d.on_next_swing()) {
-                Held::Strike
-            } else {
-                Held::Cast {
-                    item_flags: None,
-                    item: None,
-                }
-            },
-        );
+        let flags = match a.commit {
+            CastCommit::Item { entry, .. } => Some((ctx.item_record)(entry).map_or(0, |r| r.flags)),
+            _ => None,
+        };
+        let pushed =
+            !flags.is_some_and(|f| f & benilla_protocol::messages::ITEM_FLAG_PLAYERCAST == 0);
+        if pushed {
+            self.push(
+                a.spell_id,
+                if def.is_some_and(|d| d.on_next_swing()) {
+                    Held::Strike
+                } else {
+                    Held::Cast {
+                        item_flags: flags,
+                        item: a.commit.item_guid(),
+                    }
+                },
+            );
+        }
         a.fill = self.pending.fills();
-        if a.word != 0 {
+        if pushed && a.word != 0 {
             Some(CastStage::Pushed(a))
         } else {
-            self.targeting.arm_word(a.spell_id, CastCommit::Spell, 0);
+            self.targeting.arm_word(a.spell_id, a.commit, a.word);
             self.emit(SpellEffect::Changed);
             Some(CastStage::Arm(a))
         }
@@ -479,10 +529,7 @@ impl SpellState {
             CastStage::AttackToggle => None,
             CastStage::AttackPick(a) => self.attempt_after_pick(a, ctx, commands),
             CastStage::Pushed(a) => {
-                let commit = self
-                    .pending
-                    .record_send()
-                    .map_or(CastCommit::Spell, |s| s.commit);
+                let commit = self.pending.record_send().map_or(a.commit, |s| s.commit);
                 self.targeting
                     .arm_word(self.pending.record_spell(), commit, a.word);
                 self.emit(SpellEffect::Changed);
@@ -503,6 +550,7 @@ impl SpellState {
                     self.pending.record_send().is_some(),
                     &self.modifiers,
                     true,
+                    !refilled,
                 );
                 match leg {
                     Target::Implicit => Some(CastStage::Send(a)),
@@ -543,23 +591,19 @@ impl SpellState {
                         if !refilled {
                             let inslot = self.slot().map(Inflight::spell_id) == Some(a.spell_id);
                             self.pending.clear_if(a.spell_id);
-                            self.targeting
-                                .enter_as(a.spell_id, CastCommit::Spell, word, inslot);
+                            self.targeting.enter_as(a.spell_id, a.commit, word, inslot);
                         }
                         self.emit(SpellEffect::Changed);
                         None
                     }
-                    Target::Item(g) => {
-                        self.pending.set_record_send(CastSend {
-                            spell_id: record,
-                            commit: CastCommit::Spell,
-                            packet: ClientCommand::CastSpellItem {
-                                spell_id: record,
-                                item_guid: g,
-                            },
-                        });
-                        self.targeting.clear();
-                        self.emit(SpellEffect::Changed);
+                    Target::Item(g) | Target::Object(g) => {
+                        let commit = self.targeting.pending().map_or(a.commit, |(_, c, _)| c);
+                        let target = if matches!(leg, Target::Item(_)) {
+                            UseItemTarget::Item(g)
+                        } else {
+                            UseItemTarget::Object(g)
+                        };
+                        self.bind_record_target(record, commit, target);
                         Some(CastStage::Send(a))
                     }
                     Target::Refused(r) | Target::RefusedAtArm(r) => {
@@ -630,6 +674,10 @@ impl SpellState {
             } => {
                 self.report_tail(record, reason, false, reaches, commands);
                 self.targeting.restore_word(standing);
+                let record_commit = self
+                    .targeting
+                    .pending()
+                    .map_or(attempt.commit, |(_, c, _)| c);
                 let fallback = ctx.resolve(
                     attempt,
                     word,
@@ -637,6 +685,7 @@ impl SpellState {
                     self.pending.record_send().is_some(),
                     &self.modifiers,
                     false,
+                    self.pending.fills() == attempt.fill,
                 );
                 match fallback {
                     Target::Unit(g) => {
@@ -647,7 +696,7 @@ impl SpellState {
                         let in_slot = self.slot().map(Inflight::spell_id) == Some(record);
                         self.pending.clear_if(record);
                         self.targeting
-                            .enter_as(record, CastCommit::Spell, word, in_slot);
+                            .enter_as(record, record_commit, word, in_slot);
                         self.emit(SpellEffect::Changed);
                         None
                     }
@@ -845,14 +894,24 @@ impl SpellState {
         self.bind_unit_record(spell, commit, guid);
     }
     fn bind_unit_record(&mut self, spell: u32, commit: CastCommit, guid: u64) {
+        self.bind_record_target(spell, commit, UseItemTarget::Unit(guid));
+    }
+    pub(crate) fn bind_record_target(
+        &mut self,
+        spell: u32,
+        commit: CastCommit,
+        bound: UseItemTarget,
+    ) {
         if self.targeting.in_slot() == Some(spell) {
-            // A cursor holding this slot already passed ITEM_FLAG_PLAYERCAST at its
-            // original push. Re-own its same actual item without a fabricated template.
             self.pending.push_cast(spell, None, commit.item_guid());
         }
-        self.pending.bind_target(guid);
+        if let UseItemTarget::Unit(g) | UseItemTarget::Object(g) | UseItemTarget::Corpse(_, g) =
+            bound
+        {
+            self.pending.bind_target(g);
+        }
         let target = if self.pending.record_mask() == 0 {
-            UseItemTarget::Unit(guid)
+            bound
         } else {
             UseItemTarget::Held(
                 HeldTargets {
@@ -860,41 +919,13 @@ impl SpellState {
                     object: self.pending.record_target().unwrap_or(0),
                     ..Default::default()
                 }
-                .with(UseItemTarget::Unit(guid)),
+                .with(bound),
             )
-        };
-        let packet = match commit {
-            CastCommit::Spell => match target {
-                UseItemTarget::Unit(guid) => ClientCommand::CastSpell {
-                    spell_id: spell,
-                    target: Some(guid),
-                },
-                target => ClientCommand::CastSpellTargets {
-                    spell_id: spell,
-                    target,
-                },
-            },
-            CastCommit::Item {
-                bag_index,
-                slot,
-                spell_index,
-                ..
-            } => ClientCommand::UseItem {
-                bag_index,
-                slot,
-                spell_index,
-                target,
-            },
-            CastCommit::Pet { caster } => ClientCommand::PetCastSpell {
-                caster_guid: caster,
-                spell_id: spell,
-                target,
-            },
         };
         self.pending.set_record_send(CastSend {
             spell_id: spell,
             commit,
-            packet,
+            packet: commit::packet_for(spell, commit, target),
         });
         self.targeting.clear();
         self.emit(SpellEffect::Changed);

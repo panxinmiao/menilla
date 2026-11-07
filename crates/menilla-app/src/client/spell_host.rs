@@ -26,6 +26,7 @@ impl ClientHost {
                 super::control::ControlEffect::AbortCast => {
                     self.cancel_cast_here(script, true, false)
                 }
+                super::control::ControlEffect::CloseLoot => self.loot_move_here(script),
                 super::control::ControlEffect::UsableRefresh => {
                     self.refresh_action_usable(script, true)
                 }
@@ -57,6 +58,24 @@ impl ClientHost {
         s.spell_state = state;
         result
     }
+    /// CGItem::Use reaches this same ladder with its actual item commit. The
+    /// item source has no attack-pick hold and preserves its opcode/ordinal.
+    pub(super) fn try_item_cast_here(
+        &mut self,
+        script: &mut UiScript,
+        id: u32,
+        commit: spells::CastCommit,
+        on_self: bool,
+        may_cast: bool,
+    ) {
+        let mut mark = self.report_mark();
+        let stage = self
+            .with_spell_context(may_cast, |state, ctx, commands| {
+                state.start_commit_attempt(id, commit, on_self, ctx, commands, Instant::now())
+            })
+            .flatten();
+        self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
     pub(super) fn try_cast_here(
         &mut self,
         script: &mut UiScript,
@@ -72,7 +91,7 @@ impl ClientHost {
             .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
     }
-    fn run_cast_stage(
+    pub(super) fn run_cast_stage(
         &mut self,
         script: &mut UiScript,
         mut stage: Option<CastStage>,
@@ -391,6 +410,20 @@ impl ClientHost {
     }
     pub(super) fn deliver_spell_effect(&mut self, script: &mut UiScript, effect: SpellEffect) {
         self.commit_cast_views(script);
+        if let SpellEffect::PrecastEnd {
+            unit, tail: true, ..
+        } = &effect
+        {
+            let moving = {
+                let s = self.shared.borrow();
+                (s.objects.active_player() == Some(*unit))
+                    .then(|| s.controller.borrow().spell_move_flags(&s.objects) & 0x200f != 0)
+            };
+            if let Some(moving) = moving {
+                self.loot_precast_end_here(script, moving);
+            }
+        }
+
         if matches!(
             effect,
             SpellEffect::PrecastStart { .. }

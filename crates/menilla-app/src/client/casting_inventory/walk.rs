@@ -79,6 +79,9 @@ fn item_is_whole(fields: &ObjectFields) -> bool {
 pub(crate) trait ItemObjects {
     /// The object held under `guid`, `None` for none.
     fn object(&self, guid: u64) -> Option<&ObjectFields>;
+    fn countdowns(&self, _guid: u64) -> Option<&crate::client::inventory::items::Countdowns> {
+        None
+    }
 }
 impl ItemObjects for ObjectWorld {
     fn object(&self, guid: u64) -> Option<&ObjectFields> {

@@ -336,3 +336,97 @@ fn info(name: &str) -> ItemInfo {
         bag_family: 0,
     }
 }
+
+#[test]
+fn refusal_callback_reentry_reaches_new_tail_but_last_link_discards_new_waits() {
+    let mut cache = CastingInventory::default();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    cache.template(500, 0, Ask::Event(&tx));
+    cache.wait_for(500, InventoryWait::Swap);
+    cache.wait_once(500, InventoryWait::ActionSlots);
+    rx.try_iter().for_each(drop);
+    cache.event(&SessionEvent::ItemTemplate {
+        entry: 500,
+        info: None,
+    });
+    let landed = cache.take_landed();
+    cache.begin_refusal_walk(500, landed.into_iter().map(|a| a.callback).collect());
+    assert_eq!(cache.next_refusal_step(), Some(InventoryWait::Swap));
+    // A listener of a callback whose already-read link names a next registers another use.
+    assert!(cache.template(500, 0, Ask::Event(&tx)).is_none());
+    cache.wait_for(500, InventoryWait::AutoEquip);
+    cache.wait_once(500, InventoryWait::ActionSlots);
+    assert!(rx.is_empty(), "the dying node is found; no fresh query");
+    assert_eq!(cache.next_refusal_step(), Some(InventoryWait::ActionSlots));
+    assert_eq!(cache.next_refusal_step(), Some(InventoryWait::AutoEquip));
+    cache.template(500, 0, Ask::Event(&tx));
+    cache.wait_for(500, InventoryWait::Tooltip);
+    assert_eq!(cache.next_refusal_step(), None);
+    assert!(rx.is_empty());
+    cache.end_refusal_walk();
+    // Destruction freed the unreachable registration; a later event can ask again.
+    cache.template(500, 0, Ask::Event(&tx));
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::ItemQuery {
+            entry: 500,
+            guid: 0
+        })
+    ));
+    cache.event(&SessionEvent::ItemTemplate {
+        entry: 500,
+        info: Some(Box::new(info("Arrived"))),
+    });
+    assert!(cache.take_landed().is_empty());
+}
+#[test]
+fn callback_teardown_retains_engine_work_and_drops_window_waiters() {
+    let mut cache = CastingInventory::default();
+    let (tx, _) = crossbeam_channel::unbounded();
+    cache.template(500, 0, Ask::Event(&tx));
+    for cb in [
+        InventoryWait::Tooltip,
+        InventoryWait::SetUp(10),
+        InventoryWait::Swap,
+        InventoryWait::Ammo,
+        InventoryWait::AutoEquip,
+        InventoryWait::ItemCooldown,
+    ] {
+        cache.wait_for(500, cb);
+    }
+    cache.free_store_callbacks();
+    cache.event(&SessionEvent::ItemTemplate {
+        entry: 500,
+        info: None,
+    });
+    assert_eq!(
+        cache
+            .take_landed()
+            .into_iter()
+            .map(|a| a.callback)
+            .collect::<Vec<_>>(),
+        [
+            InventoryWait::SetUp(10),
+            InventoryWait::Swap,
+            InventoryWait::AutoEquip,
+            InventoryWait::ItemCooldown
+        ]
+    );
+}
+
+#[test]
+fn session_end_drops_engine_callbacks_but_keeps_real_valid_records() {
+    let mut cache = CastingInventory::default();
+    template(&mut cache, 600, info("Preserved"));
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    cache.template(500, 10, Ask::Event(&tx));
+    cache.wait_for(500, InventoryWait::SetUp(10));
+    cache.wait_for(500, InventoryWait::ItemCooldown);
+    cache.clear_session();
+    assert_eq!(cache.template(600, 0, Ask::Read).unwrap().name, "Preserved");
+    cache.event(&SessionEvent::ItemTemplate {
+        entry: 500,
+        info: Some(Box::new(info("Late"))),
+    });
+    assert!(cache.take_landed().is_empty());
+}

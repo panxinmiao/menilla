@@ -6,6 +6,7 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
+    pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
     pub spell_visuals: Option<benilla_formats::SpellVisualCatalog>,
     pub skill_lines: Option<benilla_formats::SkillLineCatalog>,
@@ -55,6 +56,7 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            inventory: super::inventory::Tables::load(chain),
             item_displays: benilla_formats::load_item_display_catalog(chain).ok(),
             item_sub_classes: benilla_formats::load_item_sub_classes(chain).ok(),
             spell_focus: benilla_formats::load_spell_focus_catalog(chain).ok(),

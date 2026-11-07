@@ -26,6 +26,8 @@ pub enum HostAction {
     Spell(super::spells::SpellEffect),
     Aura(super::aura_host::AuraHostAction),
     Combat(super::combat_presentation::PresentationDebt),
+    Loot(super::loot::LootEffect),
+    Inventory(super::inventory_host::InventoryBoundary),
     Vital(super::combat_watch::VitalNotice),
     AuraWatch(super::auras::AuraWatch),
     ActionBoundary(super::actions::ActionBoundary),
@@ -62,6 +64,11 @@ pub(super) struct SharedState {
     pub auras: super::auras::Auras,
     pub game_time: super::game_time::GameTime,
     pub casting_items: super::casting_inventory::CastingInventory,
+    pub inventory: super::inventory::Inventory,
+    pub item_use: super::item_use::ItemUseState,
+    pub loot: super::loot::LootState,
+    pub loot_latch: super::loot::LootLatch,
+    pub auto_loot: super::loot::AutoLootByte,
     pub spell_stages: std::collections::VecDeque<(u64, super::spells::ladder::CastStage)>,
     pub caster_outdoors: Option<bool>,
     pub combat_presentation: super::combat_presentation::CombatPresentation,
@@ -236,6 +243,33 @@ impl ClientHost {
 
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
+        self.inventory_sync_locks(script);
+        if matches!(
+            &call,
+            ScriptCall::UseContainerItem { .. }
+                | ScriptCall::UseInventoryItem { .. }
+                | ScriptCall::Item(benilla_ui::script::ItemCall::BindOnUse { .. })
+                | ScriptCall::PickItem(..)
+                | ScriptCall::EnchantConfirm(..)
+        ) {
+            return Some(
+                self.item_use_call(script, &call)
+                    .unwrap_or_else(|| Box::new(|_| {})),
+            );
+        }
+        if matches!(
+            &call,
+            ScriptCall::Loot(..)
+                | ScriptCall::RecordAsk(benilla_ui::script::RecordAsk::MasterLootName(..))
+        ) {
+            return Some(
+                self.loot_call(script, &call)
+                    .unwrap_or_else(|| Box::new(|_| {})),
+            );
+        }
+        if let Some(tail) = self.inventory_call(script, &call) {
+            return Some(tail);
+        }
         if self.click_call(script, &call, None) {
             return Some(Box::new(|_| {}));
         }
@@ -474,6 +508,54 @@ impl CallHost for ClientHost {
     ) -> bool {
         self.aura_read_unit(guid, read)
     }
+    fn read_item(
+        &mut self,
+        key: benilla_ui::script::ItemKey,
+        read: &mut dyn FnMut(&dyn benilla_ui::script::ItemRead),
+    ) -> bool {
+        self.inventory_item_read(key, read)
+    }
+    fn read_unit_stats(
+        &mut self,
+        guid: u64,
+        read: &mut dyn FnMut(
+            &dyn benilla_ui::script::UnitObjectRead,
+            &dyn benilla_ui::script::CombatRead,
+        ),
+    ) -> bool {
+        let s = self.shared.borrow();
+        let Some(object) = s.objects.object(guid) else {
+            return false;
+        };
+        let entry = |g| s.objects.object(g).and_then(|o| o.fields.object_entry());
+        let stats = if s.objects.active_player() == Some(guid) {
+            super::character_stats::StatsObject::player(
+                &object.fields,
+                super::character_stats::Worn::new(&object.fields, &entry, &s.casting_items),
+            )
+        } else {
+            super::character_stats::StatsObject::unit(&object.fields)
+        };
+        read(&super::world::reads::DescriptorRead(&object.fields), &stats);
+        true
+    }
+    fn read_own_stats(
+        &mut self,
+        read: &mut dyn FnMut(Option<&dyn benilla_ui::script::CombatRead>),
+    ) -> bool {
+        let s = self.shared.borrow();
+        let entry = |g| s.objects.object(g).and_then(|o| o.fields.object_entry());
+        if let Some(object) = s.objects.active_player().and_then(|g| s.objects.object(g)) {
+            let stats = super::character_stats::StatsObject::player(
+                &object.fields,
+                super::character_stats::Worn::new(&object.fields, &entry, &s.casting_items),
+            );
+            read(Some(&stats));
+        } else {
+            read(None);
+        }
+        true
+    }
     fn read_self(&mut self, read: &mut dyn FnMut(&dyn benilla_ui::script::SelfRead)) -> bool {
         let shared = self.shared.borrow();
         if let Some(object) = shared
@@ -489,7 +571,11 @@ impl CallHost for ClientHost {
     }
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
-        if self.read_action_live(ask) || self.aura_read_live(ask) {
+        if self.inventory_read_live(ask)
+            || self.read_action_live(ask)
+            || self.aura_read_live(ask)
+            || self.loot_read_live(ask)
+        {
             return true;
         }
         let shared = self.shared.borrow();

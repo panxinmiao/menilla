@@ -12,6 +12,7 @@ use menilla_assets::source_creature_animation::{Request, Wielded};
 pub struct ActorCombatFrame {
     /// Presence of the real source Engaged word, not the descriptor combat flag.
     pub engaged: bool,
+    pub looting: bool,
     pub cast_hold: Option<u16>,
     pub requests: Vec<Request>,
     /// The pending received swing's identity, for actual M2 tag readback only.
@@ -80,6 +81,7 @@ impl WorldView {
                 walk_speed: frame.walk_speed,
                 dead: input.fields.unit_is_dead(),
                 engaged: combat.engaged,
+                looting: combat.looting,
                 wielded: Wielded {
                     main: item(0).class.zip(item(0).subclass),
                     off: item(1).class.zip(item(1).subclass),

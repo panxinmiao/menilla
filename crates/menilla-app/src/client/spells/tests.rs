@@ -82,6 +82,7 @@ fn context<'a>(objects: &'a ObjectWorld, spells: &'a Spells) -> ladder::CastCont
         range_unit: &|_| None,
         report_reaches: &|_, reason, _| reason != 0x17,
         precast_resolves: &|_, _| false,
+        item_record: &|_| None,
     }
 }
 #[test]
@@ -525,4 +526,250 @@ fn attack_effect_short_circuits_after_permission_and_dead_before_every_cast_rung
         "the dead rung precedes Attack's toggle"
     );
     assert!(rx.is_empty());
+}
+
+#[test]
+fn consumable_commit_skips_spell_power_and_preserves_item_opcode_ordinal_without_a_slot() {
+    use benilla_protocol::messages::{ItemUseSpell, UseItemTarget};
+    let mut world = world();
+    world
+        .apply(&SessionEvent::ItemCreate {
+            guid: 503,
+            container: false,
+            fields: ObjectFields::from_pairs(&[(2, 3), (3, 77), (14, 2)])
+                .into_created(ObjectType::Item),
+        })
+        .unwrap();
+    let mut tables = spells();
+    tables.catalog = SpellCatalog::from_displays(HashMap::from([(
+        1000,
+        SpellDisplay {
+            id: 1000,
+            mana_cost: 10_000,
+            start_recovery_category: 133,
+            start_recovery_ms: 1500,
+            ..Default::default()
+        },
+    )]));
+    let mut record = crate::client::item_use::tests::info("Consumable");
+    record.flags = 0;
+    record.use_spell = Some(ItemUseSpell {
+        spell_id: 1000,
+        cooldown_ms: 10_000,
+        category: 9,
+        category_cooldown_ms: 10_000,
+    });
+    let lookup = |id| if id == 77 { Some(&record) } else { None };
+    let mut ctx = context(&world, &tables);
+    ctx.item_record = &lookup;
+    let mut state = SpellState::default();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let now = Instant::now();
+    let commit = CastCommit::Item {
+        bag_index: 255,
+        slot: 23,
+        entry: 77,
+        guid: Some(503),
+        spell_index: 3,
+        on_object: None,
+    };
+    let mut next = state.start_commit_attempt(1000, commit, false, &ctx, &tx, now);
+    assert!(
+        state.slot().is_none(),
+        "ITEM_FLAG_PLAYERCAST clear never claims the slot"
+    );
+    for _ in 0..8 {
+        next = next.and_then(|s| state.resume(s, &ctx, &tx));
+        if next.is_none() {
+            break;
+        }
+    }
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::UseItem {
+            bag_index: 255,
+            slot: 23,
+            spell_index: 3,
+            target: UseItemTarget::SelfImplicit
+        })
+    ));
+    assert!(rx.is_empty());
+    assert_eq!(world.object(42).unwrap().fields.unit_power(0), Some(100));
+    assert_eq!(
+        world.object(503).unwrap().fields.item_stack_count(),
+        Some(2),
+        "only server fields consume stacks"
+    );
+}
+#[test]
+fn cached_item_go_uses_the_real_item_mask_for_items_and_containers() {
+    use crate::client::casting_inventory::CastingInventory;
+    use benilla_protocol::messages::ItemSpellEntry;
+    for container in [false, true] {
+        let mut world = world();
+        world
+            .apply(&SessionEvent::ItemCreate {
+                guid: 503,
+                container,
+                fields: ObjectFields::from_pairs(&[
+                    (2, if container { 7 } else { 3 }),
+                    (3, 77),
+                    (14, 2),
+                    (16, u32::MAX),
+                ])
+                .into_created(if container {
+                    ObjectType::Container
+                } else {
+                    ObjectType::Item
+                }),
+            })
+            .unwrap();
+        let fields = &world.object(503).unwrap().fields;
+        assert!(fields.is_item());
+        assert_eq!(fields.object_type(), Some(ObjectType::Object));
+        let tables = spells();
+        let mut items = CastingInventory::default();
+        let mut record = crate::client::item_use::tests::info("Cached item");
+        record.spells.push(ItemSpellEntry {
+            index: 3,
+            spell_id: 1000,
+            // GO searches every spell block, regardless of its trigger.
+            trigger: 1,
+            charges: -1,
+            cooldown_ms: 120_000,
+            category: 4,
+            category_cooldown_ms: 120_000,
+        });
+        items.event(&SessionEvent::ItemTemplate {
+            entry: 77,
+            info: Some(Box::new(record)),
+        });
+        let mut state = SpellState::default();
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let now = Instant::now();
+        state.event(
+            &SessionEvent::SpellGo {
+                caster: 42,
+                spell_id: 1000,
+                cast_flags: 0,
+                hits: vec![42],
+                misses: vec![],
+                target: Some(42),
+                go_target: None,
+                target_mask: 2,
+                source: None,
+                dest: None,
+                ammo_display_id: None,
+                item_caster: Some(503),
+                unit_caster: 42,
+            },
+            &world,
+            Some(&tables),
+            Some(&items),
+            &tx,
+            now,
+            &|_, _| false,
+        );
+        assert!(
+            rx.is_empty(),
+            "a cached GO must not ask another item record"
+        );
+        let read = state.cooldowns.info_item(
+            1000,
+            77,
+            4,
+            tables.catalog.get(1000),
+            now + Duration::from_millis(500),
+        );
+        assert_eq!((read.remaining_ms, read.duration_ms), (119_500, 120_000));
+        assert!(read.enabled);
+        assert_eq!(
+            world.object(503).unwrap().fields.item_stack_count(),
+            Some(2)
+        );
+    }
+}
+#[test]
+fn item_go_template_callback_uses_original_go_time_and_real_item_spell_block() {
+    use crate::client::{casting_inventory::CastingInventory, query_cache::Ask};
+    use benilla_protocol::messages::ItemSpellEntry;
+    let mut world = world();
+    world
+        .apply(&SessionEvent::ItemCreate {
+            guid: 503,
+            container: false,
+            fields: ObjectFields::from_pairs(&[(2, 3), (3, 77), (14, 2)])
+                .into_created(ObjectType::Item),
+        })
+        .unwrap();
+    let tables = spells();
+    let mut items = CastingInventory::default();
+    let mut state = SpellState::default();
+    let (tx, rx) = crossbeam_channel::unbounded();
+    let now = Instant::now();
+    state.event(
+        &SessionEvent::SpellGo {
+            caster: 42,
+            spell_id: 1000,
+            cast_flags: 0,
+            hits: vec![42],
+            misses: vec![],
+            target: Some(42),
+            go_target: None,
+            target_mask: 2,
+            source: None,
+            dest: None,
+            ammo_display_id: None,
+            item_caster: Some(503),
+            unit_caster: 42,
+        },
+        &world,
+        Some(&tables),
+        Some(&items),
+        &tx,
+        now,
+        &|_, _| false,
+    );
+    assert!(matches!(
+        rx.try_recv(),
+        Ok(ClientCommand::ItemQuery {
+            entry: 77,
+            guid: 503
+        })
+    ));
+    let mut record = crate::client::item_use::tests::info("Late item");
+    record.spells.push(ItemSpellEntry {
+        index: 3,
+        spell_id: 1000,
+        trigger: 0,
+        charges: -1,
+        cooldown_ms: 10_000,
+        category: 9,
+        category_cooldown_ms: 10_000,
+    });
+    assert!(items.event(&SessionEvent::ItemTemplate {
+        entry: 77,
+        info: Some(Box::new(record))
+    }));
+    let landed = items.take_landed();
+    assert_eq!(landed.len(), 1);
+    state
+        .cooldowns
+        .item_record_landed(landed[0].entry, items.template(77, 0, Ask::Read), |id| {
+            tables.catalog.get(id)
+        });
+    assert_eq!(
+        state
+            .cooldowns
+            .info_item(
+                1000,
+                77,
+                9,
+                tables.catalog.get(1000),
+                now + Duration::from_millis(500)
+            )
+            .remaining_ms,
+        9500,
+        "callback arrival must not restart the GO cooldown"
+    );
 }

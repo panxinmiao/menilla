@@ -75,7 +75,7 @@ impl ClientHost {
     pub(super) fn aura_read_live(&mut self, ask: &mut LiveAsk<'_>) -> bool {
         self.with_aura_live(|live| live.answer_live(ask))
     }
-    fn aura_effect(&mut self, effect: CancelEffect) {
+    fn aura_effect(&mut self, script: &mut UiScript, effect: CancelEffect) {
         let mut shared = self.shared.borrow_mut();
         let action = match effect {
             CancelEffect::EndPrecast {
@@ -97,7 +97,11 @@ impl ClientHost {
                     .precasts
                     .get(&player.guid)
                     .is_some_and(|held| held.spell_id == spell_id);
-                shared.spell_state.end_precast(player.guid, Some(spell_id));
+                // This aura edit pays its matched tail through AuraHostAction
+                // below. Keep the logical word effect from paying it twice.
+                shared
+                    .spell_state
+                    .end_precast_tail(player.guid, Some(spell_id), false);
                 // Change::End(Some(id)) runs its tail only for a matching
                 // held spell. StopSpellKits is the separate next source edit.
                 if !matched {
@@ -126,6 +130,18 @@ impl ClientHost {
                 AuraHostAction::SendFailed { spell_id }
             }
         };
+        if let AuraHostAction::PrecastTail {
+            unit, tail: true, ..
+        } = &action
+        {
+            if shared.objects.active_player() == Some(*unit) {
+                let moving =
+                    shared.controller.borrow().spell_move_flags(&shared.objects) & 0x200f != 0;
+                drop(shared);
+                self.loot_precast_end_here(script, moving);
+                return;
+            }
+        }
         shared.actions.push(HostAction::Aura(action));
     }
     /// Source script_calls::cancel_aura: two unit edits, far-sight gate, then
@@ -146,7 +162,7 @@ impl ClientHost {
             .end_on_player(spell_id, |effect| effects.push(effect));
         }
         for effect in effects {
-            self.aura_effect(effect);
+            self.aura_effect(script, effect);
         }
         let mut effects = Vec::new();
         let gate = {
@@ -161,7 +177,7 @@ impl ClientHost {
             .passes_far_sight(spell_id, |_| None, |effect| effects.push(effect))
         };
         for effect in effects {
-            self.aura_effect(effect);
+            self.aura_effect(script, effect);
         }
         let CancelGate::Pass {
             spirit_healer_event,
@@ -184,7 +200,7 @@ impl ClientHost {
             .send(spell_id, |effect| effects.push(effect));
         }
         for effect in effects {
-            self.aura_effect(effect);
+            self.aura_effect(script, effect);
         }
         true
     }

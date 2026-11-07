@@ -68,7 +68,7 @@ impl<'a> ActualFacts<'a> {
                 .objects
                 .active_player()
                 .is_some_and(|g| state.attack.engaged(g)),
-            loot_guid: None,
+            loot_guid: state.loot.source(),
             clock: state.ui_clock.borrow().reading(),
             commands: &state.commands,
         }
@@ -144,10 +144,7 @@ impl<'a> ActualFacts<'a> {
             let item = self
                 .objects
                 .object(me.fields.player_inv_slot(17).filter(|&g| g != 0)?)?;
-            if !matches!(
-                item.fields.object_type(),
-                Some(ObjectType::Item | ObjectType::Container)
-            ) {
+            if !item.fields.is_item() {
                 return None;
             }
             Some(
@@ -315,6 +312,7 @@ impl<'a> ActualFacts<'a> {
         let range = |g| self.range_unit(g);
         let report = |id, r, a| self.report_reaches(catalogs, id, r, a);
         let precast = |unit, id| self.precast_resolves(catalogs, unit, id);
+        let item_record = |entry| self.items.template(entry, 0, Ask::Read);
         let ctx = CastContext {
             spells: catalogs.spells.as_ref(),
             objects: self.objects,
@@ -343,6 +341,7 @@ impl<'a> ActualFacts<'a> {
             range_unit: &range,
             report_reaches: &report,
             precast_resolves: &precast,
+            item_record: &item_record,
         };
         Some(run(&ctx))
     }

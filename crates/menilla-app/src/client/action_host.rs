@@ -715,11 +715,11 @@ impl ClientHost {
                             }
                         }))
                     }
-                    UseRoute::Item { .. } => self
-                        .shared
-                        .borrow_mut()
-                        .actions
-                        .push(HostAction::Unbound(call.clone())),
+                    UseRoute::Item { entry } => {
+                        return self
+                            .use_action_item_here(script, entry, press.on_self, press.may_cast)
+                            .or_else(|| Some(Box::new(|_| {})));
+                    }
                     UseRoute::Spell {
                         spell,
                         on_self,

@@ -2,7 +2,7 @@
 //! aura producers are not fabricated. Wounds consume explicit impact facts.
 use super::*;
 use play::{holds_own_clip, oneshot_finished, play_clip, roll_loop, roll_oneshot};
-use select::{DEATH, OneShotRoute, route_mounted, route_oneshot};
+use select::{route_mounted, route_oneshot, OneShotRoute, DEATH};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -19,6 +19,8 @@ pub struct Frame<'a> {
     pub walk_speed: f32,
     pub dead: bool,
     pub engaged: bool,
+    /// The active player's actual LootKneel predicate, not merely an open UI.
+    pub looting: bool,
     pub cast_hold: Option<&'a CastHold>,
     pub wielded: Option<&'a Wielded>,
     pub requests: &'a [Request],
@@ -41,6 +43,7 @@ pub fn run_ground_frame(
     let entity = f.entity;
     let mv = f.movement;
     let moving = mv.flags & move_flags::ANY_MOVE != 0;
+    let looting = f.looting && !moving;
     let engaged = f.engaged;
     let cast_hold = f.cast_hold;
     let wielded = f.wielded;
@@ -69,6 +72,8 @@ pub fn run_ground_frame(
         .state_kit_pin
         .filter(|_| mv.flags & move_flags::CAST_PIN_MOVE == 0);
     let special = special.filter(|_| kit_pin.is_none());
+    // Source loot precedes the stationary stand-state pose branch.
+    let special = special.filter(|s| !(looting && matches!(s, select::Special::Pose(_))));
     if kit_pin.is_some() {
         match drv.mode {
             Mode::Entering(_) | Mode::Looping(_) | Mode::Exiting(..) | Mode::Land { .. } => {
@@ -188,7 +193,7 @@ pub fn run_ground_frame(
             moving,
             relaxed,
             mounted,
-            looting: false,
+            looting,
             engaged,
             airborne_frozen,
             auto_repeat: false,

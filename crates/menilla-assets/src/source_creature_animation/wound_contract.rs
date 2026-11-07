@@ -5,7 +5,10 @@ use super::*;
 use backend::*;
 
 #[path = "reference_wound.rs"]
-#[allow(dead_code, reason = "Retain the complete independent pinned wound oracle.")]
+#[allow(
+    dead_code,
+    reason = "Retain the complete independent pinned wound oracle."
+)]
 mod reference;
 
 fn model(upper: bool) -> ModelAnimations {
@@ -38,6 +41,7 @@ fn frame<'a>(movement: MovementState, requests: &'a [Request]) -> Frame<'a> {
         walk_speed: 2.5,
         dead: false,
         engaged: true,
+        looting: false,
         cast_hold: None,
         wielded: None,
         requests,

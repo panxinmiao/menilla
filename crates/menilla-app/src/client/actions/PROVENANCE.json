@@ -39,7 +39,7 @@
     "crates/menilla-app/src/client/actions/slots.rs": "cb2bdde97f0fcb16a8f6e69bd0621f9ca36fad5b82308cf0193b3816ad1a0e7b",
     "crates/menilla-app/src/client/actions/tests.rs": "65beb0b341bdced30f53a90107d0acfc3e1572359bb6803cb4ce1d998ab8619c",
     "crates/menilla-app/src/client/actions/toggle.rs": "fb06cf2c68e2bb70b3b228710cc19253b7971346ab9356cf7c426646a0aa2ecb",
-    "crates/menilla-app/src/client/action_host.rs": "08e8a6bf34f3a4ab6de6d6b7af33eba2c132329e40b542cddb1d22f5d5173eae"
+    "crates/menilla-app/src/client/action_host.rs": "cb65d78b7268de66b5117562db5ba35ae552e8eb4b8ed8398c740215d377a350"
   },
   "contracts": [
     "Spells is absent when Spell.dbc fails; forms/ranges/cast-times/durations/radii keep independent empty-table fallbacks. SkillLineCatalog is independently loaded by the session.",
@@ -69,10 +69,21 @@
     ]
   },
   "remaining_owners": [
-    "Full item action use/equip/bind/record callbacks and complete inventory UI remain separate owners. Current unknown-item action state keeps explicit unavailable/no-record behavior; item-use route is a typed dependency, never a successful cast.",
     "Pet spell action live state delegates to the pet runtime; no pet book is invented.",
     "Macros run through the VM owner; handlers must provide only current existing macro records for clear/replace/read.",
     "Spell book weapon icons take immutable current equipment record facts; no inventory copy is owned here. Root must lend actual facts or retain the source missing-record fallback.",
-    "Action counts retain their source cache ownership; complete source recount/record callback family remains with inventory/action composition."
-  ]
+    "Item counts, record callbacks, locks and equip/bind UI now belong to the P7 inventory owner; item use and cast commit belong to its single item-use owner. No writable inventory state is added to actions."
+  ],
+  "p7_delta": {
+    "inventory_owner": "client/inventory/PROVENANCE.json",
+    "item_use_owner": "client/item_use/PROVENANCE.json",
+    "description": "Item actions now borrow the actual canonical inventory/template/lock/equipment owner and dispatch through the separate source item-use host. P6 item dependency statements below describe the original milestone rather than an invented stand-in implementation."
+  },
+  "p7_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/action_host.rs"
+    ],
+    "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  }
 }

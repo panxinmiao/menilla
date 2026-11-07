@@ -17,11 +17,11 @@
     "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_presentation.rs": "d10f47d0906bb45c74fa994a7b1f6b71a1d019db928adbad653c7e6be5fe366f",
+    "crates/menilla-app/src/client/combat_presentation.rs": "f1be67e6fa6ea8723a462b2d0e2204afce7d45638270ac4e6b03107c923aad29",
     "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "4362f8e17bd0e2d212affd5a7ffe5a3c6adf5e920d6e418394b5e5e87a770627",
-    "crates/menilla-world/src/presentation/actors/world.rs": "fdc00c27bf13261d863107326b6311be9b1a59395d581f9618f8e4a18ec8a854",
-    "crates/menilla-world/src/runtime/source_creature_animation.rs": "8ad93daca38a473e93ac7dd0083b514f73665474d37b32499a0c7c0f9016c6c1"
+    "crates/menilla-world/src/presentation/actors/combat.rs": "e60256aebdfc1256f593052cf33a8473e53d113b3b332f92dff1f77ef8fe5608",
+    "crates/menilla-world/src/presentation/actors/world.rs": "eec08dae60593147712909404235f563edd03a2169307a632b18beb7efe6c2b8",
+    "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f"
   },
   "interface": {
     "precast_resolves": "Borrow actual ObjectWorld kind plus actions::Spells and SpellVisualCatalog; accept only a live unit and an effective authored VisualStages row, including exact Attributes&2 ranged fallback. A positive precast animation is not required for the logical source precast word.",
@@ -66,5 +66,15 @@
       "crates/menilla-world/src/runtime/source_creature_animation.rs"
     ],
     "note": "Current adapters include P6. Earlier validation remains historical; current bounded gates are in the P6 report."
+  },
+  "p7_loot_delta": {
+    "manifest": "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "owned_changed_paths": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/source_creature_animation.rs"
+    ],
+    "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
   }
 }

@@ -33,6 +33,7 @@ fn frame<'a>(movement: MovementState, requests: &'a [Request]) -> Frame<'a> {
         walk_speed: 2.5,
         dead: false,
         engaged: false,
+        looting: false,
         cast_hold: None,
         wielded: None,
         requests,

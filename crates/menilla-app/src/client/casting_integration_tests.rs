@@ -8,10 +8,10 @@ use benilla_protocol::{
     EntityKind, ObjectFields,
 };
 use menilla_session::ClientCommand;
-const ME: u64 = 0x42;
+pub(super) const ME: u64 = 0x42;
 const ENTRY: u32 = 9_300_002;
-const ENEMY: u64 = ((guid::HIGH_UNIT as u64) << 48) | ((ENTRY as u64) << 24) | 1;
-fn pump(s: &mut NativeSession, t: &mut Duration) {
+pub(super) const ENEMY: u64 = ((guid::HIGH_UNIT as u64) << 48) | ((ENTRY as u64) << 24) | 1;
+pub(super) fn pump(s: &mut NativeSession, t: &mut Duration) {
     *t += Duration::from_millis(10);
     let frame = s.pump(*t, 0.01).unwrap();
     assert!(frame.errors.is_empty(), "{:?}", frame.errors);
@@ -20,7 +20,7 @@ fn pump(s: &mut NativeSession, t: &mut Duration) {
         assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
     }
 }
-fn lua<T: benilla_ui::mlua::FromLuaMulti>(s: &mut NativeSession, body: &str) -> T {
+pub(super) fn lua<T: benilla_ui::mlua::FromLuaMulti>(s: &mut NativeSession, body: &str) -> T {
     let ui = s.world_ui.as_mut().unwrap();
     ui.script
         .hosted(&mut ui.host, |script| script.eval(body))
@@ -68,10 +68,10 @@ fn create(guid: u64, faction: u32, position: [f32; 3]) -> SessionEvent {
         }),
     }
 }
-fn send(h: &tests::Harness, event: SessionEvent) {
+pub(super) fn send(h: &tests::Harness, event: SessionEvent) {
     h.events.send(event).unwrap();
 }
-fn setup() -> (NativeSession, tests::Harness, Duration) {
+pub(super) fn setup() -> (NativeSession, tests::Harness, Duration) {
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
     let mut options = NativeSessionOptions::new(data, (1024, 768));
     for n in GlueNotice::ALL {

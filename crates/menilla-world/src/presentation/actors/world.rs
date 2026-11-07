@@ -232,6 +232,7 @@ impl WorldView {
                             walk_speed: 0.,
                             dead: input.fields.unit_is_dead(),
                             engaged: false,
+                            looting: false,
                             wielded: Wielded::default(),
                             cast_hold: None,
                             melee_tick: None,

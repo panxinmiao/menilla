@@ -11,10 +11,11 @@
     "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/casting_inventory.rs": "6c7922047ae54c432847639ee52ffc537b8a8e9edb3d7bc50e441538e8c7381f",
+    "crates/menilla-app/src/client/casting_inventory.rs": "31ca56d51f0e8d2dca11bc41756ce3f236a3ceaf2a34b7907f070cb19c22294b",
     "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
-    "crates/menilla-app/src/client/casting_inventory/tests.rs": "043c9693a35c6edacbc92584fd4a9db3079b605a0298463f9b1bf05da42e1bda",
-    "crates/menilla-app/src/client/casting_inventory/walk.rs": "1262c0446aa124d82442c28372fa4ac80137a0143a637ac9a43a4b445074f99c"
+    "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
+    "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
+    "crates/menilla-app/src/client/casting_inventory/refusal.rs": "790a1f41b0de13d78c613bba9588a58d09042256b35ab46feed60f7119ede3ab"
   },
   "contracts": [
     "Inventory walk retains equipment, each equipped bag then contents, backpack, optional bank, keyring order and actual broken/wrapped/deprecated gates. Missing objects never become fabricated inventory copies. Counts wrap like the source dword sum.",
@@ -29,7 +30,16 @@
     "selector": "client::casting_inventory::tests (7 actual descriptor/cache/requirement behavior tests)"
   },
   "remaining_boundaries": [
-    "Complete item-use/equip/bind/UI, saved item cache, countdowns and full record-owner callback inventory are separate nodes.",
-    "Full original Item RefusalWalk dynamic callback-tail/mark extension remains a distinct owner. The native narrow failure callback handles both ready and refused records through the source formatter (including UNKNOWN), without claiming a cast-slot pop or successful item acquisition."
-  ]
+    "P7 inventory owner now supplies complete container/equipment UI, timers, original bind confirmation and synchronous refusal callback walk; see inventory/PROVENANCE.json.",
+    "Saved item-template/name WDB persistence and the separate merchant/trade/petition window owners remain outside this cast-fact adapter."
+  ],
+  "p7_delta": {
+    "owner": "client/inventory/PROVENANCE.json",
+    "description": "Canonical slot/timer trait plus source UI callback variants, scoped synchronous RefusalWalk and source engine-callback retention. Existing ItemInfo store reused; no second template cache.",
+    "new_selectors": [
+      "refusal_callback_reentry_reaches_new_tail_but_last_link_discards_new_waits",
+      "callback_teardown_retains_engine_work_and_drops_window_waiters",
+      "session_end_drops_engine_callbacks_but_keeps_real_valid_records"
+    ]
+  }
 }

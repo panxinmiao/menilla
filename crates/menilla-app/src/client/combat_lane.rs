@@ -12,6 +12,14 @@ pub(super) enum CombatNotice {
     Action(actions::ActionDebt),
     Feedback(SessionEvent),
     ItemAnswer(super::casting_inventory::InventoryLanded),
+    ItemRecord {
+        entry: u32,
+        known: bool,
+    },
+    ItemRefusal {
+        entry: u32,
+        callbacks: Vec<super::casting_inventory::InventoryWait>,
+    },
 }
 impl NativeSession {
     pub(super) fn combat_event(&mut self, event: &SessionEvent) -> bool {
@@ -82,12 +90,33 @@ impl NativeSession {
             commands,
         );
         let action = debts.is_some();
-        self.combat_lane.extend(
-            casting_items
-                .take_landed()
-                .into_iter()
-                .map(|answer| (super::group::stamp(), CombatNotice::ItemAnswer(answer))),
-        );
+        if let SessionEvent::ItemTemplate { entry, info } = event {
+            self.combat_lane.push((
+                super::group::stamp(),
+                CombatNotice::ItemRecord {
+                    entry: *entry,
+                    known: info.is_some(),
+                },
+            ));
+        }
+        let landed = casting_items.take_landed();
+        if let SessionEvent::ItemTemplate { entry, info: None } = event {
+            if !landed.is_empty() {
+                self.combat_lane.push((
+                    super::group::stamp(),
+                    CombatNotice::ItemRefusal {
+                        entry: *entry,
+                        callbacks: landed.into_iter().map(|a| a.callback).collect(),
+                    },
+                ));
+            }
+        } else {
+            self.combat_lane.extend(
+                landed
+                    .into_iter()
+                    .map(|answer| (super::group::stamp(), CombatNotice::ItemAnswer(answer))),
+            );
+        }
         self.combat_lane.extend(
             debts
                 .into_iter()
@@ -140,19 +169,133 @@ impl NativeSession {
         out
     }
     pub(super) fn deliver_combat_notice(&mut self, notice: CombatNotice) {
-        let Some(ui) = &mut self.world_ui else { return };
+        if let CombatNotice::ItemRefusal { entry, callbacks } = notice {
+            self.shared
+                .borrow_mut()
+                .casting_items
+                .begin_refusal_walk(entry, callbacks);
+            loop {
+                let callback = self.shared.borrow_mut().casting_items.next_refusal_step();
+                let Some(callback) = callback else {
+                    break;
+                };
+                self.deliver_combat_notice(CombatNotice::ItemAnswer(
+                    super::casting_inventory::InventoryLanded {
+                        entry,
+                        callback,
+                        known: false,
+                    },
+                ));
+            }
+            self.shared.borrow_mut().casting_items.end_refusal_walk();
+            return;
+        }
+        if let CombatNotice::ItemAnswer(answer) = &notice {
+            if answer.callback == super::casting_inventory::InventoryWait::ItemCooldown {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    spell_state,
+                    casting_items,
+                    ..
+                } = &mut *shared;
+                spell_state.cooldowns.item_record_landed(
+                    answer.entry,
+                    casting_items.template(answer.entry, 0, super::query_cache::Ask::Read),
+                    |id| {
+                        self.catalogs
+                            .spells
+                            .as_ref()
+                            .and_then(|s| s.catalog.get(id))
+                    },
+                );
+            }
+        }
+        let Some(ui) = &mut self.world_ui else {
+            if let CombatNotice::ItemAnswer(answer) = notice {
+                {
+                    let mut shared = self.shared.borrow_mut();
+                    let SharedState {
+                        inventory,
+                        objects,
+                        casting_items,
+                        ..
+                    } = &mut *shared;
+                    inventory.answer_without_vm(answer, objects, casting_items);
+                }
+                if super::loot::handles_record(answer.callback) {
+                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .loot_record_without_vm(answer);
+                }
+            }
+            return;
+        };
         ui.script.host_out(|script| match notice {
+            CombatNotice::ItemRefusal { .. } => unreachable!("refusal walker dispatched above"),
+            CombatNotice::ItemRecord { entry, known } => {
+                ui.host.inventory_record_landed(script, entry, known)
+            }
             CombatNotice::Spell(effect) => ui.host.deliver_spell_effect(script, effect),
             CombatNotice::Action(debt) => ui.host.apply_action_debts_now(script, vec![debt]),
-            CombatNotice::ItemAnswer(answer) => match answer.callback {
-                super::casting_inventory::InventoryWait::CastFailure { spell, reason } => ui
-                    .host
-                    .show_cast_failure(script, spell, reason, Some(answer.entry), true),
-                super::casting_inventory::InventoryWait::ActionSlots if answer.known => {
-                    ui.host.recount_action_entry(script, answer.entry)
+            CombatNotice::ItemAnswer(answer) => {
+                if ui.host.inventory_answer(script, answer) {
+                    return;
                 }
-                super::casting_inventory::InventoryWait::ActionSlots => {}
-            },
+                if super::loot::handles_record(answer.callback) {
+                    ui.host.loot_record_answer_here(script, answer);
+                    return;
+                }
+                match answer.callback {
+                    super::casting_inventory::InventoryWait::ItemCooldown => {
+                        ui.host.replay_cooldowns(script, None);
+                    }
+                    super::casting_inventory::InventoryWait::CooldownQuery => {
+                        if !answer.known {
+                            return;
+                        }
+                        let mut shared = ui.host.shared.borrow_mut();
+                        if let Some(u) = shared
+                            .casting_items
+                            .template(answer.entry, 0, super::query_cache::Ask::Read)
+                            .and_then(|t| t.use_spell)
+                        {
+                            let spell = ui
+                                .host
+                                .catalogs
+                                .spells
+                                .as_ref()
+                                .and_then(|s| s.catalog.get(u.spell_id));
+                            if shared
+                                .spell_state
+                                .cooldowns
+                                .info_item(
+                                    u.spell_id,
+                                    answer.entry,
+                                    u.category,
+                                    spell,
+                                    Instant::now(),
+                                )
+                                .remaining_ms
+                                > 0
+                            {
+                                shared.spell_state.cooldowns.flush_item_leg();
+                            }
+                        }
+                        drop(shared);
+                        ui.host.replay_cooldowns(script, None);
+                    }
+                    super::casting_inventory::InventoryWait::CastFailure { spell, reason } => ui
+                        .host
+                        .show_cast_failure(script, spell, reason, Some(answer.entry), true),
+                    super::casting_inventory::InventoryWait::ActionSlots if answer.known => {
+                        ui.host.recount_action_entry(script, answer.entry)
+                    }
+                    super::casting_inventory::InventoryWait::ActionSlots => {}
+                    _ => unreachable!(
+                        "inventory callback must have its source owner: {:?}",
+                        answer.callback
+                    ),
+                }
+            }
             CombatNotice::Feedback(event) => {
                 if let Some(feedback) = combat::spell_feedback(
                     &event,
@@ -178,16 +321,19 @@ impl NativeSession {
             attack,
             names,
             combat_presentation,
+            loot_latch,
             ..
         } = &mut *s;
-        combat_presentation.frame(
+        let mut frame = combat_presentation.frame(
             objects,
             guid,
             attack.engaged(guid),
             self.catalogs.spells.as_ref(),
             self.catalogs.spell_visuals.as_ref(),
             names,
-        )
+        )?;
+        frame.looting = super::loot::kneels(objects, loot_latch, guid);
+        Some(frame)
     }
     pub(crate) fn actor_combat_marker(
         &self,

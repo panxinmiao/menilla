@@ -29,7 +29,7 @@
     "crates/menilla-app/src/client/auras/notices.rs": "e64f380eccd0299873472ed8aaa58a26842d75fa4b60c35b5841ddb66db6a77e",
     "crates/menilla-app/src/client/auras/tests.rs": "9d7e62ae240ecee663e9fe45b611499124c6191cf55ed84cd284bdfbe9cb62c3",
     "crates/menilla-app/src/client/auras/visual.rs": "274f7a17e53ca681562217ec6ef1ce269e5b64475eef454e479a175ec71b32ee",
-    "crates/menilla-app/src/client/aura_host.rs": "248224fd76d3e90b1ef277fcbab2e9384d947dd0c7ef0066d1ccab355047fa50"
+    "crates/menilla-app/src/client/aura_host.rs": "2aaebfab1657b1d1858bd3779693af246d63e9165913a844a394a1818da9a39a"
   },
   "interface": {
     "Auras": "Owns AuraDurations and PlayerAuraCache. event(event,real_now) takes only AuraDuration and writes no notifications. tear_down(script) drops source VM aura/tracking/unit-GUID projections, then cache and stamps; call after PLAYER_LOGOUT at true session end, never at avatar/worldport teardown or VM reload.",
@@ -66,5 +66,12 @@
     "Combat aura/stack log rendering and other gameplay notification consumers must consume AuraWatch at the original stamped place or report it unbound. The callback carries immutable copy data and does not duplicate writable objects.",
     "Optional BENILLA_AURA_TRACE/BENILLA_AURA_DUMP instrumentation and their VM trace memo were not copied; they do not drive production aura behavior. Source engine-independent Lua getters, filters, argument rules and cancellation authorization remain reused unchanged.",
     "This scoped owner adds no Bevy dependency, source benilla-* edits, MPQ writes, standalone fixture project, forced renderer appearance or speculative buff attributes."
-  ]
+  ],
+  "p7_loot_delta": {
+    "manifest": "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "owned_changed_paths": [
+      "crates/menilla-app/src/client/aura_host.rs"
+    ],
+    "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  }
 }

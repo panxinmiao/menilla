@@ -45,6 +45,7 @@ pub(crate) enum SpellEffect {
     PrecastEnd {
         unit: u64,
         spell_id: u32,
+        tail: bool,
     },
     /// Source cancel_reaping's UnitEdit::AbortCasting, distinct from GO's
     /// logical PrecastEnd which must not prematurely stop a visual channel.
@@ -272,7 +273,6 @@ impl SpellState {
             .and_then(|c| c.get(record))
             .is_some_and(|d| d.attributes_ex & 4 != 0);
         if let Some(unit) = player.filter(|_| caster && !kept && record != 0) {
-            self.end_precast(unit, Some(record));
             self.emit(SpellEffect::AbortCasting {
                 unit,
                 spell_id: record,
@@ -436,15 +436,26 @@ impl SpellState {
         self.emit(SpellEffect::PrecastStart { unit, spell_id: id });
     }
     pub(crate) fn end_precast(&mut self, unit: u64, id: Option<u32>) {
-        if self
+        self.end_precast_tail(unit, id, true);
+    }
+    pub(crate) fn end_precast_tail(&mut self, unit: u64, id: Option<u32>, tail: bool) {
+        let matches = self
             .precasts
             .get(&unit)
-            .is_some_and(|p| id.is_none_or(|id| p.spell_id == id))
-        {
+            .is_some_and(|p| id.is_none_or(|id| p.spell_id == id));
+        if matches {
             let p = self.precasts.remove(&unit).unwrap();
             self.emit(SpellEffect::PrecastEnd {
                 unit,
                 spell_id: p.spell_id,
+                tail,
+            });
+        } else if id.is_none() && !self.precasts.contains_key(&unit) {
+            // End with the unit's own +0xc8c matches its empty value too.
+            self.emit(SpellEffect::PrecastEnd {
+                unit,
+                spell_id: 0,
+                tail,
             });
         }
     }

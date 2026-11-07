@@ -19,7 +19,7 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/selection_click.rs": "b9c0166767167c67da429f0b6a03c6a5b658d374095993d0e97bf554538648bd"
+    "crates/menilla-app/src/client/selection_click.rs": "491f56766e67c9454a88231c8a9b950cff2fe1dca21415d3035b1dd1559eff48"
   },
   "preserved_laws": [
     "Arm traces inside the call, using ClickPress.at and actual scene. Cover, eaten left press and inspect admission disarm; release consumes the armed latch once. It does not pick again.",
@@ -56,5 +56,12 @@
       "Actual world unit pick reads PicksSelf plus the complete standing-word PickFlags relation/liveness/immunity arms, using canonical ActualFacts party/assist/attack reads. Ordinary IsSelectable grading runs outside targeting only. CanTargetUnit range/creature restrictions grade the cast cursor and are not incorrectly used to make a body transparent to the pick. No GO/location/corpse-targeting adapter is implied."
     ],
     "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
+  },
+  "p7_loot_delta": {
+    "manifest": "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "owned_changed_paths": [
+      "crates/menilla-app/src/client/selection_click.rs"
+    ],
+    "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
   }
 }

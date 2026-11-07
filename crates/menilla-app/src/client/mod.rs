@@ -13,6 +13,7 @@ mod cast_fail;
 mod casting_integration_tests;
 mod casting_inventory;
 mod catalogs;
+mod character_stats;
 mod chat;
 pub mod clock;
 mod combat;
@@ -26,7 +27,16 @@ pub mod glue_scene;
 mod group;
 mod group_host;
 mod host;
+mod inventory;
+mod inventory_host;
+#[cfg(test)]
+mod inventory_integration_tests;
+mod item_use;
+mod item_use_host;
+#[cfg(test)]
+mod item_use_integration_tests;
 mod logout;
+mod loot;
 mod names;
 mod names_store;
 mod names_watch;
@@ -200,6 +210,7 @@ pub struct NativeSession {
     selection_releases: Vec<(group::GroupStamp, u64, bool)>,
     attack_lane: Vec<(u64, AttackDebt)>,
     combat_lane: Vec<(u64, combat_lane::CombatNotice)>,
+    item_lane: Vec<(u64, relation_host::PacketNotice)>,
     names_watch: names_watch::NamesWatch,
     cache_identity: cache_identity::CacheIdentity,
 }
@@ -284,6 +295,11 @@ impl NativeSession {
             auras: Default::default(),
             game_time: Default::default(),
             casting_items: Default::default(),
+            inventory: Default::default(),
+            item_use: Default::default(),
+            loot: Default::default(),
+            loot_latch: Default::default(),
+            auto_loot: Default::default(),
             spell_stages: Default::default(),
             caster_outdoors: None,
             combat_presentation: Default::default(),
@@ -341,6 +357,7 @@ impl NativeSession {
             selection_releases: Vec::new(),
             attack_lane: Vec::new(),
             combat_lane: Vec::new(),
+            item_lane: Vec::new(),
             names_watch: Default::default(),
             cache_identity: Default::default(),
         };
@@ -562,9 +579,10 @@ impl NativeSession {
             self.size.1 as f32,
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
-            move |script, _| {
+            move |script, host| {
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
+                host.seed_inventory_vm(script, false);
                 script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
                 if let (Some(record), Some(character)) = (&record, &character) {
@@ -680,6 +698,7 @@ impl NativeSession {
         ui.script.host_out(|s| {
             ui.host.seed_action_vm(s);
             ui.host.commit_cast_views(s);
+            ui.host.inventory_copy_suffix(s);
         });
         self.world_ui = Some(ui);
         self.pending_entry_load = false;
@@ -729,6 +748,7 @@ impl NativeSession {
             objects.world_load()
         };
         self.shared.borrow_mut().spell_state.world_load();
+        self.forget_freed_inventory();
         self.shared.borrow_mut().combat_presentation.clear();
         self.shared.borrow_mut().caster_outdoors = None;
         self.names_watch.clear();
@@ -751,6 +771,7 @@ impl NativeSession {
         // active-player token. Keep the Lua state/identity until its events and
         // saves finish; those are not object-manager state.
         self.shared.borrow_mut().objects.clear();
+        self.forget_freed_inventory();
         {
             let mut shared = self.shared.borrow_mut();
             shared.selection.clear_with_no_world();
@@ -763,6 +784,11 @@ impl NativeSession {
         self.names_watch.clear();
         self.shared.borrow_mut().positions.clear_session();
         if let Some(mut ui) = self.world_ui.take() {
+            if self.arrived {
+                ui.script.push_sound_suppression();
+                ui.script.host_out(|s| ui.host.loot_leave_here(s));
+                ui.script.pop_sound_suppression();
+            }
             ui.script.hosted(&mut ui.host, |script| {
                 benilla_ui::script::origin::within(
                     benilla_ui::script::origin::Origin::Allowed(
@@ -785,16 +811,23 @@ impl NativeSession {
             self.account_data
                 .borrow_mut()
                 .shut_down_ui(std::time::Instant::now());
+        } else {
+            ClientHost::new(self.shared.clone(), self.catalogs.clone()).loot_leave_without_vm();
         }
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.shared.borrow_mut().names.free_store_callbacks();
-        self.shared
-            .borrow_mut()
-            .casting_items
-            .free_store_callbacks();
+        self.shared.borrow_mut().loot.free_store_callbacks();
+        // This is a character/session exit, including kept-link LoggedOut
+        // (source net::session::disconnect), never a UI-only reload/worldport.
+        self.shared.borrow_mut().casting_items.clear_session();
         self.shared.borrow_mut().spell_state.session_end();
         self.shared.borrow_mut().auras.tear_down(None);
+        self.shared
+            .borrow_mut()
+            .inventory
+            .pending_enchant_times
+            .clear();
         self.shared.borrow_mut().combat_presentation.clear();
         self.shared.borrow_mut().tutorials.world_leave();
         self.shared.borrow_mut().group.free_store_callbacks();
@@ -807,6 +840,26 @@ impl NativeSession {
         self.entry_cover_presented = false;
         self.parked_glue = None;
         self.arrived = false;
+    }
+
+    /// Source object-manager free drops object timers and forgets lock bits;
+    /// pending equipment, bag cache and cursor have separate lifetimes.
+    fn forget_freed_inventory(&mut self) {
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.inventory.countdowns.clear();
+            shared.inventory.locks.clear();
+        }
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.host_out(|s| {
+                ui.host.deliver_inventory_notice(
+                    s,
+                    inventory::Notice::Run(inventory::watch::Run::freeing(
+                        inventory::watch::Freed::All,
+                    )),
+                )
+            });
+        }
     }
 
     /// Cache writes and object commits have finished before entering a hosted
@@ -962,6 +1015,7 @@ impl NativeSession {
                 });
                 if self.arrived {
                     ui.script.push_sound_suppression();
+                    ui.script.host_out(|s| ui.host.loot_leave_here(s));
                     if !bindings.before_world_leave(ui) {
                         output.unbound_departures += 1;
                     }
@@ -978,6 +1032,8 @@ impl NativeSession {
                     }
                     ui.script.pop_sound_suppression();
                 }
+            } else if self.arrived {
+                ClientHost::new(self.shared.clone(), self.catalogs.clone()).loot_leave_without_vm();
             }
             self.arrived = false;
             for destination in posted {
@@ -1079,14 +1135,19 @@ impl NativeSession {
                     names,
                     commands,
                     selection,
+                    casting_items,
                     ..
                 } = &mut *shared;
                 let releases = &mut self.selection_releases;
+                let items = &mut self.item_lane;
                 objects.apply_at_observed(
                     event,
                     std::time::Instant::now(),
                     bindings.motion_world(),
                     &mut |objects, guid| {
+                        if let Some(n) = inventory::net::deactivate(objects, casting_items, guid) {
+                            items.push((group::stamp(), relation_host::PacketNotice::Inventory(n)));
+                        }
                         group_host::deactivate_member(
                             group,
                             objects,
@@ -1128,6 +1189,43 @@ impl NativeSession {
                 })
             };
             let combat_handled = self.combat_event(event);
+            let inventory_events = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    inventory,
+                    objects,
+                    casting_items,
+                    ..
+                } = &mut *shared;
+                inventory.event(event, objects, casting_items, &self.catalogs.inventory)
+            };
+            let inventory_handled = inventory_events.is_some();
+            self.item_lane.extend(
+                inventory_events
+                    .into_iter()
+                    .flatten()
+                    .map(|n| (group::stamp(), relation_host::PacketNotice::Inventory(n))),
+            );
+            if let SessionEvent::InventoryFailure { item_guid, .. } = event {
+                let mut shared = self.shared.borrow_mut();
+                if *item_guid != 0 {
+                    shared.loot_latch.clear_for(*item_guid);
+                }
+                shared.loot.owe_failure_tail();
+            }
+            if matches!(event, SessionEvent::Disconnected { .. }) {
+                let mut shared = self.shared.borrow_mut();
+                shared.loot.clear_session();
+                shared.loot_latch.0 = None;
+                shared.auto_loot.0 = false;
+            }
+            let loot_handled = loot::handles_event(event);
+            if loot_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::LootEvent(event.clone()),
+                ));
+            }
             let saved_name = self.creature_file.keep_answer(event);
             let name_debts = {
                 let mut shared = self.shared.borrow_mut();
@@ -1286,6 +1384,8 @@ impl NativeSession {
                 && !group_handled
                 && !attack_handled
                 && !combat_handled
+                && !inventory_handled
+                && !loot_handled
                 && !saved_name
                 && !matches!(
                     event,
@@ -1337,6 +1437,27 @@ impl NativeSession {
                     self.seat_selection_lifetime();
                 }
                 let mut combat_places = self.combat_object_notice(notice);
+                {
+                    let mut shared = self.shared.borrow_mut();
+                    let SharedState {
+                        inventory,
+                        objects,
+                        casting_items,
+                        commands,
+                        ..
+                    } = &mut *shared;
+                    combat_places.extend(
+                        inventory
+                            .object_notice(notice, objects, casting_items, commands)
+                            .into_iter()
+                            .map(|p| {
+                                (
+                                    (p.range, p.object),
+                                    relation_host::FieldNotice::Inventory(p.notice),
+                                )
+                            }),
+                    );
+                }
                 {
                     let shared = self.shared.borrow();
                     let index = match notice {
@@ -1421,6 +1542,7 @@ impl NativeSession {
                         ui.script.host_out(|script| {
                             ui.host.combat_world_enter_action_bar(script);
                             ui.host.aura_entry(script);
+                            ui.host.inventory_world_enter(script);
                         });
                         let after = bindings.after_world_enter_events(*guid, ui);
                         ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
@@ -1571,16 +1693,36 @@ impl NativeSession {
                         .into_iter()
                         .map(|(at, n)| (at, N::Combat(n))),
                 );
+                ordered.append(&mut self.item_lane);
                 ordered.sort_by_key(|(at, _)| *at);
                 for (at, debt) in ordered {
                     if let Some(ui) = &mut self.world_ui {
                         ui.script
                             .host_out(|script| ui.host.replay_cooldowns(script, Some(at)));
+                        ui.script
+                            .host_out(|script| ui.host.signal_loot_until(script, Some(at)));
                     }
                     benilla_ui::script::origin::within(
                         benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                         || match debt {
                             N::Combat(n) => self.deliver_combat_notice(n),
+                            N::Inventory(n) => {
+                                if let Some(ui) = &mut self.world_ui {
+                                    ui.script.host_out(|script| {
+                                        ui.host.deliver_inventory_notice(script, n)
+                                    });
+                                }
+                            }
+                            N::LootEvent(event) => {
+                                if let Some(ui) = &mut self.world_ui {
+                                    ui.script.host_out(|script| {
+                                        ui.host.loot_event_here(script, &event);
+                                    });
+                                } else {
+                                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                        .loot_event_without_vm(&event);
+                                }
+                            }
                             N::Group(debt) => {
                                 if let GroupEffect::Deselect { guid } = debt.effect {
                                     if let Some(ui) = &mut self.world_ui {
@@ -1639,6 +1781,8 @@ impl NativeSession {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script
                         .host_out(|script| ui.host.replay_cooldowns(script, None));
+                    ui.script
+                        .host_out(|script| ui.host.signal_loot_until(script, None));
                 }
             }
         }
@@ -1727,6 +1871,7 @@ impl NativeSession {
                     &mut self.account_files.borrow_mut(),
                 ));
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
+            ui.host.inventory_copy_suffix(&ui.script);
             ui.script
                 .host_out(|script| ui.host.refresh_action_usable(script, true));
             output.errors.extend(ui.errors.iter().cloned());

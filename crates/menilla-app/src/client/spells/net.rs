@@ -89,40 +89,95 @@ impl SpellState {
                 spell_id,
                 target,
                 item_caster,
+                cast_flags,
                 ..
             } => {
                 let Some(d) = def(*spell_id) else { return true };
-                self.end_precast(*caster, Some(*spell_id));
+                self.end_precast_tail(
+                    *caster,
+                    Some(*spell_id),
+                    d.test_attributes_and_flags(u32::from(*cast_flags)),
+                );
                 self.emit(SpellEffect::Go {
                     caster: *caster,
                     spell_id: *spell_id,
                     target: *target,
                 });
-                if me == Some(*caster) && item_caster.is_none() {
-                    let ranged = if d.ranged_speed_cooldown() {
-                        player
-                            .and_then(|f| f.unit_ranged_attack_time())
-                            .unwrap_or(0)
+                let mut pended = false;
+                if me == Some(*caster) {
+                    if let Some(item) = *item_caster {
+                        if let Some(entry) = objects
+                            .object(item)
+                            // Source 0x6e8425 asks TYPEMASK_ITEM, including bags.
+                            // object_type() classifies world updates only: actual
+                            // item/container masks 3 and 7 read Object there.
+                            .filter(|o| o.fields.is_item())
+                            .and_then(|o| o.fields.object_entry())
+                            .filter(|e| *e != 0)
+                        {
+                            let record = items.and_then(|items| {
+                                items.template(
+                                    entry,
+                                    item,
+                                    super::super::query_cache::Ask::Event(commands),
+                                )
+                            });
+                            if let Some(record) = record {
+                                if let Some(block) =
+                                    record.spells.iter().find(|b| b.spell_id == *spell_id)
+                                {
+                                    let block = benilla_protocol::messages::ItemUseSpell {
+                                        spell_id: *spell_id,
+                                        cooldown_ms: block.cooldown_ms,
+                                        category: block.category,
+                                        category_cooldown_ms: block.category_cooldown_ms,
+                                    };
+                                    self.cooldowns.start_item(entry, &block, Some(d), now);
+                                } else {
+                                    self.cooldowns.flush_item_leg();
+                                }
+                            } else {
+                                self.cooldowns.pend_item(
+                                    entry,
+                                    *spell_id,
+                                    now,
+                                    d.cooldown_on_event(),
+                                );
+                                if let Some(items) = items {
+                                    items.wait_for(entry,super::super::casting_inventory::InventoryWait::ItemCooldown);
+                                }
+                                pended = true;
+                            }
+                        }
                     } else {
-                        0
-                    };
-                    self.cooldowns
-                        .start_spell(*spell_id, d, ranged, now, Some(&self.modifiers));
+                        let ranged = if d.ranged_speed_cooldown() {
+                            player
+                                .and_then(|f| f.unit_ranged_attack_time())
+                                .unwrap_or(0)
+                        } else {
+                            0
+                        };
+                        self.cooldowns.start_spell(
+                            *spell_id,
+                            d,
+                            ranged,
+                            now,
+                            Some(&self.modifiers),
+                        );
+                    }
                 }
-                if objects
-                    .object(*caster)
-                    .and_then(|o| o.fields.unit_owner(OwnerFallback::SummonedBy))
-                    == me
+                if !pended
+                    && objects
+                        .object(*caster)
+                        .and_then(|o| o.fields.unit_owner(OwnerFallback::SummonedBy))
+                        == me
                     && me.is_some()
                 {
                     self.pet_cooldowns
                         .start_spell(*spell_id, d, 0, now, Some(&self.modifiers));
                 }
-                self.cooldowns.sweep_at_go(&mut self.pet_cooldowns, now);
-                if item_caster.is_some() {
-                    self.emit(SpellEffect::Boundary(
-                        "item-caster go requires live template callback",
-                    ));
+                if !pended {
+                    self.cooldowns.sweep_at_go(&mut self.pet_cooldowns, now);
                 }
             }
             SessionEvent::CastResult {

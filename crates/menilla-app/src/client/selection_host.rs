@@ -55,6 +55,8 @@ struct Seam<'a> {
     stages: &'a mut VecDeque<(u64, spells::ladder::CastStage)>,
     reports: &'a RefCell<Vec<(u64, Report)>>,
     actions: &'a mut Vec<HostAction>,
+    loot: &'a mut super::loot::LootState,
+    loot_latch: &'a mut super::loot::LootLatch,
 }
 impl Seam<'_> {
     fn with_attack<T>(&mut self, run: impl FnOnce(&mut attack::AttackSeam<'_>) -> T) -> T {
@@ -95,9 +97,15 @@ impl SelectionSeam for Seam<'_> {
             .is_some_and(|g| self.attack.engaged(g))
     }
     fn close_loot_on(&mut self, outgoing: u64) {
-        self.actions.push(HostAction::SelectionBoundary(
-            SelectionBoundary::LootClose { outgoing },
-        ));
+        if self.loot.source() == Some(outgoing) {
+            super::loot::end_loot_window(
+                self.loot,
+                self.loot_latch,
+                self.facts.commands,
+                Some(self.facts.items),
+            );
+            self.facts.loot_guid = self.loot.source();
+        }
     }
     fn stop_head(&mut self) -> Option<StopTail> {
         self.with_attack(|a| a.stop_head())
@@ -238,6 +246,8 @@ impl ClientHost {
             game_time,
             caster_outdoors,
             ui_clock,
+            loot,
+            loot_latch,
             ..
         } = &mut *shared;
         let relations = LiveRelations {
@@ -273,7 +283,7 @@ impl ClientHost {
             outdoors: *caster_outdoors,
             selected,
             engaged,
-            loot_guid: None,
+            loot_guid: loot.source(),
             clock,
             commands,
         };
@@ -286,6 +296,8 @@ impl ClientHost {
             stages: spell_stages,
             reports: &reports,
             actions,
+            loot,
+            loot_latch,
         };
         let assist = cvars
             .get("assistAttack")
@@ -404,6 +416,28 @@ impl ClientHost {
         selection::host::settle(self, script, &mut at, debt);
     }
 
+    /// Engine-only packet select while no VM is mounted. The source still
+    /// commits its canonical target/wire continuations; UI reports are unheard.
+    pub(crate) fn select_without_vm(&mut self, guid: u64) {
+        self.selection_without_vm(|c| {
+            c.owing(|c| {
+                c.select(guid);
+            })
+        });
+    }
+    pub(crate) fn deselect_without_vm(&mut self, guid: u64) {
+        self.selection_without_vm(|c| c.owing(|c| c.tear_down(guid)));
+    }
+    fn selection_without_vm(&mut self, run: impl FnOnce(&mut SelectCommit<'_, '_>) -> SelectDebt) {
+        let mark = super::group::stamp().wrapping_add(1);
+        let mut owed = self.selection_step(true, |c, _, _, _, _, _| run(c));
+        while owed != SelectDebt::default() {
+            owed = self.selection_step(false, |c, _, _, _, _, _| c.pay(owed));
+        }
+        let mut s = self.shared.borrow_mut();
+        s.selection_reports.take_since(mark);
+        s.spell_state.take_effects_since(mark);
+    }
     pub(super) fn token_guid(&self, token: &str) -> Option<u64> {
         let shared = self.shared.borrow();
         let UnitTokenParse::Unit { base, hops } = benilla_ui::script::parse_unit_token(token)
@@ -505,6 +539,7 @@ impl SelectionVm for ClientHost {
             .collect();
         ordered.sort_by_key(|(at, _)| *at);
         for (stamp, item) in ordered {
+            self.signal_loot_until(script, Some(stamp));
             self.replay_cooldowns(script, Some(stamp));
             match item {
                 Ordered::Spell(effect) => self.deliver_spell_effect(script, effect),
@@ -572,6 +607,7 @@ impl SelectionVm for ClientHost {
             }
         }
         self.replay_cooldowns(script, None);
+        self.signal_loot_until(script, None);
     }
     fn commit_views(&mut self, script: &mut UiScript) {
         script.seat_selection(self.seated());

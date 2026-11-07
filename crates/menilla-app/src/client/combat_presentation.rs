@@ -857,7 +857,8 @@ mod tests {
         assert!(!p.spell_effect(
             &SpellEffect::PrecastEnd {
                 unit: ATTACKER,
-                spell_id: 100
+                spell_id: 100,
+                tail: false,
             },
             &o,
             Some(&s),

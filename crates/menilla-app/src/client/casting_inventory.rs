@@ -15,6 +15,7 @@ use menilla_session::{
 };
 use std::sync::Mutex;
 pub(crate) mod equipment;
+mod refusal;
 pub(crate) mod walk;
 pub(crate) use walk::{action_count, count_of, stack_counts, InventoryScope};
 
@@ -22,12 +23,23 @@ pub(crate) use walk::{action_count, count_of, stack_counts, InventoryScope};
 pub(crate) struct CastingInventory {
     templates: QueryCache<u32, ItemInfo>,
     callbacks: Mutex<Vec<(u32, InventoryWait)>>,
+    refusal: Mutex<Option<refusal::RefusalWalk>>,
     landed: Vec<InventoryLanded>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InventoryWait {
     CastFailure { spell: u32, reason: u8 },
     ActionSlots,
+    SetUp(u64),
+    Entry(u64),
+    Swap,
+    AutoEquip,
+    Ammo,
+    Tooltip,
+    LootRow,
+    Push,
+    ItemCooldown,
+    CooldownQuery,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InventoryLanded {
@@ -36,10 +48,28 @@ pub(crate) struct InventoryLanded {
     pub(crate) known: bool,
 }
 impl CastingInventory {
+    pub(crate) fn cached_template_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.templates.iter().map(|(&id, _)| id)
+    }
+    pub(crate) fn held(&self, entry: u32) -> Option<&ItemInfo> {
+        self.templates.get(entry)
+    }
+    pub(crate) fn is_pending(&self, entry: u32) -> bool {
+        self.templates.knows(entry) && !self.templates.answered(entry)
+    }
+    pub(crate) fn template_answered_unknown(&self, entry: u32) -> bool {
+        self.templates.answered_unknown(entry)
+    }
+    pub(crate) fn cancel_waits(&self, kind: InventoryWait) {
+        self.callbacks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(_, callback)| *callback != kind);
+    }
     /// Lookup callbacks remain registration ordered. Failure callbacks have
     /// dedupe flag zero; bar record callbacks explicitly use wait_once.
     pub(crate) fn wait_for(&self, entry: u32, callback: InventoryWait) {
-        if entry != 0 {
+        if entry != 0 && !self.walk_takes(entry, callback, false) {
             self.callbacks
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
@@ -47,7 +77,7 @@ impl CastingInventory {
         }
     }
     pub(crate) fn wait_once(&self, entry: u32, callback: InventoryWait) {
-        if entry == 0 {
+        if entry == 0 || self.walk_takes(entry, callback, true) {
             return;
         }
         let mut callbacks = self.callbacks.lock().unwrap_or_else(|e| e.into_inner());
@@ -62,10 +92,35 @@ impl CastingInventory {
         self.callbacks
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())
-            .clear();
+            .retain(|(_, cb)| {
+                matches!(
+                    cb,
+                    InventoryWait::SetUp(_)
+                        | InventoryWait::ItemCooldown
+                        | InventoryWait::Swap
+                        | InventoryWait::AutoEquip
+                )
+            });
         self.landed.clear();
     }
+    /// Source `Items::clear_session`: a dead socket drops even engine callbacks. This is
+    /// distinct from interface callback teardown; actual valid templates remain cached.
+    pub(crate) fn clear_session(&mut self) {
+        self.templates.clear_pending();
+        self.callbacks
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+        self.landed.clear();
+        self.refusal
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+    }
     pub(crate) fn template(&self, entry: u32, guid: u64, ask: Ask<'_>) -> Option<&ItemInfo> {
+        if self.in_refusal_walk(entry) {
+            return self.templates.get(entry);
+        }
         self.templates.read(entry, ask, |commands| {
             let _ = commands.send(ClientCommand::ItemQuery { entry, guid });
         })
@@ -100,8 +155,12 @@ impl CastingInventory {
                 }
                 true
             }
-            SessionEvent::Connected { .. } | SessionEvent::Disconnected { .. } => {
+            SessionEvent::Connected { .. } => {
                 self.templates.clear_pending();
+                false
+            }
+            SessionEvent::Disconnected { .. } => {
+                self.clear_session();
                 false
             }
             _ => false,
@@ -118,12 +177,7 @@ impl CastingInventory {
         let ObjectNotice::CreateHook(guid) = notice else {
             return;
         };
-        let Some(object) = objects.object(*guid).filter(|o| {
-            matches!(
-                o.fields.object_type(),
-                Some(ObjectType::Item | ObjectType::Container)
-            )
-        }) else {
+        let Some(object) = objects.object(*guid).filter(|o| o.fields.is_item()) else {
             return;
         };
         if let Some(entry) = object.fields.object_entry() {

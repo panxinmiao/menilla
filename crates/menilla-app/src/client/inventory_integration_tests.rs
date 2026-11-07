@@ -1,0 +1,604 @@
+//! P7 installed FrameXML/DBC, canonical item descriptors and memory transport.
+//! These are received server records, never a local inventory simulation.
+use super::casting_integration_tests::{lua, pump, send, setup, ENEMY, ME};
+use super::*;
+use benilla_protocol::{
+    guid,
+    messages::{ItemInfo, ItemSpellEntry, ItemUseSpell, LootItem, ObjectType},
+    ObjectFields,
+};
+use menilla_session::ClientCommand;
+const STACK: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1001;
+const SPLIT: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1002;
+const GEAR: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1003;
+const BAG: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1004;
+const ENTRY: u32 = 9_400_001;
+const GEAR_ENTRY: u32 = 9_400_002;
+const BAG_ENTRY: u32 = 9_400_003;
+fn info(s: &NativeSession, name: &str) -> ItemInfo {
+    let display = (1..5000)
+        .find(|id| {
+            s.catalogs
+                .item_displays
+                .as_ref()
+                .and_then(|c| c.get(*id))
+                .and_then(|r| r.icon.as_deref())
+                .is_some_and(|n| !n.is_empty())
+        })
+        .expect("real ItemDisplayInfo icon");
+    ItemInfo {
+        class: 0,
+        subclass: 0,
+        name: name.into(),
+        display_info_id: display,
+        quality: 1,
+        flags: 0,
+        buy_price: 0,
+        sell_price: 0,
+        inventory_type: 0,
+        allowable_class: -1,
+        allowable_race: -1,
+        item_level: 1,
+        required_level: 0,
+        required_skill: 0,
+        required_skill_rank: 0,
+        required_spell: 0,
+        required_honor_rank: 0,
+        required_city_rank: 0,
+        required_rep_faction: 0,
+        required_rep_rank: 0,
+        max_count: 0,
+        stackable: 20,
+        container_slots: 0,
+        stats: vec![],
+        damages: vec![],
+        dmg_min: 0.,
+        dmg_max: 0.,
+        dmg_type: 0,
+        armor: 0,
+        resistances: [0; 6],
+        delay_ms: 0,
+        ammo_type: 0,
+        ranged_mod_range: 0.,
+        spells: vec![],
+        spell_charges_0: 0,
+        use_spell: None,
+        bonding: 0,
+        description: String::new(),
+        page_text: 0,
+        language_id: 0,
+        page_material: 0,
+        start_quest: 0,
+        lock_id: 0,
+        material: 0,
+        sheath: 0,
+        random_property: 0,
+        block: 0,
+        item_set: 0,
+        max_durability: 0,
+        area: 0,
+        map: 0,
+        bag_family: 0,
+    }
+}
+fn item(guid: u64, entry: u32, count: u32, container: bool, more: &[(u16, u32)]) -> SessionEvent {
+    let mut f = vec![
+        (0, guid as u32),
+        (1, (guid >> 32) as u32),
+        (2, if container { 7 } else { 3 }),
+        (3, entry),
+        (6, ME as u32),
+        (7, 0),
+        (8, ME as u32),
+        (9, 0),
+        (14, count),
+    ];
+    f.extend_from_slice(more);
+    SessionEvent::ItemCreate {
+        guid,
+        container,
+        fields: ObjectFields::from_pairs(&f).into_created(if container {
+            ObjectType::Container
+        } else {
+            ObjectType::Item
+        }),
+    }
+}
+fn values(guid: u64, pairs: &[(u16, u32)]) -> SessionEvent {
+    SessionEvent::ObjectValues {
+        guid,
+        fields: ObjectFields::from_pairs(pairs),
+    }
+}
+fn put_guid(fields: &mut Vec<(u16, u32)>, index: u16, guid: u64) {
+    fields.extend([(index, guid as u32), (index + 1, (guid >> 32) as u32)]);
+}
+fn template(h: &tests::Harness, entry: u32, record: ItemInfo) {
+    send(
+        h,
+        SessionEvent::ItemTemplate {
+            entry,
+            info: Some(Box::new(record)),
+        },
+    );
+}
+fn trace(s: &mut NativeSession) {
+    lua::<()>(
+        s,
+        r#"P7={bag=0,inv=0,lock=0,opened=0,closed=0,bind=0}
+    local f=CreateFrame('Frame')
+    for _,e in {'BAG_UPDATE','UNIT_INVENTORY_CHANGED','ITEM_LOCK_CHANGED','LOOT_OPENED','LOOT_CLOSED','LOOT_BIND_CONFIRM'} do f:RegisterEvent(e) end
+    f:SetScript('OnEvent',function()
+      if event=='BAG_UPDATE' then P7.bag=P7.bag+1 elseif event=='UNIT_INVENTORY_CHANGED' then P7.inv=P7.inv+1
+      elseif event=='ITEM_LOCK_CHANGED' then P7.lock=P7.lock+1 elseif event=='LOOT_OPENED' then P7.opened=P7.opened+1
+      elseif event=='LOOT_CLOSED' then P7.closed=P7.closed+1 elseif event=='LOOT_BIND_CONFIRM' then P7.bind=P7.bind+1 end
+    end)"#,
+    );
+}
+fn binding(s: &mut NativeSession, code: &str) {
+    let ui = s.world_ui.as_mut().unwrap();
+    ui.script
+        .hosted(&mut ui.host, |script| script.run_binding(code))
+        .unwrap();
+    assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
+}
+
+/// The stock LootButton owns Take on hardware release. Lua LootSlot is the
+/// separate bind-confirm arm in this pinned client; Lua Click is suppressed.
+fn click_frame(s: &mut NativeSession, name: &str) {
+    let ui = s.world_ui.as_mut().unwrap();
+    ui.script.hosted(&mut ui.host, |script| {
+        script.resolve();
+        let (x, y): (f32, f32) = script.eval(&format!(
+            "assert({name}:IsVisible()); local x,y={name}:GetCenter(); local z={name}:GetEffectiveScale(); return x*z,y*z"
+        )).unwrap();
+        assert_eq!(script.hit_test_name(x, y).as_deref(), Some(name), "stock button must own this input");
+        script.mouse_move(x, y);
+        assert!(script.mouse_button(x, y, "LeftButton", true));
+        assert!(script.mouse_button(x, y, "LeftButton", false));
+    });
+    assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
+}
+fn click_loot_row(s: &mut NativeSession, row: u32) {
+    click_frame(s, &format!("LootButton{row}"));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); no account, GPU or external server"]
+fn installed_bags_split_locks_and_server_slots_keep_one_inventory() {
+    let (mut s, h, mut t) = setup();
+    trace(&mut s);
+    let stack = info(&s, "P7 stack");
+    let mut bag = info(&s, "P7 bag");
+    bag.class = 1;
+    bag.inventory_type = 18;
+    bag.stackable = 1;
+    bag.container_slots = 4;
+    template(&h, ENTRY, stack);
+    template(&h, BAG_ENTRY, bag);
+    send(&h, item(STACK, ENTRY, 5, false, &[]));
+    send(&h, item(BAG, BAG_ENTRY, 1, true, &[(48, 4)]));
+    let mut f = vec![];
+    put_guid(&mut f, 532, STACK);
+    put_guid(&mut f, 524, BAG);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let (pack,capacity,count,name):(u32,u32,u32,String)=lua(&mut s,"local _,n=GetContainerItemInfo(0,1);local l=GetContainerItemLink(0,1);return GetContainerNumSlots(0),GetContainerNumSlots(1),n,l");
+    assert_eq!((pack, capacity, count), (16, 4, 5));
+    assert!(name.contains("P7 stack"));
+    h.commands.try_iter().for_each(drop);
+    binding(&mut s, "PickupContainerItem(0,1);PickupContainerItem(0,2)");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            ClientCommand::SwapInvItem {
+                src_slot: 23,
+                dst_slot: 24
+            }
+        )),
+        "{sent:?}"
+    );
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(ME)
+            .unwrap()
+            .fields
+            .player_pack_slot(0),
+        Some(STACK)
+    );
+    send(
+        &h,
+        SessionEvent::InventoryFailure {
+            reason: 4,
+            required_level: None,
+            item_guid: STACK,
+            item2_guid: 0,
+            bag_slot: 255,
+        },
+    );
+    pump(&mut s, &mut t);
+    let locked: Option<bool> = lua(
+        &mut s,
+        "local _,_,locked=GetContainerItemInfo(0,1);return locked",
+    );
+    assert!(!locked.unwrap_or(false));
+    h.commands.try_iter().for_each(drop);
+    binding(&mut s, "SplitContainerItem(0,1,2);PickupContainerItem(0,2)");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            ClientCommand::SplitItem {
+                src_bag: 255,
+                src_slot: 23,
+                dst_bag: 255,
+                dst_slot: 24,
+                count: 2
+            }
+        )),
+        "{sent:?}"
+    );
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(STACK)
+            .unwrap()
+            .fields
+            .item_stack_count(),
+        Some(5)
+    );
+    send(&h, values(STACK, &[(14, 3)]));
+    send(&h, item(SPLIT, ENTRY, 2, false, &[]));
+    let mut f = vec![];
+    put_guid(&mut f, 534, SPLIT);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let (a, b, events): (u32, u32, u32) = lua(
+        &mut s,
+        "local _,a=GetContainerItemInfo(0,1);local _,b=GetContainerItemInfo(0,2);return a,b,P7.bag",
+    );
+    assert_eq!((a, b), (3, 2));
+    assert!(events > 0);
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); no account, GPU or external server"]
+fn installed_equip_and_unequip_wait_for_authoritative_equipment_and_visible_words() {
+    let (mut s, h, mut t) = setup();
+    trace(&mut s);
+    let mut gear = info(&s, "P7 cloth chest");
+    gear.class = 4;
+    gear.subclass = 1;
+    gear.inventory_type = 5;
+    gear.stackable = 1;
+    gear.max_durability = 40;
+    gear.armor = 10;
+    template(&h, GEAR_ENTRY, gear);
+    send(&h, SessionEvent::SpellLearned { spell_id: 9078 });
+    send(&h, item(GEAR, GEAR_ENTRY, 1, false, &[(46, 40), (47, 40)]));
+    let mut f = vec![];
+    put_guid(&mut f, 532, GEAR);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    binding(&mut s, "UseContainerItem(0,1)");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            ClientCommand::AutoEquipItem {
+                bag_index: 255,
+                slot: 23
+            }
+        )),
+        "{sent:?}"
+    );
+    let empty: Option<String> = lua(&mut s, "return GetInventoryItemLink('player',5)");
+    assert!(empty.is_none());
+    let mut f = vec![(308, GEAR_ENTRY), (150, 37), (1107, 12.5_f32.to_bits())];
+    put_guid(&mut f, 532, 0);
+    put_guid(&mut f, 494, GEAR);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let (link, inv): (String, u32) = lua(&mut s, "return GetInventoryItemLink('player',5),P7.inv");
+    assert!(link.contains("P7 cloth chest"));
+    assert!(inv > 0);
+    let (stat, dodge): (i32, f32) = lua(&mut s, "return UnitStat('player',1),GetDodgeChance()");
+    assert_eq!((stat, dodge), (37, 12.5));
+    h.commands.try_iter().for_each(drop);
+    binding(&mut s, "PickupInventoryItem(5);PickupContainerItem(0,1)");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            ClientCommand::SwapInvItem {
+                src_slot: 4,
+                dst_slot: 23
+            }
+        )),
+        "{sent:?}"
+    );
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(ME)
+            .unwrap()
+            .fields
+            .player_inv_slot(4),
+        Some(GEAR)
+    );
+    let mut f = vec![(308, 0)];
+    put_guid(&mut f, 494, 0);
+    put_guid(&mut f, 532, GEAR);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert!(lua::<Option<String>>(&mut s, "return GetInventoryItemLink('player',5)").is_none());
+    assert!(lua::<String>(&mut s, "return GetContainerItemLink(0,1)").contains("P7 cloth chest"));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); no account, GPU or external server"]
+fn installed_item_use_sends_real_item_commit_and_server_go_owns_cooldown() {
+    let (mut s, h, mut t) = setup();
+    let mut potion = info(&s, "P7 healing potion");
+    potion.class = 0;
+    potion.subclass = 1;
+    assert!(s
+        .catalogs
+        .spells
+        .as_ref()
+        .unwrap()
+        .catalog
+        .get(439)
+        .is_some());
+    potion.spells = vec![ItemSpellEntry {
+        index: 0,
+        spell_id: 439,
+        trigger: 0,
+        charges: -1,
+        cooldown_ms: 120000,
+        category: 4,
+        category_cooldown_ms: 120000,
+    }];
+    potion.use_spell = Some(ItemUseSpell {
+        spell_id: 439,
+        cooldown_ms: 120000,
+        category: 4,
+        category_cooldown_ms: 120000,
+    });
+    potion.spell_charges_0 = -1;
+    template(&h, ENTRY, potion);
+    send(&h, item(STACK, ENTRY, 5, false, &[(16, u32::MAX)]));
+    let mut f = vec![(22, 50)];
+    put_guid(&mut f, 532, STACK);
+    send(&h, values(ME, &f));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    binding(&mut s, "UseContainerItem(0,1)");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter().any(|c| matches!(
+            c,
+            ClientCommand::UseItem {
+                bag_index: 255,
+                slot: 23,
+                spell_index: 0,
+                ..
+            }
+        )),
+        "{sent:?}"
+    );
+    assert!(!sent
+        .iter()
+        .any(|c| matches!(c, ClientCommand::CastSpell { spell_id: 439, .. })));
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(STACK)
+            .unwrap()
+            .fields
+            .item_stack_count(),
+        Some(5)
+    );
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(ME)
+            .unwrap()
+            .fields
+            .unit_health(),
+        Some(50)
+    );
+    send(
+        &h,
+        SessionEvent::CastResult {
+            spell_id: 439,
+            success: true,
+            reason: None,
+            arg: None,
+        },
+    );
+    send(
+        &h,
+        SessionEvent::SpellGo {
+            caster: ME,
+            unit_caster: ME,
+            item_caster: Some(STACK),
+            spell_id: 439,
+            cast_flags: 0,
+            hits: vec![ME],
+            misses: vec![],
+            target: Some(ME),
+            go_target: None,
+            target_mask: 2,
+            source: None,
+            dest: None,
+            ammo_display_id: None,
+        },
+    );
+    pump(&mut s, &mut t);
+    let (start, duration, enabled): (f64, f64, f64) =
+        lua(&mut s, "return GetContainerItemCooldown(0,1)");
+    assert!(
+        start.is_finite() && duration > 0. && enabled == 1.,
+        "{start} {duration} {enabled}"
+    );
+    send(&h, values(STACK, &[(14, 4)]));
+    send(&h, values(ME, &[(22, 90)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let (count, health): (u32, u32) = lua(
+        &mut s,
+        "local _,n=GetContainerItemInfo(0,1);return n,UnitHealth('player')",
+    );
+    assert_eq!((count, health), (4, 90));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); explicit click harness, no GPU/OS/account/server"]
+fn installed_right_click_loot_coin_bind_take_and_close_wait_for_server() {
+    use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
+    let (mut s, h, mut t) = setup();
+    trace(&mut s);
+    let mut loot_info = info(&s, "P7 bound loot");
+    loot_info.quality = 3;
+    loot_info.bonding = 1;
+    let display = loot_info.display_info_id;
+    template(&h, ENTRY, loot_info);
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: ENEMY,
+            position: [0.5, 0., 0.],
+            orientation: 0.,
+        },
+    );
+    send(&h, values(ENEMY, &[(22, 0), (143, 1)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    {
+        let ui = s.world_ui.as_mut().unwrap();
+        ui.host.seat_click_context(world_input::ClickContext {
+            now: t.as_secs_f32(),
+            frame_travel: Some([0.; 2]),
+            ..Default::default()
+        });
+        let mut pick = |shared: &SharedState, _| {
+            let r = shared.objects.object(ENEMY)?;
+            Some(selection_click::ClickPick {
+                unit: Some(selection::ObjectRef::of(ENEMY, r)),
+                unit_distance: 0.5,
+                ..Default::default()
+            })
+        };
+        ui.script.host_out(|script| {
+            assert!(ui.host.click_call(
+                script,
+                &ScriptCall::WorldClick(ClickCall::Arm(ClickMode::Action)),
+                Some(&mut pick)
+            ));
+            assert!(ui.host.click_call(
+                script,
+                &ScriptCall::WorldClick(ClickCall::Release),
+                Some(&mut pick)
+            ));
+        });
+    }
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ClientCommand::Loot { guid: ENEMY })),
+        "{sent:?}"
+    );
+    assert_eq!(lua::<u32>(&mut s, "return GetNumLootItems()"), 0);
+    assert!(s.actor_combat_frame(ME).is_some_and(|f| f.looting));
+    send(
+        &h,
+        SessionEvent::LootResponse {
+            guid: ENEMY,
+            loot_type: 1,
+            gold: 1500,
+            items: vec![LootItem {
+                slot: 0,
+                item_id: ENTRY,
+                count: 1,
+                display_info_id: display,
+                random_property_id: 0,
+                slot_type: 0,
+            }],
+        },
+    );
+    pump(&mut s, &mut t);
+    let (n, name, opened): (u32, String, u32) = lua(
+        &mut s,
+        "local _,name=GetLootSlotInfo(2);return GetNumLootItems(),name,P7.opened",
+    );
+    assert_eq!(n, 2);
+    assert_eq!(name, "P7 bound loot");
+    assert_eq!(opened, 1);
+    h.commands.try_iter().for_each(drop);
+    click_loot_row(&mut s, 2);
+    assert_eq!(lua::<u32>(&mut s, "return P7.bind"), 1);
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::AutostoreLootItem { .. })));
+    click_frame(&mut s, "StaticPopup1Button1");
+    click_loot_row(&mut s, 1);
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ClientCommand::AutostoreLootItem { slot: 0 })),
+        "{sent:?}"
+    );
+    assert!(sent.iter().any(|c| matches!(c, ClientCommand::LootMoney)));
+    // The source clears the coin cell in its call and retains the row as a gap.
+    // Item removal still belongs to the server; player coinage is untouched.
+    assert_eq!(lua::<u32>(&mut s, "return GetNumLootItems()"), 2);
+    assert!(lua::<bool>(&mut s, "return GetLootSlotInfo(1)==nil"));
+    send(&h, SessionEvent::LootClearMoney);
+    send(&h, SessionEvent::LootRemoved { slot: 0 });
+    pump(&mut s, &mut t);
+    binding(&mut s, "CloseLoot()");
+    let sent = h.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ClientCommand::LootRelease { guid: ENEMY })),
+        "{sent:?}"
+    );
+    send(
+        &h,
+        SessionEvent::LootReleaseResponse {
+            guid: ENEMY,
+            result: 1,
+        },
+    );
+    pump(&mut s, &mut t);
+    assert_eq!(lua::<u32>(&mut s, "return P7.closed"), 1);
+    assert!(!s.actor_combat_frame(ME).is_some_and(|f| f.looting));
+    assert_eq!(
+        s.shared
+            .borrow()
+            .objects
+            .object(ME)
+            .unwrap()
+            .fields
+            .player_pack_slot(0),
+        None,
+        "a loot-row removal never invents an inventory grant"
+    );
+}
