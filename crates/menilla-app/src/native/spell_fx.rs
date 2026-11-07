@@ -14,6 +14,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
+mod morph;
 #[derive(Default)]
 pub(super) struct SpellFxBindings {
     runtime: ClientSpellEffects,
@@ -21,6 +22,7 @@ pub(super) struct SpellFxBindings {
     errors: BTreeSet<String>,
     consequences: Vec<Consequence>,
     prepared_units: Option<Vec<Unit>>,
+    morph: morph::MorphLatch,
 }
 impl SpellFxBindings {
     pub(super) fn queue(&mut self, command: Command) {
@@ -85,9 +87,25 @@ impl SpellFxBindings {
         self.runtime.clear();
         self.consequences.clear();
         self.prepared_units = None;
+        self.morph.clear();
     }
     pub(super) fn action(&mut self, debt: &PresentationDebt, session: &NativeSession) -> bool {
         match debt {
+            PresentationDebt::MorphArm {
+                unit,
+                allocation,
+                spell_id,
+                ..
+            } => {
+                self.morph.arm(
+                    Owner {
+                        guid: *unit,
+                        allocation: *allocation,
+                    },
+                    *spell_id,
+                );
+                true
+            }
             PresentationDebt::Kit {
                 unit,
                 allocation,
@@ -181,11 +199,28 @@ impl SpellFxBindings {
                 });
                 true
             }
+            PresentationDebt::ChannelCut {
+                unit,
+                allocation,
+                stop_spell,
+                reap_spell,
+            } => {
+                self.runtime.queue(Command::ChannelCut {
+                    owner: Owner {
+                        guid: *unit,
+                        allocation: *allocation,
+                    },
+                    stop_spell: *stop_spell,
+                    reap_spell: *reap_spell,
+                });
+                true
+            }
             PresentationDebt::ReleaseFx {
                 unit,
                 allocation,
                 at,
             } => {
+                self.morph.release(*unit, *allocation);
                 self.runtime.queue(Command::ReleaseGuid {
                     guid: *unit,
                     allocation: *allocation,
@@ -198,6 +233,10 @@ impl SpellFxBindings {
                 allocation,
                 at,
             } => {
+                self.morph.swapped(Owner {
+                    guid: *unit,
+                    allocation: *allocation,
+                });
                 self.runtime.queue(Command::Rebuild {
                     owner: Owner {
                         guid: *unit,
@@ -251,6 +290,7 @@ impl SpellFxBindings {
                     .and_then(|s| s.catalog.get(*spell_id))
                     .is_some_and(|s| s.is_harmful());
                 self.runtime.queue(Command::Go(Go {
+                    at: Some(receipt.at),
                     caster: receipt.unit_caster.and_then(owner),
                     definition: d,
                     harmful,
@@ -335,7 +375,21 @@ impl SpellFxBindings {
     }
     pub(super) fn prepare(&mut self, session: &NativeSession, now: f32) -> Vec<Consequence> {
         let units = self.units(session);
-        self.runtime.prepare(&units);
+        let owners: BTreeSet<_> = units.iter().map(|unit| unit.owner).collect();
+        for replay in self.morph.advance(&owners) {
+            // Consumed even if the visual/impact row is unavailable.
+            if let Some(kit) = self
+                .definition(session, replay.spell, None)
+                .and_then(|definition| definition.kit(Stage::Impact).cloned())
+            {
+                self.runtime.queue(Command::MorphReplay {
+                    owner: replay.owner,
+                    spell: replay.spell,
+                    kit,
+                });
+            }
+        }
+        self.runtime.prepare_at(&units, now as f64);
         self.prepared_units = Some(units);
         let effects = self.runtime.take_consequences();
         for effect in &effects {
@@ -351,14 +405,33 @@ impl SpellFxBindings {
                 }
                 Consequence::BodyRelease(owner) => session.spell_body_release(*owner),
                 Consequence::Animation { .. }
+                | Consequence::PriorAnimation { .. }
                 | Consequence::Wound(_)
                 | Consequence::Defense { .. } => {
                     session.spell_fx_consequence(effect);
                 }
-                _ => {}
+                _ => self.consequences.push(effect.clone()),
             }
         }
         effects
+    }
+    pub(super) fn before_display_rebuild(
+        &mut self,
+        rebuilds: &[(u64, Option<u64>)],
+        session: &NativeSession,
+    ) {
+        let objects = session.objects();
+        for &(guid, serial) in rebuilds {
+            if let Some(record) = objects.object(guid).filter(|record| record.is_unit()) {
+                self.runtime.before_display_rebuild(
+                    Owner {
+                        guid,
+                        allocation: record.allocation,
+                    },
+                    serial,
+                );
+            }
+        }
     }
     fn dynamic_frames(
         &mut self,
@@ -436,6 +509,11 @@ impl SpellFxBindings {
         std::mem::take(&mut self.consequences)
     }
     pub(super) fn diagnostics(&self) -> serde_json::Value {
-        serde_json::json!({"runtime":self.runtime.diagnostics(),"definition_errors":self.errors})
+        serde_json::json!({"runtime":self.runtime.diagnostics(),"definition_errors":self.errors,"morph":self.morph.diagnostics()})
+    }
+    #[cfg(test)]
+    pub(super) fn morph_drawn(&self, owner: Owner, spell: u32) -> bool {
+        self.runtime
+            .authored_effect_drawn(owner, spell, Stage::Impact)
     }
 }

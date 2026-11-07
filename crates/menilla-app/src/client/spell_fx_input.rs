@@ -57,7 +57,9 @@ impl NativeSession {
         use menilla_assets::spell_visual::AnimationIntent as I;
         use menilla_world::effects::client::Consequence as C;
         let (owner, intent) = match effect {
-            C::Animation { owner, intent } => (*owner, *intent),
+            C::Animation { owner, intent } | C::PriorAnimation { owner, intent } => {
+                (*owner, *intent)
+            }
             C::Wound(owner) => (*owner, I::Wound),
             C::Defense {
                 owner,
@@ -78,7 +80,11 @@ impl NativeSession {
             combat_presentation,
             ..
         } = &mut *s;
-        combat_presentation.fx_request(objects, owner, intent)
+        if matches!(effect, C::PriorAnimation { .. }) {
+            combat_presentation.fx_prior_request(objects, owner, intent)
+        } else {
+            combat_presentation.fx_request(objects, owner, intent)
+        }
     }
 }
 

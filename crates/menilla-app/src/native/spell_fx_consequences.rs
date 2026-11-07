@@ -8,7 +8,7 @@ use crate::{
 };
 use anyhow::Result;
 use menilla_world::{
-    effects::client::{Consequence as C, Owner},
+    effects::client::{Consequence as C, KitSoundProducer, Owner},
     runtime::source_camera_shake::CameraShakes,
     WorldView,
 };
@@ -151,6 +151,30 @@ impl SpellConsequences {
 
         for effect in effects {
             match &effect {
+                C::ArrivalSound { owner, spell, kit } => queue_phase_sound(
+                    &mut sounds,
+                    S::Play {
+                        owner: *owner,
+                        spell_id: *spell,
+                        kit_sound: *kit,
+                        cast_hold: false,
+                        at: session.spell_fx_stamp(),
+                        position: position(*owner),
+                    },
+                    None,
+                    0,
+                    session,
+                ),
+                C::ArrivalSoundAt { position, kit } => queue_phase_sound(
+                    &mut sounds,
+                    S::PlayAt {
+                        pos: *position,
+                        kit_sound: *kit,
+                    },
+                    None,
+                    0,
+                    session,
+                ),
                 C::ModelSoundEvent {
                     serial,
                     ident,
@@ -168,12 +192,13 @@ impl SpellConsequences {
                         .map(|serial| format!("client-effect:{serial}")),
                 ),
                 C::KitSound {
+                    producer,
                     owner,
                     spell,
                     kit,
                     hold,
                     at,
-                } => queue_sound(
+                } => queue_phase_sound(
                     &mut sounds,
                     S::Play {
                         owner: *owner,
@@ -184,6 +209,31 @@ impl SpellConsequences {
                         position: position(*owner),
                     },
                     None,
+                    kit_sound_phase(producer),
+                    session,
+                ),
+                C::MorphSound { owner, spell, kit } => queue_phase_sound(
+                    &mut sounds,
+                    S::Play {
+                        owner: *owner,
+                        spell_id: *spell,
+                        kit_sound: *kit,
+                        cast_hold: false,
+                        at: session.spell_fx_stamp(),
+                        position: position(*owner),
+                    },
+                    None,
+                    5,
+                    session,
+                ),
+                C::RebuiltSound { owner, at } => queue_phase_sound(
+                    &mut sounds,
+                    S::Rebuilt {
+                        owner: *owner,
+                        at: at.unwrap_or_else(|| session.spell_fx_stamp()),
+                    },
+                    None,
+                    6,
                     session,
                 ),
                 C::ReplaySound {
@@ -192,7 +242,7 @@ impl SpellConsequences {
                     kit,
                     hold,
                     at,
-                } => queue_sound(
+                } => queue_phase_sound(
                     &mut sounds,
                     S::Replay {
                         owner: *owner,
@@ -203,6 +253,7 @@ impl SpellConsequences {
                         position: position(*owner),
                     },
                     None,
+                    6,
                     session,
                 ),
                 C::ReleaseSound { owner, at } => queue_sound(
@@ -214,13 +265,14 @@ impl SpellConsequences {
                     None,
                     session,
                 ),
-                C::StopKitSound { owner, kit, at } => queue_sound(
+                C::StopKitSound { owner, kit, at } => queue_phase_sound(
                     &mut sounds,
                     S::StopKit {
                         owner: *owner,
                         kit_sound: *kit,
                     },
                     *at,
+                    4,
                     session,
                 ),
                 C::StopSound { owner, spell, at } => queue_sound(
@@ -230,6 +282,16 @@ impl SpellConsequences {
                         spell_id: *spell,
                     },
                     *at,
+                    session,
+                ),
+                C::ChannelStopSound { owner, spell } => queue_phase_sound(
+                    &mut sounds,
+                    S::StopHold {
+                        owner: *owner,
+                        spell_id: *spell,
+                    },
+                    None,
+                    kit_sound_phase(&KitSoundProducer::Channel),
                     session,
                 ),
                 C::AreaSound {
@@ -305,7 +367,10 @@ impl SpellConsequences {
                         self.shakes.add_group(*group, table, pos, now as f32);
                     }
                 }
-                C::Animation { .. } | C::Wound(_) | C::Defense { .. } => {}
+                C::Animation { .. }
+                | C::PriorAnimation { .. }
+                | C::Wound(_)
+                | C::Defense { .. } => {}
                 C::AuraBodyBegin { .. } | C::AuraBodyReap { .. } | C::BodyRelease(_) => {}
                 C::ModelError { path, error } => {
                     let message = format!("{path}: {error}");
@@ -330,7 +395,7 @@ impl SpellConsequences {
             // the real driver's animation rung. It never changes health or aura data.
             if matches!(
                 effect,
-                C::Animation { .. } | C::Wound(_) | C::Defense { .. }
+                C::Animation { .. } | C::PriorAnimation { .. } | C::Wound(_) | C::Defense { .. }
             ) {
                 animations.push(effect);
             }
@@ -345,10 +410,7 @@ impl SpellConsequences {
         for effect in animations {
             session.spell_fx_consequence(&effect);
         }
-        sounds.sort_by_key(|(at, _)| *at);
-        if let Err(error) =
-            audio.spell_sounds(&mut self.sound, sounds.into_iter().map(|(_, input)| input))
-        {
+        if let Err(error) = audio.spell_sounds(&mut self.sound, ordered_sounds(sounds)) {
             let message = format!("{error:#}");
             if !self.failures.contains(&message) {
                 self.failures.push(message);
@@ -370,7 +432,29 @@ impl SpellConsequences {
     }
 }
 
-fn queue_sound(out: &mut Vec<(u64, S)>, input: S, at: Option<u64>, session: &NativeSession) {
+fn kit_sound_phase(producer: &KitSoundProducer) -> u8 {
+    match producer {
+        KitSoundProducer::Cast => 1,
+        KitSoundProducer::Go => 2,
+        KitSoundProducer::Channel => 3,
+        KitSoundProducer::Aura => 4,
+    }
+}
+fn queue_sound(out: &mut Vec<((u8, u64), S)>, input: S, at: Option<u64>, session: &NativeSession) {
+    let phase = if matches!(input, S::MoveOwner { .. } | S::Despawn { .. }) {
+        0
+    } else {
+        1
+    };
+    queue_phase_sound(out, input, at, phase, session);
+}
+fn queue_phase_sound(
+    out: &mut Vec<((u8, u64), S)>,
+    input: S,
+    at: Option<u64>,
+    phase: u8,
+    session: &NativeSession,
+) {
     let source = at.unwrap_or_else(|| match input {
         S::Play { at, .. }
         | S::Replay { at, .. }
@@ -379,5 +463,237 @@ fn queue_sound(out: &mut Vec<(u64, S)>, input: S, at: Option<u64>, session: &Nat
         S::MoveOwner { .. } | S::Despawn { .. } => 0,
         _ => session.spell_fx_stamp(),
     });
-    out.push((source, input));
+    out.push(((phase, source), input));
+}
+
+/// Sound messages retain producer phase, independently of FX's at=None tail.
+/// Morph Play precedes the current display's Rebuilt/Replay even though its
+/// HoldLoops stamp is fresh and therefore survives that old packet cut.
+fn ordered_sounds(mut sounds: Vec<((u8, u64), S)>) -> impl Iterator<Item = S> {
+    sounds.sort_by_key(|(order, _)| *order);
+    sounds.into_iter().map(|(_, input)| input)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn prior_arrival_sound_precedes_current_packet_cut_and_morph_despite_fresh_stamp() {
+        let owner = Owner {
+            guid: 7,
+            allocation: 8,
+        };
+        let play = |spell_id, at| S::Play {
+            owner,
+            spell_id,
+            kit_sound: 3136,
+            cast_hold: false,
+            at,
+            position: None,
+        };
+        let produced =
+            |producer, spell_id, at| ((kit_sound_phase(&producer), at), play(spell_id, at));
+        let events: Vec<_> = ordered_sounds(vec![
+            ((5, 101), play(3, 101)),
+            (
+                (1, 12),
+                S::StopHold {
+                    owner,
+                    spell_id: Some(1),
+                },
+            ),
+            produced(KitSoundProducer::Cast, 2, 11),
+            produced(KitSoundProducer::Aura, 6, 9),
+            produced(KitSoundProducer::Channel, 5, 8),
+            produced(KitSoundProducer::Go, 4, 7),
+            ((0, 100), play(1, 100)),
+            ((6, 10), S::Rebuilt { owner, at: 10 }),
+        ])
+        .collect();
+        assert!(matches!(
+            events.as_slice(),
+            [
+                S::Play { spell_id: 1, .. },
+                S::Play { spell_id: 2, .. },
+                S::StopHold { .. },
+                S::Play { spell_id: 4, .. },
+                S::Play { spell_id: 5, .. },
+                S::Play { spell_id: 6, .. },
+                S::Play { spell_id: 3, .. },
+                S::Rebuilt { .. }
+            ]
+        ));
+    }
+    #[test]
+    #[ignore = "requires installed read-only WoW MPQs and WOW_NOSOUND=1; source sound-channel bookkeeping"]
+    fn installed_morph_sound_precedes_same_kit_display_replay_despite_its_fresh_stamp() {
+        assert_eq!(
+            std::env::var("WOW_NOSOUND").as_deref(),
+            Ok("1"),
+            "this fixture requires silent audio output"
+        );
+        let data = benilla_formats::wow_data().expect("installed WoW Data");
+        let mut audio = ViewerAudio::open(&data).unwrap();
+        let owner = Owner {
+            guid: 7,
+            allocation: 8,
+        };
+        let mut state = SpellSoundState::default();
+        state.begin_frame();
+        let kit = 3136; // actual Arcane Missiles loop, also used by the source fixture.
+        let sounds = vec![
+            ((6, 10), S::Rebuilt { owner, at: 10 }),
+            (
+                (5, 100),
+                S::Play {
+                    owner,
+                    spell_id: 10,
+                    kit_sound: kit,
+                    cast_hold: false,
+                    at: 100,
+                    position: None,
+                },
+            ),
+            (
+                (6, 10),
+                S::Replay {
+                    owner,
+                    spell_id: 11,
+                    kit_sound: kit,
+                    cast_hold: false,
+                    at: 10,
+                    position: None,
+                },
+            ),
+        ];
+        audio
+            .spell_sounds(&mut state, ordered_sounds(sounds))
+            .unwrap();
+        assert_eq!(
+            state.diagnostics()["same_frame_plays"],
+            2,
+            "morph's Play rings before Replay; sorting by numeric at would suppress it"
+        );
+        assert_eq!(state.diagnostics()["held_loops"], 1);
+        audio.clear_spell_sounds(&mut state);
+    }
+    #[test]
+    #[ignore = "requires installed read-only WoW MPQs and WOW_NOSOUND=1; source arrival reader/sound producer bookkeeping"]
+    fn installed_arrival_and_morph_ring_in_separate_frames_then_current_same_kit_deduplicates() {
+        assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+        let mut audio =
+            ViewerAudio::open(&benilla_formats::wow_data().expect("installed WoW Data")).unwrap();
+        let owner = Owner {
+            guid: 7,
+            allocation: 8,
+        };
+        let kit = 3136;
+        let play = |spell_id, at| S::Play {
+            owner,
+            spell_id,
+            kit_sound: kit,
+            cast_hold: false,
+            at,
+            position: None,
+        };
+        let mut state = SpellSoundState::default();
+        state.begin_frame();
+        audio
+            .spell_sounds(&mut state, ordered_sounds(vec![((5, 100), play(3, 100))]))
+            .unwrap();
+        assert_eq!(
+            state.diagnostics()["same_frame_plays"],
+            1,
+            "morph at the physical arrival frame rings once"
+        );
+        state.begin_frame();
+        audio
+            .spell_sounds(
+                &mut state,
+                ordered_sounds(vec![
+                    ((5, 102), play(3, 102)),
+                    ((1, 11), play(2, 11)),
+                    ((0, 101), play(1, 101)),
+                ]),
+            )
+            .unwrap();
+        assert_eq!(state.diagnostics()["same_frame_plays"], 1, "the next-frame arrival rings again, then current same-kit packet/morph are deduplicated");
+        assert_eq!(state.diagnostics()["held_loops"], 1);
+        audio
+            .spell_sounds(
+                &mut state,
+                ordered_sounds(vec![(
+                    (1, 12),
+                    S::StopHold {
+                        owner,
+                        spell_id: Some(1),
+                    },
+                )]),
+            )
+            .unwrap();
+        assert_eq!(
+            state.diagnostics()["held_loops"],
+            0,
+            "prior arrival rang before the current matching Fail/StopHold"
+        );
+        audio.clear_spell_sounds(&mut state);
+    }
+    #[test]
+    #[ignore = "requires installed read-only WoW MPQs and WOW_NOSOUND=1; actual looping kit bookkeeping"]
+    fn installed_channel_clear_and_replacement_follow_arrival_go_and_precede_aura_sound() {
+        assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+        let mut audio =
+            ViewerAudio::open(&benilla_formats::wow_data().expect("installed WoW Data")).unwrap();
+        let owner = Owner {
+            guid: 7,
+            allocation: 8,
+        };
+        let play = |spell_id, kit_sound, cast_hold, at| S::Play {
+            owner,
+            spell_id,
+            kit_sound,
+            cast_hold,
+            at,
+            position: None,
+        };
+        for replacement in [false, true] {
+            let mut state = SpellSoundState::default();
+            state.begin_frame();
+            audio
+                .spell_sounds(&mut state, [play(133, 702, true, 1)])
+                .unwrap();
+            assert_eq!(state.diagnostics()["held_loops"], 1);
+            state.begin_frame();
+            let channel_phase = kit_sound_phase(&KitSoundProducer::Channel);
+            let mut sounds = vec![
+                (
+                    (kit_sound_phase(&KitSoundProducer::Aura), 105),
+                    play(701, 702, false, 105),
+                ),
+                (
+                    (channel_phase, 103),
+                    S::StopHold {
+                        owner,
+                        spell_id: (!replacement).then_some(133),
+                    },
+                ),
+                (
+                    (kit_sound_phase(&KitSoundProducer::Go), 5),
+                    play(134, 3136, false, 5),
+                ),
+                ((0, 102), play(133, 3136, false, 102)),
+            ];
+            if replacement {
+                sounds.push(((channel_phase, 104), play(300, 702, true, 104)));
+            }
+            audio
+                .spell_sounds(&mut state, ordered_sounds(sounds))
+                .unwrap();
+            assert_eq!(state.diagnostics()["same_frame_plays"], 2,
+                "prior arrival owns the shared impact kit; the later same-kit GO and aura deduplicate");
+            assert_eq!(state.diagnostics()["held_loops"], if replacement { 2 } else { 1 },
+                "clear stops the prior arrival's named loop before aura rings; replacement stops the old cast hold before the new channel rings");
+            audio.clear_spell_sounds(&mut state);
+        }
+    }
 }

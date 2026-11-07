@@ -23,7 +23,7 @@
     "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/mod.rs": "73e74dc4188949d9fe5aac1def431d1b8d0d55ab37e610b338a8f55b03b000a9",
+    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
     "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
     "crates/menilla-world/src/runtime/camera_follow.rs": "163434246c389aec084d39ce964101ca3ae9544c781e593680940cacbfe57050",
     "crates/menilla-world/src/runtime/camera_source/dynamics.rs": "a99677a907428d5ce1dccdbec7fac88078336fc1d28152da3a315c9f20ea9e36"
@@ -115,5 +115,12 @@
       "crates/menilla-app/src/native/mod.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

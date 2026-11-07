@@ -55,11 +55,21 @@ and the draw camera remain local. The fixture also exercises this production
 route at the Northshire world origin with actual precast GPU pixels; origin-zero,
 unrouted output alone does not cover this seam.
 
+The native morph latch follows actual aura edges and record rebuilds. Animation,
+trail, sound and model replay retain their source producer phases. Actual flight
+arrivals hand off through the next frame's reader; instant hits retain their
+existing path. A live target without a rendered body remains a unit endpoint,
+and only a genuinely departed native allocation becomes a ground endpoint.
+See the MORPH/ARRIVAL provenance manifests for the source schedules and scope.
+
 This is not a claim that every upstream VFX family has finished migration.
-Remaining work includes morph latch/replay and loot-sparkle lifetimes, melee
+Remaining work includes retained DespawnFade owners and loot-sparkle lifetimes, melee
 natural/weapon audio, exact standalone flat-quad receiver projection, particle
 transport ride transitions, ammo object textures, and logical unit endpoints
-when their render model is unavailable. Unbound consequences remain visible in
+when their render model is unavailable (beyond the flight target's base fallback).
+The current native teardown still destroys a released root immediately, unlike
+the source's retained fading entity; arrivals in that fade window are not parity.
+Unbound consequences remain visible in
 diagnostics instead of being reported as played. The source permits normalized
 GameObject casters without a CGUnit caster; this host preserves that distinction
 rather than inventing a unit attachment or projectile origin.

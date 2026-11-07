@@ -216,6 +216,13 @@ impl NativeSession {
         if let Some(debt) = super::spell_fx_receipts::aura_notice(n, objects) {
             combat_presentation.queue_fx_notice(debt);
         }
+        for debt in super::spell_fx_receipts::morph_notice(
+            n,
+            objects,
+            self.catalogs.spells.as_ref().map(|s| &s.catalog),
+        ) {
+            combat_presentation.queue_fx_notice(debt);
+        }
         if let Some(receipt) = super::unit_fx_receipts::level_notice(n, objects) {
             combat_presentation.queue_fx_notice(
                 super::combat_presentation::PresentationDebt::LevelUpFx(receipt),

@@ -17,10 +17,10 @@
     "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_presentation.rs": "08cdc55f73adcd9a4bf13cd24c9bc7d666ef712473ddbf2145fc243997731940",
-    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
+    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
+    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
     "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
-    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c",
+    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f"
   },
   "interface": {
@@ -93,5 +93,14 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

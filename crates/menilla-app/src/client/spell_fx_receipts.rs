@@ -95,6 +95,74 @@ pub(crate) fn aura_notice(
         at: super::group::stamp(),
     })
 }
+
+/// `0x5ff100`: slot-paired APPLY_AURA+SHAPESHIFT/TRANSFORM, without a visual gate.
+fn morph_spell(spells: &benilla_formats::SpellCatalog, id: u32) -> bool {
+    spells.get(id).is_some_and(|spell| {
+        spell
+            .effects
+            .iter()
+            .zip(&spell.effect_apply_aura)
+            .any(|(&effect, &aura)| effect == 6 && matches!(aura, 36 | 56))
+    })
+}
+
+/// Each changed aura slot calls the latch for its old spell, then its new one.
+/// Creation has no field edge and therefore never arms a pending morph.
+pub(crate) fn morph_notice(
+    notice: &ObjectNotice,
+    objects: &ObjectWorld,
+    spells: Option<&benilla_formats::SpellCatalog>,
+) -> Vec<PresentationDebt> {
+    let (guid, kind, index, notify) = match notice {
+        ObjectNotice::Field {
+            guid,
+            kind,
+            index,
+            notify,
+            ..
+        }
+        | ObjectNotice::FieldVisit {
+            guid,
+            kind,
+            index,
+            notify,
+            ..
+        } => (*guid, *kind, *index, notify),
+        _ => return Vec::new(),
+    };
+    if !matches!(
+        kind,
+        benilla_protocol::messages::ObjectType::Unit
+            | benilla_protocol::messages::ObjectType::Player
+    ) || !(benilla_protocol::field::FIELD_UNIT_AURA
+        ..benilla_protocol::field::FIELD_UNIT_AURA
+            + u16::from(benilla_protocol::messages::UNIT_AURA_SLOTS))
+        .contains(&index)
+    {
+        return Vec::new();
+    }
+    let (Some((old, new)), Some(spells), Some(record)) = (
+        notify.edge(index),
+        spells,
+        objects.object(guid).filter(|r| r.is_unit()),
+    ) else {
+        return Vec::new();
+    };
+    if old == new {
+        return Vec::new();
+    }
+    [old, new]
+        .into_iter()
+        .filter(|&id| id != 0 && morph_spell(spells, id))
+        .map(|spell_id| PresentationDebt::MorphArm {
+            unit: guid,
+            allocation: record.allocation,
+            spell_id,
+            at: super::group::stamp(),
+        })
+        .collect()
+}
 impl NativeSession {
     /// Root emits the cut beside the existing synchronous display-notify publication.
     pub(crate) fn collect_spell_fx_display_notice(&mut self, notice: &ObjectNotice) {
@@ -108,6 +176,14 @@ impl NativeSession {
             s.combat_presentation.queue_fx_notice(debt);
         }
         if let Some(debt) = aura_notice(notice, &s.objects) {
+            s.combat_presentation.queue_fx_notice(debt);
+        }
+        let morph = morph_notice(
+            notice,
+            &s.objects,
+            self.catalogs.spells.as_ref().map(|s| &s.catalog),
+        );
+        for debt in morph {
             s.combat_presentation.queue_fx_notice(debt);
         }
     }
@@ -202,5 +278,114 @@ mod tests {
             go.owners, chain.owners,
             "both original packet receipts keep the same actual old owner"
         );
+    }
+
+    fn morph_catalog() -> benilla_formats::SpellCatalog {
+        use benilla_formats::SpellDisplay;
+        benilla_formats::SpellCatalog::from_displays(std::collections::HashMap::from([
+            (
+                10,
+                SpellDisplay {
+                    effects: [6, 0, 0],
+                    effect_apply_aura: [36, 0, 0],
+                    ..Default::default()
+                },
+            ),
+            (
+                11,
+                SpellDisplay {
+                    effects: [0, 6, 0],
+                    effect_apply_aura: [0, 56, 0],
+                    ..Default::default()
+                },
+            ),
+            (
+                12,
+                SpellDisplay {
+                    effects: [6, 0, 0],
+                    effect_apply_aura: [0, 36, 0],
+                    ..Default::default()
+                },
+            ),
+            (
+                13,
+                SpellDisplay {
+                    effects: [3, 0, 0],
+                    effect_apply_aura: [56, 0, 0],
+                    ..Default::default()
+                },
+            ),
+        ]))
+    }
+    fn morph_delta(
+        world: &mut ObjectWorld,
+        spells: &benilla_formats::SpellCatalog,
+        pairs: &[(u16, u32)],
+    ) -> Vec<(u32, u64, u64)> {
+        world
+            .apply(&SessionEvent::ObjectValues {
+                guid: 1,
+                fields: ObjectFields::from_pairs(pairs),
+            })
+            .unwrap();
+        world
+            .apply(&SessionEvent::ObjectUpdateEnd)
+            .unwrap()
+            .iter()
+            .flat_map(|notice| morph_notice(notice, world, Some(spells)))
+            .map(|debt| match debt {
+                PresentationDebt::MorphArm {
+                    spell_id,
+                    allocation,
+                    at,
+                    ..
+                } => (spell_id, allocation, at),
+                _ => unreachable!(),
+            })
+            .collect()
+    }
+    #[test]
+    fn real_aura_replacement_arms_old_then_new_and_removal_arms_the_old_form() {
+        let mut world = ObjectWorld::default();
+        let spells = morph_catalog();
+        create(&mut world, 1, true);
+        let allocation = world.object(1).unwrap().allocation;
+        let first = morph_delta(&mut world, &spells, &[(47, 10)]);
+        assert_eq!(first.iter().map(|v| v.0).collect::<Vec<_>>(), [10]);
+        let replaced = morph_delta(&mut world, &spells, &[(47, 11)]);
+        assert_eq!(replaced.iter().map(|v| v.0).collect::<Vec<_>>(), [10, 11]);
+        assert!(
+            replaced[0].2 < replaced[1].2,
+            "old add/remove callback precedes new callback"
+        );
+        assert!(replaced.iter().all(|v| v.1 == allocation));
+        assert_eq!(
+            morph_delta(&mut world, &spells, &[(47, 0)])
+                .iter()
+                .map(|v| v.0)
+                .collect::<Vec<_>>(),
+            [11]
+        );
+        assert!(morph_delta(&mut world, &spells, &[(47, 0)]).is_empty());
+    }
+    #[test]
+    fn morph_predicate_is_slot_paired_and_has_no_visual_or_cast_gate() {
+        let spells = morph_catalog();
+        assert!(morph_spell(&spells, 10), "visual zero still arms");
+        assert!(morph_spell(&spells, 11), "TRANSFORM is sufficient");
+        assert!(
+            !morph_spell(&spells, 12),
+            "different effect/aura slots cannot combine"
+        );
+        assert!(
+            !morph_spell(&spells, 13),
+            "a transform without APPLY_AURA cannot arm"
+        );
+        let mut world = ObjectWorld::default();
+        create(&mut world, 1, false);
+        assert!(morph_delta(&mut world, &spells, &[(47, 10)]).is_empty());
+        world.clear();
+        create(&mut world, 1, true);
+        assert!(morph_delta(&mut world, &spells, &[(22, 0), (131, 10)]).is_empty());
     }
 }

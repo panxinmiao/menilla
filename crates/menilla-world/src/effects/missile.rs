@@ -116,6 +116,13 @@ impl<P> Runtime<P> {
     pub fn get(&self, id: &u64) -> Option<&Frame<P>> {
         self.flights.get(id)
     }
+    /// A source visual losing its real endpoint permanently lands at last aim.
+    pub fn detach_target(&mut self, id: &u64) -> Option<(Vec3, &mut P)> {
+        let frame = self.flights.get_mut(id)?;
+        frame.source.target_actor = None;
+        frame.source.target_tag = None;
+        Some((frame.source.last_target, frame.arrival.as_mut()?))
+    }
     pub fn is_empty(&self) -> bool {
         self.flights.is_empty()
     }

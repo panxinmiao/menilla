@@ -273,6 +273,143 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     assert!(scene
         .behavior_instances()
         .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}")));
+    // A real record rebuild is deferred only through the old driver's phase;
+    // pending item data must not leave that old body available to new effects.
+    let female = view
+        .client_actors
+        .catalogs
+        .as_ref()
+        .unwrap()
+        .creatures
+        .records_row(
+            benilla_formats::CharCreateCatalog::load(&mut chain)
+                .unwrap()
+                .body_display(1, 1)
+                .unwrap(),
+        )
+        .unwrap();
+    let item_field = benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 2;
+    let missing_item = 0x00ff_ee01;
+    view.begin_client_actor_frame();
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[
+                (36, 0x010101),
+                (131, female),
+                (item_field, missing_item),
+            ]),
+        })
+        .unwrap();
+    for notice in objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap() {
+        if let ObjectNotice::Field {
+            index, old, new, ..
+        } = notice
+        {
+            publish(
+                &mut view,
+                &mut engine,
+                &objects,
+                ActorChange::Field { index, old, new },
+            );
+        }
+    }
+    assert_eq!(
+        view.client_actor_root(guid),
+        Some(returned),
+        "old driver remains until visuals phase"
+    );
+    animate(&mut view, &mut engine, &objects, 0.);
+    assert!(view
+        .client_actor_display_rebuilds()
+        .iter()
+        .any(|&(g, serial)| g == guid && serial.is_some()));
+    let flush = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld| {
+        let record = objects.object(guid).unwrap();
+        let ObjectBody::World {
+            kind,
+            position,
+            orientation,
+            ..
+        } = &record.body
+        else {
+            panic!("world object")
+        };
+        view.finish_client_actor_frame(
+            engine,
+            &[ActorInput {
+                guid,
+                kind: *kind,
+                fields: &record.fields,
+                position_wow: *position,
+                orientation: *orientation,
+            }],
+        )
+        .unwrap();
+    };
+    flush(&mut view, &mut engine, &objects);
+    assert!(
+        view.client_actor_root(guid).is_none(),
+        "unanswered item query cannot keep old morph body"
+    );
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(returned)
+        .is_none());
+    assert!(matches!(
+        view.client_actors.actors[&guid].status,
+        ActorStatus::PendingItems(_)
+    ));
+    view.cache_client_item_missing(missing_item);
+    view.begin_client_actor_frame();
+    publish(&mut view, &mut engine, &objects, ActorChange::Refresh);
+    assert!(
+        view.client_actor_root(guid).is_none(),
+        "late item callback waits for actual visuals phase"
+    );
+    flush(&mut view, &mut engine, &objects);
+    let rebuilt = view
+        .client_actor_root(guid)
+        .expect("new display built after settled item refusal");
+    assert_ne!(rebuilt, returned);
+    assert_eq!(
+        pose_age(&view),
+        0.,
+        "new body begins on its own source clock"
+    );
+    // Two actual records swaps ending at the same record still rebuild once,
+    // while the driver's phase keeps exactly the previously installed body.
+    view.begin_client_actor_frame();
+    for to in [display, female] {
+        objects
+            .apply(&SessionEvent::ObjectValues {
+                guid,
+                fields: ObjectFields::from_pairs(&[
+                    (36, if to == display { 0x0101 } else { 0x010101 }),
+                    (131, to),
+                ]),
+            })
+            .unwrap();
+        for notice in objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap() {
+            if let ObjectNotice::Field {
+                index, old, new, ..
+            } = notice
+            {
+                publish(
+                    &mut view,
+                    &mut engine,
+                    &objects,
+                    ActorChange::Field { index, old, new },
+                );
+            }
+        }
+        assert_eq!(view.client_actor_root(guid), Some(rebuilt));
+    }
+    assert_eq!(view.client_actor_display_rebuilds().len(), 1);
+    flush(&mut view, &mut engine, &objects);
+    assert_ne!(view.client_actor_root(guid), Some(rebuilt));
     view.unload(&mut engine);
 }
 

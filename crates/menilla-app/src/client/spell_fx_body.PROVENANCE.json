@@ -47,5 +47,12 @@
       "crates/menilla-world/src/interior.rs"
     ],
     "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

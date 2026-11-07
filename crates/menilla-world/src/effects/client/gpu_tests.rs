@@ -507,6 +507,7 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         at: Some(2),
     });
     runtime.queue(Command::Go(Go {
+        at: Some(2),
         caster: Some(owner),
         definition: fire.clone(),
         harmful: true,
@@ -524,7 +525,10 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
     let mut saw_impact_draw = false;
     let mut flight_delta = 0;
     let mut impact_delta = 0;
-    for _ in 0..100 {
+    let mut arrival_tick = None;
+    let mut impact_tick = None;
+    for tick in 0..100 {
+        let pending_arrival = !runtime.arrivals.is_empty();
         now += 1. / 120.;
         let pixels = render(
             &mut engine,
@@ -549,10 +553,23 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
             }
         }
         let events = runtime.take_consequences();
+        if !runtime.arrivals.is_empty() {
+            assert!(!pending_arrival);
+            arrival_tick = Some(tick);
+            assert!(events
+                .iter()
+                .any(|e| matches!(e, Consequence::MissileStop { .. })));
+            assert!(
+                !runtime.instances.iter().any(|i| i.stage == Stage::Impact),
+                "physical arrival only hands off a message, before any authored impact attachment"
+            );
+        }
         if events
             .iter()
-            .any(|e| matches!(e,Consequence::Wound(o) if *o==target))
+            .any(|e| matches!(e,Consequence::PriorAnimation { owner, intent: menilla_assets::spell_visual::AnimationIntent::Wound } if *owner==target))
         {
+            assert!(pending_arrival);
+            impact_tick = Some(tick);
             saw_impact = true;
         }
         if saw_impact {
@@ -573,8 +590,9 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
     );
     assert!(
         saw_impact,
-        "actual flight arrival emits impact without a damage timer"
+        "actual flight arrival emits its next-frame impact without a damage timer"
     );
+    assert_eq!(impact_tick, arrival_tick.map(|tick| tick + 1), "the real installed missile hands its entire impact presentation to exactly the next reader pass");
     assert!(
         saw_missile_draw && saw_impact_draw,
         "actual authored missile/impact each contributed their own draw group"
@@ -683,6 +701,7 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         at: Some(4),
     });
     runtime.queue(Command::Go(Go {
+        at: Some(3),
         caster: Some(owner),
         definition: lightning.clone(),
         harmful: true,

@@ -31,12 +31,12 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/locomotion.rs": "18ee9a46b077aab86a50ccf86d60e89708bb408b8bfcc8a28d4888af3ae8e046",
     "crates/menilla-app/src/native/locomotion_tests.rs": "d4783f97976ce489d01fe7bc6aa2d70e84d24259d6be7caf94976eb12c0a1652",
-    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
-    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c",
+    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
+    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
     "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
     "crates/menilla-world/src/presentation/actors/locomotion.rs": "ed4654d8255931590f232620f7cd633fb660e0213972f2522b0b6f8e290a29a5",
     "crates/menilla-world/src/presentation/actors/locomotion/tests.rs": "a22b325ad7dd30f5ae3345e641f8fce505b1c2433c9e17a97ebbefda6361002e",
-    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "f4f3e2ffde0a8cf24be1959be3f8fcc56a33e81b5c62a1b189e7baa32eb90c82",
     "crates/menilla-world/src/runtime/source_body_facing.rs": "a269747a6878cbc2f154f6422be6b11a025b98562dea33d3e0dd31c8e2606eab",
     "crates/menilla-world/src/runtime/actor_pose/mod.rs": "54d4ecf78e9e251b3dd3d07041f63c21f0ab37aa71e095a267fa1e926a66bfa2",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
@@ -140,5 +140,15 @@
       "crates/menilla-world/src/interior.rs"
     ],
     "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

@@ -37,13 +37,13 @@
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
     "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/aura_host.rs": "2aaebfab1657b1d1858bd3779693af246d63e9165913a844a394a1818da9a39a",
-    "crates/menilla-app/src/client/combat_presentation.rs": "08cdc55f73adcd9a4bf13cd24c9bc7d666ef712473ddbf2145fc243997731940",
+    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
     "crates/menilla-assets/src/source_creature_animation/driver.rs": "cfa914850d9aca55a8e9747d44d20ff0487b2080fb2fc4fc0eae546ecb476bc8",
     "crates/menilla-assets/src/source_creature_animation/tests.rs": "c6160958a087de9a1c2d549cbd468130a3f20355d7081df304b26eb4ab6076af",
     "crates/menilla-assets/src/source_creature_animation/wound_contract.rs": "3efe7010aafcbd46d3a562eb02a87549cfc92d135b51b16c6fe026c801807482",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f",
     "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
-    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c"
+    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f"
   },
   "contracts": [
     "ObjectWorld exclusively owns descriptors, poses, object allocations and mover state. The right-click consumes its press ObjectRef and latched attack-fork; release performs no replacement pick. Allocation reuse declines the stale record. Actual canonical centres and combat reaches, not pick distances, decide CanLootNow.",
@@ -107,5 +107,13 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

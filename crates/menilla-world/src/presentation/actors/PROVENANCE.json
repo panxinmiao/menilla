@@ -21,12 +21,12 @@
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
     "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
-    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
+    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
     "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
-    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c",
+    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
-    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "f4f3e2ffde0a8cf24be1959be3f8fcc56a33e81b5c62a1b189e7baa32eb90c82",
     "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
     "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
@@ -131,5 +131,15 @@
       "crates/menilla-world/src/interior.rs"
     ],
     "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

@@ -51,6 +51,14 @@ pub(crate) enum PresentationDebt {
         spell_id: u32,
         force: bool,
     },
+    /// The public channel poll follows CastEvents and GO targets, with no
+    /// packet place. Its stop/reap must follow a prior missile's impact too.
+    ChannelCut {
+        unit: u64,
+        allocation: u64,
+        stop_spell: Option<u32>,
+        reap_spell: Option<u32>,
+    },
     Sheath {
         unit: u64,
         state: u8,
@@ -89,6 +97,13 @@ pub(crate) enum PresentationDebt {
         allocation: u64,
         at: u64,
     },
+    /// A real aura-slot edge arms the pending morph, even on removal.
+    MorphArm {
+        unit: u64,
+        allocation: u64,
+        spell_id: u32,
+        at: u64,
+    },
 }
 #[derive(Clone, Copy, Debug)]
 struct Hold {
@@ -102,6 +117,8 @@ struct UnitPresentation {
     channel: u32,
     requests: Vec<Request>,
     recompute: Option<u16>,
+    prior_requests: Vec<Request>,
+    prior_recompute: Option<u16>,
 }
 struct PendingSwing {
     allocation: u64,
@@ -242,6 +259,23 @@ impl CombatPresentation {
         owner: menilla_world::effects::client::Owner,
         intent: menilla_assets::spell_visual::AnimationIntent,
     ) -> bool {
+        self.fx_request_ordered(objects, owner, intent, false)
+    }
+    pub(crate) fn fx_prior_request(
+        &mut self,
+        objects: &ObjectWorld,
+        owner: menilla_world::effects::client::Owner,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    ) -> bool {
+        self.fx_request_ordered(objects, owner, intent, true)
+    }
+    fn fx_request_ordered(
+        &mut self,
+        objects: &ObjectWorld,
+        owner: menilla_world::effects::client::Owner,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+        prior: bool,
+    ) -> bool {
         if !objects
             .object(owner.guid)
             .is_some_and(|r| r.allocation == owner.allocation)
@@ -252,13 +286,18 @@ impl CombatPresentation {
             return false;
         };
         use menilla_assets::spell_visual::AnimationIntent as I;
+        let (requests, recompute) = if prior {
+            (&mut state.prior_requests, &mut state.prior_recompute)
+        } else {
+            (&mut state.requests, &mut state.recompute)
+        };
         match intent {
-            I::Recompute(id) => state.recompute = Some(id),
-            I::Play(anim_id) => state.requests.push(Request::Emote {
+            I::Recompute(id) => *recompute = Some(id),
+            I::Play(anim_id) => requests.push(Request::Emote {
                 anim_id,
                 via_player: false,
             }),
-            I::Wound => state.requests.push(Request::Wound(WoundRequest {
+            I::Wound => requests.push(Request::Wound(WoundRequest {
                 edge: WoundEdge::Spell,
                 no_wound_anim: false,
                 proc11_rate_node: false,
@@ -563,21 +602,12 @@ impl CombatPresentation {
         if channel != prev && spells.is_some() && visuals.is_some() {
             self.unit(objects, guid)?.channel = channel;
             if channel != 0 {
-                self.debts.push_back(PresentationDebt::StopHold {
+                self.debts.push_back(PresentationDebt::ChannelCut {
                     unit: guid,
                     allocation: objects.object(guid).map_or(0, |r| r.allocation),
-                    at: super::group::stamp(),
-                    spell_id: None,
+                    stop_spell: None,
+                    reap_spell: (prev != 0).then_some(prev),
                 });
-                if prev != 0 {
-                    self.debts.push_back(PresentationDebt::Reap {
-                        unit: guid,
-                        allocation: objects.object(guid).map_or(0, |r| r.allocation),
-                        at: super::group::stamp(),
-                        spell_id: prev,
-                        force: true,
-                    });
-                }
                 if let Some(anim_id) = self
                     .kit(
                         objects,
@@ -596,7 +626,16 @@ impl CombatPresentation {
                     });
                 }
             } else {
-                self.reap(objects, guid, prev, true);
+                let state = self.unit(objects, guid)?;
+                if state.hold.is_some_and(|hold| hold.spell_id == prev) {
+                    state.hold = None;
+                }
+                self.debts.push_back(PresentationDebt::ChannelCut {
+                    unit: guid,
+                    allocation: objects.object(guid).map_or(0, |r| r.allocation),
+                    stop_spell: Some(prev),
+                    reap_spell: Some(prev),
+                });
             }
         }
         let swing_id = self
@@ -614,7 +653,9 @@ impl CombatPresentation {
             .and_then(|r| r.fields.object_entry())
             .and_then(|entry| names.creature_record(entry))
             .is_some_and(|row| row.type_flags & 8 != 0);
-        for request in &mut state.requests {
+        let mut requests = std::mem::take(&mut state.prior_requests);
+        requests.append(&mut state.requests);
+        for request in &mut requests {
             if let Request::Wound(wound) = request {
                 wound.no_wound_anim = no_wound_anim;
             }
@@ -622,9 +663,9 @@ impl CombatPresentation {
         Some(ActorCombatFrame {
             engaged,
             cast_hold: state.hold.map(|h| h.anim_id),
-            requests: std::mem::take(&mut state.requests),
+            requests,
             swing_id,
-            aura_recompute: state.recompute.take(),
+            aura_recompute: state.recompute.take().or(state.prior_recompute.take()),
             ..Default::default()
         })
     }
@@ -748,6 +789,46 @@ mod tests {
         create(&mut o, VICTIM);
         o.apply(&SessionEvent::ObjectUpdateEnd);
         o
+    }
+    #[test]
+    fn previous_arrival_animation_precedes_current_packets_and_current_recompute_wins() {
+        use menilla_assets::spell_visual::AnimationIntent as I;
+        let objects = objects();
+        let owner = menilla_world::effects::client::Owner {
+            guid: VICTIM,
+            allocation: objects.object(VICTIM).unwrap().allocation,
+        };
+        let mut p = CombatPresentation::default();
+        assert!(p.fx_request(&objects, owner, I::Play(52)));
+        assert!(p.fx_request(&objects, owner, I::Recompute(5)));
+        assert!(p.fx_prior_request(&objects, owner, I::Wound));
+        assert!(p.fx_prior_request(&objects, owner, I::Play(16)));
+        assert!(p.fx_prior_request(&objects, owner, I::Recompute(0)));
+        let frame = p
+            .frame(&objects, VICTIM, false, None, None, &NameCache::default())
+            .unwrap();
+        assert!(matches!(
+            frame.requests.as_slice(),
+            [
+                Request::Wound(_),
+                Request::Emote { anim_id: 16, .. },
+                Request::Emote { anim_id: 52, .. }
+            ]
+        ));
+        assert_eq!(frame.aura_recompute, Some(5));
+        let next = p
+            .frame(&objects, VICTIM, false, None, None, &NameCache::default())
+            .unwrap();
+        assert!(next.requests.is_empty());
+        assert_eq!(next.aura_recompute, None);
+        assert!(!p.fx_prior_request(
+            &objects,
+            menilla_world::effects::client::Owner {
+                allocation: owner.allocation + 1,
+                ..owner
+            },
+            I::Play(16)
+        ));
     }
     fn tables() -> (Spells, SpellVisualCatalog) {
         let mut spells = Spells::empty_for_tests();
@@ -1110,6 +1191,93 @@ mod tests {
             .cast_hold,
             None
         );
+    }
+    #[test]
+    fn channel_poll_emits_unstamped_cuts_before_replacement_and_spares_another_cast_hold() {
+        let mut o = objects();
+        let (s, v) = tables();
+        let mut p = CombatPresentation::default();
+        let poll = |p: &mut CombatPresentation, o: &mut ObjectWorld, spell| {
+            o.apply(&SessionEvent::ObjectValues {
+                guid: ATTACKER,
+                fields: ObjectFields::from_pairs(&[(144, spell)]),
+            });
+            o.apply(&SessionEvent::ObjectUpdateEnd);
+            p.frame(
+                o,
+                ATTACKER,
+                false,
+                Some(&s),
+                Some(&v),
+                &NameCache::default(),
+            )
+            .unwrap()
+        };
+        poll(&mut p, &mut o, 300);
+        assert!(matches!(
+            p.take_debts().as_slice(),
+            [
+                PresentationDebt::ChannelCut {
+                    unit: ATTACKER,
+                    stop_spell: None,
+                    reap_spell: None,
+                    ..
+                },
+                PresentationDebt::Kit {
+                    stage: KitStage::Channel,
+                    spell_id: 300,
+                    ..
+                }
+            ]
+        ));
+        poll(&mut p, &mut o, 100);
+        assert!(matches!(
+            p.take_debts().as_slice(),
+            [
+                PresentationDebt::ChannelCut {
+                    unit: ATTACKER,
+                    stop_spell: None,
+                    reap_spell: Some(300),
+                    ..
+                },
+                PresentationDebt::Kit {
+                    stage: KitStage::Channel,
+                    spell_id: 100,
+                    ..
+                }
+            ]
+        ));
+        p.spell_effect(
+            &SpellEffect::PrecastStart {
+                unit: ATTACKER,
+                spell_id: 200,
+            },
+            &o,
+            Some(&s),
+            Some(&v),
+            None,
+            None,
+        );
+        assert!(
+            p.take_debts()
+                .iter()
+                .any(|d| matches!(d, PresentationDebt::StopHold { .. })),
+            "ordinary packet cast cuts retain their original stamped route"
+        );
+        assert_eq!(
+            poll(&mut p, &mut o, 0).cast_hold,
+            Some(52),
+            "ending channel 100 must not clear the newer spell 200 hold"
+        );
+        assert!(matches!(
+            p.take_debts().as_slice(),
+            [PresentationDebt::ChannelCut {
+                unit: ATTACKER,
+                stop_spell: Some(100),
+                reap_spell: Some(100),
+                ..
+            }]
+        ));
     }
     #[test]
     fn held_swing_waits_for_attack_key_hit_is_inert_and_cpp_prevents_the_wound() {

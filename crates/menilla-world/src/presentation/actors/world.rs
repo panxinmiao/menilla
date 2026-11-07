@@ -44,6 +44,7 @@ impl WorldView {
             kind: input.kind,
             display: initial_records.unwrap_or(requested_display),
             records: initial_records,
+            pending_display: false,
             model_key: None,
             root: None,
             status: ActorStatus::NoDisplay,
@@ -62,7 +63,22 @@ impl WorldView {
             {
                 actor.records = catalogs.creatures.records_row(now);
                 actor.display = actor.records.unwrap_or(now);
+                actor.pending_display = true;
             }
+        }
+        // Native's visuals phase follows the old body's driver. A synchronous
+        // viewer caller has no split phase and completes the rebuild here.
+        if actor.pending_display && !self.client_actors.defer_displays {
+            if let Some(root) = actor.root.take() {
+                if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
+                    scene.remove_node(root);
+                }
+            }
+            actor.model_key = None;
+            actor.driver = None;
+            actor.pose = None;
+            actor.decoded = None;
+            actor.status = ActorStatus::NoDisplay;
         }
         if let Some(scale) = input
             .fields
@@ -82,25 +98,33 @@ impl WorldView {
         let result = desired.and_then(|desired| {
             match desired {
                 source::Desired::Empty => {
-                    if let Some(root) = actor.root.take() {
-                        if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
-                            scene.remove_node(root);
+                    if !actor.pending_display || !self.client_actors.defer_displays {
+                        if let Some(root) = actor.root.take() {
+                            if let Some(scene) =
+                                engine.scene_manager.get_scene_mut(self.scene_handle)
+                            {
+                                scene.remove_node(root);
+                            }
                         }
+                        actor.model_key = None;
+                        actor.driver = None;
+                        actor.pose = None;
+                        actor.decoded = None;
+                        actor.status = ActorStatus::NoDisplay;
+                        actor.pending_display = false;
                     }
-                    actor.model_key = None;
-                    actor.driver = None;
-                    actor.pose = None;
-                    actor.decoded = None;
-                    actor.status = ActorStatus::NoDisplay;
                 }
                 source::Desired::Pending(entries) => {
                     actor.status = ActorStatus::PendingItems(entries)
                 }
                 source::Desired::Model { key, decoded } => {
-                    if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
-                        self.install_client_model(engine, input, &mut actor, key, decoded)?;
+                    if !actor.pending_display || !self.client_actors.defer_displays {
+                        if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
+                            self.install_client_model(engine, input, &mut actor, key, decoded)?;
+                        }
+                        actor.status = ActorStatus::Ready(actor.root.unwrap());
+                        actor.pending_display = false;
                     }
-                    actor.status = ActorStatus::Ready(actor.root.unwrap());
                 }
             }
             if let Some(root) = actor.root {
@@ -128,6 +152,47 @@ impl WorldView {
         }
         self.client_actors.actors.insert(input.guid, actor);
         result
+    }
+    /// The source animation stage precedes EntityVisualsSet's record rebuild.
+    pub fn begin_client_actor_frame(&mut self) {
+        self.client_actors.defer_displays = true;
+    }
+    /// Actual pending record rebuilds, not raw DISPLAYID words or equipment redress.
+    pub fn client_actor_display_rebuilds(&self) -> Vec<(u64, Option<u64>)> {
+        self.client_actors
+            .actors
+            .iter()
+            .filter(|(_, actor)| actor.pending_display)
+            .map(|(&guid, actor)| {
+                (
+                    guid,
+                    actor
+                        .driver
+                        .as_ref()
+                        .map(|driver| driver.animation_start_serial()),
+                )
+            })
+            .collect()
+    }
+    /// End the old body after its one driver pass. Missing items leave no old
+    /// root to accept effects; a later callback builds only in this same phase.
+    pub fn finish_client_actor_frame(
+        &mut self,
+        engine: &mut Engine,
+        inputs: &[ActorInput<'_>],
+    ) -> Result<()> {
+        self.client_actors.defer_displays = false;
+        for input in inputs {
+            if self
+                .client_actors
+                .actors
+                .get(&input.guid)
+                .is_some_and(|actor| actor.pending_display)
+            {
+                self.observe_client_actor(engine, *input, ActorChange::Refresh)?;
+            }
+        }
+        Ok(())
     }
     fn install_client_model(
         &mut self,

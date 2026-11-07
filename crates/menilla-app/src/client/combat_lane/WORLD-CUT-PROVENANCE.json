@@ -13,13 +13,13 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
     "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
-    "crates/menilla-app/src/client/combat_lane.rs": "0b386994d591438520e2141d0db6afe49ed502973e8314edbc3e6d77510e8816",
+    "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
     "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "fbc80226bfee5dd75491cb8d18892bd7d54fecf6f3826f521ce603bffa767c3e",
-    "crates/menilla-app/src/client/combat_presentation.rs": "08cdc55f73adcd9a4bf13cd24c9bc7d666ef712473ddbf2145fc243997731940",
-    "crates/menilla-app/src/native/mod.rs": "73e74dc4188949d9fe5aac1def431d1b8d0d55ab37e610b338a8f55b03b000a9",
+    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
+    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
     "crates/menilla-app/src/native/combat_fx.rs": "42bd35d131256ae6250a09d04194307863446692c169cb859235725a1ec89240",
     "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
-    "crates/menilla-app/src/native/spell_fx.rs": "1856b0272cb9556e06a1f40df0a085e5a0fc47d105b1b6a49547c325ca9548a3"
+    "crates/menilla-app/src/native/spell_fx.rs": "690ae2af36c5d49027d07978e1e26d6524220029a61389c9abee1d0c8a1cdea8"
   },
   "contracts": [
     "Pinned net/session.rs WorldLoad::objects_destroyed destroys live/released objects and hands the real destination to the app. needs_ack NEW_WORLD remains posted until the next tick; LOGIN_VERIFY_WORLD executes in place. NativeSession.load_world is that existing executor, and appends WorldFxCut exactly there.",
@@ -67,5 +67,15 @@
       "crates/menilla-app/src/native/spell_fx.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/spell_fx.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

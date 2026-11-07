@@ -260,12 +260,10 @@ fn real_animation_edge_fires_both_blades_once_into_the_effect_stream() {
     let target = Vec3::ZERO;
     runtime.after_animation(0, [owner(0, true, 0.)], eye, target);
     runtime.arm(9, kit_324());
-    assert!(
-        runtime
-            .after_animation(16, [owner(0, true, 0.2)], eye, target)
-            .batches
-            .is_empty()
-    );
+    assert!(runtime
+        .after_animation(16, [owner(0, true, 0.2)], eye, target)
+        .batches
+        .is_empty());
     assert_eq!(runtime.stats()["pending"], 1);
     // The second type8 write replaces the same pending unit word.
     runtime.arm(
@@ -305,12 +303,10 @@ fn real_animation_edge_fires_both_blades_once_into_the_effect_stream() {
         [0.5, 128. / 255. * 0.25, 64. / 255.]
     );
     assert!(batch.vertices[0].color[3] > batch.vertices[1].color[3]);
-    assert!(
-        runtime
-            .after_animation(64, [owner(1, false, 1.)], eye, target)
-            .batches
-            .is_empty()
-    );
+    assert!(runtime
+        .after_animation(64, [owner(1, false, 1.)], eye, target)
+        .batches
+        .is_empty());
     assert_eq!(runtime.stats()["live_hands"], 2, "hidden is not destroyed");
     assert_eq!(
         runtime
@@ -326,12 +322,10 @@ fn real_animation_edge_fires_both_blades_once_into_the_effect_stream() {
     for prop in &mut replaced.props {
         prop.root = new_root;
     }
-    assert!(
-        runtime
-            .after_animation(96, [replaced], eye, target)
-            .batches
-            .is_empty()
-    );
+    assert!(runtime
+        .after_animation(96, [replaced], eye, target)
+        .batches
+        .is_empty());
     assert_eq!(
         runtime.stats()["live_hands"],
         0,
@@ -342,4 +336,31 @@ fn real_animation_edge_fires_both_blades_once_into_the_effect_stream() {
     runtime.after_animation(916, [], eye, target);
     assert_eq!(runtime.stats()["units"], 0);
     assert_eq!(runtime.stats()["live_hands"], 0);
+}
+
+#[test]
+fn display_rebuild_preserves_only_an_unfired_latch_for_the_new_drivers_next_pass() {
+    let eye = Vec3::new(0., 0., 10.);
+    for old_started in [false, true] {
+        let mut runtime = WeaponTrailRuntime::default();
+        runtime.after_animation(0, [owner(3, true, 0.)], eye, Vec3::ZERO);
+        runtime.arm(9, kit_324());
+        runtime.before_body_rebuild(9, Some(if old_started { 4 } else { 3 }));
+        runtime.body_rebuilt(9);
+        runtime.after_animation(16, [owner(1, true, 1.)], eye, Vec3::ZERO);
+        assert_eq!(
+            runtime.stats()["pending"],
+            if old_started { 0 } else { 1 },
+            "only an actually accepted old-driver start consumes the latch"
+        );
+        assert_eq!(
+            runtime.stats()["live_hands"],
+            0,
+            "old blade rings died and newborn start is next frame"
+        );
+        runtime.after_animation(32, [owner(1, true, 1.2)], eye, Vec3::ZERO);
+        let output = runtime.after_animation(48, [owner(1, true, 1.4)], eye, Vec3::ZERO);
+        assert_eq!(output.batches.len(), if old_started { 0 } else { 2 });
+        assert_eq!(runtime.stats()["pending"], 0);
+    }
 }

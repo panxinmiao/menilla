@@ -47,11 +47,11 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "73e74dc4188949d9fe5aac1def431d1b8d0d55ab37e610b338a8f55b03b000a9",
+    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
     "crates/menilla-app/src/native/cover.rs": "1059e1c455a69410a6f83dc09b3dc835ec5abd9506d7c8e6e2414c90c30b2dc0",
     "crates/menilla-app/src/native/objects.rs": "32f33440aa504380c0e9c583bdfc614cab3a3a25c2fef45b415be07e25e7d7eb",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/tests.rs": "30df4848de7d6c20fce36ad8e6faaad8eb841d69d7706f8d848bb691b1978ee0",
+    "crates/menilla-app/src/native/tests.rs": "0d0d2e3d4d2e8c72ea8716fb456cd3f3fed8258f79cc347e1136c939bed57153",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
     "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
@@ -197,5 +197,13 @@
       "crates/menilla-world/src/ui/mod.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

@@ -16,6 +16,8 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{mpsc, Arc},
 };
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod arrival_tests;
 #[cfg(not(target_arch = "wasm32"))]
 mod chains;
 #[cfg(not(target_arch = "wasm32"))]
@@ -71,6 +73,7 @@ pub struct ActorFrame {
 }
 #[derive(Clone)]
 pub struct Go {
+    pub at: Option<u64>,
     pub caster: Option<Owner>,
     pub definition: Arc<SpellVisualDefinition>,
     pub harmful: bool,
@@ -93,6 +96,13 @@ pub enum Command {
         follow_root: bool,
         at: Option<u64>,
     },
+    /// DisplaySwapped's next-frame tail, after every packet/cut. Its early
+    /// channels run on the actual pre-visuals driver, not a replacement driver.
+    MorphReplay {
+        owner: Owner,
+        spell: u32,
+        kit: KitDefinition,
+    },
     Reap {
         owner: Owner,
         spell: u32,
@@ -114,6 +124,12 @@ pub enum Command {
         spell: Option<u32>,
         at: Option<u64>,
     },
+    /// Source channel-poll cuts have at=None and follow prior Impact events.
+    ChannelCut {
+        owner: Owner,
+        stop_spell: Option<u32>,
+        reap_spell: Option<u32>,
+    },
     Go(Go),
     /// Free-standing source blood/natural/ground M2, not a synthetic primitive.
     Model {
@@ -131,12 +147,45 @@ pub enum Command {
     },
 }
 #[derive(Clone, Debug)]
+pub enum KitSoundProducer {
+    Cast,
+    Go,
+    Channel,
+    Aura,
+}
+#[derive(Clone, Debug)]
 pub enum Consequence {
+    /// The previous visuals tick's CastEvent is routed before current packets.
+    ArrivalSound {
+        owner: Owner,
+        spell: u32,
+        kit: u32,
+    },
+    ArrivalSoundAt {
+        position: Vec3,
+        kit: u32,
+    },
+    PriorAnimation {
+        owner: Owner,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    },
     KitSound {
+        producer: KitSoundProducer,
         owner: Owner,
         spell: u32,
         kit: u32,
         hold: bool,
+        at: Option<u64>,
+    },
+    /// Creature animation produces this before the current visuals rebuild's
+    /// sound release/replay; its missing packet stamp is assigned fresh.
+    MorphSound {
+        owner: Owner,
+        spell: u32,
+        kit: u32,
+    },
+    RebuiltSound {
+        owner: Owner,
         at: Option<u64>,
     },
     ReplaySound {
@@ -159,6 +208,10 @@ pub enum Consequence {
         owner: Owner,
         spell: Option<u32>,
         at: Option<u64>,
+    },
+    ChannelStopSound {
+        owner: Owner,
+        spell: Option<u32>,
     },
     ModelSoundEvent {
         serial: u64,
@@ -368,6 +421,8 @@ pub struct ClientSpellEffects {
     aura_stamps: BTreeMap<Owner, u64>,
     prepared: bool,
     inline_prepared: BTreeSet<usize>,
+    arrivals: Vec<routing::Arrival>,
+    arrival_tail: Vec<routing::Arrival>,
     aura_sounds: BTreeMap<(Owner, u32), u32>,
     release: BTreeMap<Owner, super::release::ReleaseQueue<routing::Volley>>,
     flights: super::missile::Runtime<routing::Impact>,
@@ -391,6 +446,17 @@ fn key(path: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 impl ClientSpellEffects {
     pub fn queue(&mut self, command: Command) {
+        let released = |owner: Owner| match &command {
+            Command::Release(o) => owner == *o,
+            Command::ReleaseGuid {
+                guid, allocation, ..
+            } => owner.guid == *guid && allocation.is_none_or(|a| a == owner.allocation),
+            _ => false,
+        };
+        if matches!(command, Command::Release(_) | Command::ReleaseGuid { .. }) {
+            self.arrivals.retain(|a| !released(a.owner()));
+            self.arrival_tail.retain(|a| !released(a.owner()));
+        }
         self.pending.push(command);
     }
     pub fn clear(&mut self) {
@@ -411,6 +477,8 @@ impl ClientSpellEffects {
         self.aura_stamps.clear();
         self.prepared = false;
         self.inline_prepared.clear();
+        self.arrivals.clear();
+        self.arrival_tail.clear();
         self.aura_sounds.clear();
         self.release.clear();
         self.flights.clear();
@@ -438,8 +506,20 @@ impl ClientSpellEffects {
     pub fn take_consequences(&mut self) -> Vec<Consequence> {
         std::mem::take(&mut self.consequences)
     }
+    pub fn before_display_rebuild(&mut self, owner: Owner, actual_start: Option<u64>) {
+        self.trails.before_body_rebuild(owner, actual_start);
+    }
     pub fn diagnostics(&self) -> serde_json::Value {
-        serde_json::json!({"models":self.models.len(),"pending_models":self.requested.len()-self.models.len()-self.texture_ids.len()-self.failed.len(),"instances":self.instances.len(),"draw_groups":self.drawn,"particle_births":self.births,"flights":self.flight_models.len(),"failed_models":self.failed})
+        serde_json::json!({"models":self.models.len(),"pending_models":self.requested.len()-self.models.len()-self.texture_ids.len()-self.failed.len(),"instances":self.instances.len(),"draw_groups":self.drawn,"particle_births":self.births,"flights":self.flight_models.len(),"arrival_messages":self.arrivals.len(),"arrival_model_tail":self.arrival_tail.len(),"failed_models":self.failed})
+    }
+    /// Derived draw evidence from the actual authored instance, not a command receipt.
+    pub fn authored_effect_drawn(&self, owner: Owner, spell: u32, stage: Stage) -> bool {
+        self.instances.iter().any(|instance| {
+            instance.owner == Some(owner)
+                && instance.spell == spell
+                && instance.stage == stage
+                && self.drawn_serials.contains(&instance.serial)
+        })
     }
     fn ensure_loader(&mut self, chain: Arc<Chain>) {
         if self.loader.is_none() {
@@ -519,6 +599,11 @@ impl ClientSpellEffects {
     ) {
         if let Some(sound) = kit.sound {
             self.consequences.push(Consequence::KitSound {
+                producer: match kit.stage {
+                    Stage::Impact | Stage::State => KitSoundProducer::Go,
+                    Stage::Channel => KitSoundProducer::Channel,
+                    _ => KitSoundProducer::Cast,
+                },
                 owner,
                 spell,
                 kit: sound,
@@ -539,14 +624,19 @@ impl ClientSpellEffects {
                     .push(Consequence::Animation { owner, intent });
             }
         }
+        if let Some(proc) = kit.chain_proc() {
+            self.chains.plays.push((owner, spell, proc, now));
+        }
+        if let Some(trail) = kit.trail_proc() {
+            self.trails.arm(owner, trail);
+        }
         for proc in kit.char_procs() {
             // State body nodes are emitted in one whole-kit batch by the one
             // occupancy watcher below. Chains and trails dispatch at every stage.
-            if let Some(proc) = proc.as_chain() {
-                self.chains.plays.push((owner, spell, proc, now));
-            } else if let Some(trail) = proc.as_weapon_trail() {
-                self.trails.arm(owner, trail);
-            } else if !matches!(proc.ty, 1 | 11 | 14) {
+            if proc.as_chain().is_none()
+                && proc.as_weapon_trail().is_none()
+                && !matches!(proc.ty, 1 | 11 | 14)
+            {
                 self.consequences.push(Consequence::UnboundCharProc {
                     owner,
                     spell,
@@ -691,6 +781,12 @@ impl ClientSpellEffects {
     }
     pub fn requested_owners(&self, units: &[Unit]) -> BTreeSet<Owner> {
         let mut owners: BTreeSet<_> = self.instances.iter().filter_map(|i| i.owner).collect();
+        owners.extend(
+            self.arrivals
+                .iter()
+                .chain(&self.arrival_tail)
+                .map(routing::Arrival::owner),
+        );
         owners.extend(self.release.keys().copied());
         owners.extend(
             units
@@ -706,10 +802,14 @@ impl ClientSpellEffects {
         for c in &self.pending {
             match c {
                 Command::Kit { owner, .. }
+                | Command::MorphReplay { owner, .. }
                 | Command::Reap { owner, .. }
                 | Command::Release(owner)
                 | Command::Rebuild { owner, .. }
                 | Command::StopSound { owner, .. } => {
+                    owners.insert(*owner);
+                }
+                Command::ChannelCut { owner, .. } => {
                     owners.insert(*owner);
                 }
                 Command::ChainHops { caster, targets } => {
@@ -729,7 +829,9 @@ impl ClientSpellEffects {
     pub fn needs_trail_points(&self, owner: Owner) -> bool {
         self.trails.needs_points(&owner)
             || self.pending.iter().any(|c| match c {
-                Command::Kit { owner: o, kit, .. } => *o == owner && kit.trail_proc().is_some(),
+                Command::Kit { owner: o, kit, .. } | Command::MorphReplay { owner: o, kit, .. } => {
+                    *o == owner && kit.trail_proc().is_some()
+                }
                 Command::Go(g) => {
                     g.hits.contains(&owner)
                         && g.definition.kits.iter().any(|k| k.trail_proc().is_some())
@@ -746,6 +848,12 @@ impl ClientSpellEffects {
             .map(|i| i.binding.attachment)
             .collect();
         tags.extend(self.chains.tags.values().copied());
+        tags.extend(
+            self.arrivals
+                .iter()
+                .chain(&self.arrival_tail)
+                .flat_map(|a| a.definition().bindings.iter().map(|b| b.attachment)),
+        );
         tags.insert(34);
         for id in self.flight_inputs.keys() {
             if let Some(tag) = self.flights.get(id).and_then(|f| f.source.target_tag) {
@@ -754,7 +862,9 @@ impl ClientSpellEffects {
         }
         for command in &self.pending {
             match command {
-                Command::Kit { kit, .. } => tags.extend(kit.effects.iter().map(|e| e.attachment)),
+                Command::Kit { kit, .. } | Command::MorphReplay { kit, .. } => {
+                    tags.extend(kit.effects.iter().map(|e| e.attachment))
+                }
                 Command::Go(go) => {
                     tags.extend(go.definition.bindings.iter().map(|e| e.attachment));
                     if let Some(t) = go.definition.missile_attach {
@@ -781,37 +891,26 @@ impl ClientSpellEffects {
     /// One occupancy election before the actor driver. Models consume the
     /// recorded FX edges after the one pose update; body nodes never lag a frame.
     pub fn prepare(&mut self, units: &[Unit]) {
+        self.prepare_at(units, self.last_now);
+    }
+    pub fn prepare_at(&mut self, units: &[Unit], now: f64) {
         if self.prepared {
             return;
         }
         self.prepared = true;
+        self.prepare_arrivals(units, now);
         for (index, command) in self.pending.iter().enumerate() {
             match command {
-                Command::Go(go) if go.definition.speed <= 0. => {
-                    for owner in &go.hits {
-                        if !units.iter().any(|u| u.owner == *owner) {
-                            continue;
-                        }
-                        for stage in [Stage::Impact, Stage::State] {
-                            if let Some(kit) = go.definition.kit(stage) {
-                                if let Some(trail) = kit.trail_proc() {
-                                    self.trails.arm(*owner, trail);
-                                }
-                                if let Some(intent) = kit.animation_intent() {
-                                    self.consequences.push(Consequence::Animation {
-                                        owner: *owner,
-                                        intent,
-                                    });
-                                }
-                            }
-                        }
-                        if go.harmful {
-                            self.consequences.push(Consequence::Wound(*owner));
+                Command::Kit { owner, kit, .. } if kit.stage != Stage::Channel => {
+                    // route_cast_visuals' type-8 writes precede the one driver
+                    // and fire_weapon_trails; hold animation remains session-owned.
+                    if units.iter().any(|unit| unit.owner == *owner) {
+                        if let Some(trail) = kit.trail_proc() {
+                            self.trails.arm(*owner, trail);
                         }
                     }
                     self.inline_prepared.insert(index);
                 }
-
                 Command::AuraStamp { owner, at } => {
                     self.aura_stamps.entry(*owner).or_insert(*at);
                 }
@@ -847,6 +946,50 @@ impl ClientSpellEffects {
                 _ => {}
             }
         }
+        // The source routes all CastEvents before all GO target lists, then
+        // polls channels, regardless of their packet stamps within the frame.
+        for (index, command) in self.pending.iter().enumerate() {
+            match command {
+                Command::Go(go) if go.definition.speed <= 0. => {
+                    for owner in &go.hits {
+                        if !units.iter().any(|u| u.owner == *owner) {
+                            continue;
+                        }
+                        for stage in [Stage::Impact, Stage::State] {
+                            if let Some(kit) = go.definition.kit(stage) {
+                                if let Some(trail) = kit.trail_proc() {
+                                    self.trails.arm(*owner, trail);
+                                }
+                                if let Some(intent) = kit.animation_intent() {
+                                    self.consequences.push(Consequence::Animation {
+                                        owner: *owner,
+                                        intent,
+                                    });
+                                }
+                            }
+                        }
+                        if go.harmful {
+                            self.consequences.push(Consequence::Wound(*owner));
+                        }
+                    }
+                    self.inline_prepared.insert(index);
+                }
+
+                _ => {}
+            }
+        }
+        for (index, command) in self.pending.iter().enumerate() {
+            if let Command::Kit { owner, kit, .. } = command {
+                if kit.stage == Stage::Channel {
+                    if units.iter().any(|u| u.owner == *owner) {
+                        if let Some(trail) = kit.trail_proc() {
+                            self.trails.arm(*owner, trail);
+                        }
+                    }
+                    self.inline_prepared.insert(index);
+                }
+            }
+        }
         let edges = self.auras.sync(units.iter().flat_map(aura_facts));
         for event in &edges {
             match *event {
@@ -874,6 +1017,24 @@ impl ClientSpellEffects {
             }
         }
         self.aura_edges.extend(edges);
+        // Source arm_aura_state_fx precedes the morph replay and driver. The
+        // model/sound/chain/shake legs still execute at the frame's packet tail.
+        for (index, command) in self.pending.iter().enumerate() {
+            if let Command::MorphReplay { owner, kit, .. } = command {
+                if units.iter().any(|unit| unit.owner == *owner) {
+                    if let Some(intent) = kit.animation_intent() {
+                        self.consequences.push(Consequence::Animation {
+                            owner: *owner,
+                            intent,
+                        });
+                    }
+                    if let Some(trail) = kit.trail_proc() {
+                        self.trails.arm(*owner, trail);
+                    }
+                }
+                self.inline_prepared.insert(index);
+            }
+        }
     }
     /// Runs after the actor's one pose update, before composing the same shared HDR heap.
     pub fn frame(
@@ -892,7 +1053,7 @@ impl ClientSpellEffects {
     ) -> Result<()> {
         self.ensure_loader(chain);
         self.receive(effects);
-        self.prepare(units);
+        self.prepare_at(units, now);
         self.last_now = now;
         let live: BTreeSet<_> = units.iter().map(|u| u.owner).collect();
         self.instances
@@ -946,18 +1107,36 @@ impl ClientSpellEffects {
                 _ => {}
             }
         }
+        let mut kit_tail = Vec::new();
+        let mut morph_tail = Vec::new();
         for (index, command) in std::mem::take(&mut self.pending).into_iter().enumerate() {
             match command {
                 Command::Kit {
                     owner,
                     spell,
-                    kit,
+                    mut kit,
                     persistent,
                     class,
                     follow_root,
                     at,
                 } => {
                     if live.contains(&owner) {
+                        if self.inline_prepared.contains(&index) {
+                            kit.char_proc_slots =
+                                kit.char_proc_slots.map(|p| p.filter(|p| p.ty != 8));
+                        }
+                        if at.is_none() || kit.stage == Stage::Channel {
+                            kit_tail.push(Command::Kit {
+                                owner,
+                                spell,
+                                kit,
+                                persistent,
+                                class,
+                                follow_root,
+                                at: None,
+                            });
+                            continue;
+                        }
                         self.play(
                             owner,
                             spell,
@@ -969,6 +1148,13 @@ impl ClientSpellEffects {
                             effects,
                             at,
                         )
+                    }
+                }
+                Command::MorphReplay {
+                    owner, spell, kit, ..
+                } => {
+                    if live.contains(&owner) {
+                        morph_tail.push((owner, spell, kit));
                     }
                 }
                 Command::Reap {
@@ -1008,15 +1194,20 @@ impl ClientSpellEffects {
                 }
                 Command::Rebuild { owner, at } => {
                     self.consequences
-                        .push(Consequence::ReleaseSound { owner, at });
+                        .push(Consequence::RebuiltSound { owner, at });
                     self.rebuild_models(owner, false, now, effects);
                     self.chains.reap(owner, None);
-                    self.trails.release(owner);
+                    self.trails.body_rebuilt(owner);
                     rebuilds.insert(owner, at);
                 }
                 Command::StopSound { owner, spell, at } => self
                     .consequences
                     .push(Consequence::StopSound { owner, spell, at }),
+                command @ Command::ChannelCut { owner, .. } => {
+                    if live.contains(&owner) {
+                        kit_tail.push(command);
+                    }
+                }
                 Command::Go(go) => self.go(
                     go,
                     actors,
@@ -1046,56 +1237,43 @@ impl ClientSpellEffects {
             }
         }
         let aura_edges = std::mem::take(&mut self.aura_edges);
+        let mut aura_tail = Vec::new();
         // Aura occupancy follows cast and impact routing, as source arm_aura_state_fx.
         for event in aura_edges {
-            match event {
-                super::aura_state::AuraEvent::Reap(key) => {
-                    self.reap(key.owner, key.spell_id, Class::Aura, true);
-                    if let Some(kit) = self.aura_sounds.remove(&(key.owner, key.spell_id)) {
-                        self.consequences.push(Consequence::StopKitSound {
-                            owner: key.owner,
-                            kit,
-                            at: self.aura_stamps.get(&key.owner).copied(),
-                        });
-                    }
-                }
-                super::aura_state::AuraEvent::Begin(key) => {
-                    let follow_root = units
-                        .iter()
-                        .find(|u| u.owner == key.owner)
-                        .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
-                        .is_some_and(|d| d.root_aura);
-                    if let Some(kit) = units
-                        .iter()
-                        .find(|u| u.owner == key.owner)
-                        .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
-                        .and_then(|d| d.kit(Stage::State))
-                        .cloned()
-                    {
-                        if let Some(sound) = kit.sound {
-                            self.aura_sounds.insert((key.owner, key.spell_id), sound);
-                        }
-                        let mut kit = kit;
-                        if rebuilds.contains_key(&key.owner) {
-                            kit.sound = None;
-                        }
-                        kit.animation_id = None;
-                        kit.shake = None;
-                        kit.char_proc_slots = [None; 4];
-                        self.play(
-                            key.owner,
-                            key.spell_id,
-                            kit,
-                            true,
-                            Class::Aura,
-                            follow_root,
-                            now,
-                            effects,
-                            self.aura_stamps.get(&key.owner).copied(),
-                        );
-                    }
-                }
+            let owner = match event {
+                super::aura_state::AuraEvent::Reap(key)
+                | super::aura_state::AuraEvent::Begin(key) => key.owner,
+            };
+            if !self.aura_stamps.contains_key(&owner) {
+                aura_tail.push(event);
+                continue;
             }
+            self.resolve_aura_edge(event, units, &rebuilds, now, effects);
+        }
+        // Stable at=None FX producer order: old CastEvents, the current
+        // channel poll, aura watcher, then morph. Every packet cut ran first.
+        self.resolve_unstamped_before_morph(kit_tail, aura_tail, units, &rebuilds, now, effects);
+        for (owner, spell, mut kit) in morph_tail {
+            if let Some(sound) = kit.sound.take() {
+                self.consequences.push(Consequence::MorphSound {
+                    owner,
+                    spell,
+                    kit: sound,
+                });
+            }
+            kit.animation_id = None;
+            kit.char_proc_slots = kit.char_proc_slots.map(|p| p.filter(|p| p.ty != 8));
+            self.play(
+                owner,
+                spell,
+                kit,
+                false,
+                Class::Hold,
+                false,
+                now,
+                effects,
+                None,
+            );
         }
         // Source rebuild replays channel's kind-2 sound without rearming its
         // animation hold, body nodes or one-shot casts.
@@ -1175,6 +1353,129 @@ impl ClientSpellEffects {
         self.prepared = false;
         self.inline_prepared.clear();
         Ok(())
+    }
+    /// Source at=None is stable within producer order: prior CastEvents, the
+    /// current channel poll (including its cuts), then the unstamped aura watch.
+    fn resolve_unstamped_before_morph(
+        &mut self,
+        kit_tail: Vec<Command>,
+        aura_tail: Vec<super::aura_state::AuraEvent<Owner>>,
+        units: &[Unit],
+        rebuilds: &BTreeMap<Owner, Option<u64>>,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        self.resolve_arrivals(now, effects);
+        for command in kit_tail {
+            match command {
+                Command::Kit {
+                    owner,
+                    spell,
+                    kit,
+                    persistent,
+                    class,
+                    follow_root,
+                    ..
+                } => {
+                    self.play(
+                        owner,
+                        spell,
+                        kit,
+                        persistent,
+                        class,
+                        follow_root,
+                        now,
+                        effects,
+                        None,
+                    );
+                }
+                Command::ChannelCut {
+                    owner,
+                    stop_spell,
+                    reap_spell,
+                } => {
+                    self.consequences.push(Consequence::ChannelStopSound {
+                        owner,
+                        spell: stop_spell,
+                    });
+                    if let Some(spell) = reap_spell {
+                        self.reap(owner, spell, Class::Hold, true);
+                        self.chains.reap(owner, Some(spell));
+                    }
+                }
+                _ => unreachable!("only channel cuts and unstamped kits enter the source tail"),
+            }
+        }
+        for event in aura_tail {
+            self.resolve_aura_edge(event, units, rebuilds, now, effects);
+        }
+    }
+    fn resolve_aura_edge(
+        &mut self,
+        event: super::aura_state::AuraEvent<Owner>,
+        units: &[Unit],
+        rebuilds: &BTreeMap<Owner, Option<u64>>,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        match event {
+            super::aura_state::AuraEvent::Reap(key) => {
+                self.reap(key.owner, key.spell_id, Class::Aura, true);
+                if let Some(kit) = self.aura_sounds.remove(&(key.owner, key.spell_id)) {
+                    self.consequences.push(Consequence::StopKitSound {
+                        owner: key.owner,
+                        kit,
+                        at: self.aura_stamps.get(&key.owner).copied(),
+                    });
+                }
+            }
+            super::aura_state::AuraEvent::Begin(key) => {
+                let follow_root = units
+                    .iter()
+                    .find(|u| u.owner == key.owner)
+                    .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
+                    .is_some_and(|d| d.root_aura);
+                if let Some(kit) = units
+                    .iter()
+                    .find(|u| u.owner == key.owner)
+                    .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
+                    .and_then(|d| d.kit(Stage::State))
+                    .cloned()
+                {
+                    if let Some(sound) = kit.sound {
+                        self.aura_sounds.insert((key.owner, key.spell_id), sound);
+                    }
+                    let mut kit = kit;
+                    if rebuilds.contains_key(&key.owner) {
+                        kit.sound = None;
+                    }
+                    if let Some(sound) = kit.sound.take() {
+                        self.consequences.push(Consequence::KitSound {
+                            producer: KitSoundProducer::Aura,
+                            owner: key.owner,
+                            spell: key.spell_id,
+                            kit: sound,
+                            hold: false,
+                            at: self.aura_stamps.get(&key.owner).copied(),
+                        });
+                    }
+                    kit.animation_id = None;
+                    kit.shake = None;
+                    kit.char_proc_slots = [None; 4];
+                    self.play(
+                        key.owner,
+                        key.spell_id,
+                        kit,
+                        true,
+                        Class::Aura,
+                        follow_root,
+                        now,
+                        effects,
+                        self.aura_stamps.get(&key.owner).copied(),
+                    );
+                }
+            }
+        }
     }
 }
 fn aura_facts(unit: &Unit) -> impl Iterator<Item = super::aura_state::AuraFact<Owner>> + '_ {

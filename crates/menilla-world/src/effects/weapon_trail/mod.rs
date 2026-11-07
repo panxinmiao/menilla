@@ -249,6 +249,7 @@ struct Unit {
 /// newly armed proc. The driver starts its serial at zero, like this baseline.
 pub struct WeaponTrailRuntime<K> {
     units: HashMap<K, Unit>,
+    deferred_starts: HashSet<K>,
     arms: u64,
     overwrites: u64,
     fires: u64,
@@ -259,6 +260,7 @@ impl<K> Default for WeaponTrailRuntime<K> {
     fn default() -> Self {
         Self {
             units: HashMap::new(),
+            deferred_starts: HashSet::new(),
             arms: 0,
             overwrites: 0,
             fires: 0,
@@ -275,6 +277,34 @@ impl<K: Clone + Eq + Hash> WeaponTrailRuntime<K> {
     /// application's logical actor key is reused.
     pub fn release(&mut self, owner: K) {
         self.units.remove(&owner);
+        self.deferred_starts.remove(&owner);
+    }
+
+    /// Read the real old driver before the visuals phase destroys its props.
+    /// A started animation consumes the latch even if no old blade can draw.
+    pub fn before_body_rebuild(&mut self, owner: K, actual_start: Option<u64>) {
+        let Some(serial) = actual_start else {
+            self.release(owner);
+            return;
+        };
+        if let Some(unit) = self.units.get_mut(&owner) {
+            if serial != unit.serial {
+                unit.serial = serial;
+                if unit.pending.take().is_some() {
+                    self.fires += 1;
+                }
+            }
+        }
+    }
+
+    /// A display rebuild destroys old WTOBJECT rings, not the unconsumed
+    /// per-unit latch. The newborn driver's first start belongs to next frame.
+    pub fn body_rebuilt(&mut self, owner: K) {
+        if let Some(unit) = self.units.get_mut(&owner) {
+            unit.serial = 0;
+            unit.weapons.clear();
+            self.deferred_starts.insert(owner);
+        }
     }
 
     pub fn needs_points(&self, owner: &K) -> bool {
@@ -307,6 +337,7 @@ impl<K: Clone + Eq + Hash> WeaponTrailRuntime<K> {
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
         for facts in frames {
             live.insert(facts.owner.clone());
+            let deferred_start = self.deferred_starts.remove(&facts.owner);
             let unit = self.units.entry(facts.owner).or_default();
             // HeldAttached has two slots, not one trail for every model mesh.
             let mut occupied = [false; 2];
@@ -334,7 +365,7 @@ impl<K: Clone + Eq + Hash> WeaponTrailRuntime<K> {
                 trail.top = prop.top;
                 trail.bottom = prop.bottom;
             }
-            if facts.animation_start_serial != unit.serial {
+            if !deferred_start && facts.animation_start_serial != unit.serial {
                 unit.serial = facts.animation_start_serial;
                 // `0x5fe4b1` clears even when neither hand has a trail model.
                 if let Some(proc) = unit.pending.take() {
@@ -409,6 +440,7 @@ impl<K: Clone + Eq + Hash> WeaponTrailRuntime<K> {
             }
         }
         self.units.retain(|owner, _| live.contains(owner));
+        self.deferred_starts.retain(|owner| live.contains(owner));
         frame
     }
 

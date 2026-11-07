@@ -417,6 +417,7 @@ fn instant_hit_animation_is_prepared_before_the_driver_and_not_reemitted_by_rend
     state.animation_id = Some(0);
     d.kits = vec![impact, state];
     let go = Go {
+        at: Some(1),
         caster: None,
         definition: Arc::new(d),
         harmful: true,
@@ -456,4 +457,131 @@ fn instant_hit_animation_is_prepared_before_the_driver_and_not_reemitted_by_rend
         r.take_consequences().is_empty(),
         "render neither queues a second driver pass nor rearms an already consumed animation/trail"
     );
+}
+
+#[test]
+fn morph_replay_animation_follows_aura_election_and_trail_arms_once_before_the_driver() {
+    let owner = Owner {
+        guid: 1,
+        allocation: 2,
+    };
+    let mut state = kit("unused", 1, 15);
+    state.effects.clear();
+    state.stage = Stage::State;
+    state.animation_id = Some(0);
+    let aura = Arc::new(SpellVisualDefinition {
+        spell_id: 10,
+        kits: vec![state],
+        ..Default::default()
+    });
+    let units = [Unit {
+        owner,
+        dead: false,
+        position_wow: [0.; 3],
+        auras: vec![aura],
+        channel: 0,
+        channel_object: None,
+        channel_visual: None,
+    }];
+    let mut replay = kit("unused", 2, 15);
+    replay.stage = Stage::Impact;
+    replay.animation_id = Some(16);
+    replay.effects.clear();
+    replay.char_proc_slots[0] = Some(menilla_assets::spell_visual::CharProcDefinition {
+        ty: 8,
+        params: [0x00ff_0000 as f32, 0., 600., 100.],
+    });
+    let mut runtime = ClientSpellEffects::default();
+    runtime.queue(Command::MorphReplay {
+        owner,
+        spell: 11,
+        kit: replay,
+    });
+    runtime.prepare(&units);
+    let consequences = runtime.take_consequences();
+    assert!(
+        matches!(&consequences[..], [Consequence::AuraBodyBegin{..}, Consequence::Animation{owner:o,
+        intent:menilla_assets::spell_visual::AnimationIntent::Play(16)}] if *o == owner)
+    );
+    assert_eq!(runtime.trails.stats()["arms"], 1);
+    runtime.prepare(&units);
+    assert!(
+        runtime.take_consequences().is_empty(),
+        "one election/early pass per source frame"
+    );
+    assert_eq!(runtime.trails.stats()["arms"], 1);
+}
+
+#[test]
+fn ordinary_cast_arms_only_the_first_source_trail_before_its_own_animation_edge() {
+    let owner = Owner {
+        guid: 1,
+        allocation: 2,
+    };
+    let units = [Unit {
+        owner,
+        dead: false,
+        position_wow: [0.; 3],
+        auras: vec![],
+        channel: 0,
+        channel_object: None,
+        channel_visual: None,
+    }];
+    let mut cast = kit("unused", 1, 15);
+    cast.stage = Stage::Cast;
+    cast.effects.clear();
+    cast.animation_id = Some(17);
+    for (slot, rgb) in [0xff0000, 0x00ff00].into_iter().enumerate() {
+        cast.char_proc_slots[slot] = Some(menilla_assets::spell_visual::CharProcDefinition {
+            ty: 8,
+            params: [rgb as f32, 0., 600., 100.],
+        });
+    }
+    let mut runtime = ClientSpellEffects::default();
+    runtime.queue(Command::Kit {
+        owner,
+        spell: 10,
+        kit: cast,
+        persistent: false,
+        class: Class::Hold,
+        follow_root: false,
+        at: Some(1),
+    });
+    runtime.prepare(&units);
+    assert!(
+        runtime.take_consequences().is_empty(),
+        "the ordinary cast's animation remains session-owned"
+    );
+    let mut scene = Scene::new();
+    let root = scene.create_node();
+    let blade = |serial, x| super::super::weapon_trail::UnitFrame {
+        owner,
+        animation_start_serial: serial,
+        visible: true,
+        ambient: [1.; 3],
+        props: vec![crate::runtime::source_equipment::EquippedProp {
+            root,
+            index: 0,
+            hand: 0,
+            display: 100,
+            bottom: Vec3::new(x, 0., 0.),
+            top: Vec3::new(x, 1., 0.),
+        }],
+    };
+    runtime
+        .trails
+        .after_animation(0, [blade(0, 0.)], Vec3::Z, Vec3::ZERO);
+    runtime
+        .trails
+        .after_animation(16, [blade(1, 1.)], Vec3::Z, Vec3::ZERO);
+    let drawn = runtime
+        .trails
+        .after_animation(32, [blade(1, 2.)], Vec3::Z, Vec3::ZERO);
+    assert_eq!(drawn.batches.len(), 1);
+    assert_eq!(
+        drawn.batches[0].vertices[0].color[..3],
+        [1., 0., 0.],
+        "source trail_proc chooses the first valid slot, not a later overwrite"
+    );
+    assert_eq!(runtime.trails.stats()["arms"], 1);
 }

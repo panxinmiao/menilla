@@ -29,7 +29,159 @@ pub(super) struct Impact {
     fitted_speed: f32,
     queued: f64,
 }
+/// The source move_missiles writer runs after route_cast_visuals' reader.
+/// These are immutable presentation messages, not another hit/object owner.
+#[derive(Clone)]
+pub(super) enum Arrival {
+    Unit {
+        owner: Owner,
+        definition: Arc<SpellVisualDefinition>,
+        wound: bool,
+    },
+    Ground {
+        owner: Owner,
+        definition: Arc<SpellVisualDefinition>,
+        position: Vec3,
+    },
+}
+impl Arrival {
+    pub(super) fn owner(&self) -> Owner {
+        match self {
+            Self::Unit { owner, .. } | Self::Ground { owner, .. } => *owner,
+        }
+    }
+    pub(super) fn definition(&self) -> &SpellVisualDefinition {
+        match self {
+            Self::Unit { definition, .. } | Self::Ground { definition, .. } => definition,
+        }
+    }
+}
 impl ClientSpellEffects {
+    pub(super) fn prepare_arrivals(&mut self, units: &[Unit], now: f64) {
+        if self.arrivals.is_empty() {
+            return;
+        }
+        let live: BTreeSet<_> = units.iter().map(|u| u.owner).collect();
+        let arrivals = std::mem::take(&mut self.arrivals);
+        for arrival in arrivals {
+            let owner = arrival.owner();
+            if !live.contains(&owner)
+                || self.pending.iter().any(|c| match c {
+                    Command::Release(o) => *o == owner,
+                    Command::ReleaseGuid {
+                        guid, allocation, ..
+                    } => *guid == owner.guid && allocation.is_none_or(|a| a == owner.allocation),
+                    _ => false,
+                })
+            {
+                continue;
+            }
+            match &arrival {
+                Arrival::Unit {
+                    definition: d,
+                    wound,
+                    ..
+                } => {
+                    if *wound {
+                        self.consequences.push(Consequence::PriorAnimation {
+                            owner,
+                            intent: menilla_assets::spell_visual::AnimationIntent::Wound,
+                        });
+                    }
+                    for stage in [Stage::Impact, Stage::State] {
+                        if let Some(kit) = d.kit(stage) {
+                            if let Some(intent) = kit.animation_intent() {
+                                self.consequences
+                                    .push(Consequence::PriorAnimation { owner, intent });
+                            }
+                            if let Some(kit) = kit.sound {
+                                self.consequences.push(Consequence::ArrivalSound {
+                                    owner,
+                                    spell: d.spell_id,
+                                    kit,
+                                });
+                            }
+                            if let Some(group) = kit.shake {
+                                self.consequences.push(Consequence::Shake {
+                                    owner: Some(owner),
+                                    position: None,
+                                    group,
+                                });
+                            }
+                            if let Some(proc) = kit.chain_proc() {
+                                self.chains.plays.push((owner, d.spell_id, proc, now));
+                            }
+                            if let Some(trail) = kit.trail_proc() {
+                                self.trails.arm(owner, trail);
+                            }
+                            for proc in kit.char_procs().filter(|p| {
+                                p.as_chain().is_none()
+                                    && p.as_weapon_trail().is_none()
+                                    && !matches!(p.ty, 1 | 11 | 14)
+                            }) {
+                                self.consequences.push(Consequence::UnboundCharProc {
+                                    owner,
+                                    spell: d.spell_id,
+                                    kind: proc.ty,
+                                });
+                            }
+                        }
+                    }
+                }
+                Arrival::Ground {
+                    definition,
+                    position,
+                    ..
+                } => {
+                    if let Some(kit) = definition.kit(Stage::Area) {
+                        if let Some(group) = kit.shake {
+                            self.consequences.push(Consequence::Shake {
+                                owner: None,
+                                position: Some(*position),
+                                group,
+                            });
+                        }
+                        if let Some(kit) = kit.sound {
+                            self.consequences.push(Consequence::ArrivalSoundAt {
+                                position: *position,
+                                kit,
+                            });
+                        }
+                    }
+                }
+            }
+            self.arrival_tail.push(arrival);
+        }
+    }
+    /// Only the model leg is at the packet/cut tail. Every other arrival leg
+    /// was routed once before the actor's one driver pass in prepare_at.
+    pub(super) fn resolve_arrivals(&mut self, now: f64, effects: &super::super::EffectsRuntime) {
+        for arrival in std::mem::take(&mut self.arrival_tail) {
+            if let Arrival::Unit {
+                owner, definition, ..
+            } = arrival
+            {
+                if let Some(kit) = definition.kit(Stage::Impact) {
+                    let mut kit = kit.clone();
+                    kit.sound = None;
+                    kit.shake = None;
+                    kit.animation_id = None;
+                    kit.char_proc_slots = [None; 4];
+                    self.play(
+                        owner,
+                        definition.spell_id,
+                        kit,
+                        false,
+                        Class::Hold,
+                        false,
+                        now,
+                        effects,
+                        None,
+                    );
+                }
+            }
+        }
+    }
     pub(super) fn go(
         &mut self,
         go: Go,
@@ -69,6 +221,7 @@ impl ClientSpellEffects {
                         effects,
                         animation_prepared,
                         false,
+                        go.at,
                     );
                 }
             }
@@ -171,6 +324,7 @@ impl ClientSpellEffects {
         effects: &super::super::EffectsRuntime,
         animation_prepared: bool,
         flinch_first: bool,
+        at: Option<u64>,
     ) {
         if wound && !animation_prepared && flinch_first {
             self.consequences.push(Consequence::Wound(target));
@@ -190,7 +344,7 @@ impl ClientSpellEffects {
                 false,
                 now,
                 effects,
-                None,
+                at,
             );
         }
         if let Some(kit) = d.kit(Stage::State) {
@@ -209,7 +363,7 @@ impl ClientSpellEffects {
                 false,
                 now,
                 effects,
-                None,
+                at,
             );
         }
         if wound && !animation_prepared && !flinch_first {
@@ -334,21 +488,6 @@ impl ClientSpellEffects {
             }
         }
     }
-    fn ground_side_legs(&mut self, d: &SpellVisualDefinition, position: Vec3) {
-        if let Some(kit) = d.kit(Stage::Area) {
-            if let Some(group) = kit.shake {
-                self.consequences.push(Consequence::Shake {
-                    owner: None,
-                    position: Some(position),
-                    group,
-                });
-            }
-            if let Some(kit) = kit.sound {
-                self.consequences
-                    .push(Consequence::SoundAt { position, kit });
-            }
-        }
-    }
     pub(super) fn advance_flights(
         &mut self,
         actors: &BTreeMap<Owner, ActorFrame>,
@@ -382,19 +521,42 @@ impl ClientSpellEffects {
         for (v, from) in launches {
             self.launch(v, from, actors, now, effects);
         }
+        for (id, (_, target)) in &mut self.flight_inputs {
+            if target.is_some_and(|owner| !units.iter().any(|u| u.owner == owner)) {
+                if let Some((at, payload)) = self.flights.detach_target(id) {
+                    payload.aim = Aim::Ground {
+                        at,
+                        hits: vec![],
+                        misses: vec![],
+                    };
+                }
+                *target = None;
+            }
+        }
         let actor_by_guid = |allocation| {
             actors
                 .iter()
                 .find(|(owner, _)| owner.allocation == allocation)
                 .map(|(o, a)| (*o, a))
         };
+        let base_position = |allocation| {
+            units
+                .iter()
+                .find(|u| u.owner.allocation == allocation)
+                .map(|u| menilla_assets::wow_to_myth(u.position_wow) - self.origin)
+        };
         let arrivals = self.flights.advance(
             dt,
             &|_| None,
-            &|guid| actor_by_guid(guid).map(|(_, a)| [a.world.w_axis.x, a.world.w_axis.z]),
+            &|guid| {
+                actor_by_guid(guid)
+                    .map(|(_, a)| [a.world.w_axis.x, a.world.w_axis.z])
+                    .or_else(|| base_position(guid).map(|p| [p.x, p.z]))
+            },
             &|guid, tag| {
-                let (owner, _) = actor_by_guid(guid)?;
-                endpoint(actors, owner, tag)
+                actor_by_guid(guid)
+                    .and_then(|(owner, _)| endpoint(actors, owner, tag))
+                    .or_else(|| base_position(guid))
             },
         );
         for id in self.flight_inputs.keys() {
@@ -423,19 +585,11 @@ impl ClientSpellEffects {
                 Aim::Unit {
                     owner, miss: None, ..
                 } => {
-                    if actors.contains_key(&owner) {
-                        self.impact(
-                            owner,
-                            impact.definition.clone(),
-                            true,
-                            now,
-                            effects,
-                            false,
-                            true,
-                        )
-                    } else {
-                        self.ground_side_legs(&impact.definition, arrival.position);
-                    }
+                    self.arrivals.push(Arrival::Unit {
+                        owner,
+                        definition: impact.definition.clone(),
+                        wound: true,
+                    });
                 }
                 Aim::Unit {
                     owner,
@@ -455,7 +609,7 @@ impl ClientSpellEffects {
                         spell: impact.definition.spell_id,
                         code,
                     });
-                    if code == 11 && actors.contains_key(&impact.caster) {
+                    if code == 11 && units.iter().any(|u| u.owner == impact.caster) {
                         let destination = impact.caster;
                         let aim = Aim::Unit {
                             owner: destination,
@@ -464,7 +618,13 @@ impl ClientSpellEffects {
                             outcome: classify(reflect).1,
                         };
                         if let Some(to) =
-                            endpoint(actors, destination, impact.definition.missile_attach)
+                            endpoint(actors, destination, impact.definition.missile_attach).or_else(
+                                || {
+                                    units.iter().find(|u| u.owner == destination).map(|u| {
+                                        menilla_assets::wow_to_myth(u.position_wow) - self.origin
+                                    })
+                                },
+                            )
                         {
                             let from = arrival.position;
                             let remaining = from.distance(to)
@@ -519,18 +679,18 @@ impl ClientSpellEffects {
                     }
                 }
                 Aim::Ground { hits, misses, .. } => {
-                    self.ground_side_legs(&impact.definition, arrival.position);
+                    self.arrivals.push(Arrival::Ground {
+                        owner: impact.caster,
+                        definition: impact.definition.clone(),
+                        position: arrival.position,
+                    });
                     for owner in hits {
                         if units.iter().any(|u| u.owner == owner) {
-                            self.impact(
+                            self.arrivals.push(Arrival::Unit {
                                 owner,
-                                impact.definition.clone(),
-                                false,
-                                now,
-                                effects,
-                                false,
-                                true,
-                            );
+                                definition: impact.definition.clone(),
+                                wound: false,
+                            });
                         }
                     }
                     for (owner, code) in misses {

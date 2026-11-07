@@ -15,7 +15,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_text_input.rs": "03c109c1f8dfa1ec6ffd0c41ac04d1576a348ce183010665b6542220bb20da54",
     "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
-    "crates/menilla-app/src/native/tests.rs": "30df4848de7d6c20fce36ad8e6faaad8eb841d69d7706f8d848bb691b1978ee0",
+    "crates/menilla-app/src/native/tests.rs": "0d0d2e3d4d2e8c72ea8716fb456cd3f3fed8258f79cc347e1136c939bed57153",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
     "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
     "crates/menilla-world/src/presentation/combat_text/mod.rs": "f69984b375635842ef0336919fe27311e71a60f4bd23391cde7b5f04816c0087",
@@ -49,5 +49,12 @@
       "crates/menilla-world/src/ui/mod.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

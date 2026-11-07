@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "278741f79ec0913b784f3da002ed98b53d067543",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Pending morph latch, actual records rebuild and visuals phase, next-frame impact-kit replay with independent animation/trail, model, and sound producer phases.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/entities/live_display.rs": "434f941478fd6dd9c2b8c00ebebd79c2356305b64665fcde96953193830f2fbe",
+    "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae",
+    "crates/benilla-app/src/weapon_trail.rs": "d3434da22a46fa8ba7e2cb2f794acf11cedae5b065c55cea8f3672da5eb18d4c",
+    "crates/benilla-app/src/sound/spell.rs": "3ee21dc996a37a15a5a67f68c6454f08874963bf3850ecb59e2a335b9e00e0c7"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
+    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
+    "crates/menilla-app/src/client/spell_fx_receipts.rs": "6b8414961e2abc6694df3fa6dad5d9b42db916e46546723adca90de74331cc21",
+    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
+    "crates/menilla-app/src/native/spell_fx.rs": "690ae2af36c5d49027d07978e1e26d6524220029a61389c9abee1d0c8a1cdea8",
+    "crates/menilla-app/src/native/spell_fx/morph.rs": "4955a4b36bee1921292547bf94f5bbb1483c894a6046fa7b0da476373c33781e",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "eddb2467e8258ae80362695381d10c7380be7644e88df32c5b61f4e211964c21",
+    "crates/menilla-app/src/native/tests.rs": "0d0d2e3d4d2e8c72ea8716fb456cd3f3fed8258f79cc347e1136c939bed57153",
+    "crates/menilla-app/src/native/tests/morph.rs": "95a10917ea68445b6191c766d80f1d314e1175ba52021fe27049adb78aae38c9",
+    "crates/menilla-world/src/effects/client.rs": "9535a5fcc1204eab02c2673621df2a9fecd332aab7a6fcb19e85f9829c9183d9",
+    "crates/menilla-world/src/effects/client/tests.rs": "daa860599ce1c532fb93d47439582f0b7137c9af9207a652b145ad603ab2f3e5",
+    "crates/menilla-world/src/effects/weapon_trail/mod.rs": "794c70a18dad239e46400385df4442049baba0406e0c2bdbe38e1726fb4136f1",
+    "crates/menilla-world/src/effects/weapon_trail/tests.rs": "04ab93e70e36dc6241c418b8da0529a4ae4dc73e5264cb601baa33bd15c580a3",
+    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
+    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "f4f3e2ffde0a8cf24be1959be3f8fcc56a33e81b5c62a1b189e7baa32eb90c82",
+    "crates/menilla-app/src/client/spell_fx_input.rs": "5fb43d2f29cc201f2d6dbd57cfb2edc54a67c81115bcbae3b93a2eb289155063",
+    "crates/menilla-world/src/effects/client/routing.rs": "acbb7598b8ad3ccd12d9fddbf48bae669d5b8616b8d72daedd552f504fd10649",
+    "crates/menilla-world/src/effects/client/chains.rs": "ec6bdece16a4793ff125b8c8df2bd5ee49f2fddbc391b06888b0a8fcd427e3e4",
+    "crates/menilla-world/src/effects/missile.rs": "81b6efa965bc6a815aac5bcf957694e04d356509fb174c30298cfeded38f74d3",
+    "crates/menilla-world/src/effects/client/arrival_tests.rs": "cd9f4d1509c2ff723d9c2af617fcc6964bd1e5bcac8200e61143396eb33a6b13",
+    "crates/menilla-world/src/effects/client/gpu_tests.rs": "c16dace0c3859a5c0c59ef42c602583984b491aa2ec9a8ed77bb1a2fdc48ee4b"
+  },
+  "contracts": [
+    "Each actual aura-slot edge visits old then new and arms only slot-paired APPLY_AURA(6)+MOD_SHAPESHIFT(36)/TRANSFORM(56); creation emits no edge and no visual/known-spell gate is added.",
+    "The unique NamesWatch held-record decision emits actual RebuildFx. Native swaps coalesce within a frame and are consumed on the next prepare after new packets arm their latest slots; missing kit clears the latch.",
+    "Only a true creature record rebuild defers physical body replacement until after the old actual driver. Ordinary same-display equipment redress retains its original callback place. Pending item data closes the old root and creates no fallback FX endpoint.",
+    "Morph early animation/trail dispatch follows aura occupancy before the one actor driver. A pre-rebuild trail observer reads actual old-driver start serial without advancing clocks or poses. Fired rings die with WTOBJECT; only an unfired per-unit latch may survive into the new driver next pass.",
+    "Morph models are nonpersistent Hold Impact kit instances, at=None after all packet/rebuild cuts, bound to the actual final body; kit animation/trail legs are not dispatched twice.",
+    "Sound preserves source producer groups separately from FX packet-tail order: prior arrival, current CastEvents/GO/channel/aura, Morph Play with a fresh HoldLoops stamp, then current visuals Rebuilt/Replay. A same-kit Replay rings again without suppressing the earlier source Play.",
+    "World cut/logout/release clears presentation latch and swap metadata; Owner allocation prevents reusing a removed GUID.",
+    "The source play_kit uses the first valid chain_proc/trail_proc in a kit. Ordinary cast/hold trail writes now enter before the driver too, without moving their session-owned animation channel; render strips already armed type-8 slots."
+  ],
+  "validation": {
+    "root_runs_required": [
+      "app native-client CPU and installed native Glue/world/morph/GPU fixture",
+      "world CPU including morph prepare and weapon trail rebuild behavior",
+      "installed_reactivated_object_notices_republish_the_actual_model",
+      "installed_morph_sound_precedes_same_kit_display_replay_despite_its_fresh_stamp",
+      "native/Web compile and final source hash audit"
+    ]
+  },
+  "limits": [
+    "This is not complete spell/client parity. Corpse DeathStamps, death-end/$DTH loot sparkle and remaining decals/transport/ammo/near-field audio are separate source bridges.",
+    "GPU evidence in the existing native fixture validates authored morph impact draw on a true source record rebuild; no authenticated original-server morph acceptance or physical audio-device playback is claimed.",
+    "Source release unindexes Guid and retains a DespawnFade Entity; native currently destroys its real root immediately. Active-owner cancellation is implemented, while old fade-allocation prior-impact acceptance remains a separate actual-owner lifecycle gap (see ARRIVAL-PROVENANCE.json)."
+  ],
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/spell_fx_input.rs",
+      "crates/menilla-app/src/client/spell_fx_receipts.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx/morph.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-app/src/native/tests/morph.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/effects/client/arrival_tests.rs",
+      "crates/menilla-world/src/effects/client/chains.rs",
+      "crates/menilla-world/src/effects/client/gpu_tests.rs",
+      "crates/menilla-world/src/effects/client/routing.rs",
+      "crates/menilla-world/src/effects/client/tests.rs",
+      "crates/menilla-world/src/effects/missile.rs",
+      "crates/menilla-world/src/effects/weapon_trail/mod.rs",
+      "crates/menilla-world/src/effects/weapon_trail/tests.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
+  }
+}

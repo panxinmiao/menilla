@@ -1,0 +1,140 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "278741f79ec0913b784f3da002ed98b53d067543",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual visual flight arrival handoff for active native allocations: immutable Impact/GroundImpact FIFO, next reader early channels and independent packet-cut-tail model attachment. No object, damage or gameplay-clock authority is introduced.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/entities.rs": "3a6f0c88bd0228195a1e2f769d51d5c6c615846dd3d37b66892e4230653c91d6",
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/entities/missile.rs": "e637496e5ada7f24b17e6c9bb84318072fbcafa512664e4aeaf70b4e6d06877b",
+    "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae",
+    "crates/benilla-app/src/entities/chain_beam.rs": "3573000b74814ecf409d63c8c4fa7a654b04673a433170f48c7362c3feb30232",
+    "crates/benilla-app/src/sound/spell.rs": "3ee21dc996a37a15a5a67f68c6454f08874963bf3850ecb59e2a335b9e00e0c7",
+    "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
+    "crates/menilla-app/src/client/spell_fx_input.rs": "5fb43d2f29cc201f2d6dbd57cfb2edc54a67c81115bcbae3b93a2eb289155063",
+    "crates/menilla-app/src/native/spell_fx.rs": "690ae2af36c5d49027d07978e1e26d6524220029a61389c9abee1d0c8a1cdea8",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "eddb2467e8258ae80362695381d10c7380be7644e88df32c5b61f4e211964c21",
+    "crates/menilla-world/src/effects/client.rs": "9535a5fcc1204eab02c2673621df2a9fecd332aab7a6fcb19e85f9829c9183d9",
+    "crates/menilla-world/src/effects/client/routing.rs": "acbb7598b8ad3ccd12d9fddbf48bae669d5b8616b8d72daedd552f504fd10649",
+    "crates/menilla-world/src/effects/client/chains.rs": "ec6bdece16a4793ff125b8c8df2bd5ee49f2fddbc391b06888b0a8fcd427e3e4",
+    "crates/menilla-world/src/effects/missile.rs": "81b6efa965bc6a815aac5bcf957694e04d356509fb174c30298cfeded38f74d3",
+    "crates/menilla-world/src/effects/client/arrival_tests.rs": "cd9f4d1509c2ff723d9c2af617fcc6964bd1e5bcac8200e61143396eb33a6b13",
+    "crates/menilla-world/src/effects/client/tests.rs": "daa860599ce1c532fb93d47439582f0b7137c9af9207a652b145ad603ab2f3e5",
+    "crates/menilla-world/src/effects/client/gpu_tests.rs": "c16dace0c3859a5c0c59ef42c602583984b491aa2ec9a8ed77bb1a2fdc48ee4b"
+  },
+  "source_schedule": [
+    {
+      "path": "crates/benilla-app/src/creature_anim.rs",
+      "function": "creature animation chain",
+      "lines": "1235-1249",
+      "contract": "route_cast_visuals, aura watcher, morph latch/replay and the one animation driver run before EntityVisualsSet."
+    },
+    {
+      "path": "crates/benilla-app/src/entities.rs",
+      "function": "rebuild_then_start_kits / EntityVisualsSet",
+      "lines": "656-670,729-735",
+      "contract": "Actual displays rebuild and packet/cut FX resolve before move_missiles writes the next CastEvents."
+    },
+    {
+      "path": "crates/benilla-app/src/entities/missile.rs",
+      "function": "arrival_handoff / move_missiles",
+      "lines": "434-527,784-841",
+      "contract": "Actual arrival stops flight audio and writes at=None Impact/GroundImpact messages; miss/defense/reflect dispatch remains in the actual flight tick. Loss of the real endpoint permanently becomes Ground(last_aim)."
+    },
+    {
+      "path": "crates/benilla-app/src/creature_anim/spell_visual.rs",
+      "function": "route_cast_visuals / play_impact",
+      "lines": "708-749,877-894,1118-1213",
+      "contract": "Previous arrival events precede newly appended CastEvents, then all GO target lists, channel poll, aura watcher and morph. A unit hit carries victim identity plus copied weapon visual; ground carries caster identity and actual landing point."
+    },
+    {
+      "path": "crates/benilla-app/src/entities/spell_fx/mod.rs",
+      "function": "resolve_spell_fx",
+      "lines": "544-575",
+      "contract": "Stable packet stamps precede all at=None messages; among None messages, producer order is retained. Arrival models attach to the final body after current packet rebuilds and before channel/aura/morph tail effects."
+    },
+    {
+      "path": "crates/benilla-app/src/entities/chain_beam.rs",
+      "function": "spawn_chain_beams",
+      "lines": "169-207",
+      "contract": "All Reap/Release messages affect existing beams before the current Play FIFO is consumed. A rebuild must not eat a newly produced flagged arrival beam."
+    },
+    {
+      "path": "crates/benilla-app/src/sound/spell.rs",
+      "function": "route_spell_kit_sounds",
+      "lines": "144-247",
+      "contract": "Sounds read producer message order rather than FX packet-tail order. Fresh None stamps only govern HoldLoops cut survival; PlayedNow resets once per reader frame."
+    },
+    {
+      "path": "crates/benilla-app/src/net/objects.rs",
+      "function": "tear_down",
+      "lines": "1522-1560",
+      "contract": "Source release unindexes Guid but preserves an old Entity through DespawnFade. This source lifecycle is not yet provided by the native immediate-root-teardown owner."
+    }
+  ],
+  "contracts": [
+    "Only actual visual flight arrival appends the FIFO. Stop, miss text, defense and reflection are not deferred. Speed-zero GO impacts remain in their original frame and keep the GO packet stamp.",
+    "Next prepare_at consumes each pending message once. PriorAnimation enters the canonical CombatPresentation prefix before current packet requests; current recompute overrides the prior recompute. No second driver/pose/time pass runs.",
+    "Arrival sound, shake, chain and trail route once before the driver. Only immutable authored Impact model bindings enter arrival_model_tail; State has no impact-owned model leg, exactly as source play_impact.",
+    "FX tail order is current packet/cut, stamped aura edges, prior arrival bindings, channel/None kits, unstamped aura, then morph. Current rebuild never attaches a carry model to the old root.",
+    "Kit sound producer groups are explicit: prior arrival, CastEvents, GO impacts, channel, aura, morph, then current display Rebuilt/Replay. Numeric packet stamps do not reorder prior-arrival sound after current Fail/StopHold or morph.",
+    "The channel poll carries its StopHold and optional forced Hold reap as one unstamped ChannelCut, preserving clear/replacement order after prior arrival models and before a replacement channel kit and unstamped aura watcher. A forced reap still reaches only persistent matching Hold instances; nonpersistent arrival OneShots and Aura-class instances survive. Matching channel-clear sound stops the arrival loop after its Play, while replacement stops cast-held loops before the new channel Play.",
+    "UnitImpact subject is the exact victim Owner; departed caster does not cancel it. GroundImpact subject is the exact caster Owner. Physical native owner teardown, world cut and allocation reuse cancel the corresponding pending or ready message, preventing GUID reassignment.",
+    "A live Unit with a pending body retains unit aim and samples its canonical pose as base attachment fallback; only departure of the exact allocation detaches flight aim to ground. Reflection similarly accepts an actual live caster base pose without inventing a model root.",
+    "New chain Play messages remain in producer order until the single existing chain dispatcher, after all current cuts; existing flagged runtime/waiting beams still honor reap."
+  ],
+  "behavioral_cases": [
+    "effects::client::arrival_tests::actual_arrival_hands_all_presentation_to_next_prepare_then_models_to_cut_tail",
+    "effects::client::arrival_tests::arrival_owner_release_cut_and_guid_reuse_cancel_but_departed_caster_spares_live_victim",
+    "effects::client::arrival_tests::actual_ground_arrival_defers_sound_shake_and_hit_in_fifo_without_wound",
+    "effects::client::arrival_tests::live_target_with_pending_body_keeps_unit_aim_but_actual_departure_lands_on_caster",
+    "effects::client::arrival_tests::instant_hit_stays_in_this_frame_and_retains_go_packet_place",
+    "effects::client::arrival_tests::reflection_and_miss_stay_on_actual_tick_even_when_live_caster_body_is_pending",
+    "effects::client::arrival_tests::ground_subject_cancel_preserves_its_independent_live_hit_and_late_release_clears_ready_tail",
+    "previous_arrival_animation_precedes_current_packets_and_current_recompute_wins",
+    "channel_poll_emits_unstamped_cuts_before_replacement_and_spares_another_cast_hold",
+    "effects::client::arrival_tests::channel_clear_and_replacement_cut_prior_arrival_before_new_channel_and_aura_models",
+    "installed_channel_clear_and_replacement_follow_arrival_go_and_precede_aura_sound",
+    "prior_arrival_sound_precedes_current_packet_cut_and_morph_despite_fresh_stamp",
+    "installed_arrival_and_morph_ring_in_separate_frames_then_current_same_kit_deduplicates",
+    "installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact now asserts no Impact on physical arrival and exactly next reader handoff, followed by authored MPQ/M2/BLP impact draw"
+  ],
+  "validation": {
+    "root_runs_required": [
+      "native/Web compile",
+      "world and app CPU regression",
+      "WOW_NOSOUND=1 installed sound bookkeeping fixtures",
+      "installed generic spell host GPU fixture",
+      "full native morph/world lifecycle fixture",
+      "final adapted/source SHA256 audit"
+    ]
+  },
+  "limits": [
+    "Source Released is not source Despawn. Native currently tears down its actual root immediately and has no retained fade-root allocation endpoint. This node preserves native active-owner cancellation; prior Impact during source DespawnFade remains a known parity gap. The next owner-lifecycle node must bridge existing ObjectWorld.released/Kept data to actual fading render allocations rather than invent a second object owner.",
+    "No original-server projectile/morph acceptance or physical audio-device playback is claimed by synthetic CPU/GPU fixtures.",
+    "This does not add an otherwise unbound SMSG_PLAY_SPELL_VISUAL push producer or claim complete spell/client migration."
+  ],
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/spell_fx_input.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/effects/client/arrival_tests.rs",
+      "crates/menilla-world/src/effects/client/chains.rs",
+      "crates/menilla-world/src/effects/client/gpu_tests.rs",
+      "crates/menilla-world/src/effects/client/routing.rs",
+      "crates/menilla-world/src/effects/client/tests.rs",
+      "crates/menilla-world/src/effects/missile.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
+  }
+}

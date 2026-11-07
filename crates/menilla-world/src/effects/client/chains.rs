@@ -49,8 +49,8 @@ impl Chains {
         }
         self.waiting
             .retain(|w| !(w.owner == owner && w.proc.flag && spell.is_none_or(|s| s == w.spell)));
-        self.plays
-            .retain(|(o, s, p, _)| !(*o == owner && p.flag && spell.is_none_or(|s0| s0 == *s)));
+        // Source spawn_chain_beams consumes the whole cut lane before reading
+        // this frame's Play messages, including a previous missile's arrival.
     }
     pub fn release(&mut self, owner: Owner) {
         self.reap(owner, None);

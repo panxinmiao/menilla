@@ -46,7 +46,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/catalogs.rs": "d6323c58d98edf56c3760b38626857ffd781d2cd7fe5f0faeabb8cd29b7d7966",
-    "crates/menilla-app/src/client/combat_lane.rs": "0b386994d591438520e2141d0db6afe49ed502973e8314edbc3e6d77510e8816",
+    "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
     "crates/menilla-app/src/client/gameobject_integration_tests.rs": "6132d9ab0cf856d06ff0e0b7cd109a7566d8832226ac5b7a70d779006de47059",
     "crates/menilla-app/src/client/gameobjects.rs": "7729b3eed311ccafb2222fe4c729cf8e48d0503bfac7f5455e75ff86388773cf",
     "crates/menilla-app/src/client/gameobjects/action.rs": "4984d4f5912920da6b6320622ddd3d7c5574078f288cc44710dde984de1498af",
@@ -157,5 +157,12 @@
       "crates/menilla-app/src/client/mod.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs"
+    ],
+    "note": "Current P11 digests; historical acceptance retains its original scope."
   }
 }

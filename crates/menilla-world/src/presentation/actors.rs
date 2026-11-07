@@ -98,6 +98,7 @@ pub(crate) struct ActorState {
     kind: EntityKind,
     display: u32,
     records: Option<u32>,
+    pending_display: bool,
     pub(crate) model_key: Option<String>,
     pub(crate) root: Option<NodeHandle>,
     status: ActorStatus,
@@ -115,6 +116,7 @@ pub(crate) struct ClientActors {
     decoded_cache: BTreeMap<String, std::sync::Arc<menilla_assets::DecodedModel>>,
     rng: AnimRng,
     errors: BTreeMap<u64, String>,
+    defer_displays: bool,
 }
 impl Default for ClientActors {
     fn default() -> Self {
@@ -125,6 +127,7 @@ impl Default for ClientActors {
             decoded_cache: BTreeMap::new(),
             rng: AnimRng::default(),
             errors: BTreeMap::new(),
+            defer_displays: false,
         }
     }
 }

@@ -387,6 +387,7 @@ impl Client {
         self.virtual_elapsed += Duration::from_secs_f32(dt);
         self.virtual_delta = dt;
         if let Some(world) = &mut self.world {
+            world.begin_client_actor_frame();
             // Packet-place creation/redress captures this same process clock.
             world.set_client_clock(self.virtual_elapsed.as_secs_f64())?;
         }
@@ -747,6 +748,27 @@ impl Client {
                 }
             }
             drop(objects);
+            // Source fire_weapon_trails reads the old driver's actual start
+            // before EntityVisualsSet closes that body's WTOBJECTs.
+            let rebuilds = world.client_actor_display_rebuilds();
+            self.spell_fx
+                .before_display_rebuild(&rebuilds, &self.session);
+            let objects = self.session.objects();
+            let inputs: Vec<_> = rebuilds
+                .iter()
+                .filter_map(|&(guid, _)| {
+                    objects
+                        .object(guid)
+                        .and_then(|object| objects::input(guid, object))
+                })
+                .collect();
+            world.finish_client_actor_frame(engine, &inputs)?;
+            if !rebuilds.is_empty() {
+                // Rebind the same elected body alpha/tint onto newborn roots;
+                // this metadata projection advances no pose, clock or node book.
+                world.apply_client_spell_body_frames(&body_frames);
+            }
+            drop(objects);
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
             if self
@@ -808,6 +830,14 @@ impl Client {
                     .counter("model_constant_publications", profile.constant_publications);
                 self.profile
                     .counter("model_visible_parts", profile.visible_parts);
+                self.profile
+                    .counter("model_part_writes", profile.part_writes);
+                self.profile
+                    .counter("model_writer_reuses", profile.writer_reuses);
+                self.profile.counter(
+                    "model_scene_visibility_reused",
+                    u64::from(profile.scene_visibility_reused),
+                );
             }
             if let Some(ui) = &mut self.session.world_ui {
                 crate::client::world_input::dispatch(
