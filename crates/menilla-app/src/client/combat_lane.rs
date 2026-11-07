@@ -8,6 +8,11 @@ use benilla_ui::script::{ScriptValue, UiScript};
 use menilla_session::world::ObjectNotice;
 use std::time::Instant;
 pub(super) enum CombatNotice {
+    ChestTarget {
+        caster: u64,
+        spell_id: u32,
+        guid: u64,
+    },
     Spell(super::spells::SpellEffect),
     Action(actions::ActionDebt),
     Feedback(SessionEvent),
@@ -129,6 +134,22 @@ impl NativeSession {
                 .into_iter()
                 .map(|(stamp, e)| (stamp, CombatNotice::Spell(e))),
         );
+        if let SessionEvent::SpellGo {
+            caster,
+            spell_id,
+            go_target: Some(guid),
+            ..
+        } = event
+        {
+            self.combat_lane.push((
+                super::group::stamp(),
+                CombatNotice::ChestTarget {
+                    caster: *caster,
+                    spell_id: *spell_id,
+                    guid: *guid,
+                },
+            ));
+        }
         // Presentation has its own actual packet requests, never health authority.
         combat_presentation.event(event, objects);
         let feedback =
@@ -169,6 +190,30 @@ impl NativeSession {
         out
     }
     pub(super) fn deliver_combat_notice(&mut self, notice: CombatNotice) {
+        if let CombatNotice::ChestTarget {
+            caster,
+            spell_id,
+            guid,
+        } = notice
+        {
+            let mut s = self.shared.borrow_mut();
+            if s.objects.self_guid() == Some(caster)
+                && self
+                    .catalogs
+                    .spells
+                    .as_ref()
+                    .and_then(|s| s.catalog.get(spell_id))
+                    .is_some_and(|d| d.open_lock.is_some())
+                && s.objects.object(guid).is_some_and(|r| {
+                    r.fields.object_type()
+                        == Some(benilla_protocol::messages::ObjectType::GameObject)
+                        && r.fields.gameobject_type_id() == 3
+                })
+            {
+                s.loot_latch.0 = Some(guid);
+            }
+            return;
+        }
         if let CombatNotice::ItemRefusal { entry, callbacks } = notice {
             self.shared
                 .borrow_mut()
@@ -211,7 +256,25 @@ impl NativeSession {
             }
         }
         let Some(ui) = &mut self.world_ui else {
+            if let CombatNotice::Spell(super::spells::SpellEffect::PrecastEnd {
+                unit,
+                tail: true,
+                ..
+            }) = &notice
+            {
+                let moving = {
+                    let s = self.shared.borrow();
+                    (s.objects.active_player() == Some(*unit))
+                        .then(|| s.controller.borrow().spell_move_flags(&s.objects) & 0x200f != 0)
+                };
+                if let Some(moving) = moving {
+                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .loot_precast_end_without_vm(moving);
+                }
+            }
             if let CombatNotice::ItemAnswer(answer) = notice {
+                ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                    .merchant_record_without_vm(answer);
                 {
                     let mut shared = self.shared.borrow_mut();
                     let SharedState {
@@ -230,6 +293,7 @@ impl NativeSession {
             return;
         };
         ui.script.host_out(|script| match notice {
+            CombatNotice::ChestTarget { .. } => unreachable!("chest tail dispatched above"),
             CombatNotice::ItemRefusal { .. } => unreachable!("refusal walker dispatched above"),
             CombatNotice::ItemRecord { entry, known } => {
                 ui.host.inventory_record_landed(script, entry, known)
@@ -237,6 +301,9 @@ impl NativeSession {
             CombatNotice::Spell(effect) => ui.host.deliver_spell_effect(script, effect),
             CombatNotice::Action(debt) => ui.host.apply_action_debts_now(script, vec![debt]),
             CombatNotice::ItemAnswer(answer) => {
+                if ui.host.merchant_answer(script, answer) {
+                    return;
+                }
                 if ui.host.inventory_answer(script, answer) {
                     return;
                 }
@@ -492,6 +559,16 @@ impl ClientHost {
                 script.signal_point(self);
             }
             N::Died { guid } => {
+                let (own, latched) = {
+                    let s = self.shared.borrow();
+                    (
+                        s.objects.active_player() == Some(guid),
+                        s.interaction_guid == Some(guid),
+                    )
+                };
+                if own || latched {
+                    self.release_latch_here(script, own);
+                }
                 self.shared.borrow_mut().attack.died(guid);
                 self.died_selection(script, guid);
             }

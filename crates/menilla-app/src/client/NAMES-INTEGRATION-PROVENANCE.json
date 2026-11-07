@@ -19,9 +19,9 @@
     "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "7c9761cce88c962dba1405f61fda0f523a4bfa75c5b42becbe6eaa9b1ea63f7b",
-    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
-    "crates/menilla-app/src/client/catalogs.rs": "3421cd63e4a896527820d0deef522fc593c2c3f9347e6eb5bd2ef65a1b20a016",
+    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
+    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
+    "crates/menilla-app/src/client/catalogs.rs": "001849932ba790ca3cb8725d34dfb5e493cfb693118b61be77786b6e71e03b02",
     "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
     "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc",
@@ -73,5 +73,14 @@
       "crates/menilla-app/src/client/catalogs.rs"
     ],
     "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/catalogs.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

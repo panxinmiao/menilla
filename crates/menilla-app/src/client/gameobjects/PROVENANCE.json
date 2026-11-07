@@ -1,0 +1,102 @@
+{
+  "source_repository": "https://github.com/samwhosung/benilla",
+  "source_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "scope": "P8 canonical GameObject template/cache, source strategy/lock/highlight/cursor, ordinary GO use/opener/key paths and NPC service dispatch. Root supplies the unified spell ladder, NPC windows and real packet/lifecycle wiring.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/go_templates.rs": "109a7a09c4302b99a13f905ce63b5d24b8a289bb123d0cb75eb30e4fd3b4ae66",
+    "crates/benilla-app/src/target/cursor_mode.rs": "338516b3080f86d56228b5bc352c5ff9f5af5dd43e49423a82a3a2d4e09e2155",
+    "crates/benilla-app/src/target/lock.rs": "44d0d834c0811d28c51a3212404a8b6bdb4c92a486e63ed8522e5d54c864d5c9",
+    "crates/benilla-app/src/target/click.rs": "e2e460795029afedf6c133aa4415e7987705c6c4bf9733f0b5e56e344d68e25f",
+    "crates/benilla-app/src/target/arm.rs": "9cf2b970893e741a8a1768f46cde6794cc3c88ee21a04d4d7d87e6720d28c674",
+    "crates/benilla-app/src/go_anim.rs": "033c4c214ed49777238a88b54261d36f82ea3d6a82cb39e71b28d8f3bdf03cb8",
+    "crates/benilla-app/src/spell/mod.rs": "8a39cb8594ce7a9a2b192f5ddb49dc48107090e67e957947229750692e2204fd",
+    "crates/benilla-app/src/spell/cast_target.rs": "c72dcab5ec57e8b7f7dea46c71458c0e270ac211eb9cb608e18ef68a19883923",
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
+    "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147",
+    "crates/benilla-app/src/ui_quest/mod.rs": "fc6b8d48322a5707c0258c1a92f477c1503334ea4f4a2528abd5ebd72d5e4255",
+    "crates/benilla-app/src/ui_quest/net.rs": "1192f910e2648435eac69bceec7fdfc0307655809c13dbe59ebbf2c505085098",
+    "crates/benilla-app/src/quest_markers/query.rs": "e9eec47731b1d4d375b57bc606c203e33ecb1f267d9762a1a0e5bebe9a98bb70",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/ui_dialog_verbs.rs": "711d40586d69ee20f41336092b1b872bb4e3eaa287217d37a9b982185604656e",
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c",
+    "crates/benilla-app/src/local_state.rs": "9f7795cf6d9c330de3d37bb60e9a4e96c6b9c93321bba3b9df92c3dd137dbee6",
+    "crates/benilla-protocol/src/messages/gameobject.rs": "0c662b2f1ea3ec2acba24bee31dfa417f9a92441f9d3446e636a7c9b7928693a",
+    "crates/benilla-ui/src/strings.rs": "8b87a2de4654e540c4d99d02353d17ffc9e1545368e6b1457efa91384498eaf9",
+    "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
+    "crates/benilla-app/src/spell/targeting/world.rs": "431ddbf191a2da3fc57d6a438420829f01b93bf21030f0025cffdc65922ae1c6",
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/gameobjects.rs": "7729b3eed311ccafb2222fe4c729cf8e48d0503bfac7f5455e75ff86388773cf",
+    "crates/menilla-app/src/client/gameobjects/action.rs": "4984d4f5912920da6b6320622ddd3d7c5574078f288cc44710dde984de1498af",
+    "crates/menilla-app/src/client/gameobjects/lock.rs": "c6f1cecbaa6f590bcd21b078166157e70cc833afb4143f0f45842a66352cef1a",
+    "crates/menilla-app/src/client/gameobjects/npc.rs": "f761abdd96600749e64f5d32faa35d78367245230da08f32af790122d80e2dbe",
+    "crates/menilla-app/src/client/gameobjects/store.rs": "ca54cd379152ee732aa98690d60f9d0cb9d9f3dc3ac68fb0d353d890eacc46ef",
+    "crates/menilla-app/src/client/gameobjects/store_codec.rs": "4439c15d5bae254e4318492ba91b3125777bfaba452907aeeba40e83cc39185b",
+    "crates/menilla-app/src/client/gameobjects/strategy.rs": "b920415b1b251eb2b0307a9ce8b5e3f6e54ba77b064ba3637f54aa7de40d3d15",
+    "crates/menilla-app/src/client/gameobjects/tests.rs": "9671f0e5803498bd84b5e1f4f56d7bbe27d78ddb0d7a62507fa74929ca2410d7",
+    "crates/menilla-app/src/client/interaction_host.rs": "2d5d95fcbf060b4540a7497f496f3b9665bbab6ea3eb26dd94d67920f48b704b",
+    "crates/menilla-app/src/client/loot/interaction.rs": "31964f8c06f1c718995dfd7b104fe85ba99ac22d19b6566506eb50838a6cbdfd",
+    "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
+    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
+    "crates/menilla-app/src/client/gameobject_integration_tests.rs": "6132d9ab0cf856d06ff0e0b7cd109a7566d8832226ac5b7a70d779006de47059",
+    "crates/menilla-app/src/client/loot_host.rs": "94c2705897329486831f6a4c51a3a291b704d9ee55b128cc94809fea793d5354"
+  },
+  "contracts": [
+    "ObjectWorld remains the sole descriptor, pose, guid and allocation owner. GameObject templates are keyed by received OBJECT_FIELD_ENTRY, never embedded GUID entry bits. Only GO creation hooks ask. Pending lookups coalesce; refusal frees the node and the next asking create retries.",
+    "WDB uses original SavedAnswer bodies, GO tag0x57474f42/build0x16f3/locale/format1/realm header, deterministic keys and source zero-key terminator acceptance. No-state mode reads/writes no file. Same-realm reconnect retains records; realm change flushes old then clears even on explicit reported write failure. Actual virtual PreUpdate delta checks the ten-second edge without restarting it on an answer; application close flushes.",
+    "Mouseover eligibility and highlightability are distinct source strategy slots. Decoration, transports, marker types, generic/capture highlight columns, quest activation flags, trap faction inversion, fishing channel ownership and meeting-stone area override preserve their own laws. Pick priority receives highlightability. Ordinary GoPick admits every GO; targeting admission tests word0x4800 plus actual spell lock-type/Action predicate, without range or skill. Mouseover eligibility belongs to post-pick publication, not physical candidate filtering.",
+    "Right release consumes the exact press ObjectRef allocation and GoCursor. No replacement pick or current cursor classification is substituted. Direct interact computes its own current classification. Cursor PickLock never grays; while AutoInteract is off the press unable bit supplies the use-range arm. OnUse pays SetAutoLoot and its listeners before reading current player/lock/range facts.",
+    "Lock slots are scanned in source order. SKILL/KEY is real even when Action excludes it; spell opener order comes from the actual received book. Skill value is the spell own skill line with unsigned permanent bonus and signed temporary bonus. A zero slot skill uses GAMEOBJECT_LEVEL times5. Targeting predicate tests Action and effect/lock type without opener skill values.",
+    "Keys use the single canonical inventory walker including equipment/bags/backpack/keyring, never bank. Missing key record asks at the click and sends nothing. A held ON_USE key goes through existing CGItem::Use with actual bag/slot/spell ordinal and on_object; ordinary OPEN_LOCK goes through the root real AtObject ladder. GameObjUse never fakes Loot, sets an optimistic loot latch, changes wire state or credits inventory.",
+    "Player refusal order is door substate/autoclose, dead/ghost, control, no-lock-row mount/form, combat column, immune/chest. Destroyed and range tests retain source order; missing global strings remain silent while catalog message sound debt remains real. Lock refusal inspects slot0 and formats mixed args with unchanged engine-independent SStrPrintf.",
+    "NPC service dispatch uses actual questgiver status and first-match flag priority. GOSSIP outranks quest, quest status outside0/1 outranks vendor; repair bit14 has no service arm. Vendor cursor sale uses the actual item slot/guid and clears cursor without unlocking after its real send; no cursor item sends ListInventory. All taken arms, including silent spirit arms, owe a source talk gesture.",
+    "QuestStatuses is the minimal ui_quest status owner: actual unit GUIDs accepted, nonunit refusals retained, unknown is NONE. Multiple-status wire decoding already yields the same per-entry SessionEvent. Status1 pays the source unavailable tutorial listeners before re-reading the ladder. The actual NPC latch remains Shared.interaction_guid; no shadow interaction latch is added.",
+    "GO state/substate currently use source go_anim(None,descriptor) fallback, matching the existing native static/rest GO renderer. The full GoAnim transient/predicted state machine is not fabricated or silently declared complete.",
+    "Matched no-VM precast tail uses the same three source close branches (moving close; at-rest disenchant sweep owed; ordinary interaction close), then pays release/engine deselection and drops UI-only steps. It constructs no temporary VM and does not require a still-held loot latch."
+  ],
+  "api": {
+    "shared": "gameobjects:GameObjectTemplates; quest_statuses:gameobjects::npc::QuestStatuses; HostAction::Interaction(InteractionBoundary). Inventory lock/locktype catalogs and all item/spell state are borrowed from existing owners.",
+    "file": "gameobjects::store::GameObjectStoreFile new/load_realm/keep_answer/tick/flush mirrors source CreatureStoreFile scheduling; root owns actual invocation.",
+    "packet": "GameObjectTemplates.event consumes GameObjectInfo/Unknown. MeetingStoneSetQueue updates its actual area but returns false to retain missing full queue event/FX consumer. QuestStatuses.event consumes QuestGiverStatus; actual marker prune/teardown/reask remains explicit.",
+    "input": "world_input computes GO facts and object_ref/object_cursor at the real press. Right pick calls use_gameobject_press_here; direct use_gameobject_here computes current cursor. Left pendingGO binds through root bind_gameobject_cursor_here after allocation validation.",
+    "cast": "spell_opens(s,c,guid,id,item_guid) provides exact lock predicate; can_target_pending includes source record caster/range. root gameobject_cast_here is the single ordinary AtObject ladder. Existing use_item_here owns key UseItem.",
+    "npc": "talk_ladder_here after form/service range/reclick gates uses shared source status/latch; window registration/close lifetimes remain root/merchant/gossip owners.",
+    "no_vm": "ClientHost::loot_precast_end_without_vm(moving) is the actual absent-VM source tail; root invokes it at the matching active-player packet effect place."
+  },
+  "validation": {
+    "static": "Explicit Rust files rustfmt +1.98.1 --edition2021 --config skip_children=true. No Cargo or commit by this owner.",
+    "behavior": "StockUI/MPQ and MemoryNet records are explicit; P7 corpse regression remains required.",
+    "limits": "No real account/server, new GPU/OS click, visual GO animation or full-client acceptance claimed by these source/CPU checks."
+  },
+  "remaining_boundaries": [
+    "Full GO animation transient/custom/despawn/prediction and collision-state lifecycle remain unimplemented in the native static GO presentation; descriptor fallback is explicit, including its door-substate limit.",
+    "Click-to-Move GameObject approach/arrival is a typed debt. Because no walk starts, an out-of-range click retains ERR_USE_TOO_FAR. No invented travel success or fake distance is used.",
+    "Mailbox/readable-text/meeting-stone local window owners remain typed and send no generic GameObjUse. Full meeting-stone queue UI/messages/FX, text pages and mail remain distinct owners.",
+    "Complete questgiver panels/markers/status-query reask/field teardown, trainer old-close/list request, binder/spirit healer gates/events, spirit-guide adoption and source talk animation/vocal consumers remain separate owner nodes. Basic Gossip/ListInventory and other pure service send arms are real commands.",
+    "The world OnMouseDown hook for targeting cancellation/pending-wrap/repair clear belongs before the binding, not to arbitrary script ClickCall::Arm. This node does not move that phase or claim a hook it did not wire.",
+    "Native GO tooltip/cursor picture/brighten publication must consume these source policies at its own host phase; kernel policy and actual picking/use do not alone prove native cursor pixels or brighten acceptance."
+  ],
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/gameobject_integration_tests.rs",
+      "crates/menilla-app/src/client/gameobjects.rs",
+      "crates/menilla-app/src/client/gameobjects/action.rs",
+      "crates/menilla-app/src/client/gameobjects/lock.rs",
+      "crates/menilla-app/src/client/gameobjects/npc.rs",
+      "crates/menilla-app/src/client/gameobjects/store.rs",
+      "crates/menilla-app/src/client/gameobjects/store_codec.rs",
+      "crates/menilla-app/src/client/gameobjects/strategy.rs",
+      "crates/menilla-app/src/client/gameobjects/tests.rs",
+      "crates/menilla-app/src/client/interaction_host.rs",
+      "crates/menilla-app/src/client/loot/interaction.rs",
+      "crates/menilla-app/src/client/loot_host.rs",
+      "crates/menilla-app/src/client/selection_click.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
+}

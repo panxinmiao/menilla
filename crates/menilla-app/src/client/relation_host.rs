@@ -13,6 +13,8 @@ pub(super) enum FieldNotice {
     Vital(super::combat_watch::VitalNotice),
     Aura(super::auras::AuraNotice),
     Inventory(super::inventory::Notice),
+    Merchant(super::merchant::Notice),
+    Npc(super::npc_session::FieldEffect),
 }
 pub(super) enum PacketNotice {
     Field(FieldNotice),
@@ -23,6 +25,8 @@ pub(super) enum PacketNotice {
     Combat(super::combat_lane::CombatNotice),
     Inventory(super::inventory::Notice),
     LootEvent(benilla_protocol::SessionEvent),
+    Merchant(super::merchant::Notice),
+    Gossip(benilla_protocol::SessionEvent),
 }
 impl NativeSession {
     pub(super) fn deliver_field_notice(
@@ -32,6 +36,22 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::Merchant(n) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script
+                        .host_out(|s| ui.host.deliver_merchant_notice(s, n));
+                }
+                return;
+            }
+            FieldNotice::Npc(n) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.npc_field_here(s, n));
+                } else {
+                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .npc_field_without_vm(n);
+                }
+                return;
+            }
             FieldNotice::Inventory(n) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script
@@ -42,6 +62,9 @@ impl NativeSession {
             FieldNotice::Vital(n) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_vital(s, n));
+                } else if let super::combat_watch::VitalNotice::Died { guid } = n {
+                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .npc_died_without_vm(guid);
                 }
                 return;
             }

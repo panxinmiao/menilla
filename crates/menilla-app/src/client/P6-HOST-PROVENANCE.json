@@ -45,15 +45,15 @@
     "crates/menilla-app/src/client/cast_fail.rs": "d6e585fb70c5c2cc4aba20f285b32a295986cccb42adc73795412909715bdf17",
     "crates/menilla-app/src/client/combat.rs": "6ce6a6c5d5c5d6ba7492b805f593ba17bee91c845959be32687dfa58a2049467",
     "crates/menilla-app/src/client/combat_host.rs": "8c779bcc34ab3993aa1e9e984f1613e21ecbb6251d44767c407a931795626f20",
-    "crates/menilla-app/src/client/combat_lane.rs": "f01a149be5604ad50b61cea0e6c8804900b0c8c7887098fc40ae8d584f2a4e1b",
+    "crates/menilla-app/src/client/combat_lane.rs": "6370e422e69f7918b6b31248b31c42692fe08a9fa0262d3a2d6e6c1b48511afc",
     "crates/menilla-app/src/client/combat_watch.rs": "cf697130f0e752da27f45d4d547847d00357919f1727c80f713b0a6c9876330d",
     "crates/menilla-app/src/client/game_time.rs": "398640298c40332bf3da75117b69cd28aab28e58e81216544e81259327bbc2b5",
     "crates/menilla-app/src/client/spell_facts.rs": "a0a7703aa798051c8e1c8f20308592d7b125462075784f8c4689e87e08a13edc",
-    "crates/menilla-app/src/client/spell_host.rs": "f4639ab1267eff58aef740a576ed24bcfd46f773899f36b0ec4392cd2aefe1ec",
-    "crates/menilla-app/src/client/catalogs.rs": "3421cd63e4a896527820d0deef522fc593c2c3f9347e6eb5bd2ef65a1b20a016",
-    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
-    "crates/menilla-app/src/client/mod.rs": "7c9761cce88c962dba1405f61fda0f523a4bfa75c5b42becbe6eaa9b1ea63f7b",
-    "crates/menilla-app/src/client/relation_host.rs": "32e027a3e6eed7fbf0aaf6a5a83a96c23bfe6271cd6c069c4cf5a95dfa804dc1",
+    "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20",
+    "crates/menilla-app/src/client/catalogs.rs": "001849932ba790ca3cb8725d34dfb5e493cfb693118b61be77786b6e71e03b02",
+    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
+    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
+    "crates/menilla-app/src/client/relation_host.rs": "f486182214a8628c0100200f6e71593705c8d8dba1357ade4583b9d21970fced",
     "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0"
   },
@@ -193,5 +193,17 @@
       "crates/menilla-app/src/client/relation_host.rs"
     ],
     "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/catalogs.rs",
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/spell_host.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

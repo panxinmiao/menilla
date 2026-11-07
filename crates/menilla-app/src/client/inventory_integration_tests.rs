@@ -15,7 +15,7 @@ const BAG: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1004;
 const ENTRY: u32 = 9_400_001;
 const GEAR_ENTRY: u32 = 9_400_002;
 const BAG_ENTRY: u32 = 9_400_003;
-fn info(s: &NativeSession, name: &str) -> ItemInfo {
+pub(super) fn info(s: &NativeSession, name: &str) -> ItemInfo {
     let display = (1..5000)
         .find(|id| {
             s.catalogs
@@ -81,7 +81,13 @@ fn info(s: &NativeSession, name: &str) -> ItemInfo {
         bag_family: 0,
     }
 }
-fn item(guid: u64, entry: u32, count: u32, container: bool, more: &[(u16, u32)]) -> SessionEvent {
+pub(super) fn item(
+    guid: u64,
+    entry: u32,
+    count: u32,
+    container: bool,
+    more: &[(u16, u32)],
+) -> SessionEvent {
     let mut f = vec![
         (0, guid as u32),
         (1, (guid >> 32) as u32),
@@ -104,16 +110,16 @@ fn item(guid: u64, entry: u32, count: u32, container: bool, more: &[(u16, u32)])
         }),
     }
 }
-fn values(guid: u64, pairs: &[(u16, u32)]) -> SessionEvent {
+pub(super) fn values(guid: u64, pairs: &[(u16, u32)]) -> SessionEvent {
     SessionEvent::ObjectValues {
         guid,
         fields: ObjectFields::from_pairs(pairs),
     }
 }
-fn put_guid(fields: &mut Vec<(u16, u32)>, index: u16, guid: u64) {
+pub(super) fn put_guid(fields: &mut Vec<(u16, u32)>, index: u16, guid: u64) {
     fields.extend([(index, guid as u32), (index + 1, (guid >> 32) as u32)]);
 }
-fn template(h: &tests::Harness, entry: u32, record: ItemInfo) {
+pub(super) fn template(h: &tests::Harness, entry: u32, record: ItemInfo) {
     send(
         h,
         SessionEvent::ItemTemplate {
@@ -135,7 +141,7 @@ fn trace(s: &mut NativeSession) {
     end)"#,
     );
 }
-fn binding(s: &mut NativeSession, code: &str) {
+pub(super) fn binding(s: &mut NativeSession, code: &str) {
     let ui = s.world_ui.as_mut().unwrap();
     ui.script
         .hosted(&mut ui.host, |script| script.run_binding(code))
@@ -145,7 +151,7 @@ fn binding(s: &mut NativeSession, code: &str) {
 
 /// The stock LootButton owns Take on hardware release. Lua LootSlot is the
 /// separate bind-confirm arm in this pinned client; Lua Click is suppressed.
-fn click_frame(s: &mut NativeSession, name: &str) {
+pub(super) fn click_frame(s: &mut NativeSession, name: &str) {
     let ui = s.world_ui.as_mut().unwrap();
     ui.script.hosted(&mut ui.host, |script| {
         script.resolve();

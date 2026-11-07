@@ -595,11 +595,9 @@ impl ClientHost {
                         .take(answer.index);
                 }
             }
-            ItemCall::Repair { .. } | ItemCall::RepairWorn(_) => self
-                .shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::Unbound(call.clone())),
+            ItemCall::Repair { .. } | ItemCall::RepairWorn(_) => {
+                self.merchant_repair_item_here(script, item.clone())
+            }
             ItemCall::BindOnUse { .. } => unreachable!(),
         }
         self.inventory_sync_locks(script);

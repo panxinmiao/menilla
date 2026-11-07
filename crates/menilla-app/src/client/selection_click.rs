@@ -17,6 +17,8 @@ pub(crate) struct ClickPick {
     pub(crate) corpse: Option<u64>,
     pub(crate) refused: bool,
     pub(crate) object: Option<u64>,
+    pub(crate) object_ref: Option<ObjectRef>,
+    pub(crate) object_cursor: Option<super::gameobjects::GoCursor>,
     pub(crate) object_distance: f32,
     pub(crate) world_distance: f32,
     pub(crate) world_point: Option<[f32; 3]>,
@@ -31,6 +33,8 @@ impl Default for ClickPick {
             corpse: None,
             refused: false,
             object: None,
+            object_ref: None,
+            object_cursor: None,
             object_distance: f32::INFINITY,
             world_distance: f32::INFINITY,
             world_point: None,
@@ -341,7 +345,27 @@ impl ClientHost {
             return;
         }
         if targeting && !plate {
-            if let Some(object) = pick.unit {
+            let go_nearer = pick.object.is_some()
+                && (pick.unit.is_none() && pick.corpse.is_none()
+                    || pick.object_distance < pick.unit_distance);
+            let wants_go = self
+                .shared
+                .borrow()
+                .spell_state
+                .targeting
+                .pending()
+                .is_some_and(|(_, _, word)| word & 0x4800 != 0);
+            if go_nearer && wants_go {
+                if let Some(object) = pick.object_ref.filter(|object| {
+                    self.shared
+                        .borrow()
+                        .objects
+                        .object(object.guid)
+                        .is_some_and(|r| r.allocation == object.allocation)
+                }) {
+                    self.bind_gameobject_cursor_here(script, object.guid, may_cast);
+                }
+            } else if let Some(object) = pick.unit {
                 let valid = self
                     .shared
                     .borrow()

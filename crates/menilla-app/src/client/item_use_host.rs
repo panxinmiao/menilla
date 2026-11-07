@@ -187,15 +187,8 @@ impl ClientHost {
                     });
                 return None;
             }
-            // The merchant sender owns its actual vendor latch. This is never
-            // treated as a spell use or supplied a guessed target guid.
             UseArm::Sell => {
-                self.shared
-                    .borrow_mut()
-                    .actions
-                    .push(super::HostAction::Unbound(ScriptCall::UseContainerItem(
-                        call,
-                    )));
+                self.merchant_sell_here(script, guid, 0);
                 return None;
             }
             UseArm::Item(fork) => fork,

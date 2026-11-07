@@ -40,6 +40,8 @@ pub(crate) enum InventoryWait {
     Push,
     ItemCooldown,
     CooldownQuery,
+    Merchant,
+    Buyback,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct InventoryLanded {

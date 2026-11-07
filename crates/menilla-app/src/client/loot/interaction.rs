@@ -43,6 +43,13 @@ impl ClientHost {
                 .and_then(|g| s.objects.object(g))
                 .is_some_and(|r| r.fields.unit_charmed_by().is_some())
         };
+        if !plate {
+            if (pick.unit.is_some() || pick.corpse.is_some() || pick.object.is_some()) && !charmed {
+                script.clear_preview_payload();
+            } else {
+                script.clear_cursor_payload();
+            }
+        }
         if !plate && charmed {
             return;
         }
@@ -50,7 +57,9 @@ impl ClientHost {
             && (pick.unit.is_none() && pick.corpse.is_none()
                 || pick.object_distance < pick.unit_distance);
         if go_nearer {
-            self.interaction_boundary(pick.object, "GameObject template/lock/strategy dispatcher");
+            if let Some(object) = pick.object_ref {
+                self.use_gameobject_press_here(script, object, pick.object_cursor, may_cast);
+            }
             return;
         }
         if pick.corpse.is_some() {
@@ -129,7 +138,6 @@ impl ClientHost {
                 distance,
                 auto,
                 interacts,
-                target_fields.unit_npc_flags(),
                 own.unit_shapeshift_form(),
                 own.is_dead_or_ghost(),
             )
@@ -143,7 +151,6 @@ impl ClientHost {
             distance,
             auto,
             interacts,
-            npc_flags,
             form,
             own_dead,
         ) = facts;
@@ -265,17 +272,6 @@ impl ClientHost {
         if self.shared.borrow().interaction_guid == Some(object.guid) {
             return;
         }
-        // GOSSIP is unconditionally the first source service arm. Other windows
-        // need their real quest-status, latch and opener consumers, retained as debt.
-        if npc_flags & 1 != 0 {
-            let _ = self
-                .shared
-                .borrow()
-                .commands
-                .send(ClientCommand::GossipHello { guid: object.guid });
-            self.interaction_boundary(Some(object.guid), "talk gesture and gossip response window");
-        } else {
-            self.interaction_boundary(Some(object.guid), "NPC source service ladder/window owner");
-        }
+        self.talk_ladder_here(script, object);
     }
 }

@@ -169,6 +169,20 @@ impl ClientHost {
             steps.after_close(closed);
         });
     }
+    pub(crate) fn loot_precast_end_without_vm(&mut self, moving: bool) {
+        self.with_loot_absent(|steps| {
+            let closed = if moving {
+                close_on_move_start(steps.loot, steps.latch, steps.net, Some(steps.items))
+            } else if steps.loot.disenchant_hold(&steps.objects) {
+                steps.loot.owe_sweep();
+                None
+            } else {
+                close_interaction(steps.loot, steps.latch, Some(steps.net), Some(steps.items))
+            };
+            steps.after_close(closed);
+        });
+        self.loot_drain_without_vm();
+    }
     pub(crate) fn loot_leave_here(&mut self, script: &mut UiScript) {
         // The source leave sweep cannot announce a close ahead of a queued
         // copier/open. Mutate the real session now, leaving its signals behind

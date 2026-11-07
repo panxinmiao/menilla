@@ -19,7 +19,7 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/selection_click.rs": "491f56766e67c9454a88231c8a9b950cff2fe1dca21415d3035b1dd1559eff48"
+    "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e"
   },
   "preserved_laws": [
     "Arm traces inside the call, using ClickPress.at and actual scene. Cover, eaten left press and inspect admission disarm; release consumes the armed latch once. It does not pick again.",
@@ -63,5 +63,17 @@
       "crates/menilla-app/src/client/selection_click.rs"
     ],
     "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  },
+  "p8_gameobjects_delta": {
+    "source": "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
+    "scope": "Actual template/strategy GO admission, canonical object press allocation/cursor and source ordinary use/lock/key plus basic NPC service routing; P7 corpse law retained.",
+    "validation": "Parent final P8 gates pending; earlier validation retains its historical scope."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/selection_click.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

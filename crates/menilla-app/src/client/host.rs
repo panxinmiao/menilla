@@ -28,6 +28,9 @@ pub enum HostAction {
     Combat(super::combat_presentation::PresentationDebt),
     Loot(super::loot::LootEffect),
     Inventory(super::inventory_host::InventoryBoundary),
+    Merchant(super::merchant_host::MerchantBoundary),
+    NpcVocal(super::npc_session::NpcVocal),
+    Interaction(super::interaction_host::InteractionBoundary),
     Vital(super::combat_watch::VitalNotice),
     AuraWatch(super::auras::AuraWatch),
     ActionBoundary(super::actions::ActionBoundary),
@@ -64,6 +67,11 @@ pub(super) struct SharedState {
     pub auras: super::auras::Auras,
     pub game_time: super::game_time::GameTime,
     pub casting_items: super::casting_inventory::CastingInventory,
+    pub gameobjects: super::gameobjects::GameObjectTemplates,
+    pub quest_statuses: super::gameobjects::npc::QuestStatuses,
+    pub gossip: super::gossip::GossipState,
+    pub world_states: super::npc_text::WorldStates,
+    pub merchant: super::merchant::MerchantOpen,
     pub inventory: super::inventory::Inventory,
     pub item_use: super::item_use::ItemUseState,
     pub loot: super::loot::LootState,
@@ -154,12 +162,6 @@ pub(super) fn display_key(
 ) {
     use benilla_ui::{messages::MsgKind, script::ScriptValue};
     let record = benilla_ui::messages::by_key(key);
-    if let Some(record) = record {
-        shared
-            .borrow_mut()
-            .actions
-            .push(HostAction::MessageSound(record));
-    }
     let text = script
         .lua()
         .globals()
@@ -167,6 +169,12 @@ pub(super) fn display_key(
         .unwrap_or_default();
     if text.is_empty() {
         return;
+    }
+    if let Some(record) = record {
+        shared
+            .borrow_mut()
+            .actions
+            .push(HostAction::MessageSound(record));
     }
     let event = match record.map_or(MsgKind::Error, |r| r.kind) {
         MsgKind::Info => "UI_INFO_MESSAGE",
@@ -244,6 +252,12 @@ impl ClientHost {
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
         self.inventory_sync_locks(script);
+        if self.gossip_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let Some(tail) = self.merchant_call(script, &call) {
+            return Some(tail);
+        }
         if matches!(
             &call,
             ScriptCall::UseContainerItem { .. }
@@ -571,7 +585,9 @@ impl CallHost for ClientHost {
     }
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
-        if self.inventory_read_live(ask)
+        if self.gossip_read_live(ask)
+            || self.merchant_read_live(ask)
+            || self.inventory_read_live(ask)
             || self.read_action_live(ask)
             || self.aura_read_live(ask)
             || self.loot_read_live(ask)

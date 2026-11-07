@@ -19,8 +19,8 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
     "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
-    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
-    "crates/menilla-app/src/client/world_input.rs": "a7b103a0f37ed5eb2b11490478d7eeb12412b8a27f2d3ec0327e4723e21b1c77",
+    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
+    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
@@ -86,5 +86,18 @@
       "crates/menilla-app/src/client/host.rs"
     ],
     "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  },
+  "p8_gameobjects_delta": {
+    "source": "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
+    "scope": "Actual template/strategy GO admission, canonical object press allocation/cursor and source ordinary use/lock/key plus basic NPC service routing; P7 corpse law retained.",
+    "validation": "Parent final P8 gates pending; earlier validation retains its historical scope."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

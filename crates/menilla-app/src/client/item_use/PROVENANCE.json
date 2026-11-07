@@ -19,17 +19,17 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/item_use.rs": "72d38ad42e222bf879c07a81eeae969269d7fad5873bc83b58ef759cea630253",
-    "crates/menilla-app/src/client/item_use_host.rs": "69a251a376d12b2fda9a666c8bdc472c00977a05dbcf2bfb6140332c70654125",
+    "crates/menilla-app/src/client/item_use_host.rs": "6201dee0488e1d2a6c6fc7ad43f987778d0b9e0e86362e40a475584a93ee2ae5",
     "crates/menilla-app/src/client/item_use/bind.rs": "d6f4b6bdb7ff621d6dea14ea645acf0a58733c8b316403b5a3c07dd47d2d3a0b",
     "crates/menilla-app/src/client/item_use/tests.rs": "c574a95ecebd7a982299b885f30ece195e298dc40200d29e6d684d1ec746bf9a",
     "crates/menilla-app/src/client/item_use_integration_tests.rs": "a565d5f75f38a43d431b97283466237c2651e1d7d6f484c48a512a4c494f20a7",
-    "crates/menilla-app/src/client/spells/ladder.rs": "7420d315191dad56c7516268b23e2c9f43fdeb804a7cb101b0d7c1333ada3f98",
+    "crates/menilla-app/src/client/spells/ladder.rs": "d6bb46ad2050dafc2cc4ed4fa7e660d8f86fe82d7f3d5b28db13a612487c390c",
     "crates/menilla-app/src/client/spells/commit.rs": "5823b7bdd08be4f802e287aa4187df914ceeda68fd5650ed97c4be7705612678",
     "crates/menilla-app/src/client/spells/net.rs": "1fecce82d324afb3f173d6d5b54289696902ade0531aecefe828f9d46186806c",
     "crates/menilla-app/src/client/spells/state.rs": "6c6bb98a540998cc5118e4320cfd0ebc4bbeac872795fd91f269d22e9f284f6d",
     "crates/menilla-app/src/client/spells/tests.rs": "c427d6dd2ca0c46435bc92531ef9c1baf7b58dffdbd86c4bf38cae18e34af8c6",
     "crates/menilla-app/src/client/spell_facts.rs": "a0a7703aa798051c8e1c8f20308592d7b125462075784f8c4689e87e08a13edc",
-    "crates/menilla-app/src/client/spell_host.rs": "f4639ab1267eff58aef740a576ed24bcfd46f773899f36b0ec4392cd2aefe1ec"
+    "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20"
   },
   "contracts": [
     "UseContainerItem rechecks its original guid at the actual canonical slot; Open returns the real loot owner CallTail. Worn uses resolve the real item object. UseAction uses the original ordered walker, worn-use/carried-equip fork and finite-charge filter, and captures the VM actual lock owner.",
@@ -53,8 +53,21 @@
     ]
   },
   "remaining_boundaries": [
-    "Merchant sale and item PageText/letter windows retain the exact original ScriptCall as Unbound until their own vendor/text owner is installed; no false refusal or spell substitutes for them.",
+    "Item PageText/letter windows retain the exact original ScriptCall as Unbound until their reader owner is installed; no false refusal or spell substitutes for them. The merchant sale arm now dispatches to the actual P8 merchant vendor cell.",
     "Quest-starter and charter sends use their real protocol targets, while complete quest/petition UI handlers belong to their own subsystem.",
     "Pet-cast TryCast, trade-target enchant windows, ground/world/minimap picker and corpse cursor seams remain the separately recorded P6 boundaries. No synthetic spatial target or private pet known-spell bank is supplied."
-  ]
+  ],
+  "p8_delta": {
+    "owner": "client/merchant/PROVENANCE.json",
+    "description": "P8 merchant now owns actual container sale, RepairPurse/Repair/RepairWorn, source Merchant/Buyback callbacks and live merchant/repair getters while reusing the sole ItemInfo cache and canonical descriptor inventory. Prior passing gates remain P7 evidence only."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/item_use_host.rs",
+      "crates/menilla-app/src/client/spell_host.rs",
+      "crates/menilla-app/src/client/spells/ladder.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
 }

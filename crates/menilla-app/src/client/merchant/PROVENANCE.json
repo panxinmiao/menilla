@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P8 ordinary merchant window, row/template/live getters, buy/sell/buyback and repair pricing/purse, composed with the one NPC interaction latch and the P7 canonical inventory/template owners. No local purchase, money deduction or durability repair simulation.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_merchant/mod.rs": "d6dfc7e079690d071984d1749e21dd2dcbe134adf2fb81d08cb7c059adc7822f",
+    "crates/benilla-app/src/ui_merchant/live.rs": "7ecc2bd1e69694b6e148cbe8b4d67174f35c724bc190e76d9013c7ed5695e6aa",
+    "crates/benilla-app/src/ui_merchant/calls.rs": "6aef3b921bd266ded2f3ecd93df9e4643054c92be7b8484f44d3d0b604315339",
+    "crates/benilla-app/src/ui_merchant/net.rs": "85aa51739969470166174a80f1dd8f9b50e7d62768d61d3968f7498bbb6f3efe",
+    "crates/benilla-app/src/ui_merchant/lane.rs": "63ed18481dccf0f8c27c403f8eabf0c945fb4f98a08317fa66979072295a78c7",
+    "crates/benilla-app/src/target/price_discount.rs": "4b80cef290eb80f8628fbc6867252f275f84a50d458bfe98f387a5621373d5c1",
+    "crates/benilla-app/src/ui_items/calls.rs": "51f8107c9fbcfcfe5c0fadc4cfe2ef1a404361c134017d031994ef494dfbd057",
+    "crates/benilla-app/src/ui_items/drain.rs": "d0a5950b8eef71c27fc845b9232b0805857e6e88da0e1168ffa5eb7c473a77f2",
+    "crates/benilla-app/src/script_calls/engine.rs": "5878d63effdc910d4e305adb3b51fff632464b13c3c67814572fdd837e6a4590",
+    "crates/benilla-app/src/script_calls/windows.rs": "7ed241708324c1eb99035c28f54c65b284509a966002b51103c7e414e2c2dc89",
+    "crates/benilla-app/src/ui_session/latch.rs": "80565b08be7cc494878c5509ec9598fed783bc8606ed0479d11e50bb8244e892",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/ui_quest_log.rs": "d74a0898d71b6d9078b9854cea4d85bc9db3a506a9bb285d1f755cf3d2f33d6a",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/items.rs": "05144292405393ab26dedf9773a31a7aedd4168be279eec60c0165115a206f4d",
+    "crates/benilla-app/src/ui_merchant/call_tests.rs": "ef2f68c56d68cbcc8f790801826a847c42bcf2ddb9c020cfbea0e8058d1618d0"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/merchant.rs": "159e1fef8d105b6a0fb0eee41ceb5c3f74e3dd1a06924b71bbd8495467cdc3e7",
+    "crates/menilla-app/src/client/merchant_host.rs": "fa0acd34fe4978d654dc99e64d544ff0be1eb3ef08ae000e0127339686d6bfbc",
+    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
+    "crates/menilla-app/src/client/inventory_host.rs": "0877f4a604c064b0c6355b9ccdb0f8a2baf12eaf2476843e6f7086384813e6ae",
+    "crates/menilla-app/src/client/item_use_host.rs": "6201dee0488e1d2a6c6fc7ad43f987778d0b9e0e86362e40a475584a93ee2ae5",
+    "crates/menilla-app/src/client/merchant/calls.rs": "11ec0596da90936b06fde481d1f872e25b50557ba0e66ce92ef8e711d949e9ef",
+    "crates/menilla-app/src/client/merchant/live.rs": "69634e26555e67b7adf8f6ea1604ab2ebd9268e5bd42177c7e20ce5d7030d61a",
+    "crates/menilla-app/src/client/merchant/net.rs": "4c17445b816b45a08f6099363d23670d83d2353fb02ea559ad121c213ceb2064",
+    "crates/menilla-app/src/client/merchant/prices.rs": "ec0994c04bc9cd64a029e901bdbe7b48839cbec8850d52dbee8d5a8a8760a23f",
+    "crates/menilla-app/src/client/merchant/tests.rs": "ead246bbc03eea00407397e4143c44afee83a4087ffeb192398c73fdab48ffe9",
+    "crates/menilla-app/src/client/merchant_integration_tests.rs": "e4cc8091b0303c747bd1a9fe43c3a8e28b7a77abef831b609f3c1d3477a739fa"
+  },
+  "contracts": [
+    "MerchantOpen is the sole writable vendor cell, last-listed vendor, wire-order row cache, pending row answer count and owed cascade reset. Close clears only the cell; a later BuyResult still matches the last list. The silent world-enter reset clears vendor and rows but retains listed and pending; disconnect clears listed and rows too.",
+    "VendorInventory is delivered before overwriting the old merchant cell: cancel old merchant template callbacks only while an open window holds rows, trigger VENDORS, register the actual shared NPC latch (closing its old first source-priority holder even for the same GUID), then open and MERCHANT_SHOW. No second NPC latch is introduced.",
+    "The close core performs the source release/reentry before clearing its own cell. A directly latched close therefore fires MERCHANT_CLOSED twice; a register/dispatch close finds the latch already clear and fires once. Each close event runs its listeners before the source merchant-cursor clear and end-repair-mode tail. All work finishes synchronously, with no hidden CallTail remaining.",
+    "Merchant and buyback rows read actual ItemInfo from the unique CastingInventory store and icons from the existing ItemDisplayInfo catalog. Goods prices/quantities/stock come from the server VendorItem row. ItemInfo misses register the original non-deduped callbacks, merchant misses increment the window pending count using its current vendor as query owner, and record/refusal both count down. Buyback callbacks always signal UPDATE, including a closed window.",
+    "Buyback reads the actual twelve GUID/price/timestamp descriptor rows and item objects at the call, sorts occupied nonzero-price rows by timestamp, and maps a purchase back to absolute slots69..80. Its info getter reads with no vendor gate, while the count and purchase gate require an open vendor.",
+    "The buyback watcher is the complete original PLAYER_SECTION+0x1038 range for0x60 bytes, descriptor1226..1250 (price and timestamp), not the separately located item GUID grid. It borrows native NotifyContext first_changed_visit so a changed multiword range fires once at its original first visited dword, even unchanged, and signals with no vendor open.",
+    "Buy, buy-in-slot, buy-into-bag, buyback, cursor sale and container right-click sale send actual source commands in call order. Player/container GUIDs and wire slots are derived from the canonical descriptor. Cursor MerchantCall::Sell deliberately sends current cell or0 without a vendor test; the distinct container Sell arm requires an actual current vendor. The VM retains original cursor/lock ownership.",
+    "ITEM_ALREADY_SOLD retains the pinned upstream vmangos deviation: all rows matching item entry become zero, with one UPDATE per matching row when its vendor is open, then the refusal line. Sell result0 remains entirely silent and keeps locks; nonzero known reasons show their line before actual-item unlock, while unrecognized reasons still unlock.",
+    "Client-computed repair prices reuse the existing exact DurabilityTables arithmetic and the source price discount: honored reaction term plus current honor-rank steps only for the vendor PvP flag, f32 constants summed in f64. Goods/server prices receive no additional discount. Missing tables/templates and wrapped/non-damaged items retain original zero-cost branches.",
+    "GetRepairAllCost walks equipped items, backpack and equipped-bag contents but not the bags themselves, bank, keyring or buyback. RepairAllItems purse-tests equipped0..18 only, using wrapping u32 costs; individual bag/doll repair tests the actual current slot. Equal money passes. Refusal shows the real keyed insufficient-money message and sends nothing; successful repair sends only CMSG_REPAIR_ITEM and never modifies local durability or money.",
+    "ItemCall Repair/RepairWorn and UseContainerItem Sell replace the P7 typed dependencies with the actual merchant owner. BindPoint/BindLocation and hearthstone area text continue to borrow the existing P7 Inventory.home_bind owner; no duplicated bind-point state is added.",
+    "No canonical RefCell borrow survives Lua callbacks. All show/update/refusal/unlock/reentrant-close and cursor tail effects are exposed at the original synchronous signal points, within the actual packet lane.",
+    "Installed merchant fixtures reuse the existing P6/P7 MemoryNet setup, packet/item helpers and actual stock public Lua binding origin. A real ObjectMove brings the shared ten-yard cast target inside the source NPC leash before merchant packets. Every successful money/inventory/durability change is an explicit received server field/create packet; sent commands alone are asserted not to change those facts."
+  ],
+  "validation": {
+    "static": "Owned files rustfmt1.98.1 edition2021 skip_children passed. Central Cargo and installed MPQ tests are root-owned; this agent ran no Cargo.",
+    "selectors": [
+      "client::merchant::tests (6 canonical row/command/notify/repair behavior cases)",
+      "client::merchant_integration_tests::installed_merchant_cold_record_buy_sell_buyback_and_repairs_wait_for_server_fields",
+      "client::merchant_integration_tests::installed_merchant_relist_close_reentry_and_refusal_signal_order_use_real_window"
+    ]
+  },
+  "remaining_boundaries": [
+    "The quest-log item-bought walk is a typed Bought{entry,count} dependency delivered before MERCHANT_UPDATE; full quest-log state/records/toasts belong to their actual owner and are not guessed here.",
+    "Generic NPC register/release/dispatch, vocalization and watchdog are root-owned. NPC right-click SellItem/ListInventory request dispatch is the P8 interaction owner. The merchant consumes their true cell/protocol effects rather than inventing NPC success.",
+    "No live account/server manual acceptance or full-client completion is claimed by the pure/installed-resource gates."
+  ],
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs",
+      "crates/menilla-app/src/client/inventory_host.rs",
+      "crates/menilla-app/src/client/item_use_host.rs",
+      "crates/menilla-app/src/client/merchant.rs",
+      "crates/menilla-app/src/client/merchant/calls.rs",
+      "crates/menilla-app/src/client/merchant/live.rs",
+      "crates/menilla-app/src/client/merchant/net.rs",
+      "crates/menilla-app/src/client/merchant/prices.rs",
+      "crates/menilla-app/src/client/merchant/tests.rs",
+      "crates/menilla-app/src/client/merchant_host.rs",
+      "crates/menilla-app/src/client/merchant_integration_tests.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
+}

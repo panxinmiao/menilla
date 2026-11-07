@@ -133,9 +133,31 @@ pub(super) fn facts(
             true,
             true,
         ),
-        // GameObject rendering exists, but native template/interaction gates
-        // (including GENERIC/meeting-stone eligibility) have no owner yet.
-        // Keep that lane unbound rather than admitting every rendered GO.
+        EntityKind::GameObject => {
+            let (_, highlighted) = super::gameobjects::pick_policy(shared, catalogs, guid)?;
+            let admitted =
+                shared
+                    .spell_state
+                    .targeting
+                    .pending()
+                    .map_or(true, |(id, commit, word)| {
+                        word & 0x4800 != 0
+                            && super::gameobjects::spell_opens(
+                                shared,
+                                catalogs,
+                                guid,
+                                id,
+                                commit.item_guid(),
+                            )
+                    });
+            (
+                PickKind::Object {
+                    interactive: highlighted,
+                },
+                admitted,
+                true,
+            )
+        }
         _ => return None,
     };
     Some(ClientPickFacts {
@@ -292,6 +314,11 @@ fn dispatch_trace(
                 unreachable!()
             };
             pick.object = Some(guid);
+            pick.object_cursor = super::gameobjects::cursor(shared, &catalogs, guid);
+            pick.object_ref = shared
+                .objects
+                .object(guid)
+                .map(|o| selection::ObjectRef::of(guid, o));
             pick.object_distance = hit.distance;
         }
         pick.world_distance = outcome.world_distance.unwrap_or(f32::INFINITY);

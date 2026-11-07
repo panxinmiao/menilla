@@ -28,14 +28,14 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "7c9761cce88c962dba1405f61fda0f523a4bfa75c5b42becbe6eaa9b1ea63f7b",
-    "crates/menilla-app/src/client/host.rs": "3068210e34cc006322ae9d594bde1afb87e1f3a52b23aab54f492edd855305cb",
+    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
+    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
     "crates/menilla-app/src/client/reputation_host.rs": "6c2c30f04ac68128f84ca9707a4369c84632c9da2b9c4efbdb5b1d924f8ec6fe",
-    "crates/menilla-app/src/client/relation_host.rs": "32e027a3e6eed7fbf0aaf6a5a83a96c23bfe6271cd6c069c4cf5a95dfa804dc1",
+    "crates/menilla-app/src/client/relation_host.rs": "f486182214a8628c0100200f6e71593705c8d8dba1357ade4583b9d21970fced",
     "crates/menilla-app/src/client/tutorial.rs": "17a4ef5fa4b7a8c33ff1d6678735972a636aa3ab1b2c03a1598e6beeb1ba684d",
     "crates/menilla-app/src/client/selection_host.rs": "aba485cf98e4086efb1fdf538994a39e8be6f6cbc6d1926d414d3f0bcd39a280",
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
-    "crates/menilla-app/src/client/world_input.rs": "a7b103a0f37ed5eb2b11490478d7eeb12412b8a27f2d3ec0327e4723e21b1c77",
+    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
     "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
@@ -58,7 +58,7 @@
   "limits": [
     "Full cast/action/aura/combat, right-click interaction, loot, trade/feed, quests and inventory remain separate owners.",
     "Mouseover/tooltip, target ring/nameplate colours and gates, greeting/error speech and remaining group/reputation auxiliary consumers are not claimed complete.",
-    "Independent mounted models await their renderer; GameObject pick eligibility awaits its actual template/interaction owner. Current ordinary actor clicks admit resident published unit/corpse geometry.",
+    "Independent mounted models await their renderer. P8 adds actual GameObject template/strategy admission and canonical press allocations alongside unit/corpse geometry; see gameobjects/PROVENANCE.json for its current validation and remaining GO presentation boundaries.",
     "No OS input or external server acceptance. Source TAB retains its documented Classic priority deviation.",
     "Prior GPU/window/performance results are historical; they are not implicitly rerun by refreshing adapted hashes."
   ],
@@ -85,5 +85,20 @@
       "crates/menilla-app/src/client/relation_host.rs"
     ],
     "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  },
+  "p8_gameobjects_delta": {
+    "source": "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
+    "scope": "Actual template/strategy GO admission, canonical object press allocation/cursor and source ordinary use/lock/key plus basic NPC service routing; P7 corpse law retained.",
+    "validation": "Parent final P8 gates pending; earlier validation retains its historical scope."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

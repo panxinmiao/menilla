@@ -27,15 +27,15 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/loot.rs": "b9ceb1708ce878468468058e20255bf0101ab81f9be97400b770699a226a98c5",
-    "crates/menilla-app/src/client/loot_host.rs": "3ad6eeb4cd883b7055b88b712a7bf061ee6132587885c896497f204989db387d",
+    "crates/menilla-app/src/client/loot_host.rs": "94c2705897329486831f6a4c51a3a291b704d9ee55b128cc94809fea793d5354",
     "crates/menilla-app/src/client/loot/calls.rs": "f5dcac91b9c193834734daf73d1e9ea5199f67f7d8e733e591a819924bf1082e",
-    "crates/menilla-app/src/client/loot/interaction.rs": "8fa8efa9821527554fd7fe2fa5c019ad126b24a0ec00c919ac7a6239e5766fe2",
+    "crates/menilla-app/src/client/loot/interaction.rs": "31964f8c06f1c718995dfd7b104fe85ba99ac22d19b6566506eb50838a6cbdfd",
     "crates/menilla-app/src/client/loot/live.rs": "c99d9a7247e299718932c1d88cf268293edc9e93188e62dedc335679dba5e2a0",
     "crates/menilla-app/src/client/loot/push.rs": "5232bd9bf2b447c251ec6338f38ca753b36c345852f7deace12ab90079847465",
     "crates/menilla-app/src/client/loot/tests.rs": "613bb7f69cdd4dfd351078299d41e3e11fbd071c6cd049361ea3590af77f06be",
     "crates/menilla-app/src/client/selection_host.rs": "aba485cf98e4086efb1fdf538994a39e8be6f6cbc6d1926d414d3f0bcd39a280",
-    "crates/menilla-app/src/client/selection_click.rs": "491f56766e67c9454a88231c8a9b950cff2fe1dca21415d3035b1dd1559eff48",
-    "crates/menilla-app/src/client/world_input.rs": "a7b103a0f37ed5eb2b11490478d7eeb12412b8a27f2d3ec0327e4723e21b1c77",
+    "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
+    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/aura_host.rs": "2aaebfab1657b1d1858bd3779693af246d63e9165913a844a394a1818da9a39a",
     "crates/menilla-app/src/client/combat_presentation.rs": "f1be67e6fa6ea8723a462b2d0e2204afce7d45638270ac4e6b03107c923aad29",
     "crates/menilla-assets/src/source_creature_animation/driver.rs": "cfa914850d9aca55a8e9747d44d20ff0487b2080fb2fc4fc0eae546ecb476bc8",
@@ -77,11 +77,26 @@
     "limits": "No new combat/loot pixel acceptance, OS input injection, real account/socket/server run, performance acceptance or full-client-parity claim."
   },
   "remaining_boundaries": [
-    "Complete GameObject template/cache lifetime, strategy/highlight/lock/opener/key/item-use dispatch and special local windows are not implemented by this narrow ordinary-unit interaction path; world GO candidates remain unbound instead of treating all rendered GO as usable.",
+    "P8 now supplies the actual GameObject template/WDB, source strategy/highlight/lock/opener/key routing and NPC basic service ladder; see ../gameobjects/PROVENANCE.json. Special local GO windows, full GO transient animation, CTM and service windows retain their listed boundaries.",
     "Corpse-object (EntityKind::Corpse) allocation/insignia dispatch, skinning learned-spell interaction, Click-to-Move approach/face/follow handoff, and ground/sky walks remain typed. No invented distance, walk result or Loot success substitutes for these owners.",
     "NPC quest-status/latch/tutorial/service ladder beyond the unconditional highest-priority GOSSIP send, response windows, merchant cursor sell and gestures/greetings remain typed. An arbitrary friendly object is never treated as an interactable NPC.",
     "Pickup display-based audio and optional chat file tee are separate actual consumers. Stock UI money/loot events already fire once; ChatFileTee must never replay them.",
     "Full group loot roll dialogs/votes and other item-text/mail/vendor/trainer/quest windows are separate owner nodes. Received row types and master-loot list/give behavior here do not establish those windows.",
     "Historical engine kernel provenance remains at its original revision except the explicit631 LootKneel input/phase change tracked here. Mounted routing and other pre-existing animation capability limits are retained."
-  ]
+  ],
+  "p8_gameobjects_delta": {
+    "source": "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
+    "scope": "Actual template/strategy GO admission, canonical object press allocation/cursor and source ordinary use/lock/key plus basic NPC service routing; P7 corpse law retained.",
+    "validation": "Parent final P8 gates pending; earlier validation retains its historical scope."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/loot/interaction.rs",
+      "crates/menilla-app/src/client/loot_host.rs",
+      "crates/menilla-app/src/client/selection_click.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
 }

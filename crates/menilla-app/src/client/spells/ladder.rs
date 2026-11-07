@@ -37,6 +37,7 @@ pub(crate) struct CastContext<'a> {
 pub(crate) struct Attempt {
     pub spell_id: u32,
     pub commit: CastCommit,
+    pub object: Option<u64>,
     pub now: Instant,
     pub on_self: bool,
     pub attack_guid: Option<u64>,
@@ -133,12 +134,12 @@ impl CastContext<'_> {
     ) -> Target {
         let arm = self.def(a.spell_id);
         let def = self.def(record);
-        let selected = self.selected(a).filter(|_| candidate);
-        if let CastCommit::Item {
-            on_object: Some(guid),
-            ..
-        } = a.commit
-        {
+        let object = a.object.or(match a.commit {
+            CastCommit::Item { on_object, .. } => on_object,
+            _ => None,
+        });
+        let selected = self.selected(a).filter(|_| candidate && object.is_none());
+        if let Some(guid) = object {
             if candidate && binds && (own_word || word & 0x4800 != 0) {
                 return Target::Object(guid);
             }
@@ -290,6 +291,28 @@ impl SpellState {
         commands: &Sender<ClientCommand>,
         now: Instant,
     ) -> Option<CastStage> {
+        self.start_bound_attempt(id, commit, on_self, None, ctx, commands, now)
+    }
+    pub(crate) fn start_object_attempt(
+        &mut self,
+        id: u32,
+        guid: u64,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        self.start_bound_attempt(id, CastCommit::Spell, false, Some(guid), ctx, commands, now)
+    }
+    fn start_bound_attempt(
+        &mut self,
+        id: u32,
+        commit: CastCommit,
+        on_self: bool,
+        object: Option<u64>,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
         if !ctx.permitted {
             return None;
         }
@@ -354,11 +377,13 @@ impl SpellState {
         let a = Attempt {
             spell_id: id,
             commit,
+            object,
             now,
             on_self,
             attack_guid: ctx.selected(Attempt {
                 spell_id: id,
                 commit,
+                object,
                 now,
                 on_self,
                 attack_guid: None,
@@ -372,7 +397,8 @@ impl SpellState {
             word: def.map_or(0, targeting::cast_target_mask),
             initial: Target::Implicit,
         };
-        if matches!(commit, CastCommit::Spell)
+        if object.is_none()
+            && matches!(commit, CastCommit::Spell)
             && def.is_some_and(|d| d.initiates_combat())
             && !ctx.engaged
         {

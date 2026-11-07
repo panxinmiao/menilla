@@ -34,8 +34,8 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/inventory.rs": "ef681bb833dd2b2f2c5eb6fb1e087ff6ccb4a64466fca70fa8f675ebf2bc818b",
-    "crates/menilla-app/src/client/inventory_host.rs": "55da9e21d0db580252238721a1a5e090ff0f740c3b0636afffdb49a36344b8d3",
-    "crates/menilla-app/src/client/casting_inventory.rs": "31ca56d51f0e8d2dca11bc41756ce3f236a3ceaf2a34b7907f070cb19c22294b",
+    "crates/menilla-app/src/client/inventory_host.rs": "0877f4a604c064b0c6355b9ccdb0f8a2baf12eaf2476843e6f7086384813e6ae",
+    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
     "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
     "crates/menilla-app/src/client/casting_inventory/refusal.rs": "790a1f41b0de13d78c613bba9588a58d09042256b35ab46feed60f7119ede3ab",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
@@ -80,9 +80,21 @@
     ]
   },
   "remaining_boundaries": [
-    "Merchant-open RepairPurse, trade-window mutation, petition charter records and full profession/quest UI are separate existing source owners. Repair calls and trade touches remain typed HostAction obligations; the optional petition read is absent until that owner is installed. No merchant, trade, petition, crafting or quest capability is fabricated.",
+    "Trade-window mutation, petition charter records and full profession/quest UI remain separate existing source owners. Trade touches remain typed HostAction obligations and the optional petition read stays absent; P8 merchant now supplies the former RepairPurse/repair dependencies.",
     "Saved item-template and item-name WDB persistence requires the session cache owner; this module supplies the original query/store access but does not claim disk persistence or write to MPQs.",
     "AutoEquipSound is an actual display-id boundary for the sound owner. This adapter emits the original cue obligation and does not claim that an unbound native consumer played it.",
     "No real account/server manual acceptance or full WoW-client completion is claimed by these CPU/installed-resource gates."
-  ]
+  ],
+  "p8_delta": {
+    "owner": "client/merchant/PROVENANCE.json",
+    "description": "P8 merchant now owns actual container sale, RepairPurse/Repair/RepairWorn, source Merchant/Buyback callbacks and live merchant/repair getters while reusing the sole ItemInfo cache and canonical descriptor inventory. Prior passing gates remain P7 evidence only."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs",
+      "crates/menilla-app/src/client/inventory_host.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
 }

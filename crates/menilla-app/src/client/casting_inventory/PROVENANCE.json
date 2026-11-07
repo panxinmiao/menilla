@@ -11,7 +11,7 @@
     "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/casting_inventory.rs": "31ca56d51f0e8d2dca11bc41756ce3f236a3ceaf2a34b7907f070cb19c22294b",
+    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
     "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
     "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
@@ -41,5 +41,16 @@
       "callback_teardown_retains_engine_work_and_drops_window_waiters",
       "session_end_drops_engine_callbacks_but_keeps_real_valid_records"
     ]
+  },
+  "p8_delta": {
+    "owner": "client/merchant/PROVENANCE.json",
+    "description": "P8 merchant now owns actual container sale, RepairPurse/Repair/RepairWorn, source Merchant/Buyback callbacks and live merchant/repair getters while reusing the sole ItemInfo cache and canonical descriptor inventory. Prior passing gates remain P7 evidence only."
+  },
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
   }
 }

@@ -42,7 +42,7 @@
     "crates/menilla-app/src/client/spells/cooldowns/log.rs": "b49e539a55a80a44dc042be9e4ee512be16729f53e899f92525e83697342b775",
     "crates/menilla-app/src/client/spells/cooldowns.rs": "38d4ab25fdb1fa01b659d0a4043e7716a4f1608ed499fb6b2b805ccc96e99019",
     "crates/menilla-app/src/client/spells/inflight.rs": "0e7d30abf7bf6f6e3cc056a7000f5e778e1235319f76348b31c43cff92b0c76a",
-    "crates/menilla-app/src/client/spells/ladder.rs": "7420d315191dad56c7516268b23e2c9f43fdeb804a7cb101b0d7c1333ada3f98",
+    "crates/menilla-app/src/client/spells/ladder.rs": "d6bb46ad2050dafc2cc4ed4fa7e660d8f86fe82d7f3d5b28db13a612487c390c",
     "crates/menilla-app/src/client/spells/lanes.rs": "c2522f9e9c74660ffb989bcb40d9926510b76335c2deec12245c0cd66c8dbbbb",
     "crates/menilla-app/src/client/spells/level.rs": "672b82a6407c39c84ade756bfb86b6f636fe2e3341401171a148e5f4d8663a06",
     "crates/menilla-app/src/client/spells/mods.rs": "b88bdcddfd4fc569beeff5d211a760e5c61bfa066bf61c6c4213dd15062e613c",
@@ -93,5 +93,12 @@
     "Source report text/reputation/auxiliary consumers, cast visual/animation/audio playback and the actual local attack continuation are lent by the native host, not completed by queueing effects alone.",
     "Full profession window opening and remote nocked-ammo/chain/miss visuals are separate owners. Basic ordinary unit/self casts do not require those paths.",
     "Source source trace diagnostics are not copied into the new runtime; no shipping behavior depends on them."
-  ]
+  ],
+  "p8_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/spells/ladder.rs"
+    ],
+    "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  }
 }

@@ -130,3 +130,10 @@ continuations and native press-time picking. See `RELATIONS-SELECTION-PROVENANCE
 for its contracts and the
 still-unbound spell, interaction and presentation owners. It supersedes older
 phase-3/4 statements that all selection/relations/group reads are unbound.
+
+P8 adds ordinary GameObject/lock use, shared NPC interaction, gossip and merchant
+buy/sell/buyback/repair ownership. The ignored socket workflow
+requires explicit `MENILLA_LIVE_IDENTITY` opt-in. Normal app `--include-ignored`
+gates must skip `installed_live_local_service_workflow` as well as the existing
+`installed_native_glue_cover_world_and_logout_use_one_presentation_loop` full-map
+GPU case; neither historical tests nor a prepared server imply live acceptance.

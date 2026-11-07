@@ -91,6 +91,70 @@ impl ClientHost {
             .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
     }
+    /// Source SendAtObject is the ordinary ladder with its caller-bound GUID
+    /// pair. It never resolves that GameObject as the selected unit.
+    pub(super) fn gameobject_cast_here(
+        &mut self,
+        script: &mut UiScript,
+        id: u32,
+        guid: u64,
+        may_cast: bool,
+    ) {
+        let mut mark = self.report_mark();
+        let stage = self
+            .with_spell_context(may_cast, |state, ctx, commands| {
+                state.start_object_attempt(id, guid, ctx, commands, Instant::now())
+            })
+            .flatten();
+        self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
+    /// The source object was admitted by the press's word/lock picker. This
+    /// cursor arm has no second range/lock gate; the server owns its refusal.
+    pub(super) fn bind_gameobject_cursor_here(
+        &mut self,
+        script: &mut UiScript,
+        guid: u64,
+        may_cast: bool,
+    ) {
+        let mut mark = self.report_mark();
+        let sent = {
+            let mut s = self.shared.borrow_mut();
+            let charmed = s
+                .objects
+                .active_player()
+                .and_then(|g| s.objects.object(g))
+                .is_some_and(|r| r.fields.unit_charmed_by().is_some());
+            let held = s.objects.object(guid).is_some_and(|r| {
+                r.fields.object_type() == Some(benilla_protocol::messages::ObjectType::GameObject)
+            });
+            if !may_cast || charmed || !held || !s.spell_state.pending.has_caster() {
+                false
+            } else if let Some((id, commit, word)) = s
+                .spell_state
+                .targeting
+                .pending()
+                .filter(|(_, _, w)| w & 0x4800 != 0)
+            {
+                let _ = word;
+                s.spell_state.bind_record_target(
+                    id,
+                    commit,
+                    benilla_protocol::messages::UseItemTarget::Object(guid),
+                );
+                true
+            } else {
+                false
+            }
+        };
+        self.run_cast_stage(
+            script,
+            sent.then_some(CastStage::CursorSend {
+                now: Instant::now(),
+            }),
+            &mut mark,
+            may_cast,
+        );
+    }
     pub(super) fn run_cast_stage(
         &mut self,
         script: &mut UiScript,

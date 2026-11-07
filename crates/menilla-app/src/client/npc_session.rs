@@ -1,0 +1,281 @@
+//! Pinned631 SetInteractNPC/release/dispatch over the canonical NPC GUID cell.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::{ClientHost, HostAction};
+use benilla_ui::script::UiScript;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NpcVocal {
+    Hello(u64),
+    Goodbye(u64),
+}
+pub(super) enum FieldEffect {
+    LostGossip(u64),
+    Form(u8),
+}
+pub(super) fn field_notice(
+    n: &menilla_session::world::ObjectNotice,
+    objects: &menilla_session::world::ObjectWorld,
+) -> Option<((u16, bool), FieldEffect)> {
+    use menilla_session::world::ObjectNotice;
+    let (guid, index, notify) = match n {
+        ObjectNotice::Field {
+            guid,
+            index,
+            notify,
+            ..
+        }
+        | ObjectNotice::FieldVisit {
+            guid,
+            index,
+            notify,
+            ..
+        } => (*guid, *index, notify),
+        _ => return None,
+    };
+    let (old, new) = notify.edge(index)?;
+    if index == 147 && (old ^ new) & !new & 1 != 0 {
+        Some(((147, false), FieldEffect::LostGossip(guid)))
+    } else if index == 138
+        && objects.active_player() == Some(guid)
+        && (old ^ new) & 0x00ff_0000 != 0
+    {
+        Some(((138, true), FieldEffect::Form((new >> 16) as u8)))
+    } else {
+        None
+    }
+}
+
+impl ClientHost {
+    /// Register before writing the opener's own cell. A swap closes the first
+    /// old holder without goodbye, even when the new GUID is the same.
+    pub(super) fn register_interaction_here(&mut self, script: &mut UiScript, guid: u64) {
+        let before = self.shared.borrow().interaction_guid;
+        if before.is_some() {
+            self.dispatch_interaction_here(script);
+        }
+        let mut s = self.shared.borrow_mut();
+        s.interaction_guid = Some(guid);
+        if guid != 0 && before != Some(guid) {
+            s.actions.push(HostAction::NpcVocal(NpcVocal::Hello(guid)));
+        }
+    }
+    /// Source LatchSteps::release: the caller's close core performs its own
+    /// recursive entry when this returns true. No borrow survives its signals.
+    pub(super) fn release_interaction_here(
+        &mut self,
+        _script: &mut UiScript,
+        cell: u64,
+        goodbye: bool,
+    ) -> bool {
+        let mut s = self.shared.borrow_mut();
+        if s.interaction_guid != Some(cell) {
+            return false;
+        }
+        if goodbye {
+            s.actions
+                .push(HostAction::NpcVocal(NpcVocal::Goodbye(cell)));
+        }
+        s.interaction_guid = None;
+        true
+    }
+    /// 0x493310 clears the latch before testing windows in source order.
+    /// Gossip precedes Merchant; other service windows acquire their own cells
+    /// when their nodes are adapted and never masquerade as either of these.
+    pub(super) fn dispatch_interaction_here(&mut self, script: &mut UiScript) {
+        let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
+            return;
+        };
+        let gossip = self.shared.borrow().gossip.npc == Some(guid);
+        if gossip {
+            self.gossip_close_here(script);
+            return;
+        }
+        let merchant = self.shared.borrow().merchant.vendor == Some(guid);
+        if merchant {
+            self.merchant_close_here(script);
+        }
+    }
+    pub(super) fn release_latch_here(&mut self, script: &mut UiScript, goodbye: bool) {
+        let guid = self.shared.borrow().interaction_guid;
+        if let Some(guid) = guid {
+            if goodbye {
+                self.shared
+                    .borrow_mut()
+                    .actions
+                    .push(HostAction::NpcVocal(NpcVocal::Goodbye(guid)));
+            }
+            self.dispatch_interaction_here(script);
+        }
+    }
+    /// The source frame watchdog uses centres, the original 50/9 yd gate, and
+    /// the player's 14 yd override. Item sources are deliberately never leashed.
+    pub(super) fn watch_interaction_here(&mut self, script: &mut UiScript) {
+        if self.interaction_out_of_range() {
+            self.dispatch_interaction_here(script);
+        }
+    }
+    fn interaction_out_of_range(&self) -> bool {
+        let s = self.shared.borrow();
+        let Some(guid) = s.interaction_guid else {
+            return false;
+        };
+        if benilla_protocol::guid::is_item(guid) {
+            return false;
+        }
+        let Some(me) = s
+            .objects
+            .active_player()
+            .and_then(|g| s.objects.object(g))
+            .and_then(|r| r.pose())
+        else {
+            return false;
+        };
+        match s.objects.object(guid).and_then(|r| r.pose()) {
+            Some(npc) => {
+                let distance = me
+                    .position
+                    .into_iter()
+                    .zip(npc.position)
+                    .map(|(a, b)| (a - b) * (a - b))
+                    .sum::<f32>();
+                distance
+                    > if benilla_protocol::guid::is_player(guid) {
+                        196.0
+                    } else {
+                        30.864
+                    }
+            }
+            None => true,
+        }
+    }
+    pub(super) fn npc_world_leave_here(&mut self, script: &mut UiScript) {
+        self.gossip_close_here(script);
+        self.shared.borrow_mut().gossip.reset_slots();
+        self.merchant_close_here(script);
+    }
+    pub(super) fn npc_dispatch_without_vm(&mut self) {
+        let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
+            return;
+        };
+        let gossip = self.shared.borrow().gossip.npc == Some(guid);
+        if gossip {
+            self.gossip_close_without_vm();
+            return;
+        }
+        let merchant = self.shared.borrow().merchant.vendor == Some(guid);
+        if merchant {
+            self.merchant_close_without_vm();
+        }
+    }
+    pub(super) fn release_interaction_without_vm(&mut self, cell: u64, goodbye: bool) -> bool {
+        let mut s = self.shared.borrow_mut();
+        if s.interaction_guid != Some(cell) {
+            return false;
+        }
+        if goodbye {
+            s.actions
+                .push(HostAction::NpcVocal(NpcVocal::Goodbye(cell)));
+        }
+        s.interaction_guid = None;
+        true
+    }
+    pub(super) fn gossip_close_without_vm(&mut self) {
+        let Some(guid) = self.shared.borrow().gossip.npc else {
+            return;
+        };
+        if self.release_interaction_without_vm(guid, true) {
+            self.gossip_close_without_vm();
+        }
+        self.shared.borrow_mut().gossip.npc = None;
+    }
+    pub(super) fn npc_world_leave_without_vm(&mut self) {
+        self.gossip_close_without_vm();
+        self.shared.borrow_mut().gossip.reset_slots();
+        self.merchant_close_without_vm();
+    }
+    pub(super) fn watch_interaction_without_vm(&mut self) {
+        if self.interaction_out_of_range() {
+            self.npc_dispatch_without_vm();
+        }
+    }
+    pub(super) fn npc_died_without_vm(&mut self, guid: u64) {
+        let (own, latched, holder) = {
+            let s = self.shared.borrow();
+            (
+                s.objects.active_player() == Some(guid),
+                s.interaction_guid == Some(guid),
+                s.interaction_guid,
+            )
+        };
+        if own || latched {
+            if own {
+                if let Some(holder) = holder {
+                    self.shared
+                        .borrow_mut()
+                        .actions
+                        .push(HostAction::NpcVocal(NpcVocal::Goodbye(holder)));
+                }
+            }
+            self.npc_dispatch_without_vm();
+        }
+    }
+    pub(super) fn register_interaction_without_vm(&mut self, guid: u64) {
+        let before = self.shared.borrow().interaction_guid;
+        self.npc_dispatch_without_vm();
+        let mut s = self.shared.borrow_mut();
+        s.interaction_guid = Some(guid);
+        if guid != 0 && before != Some(guid) {
+            s.actions.push(HostAction::NpcVocal(NpcVocal::Hello(guid)));
+        }
+    }
+    pub(super) fn npc_field_here(&mut self, script: &mut UiScript, effect: FieldEffect) {
+        match effect {
+            FieldEffect::LostGossip(guid) => {
+                if self.shared.borrow().gossip.npc == Some(guid) {
+                    self.gossip_close_here(script);
+                }
+            }
+            FieldEffect::Form(form) => {
+                let barred = form != 0
+                    && self
+                        .catalogs
+                        .spells
+                        .as_ref()
+                        .and_then(|s| s.forms.get(&u32::from(form)))
+                        .is_some_and(|r| !r.is_stance() && !r.allows_interaction());
+                if barred {
+                    self.release_latch_here(script, true);
+                }
+            }
+        }
+    }
+    pub(super) fn npc_field_without_vm(&mut self, effect: FieldEffect) {
+        match effect {
+            FieldEffect::LostGossip(guid) => {
+                let close = self.shared.borrow().gossip.npc == Some(guid);
+                if close {
+                    self.gossip_close_without_vm();
+                }
+            }
+            FieldEffect::Form(form) => {
+                let barred = form != 0
+                    && self
+                        .catalogs
+                        .spells
+                        .as_ref()
+                        .and_then(|s| s.forms.get(&u32::from(form)))
+                        .is_some_and(|r| !r.is_stance() && !r.allows_interaction());
+                if barred {
+                    let latched = self.shared.borrow().interaction_guid;
+                    if let Some(guid) = latched {
+                        self.shared
+                            .borrow_mut()
+                            .actions
+                            .push(HostAction::NpcVocal(NpcVocal::Goodbye(guid)));
+                    }
+                    self.npc_dispatch_without_vm();
+                }
+            }
+        }
+    }
+}
