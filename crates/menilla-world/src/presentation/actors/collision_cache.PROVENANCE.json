@@ -18,12 +18,12 @@
     "crates/menilla-movement/src/collision_cache_tests.rs": "f763bd45ec0fd035823483ead3b858e222e821b8e13da04ba44512da9691f923",
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
-    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "c0c5e8ef31d4b4ce5331cf0694ecb1671c8d7d72d26a751bd9ed60248f6cc4e5",
+    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e",
     "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
     "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
     "crates/menilla-app/src/client/world/motion.rs": "a34f591135e326518e97e70184b2faeda5ba9cf0e02236750b06706e9ffff475",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
-    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad"
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d"
   },
   "contracts": {
     "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
@@ -62,5 +62,13 @@
       "crates/menilla-world/src/runtime/camera_source/collision.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
   }
 }

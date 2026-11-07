@@ -36,6 +36,8 @@ use std::{
     time::Duration,
 };
 use web_time::Instant;
+mod visibility_reuse;
+use visibility_reuse::{PartWriterMemo, SceneVisibilityMemo};
 
 /// Opt-in measurements of the existing publication walk; no decisions change.
 #[derive(Clone, Copy, Debug, Default)]
@@ -45,6 +47,9 @@ pub struct ModelPublicationProfile {
     pub entities: u64,
     pub constant_publications: u64,
     pub visible_parts: u64,
+    pub writer_reuses: u64,
+    pub part_writes: u64,
+    pub scene_visibility_reused: bool,
     times: [Duration; 5],
 }
 impl ModelPublicationProfile {
@@ -149,6 +154,7 @@ struct ModelBinding {
     policy: EffectPolicy,
     probe_registered: bool,
     admission: Option<InstanceAdmission>,
+    writer_memo: PartWriterMemo,
 }
 struct TerrainBinding {
     nodes: Vec<TerrainPart>,
@@ -178,6 +184,9 @@ pub struct WorldRooms {
     ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
     body_hulls: Arc<Vec<[Vec3; 3]>>,
     publication_profile: Option<ModelPublicationProfile>,
+    visibility_scene: SceneVisibilityMemo,
+    #[cfg(test)]
+    visibility_force_full: bool,
 }
 impl WorldRooms {
     pub(crate) fn publish_prepared_body_hulls(
@@ -227,6 +236,7 @@ impl WorldRooms {
         self.frame = None;
         self.query = None;
         self.point_lights.clear();
+        self.visibility_scene.invalidate();
     }
     pub fn register_m2(&mut self, chain: &Chain, model: &PublishedModel) -> Result<()> {
         let Some(path) = benilla_formats::m2_file_name(&model.path) else {
@@ -376,6 +386,7 @@ impl WorldRooms {
                 binding.groups = Some(groups.to_vec());
             }
             binding.prop_frame = None;
+            binding.writer_memo.invalidate();
             return Ok(0);
         }
         let (constant_materials, parts) = model_parts(scene, assets, root, model);
@@ -437,6 +448,7 @@ impl WorldRooms {
             policy: EffectPolicy::default(),
             probe_registered: false,
             admission: None,
+            writer_memo: PartWriterMemo::default(),
         });
         Ok(count)
     }
@@ -475,6 +487,7 @@ impl WorldRooms {
         binding.local_bound = Aabb::from_min_max(model.bounds_min, model.bounds_max);
         binding.local_center = (model.bounds_min + model.bounds_max) * 0.5;
         binding.geometry_frame = None;
+        binding.writer_memo.invalidate();
         if !constant_materials {
             let id = format!("menilla-room-publication-{root:?}");
             let publication = scene
@@ -488,12 +501,14 @@ impl WorldRooms {
     pub fn set_material_admission(&mut self, root: NodeHandle, admission: InstanceAdmission) {
         if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
             binding.admission = Some(admission);
+            binding.writer_memo.invalidate();
         }
     }
     /// The caller identifies a real WorldUnit; animation or a filename never infers this role.
     pub fn set_entity(&mut self, root: NodeHandle) {
         if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
             binding.entity = true;
+            binding.writer_memo.invalidate();
         }
     }
     /// The raw source pose behavior owns these bones. Its Myth mixer keeps
@@ -522,6 +537,63 @@ impl WorldRooms {
     }
     pub(crate) fn publication_profile(&self) -> Option<ModelPublicationProfile> {
         self.publication_profile
+    }
+    /// Compare the real publication walk with memoization disabled in fixtures.
+    #[cfg(test)]
+    pub(crate) fn set_visibility_reuse(&mut self, enabled: bool) {
+        self.visibility_force_full = !enabled;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn publication_snapshot(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+    ) -> serde_json::Value {
+        serde_json::Value::Array(self.bindings.iter().map(|binding| {
+            let gates = binding.gate.0.read();
+            let parts = binding.parts.iter().zip(gates.iter()).map(|(part, gate)| {
+                let material = assets.materials.get(part.material);
+                let surface = material.as_ref().and_then(|m| m.as_custom::<WowSurfaceMaterial>());
+                serde_json::json!({
+                    "node":format!("{:?}",part.node),
+                    "visible":scene.node(part.node).map(|n|n.visible),
+                    "gate":[gate.visible, gate.fog],
+                    "alpha":gate.alpha,"interior":gate.interior,"slot":gate.slot,
+                    "shade":gate.shade,"shade_byte":gate.shade_byte,
+                    "body_alpha":gate.body_alpha,"body_tint":gate.body_tint,
+                    "surface":surface.map(|s| serde_json::json!({
+                        "instance":s.instance().to_array(),"tint":s.tint().to_array(),
+                        "flags":s.model_flags().to_array(),"sun":s.sun_scale().to_array(),
+                        "modes":s.modes().to_array(),"tag":s.source_tag(),
+                    }))
+                })
+            }).collect::<Vec<_>>();
+            serde_json::json!({"root":format!("{:?}",binding.root),"parts":parts,
+                "effect":{"visible":binding.policy.visible,"alpha":binding.policy.alpha,
+                    "light":binding.policy.committed_light,"water_far":binding.policy.far_side_of_water},
+                "ground":[binding.ground.intensity(),f32::from(binding.ground.byte())]})
+        }).collect())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn hide_published_constant_leaf(&self, scene: &mut Scene) -> Option<NodeHandle> {
+        let node = self
+            .bindings
+            .iter()
+            .filter(|binding| binding.early_assets.is_some())
+            .flat_map(|binding| &binding.parts)
+            .find_map(|part| {
+                let published = part.last_published?;
+                let constant = part.constant.as_ref()?;
+                (published.visible
+                    && constant.visible
+                    && constant.alpha > 0.
+                    && scene.node(part.node).is_some_and(|node| node.visible))
+                .then_some(part.node)
+            })?;
+        scene.edit_node(node).set_visible(false);
+        Some(node)
     }
     pub(crate) fn set_actor_pose_admitted(&self, root: NodeHandle, admitted: bool) {
         if let Some(admission) = self.actor_pose_admission(root) {
@@ -574,6 +646,7 @@ impl WorldRooms {
             binding.prop = Some((placement, source_index));
             binding.prop_light = self.prop_lights.get(&(placement, source_index)).cloned();
             binding.prop_frame = None;
+            binding.writer_memo.invalidate();
         }
     }
     #[allow(dead_code)] // Public spelling retained for other hosts; viewer calls bind_doodad.
@@ -674,6 +747,14 @@ impl WorldRooms {
         else {
             return Ok(());
         };
+        let (_, scene_reused) =
+            self.visibility_scene
+                .observe(query, frame, origin, self.generation);
+        #[cfg(test)]
+        let reuse_enabled = !self.visibility_force_full;
+        #[cfg(not(test))]
+        let reuse_enabled = true;
+        profile.scene_visibility_reused = scene_reused;
         let visibility = VisibilityFrame::new(frame, query.clip_from_world);
         let body_visibility =
             BodyVisibilityFrame::new(environment, frame, Some(query.clip_from_world));
@@ -723,11 +804,11 @@ impl WorldRooms {
             let bound = binding.local_bound;
             let center = binding.local_center;
             let source_center = binding.source_center;
-            if binding
+            let geometry_changed = binding
                 .geometry_frame
                 .as_ref()
-                .is_none_or(|cached| cached.world != absolute)
-            {
+                .is_none_or(|cached| cached.world != absolute);
+            if geometry_changed {
                 binding.geometry_frame = Some(GeometryFrame {
                     world: absolute,
                     center: absolute.transform_point3(source_center),
@@ -811,6 +892,7 @@ impl WorldRooms {
                         world: None,
                         light_up: None,
                     });
+                    binding.writer_memo.invalidate();
                 }
                 if let PropLight::Interior {
                     ambient,
@@ -853,85 +935,125 @@ impl WorldRooms {
                 });
                 applied = Some(AppliedLaw::Exterior);
             }
-            let mut any = binding.parts.is_empty()
-                && entity_visible
-                && alpha > 0.
-                && visibility
-                    .piece(
-                        binding.placement.zip(binding.groups.as_deref()),
-                        PieceLane::Model,
-                        !binding.entity,
-                        &absolute,
-                        Some(&bound),
-                    )
-                    .visible();
-            let mut gates = binding.gate.0.write();
+            // Source scene-still and row-still reuse the writer's result. Stateful
+            // classification and ramps above, material clocks and effects below still run.
+            let common = PartGate {
+                visible: entity_visible && alpha > 0.,
+                alpha,
+                interior: applied.map(|a| a != AppliedLaw::Exterior),
+                fog: own_fog,
+                slot,
+                shade: applied.map(|a| match a {
+                    AppliedLaw::Exterior => ShadeSelector::Lit.value(),
+                    AppliedLaw::Matte => ShadeSelector::Matte.value(),
+                    AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
+                    AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
+                }),
+                shade_byte: binding.ground.byte(),
+                body_alpha: binding.body_alpha,
+                body_tint: binding.body_tint,
+            };
             if let Some(t) = phase {
                 profile.times[0] += t.elapsed();
                 phase = Some(Instant::now());
             }
-            for (part, gate) in binding.parts.iter_mut().zip(gates.iter_mut()) {
+            let reuse_writer = reuse_enabled
+                && binding
+                    .writer_memo
+                    .can_reuse(scene_reused, !geometry_changed, common)
+                && (binding.early_assets.is_none()
+                    || binding
+                        .parts
+                        .iter()
+                        .all(|part| constant_leaf_current(part, scene)));
+            let mut any = binding.writer_memo.any();
+            let mut gates = if reuse_writer {
+                None
+            } else {
+                Some(binding.gate.0.write())
+            };
+            if profiling {
+                profile.parts += binding.parts.len() as u64;
+            }
+            if reuse_writer {
                 if profiling {
-                    profile.parts += 1;
+                    profile.writer_reuses += 1;
+                    profile.visible_parts += binding.writer_memo.visible_parts();
                 }
-                let single = part.group.map(|g| [g]);
-                let groups = binding
-                    .groups
-                    .as_deref()
-                    .or_else(|| single.as_ref().map(<[u16; 1]>::as_slice));
-                let room = binding.placement.zip(groups);
-                let verdict = visibility.piece(
-                    room,
-                    PieceLane::Model,
-                    !binding.entity,
-                    &absolute,
-                    part.bound.as_ref(),
-                );
-                let visible = verdict.visible() && entity_visible && alpha > 0.;
-                any |= visible;
-                if profiling {
-                    profile.visible_parts += u64::from(visible);
-                }
-                *gate = PartGate {
-                    visible,
-                    alpha,
-                    interior: applied.map(|a| a != AppliedLaw::Exterior),
-                    fog: verdict.interior_fog.unwrap_or(own_fog),
-                    slot,
-                    shade: applied.map(|a| match a {
-                        AppliedLaw::Exterior => ShadeSelector::Lit.value(),
-                        AppliedLaw::Matte => ShadeSelector::Matte.value(),
-                        AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
-                        AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
-                    }),
-                    shade_byte: binding.ground.byte(),
-                    body_alpha: binding.body_alpha,
-                    body_tint: binding.body_tint,
-                };
-                if let Some(assets) = &binding.early_assets {
-                    // This lane has no runtime material writer. Retry missing
-                    // publications and immediately honor any gate/visibility change.
-                    let constant = part.constant.as_ref().unwrap();
-                    let visible = constant.visible && constant.alpha > 0. && gate.visible;
-                    let unchanged = part.last_published == Some(*gate)
-                        && scene
-                            .node(part.node)
-                            .is_some_and(|node| node.visible == visible);
-                    if !unchanged {
-                        if profiling {
-                            profile.constant_publications += 1;
-                        }
-                        part.last_published = publish_part(
-                            scene,
-                            assets,
-                            part.node,
-                            part.material,
-                            &part.source,
-                            part.constant.as_mut(),
-                            *gate,
+            } else {
+                any = binding.parts.is_empty()
+                    && common.visible
+                    && visibility
+                        .piece(
+                            binding.placement.zip(binding.groups.as_deref()),
+                            PieceLane::Model,
+                            !binding.entity,
+                            &absolute,
+                            Some(&bound),
                         )
-                        .then_some(*gate);
+                        .visible();
+                let mut visible_parts = 0;
+                for (part, gate) in binding
+                    .parts
+                    .iter_mut()
+                    .zip(gates.as_deref_mut().unwrap().iter_mut())
+                {
+                    let single = part.group.map(|g| [g]);
+                    let groups = binding
+                        .groups
+                        .as_deref()
+                        .or_else(|| single.as_ref().map(<[u16; 1]>::as_slice));
+                    let verdict = visibility.piece(
+                        binding.placement.zip(groups),
+                        PieceLane::Model,
+                        !binding.entity,
+                        &absolute,
+                        part.bound.as_ref(),
+                    );
+                    let visible = verdict.visible() && common.visible;
+                    any |= visible;
+                    if profiling {
+                        visible_parts += u64::from(visible);
+                        profile.visible_parts += u64::from(visible);
+                        profile.part_writes += 1;
                     }
+                    *gate = PartGate {
+                        visible,
+                        fog: verdict.interior_fog.unwrap_or(common.fog),
+                        ..common
+                    };
+                    if let Some(assets) = &binding.early_assets {
+                        // Missing materials retry, and another owner's leaf hide
+                        // is reasserted even under an otherwise still scene.
+                        let constant = part.constant.as_ref().unwrap();
+                        let visible = constant.visible && constant.alpha > 0. && gate.visible;
+                        let unchanged = part.last_published == Some(*gate)
+                            && scene
+                                .node(part.node)
+                                .is_some_and(|node| node.visible == visible);
+                        if !unchanged {
+                            if profiling {
+                                profile.constant_publications += 1;
+                            }
+                            part.last_published = publish_part(
+                                scene,
+                                assets,
+                                part.node,
+                                part.material,
+                                &part.source,
+                                part.constant.as_mut(),
+                                *gate,
+                            )
+                            .then_some(*gate);
+                        }
+                    }
+                }
+                // Do not copy a common state on continuously moving frames. A
+                // stopped row fills once, then reuses its gate vector and admission.
+                if reuse_enabled && scene_reused && !geometry_changed {
+                    binding.writer_memo.remember(common, any, visible_parts);
+                } else {
+                    binding.writer_memo.invalidate();
                 }
             }
             if let Some(t) = phase {
@@ -939,21 +1061,19 @@ impl WorldRooms {
                 phase = Some(Instant::now());
             }
             if let Some(admission) = &binding.admission {
+                // The source LOD owner can change this separate atomic after us.
                 admission.set_pose_admitted(any || binding.entity);
-                if binding.early_assets.is_none() {
-                    // Only a live material-clock host consumes per-part admission.
+                if !reuse_writer && binding.early_assets.is_none() {
                     admission.set_many(
                         binding
                             .parts
                             .iter()
-                            .zip(gates.iter())
+                            .zip(gates.as_deref().unwrap().iter())
                             .map(|(part, gate)| (part.node, gate.visible)),
                     );
                 }
             }
             if let Some(mixer) = scene.animation_mixers.get_mut(binding.root) {
-                // The source parked lane preserves clocks/events, while hidden
-                // doodads do not evaluate or write a palette.
                 mixer.set_pose_evaluation_enabled(!binding.source_pose && (any || binding.entity));
             }
             drop(gates);
@@ -1034,6 +1154,16 @@ impl WorldRooms {
         self.publication_profile = profiling.then_some(profile);
         Ok(())
     }
+}
+
+fn constant_leaf_current(part: &Part, scene: &Scene) -> bool {
+    let (Some(published), Some(constant)) = (part.last_published, part.constant.as_ref()) else {
+        return false;
+    };
+    let visible = constant.visible && constant.alpha > 0. && published.visible;
+    scene
+        .node(part.node)
+        .is_some_and(|node| node.visible == visible)
 }
 
 fn model_parts(

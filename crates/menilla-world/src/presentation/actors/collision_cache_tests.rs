@@ -8,6 +8,112 @@ use benilla_protocol::{EntityKind, ObjectFields};
 use menilla_movement::{BodyWorld, Capsule, Vec3 as BodyVec3};
 use std::time::Instant;
 
+/// Reuse the resident-world setup for an optimized, socket-free publication probe.
+/// Run in separate processes with/without MENILLA_PROFILE: its per-binding probes
+/// have measurable cost and are excluded from the primary before/after comparison.
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; publication CPU timing, no socket/account"]
+fn installed_resident_model_publication_timing_uses_fixed_source_clocks() {
+    let data = std::env::var_os("MYTH_WOW_DATA")
+        .map(std::path::PathBuf::from)
+        .or_else(benilla_formats::wow_data)
+        .expect("set MYTH_WOW_DATA");
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(320, 200, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    assert!(
+        view.stats.load_errors.is_empty(),
+        "actual resident geometry must load"
+    );
+    let mut eye = view.options.anchor_wow;
+    eye[2] += 2.;
+    let mut tick = 0u32;
+    let summary = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        let count = values.len();
+        serde_json::json!({
+            "count":count, "mean":values.iter().sum::<f64>() / count as f64,
+            "p50":values[count / 2], "p95":values[(count * 95 / 100).min(count - 1)],
+            "max":values[count - 1],
+        })
+    };
+    let mut cases = Vec::new();
+    for moving in [false, true] {
+        let mut phases = std::collections::BTreeMap::<String, Vec<f64>>::new();
+        let mut probes = std::collections::BTreeMap::<String, Vec<f64>>::new();
+        for index in 0..300 {
+            tick += 1;
+            view.set_client_clock(100. + f64::from(tick) / 60.).unwrap();
+            let yaw = if moving {
+                0.9 + index as f32 * 0.002
+            } else {
+                0.9
+            };
+            view.set_client_camera(
+                &mut engine,
+                eye,
+                Quat::from_euler(EulerRot::YXZ, yaw, -0.25, 0.),
+            )
+            .unwrap();
+            let before = Instant::now();
+            view.update(&mut engine, 1. / 60.).unwrap();
+            let world = before.elapsed();
+            let before = Instant::now();
+            engine.update(1. / 60.);
+            let engine_time = before.elapsed();
+            if index < 60 {
+                continue;
+            }
+            for (name, duration) in view.update_timings().into_iter().chain([
+                ("world_update_total", world),
+                ("engine_update_total", engine_time),
+            ]) {
+                phases
+                    .entry(name.into())
+                    .or_default()
+                    .push(duration.as_secs_f64() * 1000.);
+            }
+            if let Some(profile) = view.model_publication_profile() {
+                for (name, duration) in profile.timings() {
+                    probes
+                        .entry(name.into())
+                        .or_default()
+                        .push(duration.as_secs_f64() * 1000.);
+                }
+            }
+        }
+        cases.push(serde_json::json!({
+            "camera":if moving {"rotating"} else {"stationary"},
+            "milliseconds":phases.into_iter().map(|(key, values)|(key,summary(values))).collect::<std::collections::BTreeMap<_,_>>(),
+            "instrumented_milliseconds":probes.into_iter().map(|(key, values)|(key,summary(values))).collect::<std::collections::BTreeMap<_,_>>(),
+        }));
+    }
+    let report = serde_json::json!({
+        "scope":"Actual installed resident world; CPU publication/engine update only, no UI, sockets, render submit or FPS claim",
+        "data":"User-provided installed MPQ patch chain; not archived",
+        "warmup_frames_per_case":60,"sample_frames_per_case":240,"step_seconds":1. / 60.,
+        "fine_probes":std::env::var("MENILLA_PROFILE").is_ok_and(|value|value == "1"),
+        "map":view.options.map,"anchor_wow":view.options.anchor_wow,
+        "cases":cases,
+    });
+    if let Some(path) = std::env::var_os("MENILLA_PUBLICATION_EVIDENCE") {
+        let path = std::path::PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(path, serde_json::to_vec_pretty(&report).unwrap()).unwrap();
+    }
+    eprintln!("[model-publication-actual] {report}");
+}
+
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual geometry, no socket/account"]
 fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
@@ -83,6 +189,179 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         .unwrap();
     let cold_pick = t.elapsed();
     let mut samples = Vec::new();
+    let mut publication_checks = Vec::new();
+    let mut check_publication = |view: &mut WorldView,
+                                 engine: &mut Engine,
+                                 phase: &str,
+                                 camera_case: usize| {
+        let eye = center + view.origin + Vec3::new(camera_case as f32 * 1.5, 3., 12.);
+        view.set_client_camera(
+            engine,
+            menilla_assets::myth_to_wow(eye),
+            Quat::from_euler(
+                EulerRot::YXZ,
+                camera_case as f32 * 0.2,
+                -0.2 - camera_case as f32 * 0.08,
+                0.,
+            ),
+        )
+        .unwrap();
+        // Run the real clocks/ramps once, then compare each publication
+        // route at that same source time and zero further simulation delta.
+        view.set_client_clock(100. + publication_checks.len() as f64 / 60.)
+            .unwrap();
+        view.update(engine, 1. / 60.).unwrap();
+        engine.update(1. / 60.);
+        view.prepare_render(engine).unwrap();
+        let publish = |view: &mut WorldView, engine: &mut Engine| {
+            // Isolate the actual writer. Repeating WorldView/Engine.update(0)
+            // would rerun sibling sky/pose/loading owners despite zero delta.
+            let light = view.last_light.expect("real source light frame");
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            view.rooms
+                .publish_models(scene, view.origin, 0., &mut view.lights, &light)
+                .unwrap();
+            view.rooms.publication_snapshot(scene, &engine.assets)
+        };
+        let render = |view: &mut WorldView, engine: &mut Engine| {
+            let mut pixels = Vec::new();
+            for _ in 0..3 {
+                // Use the actual source composition contract. It configures
+                // source gamma and disables generic temporal SSAO/SSR/SSGI;
+                // raw Engine rendering would retain unrelated default passes.
+                let (composer, _) = view
+                    .compose(engine)
+                    .expect("actual source world composition");
+                composer.render();
+                pixels = engine.renderer.readback_pixels().unwrap();
+            }
+            pixels
+        };
+        view.rooms.set_visibility_reuse(false);
+        let full = publish(view, engine);
+        let full_profile = view.model_publication_profile();
+        assert!(full.as_array().is_some_and(|rows| !rows.is_empty()));
+        let full_pixels = render(view, engine);
+        assert_eq!(full_pixels.len(), 64 * 64 * 4);
+        let first = &full_pixels[..4];
+        let nonuniform_pixels = full_pixels
+            .chunks_exact(4)
+            .filter(|pixel| *pixel != first)
+            .count();
+        assert!(
+            nonuniform_pixels > 24,
+            "the actual resident frame must contain visible source output"
+        );
+        let render_only_pixels = render(view, engine);
+        let render_control_changed = full_pixels
+            .chunks_exact(4)
+            .zip(render_only_pixels.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!(
+            "[model-publication-render-control] {}",
+            serde_json::json!({
+                "phase":phase,"camera_case":camera_case,"render_render_changed_pixels":render_control_changed,
+                "engine_frame":engine.frame_time().frame_count,"engine_time":engine.frame_time().time,
+            })
+        );
+        assert_eq!(
+            render_control_changed, 0,
+            "render/render GPU control: {phase}/{camera_case}"
+        );
+        // A zero simulation delta does not freeze every GPU temporal input.
+        // Prove that an ordinary full/full repeat is stable before attributing
+        // any pixel difference to the memoization switch.
+        let full_frame_time = engine.frame_time();
+        let full_repeat = publish(view, engine);
+        assert_eq!(
+            full, full_repeat,
+            "full/full CPU control: {phase}/{camera_case}"
+        );
+        let full_repeat_pixels = render(view, engine);
+        let full_control_changed = full_pixels
+            .chunks_exact(4)
+            .zip(full_repeat_pixels.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!(
+            "[model-publication-gpu-control] {}",
+            serde_json::json!({
+                "phase":phase,"camera_case":camera_case,"full_full_changed_pixels":full_control_changed,
+                "engine_frame_before":full_frame_time.frame_count,
+                "engine_frame_after":engine.frame_time().frame_count,
+                "engine_time_before":full_frame_time.time,"engine_time_after":engine.frame_time().time,
+            })
+        );
+        assert_eq!(
+            full_control_changed, 0,
+            "same-clock full/full GPU control: {phase}/{camera_case}"
+        );
+        view.rooms.set_visibility_reuse(true);
+        let cached = publish(view, engine);
+        let initial_profile = view.model_publication_profile();
+        assert_eq!(
+            full, cached,
+            "actual gates/materials/effects: {phase}/{camera_case}"
+        );
+        let cached_pixels = render(view, engine);
+        assert_eq!(
+            full_pixels, cached_pixels,
+            "same-clock actual GPU output: {phase}/{camera_case}"
+        );
+        let hit = publish(view, engine);
+        assert_eq!(
+            full, hit,
+            "memo-hit gates/materials/effects: {phase}/{camera_case}"
+        );
+        let hit_pixels = render(view, engine);
+        assert_eq!(
+            full_pixels, hit_pixels,
+            "memo-hit GPU output: {phase}/{camera_case}"
+        );
+        let counters = view.model_publication_profile().map(|profile| {
+                let full = full_profile.unwrap();
+                let initial = initial_profile.unwrap();
+                assert!(full.part_writes > 0 && full.writer_reuses == 0);
+                assert!(initial.part_writes > 0 && initial.writer_reuses == 0);
+                assert!(profile.writer_reuses > 0);
+                serde_json::json!({
+                    "full":{"part_writes":full.part_writes,"writer_reuses":full.writer_reuses,
+                        "scene_reused":full.scene_visibility_reused},
+                    "initial":{"part_writes":initial.part_writes,"writer_reuses":initial.writer_reuses,
+                        "scene_reused":initial.scene_visibility_reused},
+                    "hit":{"part_writes":profile.part_writes,"writer_reuses":profile.writer_reuses,
+                        "scene_reused":profile.scene_visibility_reused}})
+            });
+        let hidden_leaf = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            view.rooms
+                .hide_published_constant_leaf(scene)
+                .expect("real world constant leaf")
+        };
+        let repaired = publish(view, engine);
+        assert!(
+            engine
+                .scene_manager
+                .active_scene()
+                .unwrap()
+                .node(hidden_leaf)
+                .unwrap()
+                .visible,
+            "an external constant-leaf visibility flip must reenter and repair the writer"
+        );
+        assert_eq!(
+            full, repaired,
+            "external-hide repair: {phase}/{camera_case}"
+        );
+        if let Some(profile) = view.model_publication_profile() {
+            assert!(profile.part_writes > 0);
+        }
+        publication_checks.push(serde_json::json!({"phase":phase,"camera_case":camera_case,
+                "same_clock_gate_material_effect_parity":true,"gpu_changed_pixels":0,
+                "nonuniform_pixels":nonuniform_pixels,"bindings":full.as_array().unwrap().len(),
+                "external_leaf_hide_repaired":true,"profile":counters}));
+    };
     let probe_reach = (hi - lo).length() * 4. + 10.;
     let probes = [
         Vec3::X,
@@ -273,6 +552,9 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
             );
             assert_eq!(now_camera.cast_camera(from, movement, false), old_camera);
         }
+        for camera_case in 0..2 {
+            check_publication(&mut view, &mut engine, phase, camera_case);
+        }
         samples.push(
             serde_json::json!({"phase":phase,"walking_ms":walking.as_secs_f64()*1000.,
             "camera_ms":camera_time.as_secs_f64()*1000.,"pick_ms":pick_time.as_secs_f64()*1000.,
@@ -293,6 +575,22 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         view.client_collision_geometry(&engine).unwrap().meshes,
         geometry.meshes
     );
+    let publication_evidence = serde_json::json!({
+        "scope":"Actual existing resident WorldView and GO lifecycle; normal scene/pose/material update once per case, then isolated production room writer with frozen sibling owners; actual source world composition and exact render/render, full/full, full/memo/hit controls; generic SSAO/SSR/SSGI disabled by the production composition contract",
+        "size":[64,64],"cases":publication_checks,
+    });
+    if let Some(path) = std::env::var_os("MENILLA_VISIBILITY_EVIDENCE") {
+        let path = std::path::PathBuf::from(path);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap();
+        }
+        std::fs::write(
+            path,
+            serde_json::to_vec_pretty(&publication_evidence).unwrap(),
+        )
+        .unwrap();
+    }
+    eprintln!("[model-publication-parity] {publication_evidence}");
     eprintln!(
         "[collision-cache-actual] {}",
         serde_json::json!({"model":path,"display":display,

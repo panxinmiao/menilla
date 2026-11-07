@@ -27,7 +27,7 @@
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
-    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad",
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
     "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
@@ -124,5 +124,12 @@
       "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
   }
 }

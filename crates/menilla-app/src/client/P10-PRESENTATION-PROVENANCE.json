@@ -107,12 +107,12 @@
     "crates/menilla-world/src/effects/missile.rs": "cf1af2fcfc2c0fa6bbc6371bb82a5499eab8d00609061d583421b775ad631a61",
     "crates/menilla-world/src/effects/mod.rs": "9bf1ea6ffa64d346dbbca61d1e35dcfd20c87c5ea1f298c6e4493baf5709327b",
     "crates/menilla-world/src/effects/weapon_trail/mod.rs": "01363a4618c4392b558b6eb3a53d231d674ef0f9db8f199b971de5417cb27ffa",
-    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad",
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
     "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
     "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
-    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "c0c5e8ef31d4b4ce5331cf0694ecb1671c8d7d72d26a751bd9ed60248f6cc4e5",
+    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e",
     "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
     "crates/menilla-world/src/presentation/actors/locomotion.rs": "ed4654d8255931590f232620f7cd633fb660e0213972f2522b0b6f8e290a29a5",
@@ -223,5 +223,13 @@
       "crates/menilla-world/src/ui/timings.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
   }
 }

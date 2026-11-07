@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "278741f79ec0913b784f3da002ed98b53d067543",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/model_render/visibility.rs": "8afca6f0e2acabe73dba8e12cbda920cfd11b8144466fd2553ee4015847ad439",
+    "crates/benilla-world/src/doodad_anim/mod.rs": "c17d779e38c8fc6f2fbbc321981bb9d129980cf79761b9fdf9af60c3b44e9bc5"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/interior/visibility_reuse.rs": "3246c073b2e63d6ccb474915610158a45ff1c5da40a832d14a84f1b0fabb6dfd",
+    "crates/menilla-world/src/interior/visibility_reuse/tests.rs": "1ca82b9fd85e2121d6e673f303764e316447d5d5c1b9be0b794f06f7b453c523",
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
+    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e"
+  },
+  "scope": "Source scene-still/row-still reuse of completed part-writer outputs in Myth WorldRooms.",
+  "registration": {
+    "scene": "Actual query eye/rotation/unjittered clip/projection, local origin, resident generation, camera claim, exterior windows and PVS visible/interior-fog bits are compared by value. EyeLiquid and liquid_visited are not Model PieceVerdict inputs and do not invalidate this writer.",
+    "binding": "Existing GeometryFrame detects actual absolute root changes; no duplicate Affine snapshot. A completed gate vector/any/admission is reused only under still scene+geometry and identical live common gate fields. Registration, placement/groups, entity role, material admission replacement, bind_doodad/prop recipe and redress explicitly invalidate. Moving frames keep the full writer and do not save per-part memo data.",
+    "composition": "Classification and GroundShade.advance run before common gate comparison, including hidden roots/unsettled ramps. Alpha/fade/tint/fog/slot/shade changes reenter the full writer. Constant leaves still read actual node.visible and last successful publication; external flips or missing publications reenter and repair/retry the full writer. Animated material clocks/AfterAnimation publication keep running. Only unchanged gate Vec writes and identical admission map writes are skipped; pose-admission atomic, mixer, water/light and EffectPolicy stay live.",
+    "diagnostics": "ModelPublicationProfile exposes writer_reuses, part_writes and scene_visibility_reused. Test-only force-full toggle, gate/surface/effect snapshots and an actual constant-leaf hide permit strict same-clock comparison; no production setting or CVar."
+  },
+  "validation": {
+    "cpu": "Source VisibilityFrame comparison regressions retain camera/world transform, sealed windows, camera-own building, late PVS/fog/group, projection/origin/generation and newly bound part/reset behavior.",
+    "installed": "The retained actual-MPQ single-WorldView fixture checks four GO stages and two real camera poses. Each case advances the real scene/pose/material clocks once, then freezes sibling owners while exercising production WorldRooms.publish_models with dt=0. Real WorldView.compose establishes the source gamma/FXAA contract and disables unrelated generic SSAO/SSR/SSGI. All 8 render/render and 8 full/full controls have exactly 0 changed pixels; full/fresh-writer/hit PartGate, surface/EffectPolicy and exact GPU bytes match; external constant-leaf hides reenter and are repaired. Fine counters demonstrate full/fresh gate writes and actual subsequent whole-writer reuse."
+  },
+  "boundaries": "The existing source visibility kernel and broader source parity ledger retain their actual provenance. Reusing completed PartGate/admission writer outputs does not establish every upstream model-rendering behavior or complete-client performance. This fixture does not establish original-server interaction, audio playback, continuous OS-input feel, whole-map streaming or FPS.",
+  "initial_experiment_not_adopted": {
+    "scope": "Earlier pure-PieceVerdict memo lacked measured benefit; retained as an unaccepted experiment, not final performance evidence.",
+    "stationary_mean_model_publication_ms": [
+      2.9780766667,
+      3.0756720833
+    ],
+    "rotating_mean_model_publication_ms": [
+      2.92022375,
+      3.23090875
+    ],
+    "reason": "Cached a cheap outdoor predicate but retained the expensive writer loops; moving frames paid extra memo writes. Replaced with completed writer-output reuse; final measurement remains parent-owned."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/interior/visibility_reuse.rs",
+      "crates/menilla-world/src/interior/visibility_reuse/tests.rs",
+      "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
+  }
+}

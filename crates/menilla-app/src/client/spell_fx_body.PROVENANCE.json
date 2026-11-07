@@ -14,7 +14,7 @@
     "crates/menilla-world/src/presentation/actors/spell_body.rs": "5a3bac27a5b4e368781af30526ca365b4eb21b1a278248ffd5740c2e150a2625",
     "crates/menilla-app/src/native/locomotion_tests.rs": "d4783f97976ce489d01fe7bc6aa2d70e84d24259d6be7caf94976eb12c0a1652",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "0dbc4edcbe857a49d059dd6311d0a68edb4a7d3eeb4bd73ee12b456c1f85be3e",
-    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad"
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d"
   },
   "contracts": {
     "early": "Unique FX aura watcher prepares Begin/Reap/Release before actor driver. Whole kit procs are installed in source slot order at once; same occupied spell refresh/rebuild does not rearm or reorder nodes.",
@@ -40,5 +40,12 @@
       "crates/menilla-world/src/presentation/actors/spell_body.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
   }
 }

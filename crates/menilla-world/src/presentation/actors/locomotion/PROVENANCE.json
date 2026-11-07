@@ -45,7 +45,7 @@
     "crates/menilla-session/src/world/motion/remote.rs": "9c872ef0940360d5745a229dcf5fb6be4e514c3a662e13cd91e7cbd3c265eb39",
     "crates/menilla-session/src/world/motion/tests.rs": "4339e34242282c4081a8df9b0085a8b5178221f4fa2c54b56cfef5065ef558e5",
     "crates/menilla-world/src/presentation/actors/lod.rs": "35b453f05305ef1dbce60504d92d50b902dc57bf19f0353bf6b4a5b42c838bc8",
-    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad",
+    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
     "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
     "crates/menilla-world/src/runtime/actor_pose/native_events.rs": "d09bf8e1cf6f47ce5e12a49ddb5d169d77485a48db0f2c5630a6e64eb4346c7f",
     "crates/menilla-assets/src/billboard.rs": "ef99c13ecb31c2ed9ffc8e486773ba4f96d04551bfe4240920cacb7e0322b931"
@@ -133,5 +133,12 @@
       "crates/menilla-world/src/runtime/source_body_facing.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p11_visibility_delta": {
+    "manifest": "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "note": "Current writer-reuse digests; historical acceptance keeps its original scope."
   }
 }
