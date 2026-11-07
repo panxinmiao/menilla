@@ -1,0 +1,84 @@
+{
+  "schema": 1,
+  "baseline": "278741f79ec0913b784f3da002ed98b53d067543",
+  "reason": "Four existing include_str compile-time source oracles were hidden by the broad fixture ignore rule and absent from a fresh worktree.",
+  "scope": "Only these four numerical/source-derived JSON fixtures are retained. No installed game assets, credentials or player state.",
+  "license": "MIT OR Apache-2.0; historical source identities remain unchanged, including the Bevy 0.18.1 numeric/event oracle.",
+  "files": {
+    "crates/menilla-world/tests/fixtures/recursive_particles/reference.json": {
+      "sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7",
+      "bytes": 1645834,
+      "historical_source": {
+        "upstream_commit": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+        "source_hashes": {
+          "crates/benilla-world/src/particles.rs": "404b849883f2daedc66ee8fba49d7d0669d976465bb1c36138517b86f7ee8a2e",
+          "crates/benilla-world/src/particles/sim.rs": "0bca7a82bc43a5a0c1b669faed2b36b9fffcc9afae5ca1eae47cfc3574fb8427",
+          "crates/benilla-world/src/particles/emit.rs": "4fe87612257c11f40c2cdeb641013df0ba938653e207cb4a9a8e7d20506757eb",
+          "crates/benilla-formats/src/particles.rs": "49eb94afbd284ad178ca1b477ba449494e94c7c4d8b40f4988248c8b49f8921f",
+          "crates/benilla-formats/src/emit_timing.rs": "071f7f431fb7808ca4c3f31b7425ef6a56b4edeee3a241d77de5034b0cf66732",
+          "crates/benilla-assets/src/coords.rs": "57dfea0e5b9f16a438b9434eeccab292f56a839b30a2dd7a380dd69d080b202b"
+        }
+      }
+    },
+    "crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json": {
+      "sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba",
+      "bytes": 165484,
+      "historical_source": {
+        "source": {
+          "crate": "bevy_animation",
+          "version": "0.18.1",
+          "license": "MIT OR Apache-2.0",
+          "source_files": [
+            {
+              "path": "src/transition.rs",
+              "frozen": "bevy_animation-0.18.1__src__transition.rs",
+              "sha256": "ec6b2af49f41d8ed42971896c3c18541c8a877fd97737f3027d059fa36064c84"
+            },
+            {
+              "path": "src/lib.rs",
+              "frozen": "bevy_animation-0.18.1__src__lib.rs",
+              "sha256": "04d4468b039918614023cfb36351423c293917432a50b898f6ca7041f6a80359"
+            }
+          ]
+        }
+      }
+    },
+    "tests/fixtures/equipment_animation/source-flex.json": {
+      "sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e",
+      "bytes": 195925,
+      "historical_source": {
+        "pin": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+        "path": "crates/benilla-app/src/ranged_flex.rs",
+        "sha256": "3abb1bd89e97d7948de4fe8c7ab66f68951f71181c60dc6c4ec40a91e9cf87cf",
+        "scope": "Exact source selection/remap/rate expressions; ECS lookups explicit, continue -> return None. Does not assert GPU pose/event delivery."
+      }
+    },
+    "tests/fixtures/footstep_audio/source-selector.json": {
+      "sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374",
+      "bytes": 20222,
+      "historical_source": {
+        "pin": "7a403d0506fc4958f9aedb1f358d8032e3720240",
+        "sources": [
+          {
+            "path": "crates/benilla-app/src/sound/footsteps.rs",
+            "sha256_git_blob": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369"
+          },
+          {
+            "path": "crates/benilla-app/src/entities/collision_height.rs",
+            "sha256_git_blob": "9846126ef09d61661f7229b4fdf51efd904abed498ef17d6b4ec2b9255848be1"
+          },
+          {
+            "path": "crates/benilla-app/src/player/swim.rs",
+            "sha256_git_blob": "11b09425353f14cb898fbf6a90a772d3a38b7166153aedbf22ee634f04430396"
+          },
+          {
+            "path": "crates/benilla-app/src/sound/zone.rs",
+            "sha256_git_blob": "20a41c115816f6fdfa258f49b84d860bd1543081df06e284366d0e05a354c313"
+          }
+        ],
+        "scope": "Original prism_scale, swim threshold, depth gate, kit match and FadeIn gain. ECS inputs explicit; continue->return None only."
+      }
+    }
+  },
+  "validation": "Independent complete JSON/source-hash audit; isolated optimized build uses the identical four raw byte digests. Current test results are recorded by the delivery manifest."
+}

@@ -10,3 +10,9 @@ third_party/kira/** -text
 
 # The vendored wgpu-hal tree is the registry crate byte for byte (one CRLF file stays CRLF).
 third_party/wgpu-hal/** -text
+
+# Source-derived numeric oracle snapshots retain their recorded raw byte digests.
+crates/menilla-world/tests/fixtures/recursive_particles/reference.json -text
+crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json -text
+tests/fixtures/equipment_animation/source-flex.json -text
+tests/fixtures/footstep_audio/source-selector.json -text
