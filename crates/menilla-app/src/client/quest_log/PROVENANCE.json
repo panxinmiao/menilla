@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P9 source quest-template owner, canonical quest-log getters, slot watcher subsequence, packet toasts/callbacks, monotonic server wall clock, carry and persistent raw-answer questcache. QuestGiver/share/chat-lines and global ingress/lifecycle merge remain separate owners.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_quest_log.rs": "d74a0898d71b6d9078b9854cea4d85bc9db3a506a9bb285d1f755cf3d2f33d6a",
+    "crates/benilla-app/src/ui_quest_log/live.rs": "635b676f6fdb6e574ed946357963ec36ad85ef4972122743c40dffaf4f459371",
+    "crates/benilla-app/src/net.rs": "e46549c883480a42c552641702a81bcdac87d1d2c1e89569a9ee2265226da538",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/script_calls/engine.rs": "5878d63effdc910d4e305adb3b51fff632464b13c3c67814572fdd837e6a4590",
+    "crates/benilla-app/src/ui_items/feed.rs": "516d7b13921c93f0bee7c37771ffb9c09bcdbd808a5ddc27cf420bff44508455",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/ui_quest/mod.rs": "fc6b8d48322a5707c0258c1a92f477c1503334ea4f4a2528abd5ebd72d5e4255",
+    "crates/benilla-app/src/lanes.rs": "7a9271fddea0424d7f113fd8f0cd160afe19476c7cd6d02da7c05b401c6be772",
+    "crates/benilla-app/src/ui_script/mod.rs": "167d5c40735bd7f80d1d95b2bee1410ff308a56d41c59cd027ff34572be5e4cc",
+    "crates/benilla-app/src/vm_pass.rs": "b070d269a734a74f9028b4464bf7d76e00f7f7e42407aa835de22aef4526c970",
+    "crates/benilla-ui/src/script/quest_log.rs": "5b58583b70ba87a24c235817164ecb87becea7d4717144a954a4c3b2b2eaf344",
+    "crates/benilla-ui/src/script/quest_live.rs": "9e5446c7c3e68ccb6ab5f70031e6a586fae19ca9fb57e7f41df28fb1314f4739",
+    "crates/benilla-ui/src/script/quest.rs": "a0626b7ac79c619c6aa2fdbb36e47abbf377a83c092a350e0c758934474e2140"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/quest_log.rs": "da540d9b1a83bb596ddc8d3779372cd50a9784067b6f1cc9b323e948b2bcbdc1",
+    "crates/menilla-app/src/client/quest_log_host.rs": "4f8ba82a8d049aad28836746541374952f020b1189947304aea3f3e9e51dd7b6",
+    "crates/menilla-app/src/client/quest_log/clock.rs": "3bdd92bdb6ab9bbecef0aed16fbd9c6642d385e250fa4f7cfe7496b3d131ec98",
+    "crates/menilla-app/src/client/quest_log/live.rs": "7ec5e3719d9a862373903f8746e885e8b20de9261fbeedcc7ec189404feb34ca",
+    "crates/menilla-app/src/client/quest_log/net.rs": "2e6cbc9d87ee49ab2a114d89e5e4f2c73c67759b1e8336582bc0daaa2d8bf2c2",
+    "crates/menilla-app/src/client/quest_log/records.rs": "551fa2cf5708014618595f3fa8aa3af0d8f6e4e98e311a963f62c61f5a4b2e9d",
+    "crates/menilla-app/src/client/quest_log/store.rs": "a4ff92d433f4523743fe79270577dc181c3476dc622d4b103291c2b8a7df3c43",
+    "crates/menilla-app/src/client/quest_log/store_codec.rs": "43193a9af53d534b2e736a927d8df31fa0902d8d3e8b35f688efa8943cc61ae5",
+    "crates/menilla-app/src/client/quest_log/tests.rs": "ff37f35557bb56f41327250920635b25ca02e5383e23396700c2b4c75c6d9814",
+    "crates/menilla-app/src/client/quest_log/watch.rs": "c484c3ffb2b3214c443798e9fc99b69bd3e27164e9d477077393118964a53c06"
+  },
+  "adaptation": [
+    "QuestLog owns the only QueryCache<u32,QuestTemplate>, shared with questgiver/refusal/accepted/completed line lookups. Empty titles refuse source nodes and never become records. Template filing and queued VM landing precede deferred item-add callbacks, in original handler order. Every log event uses the existing shared group::stamp clock; the root merge pays this owner before later packet debts and after UI tick.",
+    "ObjectWorld remains the only descriptor store. The twenty slots and coinage, inventory::count_of QUEST_ITEMS (including bank), faction standing, NameCache and GameObjectTemplates names and npc_text macros are borrowed at the actual getter or packet place. No quest progression, grants, money changes or quest-slot writes are predicted.",
+    "The slot watcher retains unchanged-first-visited-dword placement, the state high byte, quest acceptance on initial id or FAIL clear, per-slot UPDATE_LFG_TYPES, and one log rebuild per moved block. Existing inventory item watchers retain their original quest_item_changed positions; found ItemCallback::QuestLog answers only flush the shared VM pending refires.",
+    "QuestStoreFile uses source WdbFile raw SMSG_QUEST_QUERY_RESPONSE bytes with tag 0x57515354, build/locale/realm validation, live-record priority, ten-second virtual-clock save checks and state-folder guarded writes. Refused templates are omitted, realm changes flush then clear; no installation file or synthetic template serialization is written.",
+    "QuestLogCarry is folded after the dying VM shutdown and seeded before stock world files. Reload/worldport callbacks free without deleting saved templates or in-flight asks; a world-session exit forgets folds, while only disconnect clears pending asks and the remaining session log state. Root owns these exact lifecycle calls.",
+    "The source ServerWallClock is retained with monotonic Instant samples and the local==server zero-offset arm, separate from sky GameTime. QueryTime sends at each world-enter quest-log leg and hourly only after seating. It does not use local time as an authoritative server deadline.",
+    "All toast keys in this owner are source Info rows; strings::fill supplies localized arguments, the message row is queued to the real audio consumer, and QUEST_WATCH_UPDATE follows except for an empty-end-text completion. QuestGiver accepted/reward/chat lines are delegated to its unique owner."
+  ],
+  "remaining_boundaries": [
+    "Source shared benilla-ui retains row sorting, selection, folds, watches, quest timers and their expiry latches. QuestGiver owns LatchRefreshes and marker reasks; this owner does not add another epoch.",
+    "Host root supplies actual ordered packet, field, world-enter, no-VM/drop and shutdown integration. Full questgiver, share/party, live server, map marker rendering and real native interaction acceptance require their own gates. No automatic login or original service operation is performed by this adapter."
+  ],
+  "validation": "Owner formatted and statically reviewed with six meaningful CPU regressions added. Central root compilation/integration tests own the final verification result.",
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/quest_log.rs",
+      "crates/menilla-app/src/client/quest_log/clock.rs",
+      "crates/menilla-app/src/client/quest_log/live.rs",
+      "crates/menilla-app/src/client/quest_log/net.rs",
+      "crates/menilla-app/src/client/quest_log/records.rs",
+      "crates/menilla-app/src/client/quest_log/store.rs",
+      "crates/menilla-app/src/client/quest_log/store_codec.rs",
+      "crates/menilla-app/src/client/quest_log/tests.rs",
+      "crates/menilla-app/src/client/quest_log/watch.rs",
+      "crates/menilla-app/src/client/quest_log_host.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  }
+}

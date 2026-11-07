@@ -200,12 +200,16 @@ platform authority. Use one scoped `menilla-world --no-default-features --featur
 ui,audio --lib` check after composition; Native pixels and actual Web readiness
 remain separate acceptance steps.
 
-## Current P8 service scope
+## Current P8/P9 service scope
 
 The Myth client now adapts ordinary GameObject use/locks, NPC interaction,
 gossip and merchant buy/sell/buyback/repair owners.
+The client also provides questgiver/log/progress/sharing/status and original M2 marker bindings.
 The ignored real socket case requires an explicit `MENILLA_LIVE_IDENTITY` opt-in.
 Ordinary app `--include-ignored` gates must add
 `--skip installed_live_local_service_workflow`, alongside the existing
 `--skip installed_native_glue_cover_world_and_logout_use_one_presentation_loop`
 full-map GPU exclusion.
+CPU gates also skip
+`installed_quest_marker_m2s_follow_actual_actor_anchors_and_reach_gpu_pixels`;
+run that bounded original-M2 GPU fixture separately with `MYTH_WOW_DATA`.

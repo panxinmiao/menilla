@@ -56,6 +56,17 @@ mod npc_session;
 mod npc_text;
 pub mod policy;
 mod query_cache;
+mod quest_giver;
+mod quest_giver_host;
+#[cfg(test)]
+mod quest_giver_integration_tests;
+#[cfg(test)]
+mod quest_integration_tests;
+mod quest_log;
+mod quest_log_host;
+mod quest_markers;
+mod quest_query_host;
+mod quest_share;
 pub mod realmlist;
 mod relation_host;
 mod relation_watch;
@@ -221,6 +232,7 @@ pub struct NativeSession {
     pending_glue_load: Option<GlueScreen>,
     creature_file: names_store::CreatureStoreFile,
     gameobject_file: gameobjects::store::GameObjectStoreFile,
+    quest_file: quest_log::store::QuestStoreFile,
     name_lane: Vec<(u64, relation_host::FieldNotice)>,
     reputation_lane: Vec<(u64, reputation_host::ReputationNotice)>,
     group_lane: Vec<GroupDebt>,
@@ -284,6 +296,7 @@ impl NativeSession {
         let creature_file = names_store::CreatureStoreFile::new(store.clone(), chain.locale());
         let gameobject_file =
             gameobjects::store::GameObjectStoreFile::new(store.clone(), chain.locale());
+        let quest_file = quest_log::store::QuestStoreFile::new(store.clone(), chain.locale());
         manager.set_notices(
             GlueNotice::ALL
                 .map(|notice| NoticeState::from_cvar(cvars.get(notice.cvar()).unwrap_or("0"))),
@@ -316,6 +329,13 @@ impl NativeSession {
             casting_items: Default::default(),
             gameobjects: Default::default(),
             quest_statuses: Default::default(),
+            quest_queries: Default::default(),
+            quest_relations_changed: false,
+            quest_log: Default::default(),
+            quest_giver: Default::default(),
+            quest_share: Default::default(),
+            quest_lines: Default::default(),
+            ui_frame: 0,
             gossip: Default::default(),
             world_states: Default::default(),
             merchant: Default::default(),
@@ -376,6 +396,7 @@ impl NativeSession {
             pending_glue_load: None,
             creature_file,
             gameobject_file,
+            quest_file,
             name_lane: Vec::new(),
             reputation_lane: Vec::new(),
             group_lane: Vec::new(),
@@ -550,6 +571,9 @@ impl NativeSession {
                 .errors
                 .push(format!("save creature cache: {error:#}"));
         }
+        if let Err(error) = self.quest_file.flush(&self.shared.borrow().quest_log) {
+            output.errors.push(format!("save quest cache: {error:#}"));
+        }
         if let Err(error) = self
             .gameobject_file
             .flush(&self.shared.borrow().gameobjects)
@@ -616,6 +640,7 @@ impl NativeSession {
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 host.seed_inventory_vm(script, false);
+                host.seed_quest_log_vm(script);
                 script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
                 if let (Some(record), Some(character)) = (&record, &character) {
@@ -816,6 +841,7 @@ impl NativeSession {
         }
         self.names_watch.clear();
         self.shared.borrow_mut().positions.clear_session();
+        self.shared.borrow_mut().quest_queries.reset();
         if let Some(mut ui) = self.world_ui.take() {
             if self.arrived {
                 ui.script.push_sound_suppression();
@@ -854,6 +880,10 @@ impl NativeSession {
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.shared.borrow_mut().names.free_store_callbacks();
         self.shared.borrow_mut().gameobjects.free_store_callbacks();
+        self.shared.borrow_mut().quest_log.free_store_callbacks();
+        self.shared.borrow_mut().quest_log.forget_folds();
+        self.shared.borrow_mut().quest_lines.free_store_callbacks();
+        self.shared.borrow_mut().quest_share.free_store_callbacks();
         self.shared.borrow_mut().loot.free_store_callbacks();
         // This is a character/session exit, including kept-link LoggedOut
         // (source net::session::disconnect), never a UI-only reload/worldport.
@@ -1007,6 +1037,10 @@ impl NativeSession {
     ) -> Result<SessionFrame> {
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
         self.ui_clock.borrow_mut().begin_frame(ui_frame);
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.ui_frame = shared.ui_frame.wrapping_add(1);
+        }
         self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
         let outdoors = bindings.caster_outdoors(&self.shared.borrow().objects);
         if let Some(outdoors) = outdoors {
@@ -1020,6 +1054,12 @@ impl NativeSession {
         // identity is the raw roster's pending pick, not a stale player snapshot
         // or GlueMgr's filtered/displayed roster.
         if let Some((realm, _)) = self.cache_identity.identity() {
+            if let Err(error) = self
+                .quest_file
+                .load_realm(&realm, &mut self.shared.borrow_mut().quest_log)
+            {
+                output.errors.push(format!("load quest cache: {error:#}"));
+            }
             if let Err(error) = self
                 .gameobject_file
                 .load_realm(&realm, &mut self.shared.borrow_mut().gameobjects)
@@ -1041,6 +1081,9 @@ impl NativeSession {
             output
                 .errors
                 .push(format!("save creature cache: {error:#}"));
+        }
+        if let Err(error) = self.quest_file.tick(dt, &self.shared.borrow().quest_log) {
+            output.errors.push(format!("save quest cache: {error:#}"));
         }
         if let Err(error) = self
             .gameobject_file
@@ -1294,6 +1337,10 @@ impl NativeSession {
                 shared.auto_loot.0 = false;
                 shared.gossip.clear_session();
                 shared.quest_statuses.clear_session();
+                shared.quest_giver.clear_session();
+                shared.quest_share.clear_session();
+                shared.quest_lines.free_store_callbacks();
+                shared.quest_queries.reset();
                 shared.interaction_guid = None;
             }
             let loot_handled = loot::handles_event(event);
@@ -1305,6 +1352,7 @@ impl NativeSession {
             }
             let saved_name = self.creature_file.keep_answer(event);
             let saved_go = self.gameobject_file.keep_answer(event);
+            let saved_quest = self.quest_file.keep_answer(event);
             let name_debts = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState { names, objects, .. } = &mut *shared;
@@ -1319,7 +1367,17 @@ impl NativeSession {
                     self.deliver_name_debt(debt, bindings, &mut output);
                 }
             }
+            let quest_log_handled = ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                .quest_log_net_event(event, self.world_ui.as_ref().map(|ui| &ui.script));
+            let quest_giver_handled = quest_giver_host::handles(event);
+            if quest_giver_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::QuestGiver(event.clone()),
+                ));
+            }
             let reputation_handled = self.reputation_event(event, bindings, &mut output);
+            self.shared.borrow_mut().quest_relations_changed |= reputation_handled;
             let group_debts = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1328,10 +1386,15 @@ impl NativeSession {
                     objects,
                     names,
                     commands,
+                    quest_relations_changed,
                     ..
                 } = &mut *shared;
                 let debts = group.event(event, objects, names, objects.self_guid(), commands);
-                *group_roster = group::GroupRoster::of(group);
+                let roster = group::GroupRoster::of(group);
+                if *group_roster != roster {
+                    *group_roster = roster;
+                    *quest_relations_changed = true;
+                }
                 debts
             };
             let group_handled = group_debts.is_some();
@@ -1467,10 +1530,13 @@ impl NativeSession {
                 && !quest_status_handled
                 && !merchant_handled
                 && !gossip_handled
+                && !quest_log_handled
+                && !quest_giver_handled
                 && !inventory_handled
                 && !loot_handled
                 && !saved_name
                 && !saved_go
+                && !saved_quest
                 && !matches!(
                     event,
                     SessionEvent::Connected { .. }
@@ -1488,6 +1554,7 @@ impl NativeSession {
             }
             let notices = notices.unwrap_or_default();
             for notice in &notices {
+                self.shared.borrow_mut().quest_queries.notice(notice);
                 {
                     let mut shared = self.shared.borrow_mut();
                     let SharedState {
@@ -1521,6 +1588,19 @@ impl NativeSession {
                     self.seat_selection_lifetime();
                 }
                 let mut combat_places = self.combat_object_notice(notice);
+                {
+                    let s = self.shared.borrow();
+                    combat_places.extend(
+                        quest_log::watch::notice(notice, &s.objects)
+                            .into_iter()
+                            .map(|p| {
+                                (
+                                    (p.range, p.object),
+                                    relation_host::FieldNotice::QuestLog(p.notice),
+                                )
+                            }),
+                    );
+                }
                 {
                     let shared = self.shared.borrow();
                     if let Some(n) = merchant::net::field_notice(notice, &shared.objects) {
@@ -1608,6 +1688,7 @@ impl NativeSession {
                     );
                 }
                 if let ObjectNotice::SelfArrival(guid) = notice {
+                    self.shared.borrow_mut().quest_relations_changed = true;
                     self.shared.borrow_mut().objects.arrive(*guid);
                     let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
                     if claimed
@@ -1655,6 +1736,8 @@ impl NativeSession {
                         });
                         ui.script
                             .hosted(&mut ui.host, |s| s.fire_world_enter_bags());
+                        self.shared.borrow_mut().quest_giver.world_enter();
+                        ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
                         ui.script.host_out(|s| ui.host.merchant_world_enter(s));
                         let after = bindings.after_world_enter_events(*guid, ui);
                         ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
@@ -1676,6 +1759,9 @@ impl NativeSession {
                             output.unbound_arrivals.push(*guid);
                         }
                     } else {
+                        self.shared.borrow_mut().quest_giver.world_enter();
+                        ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                            .quest_log_world_enter_without_vm();
                         self.shared.borrow_mut().merchant.settle_world_reset();
                     }
                 } else {
@@ -1815,10 +1901,22 @@ impl NativeSession {
                             .host_out(|script| ui.host.replay_cooldowns(script, Some(at)));
                         ui.script
                             .host_out(|script| ui.host.signal_loot_until(script, Some(at)));
+                        ui.script
+                            .host_out(|script| ui.host.sign_quest_log_until(script, Some(at)));
                     }
                     benilla_ui::script::origin::within(
                         benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                         || match debt {
+                            N::QuestGiver(event) => {
+                                if let Some(ui) = &mut self.world_ui {
+                                    ui.script.host_out(|s| {
+                                        ui.host.quest_giver_event_here(s, &event);
+                                    });
+                                } else {
+                                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                        .quest_giver_event_without_vm(&event);
+                                }
+                            }
                             N::Combat(n) => self.deliver_combat_notice(n),
                             N::Merchant(n) => {
                                 if let Some(ui) = &mut self.world_ui {
@@ -1835,6 +1933,13 @@ impl NativeSession {
                                         }
                                         merchant::Notice::Unlock(guid) => {
                                             self.shared.borrow_mut().inventory.locks.remove(&guid);
+                                        }
+                                        merchant::Notice::Bought { entry, count } => {
+                                            ClientHost::new(
+                                                self.shared.clone(),
+                                                self.catalogs.clone(),
+                                            )
+                                            .quest_item_bought_without_vm(entry, count);
                                         }
                                         _ => {}
                                     }
@@ -1927,11 +2032,17 @@ impl NativeSession {
                         .host_out(|script| ui.host.replay_cooldowns(script, None));
                     ui.script
                         .host_out(|script| ui.host.signal_loot_until(script, None));
+                    ui.script
+                        .host_out(|script| ui.host.sign_quest_log_until(script, None));
+                } else {
+                    self.shared.borrow_mut().quest_log.drop_events();
                 }
             }
         }
         // Source game_time::tick_game_time follows net ingress in WorldStage::Net,
         // before movement callbacks and the actual interface OnUpdate walk.
+        ClientHost::new(self.shared.clone(), self.catalogs.clone())
+            .quest_log_clock_tick(self.state == ClientState::InWorld);
         if self.state == ClientState::InWorld {
             self.shared.borrow_mut().game_time.tick_frame(
                 ui_frame.delta.as_secs_f32(),
@@ -2030,12 +2141,16 @@ impl NativeSession {
                     &mut self.account_files.borrow_mut(),
                 ));
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
+            ui.script
+                .host_out(|script| ui.host.sign_quest_log_until(script, None));
             ui.host.inventory_copy_suffix(&ui.script);
+            ui.host.fold_quest_log_vm(&ui.script);
             ui.script
                 .host_out(|script| ui.host.refresh_action_usable(script, true));
             output.errors.extend(ui.errors.iter().cloned());
             output.errors.extend(ui.script.errors());
         }
+        ClientHost::new(self.shared.clone(), self.catalogs.clone()).quest_query_frame();
         if self.state == ClientState::InWorld {
             output.errors.extend(self.account_data.borrow_mut().tick(
                 std::time::Instant::now(),

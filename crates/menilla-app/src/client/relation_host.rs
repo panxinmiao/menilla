@@ -15,6 +15,7 @@ pub(super) enum FieldNotice {
     Inventory(super::inventory::Notice),
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
+    QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
     Field(FieldNotice),
@@ -27,6 +28,7 @@ pub(super) enum PacketNotice {
     LootEvent(benilla_protocol::SessionEvent),
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
+    QuestGiver(benilla_protocol::SessionEvent),
 }
 impl NativeSession {
     pub(super) fn deliver_field_notice(
@@ -36,6 +38,15 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::QuestLog(n) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.quest_log_field_here(s, n));
+                } else if let super::quest_log::watch::Notice::Accepted(id) = n {
+                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .quest_accepted_without_vm(id);
+                }
+                return;
+            }
             FieldNotice::Merchant(n) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script

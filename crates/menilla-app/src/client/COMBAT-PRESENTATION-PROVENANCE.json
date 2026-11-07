@@ -18,7 +18,7 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_presentation.rs": "f1be67e6fa6ea8723a462b2d0e2204afce7d45638270ac4e6b03107c923aad29",
-    "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
+    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4",
     "crates/menilla-world/src/presentation/actors/combat.rs": "e60256aebdfc1256f593052cf33a8473e53d113b3b332f92dff1f77ef8fe5608",
     "crates/menilla-world/src/presentation/actors/world.rs": "eec08dae60593147712909404235f563edd03a2169307a632b18beb7efe6c2b8",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f"
@@ -76,5 +76,12 @@
       "crates/menilla-world/src/runtime/source_creature_animation.rs"
     ],
     "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

@@ -32,7 +32,7 @@
     "crates/menilla-app/src/client/gameobjects.rs": "7729b3eed311ccafb2222fe4c729cf8e48d0503bfac7f5455e75ff86388773cf",
     "crates/menilla-app/src/client/gameobjects/action.rs": "4984d4f5912920da6b6320622ddd3d7c5574078f288cc44710dde984de1498af",
     "crates/menilla-app/src/client/gameobjects/lock.rs": "c6f1cecbaa6f590bcd21b078166157e70cc833afb4143f0f45842a66352cef1a",
-    "crates/menilla-app/src/client/gameobjects/npc.rs": "f761abdd96600749e64f5d32faa35d78367245230da08f32af790122d80e2dbe",
+    "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
     "crates/menilla-app/src/client/gameobjects/store.rs": "ca54cd379152ee732aa98690d60f9d0cb9d9f3dc3ac68fb0d353d890eacc46ef",
     "crates/menilla-app/src/client/gameobjects/store_codec.rs": "4439c15d5bae254e4318492ba91b3125777bfaba452907aeeba40e83cc39185b",
     "crates/menilla-app/src/client/gameobjects/strategy.rs": "b920415b1b251eb2b0307a9ce8b5e3f6e54ba77b064ba3637f54aa7de40d3d15",
@@ -98,5 +98,12 @@
       "crates/menilla-app/src/client/world_input.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/gameobjects/npc.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

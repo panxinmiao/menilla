@@ -1,0 +1,70 @@
+{
+  "source_repository": "https://github.com/samwhosung/benilla",
+  "source_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "baseline": "57008f70606316f6af73a4b9e37e3d3f6db16991",
+  "myth_revision": "d3990c54d01439a30851be36371e82b54335457c",
+  "scope": "P9 source questgiver query lifecycle, sole QuestStatuses epoch and actual overhead M2/attachment/pose presentation on the existing native Myth world.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/quest_markers/query.rs": "e9eec47731b1d4d375b57bc606c203e33ecb1f267d9762a1a0e5bebe9a98bb70",
+    "crates/benilla-app/src/quest_markers/mod.rs": "143b621a24763bb26e6806f59f6801b1a92cbcade26230224882c322cd4feab7",
+    "crates/benilla-app/src/entities.rs": "3a6f0c88bd0228195a1e2f769d51d5c6c615846dd3d37b66892e4230653c91d6",
+    "crates/benilla-app/src/ui_quest/mod.rs": "fc6b8d48322a5707c0258c1a92f477c1503334ea4f4a2528abd5ebd72d5e4255",
+    "crates/benilla-app/src/ui_quest/net.rs": "1192f910e2648435eac69bceec7fdfc0307655809c13dbe59ebbf2c505085098",
+    "crates/benilla-app/src/target/relations.rs": "6b5cacdc28c973384c76bfd1899177147f8b4b0ded24b4235037f68ab09fddde",
+    "crates/benilla-app/src/target/died.rs": "99a5505fc2fee22d8f071bc3ec8d918f6a712ed0b515fdaf7e5ac45d6f7d1f5a",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/ui_party/net.rs": "aba7e1b3ab37160e34714b89aa5f54f21f4f94f8e84214f37a347aa7748bf5f9",
+    "crates/benilla-assets/src/model.rs": "68121fe64ec35343a72ad25c2ca513201e7cd035ba70ce66a1a238280c74e851",
+    "crates/benilla-world/src/billboard.rs": "0d4c372c9103b8d5c3941111dc96c9d5deb22ae4d77877b774e270120035966e",
+    "crates/benilla-world/src/doodad_anim/mod.rs": "c17d779e38c8fc6f2fbbc321981bb9d129980cf79761b9fdf9af60c3b44e9bc5",
+    "crates/benilla-formats/src/models/types.rs": "982ce968a025b7e812e97e2b476ae38e5c456c34f87f556c4364b88ac6c0ebf0"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/quest_markers.rs": "bec64d16231395b61e120bea1be04af224a5b711edd989bfaabdb358b121a888",
+    "crates/menilla-app/src/client/quest_markers/tests.rs": "3df03ea41128a4fc4e6ef37ca46ddaacf5c0080e0b4d2d09db80f5007e45028f",
+    "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
+    "crates/menilla-app/src/native/quest_markers.rs": "946d5e3295f3df2af6e1617be8a6cb843e6ec80758fa5a6ab370c8365d4cfdc0",
+    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4",
+    "crates/menilla-world/src/presentation/actors/quest_markers.rs": "d90dfdce37cb3517f745561e32c5e9791fd13066bf02ea6cec778debf5d20448"
+  },
+  "contracts": [
+    "QuestStatuses remains the sole mutable answer owner. Queries retains only AskKey, allocation identity, dirty notice GUIDs and sweep edge memory, borrowing canonical ObjectWorld/LiveRelations. A reused GUID with a new allocation is a new judgement.",
+    "The regular pass runs after Net and VM End. Source FNV generation folds level/player-flags/money/nonempty quest rows/skill value words/equipment-and-bag GUIDs, XORed with the wrapping sum of QuestGiver and LatchRefreshes epochs. Health is not folded. Revive or a known self faction change performs a full sweep; a cold faction arrival does not.",
+    "UNIT only: hostile/hated tears down quest and flight status; friendly AskKey/full changes tear down before service re-gating. Quest queries occur on per-unit or light sweep, taxi only per-unit/full. GameObjects query only on sweeps, with flag0x4 and reaction above1 or unresolved; their answers never become markers. Players are excluded from the query walk.",
+    "Death exposes a synchronous light sweep after actual loot release and before cast cancellation; it never asks taxi. Existing ReputationDebt::QuestGiverReask and GroupEffect::QuestReask must bump this sole epoch at their original source points, not be replaced by generic relation invalidation.",
+    "Visual statuses map 1 Grey!,3 Grey?,4 LTBlue?,5 Gold!,6/7 Gold?,0/2/other none. Only a real unknown taxi-node status can supply Green! when no quest model exists. None is not false. Quest-over-taxi priority is the pinned upstream documented deviation.",
+    "Attach to the actual decoded body bone/offset at29 only when a real mount visual exists and authors29, otherwise18, otherwise invisible. There is no bbox/namepoint fallback. No-anchor is latched. A dead seat or changed readable body/slot rebuilds the whole instance; unreadable anchors do not churn it.",
+    "Counter-scale 1/L reads the actual same-frame attach basis once and skips the write at exact1. The pinned upstream settled-transform deviation is retained; this is not a distance clamp.",
+    "Plain ! uses the shared raw-source EquipmentPose kernel. Low0/raised190 loops rearm only on name/plate shown edges. Question cards sample parsed Billboard.seq_translations with wrapping u32 millisecond arm, pivot/bob before cylindrical camera facing, and a separate global-scale pulse anchor. MarkerPose alone writes the palette; imported global/facing writers are removed rather than applied twice.",
+    "Native presentation uses the existing scene, camera, world-light bindings and source scene clock. Clear removes real subtrees before releasing model leases, is safe after scene removal, and detects changed scene handles. No second composer, fake marker geometry/text, upstream-format edit, MPQ write or socket mutation is introduced."
+  ],
+  "validation": {
+    "format": "Explicit owned Rust files formatted by rustfmt 1.98.1, edition2021, skip_children=true.",
+    "cpu": "This predates final native renderer/GPU wiring and is not later-tree acceptance.",
+    "world": "Two actual Scene behavior tests under presentation::actors::quest_markers::tests are provided; central execution pending.",
+    "gpu": "Ignored native::quest_markers::tests::installed_quest_marker_m2s_follow_actual_actor_anchors_and_reach_gpu_pixels reads actual Human/TalkToMe M2s from MYTH_WOW_DATA, one canonical ObjectWorld and a real actor bone at source scale2. It compares !/?/controlled-name-edge raised pixels and writes WORK/outputs/quest-markers PNG/JSON. Root execution pending.",
+    "full_client_complete": false
+  },
+  "remaining_boundaries": [
+    "Native overhead name and V-plate owners are unbound; production therefore selects low animation. Raised190 is implemented for truthful owner inputs; a controlled GPU input does not prove native name integration.",
+    "Native mount children are unbound. Production has no real mount visual and therefore uses18;29 selection is implemented from authored attachment tables without claiming mounted actor rendering.",
+    "Taxi/FlightMasterStatus remains unbound. Teardown exposes ClearFlightMaster and actual TaxiNodeStatusQuery; production flight_known=None never displays a guessed green marker.",
+    "Optional source tracing and complete taxi/nameplate/quest gameplay acceptance remain separate. Headless CPU/GPU is not external live quest progress, OS-input or full-client acceptance.",
+    "Pinned query itself folds equipment/bag GUIDs instead of the reference ITEM move watch, and keys per-unit service/faction. No extra guessed container/charm/duel refresh trigger is added."
+  ],
+  "root_composition": "Root owns quest_query_host, Shared fields, notice delivery, source event debts/epochs, VM/no-VM death placement and native fields/call sites; their digests belong to the P9 composition manifest.",
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/gameobjects/npc.rs",
+      "crates/menilla-app/src/client/quest_markers.rs",
+      "crates/menilla-app/src/client/quest_markers/tests.rs",
+      "crates/menilla-app/src/native/quest_markers.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/quest_markers.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  }
+}

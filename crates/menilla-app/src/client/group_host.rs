@@ -355,6 +355,10 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
     ) {
+        if matches!(debt.effect, GroupEffect::QuestReask) {
+            self.shared.borrow_mut().quest_statuses.bump_reask();
+            return;
+        }
         let previous = if let GroupEffect::Signal { view, .. } = &debt.effect {
             let mut shared = self.shared.borrow_mut();
             let old_view = shared.group_view.replace(view.clone());

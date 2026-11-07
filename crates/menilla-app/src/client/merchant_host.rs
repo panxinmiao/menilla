@@ -298,9 +298,7 @@ impl ClientHost {
                 self.inventory_sync_locks(script);
                 script.signal_point(self);
             }
-            Notice::Bought { entry, count } => self.shared.borrow_mut().actions.push(
-                HostAction::Merchant(MerchantBoundary::Bought { entry, count }),
-            ),
+            Notice::Bought { entry, count } => self.quest_item_bought_here(script, entry, count),
         }
     }
 }

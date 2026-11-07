@@ -47,16 +47,16 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
+    "crates/menilla-app/src/native/mod.rs": "f96f8d903b804cadc4c1052d4c508eaebe965bda82ae9f546b7870acf02695ce",
     "crates/menilla-app/src/native/cover.rs": "1059e1c455a69410a6f83dc09b3dc835ec5abd9506d7c8e6e2414c90c30b2dc0",
     "crates/menilla-app/src/native/objects.rs": "32f33440aa504380c0e9c583bdfc614cab3a3a25c2fef45b415be07e25e7d7eb",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-app/src/native/tests.rs": "b3c696ecf83e51bda4f651f39617155c4575ccf67725db9dcf7fe838e95c8007",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "5c5a129e870a6feef013523f06278d84437a68ad9f83b56406f66ab1d76c5256",
-    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
-    "crates/menilla-app/src/client/tests.rs": "6de7d807c0088b51d35bd999d59ddec5d279f6d43d63439c99aa5cb6b6b6c135",
-    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
+    "crates/menilla-app/src/client/mod.rs": "4d84316788ceeab497f1cb329803102522c3d3b533edfaa25a321540b5902b76",
+    "crates/menilla-app/src/client/tests.rs": "96e6fddbd047fbfd4bcfb39c47ecb974fcd03ac02a305e807882d85db7efba73",
+    "crates/menilla-app/src/client/host.rs": "c75f96a606073f6db596157c22fb619ab6affee0181996466e3240dd30672776",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
     "crates/menilla-world/src/ui/input.rs": "a29d60c6bf3498ec8360a8aff60c530519407abacaa66e6c2e7c19a36d212d5e",
     "crates/menilla/Cargo.toml": "615d4fa4813de00509f9ce2cd0cb9f65a75fa249b9aa444a89ec68d824263380",
@@ -176,5 +176,15 @@
     "changed_adapters": [
       "crates/menilla-world/src/ui/mod.rs"
     ]
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/tests.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

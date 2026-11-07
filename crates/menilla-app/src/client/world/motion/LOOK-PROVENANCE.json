@@ -19,11 +19,11 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
     "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
-    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
+    "crates/menilla-app/src/client/host.rs": "c75f96a606073f6db596157c22fb619ab6affee0181996466e3240dd30672776",
     "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
+    "crates/menilla-app/src/native/mod.rs": "f96f8d903b804cadc4c1052d4c508eaebe965bda82ae9f546b7870acf02695ce",
     "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
     "crates/menilla-world/src/runtime/camera_follow.rs": "163434246c389aec084d39ce964101ca3ae9544c781e593680940cacbfe57050",
     "crates/menilla-world/src/runtime/camera_source/dynamics.rs": "a99677a907428d5ce1dccdbec7fac88078336fc1d28152da3a315c9f20ea9e36"
@@ -99,5 +99,13 @@
       "crates/menilla-app/src/client/world_input.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

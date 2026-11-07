@@ -9,7 +9,7 @@ pub enum NpcVocal {
     Goodbye(u64),
 }
 pub(super) enum FieldEffect {
-    LostGossip(u64),
+    LostServices(u64, u32),
     Form(u8),
 }
 pub(super) fn field_notice(
@@ -33,8 +33,11 @@ pub(super) fn field_notice(
         _ => return None,
     };
     let (old, new) = notify.edge(index)?;
-    if index == 147 && (old ^ new) & !new & 1 != 0 {
-        Some(((147, false), FieldEffect::LostGossip(guid)))
+    if index == 147 && (old ^ new) & !new & 3 != 0 {
+        Some((
+            (147, false),
+            FieldEffect::LostServices(guid, (old ^ new) & !new),
+        ))
     } else if index == 138
         && objects.active_player() == Some(guid)
         && (old ^ new) & 0x00ff_0000 != 0
@@ -79,7 +82,7 @@ impl ClientHost {
         true
     }
     /// 0x493310 clears the latch before testing windows in source order.
-    /// Gossip precedes Merchant; other service windows acquire their own cells
+    /// Gossip precedes Quest and Merchant; other service windows acquire their own cells
     /// when their nodes are adapted and never masquerade as either of these.
     pub(super) fn dispatch_interaction_here(&mut self, script: &mut UiScript) {
         let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
@@ -88,6 +91,11 @@ impl ClientHost {
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
         if gossip {
             self.gossip_close_here(script);
+            return;
+        }
+        let quest = self.shared.borrow().quest_giver.npc == Some(guid);
+        if quest {
+            self.quest_close_here(script, true);
             return;
         }
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
@@ -151,6 +159,7 @@ impl ClientHost {
     pub(super) fn npc_world_leave_here(&mut self, script: &mut UiScript) {
         self.gossip_close_here(script);
         self.shared.borrow_mut().gossip.reset_slots();
+        self.quest_close_here(script, true);
         self.merchant_close_here(script);
     }
     pub(super) fn npc_dispatch_without_vm(&mut self) {
@@ -160,6 +169,11 @@ impl ClientHost {
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
         if gossip {
             self.gossip_close_without_vm();
+            return;
+        }
+        let quest = self.shared.borrow().quest_giver.npc == Some(guid);
+        if quest {
+            self.quest_close_without_vm(true);
             return;
         }
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
@@ -191,6 +205,7 @@ impl ClientHost {
     pub(super) fn npc_world_leave_without_vm(&mut self) {
         self.gossip_close_without_vm();
         self.shared.borrow_mut().gossip.reset_slots();
+        self.quest_close_without_vm(true);
         self.merchant_close_without_vm();
     }
     pub(super) fn watch_interaction_without_vm(&mut self) {
@@ -207,6 +222,9 @@ impl ClientHost {
                 s.interaction_guid,
             )
         };
+        if own {
+            self.select_without_vm(0);
+        }
         if own || latched {
             if own {
                 if let Some(holder) = holder {
@@ -217,6 +235,21 @@ impl ClientHost {
                 }
             }
             self.npc_dispatch_without_vm();
+        }
+        if own {
+            self.loot_leave_without_vm();
+            self.quest_query_death();
+            let mut s = self.shared.borrow_mut();
+            let me = s.objects.active_player();
+            let commands = s.commands.clone();
+            s.spell_state.cancel_reaping(
+                true,
+                true,
+                0x1c,
+                self.catalogs.spells.as_ref().map(|s| &s.catalog),
+                me,
+                &commands,
+            );
         }
     }
     pub(super) fn register_interaction_without_vm(&mut self, guid: u64) {
@@ -230,9 +263,12 @@ impl ClientHost {
     }
     pub(super) fn npc_field_here(&mut self, script: &mut UiScript, effect: FieldEffect) {
         match effect {
-            FieldEffect::LostGossip(guid) => {
-                if self.shared.borrow().gossip.npc == Some(guid) {
+            FieldEffect::LostServices(guid, lost) => {
+                if lost & 1 != 0 && self.shared.borrow().gossip.npc == Some(guid) {
                     self.gossip_close_here(script);
+                }
+                if lost & 2 != 0 && self.shared.borrow().quest_giver.npc == Some(guid) {
+                    self.quest_close_here(script, false);
                 }
             }
             FieldEffect::Form(form) => {
@@ -251,10 +287,13 @@ impl ClientHost {
     }
     pub(super) fn npc_field_without_vm(&mut self, effect: FieldEffect) {
         match effect {
-            FieldEffect::LostGossip(guid) => {
-                let close = self.shared.borrow().gossip.npc == Some(guid);
+            FieldEffect::LostServices(guid, lost) => {
+                let close = lost & 1 != 0 && self.shared.borrow().gossip.npc == Some(guid);
                 if close {
                     self.gossip_close_without_vm();
+                }
+                if lost & 2 != 0 && self.shared.borrow().quest_giver.npc == Some(guid) {
+                    self.quest_close_without_vm(false);
                 }
             }
             FieldEffect::Form(form) => {

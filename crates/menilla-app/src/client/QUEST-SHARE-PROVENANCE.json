@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Party quest share verdicts and escort confirms over the unique NameCache and real UI frame counter.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_quest_share.rs": "d180ccc05aff7d97a10c0bfe3b0d9319cc5ff350569feaeed72e9eb1e80b0266"
+  },
+  "destination_sha256_lf": {
+    "crates/menilla-app/src/client/quest_share.rs": "25fa0ed0d92a0544324efcc6ff7e8259974129e47b52af600cee45d44f1f5f88"
+  },
+  "contracts": [
+    "Nine wire verdicts map to distinct source CHAT_MSG_SYSTEM message keys; unmapped verdicts return before expiry or a name ask.",
+    "Source631 deviation is preserved: verdicts wait less than 120 wrapping real UI frames; one pending escort confirm has no frame bound and the next unresolved confirm replaces it.",
+    "Name answers spend every matching verdict in arrival order, then the matching confirm. An empty answer spends waits silently.",
+    "Confirm packet writes the source confirm quest cell before resolving its name. ConfirmAcceptQuest sends that actual retained quest id, even after closing or session teardown.",
+    "Callback/session teardown clears waits without running them. No player/quest-template/name owner is duplicated."
+  ],
+  "validation": {
+    "pure_tests": 3,
+    "installed_coverage": "quest_giver_integration_tests::installed_questgiver_late_item_callback_and_share_busy_confirm"
+  }
+}

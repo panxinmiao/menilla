@@ -2,6 +2,7 @@
 mod camera;
 mod cover;
 mod objects;
+mod quest_markers;
 
 use crate::{
     client::{
@@ -218,6 +219,7 @@ struct Client {
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
+    quest_markers: menilla_world::presentation::actors::quest_markers::QuestMarkerRenderer,
     cursor: Option<[f32; 2]>,
     item_asks: std::collections::HashSet<u32>,
     destination: Option<(u32, [f32; 3], f32)>,
@@ -277,6 +279,7 @@ impl Client {
             motion: None,
             camera: Default::default(),
             picking: Default::default(),
+            quest_markers: Default::default(),
             cursor: None,
             item_asks: Default::default(),
             destination: None,
@@ -508,6 +511,7 @@ impl Client {
                     self.camera = Default::default();
                     self.item_asks.clear();
                     self.cover.dismiss();
+                    self.clear_quest_markers(engine);
                     if let Some(world) = self.world.take() {
                         world.unload(engine);
                     }
@@ -543,6 +547,7 @@ impl Client {
         }
         if self.session.state == ClientState::InWorld && self.cover.presented >= 2 {
             if let Some((map, position, _orientation)) = self.destination.take() {
+                self.clear_quest_markers(engine);
                 if let Some(world) = self.world.take() {
                     world.unload(engine);
                 }
@@ -718,6 +723,7 @@ impl Client {
                 }
             }
         }
+        self.update_quest_markers(engine)?;
         let script = self.session.glue.as_ref().map(|u| &u.script);
         let standing = script
             .and_then(|s| s.glue_standing_guid())

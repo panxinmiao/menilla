@@ -28,16 +28,16 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
-    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
-    "crates/menilla-app/src/client/reputation_host.rs": "6c2c30f04ac68128f84ca9707a4369c84632c9da2b9c4efbdb5b1d924f8ec6fe",
-    "crates/menilla-app/src/client/relation_host.rs": "f486182214a8628c0100200f6e71593705c8d8dba1357ade4583b9d21970fced",
+    "crates/menilla-app/src/client/mod.rs": "4d84316788ceeab497f1cb329803102522c3d3b533edfaa25a321540b5902b76",
+    "crates/menilla-app/src/client/host.rs": "c75f96a606073f6db596157c22fb619ab6affee0181996466e3240dd30672776",
+    "crates/menilla-app/src/client/reputation_host.rs": "4d7b5a987c28179f2d948864f6af6f7a9e7d64ce4cb9c578971d10166ff87b49",
+    "crates/menilla-app/src/client/relation_host.rs": "ef8b3cb4eb8c494a24a9e0a75077350275a8537ab6bb0d72e4b323a0084fa460",
     "crates/menilla-app/src/client/tutorial.rs": "17a4ef5fa4b7a8c33ff1d6678735972a636aa3ab1b2c03a1598e6beeb1ba684d",
     "crates/menilla-app/src/client/selection_host.rs": "aba485cf98e4086efb1fdf538994a39e8be6f6cbc6d1926d414d3f0bcd39a280",
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
     "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world/mod.rs": "4dd5556b60bfce868f1d9ea469fbe8f083f11eba131f7cad007aef03362fb7e0",
-    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
+    "crates/menilla-app/src/native/mod.rs": "f96f8d903b804cadc4c1052d4c508eaebe965bda82ae9f546b7870acf02695ce",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
     "crates/menilla-world/src/ui/mod.rs": "5c5a129e870a6feef013523f06278d84437a68ad9f83b56406f66ab1d76c5256",
@@ -106,5 +106,16 @@
     "changed_adapters": [
       "crates/menilla-world/src/ui/mod.rs"
     ]
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/reputation_host.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

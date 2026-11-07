@@ -11,7 +11,7 @@
     "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
+    "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
     "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
@@ -52,5 +52,12 @@
       "crates/menilla-app/src/client/casting_inventory.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

@@ -108,6 +108,12 @@ impl NativeSession {
             ReputationDebt::TutorialReputation => self
                 .reputation_lane
                 .push((super::group::stamp(), ReputationNotice::Tutorial)),
+            ReputationDebt::QuestLogRankMoved => {
+                self.shared.borrow_mut().quest_log.note_faction_rank_move();
+            }
+            ReputationDebt::QuestGiverReask => {
+                self.shared.borrow_mut().quest_statuses.bump_reask();
+            }
             debt => {
                 if !bindings.reputation_debt(&debt, self.world_ui.as_mut()) {
                     output.unbound_reputations.push(debt);

@@ -503,9 +503,13 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         harness.commands.try_recv().unwrap(),
         ClientCommand::GmTicketGet
     ));
+    assert!(matches!(
+        harness.commands.try_recv().unwrap(),
+        ClientCommand::QueryTime
+    ));
     assert!(
         harness.commands.is_empty(),
-        "the earlier peer create asks its name before our mover claim and stock UI entry requests"
+        "peer name, mover claim, stock UI requests, then the quest-log clock query keep source entry order"
     );
     ui.script
         .hosted(&mut ui.host, |script| {

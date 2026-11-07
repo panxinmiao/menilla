@@ -21,7 +21,7 @@
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
     "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
-    "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
+    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4",
     "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
     "crates/menilla-world/src/presentation/actors/world.rs": "eec08dae60593147712909404235f563edd03a2169307a632b18beb7efe6c2b8",
     "crates/menilla-world/src/presentation/actors/collision.rs": "00deac6d1a7d012e3170fb1fd6cdf216f7721478d0d43fca2a8f50240919f843",
@@ -82,5 +82,12 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "validation": "Fresh P7 parent gates pending; older validation above retains its historical scope."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

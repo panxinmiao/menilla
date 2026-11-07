@@ -9,6 +9,7 @@ mod collision;
 mod combat;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub mod picking;
+pub mod quest_markers;
 pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;

@@ -43,20 +43,20 @@
     "crates/menilla-app/src/client/auras/visual.rs": "274f7a17e53ca681562217ec6ef1ce269e5b64475eef454e479a175ec71b32ee",
     "crates/menilla-app/src/client/cast_fail.rs": "d6e585fb70c5c2cc4aba20f285b32a295986cccb42adc73795412909715bdf17",
     "crates/menilla-app/src/client/casting_integration_tests.rs": "e8786bc58fa48ff66a4779e21213cf75eda70e4830af2e0dd189d59c1aed002c",
-    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
+    "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
     "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
-    "crates/menilla-app/src/client/catalogs.rs": "001849932ba790ca3cb8725d34dfb5e493cfb693118b61be77786b6e71e03b02",
+    "crates/menilla-app/src/client/catalogs.rs": "cefd991668205901305b5e96a23fc7039d7d9d3beb81138547ca0ebcb766cb68",
     "crates/menilla-app/src/client/combat.rs": "6ce6a6c5d5c5d6ba7492b805f593ba17bee91c845959be32687dfa58a2049467",
     "crates/menilla-app/src/client/combat_host.rs": "8c779bcc34ab3993aa1e9e984f1613e21ecbb6251d44767c407a931795626f20",
-    "crates/menilla-app/src/client/combat_lane.rs": "6370e422e69f7918b6b31248b31c42692fe08a9fa0262d3a2d6e6c1b48511afc",
+    "crates/menilla-app/src/client/combat_lane.rs": "4785b9bbdb61fdcd7a5461b07ae1f9d1fcae36d682659631911aa72d0650a11e",
     "crates/menilla-app/src/client/combat_presentation.rs": "f1be67e6fa6ea8723a462b2d0e2204afce7d45638270ac4e6b03107c923aad29",
     "crates/menilla-app/src/client/combat_watch.rs": "cf697130f0e752da27f45d4d547847d00357919f1727c80f713b0a6c9876330d",
     "crates/menilla-app/src/client/game_time.rs": "398640298c40332bf3da75117b69cd28aab28e58e81216544e81259327bbc2b5",
-    "crates/menilla-app/src/client/host.rs": "3c6b0cb34c96cef790b288ccaff92923256f6c32caecc917d47ed441a7401ad1",
-    "crates/menilla-app/src/client/mod.rs": "3c37d364886e9c46033e6d122624abd621eecc82ad966d618d7766a034618d33",
-    "crates/menilla-app/src/client/relation_host.rs": "f486182214a8628c0100200f6e71593705c8d8dba1357ade4583b9d21970fced",
+    "crates/menilla-app/src/client/host.rs": "c75f96a606073f6db596157c22fb619ab6affee0181996466e3240dd30672776",
+    "crates/menilla-app/src/client/mod.rs": "4d84316788ceeab497f1cb329803102522c3d3b533edfaa25a321540b5902b76",
+    "crates/menilla-app/src/client/relation_host.rs": "ef8b3cb4eb8c494a24a9e0a75077350275a8537ab6bb0d72e4b323a0084fa460",
     "crates/menilla-app/src/client/selection.rs": "6ba0a30d40f8a444c02bfb088bb010534cc41f1209e6a62541be4c0da8ca156d",
     "crates/menilla-app/src/client/selection/host.rs": "db7df0bc0afb60e04b7761efa7b294c042c452d2728b09cb894f249e86b6bcd7",
     "crates/menilla-app/src/client/selection/tests.rs": "c0e6ff4dfcaacef9094b87084c70c2fc851ce7a628461c98243e63e22150b5ac",
@@ -87,10 +87,10 @@
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
     "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
-    "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
+    "crates/menilla-app/src/native/mod.rs": "f96f8d903b804cadc4c1052d4c508eaebe965bda82ae9f546b7870acf02695ce",
     "crates/menilla-app/src/native/objects.rs": "32f33440aa504380c0e9c583bdfc614cab3a3a25c2fef45b415be07e25e7d7eb",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "bb0c060de0f2a2f63582818c90f80d9b0832f2d5cbbfc6abfa68125bdb18c0e9",
-    "crates/menilla-world/src/presentation/actors.rs": "e1519b49ff9c9456422a043c6a6fcc52777e4ab8e5cb157d7c2e7a9eea684e4d",
+    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4",
     "crates/menilla-world/src/presentation/actors/combat.rs": "e60256aebdfc1256f593052cf33a8473e53d113b3b332f92dff1f77ef8fe5608",
     "crates/menilla-world/src/presentation/actors/world.rs": "eec08dae60593147712909404235f563edd03a2169307a632b18beb7efe6c2b8",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f"
@@ -152,5 +152,19 @@
       "crates/menilla-app/src/client/world_input.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs",
+      "crates/menilla-app/src/client/catalogs.rs",
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

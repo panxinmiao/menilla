@@ -6,6 +6,8 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
+    pub quest_log: super::quest_log::Tables,
+    pub page_materials: Option<benilla_formats::PageTextMaterialCatalog>,
     pub merchant: super::merchant::Tables,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
@@ -57,6 +59,8 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            quest_log: super::quest_log::Tables::load(chain),
+            page_materials: benilla_formats::load_page_text_material_catalog(chain).ok(),
             merchant: super::merchant::Tables::load(chain),
             inventory: super::inventory::Tables::load(chain),
             item_displays: benilla_formats::load_item_display_catalog(chain).ok(),

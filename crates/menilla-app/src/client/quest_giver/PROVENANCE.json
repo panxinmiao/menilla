@@ -1,0 +1,47 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Questgiver panel cells, held-object publication, synchronous accept/decline/select/complete/reward/close, quest/refusal/reward chat lines, real item/quest callbacks and source latch refreshes. QuestTemplate remains the unique QuestLog owner; inventory and names remain their canonical owners.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_quest/mod.rs": "fc6b8d48322a5707c0258c1a92f477c1503334ea4f4a2528abd5ebd72d5e4255",
+    "crates/benilla-app/src/ui_quest/net.rs": "1192f910e2648435eac69bceec7fdfc0307655809c13dbe59ebbf2c505085098",
+    "crates/benilla-app/src/ui_quest/verbs.rs": "644a0a477fbe290e7f2124f6f7c6841e3335592f06df17af611d9cc6cc3d8844",
+    "crates/benilla-app/src/ui_quest/live.rs": "6d2ae425d22d6cddcb37615cf72d549e90adf5b64c0d15d3721d37471375f8b6",
+    "crates/benilla-app/src/ui_quest/lines.rs": "b6904abd6694cbeb069f1cffb1d3ba3e2dacfb4fda9210f7030756d48f3a5e24",
+    "crates/benilla-app/src/ui_quest/lane.rs": "fef4646045b38a4e272318027de97039242b51512b0bf405333168531c35c35b",
+    "crates/benilla-app/src/ui_quest/verb_tests.rs": "d46cf3f4d43444a9d16a7e7b498644481695cbe968191ab7dbd5f0e8e9aff8cd",
+    "crates/benilla-app/src/ui_action/errors.rs": "0c228629379bf6f50037aa5986bac63801e484d5055512cc80de61579b0e8d44",
+    "crates/benilla-app/src/script_calls/windows.rs": "7ed241708324c1eb99035c28f54c65b284509a966002b51103c7e414e2c2dc89",
+    "crates/benilla-app/src/ui_item_text.rs": "d12015ddad9e27458632a91529ab062ee31082032e29b7ef21c47610b12a1663"
+  },
+  "destination_sha256_lf": {
+    "crates/menilla-app/src/client/quest_giver.rs": "a06036b238ffdda7b262fdd83d79a26731eb3e5e40afb5c31d35ed62af1aac64",
+    "crates/menilla-app/src/client/quest_giver_host.rs": "001d3be5b4ada37490dacbccadc7c066b17603b87cf5c0f16753a321ffeb5e71",
+    "crates/menilla-app/src/client/quest_giver/verbs.rs": "f05b3173ff0dfb8c7125af7f62ae1fafd5d8fc5814203bb5d26c8982b1648f7f",
+    "crates/menilla-app/src/client/quest_giver/lines.rs": "d5edf251e29eb826b2a4f85d11aec53fcc2ffa4176af747a118260067ce4b876",
+    "crates/menilla-app/src/client/quest_giver/tests.rs": "ced3c54cbc3c1c39c16b515f2940aa73b078663511359b1bbc1980e912676ed4",
+    "crates/menilla-app/src/client/quest_giver_integration_tests.rs": "075b7836a3b7f69317910f69ea7a39d19743118231c72229082e21582545cfde"
+  },
+  "contracts": [
+    "Close zeroes the giver cell before latch release and QUEST_FINISHED. Lua close uses the actual held-player type-mask; packet/latch core follows its source GUID partition. Neither core recursively double-closes this window.",
+    "A publish resolves a held unit, GameObject or item first; registers the latch before storing expanded texts; clears acted and chosen reward; retains source panel-specific cells and close-on-cancel across close.",
+    "Select preserves cleared one-past row behavior and full-pool source deviation. Accept/complete/reward latch only at their source rungs; invalid reward raises in the current call and never sends or latches.",
+    "GetQuestItemInfo asks the sole item cache and registers each source callback without dedupe. QUEST_ITEM_UPDATE survives close. A reward callback consumes exactly one queued item line even on refusal.",
+    "Quest-complete raises completion, XP, signed-positive coin, fixed item and chosen-item chat obligations in source order, then fanfare; chain cache determines close. It never grants item quantities, XP or money locally.",
+    "Failure callbacks read the current global failure reason and VM latch at record arrival. Accepted elite tutorial follows the accepted line. Source normalized coin separator joins only paid denominations.",
+    "All RefCell borrows end before Lua signals. Host packets run at the central ordered packet lane; no alternate template/descriptor inventory or local success path is installed.",
+    "Timed quest failure lends the actual live host while the VM runs its latch predicate and refresh ask; the pre-latch done test suppresses repeated chat while each actual timer latch still asks givers again."
+  ],
+  "validation": {
+    "pure_tests": 8,
+    "installed_mpq_tests": 3,
+    "acceptance_scope": "Headless original FrameXML/DBC + MemoryNet packet composition, not live questing or GPU/map validation."
+  },
+  "boundaries": [
+    "NPC voices remain the existing typed audio presentation boundary; no substitute voice or sound playback is invented.",
+    "Actual quest completion and grants require authoritative server updates. Installed fixtures do not prove a real-server quest workflow.",
+    "Page background reads the actual optional PageTextMaterial catalog and actual item/GO record; absent data yields the source nil/Parchment path."
+  ]
+}

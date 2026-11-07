@@ -25,8 +25,8 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/merchant.rs": "159e1fef8d105b6a0fb0eee41ceb5c3f74e3dd1a06924b71bbd8495467cdc3e7",
-    "crates/menilla-app/src/client/merchant_host.rs": "fa0acd34fe4978d654dc99e64d544ff0be1eb3ef08ae000e0127339686d6bfbc",
-    "crates/menilla-app/src/client/casting_inventory.rs": "f4953a3f61de9195c6b7fe706cc50df0638bb9ee7017c170f75aee4806c31de7",
+    "crates/menilla-app/src/client/merchant_host.rs": "c87e67bb1ee3b2cd7532f7bca6edf71547dadc73c53813549c934b5efa8c5cf4",
+    "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/inventory_host.rs": "0877f4a604c064b0c6355b9ccdb0f8a2baf12eaf2476843e6f7086384813e6ae",
     "crates/menilla-app/src/client/item_use_host.rs": "6201dee0488e1d2a6c6fc7ad43f987778d0b9e0e86362e40a475584a93ee2ae5",
     "crates/menilla-app/src/client/merchant/calls.rs": "11ec0596da90936b06fde481d1f872e25b50557ba0e66ce92ef8e711d949e9ef",
@@ -80,5 +80,13 @@
       "crates/menilla-app/src/client/merchant_integration_tests.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "p9_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory.rs",
+      "crates/menilla-app/src/client/merchant_host.rs"
+    ],
+    "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
   }
 }

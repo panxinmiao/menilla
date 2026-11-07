@@ -168,8 +168,18 @@ pub(crate) struct QuestStatuses {
     statuses: std::collections::HashMap<u64, u32>,
     refused: std::collections::HashMap<u64, u32>,
     refused_count: u32,
+    reask: u32,
 }
 impl QuestStatuses {
+    pub(crate) fn statuses(&self) -> &std::collections::HashMap<u64, u32> {
+        &self.statuses
+    }
+    pub(crate) fn bump_reask(&mut self) {
+        self.reask = self.reask.wrapping_add(1);
+    }
+    pub(crate) fn reask_epoch(&self) -> u32 {
+        self.reask
+    }
     pub(crate) fn event(&mut self, event: &benilla_protocol::SessionEvent) -> bool {
         let benilla_protocol::SessionEvent::QuestGiverStatus { npc, status } = event else {
             return false;

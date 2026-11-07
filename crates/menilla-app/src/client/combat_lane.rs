@@ -273,6 +273,17 @@ impl NativeSession {
                 }
             }
             if let CombatNotice::ItemAnswer(answer) = notice {
+                if matches!(
+                    answer.callback,
+                    super::casting_inventory::InventoryWait::Quest
+                        | super::casting_inventory::InventoryWait::QuestReward
+                ) {
+                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .quest_item_answered_without_vm(
+                            answer.entry,
+                            answer.callback == super::casting_inventory::InventoryWait::QuestReward,
+                        );
+                }
                 ClientHost::new(self.shared.clone(), self.catalogs.clone())
                     .merchant_record_without_vm(answer);
                 {
@@ -301,6 +312,25 @@ impl NativeSession {
             CombatNotice::Spell(effect) => ui.host.deliver_spell_effect(script, effect),
             CombatNotice::Action(debt) => ui.host.apply_action_debts_now(script, vec![debt]),
             CombatNotice::ItemAnswer(answer) => {
+                if ui.host.quest_log_answer(script, answer) {
+                    return;
+                }
+                if matches!(
+                    answer.callback,
+                    super::casting_inventory::InventoryWait::Quest
+                        | super::casting_inventory::InventoryWait::QuestReward
+                ) {
+                    if answer.known
+                        || answer.callback == super::casting_inventory::InventoryWait::QuestReward
+                    {
+                        ui.host.quest_item_answered_here(
+                            script,
+                            answer.entry,
+                            answer.callback == super::casting_inventory::InventoryWait::QuestReward,
+                        );
+                    }
+                    return;
+                }
                 if ui.host.merchant_answer(script, answer) {
                     return;
                 }
@@ -566,8 +596,31 @@ impl ClientHost {
                         s.interaction_guid == Some(guid),
                     )
                 };
+                if own {
+                    self.selection_call(script, &benilla_ui::script::ScriptCall::ClearTarget);
+                }
                 if own || latched {
                     self.release_latch_here(script, own);
+                }
+                if own {
+                    // OnDied's player leg: loot release, the light questgiver
+                    // sweep, then CancelCast(1,1,0x1c), with listeners in place.
+                    self.loot_leave_here(script);
+                    self.quest_query_death();
+                    {
+                        let mut s = self.shared.borrow_mut();
+                        let me = s.objects.active_player();
+                        let commands = s.commands.clone();
+                        s.spell_state.cancel_reaping(
+                            true,
+                            true,
+                            0x1c,
+                            self.catalogs.spells.as_ref().map(|s| &s.catalog),
+                            me,
+                            &commands,
+                        );
+                    }
+                    self.finish_casts(script);
                 }
                 self.shared.borrow_mut().attack.died(guid);
                 self.died_selection(script, guid);

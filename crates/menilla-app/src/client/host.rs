@@ -29,6 +29,7 @@ pub enum HostAction {
     Loot(super::loot::LootEffect),
     Inventory(super::inventory_host::InventoryBoundary),
     Merchant(super::merchant_host::MerchantBoundary),
+    Quest(super::quest_query_host::QuestBoundary),
     NpcVocal(super::npc_session::NpcVocal),
     Interaction(super::interaction_host::InteractionBoundary),
     Vital(super::combat_watch::VitalNotice),
@@ -69,6 +70,13 @@ pub(super) struct SharedState {
     pub casting_items: super::casting_inventory::CastingInventory,
     pub gameobjects: super::gameobjects::GameObjectTemplates,
     pub quest_statuses: super::gameobjects::npc::QuestStatuses,
+    pub quest_queries: super::quest_markers::Queries,
+    pub quest_relations_changed: bool,
+    pub quest_log: super::quest_log::QuestLog,
+    pub quest_giver: super::quest_giver::QuestGiver,
+    pub quest_share: super::quest_share::QuestShare,
+    pub quest_lines: super::quest_giver::QuestLines,
+    pub ui_frame: u32,
     pub gossip: super::gossip::GossipState,
     pub world_states: super::npc_text::WorldStates,
     pub merchant: super::merchant::MerchantOpen,
@@ -254,6 +262,12 @@ impl CallHost for ClientHost {
         self.inventory_sync_locks(script);
         if self.gossip_call(script, &call) {
             return Some(Box::new(|_| {}));
+        }
+        if self.quest_giver_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let Some(tail) = self.quest_log_call(script, &call) {
+            return Some(tail);
         }
         if let Some(tail) = self.merchant_call(script, &call) {
             return Some(tail);
@@ -586,6 +600,8 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.gossip_read_live(ask)
+            || self.quest_giver_read_live(ask)
+            || self.quest_log_read_live(ask)
             || self.merchant_read_live(ask)
             || self.inventory_read_live(ask)
             || self.read_action_live(ask)
