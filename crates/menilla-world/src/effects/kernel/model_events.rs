@@ -2,7 +2,7 @@
 use super::{InstanceSource, Model};
 use benilla_formats::{AnimEvent, ModelAnimation};
 use myth::animation::{
-    AnimationEvent, EventContext, EventInterval, LoopMode, sample_animation_events,
+    sample_animation_events, AnimationEvent, EventContext, EventInterval, LoopMode,
 };
 
 pub(super) struct ModelClock<'a> {
@@ -157,8 +157,10 @@ impl ModelEventCursor {
             .into_iter()
             .map(|event| clip.events[event.event_index])
             .filter(|event| {
-                event.ident == *b"$SHK"
-                    || crate::sound::gameobject::event_slot(&event.ident).is_some()
+                matches!(
+                    &event.ident,
+                    b"$SHK" | b"$SND" | b"$DSO" | b"$DSL" | b"$DSE"
+                ) || crate::sound::gameobject::event_slot(&event.ident).is_some()
             })
             .collect()
     }

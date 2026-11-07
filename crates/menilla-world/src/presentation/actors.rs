@@ -6,11 +6,19 @@ use myth::prelude::*;
 use std::collections::BTreeMap;
 
 mod collision;
+pub(crate) use collision::ClientCollisionCache;
+pub use collision::ClientCollisionStats;
 mod combat;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
+mod locomotion;
+mod lod;
+pub use locomotion::{ActorFacingFrame, ActorFacingReport};
 pub mod picking;
 pub mod quest_markers;
+mod spell_body;
+pub mod spell_frame;
 pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
+pub use spell_body::SpellBodyFrame;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
 mod source;
@@ -44,6 +52,8 @@ pub struct ActorMotionFrame {
     pub movement: menilla_assets::source_creature_animation::MovementState,
     pub walk_speed: f32,
     pub dt: f32,
+    /// None is an unbound legacy host, not a guessed local-player input.
+    pub facing: Option<ActorFacingFrame>,
 }
 /// The source settle observer's six counters, from this synchronous resident loader.
 #[derive(Clone, Copy, Debug)]
@@ -95,6 +105,8 @@ pub(crate) struct ActorState {
     driver: Option<crate::runtime::source_creature_animation::SourceCreatureAnimation>,
     pose: Option<crate::runtime::actor_pose::ActorPoseHandle>,
     decoded: Option<std::sync::Arc<menilla_assets::DecodedModel>>,
+    locomotion: locomotion::Locomotion,
+    lod: lod::RigLod,
 }
 pub(crate) struct ClientActors {
     pub(crate) actors: BTreeMap<u64, ActorState>,

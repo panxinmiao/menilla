@@ -32,6 +32,11 @@ impl<K: Ord + Clone> Owners<K> {
     pub fn clear(&mut self) {
         self.live.clear();
     }
+    pub fn forget_where(&mut self, mut removed: impl FnMut(&K) -> bool) -> Vec<K> {
+        let out = self.live.iter().filter(|k| removed(k)).cloned().collect();
+        self.live.retain(|k| !removed(k));
+        out
+    }
     /// One common begin/destroy election for actual host anchor identities.
     pub fn sync(&mut self, owners: impl IntoIterator<Item = K>) -> OwnerChanges<K> {
         let next: BTreeSet<K> = owners.into_iter().collect();

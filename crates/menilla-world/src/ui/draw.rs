@@ -14,6 +14,8 @@ mod frame_filter_tests;
 
 impl<H: UiHost> StockUi<H> {
     pub(super) fn rebuild_draws(&mut self) {
+        let rebuild_started = self.frame_profile.start();
+        self.frame_profile.work.rebuild_calls += 1;
         self.sync_source_cvars();
         self.draws.clear();
         if self.render_frame_only.is_none() {
@@ -24,13 +26,17 @@ impl<H: UiHost> StockUi<H> {
         self.pointer_regions.clear();
         self.character_rect = None;
         if !self.visible {
+            self.frame_profile.finish(0, rebuild_started);
             return;
         }
         // Complete source model streaming before layout/extract: the load's
         // bounds derive implicit minimap-arrow rectangles in the upstream VM.
+        let phase = self.frame_profile.start();
         for wanted in self.script.model_facts_wanted() {
             self.load_model(&wanted.path);
         }
+        self.frame_profile.finish(1, phase);
+        let phase = self.frame_profile.start();
         self.script.set_minimap_player_facing(self.facing);
         // Post-tick snapshot feeds can change anchors, text and status fills.
         // benilla's extract() reads cached rects; its contract requires this
@@ -47,12 +53,21 @@ impl<H: UiHost> StockUi<H> {
             });
         }
         let text_ui = self.script.focused_editbox_text_ui();
+        self.frame_profile.finish(2, phase);
         let mut link_spans = Vec::new();
+        let phase = self.frame_profile.start();
         let quads = extract_frame_quads(&self.script, self.render_frame_only.as_deref());
+        self.frame_profile.finish(3, phase);
+        self.frame_profile.work.extract_calls += 1;
+        self.frame_profile.work.extracted_entries += quads.len() as u64;
+        let phase = self.frame_profile.start();
         for q in quads {
+            self.frame_profile.work.convert_calls += 1;
             self.convert(q, text_ui.as_ref(), &mut link_spans);
         }
         self.script.set_link_spans(link_spans);
+        self.frame_profile.finish(4, phase);
+        self.frame_profile.finish(0, rebuild_started);
     }
     fn convert(
         &mut self,

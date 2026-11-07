@@ -33,7 +33,35 @@ use parking_lot::RwLock;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+    time::Duration,
 };
+use web_time::Instant;
+
+/// Opt-in measurements of the existing publication walk; no decisions change.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ModelPublicationProfile {
+    pub bindings: u64,
+    pub parts: u64,
+    pub entities: u64,
+    pub constant_publications: u64,
+    pub visible_parts: u64,
+    times: [Duration; 5],
+}
+impl ModelPublicationProfile {
+    pub fn timings(&self) -> [(&'static str, Duration); 5] {
+        [
+            ("model_classification", self.times[0]),
+            ("model_part_visibility_publication", self.times[1]),
+            ("model_admission_mixers", self.times[2]),
+            ("model_effect_policy", self.times[3]),
+            ("model_terrain_lights", self.times[4]),
+        ]
+    }
+}
+fn profile_publication() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MENILLA_PROFILE").is_ok_and(|v| v == "1"))
+}
 
 #[derive(Clone, Copy, PartialEq)]
 struct PartGate {
@@ -44,6 +72,8 @@ struct PartGate {
     slot: Option<u16>,
     shade: Option<f32>,
     shade_byte: u8,
+    body_alpha: Option<f32>,
+    body_tint: Option<[u8; 3]>,
 }
 impl Default for PartGate {
     fn default() -> Self {
@@ -55,6 +85,8 @@ impl Default for PartGate {
             slot: None,
             shade: None,
             shade_byte: 0,
+            body_alpha: None,
+            body_tint: None,
         }
     }
 }
@@ -66,8 +98,16 @@ struct Part {
     source: Arc<RenderSubmesh>,
     group: Option<u16>,
     bound: Option<Aabb>,
-    constant: Option<(bool, f32)>,
+    constant: Option<ConstantPart>,
     last_published: Option<PartGate>,
+}
+#[derive(Clone, Copy)]
+struct ConstantPart {
+    visible: bool,
+    alpha: f32,
+    // This lane has no material-clock writer to restore a tinted surface.
+    // Capture its own original RGB, not an assumed white instance colour.
+    instance_rgb: Option<Vec3>,
 }
 struct GeometryFrame {
     world: Affine3A,
@@ -100,6 +140,9 @@ struct ModelBinding {
     prop_light: Option<Arc<source_world_lights::StaticPropLight>>,
     prop_frame: Option<PropFrame>,
     entity: bool,
+    source_pose: bool,
+    body_alpha: Option<f32>,
+    body_tint: Option<[u8; 3]>,
     body: Option<UnitRoomClaim>,
     light: EntityLightState,
     ground: GroundShade,
@@ -134,8 +177,17 @@ pub struct WorldRooms {
     m2: BTreeMap<String, Arc<StaticM2LightInput>>,
     ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
     body_hulls: Arc<Vec<[Vec3; 3]>>,
+    publication_profile: Option<ModelPublicationProfile>,
 }
 impl WorldRooms {
+    pub(crate) fn publish_prepared_body_hulls(
+        &mut self,
+        hulls: Arc<Vec<[Vec3; 3]>>,
+        ground: Arc<SourceGroundQuery>,
+    ) {
+        self.body_hulls = hulls;
+        *self.ground.write() = Some(ground);
+    }
     #[allow(dead_code)] // Explicit constructor for hosts that do not use Default.
     pub fn new() -> Self {
         Self::default()
@@ -326,7 +378,7 @@ impl WorldRooms {
             binding.prop_frame = None;
             return Ok(0);
         }
-        let (constant_materials, parts) = model_parts(scene, root, model);
+        let (constant_materials, parts) = model_parts(scene, assets, root, model);
         let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
             PartGate::default();
             parts.len()
@@ -376,6 +428,9 @@ impl WorldRooms {
             prop_light: None,
             prop_frame: None,
             entity: false,
+            source_pose: false,
+            body_alpha: None,
+            body_tint: None,
             body: None,
             light: EntityLightState::default(),
             ground: GroundShade::default(),
@@ -393,7 +448,7 @@ impl WorldRooms {
         root: NodeHandle,
         model: &PublishedModel,
     ) -> Result<()> {
-        let (constant_materials, parts) = model_parts(scene, root, model);
+        let (constant_materials, parts) = model_parts(scene, assets, root, model);
         let binding = self
             .bindings
             .iter_mut()
@@ -440,6 +495,79 @@ impl WorldRooms {
         if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
             binding.entity = true;
         }
+    }
+    /// The raw source pose behavior owns these bones. Its Myth mixer keeps
+    /// only clocks/crossings; draw admission must never re-enable a second pose.
+    pub(crate) fn claim_source_pose(&mut self, root: NodeHandle) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            binding.source_pose = true;
+        }
+    }
+    pub(crate) fn actor_pose_admission(&self, root: NodeHandle) -> Option<InstanceAdmission> {
+        self.bindings
+            .iter()
+            .find(|b| b.root == root)
+            .and_then(|b| b.admission.clone())
+    }
+    pub(crate) fn set_actor_body_visual(
+        &mut self,
+        root: NodeHandle,
+        alpha: Option<f32>,
+        tint: Option<[u8; 3]>,
+    ) {
+        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+            binding.body_alpha = alpha;
+            binding.body_tint = tint;
+        }
+    }
+    pub(crate) fn publication_profile(&self) -> Option<ModelPublicationProfile> {
+        self.publication_profile
+    }
+    pub(crate) fn set_actor_pose_admitted(&self, root: NodeHandle, admitted: bool) {
+        if let Some(admission) = self.actor_pose_admission(root) {
+            admission.set_pose_admitted(admitted);
+        }
+    }
+    /// Exact source room_vis::room_pvs_visible own/one-hop test. Missing
+    /// claims, placements, models or camera publications retain fail-open.
+    pub(crate) fn actor_room_pvs_visible(&self, root: NodeHandle) -> bool {
+        let Some(room) = self.body_claim(root).and_then(|r| r.room()) else {
+            return true;
+        };
+        let Some(frame) = &self.frame else {
+            return true;
+        };
+        let Some(instance) = frame.placements.iter().find(|i| i.id == room.instance) else {
+            return true;
+        };
+        let raw = self.source();
+        let Some(model) = raw
+            .wmo_placements
+            .iter()
+            .find(|p| p.id == room.instance)
+            .and_then(|p| raw.wmo_models.get(p.model as usize))
+        else {
+            return true;
+        };
+        let visible = |g: usize| instance.visible.get(g).copied().unwrap_or(true);
+        if visible(usize::from(room.group)) {
+            return true;
+        }
+        let Some(nav) = model
+            .groups
+            .get(usize::from(room.group))
+            .and_then(|g| g.as_ref())
+            .map(|g| g.nav)
+        else {
+            return true;
+        };
+        let Some(refs) = model
+            .portal_refs
+            .get(nav.ref_start as usize..nav.ref_start as usize + nav.ref_count as usize)
+        else {
+            return true;
+        };
+        refs.iter().any(|r| visible(usize::from(r.group)))
     }
     pub fn bind_doodad(&mut self, root: NodeHandle, placement: PlacementId, source_index: usize) {
         if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
@@ -522,6 +650,14 @@ impl WorldRooms {
     pub fn effect_policies(&self) -> Vec<(NodeHandle, EffectPolicy)> {
         self.bindings.iter().map(|b| (b.root, b.policy)).collect()
     }
+    pub(crate) fn effect_light_outputs(
+        &self,
+    ) -> BTreeMap<NodeHandle, menilla_assets::source_entity_light::EntityLightOutput> {
+        self.bindings
+            .iter()
+            .filter_map(|b| Some((b.root, b.light.output()?)))
+            .collect()
+    }
     pub fn publish_models(
         &mut self,
         scene: &mut Scene,
@@ -530,6 +666,9 @@ impl WorldRooms {
         lights: &mut SourceLightPublisher,
         light: &ResolvedModelLighting,
     ) -> Result<()> {
+        let profiling = profile_publication();
+        let mut profile = ModelPublicationProfile::default();
+        self.publication_profile = None;
         let (Some(environment), Some(frame), Some(query)) =
             (&self.prepared, &self.frame, self.query)
         else {
@@ -542,6 +681,11 @@ impl WorldRooms {
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
         let mut placed = Vec::new();
         for binding in &mut self.bindings {
+            let mut phase = profiling.then(Instant::now);
+            if profiling {
+                profile.bindings += 1;
+                profile.entities += u64::from(binding.entity);
+            }
             let Some(world) = scene.world_transform(binding.root) else {
                 lights.remove_probe(&binding.probe_key);
                 lights.with_probes(|p| binding.light.release(p));
@@ -722,7 +866,14 @@ impl WorldRooms {
                     )
                     .visible();
             let mut gates = binding.gate.0.write();
+            if let Some(t) = phase {
+                profile.times[0] += t.elapsed();
+                phase = Some(Instant::now());
+            }
             for (part, gate) in binding.parts.iter_mut().zip(gates.iter_mut()) {
+                if profiling {
+                    profile.parts += 1;
+                }
                 let single = part.group.map(|g| [g]);
                 let groups = binding
                     .groups
@@ -738,6 +889,9 @@ impl WorldRooms {
                 );
                 let visible = verdict.visible() && entity_visible && alpha > 0.;
                 any |= visible;
+                if profiling {
+                    profile.visible_parts += u64::from(visible);
+                }
                 *gate = PartGate {
                     visible,
                     alpha,
@@ -751,29 +905,38 @@ impl WorldRooms {
                         AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
                     }),
                     shade_byte: binding.ground.byte(),
+                    body_alpha: binding.body_alpha,
+                    body_tint: binding.body_tint,
                 };
                 if let Some(assets) = &binding.early_assets {
                     // This lane has no runtime material writer. Retry missing
                     // publications and immediately honor any gate/visibility change.
-                    let (original_visible, source_alpha) = part.constant.unwrap();
-                    let visible = original_visible && source_alpha > 0. && gate.visible;
+                    let constant = part.constant.as_ref().unwrap();
+                    let visible = constant.visible && constant.alpha > 0. && gate.visible;
                     let unchanged = part.last_published == Some(*gate)
                         && scene
                             .node(part.node)
                             .is_some_and(|node| node.visible == visible);
                     if !unchanged {
+                        if profiling {
+                            profile.constant_publications += 1;
+                        }
                         part.last_published = publish_part(
                             scene,
                             assets,
                             part.node,
                             part.material,
                             &part.source,
-                            part.constant,
+                            part.constant.as_mut(),
                             *gate,
                         )
                         .then_some(*gate);
                     }
                 }
+            }
+            if let Some(t) = phase {
+                profile.times[1] += t.elapsed();
+                phase = Some(Instant::now());
             }
             if let Some(admission) = &binding.admission {
                 admission.set_pose_admitted(any || binding.entity);
@@ -791,9 +954,13 @@ impl WorldRooms {
             if let Some(mixer) = scene.animation_mixers.get_mut(binding.root) {
                 // The source parked lane preserves clocks/events, while hidden
                 // doodads do not evaluate or write a palette.
-                mixer.set_pose_evaluation_enabled(any || binding.entity);
+                mixer.set_pose_evaluation_enabled(!binding.source_pose && (any || binding.entity));
             }
             drop(gates);
+            if let Some(t) = phase {
+                profile.times[2] += t.elapsed();
+                phase = Some(Instant::now());
+            }
             // Water routing partitions emitted geometry, not model sound events.
             let far_side = if binding.has_effect_geometry {
                 let claim =
@@ -842,7 +1009,12 @@ impl WorldRooms {
                 committed_light: committed,
                 far_side_of_water: far_side,
             };
+            binding.policy.alpha *= binding.body_alpha.unwrap_or(1.);
+            if let Some(t) = phase {
+                profile.times[3] += t.elapsed();
+            }
         }
+        let phase = profiling.then(Instant::now);
         self.bindings.retain(|b| scene.node(b.root).is_some());
         self.terrain.retain_mut(|t| {
             t.nodes.retain(|part| scene.node(part.node).is_some());
@@ -856,11 +1028,20 @@ impl WorldRooms {
             .chain(&placed)
             .map(|p| light_frame.resolve(p))
             .collect();
+        if let Some(t) = phase {
+            profile.times[4] += t.elapsed();
+        }
+        self.publication_profile = profiling.then_some(profile);
         Ok(())
     }
 }
 
-fn model_parts(scene: &Scene, root: NodeHandle, model: &PublishedModel) -> (bool, Vec<Part>) {
+fn model_parts(
+    scene: &Scene,
+    assets: &AssetServer,
+    root: NodeHandle,
+    model: &PublishedModel,
+) -> (bool, Vec<Part>) {
     let constant_materials = !model.has_rig && !model.has_material_animation();
     let mut parts = Vec::new();
     let mut pending = vec![root];
@@ -902,19 +1083,22 @@ fn model_parts(scene: &Scene, root: NodeHandle, model: &PublishedModel) -> (bool
                 }
             }
         }
-        let constant = constant_materials.then(|| {
-            (
-                scene.node(node).is_some_and(|n| n.visible),
-                MaterialAnimation::for_model(
-                    &source,
-                    0.,
-                    ModelAnimationKind::PlacedDoodad,
-                    !model.clips.is_empty(),
-                    false,
-                )
-                .current()
-                .alpha,
+        let constant = constant_materials.then(|| ConstantPart {
+            visible: scene.node(node).is_some_and(|n| n.visible),
+            alpha: MaterialAnimation::for_model(
+                &source,
+                0.,
+                ModelAnimationKind::PlacedDoodad,
+                !model.clips.is_empty(),
+                false,
             )
+            .current()
+            .alpha,
+            instance_rgb: assets.materials.get(mesh.material).and_then(|material| {
+                material
+                    .as_custom::<WowSurfaceMaterial>()
+                    .map(|surface| surface.instance().truncate())
+            }),
         });
         parts.push(Part {
             node,
@@ -1010,20 +1194,20 @@ struct VisibilityPublication {
         NodeHandle,
         MaterialHandle,
         Arc<RenderSubmesh>,
-        Option<(bool, f32)>,
+        Option<ConstantPart>,
     )>,
 }
 impl SceneLogic for VisibilityPublication {
     fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
         let gates = self.gate.0.read();
-        for ((node, material, source, constant), gate) in self.parts.iter().zip(gates.iter()) {
+        for ((node, material, source, constant), gate) in self.parts.iter_mut().zip(gates.iter()) {
             publish_part(
                 context.scene_mut(),
                 &self.assets,
                 *node,
                 *material,
                 source,
-                *constant,
+                constant.as_mut(),
                 *gate,
             );
         }
@@ -1037,12 +1221,12 @@ fn publish_part(
     node: NodeHandle,
     material: MaterialHandle,
     source: &RenderSubmesh,
-    constant: Option<(bool, f32)>,
+    mut constant: Option<&mut ConstantPart>,
     gate: PartGate,
 ) -> bool {
-    let visible = constant.map_or_else(
+    let visible = constant.as_ref().map_or_else(
         || scene.node(node).is_some_and(|n| n.visible),
-        |(original_visible, alpha)| original_visible && alpha > 0.,
+        |original| original.visible && original.alpha > 0.,
     ) && gate.visible;
     if scene.node(node).is_some_and(|node| node.visible != visible) {
         scene.edit_node(node).set_visible(visible);
@@ -1057,12 +1241,35 @@ fn publish_part(
         return false;
     };
     let mut instance = surface.instance();
-    instance.w = constant.map_or(instance.w, |(_, alpha)| alpha) * gate.alpha;
+    let alpha = constant
+        .as_ref()
+        .map_or(instance.w, |original| original.alpha)
+        * gate.alpha;
+    instance.w = gate.body_alpha.map_or(alpha, |body| {
+        menilla_assets::source_auras::quantized_alpha(alpha * body)
+    });
+    // Animated materials have just published this frame's own RGB. Static
+    // materials instead restore their captured base so repeated publication or
+    // removing a tint never compounds it or erases a non-white original.
+    let base_rgb = constant.as_mut().map_or(instance.truncate(), |original| {
+        *original.instance_rgb.get_or_insert(instance.truncate())
+    });
+    let tint = gate.body_tint.map_or(base_rgb, |rgb| {
+        base_rgb
+            * Vec3::new(
+                f32::from(rgb[0]) / 255.,
+                f32::from(rgb[1]) / 255.,
+                f32::from(rgb[2]) / 255.,
+            )
+    });
+    instance.x = tint.x;
+    instance.y = tint.y;
+    instance.z = tint.z;
     surface.set_instance(instance);
     let contract = ModelMaterialContract::from_mesh(
         source,
         MaterialContext {
-            fade_variant: instance.w < 1.,
+            fade_variant: alpha < 1. || gate.body_alpha.is_some_and(|body| body < 1.),
             ..Default::default()
         },
     );
@@ -1094,4 +1301,120 @@ fn publish_part(
     settings.blend_state = contract.blend.gpu_state();
     settings.depth_write = contract.depth_write;
     true
+}
+
+#[cfg(test)]
+mod body_colour_tests {
+    use super::*;
+    use myth::resources::{Geometry, Material, Mesh};
+
+    fn fixture(
+        rgb: Vec3,
+    ) -> (
+        Scene,
+        AssetServer,
+        NodeHandle,
+        MaterialHandle,
+        RenderSubmesh,
+    ) {
+        let assets = AssetServer::new();
+        let source = RenderSubmesh::default();
+        let surface = WowSurfaceMaterial::from_contract(&ModelMaterialContract::from_mesh(
+            &source,
+            Default::default(),
+        ));
+        surface.set_instance(rgb.extend(0.8));
+        surface.set_tint(Vec4::new(0.3, 0.7, 0.9, 1.));
+        let material = assets.materials.add(Material::new_custom(surface));
+        let mut scene = Scene::new();
+        let node = scene.add_mesh(Mesh::new(assets.geometries.add(Geometry::new()), material));
+        (scene, assets, node, material, source)
+    }
+
+    #[test]
+    fn constant_nonwhite_rgb_survives_no_tint_repeated_tint_and_reap() {
+        let rgb = Vec3::new(0.2, 0.4, 0.8);
+        let (mut scene, assets, node, handle, source) = fixture(rgb);
+        let material = assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        // Also exercise a late-resident material's first publication capture.
+        let mut constant = ConstantPart {
+            visible: true,
+            alpha: 0.8,
+            instance_rgb: None,
+        };
+        let mut gate = PartGate {
+            alpha: 0.75,
+            ..Default::default()
+        };
+        assert!(publish_part(
+            &mut scene,
+            &assets,
+            node,
+            handle,
+            &source,
+            Some(&mut constant),
+            gate,
+        ));
+        assert_eq!(surface.instance().truncate(), rgb);
+        assert_eq!(surface.instance().w, 0.8 * 0.75);
+        gate.body_tint = Some([128, 64, 255]);
+        let tinted = rgb * Vec3::new(128. / 255., 64. / 255., 1.);
+        for _ in 0..2 {
+            assert!(publish_part(
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                Some(&mut constant),
+                gate,
+            ));
+            assert_eq!(surface.instance().truncate(), tinted);
+        }
+        gate.body_tint = None;
+        assert!(publish_part(
+            &mut scene,
+            &assets,
+            node,
+            handle,
+            &source,
+            Some(&mut constant),
+            gate,
+        ));
+        assert_eq!(surface.instance().truncate(), rgb);
+        assert_eq!(surface.tint(), Vec4::new(0.3, 0.7, 0.9, 1.));
+    }
+
+    #[test]
+    fn animated_nonwhite_rgb_uses_this_frames_writer_and_survives_tint_reap() {
+        let first = Vec3::new(0.2, 0.4, 0.8);
+        let (mut scene, assets, node, handle, source) = fixture(first);
+        let material = assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        let mut gate = PartGate::default();
+        assert!(publish_part(
+            &mut scene, &assets, node, handle, &source, None, gate
+        ));
+        assert_eq!(surface.instance().truncate(), first);
+        gate.body_tint = Some([128, 64, 255]);
+        let tint = Vec3::new(128. / 255., 64. / 255., 1.);
+        for rgb in [first, Vec3::new(0.9, 0.3, 0.1)] {
+            // The real material-clock owner precedes this AfterAnimation
+            // publication and supplies a fresh instance colour every frame.
+            surface.set_instance(rgb.extend(0.8));
+            assert!(publish_part(
+                &mut scene, &assets, node, handle, &source, None, gate
+            ));
+            assert_eq!(surface.instance().truncate(), rgb * tint);
+        }
+        let released = Vec3::new(0.6, 0.5, 0.4);
+        surface.set_instance(released.extend(0.8));
+        gate.body_tint = None;
+        assert!(publish_part(
+            &mut scene, &assets, node, handle, &source, None, gate
+        ));
+        assert_eq!(surface.instance().truncate(), released);
+        assert_eq!(surface.tint(), Vec4::new(0.3, 0.7, 0.9, 1.));
+    }
 }

@@ -1,0 +1,71 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "copyright": "Copyright (c) 2026 Sam",
+  "license": "MIT OR Apache-2.0",
+  "scope": "The real WorldDestination object-destruction cut to the existing native presentation FIFO. No TransferPending or aborted-transfer cut, second object store, frame, source timer or driver.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/combat_text/mod.rs": "f34073848d9e866aae1efb9aafeb8e6fca72aa2a05096b6f7a39d57ffcb5c24b",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
+    "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
+    "crates/menilla-app/src/client/combat_lane.rs": "0b386994d591438520e2141d0db6afe49ed502973e8314edbc3e6d77510e8816",
+    "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "fbc80226bfee5dd75491cb8d18892bd7d54fecf6f3826f521ce603bffa767c3e",
+    "crates/menilla-app/src/client/combat_presentation.rs": "08cdc55f73adcd9a4bf13cd24c9bc7d666ef712473ddbf2145fc243997731940",
+    "crates/menilla-app/src/native/mod.rs": "73e74dc4188949d9fe5aac1def431d1b8d0d55ab37e610b338a8f55b03b000a9",
+    "crates/menilla-app/src/native/combat_fx.rs": "42bd35d131256ae6250a09d04194307863446692c169cb859235725a1ec89240",
+    "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
+    "crates/menilla-app/src/native/spell_fx.rs": "1856b0272cb9556e06a1f40df0a085e5a0fc47d105b1b6a49547c325ca9548a3"
+  },
+  "contracts": [
+    "Pinned net/session.rs WorldLoad::objects_destroyed destroys live/released objects and hands the real destination to the app. needs_ack NEW_WORLD remains posted until the next tick; LOGIN_VERIFY_WORLD executes in place. NativeSession.load_world is that existing executor, and appends WorldFxCut exactly there.",
+    "CombatPresentation.world_cut removes old animation/pending-swing ownership but retains older presentation receipts before its marker. Text, font, level-up and ordinary spell receipts share one FIFO; packet FCT no longer bypasses it through a separate HostAction variant.",
+    "Native combat_action consumes WorldFxCut by clearing old spell instances/commands, old visual body nodes, sound/shakes and pending blood. The physical WorldView load never clears commands received after that cut. B rebind_bank retains immutable decoded local assets and post-cut commands while replacing global texture-bank and scene-node bindings.",
+    "Native FX prepare and frame are held between the actual cut and real destination scene installation; no new command is initialized against a retained old scene. TransferPending/TransferAborted do not set this gate.",
+    "FCT pending receipts whose old anchors were freed are dropped at the cut, as float_combat_text skips a despawned anchor before admission. Already admitted WorldTexts are global source snapshots: they retain birth time, slots, font and absolute source-render positions, expire/project naturally, and are not cleared by worldport.",
+    "The font is captured at the Roster UI-load tail and carried in this FIFO. Source font lifetime survives map changes and UI reload; physical WorldView creation does not reread Lua globals.",
+    "Melee UI feedback now validates the received victim allocation before signaling, matching the actual blood/FCT identity gates. A new same-GUID allocation cannot receive the old victim event.",
+    "Native wraps the real world/FX preparation and final shake/text consequence step in B begin_client_spell_frame/finish_client_spell_frame, publishing the combined near/far heap once; this does not add an engine animation update.",
+    "The cut uses SpellConsequences.world_cut: source DynamicObject area sound stop3s and actual pooled model release3s precede the ordinary remaining unit/missile15ms stops. Logout/disconnect retain their terminal clear; no audible OS/device acceptance is inferred from silent fixtures."
+  ],
+  "validation": {
+    "cpu_selectors": [
+      "client::combat_presentation::tests::world_cut_keeps_receipt_fifo_and_drops_the_old_animation_owner",
+      "client::combat_lane::world_cut_tests::ui_melee_feedback_cannot_borrow_a_recreated_guid"
+    ],
+    "installed_selector": "client::combat_lane::world_cut_tests::installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo --ignored",
+    "installed_contract": "Reads original installed catalogs via MYTH_WOW_DATA and channels-only transport; calls the actual NativeSession.load_world with a real WorldDestination, verifies both destination callbacks, object destruction, canonical allocation reuse and Text/Level FIFO on each side. No GPU/socket/server acceptance inferred.",
+    "bank_rebind_gpu": {
+      "scope": "Generic CEffect GPU fixture also verifies pending commands survive texture-bank replacement and draw against the replacement bank. It does not stand in for a user-account cross-map server test."
+    }
+  },
+  "remaining": [
+    "Full UI-only ReloadUI lifecycle remains its existing separate boundary; it must not call full logout/map teardown to imitate a reload.",
+    "Instant Speed0 target impact animation early-admission timing is a separately reported gap; this world-cut delta neither adds a second driver nor claims to resolve it."
+  ],
+  "digest_note": "Actual final central CPU/installed/GPU composition results are recorded; parent performs the final LF adapted-hash refresh after formatting.",
+  "integration": {
+    "status": "registered_and_connected_native_fifo",
+    "producer": "NativeSession.load_world at actual object destruction, preserving source posted-vs-in-place WorldDestination execution. TransferPending and abort do not emit the cut.",
+    "consumer": "Client::combat_action clears old FX at the FIFO cut; destination residency gates prepare/frame, and the physical new WorldView calls rebind_bank without clearing later commands. Text/font/level-up use that same FIFO."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs",
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/combat_fx.rs",
+      "crates/menilla-app/src/native/combat_text.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/spell_fx.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

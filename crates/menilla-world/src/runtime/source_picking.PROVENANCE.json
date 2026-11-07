@@ -75,8 +75,8 @@
   "adapted_sha256_lf": {
     "crates/menilla-world/src/runtime/source_picking.rs": "fe9b1c09f121a0471a78c1de8cb87b0c2770f57181351f6d7c617589bddd29b6",
     "crates/menilla-world/src/runtime/source_picking/contract_tests.rs": "a6526bbd86deec7ff907dd0ab9f1dec2650cd4c906f63c8022f6f3b30a0f5a20",
-    "crates/menilla-world/src/presentation/actors/picking.rs": "ca55acd59151e3bfb7852e40c522e3c574179ef6a4ce1bff44755aff3bb96929",
-    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4"
+    "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
+    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445"
   },
   "upstream_diff": "git diff 03b99f4..63167449: target/hover.rs and interact/pick.rs are byte-identical; collision.rs changes only camera prose. The world adapter now implements previously unbound source lane/part mechanisms; a baseline pin alone was not treated as proof.",
   "p5_composition_delta": {
@@ -99,5 +99,13 @@
       "crates/menilla-world/src/presentation/actors.rs"
     ],
     "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/picking.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
   }
 }

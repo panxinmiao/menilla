@@ -74,5 +74,27 @@
     "Game supplies skins, prepared appearance meshes, explicit semantic aliases and final game metadata",
     "Source equipment palette preservation is called after the host installs authored appearance attachment metadata",
     "Offline GLB encoding and its representability limits stay in wow_assets_tool"
-  ]
+  ],
+  "p10_native_locomotion_delta": {
+    "manifest": "crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
+    "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/locomotion.rs",
+      "crates/menilla-app/src/native/locomotion_tests.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion/tests.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/runtime/source_body_facing.rs",
+      "crates/menilla-world/src/runtime/actor_pose/mod.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs",
+      "crates/menilla-assets/src/source_pose.rs",
+      "crates/menilla-session/src/world/motion/mod.rs",
+      "crates/menilla-session/src/world/motion/remote.rs",
+      "crates/menilla-session/src/world/motion/tests.rs"
+    ],
+    "note": "Native display-facing, source turn-view flags and mounted countertwist now have a real consumer. Historical validation and original extraction baselines are retained; current gates are recorded in the new manifest."
+  }
 }

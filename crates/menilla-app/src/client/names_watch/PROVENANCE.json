@@ -11,8 +11,8 @@
     "crates/benilla-formats/src/creatures.rs": "a9268ff31358291e2609d9852cada6937ede10a3e5c7e88c36b23159f0dfaae3"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/names_watch.rs": "9e8e385e5cd878309283a38d17d99565b7e25c3902c0f8539eeba8e313d0dfc6",
-    "crates/menilla-app/src/client/names_watch/tests.rs": "ad29bf4ba30f5861f57c8b1818d7308291cde6c0d09c72ce8f7840fff102a2c7",
+    "crates/menilla-app/src/client/names_watch.rs": "f615e8d07c1e2e57668cdcec9a4e8248f4c055fe4ad75d25fbddd7412099ffc4",
+    "crates/menilla-app/src/client/names_watch/tests.rs": "f93792a8b881dd2429575522b317901ac090b0450ecb4fbfa9915635a75b5838",
     "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc"
   },
@@ -73,5 +73,13 @@
       "crates/menilla-session/src/world/objects.rs"
     ],
     "note": "Current file hashes include the P5 composition. Older validation entries retain their historical scope; current results are in the P5 record."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/names_watch.rs",
+      "crates/menilla-app/src/client/names_watch/tests.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
   }
 }

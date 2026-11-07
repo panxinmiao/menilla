@@ -109,6 +109,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
                 orientation: *orientation,
             },
             ActorMotionFrame {
+                facing: None,
                 movement: menilla_assets::source_creature_animation::MovementState {
                     speed: moving.speed,
                     vertical_speed: moving.vertical_speed,

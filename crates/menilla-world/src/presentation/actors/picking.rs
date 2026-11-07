@@ -20,7 +20,7 @@ pub struct ClientPickFacts {
 #[derive(Default)]
 pub struct ClientPicking {
     state: PickState,
-    world: Option<CollisionWorld>,
+    world: Option<std::sync::Arc<CollisionWorld>>,
     revision: Option<(myth::assets::SceneHandle, u64)>,
 }
 impl ClientPicking {
@@ -146,7 +146,7 @@ impl WorldView {
             .scene_manager
             .get_scene(self.scene_handle)
             .context("client pick scene removed")?;
-        let revision = (self.scene_handle, self.collision_revision);
+        let revision = (self.scene_handle, self.client_static_collision_revision);
         if picking.revision != Some(revision) {
             let changed_scene = picking
                 .revision
@@ -154,12 +154,7 @@ impl WorldView {
             // This object's pick leg contains only authored ADT/WMO walking
             // faces. Camera-only WMO faces, water and physical M2/GO hulls do
             // not enter it. Doodads below use their actual render batches.
-            picking.world = Some(CollisionWorld::from_environment(
-                Some(self.rooms.source()),
-                self.origin,
-                &[],
-                &[],
-            )?);
+            picking.world = Some(self.client_static_camera_collision(engine)?);
             picking.revision = Some(revision);
             // Source stream edges replace world occluders but do not clear the
             // last logical unit/GO halo winner. A new scene owns fresh handles.

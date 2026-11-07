@@ -56,6 +56,54 @@ fn start() -> (ObjectWorld, Instant) {
     w.motion_origin = now;
     (w, now)
 }
+
+#[test]
+fn remote_shuffle_step_is_the_actual_reconcile_increment_and_not_a_packet_snap() {
+    let (mut w, t) = start();
+    w.apply_at(&create(2, 0), t, None);
+    w.advance_motion(t, Duration::ZERO, None);
+    let mut packet = relay(2, 1500, [0.; 3], 0, RelayVerb::Heartbeat);
+    if let SessionEvent::UnitMove { orientation, .. } = &mut packet {
+        *orientation = 1.5;
+    }
+    w.apply_at(&packet, t + Duration::from_millis(10), None);
+    let fire = w.live[&2]
+        .motion
+        .remote
+        .as_ref()
+        .unwrap()
+        .pending
+        .front()
+        .unwrap()
+        .fire_ms;
+    assert!(
+        fire > 10.,
+        "the real replay chain has a future queued facing"
+    );
+    let halfway = Duration::from_secs_f64(fire * 0.0005);
+    w.advance_motion(t + halfway, halfway, None);
+    let r = w.object(2).unwrap();
+    assert!((r.pose().unwrap().orientation - 0.75).abs() < 1e-5);
+    assert!(
+        (r.motion.facing_step().unwrap() - 0.75).abs() < 1e-5,
+        "source pre-fire reconciliation applies half the queued yaw over half its window"
+    );
+    let fired = Duration::from_secs_f64(fire * 0.001);
+    w.advance_motion(t + fired, fired - halfway, None);
+    let r = w.object(2).unwrap();
+    assert_eq!(r.pose().unwrap().orientation, 1.5);
+    assert_eq!(
+        r.motion.facing_step(),
+        None,
+        "firing a packet reseats raw facing before integration; it is not another shuffle step"
+    );
+    w.advance_motion(
+        t + fired + Duration::from_millis(10),
+        Duration::from_millis(10),
+        None,
+    );
+    assert_eq!(w.object(2).unwrap().motion.facing_step(), None);
+}
 fn x(w: &ObjectWorld, g: u64) -> f32 {
     w.object(g).unwrap().pose().unwrap().position[0]
 }

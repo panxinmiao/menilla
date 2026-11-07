@@ -90,6 +90,7 @@ impl<P> Frame<P> {
     }
 }
 pub struct Arrival<P> {
+    pub id: u64,
     pub payload: P,
     pub target_actor: Option<u64>,
     pub position: Vec3,
@@ -107,6 +108,11 @@ impl<P> Default for Runtime<P> {
     }
 }
 impl<P> Runtime<P> {
+    /// Actual source reflection reuses the missile identity/model after its
+    /// arrival hand-off. Removing the old flight does not elect another impact.
+    pub fn remove(&mut self, id: &u64) {
+        self.flights.remove(id);
+    }
     pub fn get(&self, id: &u64) -> Option<&Frame<P>> {
         self.flights.get(id)
     }
@@ -267,6 +273,7 @@ impl<P> Runtime<P> {
                 }
                 if let Some(payload) = frame.arrival.take() {
                     arrivals.push(Arrival {
+                        id,
                         payload,
                         target_actor: frame.source.target_actor,
                         position: frame.source.last_target,

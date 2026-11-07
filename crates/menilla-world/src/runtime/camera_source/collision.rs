@@ -9,9 +9,11 @@ use parry3d::{
     query::{cast_shapes, Ray, RayCast, ShapeCastOptions},
     shape::{Ball, TriMesh},
 };
+use std::sync::Arc;
 
 pub const CAMERA_PROBE_RADIUS: f32 = 0.3;
 pub struct CollisionWorld {
+    base: Option<Arc<CollisionWorld>>,
     solid: Option<TriMesh>,
     body: Option<TriMesh>,
     // Physical doodad hulls support body probes, never mouse occlusion.
@@ -52,9 +54,15 @@ impl CollisionWorld {
         {
             return None;
         }
-        self.body
-            .as_ref()?
-            .cast_local_ray(&Ray::new(p(origin), p(direction)), max_distance, true)
+        let local = self.body.as_ref().and_then(|mesh| {
+            mesh.cast_local_ray(&Ray::new(p(origin), p(direction)), max_distance, true)
+        });
+        nearer(
+            local,
+            self.base
+                .as_ref()
+                .and_then(|base| base.ray_pick(origin, direction, max_distance)),
+        )
     }
 
     /// Build the source query audiences from resident raw geometry. Host static
@@ -125,12 +133,31 @@ impl CollisionWorld {
     ) -> anyhow::Result<Self> {
         let counts = [solid.len(), body.len(), water.len()];
         Ok(Self {
+            base: None,
             solid: mesh(solid)?,
             body: mesh(body)?,
             m2_body: None,
             water: mesh(water)?,
             counts,
         })
+    }
+
+    /// Reuse the resident terrain/WMO/M2/water BVHs; only canonical GO hulls
+    /// enter this new overlay. World mouse occlusion never reads those hulls.
+    pub fn with_dynamic(
+        base: Arc<Self>,
+        camera: &[[Vec3; 3]],
+        body: &[[Vec3; 3]],
+    ) -> anyhow::Result<Self> {
+        let mut world = Self::new(camera.to_vec(), Vec::new(), Vec::new())?;
+        world.m2_body = mesh(body.to_vec())?;
+        world.counts = [
+            base.counts[0] + camera.len(),
+            base.counts[1] + body.len(),
+            base.counts[2],
+        ];
+        world.base = Some(base);
+        Ok(world)
     }
 }
 impl CameraCollision for CollisionWorld {
@@ -178,10 +205,12 @@ impl CameraCollision for CollisionWorld {
         } else {
             None
         };
-        match (solid, water) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        }
+        nearer(
+            nearer(solid, water),
+            self.base
+                .as_ref()
+                .and_then(|base| base.cast_camera(from, movement, liquid)),
+        )
     }
     fn ray_body(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
         let ray = Ray::new(p(origin), p(direction));
@@ -207,7 +236,18 @@ impl CameraCollision for CollisionWorld {
                 }
             }
         }
-        best
+        nearer(
+            best,
+            self.base
+                .as_ref()
+                .and_then(|base| base.ray_body(origin, direction, max_distance)),
+        )
+    }
+}
+fn nearer(a: Option<f32>, b: Option<f32>) -> Option<f32> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(a.min(b)),
+        (a, b) => a.or(b),
     }
 }
 #[cfg(test)]
@@ -258,5 +298,43 @@ mod tests {
         let world = CollisionWorld::new(plane(5.), vec![], vec![]).unwrap();
         assert_eq!(world.cast_camera(Vec3::Z * 4.9, Vec3::NEG_Z, false), None);
         assert!(world.cast_camera(Vec3::Z * 4.9, Vec3::Z, false).is_some());
+    }
+    #[test]
+    fn go_overlay_matches_full_camera_and_support_but_stays_out_of_mouse_world_mask() {
+        let base = Arc::new(CollisionWorld::new(plane(8.), plane(8.), plane(7.)).unwrap());
+        for distance in [5., 12.] {
+            let go = plane(distance);
+            let overlay = CollisionWorld::with_dynamic(base.clone(), &go, &go).unwrap();
+            let mut solid = plane(8.);
+            solid.extend(go.clone());
+            let mut full = CollisionWorld::new(solid, plane(8.), plane(7.)).unwrap();
+            full.m2_body = mesh(go).unwrap();
+            for (from, movement) in [
+                (Vec3::ZERO, Vec3::Z * 15.),
+                (Vec3::Z * 15., Vec3::NEG_Z * 15.),
+                (Vec3::ZERO, Vec3::ZERO),
+            ] {
+                for liquid in [false, true] {
+                    assert_eq!(
+                        overlay.cast_camera(from, movement, liquid),
+                        full.cast_camera(from, movement, liquid)
+                    );
+                }
+                assert_eq!(
+                    overlay.ray_body(from, Vec3::NEG_Z, 20.),
+                    full.ray_body(from, Vec3::NEG_Z, 20.)
+                );
+                assert_eq!(
+                    overlay.ray_pick(from, Vec3::Z, 20.),
+                    base.ray_pick(from, Vec3::Z, 20.)
+                );
+            }
+        }
+        let removed = CollisionWorld::with_dynamic(base.clone(), &[], &[]).unwrap();
+        assert!(Arc::ptr_eq(removed.base.as_ref().unwrap(), &base));
+        assert_eq!(
+            removed.cast_camera(Vec3::ZERO, Vec3::Z * 15., false),
+            base.cast_camera(Vec3::ZERO, Vec3::Z * 15., false)
+        );
     }
 }

@@ -88,6 +88,7 @@ pub(super) struct SharedState {
     pub spell_stages: std::collections::VecDeque<(u64, super::spells::ladder::CastStage)>,
     pub caster_outdoors: Option<bool>,
     pub combat_presentation: super::combat_presentation::CombatPresentation,
+    pub spell_body: super::spell_fx_body::SpellBodyState,
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
     pub selection_reports: super::selection_host::Reports,

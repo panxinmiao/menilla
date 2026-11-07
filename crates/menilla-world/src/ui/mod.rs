@@ -31,6 +31,7 @@ pub mod gpu;
 mod input;
 pub mod minimap;
 mod pane_scene;
+mod timings;
 pub use crate::presentation::preview;
 pub use input::ClipboardRequest;
 pub use menilla_assets::ui::source_models;
@@ -40,6 +41,7 @@ use menilla_assets::ui::{
     CHARACTER_PREVIEW_TEXTURE, COOLDOWN, FONT_ATLAS_TEXTURE, FULL_UV, MINIMAP_COMPOSITE_TEXTURE,
     PLAYER_PORTRAIT_TEXTURE, TARGET_PORTRAIT_TEXTURE,
 };
+pub use timings::UiFrameWork;
 pub type ViewerUi = StockUi<ViewerHost>;
 pub use menilla_assets::ui::{Draw, TexturePixels};
 pub use menilla_assets::DecodedTexture;
@@ -119,6 +121,7 @@ impl MinimapCatalog {
     }
 }
 pub struct StockUi<H: UiHost = ViewerHost> {
+    frame_profile: timings::UiFrameProfile,
     chain: Arc<Chain>,
     pub script: UiScript,
     pub host: H,
@@ -516,6 +519,7 @@ impl<H: UiHost> StockUi<H> {
             }
         };
         let mut ui = Self {
+            frame_profile: Default::default(),
             chain,
             script,
             host,
@@ -593,8 +597,18 @@ impl<H: UiHost> StockUi<H> {
     }
     /// Start font-cache maintenance when the caller supplies its own snapshot tick.
     pub fn begin_frame(&mut self) {
+        self.frame_profile.begin_frame();
         self.sync_source_cvars();
         self.font_atlas.begin_frame(self.font_dpi);
+    }
+    /// CPU work since `begin_frame`, sampled only with `MENILLA_PROFILE=1`.
+    /// `ui_rebuild` includes the other phases; overlapping stages must not be summed.
+    /// Read after `prepare_render` to include this frame's final paint.
+    pub fn frame_timings(&self) -> [(&'static str, std::time::Duration); 5] {
+        self.frame_profile.timings()
+    }
+    pub fn frame_work(&self) -> UiFrameWork {
+        self.frame_profile.work
     }
     /// The application draws the original login/select/create ModelFFX stage.
     /// Keep its native frame, input, camera facts and child controls, while
@@ -986,6 +1000,25 @@ return names[1], cooldown:GetName()
         view_projection: &myth::math::Mat4,
     ) {
         text.set_source_ui(&self.script);
+        self.prepare_combat_text_quads(text, view_projection);
+    }
+
+    /// A native login-bound text owner reads only live options here; its word
+    /// was resolved at the actual spawn, never prefetched by renderer prep.
+    pub fn prepare_combat_text_bound(
+        &mut self,
+        text: &mut crate::presentation::combat_text::CombatText,
+        view_projection: &myth::math::Mat4,
+    ) {
+        text.set_source_options(&self.script);
+        self.prepare_combat_text_quads(text, view_projection);
+    }
+
+    fn prepare_combat_text_quads(
+        &mut self,
+        text: &mut crate::presentation::combat_text::CombatText,
+        view_projection: &myth::math::Mat4,
+    ) {
         let dpi = self.font_dpi;
         let size = Vec2::new(self.size.0 as f32, self.size.1 as f32) / dpi;
         let quads = text.quads(&mut self.font_atlas, view_projection, size, dpi);
@@ -1012,6 +1045,25 @@ return names[1], cooldown:GetName()
                 circle_rect: None,
             })
             .collect();
+    }
+
+    /// Read-only observation of the actual world-text append band.
+    pub fn combat_text_quad_count(&self) -> usize {
+        self.world_text.len()
+    }
+
+    pub fn combat_text_bounds(&self) -> Option<[f32; 4]> {
+        self.world_text.iter().flat_map(|draw| draw.corners).fold(
+            None::<[f32; 4]>,
+            |bounds, [x, y]| {
+                Some(match bounds {
+                    None => [x, y, x, y],
+                    Some([left, top, right, bottom]) => {
+                        [left.min(x), top.min(y), right.max(x), bottom.max(y)]
+                    }
+                })
+            },
+        )
     }
 
     pub fn prepare_render(&mut self, engine: &myth::prelude::Engine) {

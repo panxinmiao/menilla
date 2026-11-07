@@ -65,6 +65,10 @@ pub(crate) struct FrameProfile {
     counters: BTreeMap<String, Samples>,
     last_attempt: Option<u64>,
     renderer_state: Value,
+    #[cfg(feature = "rdg-profile")]
+    gpu: BTreeMap<String, Samples>,
+    #[cfg(feature = "rdg-profile")]
+    last_gpu_frame: Option<u64>,
 }
 impl Default for FrameProfile {
     fn default() -> Self {
@@ -75,10 +79,31 @@ impl Default for FrameProfile {
             counters: BTreeMap::new(),
             last_attempt: None,
             renderer_state: Value::Null,
+            #[cfg(feature = "rdg-profile")]
+            gpu: BTreeMap::new(),
+            #[cfg(feature = "rdg-profile")]
+            last_gpu_frame: None,
         }
     }
 }
 impl FrameProfile {
+    pub(crate) fn configure_renderer(&self, _renderer: &mut Renderer) {
+        #[cfg(feature = "rdg-profile")]
+        if self.enabled {
+            _renderer.set_rdg_gpu_timing_sample_interval(8);
+        }
+    }
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+    pub(crate) fn counter(&mut self, name: &'static str, value: u64) {
+        if self.ready() {
+            self.counters
+                .entry(name.into())
+                .or_default()
+                .record(value as f64);
+        }
+    }
     fn ready(&self) -> bool {
         self.enabled && self.created.elapsed() >= WARMUP
     }
@@ -99,6 +124,22 @@ impl FrameProfile {
         if let Some(diagnostics) = renderer.latest_rdg_diagnostics() {
             if self.last_attempt != Some(diagnostics.attempt_id()) {
                 self.last_attempt = Some(diagnostics.attempt_id());
+                #[cfg(feature = "rdg-profile")]
+                {
+                    use myth::renderer::graph::core::{RdgDetailPhase, RdgFramePhase};
+                    for phase in RdgFramePhase::ALL {
+                        self.stages
+                            .entry(format!("rdg_cpu/{phase:?}"))
+                            .or_default()
+                            .record(diagnostics.phase_elapsed_ns(phase) as f64 / 1_000_000.);
+                    }
+                    for phase in RdgDetailPhase::ALL {
+                        self.stages
+                            .entry(format!("rdg_cpu_detail/{phase:?}"))
+                            .or_default()
+                            .record(diagnostics.detail_elapsed_ns(phase) as f64 / 1_000_000.);
+                    }
+                }
                 let world = diagnostics.render_world();
                 for (name, value) in [
                     ("mutation_count", world.mutation_count()),
@@ -134,6 +175,26 @@ impl FrameProfile {
                 });
             }
         }
+        #[cfg(feature = "rdg-profile")]
+        if let Some(sample) = renderer.latest_rdg_gpu_timings() {
+            if self.last_gpu_frame != Some(sample.renderer_frame()) {
+                self.last_gpu_frame = Some(sample.renderer_frame());
+                self.gpu
+                    .entry("encoder_total".into())
+                    .or_default()
+                    .record(sample.gpu_total_ms());
+                self.gpu
+                    .entry("upload_prefix".into())
+                    .or_default()
+                    .record(sample.upload_prefix_ms());
+                for pass in sample.passes() {
+                    self.gpu
+                        .entry(pass.name().into())
+                        .or_default()
+                        .record(pass.duration_ms());
+                }
+            }
+        }
     }
 
     pub(crate) fn report(&self) -> Value {
@@ -147,7 +208,7 @@ impl FrameProfile {
             .iter()
             .map(|(name, values)| (name, values.report()))
             .collect();
-        json!({
+        let mut report = json!({
             "enabled": self.enabled,
             "warmup_seconds": WARMUP.as_secs(),
             "elapsed_seconds": self.created.elapsed().as_secs_f64(),
@@ -156,6 +217,17 @@ impl FrameProfile {
             "stages_ms": stages,
             "renderer_counters": counters,
             "last_renderer": self.renderer_state,
-        })
+            "stage_relationship": "client/world/UI parents include child intervals; RDG detail phases may nest inside macro phases; do not sum overlapping stages",
+        });
+        #[cfg(feature = "rdg-profile")]
+        {
+            report["gpu_ms"] = self
+                .gpu
+                .iter()
+                .map(|(name, values)| (name.clone(), values.report()))
+                .collect::<serde_json::Map<_, _>>()
+                .into();
+        }
+        report
     }
 }

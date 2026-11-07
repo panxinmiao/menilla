@@ -1,0 +1,79 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "scope": "Native source SwingImpact -> actual victim blood CEffect. Direct contact-key/packet-fallback consequences only; no damage, timer, artificial strike visual or bundled assets.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim/blood.rs": "f76107c18123d83b8ad4d3a407c733aeb1c281310ddf1beaccc5959bf027ef9d",
+    "crates/benilla-app/src/creature_anim/impact.rs": "bdc0ec2400474fc5f0dcee13c4df2433b9bb2f5dc70f8c73bdf9101d10925063",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830",
+    "crates/benilla-app/src/sound/combat.rs": "67f41b15b6943e2d728658b97292f73aa9379597a1f9848766092e8e9f4bb0be",
+    "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae",
+    "crates/benilla-app/src/entities/spell_fx/lifecycle.rs": "5f1e9746bbeb0a9738bdb3a57e5b420fda7d3ffb437038f9f6a0dd8a5eb73e06",
+    "crates/benilla-formats/src/unit_blood.rs": "4533fc0b19a436f42c45b3350500d17948a992fe8181e29a46160f5c77c53fd4",
+    "crates/benilla-formats/src/creatures.rs": "a9268ff31358291e2609d9852cada6937ede10a3e5c7e88c36b23159f0dfaae3",
+    "crates/benilla-app/src/cvars/table.rs": "d535b5b6adb7e4bf38f748dbdbef1a6a95b3ccd114f5a5bc2c6be71bd70332cc",
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90",
+    "crates/benilla-app/src/cvars/callbacks.rs": "c2f70fd4c2525b89b52ba0c2fc262cbe4b2387ee2608ee8063bfe13cc31296db"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_fx_input.rs": "539ef93d3fc8932e92413ce6ac3bdca89c9b618b72ae30f8b6ff93929a551e21",
+    "crates/menilla-app/src/native/combat_fx.rs": "42bd35d131256ae6250a09d04194307863446692c169cb859235725a1ec89240",
+    "crates/menilla-app/src/client/combat_presentation.rs": "08cdc55f73adcd9a4bf13cd24c9bc7d666ef712473ddbf2145fc243997731940",
+    "crates/menilla-world/src/effects/blood.rs": "46d5900c68cce4d61d3854a746258b1e8f0b1be89dbac1a0f8d29c5aa3c08b17",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb"
+  },
+  "contracts": [
+    "Receive captures attacker and victim canonical allocation identities. A held swing keeps its original victim identity across hidden/unheld/destroy/reuse; same GUID with a new allocation cannot inherit the old victim flinch or blood slot.",
+    "Blood is skipped for text-only supersede/attack-stop flush, HitInfo without0x2, zero damage and victimState outside1/4. Natural $AH0..3 and $CAH retain the original marker route; no synthetic impact timer is added.",
+    "The original formats BloodCatalog resolves CreatureDisplayInfo.BloodLevel -> CreatureModelData.BloodID -> first file UnitBloodLevels row, then current stored ViolenceLevel and front/back/crushing columns; a critical hit does not select large blood.",
+    "ViolenceLevel is the source independent callback word, initially English cap2. Only the real CvarChanged violenceLevel callback changes it, using SStrToInt and the actual chain locale cap (koKR1, other indices2). World clear does not reset the word. The CVar retained text/overlay does not masquerade as an applied callback.",
+    "Victim and attacker world transforms are read after the real actor update. Missing attacker counts front. Blood is parented to the actual victim at source attachment15/16 and uses the shared source endpoint cascade; it is not a free world plant.",
+    "The generated one-effect KitDefinition has no spell/kit sound/animation/CharProc, source spellId0 and persistent=false. The actual SpellVisualEffectName record/path is supplied by the blood table, preserving same-record/tag replacement and ordinary CEffect birth/drain.",
+    "The source natural digit selects only CreatureSoundData.CustomAttack in sound/combat.rs. There is no additional natural-strike visual model to invent.",
+    "Pinned creature_anim.rs chain runs blood_spurts before fire_anim_events/route_swing_impacts. Packet fallback receipts are eligible in the current blood walk; late render contact receipts go into the next-frame queue, moved only by begin_frame. Independent sound/text tails are not deferred with blood."
+  ],
+  "integration": {
+    "client_module": "pub(crate) mod combat_fx_input;",
+    "native_module": "mod combat_fx;",
+    "owner": "CombatFxBindings persists with NativeClient. The actual WorldFxCut clears old pending consequences at its FIFO place; physical scene replacement preserves post-cut receipts, and the stored ViolenceLevel callback word survives clears.",
+    "actions": "Update Combat(debt) first action(&debt); render contact debts first render_action(&debt); then existing SpellFxBindings for unrecognized debts. Begin each update with begin_frame. Dispatch actual HostAction::Cvar to cvar(change,session).",
+    "prepare": "After actual actor marker drain and render-combat debt queue, before shared spell FX prepare/HDR composition: prepare(engine,world,session,spell_fx).",
+    "required_catalog": "ClientCatalogs.blood:Option<benilla_formats::BloodCatalog> from original load_blood_catalog(chain); borrow existing creatures and spell_visuals.",
+    "boundaries": "FloatingText is consumed by the actual native CombatTextBindings at the same-frame post-pose float pass. MeleeSound remains an explicit counted unbound consumer; blood rendering does not claim complete natural/weapon combat audio.",
+    "status": "registered_and_connected_native_fifo"
+  },
+  "validation": {
+    "cpu": {
+      "selectors": [
+        "client::combat_fx_input::tests",
+        "client::combat_presentation::tests::impact_keeps_the_received_victim_identity_across_destroy_and_same_guid_reuse",
+        "effects::blood::tests",
+        "native::combat_fx::tests::original_packet_and_late_marker_enter_different_actual_blood_walks"
+      ]
+    },
+    "gpu": {
+      "scope": "Actual installed BloodCatalog/CreatureCatalog/SpellVisualCatalog resolve violence0 to no model and violence2 to the authored tag15 blood record. The real Human attachment and shared CEffect HDR host contributed its own draw serial and1828 changed pixels. This bounded GPU fixture is not a live server melee acceptance claim."
+    },
+    "live": {
+      "scope": "Root owns all user-authorized live account/server testing."
+    }
+  },
+  "remaining": [
+    "The original contact-key world point is not yet retained for the future sound-tail placement. Blood uses actual victim/attacker body transforms as its source does.",
+    "Legacy assets::source_blood::BloodCatalog retains its fixed violence2 cold-cache API; native calls the new original-catalog overload so source CVar changes need no reload or second mutable cache."
+  ],
+  "digest_note": "Actual final central CPU/bounded blood GPU results are recorded. Parent refreshes final LF hashes; live-account acceptance remains separate.",
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_fx_input.rs",
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/native/combat_fx.rs",
+      "crates/menilla-world/src/effects/blood.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

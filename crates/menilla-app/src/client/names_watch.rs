@@ -89,6 +89,26 @@ impl NamesWatch {
         Vec::new()
     }
 
+    /// Read the already-held source records word before notice() commits its
+    /// replacement. FX shares this decision; it owns no duplicate display latch.
+    pub(crate) fn display_rebuild_owner(
+        &self,
+        notice: &ObjectNotice,
+        objects: &ObjectWorld,
+        creatures: Option<&CreatureCatalog>,
+    ) -> Option<(u64, u64)> {
+        let guid = match notice {
+            ObjectNotice::DisplayWatch(g) | ObjectNotice::ReactivatedEnd(g) => *g,
+            _ => return None,
+        };
+        let record = objects
+            .object(guid)
+            .filter(|r| r.fields.created_as().is_some_and(is_unit))?;
+        let was = self.held.get(&guid).copied().flatten()?;
+        creatures?
+            .display_records_differ(unit_display(&record.fields), was)
+            .then_some((guid, record.allocation))
+    }
     fn display_changed(
         &mut self,
         guid: u64,

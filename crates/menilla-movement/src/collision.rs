@@ -7,13 +7,18 @@ use parry3d::{
     math::Pose3,
     partitioning::{Bvh, BvhBuildStrategy},
     query::{cast_shapes, contact, ShapeCastOptions, ShapeCastStatus},
-    shape::{Capsule as ParryCapsule, Shape, SharedShape, TriMesh, Triangle},
+    shape::{Capsule as ParryCapsule, Shape, SharedShape, Triangle},
 };
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
-    time::Duration,
+    time::{Duration, Instant},
 };
+#[cfg(test)]
+#[path = "collision_cache_tests.rs"]
+mod cache_tests;
+#[path = "collision_prepared.rs"]
+mod prepared;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum BodyAudience {
@@ -96,9 +101,19 @@ impl Capsule {
     }
 }
 
+#[derive(Clone)]
 struct Body {
     source_id: u64,
     shape: SharedShape,
+    _prepared: Arc<prepared::PreparedBody>,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct BodyPreparation {
+    pub reused_shapes: u64,
+    pub built_triangle_meshes: u64,
+    pub built_convex_hulls: u64,
+    pub shape_preparation: Duration,
+    pub top_level_bvh: Duration,
 }
 pub struct BodyWorld {
     bodies: Vec<Body>,
@@ -108,6 +123,7 @@ pub struct BodyWorld {
     terrain: Option<crate::residency::TerrainResidency>,
     world_origin_wow: [f32; 2],
     fingerprint: u64,
+    preparation: BodyPreparation,
 }
 impl BodyWorld {
     /// Reuse prepared immutable geometry while a simulation still consumes it.
@@ -129,46 +145,38 @@ impl BodyWorld {
         Ok(world)
     }
     pub fn new(geometry: &BodyGeometry) -> Result<Self, GeometryError> {
+        let started = Instant::now();
+        let mut preparation = BodyPreparation::default();
+        let mut cache = prepared::cache();
         let mut bodies = Vec::new();
         for mesh in &geometry.meshes {
-            let shape = match &mesh.shape {
-                BodyShape::Triangles(triangles) => {
-                    if triangles.is_empty() {
-                        continue;
-                    }
-                    let vertices = triangles
-                        .iter()
-                        .flatten()
-                        .map(|p| Vec3::from_array(*p))
-                        .collect();
-                    let indices = (0..triangles.len())
-                        .map(|i| {
-                            let i = i as u32 * 3;
-                            [i, i + 1, i + 2]
-                        })
-                        .collect();
-                    SharedShape::new(
-                        TriMesh::new(vertices, indices)
-                            .map_err(|e| GeometryError(format!("body {}: {e}", mesh.source_id)))?,
-                    )
+            if matches!(&mesh.shape, BodyShape::Triangles(triangles) if triangles.is_empty()) {
+                continue;
+            }
+            let (prepared, reused) = prepared::prepare(mesh, &mut cache)?;
+            if reused {
+                preparation.reused_shapes += 1;
+            } else {
+                match &mesh.shape {
+                    BodyShape::Triangles(_) => preparation.built_triangle_meshes += 1,
+                    BodyShape::ConvexHull(_) => preparation.built_convex_hulls += 1,
                 }
-                BodyShape::ConvexHull(points) => {
-                    let points: Vec<_> = points.iter().map(|p| Vec3::from_array(*p)).collect();
-                    SharedShape::convex_hull(&points).ok_or_else(|| {
-                        GeometryError(format!("body {} has no convex hull", mesh.source_id))
-                    })?
-                }
-            };
+            }
             bodies.push(Body {
                 source_id: mesh.source_id,
-                shape,
+                shape: prepared.shape.clone(),
+                _prepared: prepared,
             });
         }
+        drop(cache);
+        preparation.shape_preparation = started.elapsed();
+        let started = Instant::now();
         let bounds: Vec<_> = bodies
             .iter()
             .map(|body| body.shape.compute_local_aabb())
             .collect();
         let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
+        preparation.top_level_bvh = started.elapsed();
         let mut fingerprint = 0xcbf2_9ce4_8422_2325;
         let mut word = |value: u64| {
             for byte in value.to_le_bytes() {
@@ -197,26 +205,8 @@ impl BodyWorld {
         } else {
             word(0);
         }
-        for mesh in &geometry.meshes {
-            word(mesh.source_id);
-            word(mesh.audience as u64);
-            match &mesh.shape {
-                BodyShape::Triangles(triangles) => {
-                    word(0);
-                    word(triangles.len() as u64);
-                    for value in triangles.iter().flatten().flatten() {
-                        word(u64::from(value.to_bits()));
-                    }
-                }
-                BodyShape::ConvexHull(points) => {
-                    word(1);
-                    word(points.len() as u64);
-                    for value in points.iter().flatten() {
-                        word(u64::from(value.to_bits()));
-                    }
-                }
-            }
-        }
+        drop(word);
+        fingerprint = fingerprint_meshes(fingerprint, &geometry.meshes);
         Ok(Self {
             bodies,
             bvh,
@@ -227,7 +217,67 @@ impl BodyWorld {
             }),
             world_origin_wow: geometry.world_origin_wow,
             fingerprint,
+            preparation,
         })
+    }
+    pub fn preparation_stats(&self) -> BodyPreparation {
+        self.preparation
+    }
+    /// Keep resident colliders, their exact face order and terrain policy, and
+    /// append an object's physical colliders in the source enumeration order.
+    /// This is the source entity-collider lifecycle, not a lower-detail world.
+    pub fn with_appended(
+        base: &Arc<Self>,
+        meshes: &[BodyMesh],
+    ) -> Result<Arc<Self>, GeometryError> {
+        if meshes.is_empty() {
+            return Ok(base.clone());
+        }
+        let started = Instant::now();
+        let mut bodies = base.bodies.clone();
+        let mut preparation = BodyPreparation {
+            reused_shapes: bodies.len() as u64,
+            ..Default::default()
+        };
+        let mut cache = prepared::cache();
+        for mesh in meshes {
+            if matches!(&mesh.shape, BodyShape::Triangles(triangles) if triangles.is_empty()) {
+                continue;
+            }
+            let (prepared, reused) = prepared::prepare(mesh, &mut cache)?;
+            if reused {
+                preparation.reused_shapes += 1;
+            } else {
+                match &mesh.shape {
+                    BodyShape::Triangles(_) => preparation.built_triangle_meshes += 1,
+                    BodyShape::ConvexHull(_) => preparation.built_convex_hulls += 1,
+                }
+            }
+            bodies.push(Body {
+                source_id: mesh.source_id,
+                shape: prepared.shape.clone(),
+                _prepared: prepared,
+            });
+        }
+        drop(cache);
+        preparation.shape_preparation = started.elapsed();
+        let started = Instant::now();
+        let bounds: Vec<_> = bodies
+            .iter()
+            .map(|body| body.shape.compute_local_aabb())
+            .collect();
+        let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
+        preparation.top_level_bvh = started.elapsed();
+        Ok(Arc::new(Self {
+            bodies,
+            bvh,
+            resident: base.resident,
+            resident_bounds: base.resident_bounds,
+            terrain: base.terrain.clone(),
+            world_origin_wow: base.world_origin_wow,
+            fingerprint: fingerprint_meshes(base.fingerprint, meshes),
+            preparation,
+        }))
     }
     pub fn resident(&self) -> bool {
         self.resident
@@ -251,6 +301,36 @@ impl BodyWorld {
                 .as_ref()
                 .is_none_or(|r| r.box_resident(min, max))
     }
+}
+
+fn fingerprint_meshes(mut fingerprint: u64, meshes: &[BodyMesh]) -> u64 {
+    let mut word = |value: u64| {
+        for byte in value.to_le_bytes() {
+            fingerprint ^= u64::from(byte);
+            fingerprint = fingerprint.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    for mesh in meshes {
+        word(mesh.source_id);
+        word(mesh.audience as u64);
+        match &mesh.shape {
+            BodyShape::Triangles(triangles) => {
+                word(0);
+                word(triangles.len() as u64);
+                for value in triangles.iter().flatten().flatten() {
+                    word(u64::from(value.to_bits()));
+                }
+            }
+            BodyShape::ConvexHull(points) => {
+                word(1);
+                word(points.len() as u64);
+                for value in points.iter().flatten() {
+                    word(u64::from(value.to_bits()));
+                }
+            }
+        }
+    }
+    fingerprint
 }
 
 #[derive(Clone, Copy, Debug)]

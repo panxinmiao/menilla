@@ -69,6 +69,15 @@ pub fn attach_fixed(scene: &mut Scene, root: NodeHandle, camera_world: Affine3A)
 /// blending. Transfer this rig's palette ownership instead of applying the
 /// same flags twice. Camera-facing cards remain independently installed.
 pub fn claim_source_pose_palette(scene: &mut Scene, root: NodeHandle) -> Result<()> {
+    claim_source_pose_palette_with_admission(scene, root, None)
+}
+/// Native world rigs share the source park verdict with surviving item/card
+/// palettes. Legacy/offscreen hosts retain the unbound admission API above.
+pub fn claim_source_pose_palette_with_admission(
+    scene: &mut Scene,
+    root: NodeHandle,
+    admission: Option<InstanceAdmission>,
+) -> Result<()> {
     let camera = installed_camera(scene, root);
     scene.remove_behavior(&format!("wow-palette-source-{root:?}"));
     scene.remove_behavior(&format!("wow-palette-facing-{root:?}"));
@@ -76,7 +85,7 @@ pub fn claim_source_pose_palette(scene: &mut Scene, root: NodeHandle) -> Result<
     // writers after it. Otherwise a camera-facing item uses last frame's hand.
     if let Some(camera) = camera {
         scene.remove_behavior(&format!("wow-billboards-{root:?}"));
-        attach_inner(scene, root, camera, None)?;
+        attach_inner(scene, root, camera, admission)?;
     }
     Ok(())
 }

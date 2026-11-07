@@ -28,8 +28,16 @@ pub struct ActorCombatReport {
     pub accepted_one_shot: Option<String>,
     pub live_one_shot: Option<String>,
     pub animation_start_serial: u64,
+    pub facing: Option<super::ActorFacingReport>,
 }
 impl WorldView {
+    /// Read the same current actor root used by its authored bones and FX.
+    pub fn client_actor_world_frame(&self, engine: &Engine, guid: u64) -> Option<Affine3A> {
+        engine
+            .scene_manager
+            .get_scene(self.scene_handle)?
+            .world_transform(self.client_actor_root(guid)?)
+    }
     /// Before the one Engine update. Existing motion and source mixers supply
     /// all clocks; this method creates no cast span, swing timer or hit result.
     pub fn animate_client_actor_combat(
@@ -43,15 +51,59 @@ impl WorldView {
         let Some(actor) = self.client_actors.actors.get_mut(&input.guid) else {
             return Ok(None);
         };
-        let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
+        if let Some(facts) = frame.facing {
+            actor.lod.facts = Some(facts);
+        }
+        if actor.driver.is_none() || actor.pose.is_none() {
             return Ok(None);
-        };
+        }
         ensure!(
             frame.dt.is_finite() && frame.dt >= 0.,
             "invalid actor presentation frame"
         );
         frame.movement.stand_state = input.fields.unit_stand_state();
         frame.movement.stealthed = input.fields.unit_is_stealthed();
+        let facing = frame
+            .facing
+            .map(|facts| {
+                let report = actor
+                    .locomotion
+                    .update(input, facts, frame.movement, frame.dt);
+                frame.movement.flags = report.animation_flags;
+                // Source driver FacingStep is a shuffle only without a movement,
+                // combat or cast owner; it never changes the wire flags.
+                if let Some(step) = report.facing_step.filter(|_| {
+                    frame.movement.flags
+                        & menilla_assets::source_creature_animation::move_flags::ANY_MOVE
+                        == 0
+                        && !combat.engaged
+                        && combat.cast_hold.is_none()
+                }) {
+                    frame.movement.flags |= if step > 0. {
+                        menilla_assets::source_creature_animation::move_flags::TURN_LEFT
+                    } else {
+                        menilla_assets::source_creature_animation::move_flags::TURN_RIGHT
+                    };
+                }
+                if !facts.has_spline {
+                    if let Some(root) = actor.root {
+                        engine
+                            .scene_manager
+                            .get_scene_mut(self.scene_handle)
+                            .context("client facing scene removed")?
+                            .edit_node(root)
+                            .set_rotation(super::locomotion::rotation(
+                                &report,
+                                frame.movement.flags,
+                                facts.pitch,
+                            ));
+                    }
+                }
+                Ok::<_, anyhow::Error>(report)
+            })
+            .transpose()?;
+        let driver = actor.driver.as_mut().unwrap();
+        let pose = actor.pose.as_ref().unwrap();
         let requested = !combat.requests.is_empty();
         for request in combat.requests {
             driver.queue_request(request);
@@ -104,12 +156,16 @@ impl WorldView {
             requested,
             combat.swing_id,
         );
+        if let Some(facing) = &facing {
+            pose.set_source_body_twist(facing.yaw_gap, input.fields.unit_mount_display_id() != 0);
+        }
         Ok(Some(ActorCombatReport {
             base_clip: update.base_clip,
             upper_clip: update.upper_clip,
             accepted_one_shot: update.accepted_one_shot.map(|a| a.clip),
             live_one_shot: update.live_one_shot,
             animation_start_serial: driver.animation_start_serial(),
+            facing,
         }))
     }
     /// After Engine.update/AfterAnimation. These are the already-shared source
@@ -122,6 +178,10 @@ impl WorldView {
             .map_or_else(Vec::new, |pose| pose.drain_cast_events())
     }
     pub fn client_actor_animation_diagnostics(&self, guid: u64) -> Option<serde_json::Value> {
-        Some(self.client_actors.actors.get(&guid)?.pose.as_ref()?.stats())
+        let actor = self.client_actors.actors.get(&guid)?;
+        let mut report = actor.pose.as_ref()?.stats();
+        report["display_facing"] = serde_json::to_value(&actor.locomotion.last).ok()?;
+        report["parked"] = serde_json::json!(actor.lod.parked);
+        Some(report)
     }
 }

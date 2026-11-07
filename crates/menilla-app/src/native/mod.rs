@@ -1,8 +1,13 @@
 //! Native Myth window and the same session/presentation loop used by captures.
 mod camera;
+mod combat_fx;
+mod combat_text;
 mod cover;
 mod objects;
 mod quest_markers;
+mod spell_fx;
+mod spell_fx_consequences;
+mod unit_fx;
 
 use crate::{
     client::{
@@ -220,6 +225,12 @@ struct Client {
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
     quest_markers: menilla_world::presentation::actors::quest_markers::QuestMarkerRenderer,
+    spell_fx: spell_fx::SpellFxBindings,
+    spell_consequences: spell_fx_consequences::SpellConsequences,
+    combat_fx: combat_fx::CombatFxBindings,
+    combat_text: combat_text::CombatTextBindings,
+    /// Set by the actual world-load cut, cleared only when its scene exists.
+    fx_waiting_for_world: bool,
     cursor: Option<[f32; 2]>,
     item_asks: std::collections::HashSet<u32>,
     destination: Option<(u32, [f32; 3], f32)>,
@@ -234,9 +245,14 @@ struct Client {
     unbound_reputations: usize,
     unbound_group: usize,
     unbound_actions: usize,
+    unbound_melee_floating: u64,
+    unbound_melee_sound: u64,
     unbound_departures: usize,
     was_focused: bool,
     virtual_elapsed: Duration,
+    virtual_delta: f32,
+    profile: crate::profiling::FrameProfile,
+    engine_update_started: Option<Instant>,
 }
 impl Client {
     fn new(engine: &mut Engine, options: &Options) -> Result<Self> {
@@ -266,6 +282,8 @@ impl Client {
         let empty_scene = engine.scene_manager.active_handle().unwrap();
         let glue = GlueSceneRenderer::new(engine, Chain::open(&options.data()?)?, options.size()?)?;
         let cover = cover::Cover::new(&session.chain());
+        let profile = crate::profiling::FrameProfile::default();
+        profile.configure_renderer(&mut engine.renderer);
         Ok(Self {
             session,
             glue,
@@ -280,6 +298,11 @@ impl Client {
             camera: Default::default(),
             picking: Default::default(),
             quest_markers: Default::default(),
+            spell_fx: Default::default(),
+            spell_consequences: Default::default(),
+            combat_fx: Default::default(),
+            combat_text: Default::default(),
+            fx_waiting_for_world: false,
             cursor: None,
             item_asks: Default::default(),
             destination: None,
@@ -294,10 +317,59 @@ impl Client {
             unbound_reputations: 0,
             unbound_group: 0,
             unbound_actions: 0,
+            unbound_melee_floating: 0,
+            unbound_melee_sound: 0,
             unbound_departures: 0,
             was_focused: false,
             virtual_elapsed: Duration::ZERO,
+            virtual_delta: 0.,
+            profile,
+            engine_update_started: None,
         })
+    }
+    fn combat_action(
+        &mut self,
+        debt: &crate::client::spell_fx_input::PresentationDebt,
+        late: bool,
+    ) -> bool {
+        use crate::client::spell_fx_input::PresentationDebt as D;
+        match debt {
+            D::WorldFxCut { at } => {
+                // This is the original object-manager cut in the same FIFO as
+                // starts and text receipts, not the later blocking scene load.
+                self.spell_fx.clear();
+                self.spell_consequences.world_cut(&mut self.audio);
+                self.session.clear_spell_body();
+                self.combat_fx.clear();
+                self.combat_text.clear_scene();
+                self.fx_waiting_for_world = true;
+                self.profile.counter("world_fx_cut_stamp", *at);
+                return true;
+            }
+            D::CombatText(receipt) => {
+                self.combat_text.queue(receipt.clone());
+                return true;
+            }
+            D::CombatTextFont { font } => {
+                self.combat_text.bind_source_font(font.clone());
+                return true;
+            }
+            D::LevelUpFx(receipt) => {
+                unit_fx::level_up(
+                    receipt,
+                    self.session.catalogs.spell_visuals.as_ref(),
+                    &mut self.spell_fx,
+                );
+                return true;
+            }
+            _ => {}
+        }
+        let melee = if late {
+            self.combat_fx.render_action(debt)
+        } else {
+            self.combat_fx.action(debt)
+        };
+        melee || self.spell_fx.action(debt, &self.session)
     }
     fn update(
         &mut self,
@@ -308,7 +380,12 @@ impl Client {
         focused: bool,
     ) -> Result<()> {
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid source virtual delta");
+        self.combat_fx.begin_frame();
+        self.combat_text.begin_frame(dt);
+        let update_started = Instant::now();
+        self.profile.record("frame_interval", real_delta);
         self.virtual_elapsed += Duration::from_secs_f32(dt);
+        self.virtual_delta = dt;
         if let Some(world) = &mut self.world {
             // Packet-place creation/redress captures this same process clock.
             world.set_client_clock(self.virtual_elapsed.as_secs_f64())?;
@@ -378,6 +455,7 @@ impl Client {
             }
         };
         self.was_focused = focused;
+        let session_started = Instant::now();
         let frame = self.session.pump_with_ui_frame(
             ui_frame.elapsed,
             dt,
@@ -398,6 +476,8 @@ impl Client {
                 loading: false,
             },
         )?;
+        self.profile
+            .record("session_pump", session_started.elapsed());
         // The source look phase follows the UI records. Charge only a click
         // still armed after those calls, including one newly armed by OnUpdate.
         let pointer_held = {
@@ -436,6 +516,7 @@ impl Client {
         for action in frame.actions {
             use crate::client::{control::ControlEffect, HostAction};
             match action {
+                HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
                 HostAction::SoundCue(cue) => {
                     self.audio
                         .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
@@ -455,6 +536,11 @@ impl Client {
                 HostAction::Control(ControlEffect::WorldFocus { position, .. }) => {
                     if let Some(world) = &mut self.world {
                         world.set_client_focus(position)?;
+                    }
+                }
+                HostAction::Combat(debt) => {
+                    if !self.combat_action(&debt, false) {
+                        self.unbound_actions += 1;
                     }
                 }
                 _ => self.unbound_actions += 1,
@@ -512,6 +598,12 @@ impl Client {
                     self.item_asks.clear();
                     self.cover.dismiss();
                     self.clear_quest_markers(engine);
+                    self.spell_fx.clear();
+                    self.spell_consequences.clear(&mut self.audio);
+                    self.session.clear_spell_body();
+                    self.combat_fx.clear();
+                    self.combat_text.clear();
+                    self.fx_waiting_for_world = false;
                     if let Some(world) = self.world.take() {
                         world.unload(engine);
                     }
@@ -579,12 +671,28 @@ impl Client {
                         )?;
                     }
                 }
+                // CPU-decoded FX stay reusable; their old scene's texture-bank
+                // indices and Node caches must not cross to this new world.
+                // Preserve all receipts that followed the logical cut.
+                self.spell_fx.rebind_bank();
                 self.world = Some(world);
+                self.fx_waiting_for_world = false;
+                self.profile = Default::default();
                 self.motion = None;
                 self.camera.world_loaded();
             }
         }
         if let Some(world) = &mut self.world {
+            let actors_started = Instant::now();
+            if !self.fx_waiting_for_world && self.destination.is_none() {
+                let _body_effects = self
+                    .spell_fx
+                    .prepare(&self.session, self.virtual_elapsed.as_secs_f32());
+            }
+            let body_frames = self
+                .session
+                .spell_body_frames(self.virtual_elapsed.as_secs_f32());
+            world.apply_client_spell_body_frames(&body_frames);
             let objects = self.session.objects();
             if let Some(body) = objects
                 .mover()
@@ -601,10 +709,16 @@ impl Client {
                 .objects()
                 .map(|(guid, _)| guid)
                 .collect();
+            self.profile
+                .counter("canonical_objects", actor_guids.len() as u64);
             let mut combat_frames: std::collections::HashMap<_, _> = actor_guids
                 .into_iter()
                 .filter_map(|g| self.session.actor_combat_frame(g).map(|frame| (g, frame)))
                 .collect();
+            for body in &body_frames {
+                let combat = combat_frames.entry(body.owner.guid).or_default();
+                body.apply_combat(combat);
+            }
             let objects = self.session.objects();
             let mut actors: Vec<_> = objects.objects().collect();
             actors.sort_by_key(|(_, object)| object.listed);
@@ -626,28 +740,36 @@ impl Client {
                             },
                             walk_speed: moving.walk_speed,
                             dt,
+                            facing: self.session.actor_facing_frame(guid),
                         },
                         combat_frames.remove(&guid).unwrap_or_default(),
                     )?;
                 }
             }
             drop(objects);
+            self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
             if self
                 .motion
                 .as_ref()
                 .is_none_or(|motion| motion.revision() != revision)
             {
+                let collision_started = Instant::now();
                 let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
                 let ground = world
                     .client_ground_query()
                     .context("resident world has no source ground query")?;
-                self.motion = Some(crate::client::BodyMotionWorld::new(
+                self.motion = Some(crate::client::BodyMotionWorld::new_with_prepared(
                     geometry,
                     ground,
                     self.session.catalogs.clone(),
                     revision,
+                    world
+                        .client_prepared_body_world()
+                        .context("resident collision publication has no prepared body world")?,
                 )?);
+                self.profile
+                    .record("walking_collision_rebuild", collision_started.elapsed());
                 if let Some(ui) = &mut self.session.world_ui {
                     let origin = world.origin_wow();
                     ui.minimap_directory = world.map_directory().to_owned();
@@ -669,7 +791,24 @@ impl Client {
             // All room/light/liquid/FFX decisions read this frame's source eye.
             // Streaming may advance the geometry revision here; it is consumed
             // at the next frame's camera seat, without advancing clocks twice.
+            let world_started = Instant::now();
             world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
+            self.profile.record("world_update", world_started.elapsed());
+            for (name, duration) in world.update_timings() {
+                self.profile.record(name, duration);
+            }
+            if let Some(profile) = world.model_publication_profile() {
+                for (name, duration) in profile.timings() {
+                    self.profile.record(name, duration);
+                }
+                self.profile.counter("model_bindings", profile.bindings);
+                self.profile.counter("model_parts", profile.parts);
+                self.profile.counter("model_entities", profile.entities);
+                self.profile
+                    .counter("model_constant_publications", profile.constant_publications);
+                self.profile
+                    .counter("model_visible_parts", profile.visible_parts);
+            }
             if let Some(ui) = &mut self.session.world_ui {
                 crate::client::world_input::dispatch(
                     &mut ui.script,
@@ -739,9 +878,16 @@ impl Client {
             }
         }
         self.audio.update(dt);
+        self.profile
+            .record("client_update", update_started.elapsed());
+        self.engine_update_started = Some(Instant::now());
         Ok(())
     }
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
+        if let Some(started) = self.engine_update_started.take() {
+            self.profile.record("engine_update", started.elapsed());
+        }
+        let render_started = Instant::now();
         if let Some(world) = &mut self.world {
             let guids: Vec<_> = self.session.objects().objects().map(|(g, _)| g).collect();
             for guid in guids {
@@ -751,6 +897,11 @@ impl Client {
             }
         }
         self.session.collect_combat_presentation();
+        for debt in self.session.take_render_combat_actions() {
+            if !self.combat_action(&debt, true) {
+                self.unbound_actions += 1;
+            }
+        }
         self.glue.render(engine)?;
         if let Some(ui) = &mut self.session.glue {
             ui.set_glue_scene_view(self.glue.texture_view());
@@ -762,16 +913,77 @@ impl Client {
         if self.cover.active {
             self.cover.prepare(engine.size(), widescreen);
         }
+        let mut composed = false;
+        let fx_resident = !self.fx_waiting_for_world && self.destination.is_none();
+        if let Some(world) = self.world.as_mut().filter(|_| fx_resident) {
+            let prepare_started = Instant::now();
+            world.begin_client_spell_frame();
+            world.prepare_render(engine)?;
+            self.profile
+                .record("world_prepare", prepare_started.elapsed());
+            for boundary in self
+                .combat_fx
+                .prepare(engine, world, &self.session, &mut self.spell_fx)
+            {
+                match boundary {
+                    combat_fx::CombatFxBoundary::FloatingText(receipt) => {
+                        self.combat_text.melee(&self.session, &receipt);
+                    }
+                    combat_fx::CombatFxBoundary::MeleeSound(_) => {
+                        self.unbound_melee_sound += 1;
+                        self.unbound_actions += 1;
+                    }
+                }
+            }
+            let fx_started = Instant::now();
+            self.spell_fx.frame(
+                engine,
+                world,
+                &self.session,
+                self.virtual_delta,
+                self.virtual_elapsed.as_secs_f64(),
+            )?;
+            self.spell_consequences.frame(
+                engine,
+                world,
+                &self.session,
+                &mut self.audio,
+                &mut self.combat_text,
+                self.spell_fx.take_consequences(),
+                self.virtual_elapsed.as_secs_f64(),
+                self.virtual_delta,
+            )?;
+            self.profile.record("spell_fx", fx_started.elapsed());
+            self.combat_text.frame(engine, world, &self.session)?;
+            world.finish_client_spell_frame();
+        }
+        let text_projection = self.world.as_ref().and_then(|world| {
+            world
+                .client_camera_projection(engine, engine.size())
+                .map(|camera| (camera.view_projection, world.origin_wow()))
+        });
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
+                if let Some((projection, origin)) = text_projection {
+                    self.combat_text.prepare(ui, &projection, origin);
+                }
+                let started = Instant::now();
                 ui.prepare_render(engine);
+                self.profile.record("ui_prepare", started.elapsed());
+                for (name, duration) in ui.frame_timings() {
+                    self.profile.record(name, duration);
+                }
+                let work = ui.frame_work();
+                self.profile.counter("ui_rebuild_calls", work.rebuild_calls);
+                self.profile.counter("ui_extract_calls", work.extract_calls);
+                self.profile
+                    .counter("ui_extracted_entries", work.extracted_entries);
+                self.profile.counter("ui_convert_calls", work.convert_calls);
             }
         }
-        let mut composed = false;
         let cover = &mut self.cover;
         let ui = self.session.active_ui_mut();
         if let Some(world) = &mut self.world {
-            world.prepare_render(engine)?;
             if let Some((composer, gamma)) = world.compose(engine) {
                 composed = true;
                 composer
@@ -829,12 +1041,38 @@ impl Client {
         if self.session.state == ClientState::InWorld {
             self.session.record_world_frame();
         }
+        self.profile
+            .record("client_render", render_started.elapsed());
+        self.profile
+            .counter("framebuffer_width", u64::from(engine.size().0));
+        self.profile
+            .counter("framebuffer_height", u64::from(engine.size().1));
+        self.profile.observe_renderer(&engine.renderer);
         Ok(())
     }
     fn audit(&self) -> serde_json::Value {
         serde_json::json!({"frames":self.frames,"state":format!("{:?}",self.session.state),"cover":self.cover.active,
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
+            "spell_fx":self.spell_fx.diagnostics(),
+            "spell_fx_waiting_for_world":self.fx_waiting_for_world,
+            "spell_consequences":self.spell_consequences.diagnostics(),
+            "combat_fx":self.combat_fx.diagnostics(),"unbound_melee_floating":self.unbound_melee_floating,
+            "combat_text":self.combat_text.diagnostics(),
+            "unbound_melee_sound":self.unbound_melee_sound,
+            "collision":self.world.as_ref().map(|world| {
+                let stats=world.client_collision_stats();
+                serde_json::json!({"static_epoch":world.client_static_collision_revision(),
+                    "static_body_builds":stats.static_body_builds,"dynamic_builds":stats.dynamic_builds,
+                    "static_camera_builds":stats.static_camera_builds,"go_creates":stats.go_creates,
+                    "go_moves":stats.go_moves,"go_removes":stats.go_removes,
+                    "go_scales":stats.go_scales,
+                    "static_body_prepare_ms":stats.static_body_prepare.as_secs_f64()*1000.,
+                    "dynamic_prepare_ms":stats.dynamic_prepare.as_secs_f64()*1000.,
+                    "static_camera_prepare_ms":stats.static_camera_prepare.as_secs_f64()*1000.,
+                    "dynamic_camera_prepare_ms":stats.dynamic_camera_prepare.as_secs_f64()*1000.,
+                    "changes":world.client_collision_changes()})
+            }),
             "errors":self.errors,"unbound_events":self.unbound_events,"unbound_arrivals":self.unbound_arrivals,
             "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_reputations":self.unbound_reputations,"unbound_group":self.unbound_group,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
             "mover_settling":self.session.controller().borrow().settling(),"virtual_seconds":self.virtual_elapsed.as_secs_f64()})
@@ -1064,6 +1302,25 @@ impl AppHandler for NativeClient {
 
 impl Drop for Client {
     fn drop(&mut self) {
+        if self.profile.enabled() {
+            let mut report = self.profile.report();
+            // Keep actual runtime admission/load results beside the timings.
+            // These contain counters and asset errors, never login form values.
+            report["spell_fx"] = self.spell_fx.diagnostics();
+            if let Some(path) = std::env::var_os("MENILLA_NATIVE_PROFILE_OUT").map(PathBuf::from) {
+                if let Err(error) = (|| -> Result<()> {
+                    super::worldview::guard_output_path(&path, &self.data)?;
+                    if let Some(parent) = path.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    std::fs::write(&path, serde_json::to_vec_pretty(&report)?)?;
+                    Ok(())
+                })() {
+                    log::error!("write native frame profile: {error:#}");
+                }
+            }
+            eprintln!("MENILLA_NATIVE_PROFILE {report}");
+        }
         self.audio.stop_all();
         if let Err(error) = self.session.shutdown() {
             log::error!("{error:#}");
@@ -1071,5 +1328,7 @@ impl Drop for Client {
     }
 }
 
+#[cfg(test)]
+mod locomotion_tests;
 #[cfg(test)]
 mod tests;

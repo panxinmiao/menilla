@@ -9,6 +9,7 @@ use menilla_audio::{
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub mod ambience;
+pub(crate) mod spell_fx;
 #[cfg(target_arch = "wasm32")]
 pub use menilla_world::sound::browser;
 mod model_events;

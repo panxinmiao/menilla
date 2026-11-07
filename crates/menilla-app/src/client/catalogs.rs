@@ -8,10 +8,13 @@ use menilla_session::{realm::RealmTables, RosterNames};
 pub struct ClientCatalogs {
     pub quest_log: super::quest_log::Tables,
     pub page_materials: Option<benilla_formats::PageTextMaterialCatalog>,
+    pub emote_sounds: Option<benilla_formats::EmoteSoundCatalog>,
+    pub blood: Option<benilla_formats::BloodCatalog>,
     pub merchant: super::merchant::Tables,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
     pub spell_visuals: Option<benilla_formats::SpellVisualCatalog>,
+    pub spell_shakes: Option<menilla_world::runtime::source_camera_shake::ShakeData>,
     pub skill_lines: Option<benilla_formats::SkillLineCatalog>,
     pub item_displays: Option<benilla_formats::ItemDisplayCatalog>,
     pub item_sub_classes: Option<benilla_formats::ItemSubClassCatalog>,
@@ -61,12 +64,15 @@ impl ClientCatalogs {
         Ok(Self {
             quest_log: super::quest_log::Tables::load(chain),
             page_materials: benilla_formats::load_page_text_material_catalog(chain).ok(),
+            emote_sounds: benilla_formats::load_emote_sound_catalog(chain).ok(),
+            blood: benilla_formats::load_blood_catalog(chain).ok(),
             merchant: super::merchant::Tables::load(chain),
             inventory: super::inventory::Tables::load(chain),
             item_displays: benilla_formats::load_item_display_catalog(chain).ok(),
             item_sub_classes: benilla_formats::load_item_sub_classes(chain).ok(),
             spell_focus: benilla_formats::load_spell_focus_catalog(chain).ok(),
             spell_mechanics: benilla_formats::load_spell_mechanic_catalog(chain).ok(),
+            spell_shakes: menilla_world::runtime::source_camera_shake::ShakeData::load(chain).ok(),
             spell_visuals: match benilla_formats::load_spell_visual_catalog(chain) {
                 Ok(catalog) => Some(catalog),
                 Err(error) => {

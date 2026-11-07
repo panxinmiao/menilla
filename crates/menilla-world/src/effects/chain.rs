@@ -94,6 +94,10 @@ impl<K: Copy + Eq> ChainRuntime<K> {
         }
     }
     pub fn play(&mut self, play: ChainPlay<K>) {
+        self.play_backdated(play, 0.);
+    }
+    /// A late BLP publication must not restart the source beam's life/scroll.
+    pub fn play_backdated(&mut self, play: ChainPlay<K>, elapsed: f32) {
         let targets = play.targets;
         if play.spell_id == 0 || play.binding.proc.beams == 0 || targets.is_empty() {
             return;
@@ -107,7 +111,7 @@ impl<K: Copy + Eq> ChainRuntime<K> {
             .into_iter()
             .enumerate()
             .map(|(i, target)| {
-                let start = self.age + i as f32 * stagger;
+                let start = self.age - elapsed + i as f32 * stagger;
                 Bolt {
                     target,
                     from: None,
@@ -121,10 +125,10 @@ impl<K: Copy + Eq> ChainRuntime<K> {
         self.beams.push(Beam {
             spell_id: play.spell_id,
             caster: play.caster,
-            expiry: self.age + bolts.len() as f32 * life,
+            expiry: self.age - elapsed + bolts.len() as f32 * life,
             bolts,
+            phase: advance_scroll(0., elapsed, play.binding.effect.scroll_period_s).0,
             binding: play.binding,
-            phase: 0.,
             rng: play.seed,
             sampled_step: u64::MAX,
         });

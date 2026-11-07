@@ -51,6 +51,8 @@ impl WorldView {
             driver: None,
             pose: None,
             decoded: None,
+            locomotion: super::locomotion::Locomotion::new(input.orientation),
+            lod: Default::default(),
         });
         if matches!(input.kind, EntityKind::Unit | EntityKind::Player) && source::rebuild(change) {
             let now = source::display(input);
@@ -218,7 +220,15 @@ impl WorldView {
                         Some(CameraFrame::Node(self.camera.node)),
                     )?;
                     handle.enable_source_driver(&decoded)?;
-                    menilla_assets::billboard::claim_source_pose_palette(scene, root)?;
+                    self.rooms.claim_source_pose(root);
+                    // The source sampler owns the body's normal/global pose;
+                    // surviving equipment/card palettes share its park verdict.
+                    scene.remove_behavior(&format!("menilla-global-sequences-{root:?}"));
+                    menilla_assets::billboard::claim_source_pose_palette_with_admission(
+                        scene,
+                        root,
+                        self.rooms.actor_pose_admission(root),
+                    )?;
                     let update = animation.sync(
                         scene,
                         CreatureFrame {
@@ -326,7 +336,7 @@ impl WorldView {
         actor.pose = pose;
         actor.decoded = Some(decoded);
         if input.kind == EntityKind::GameObject {
-            self.collision_revision = self.collision_revision.wrapping_add(1);
+            self.note_go_collision_change(input.guid, "create");
         }
         self.refresh_stats();
         Ok(())
@@ -376,7 +386,7 @@ impl WorldView {
             .set_position_vec(position)
             .set_rotation(rotation);
         if changed && actor.kind == EntityKind::GameObject {
-            self.collision_revision = self.collision_revision.wrapping_add(1);
+            self.note_go_collision_change(guid, "move");
         }
         Ok(true)
     }
@@ -426,7 +436,7 @@ impl WorldView {
             }
         }
         if actor.kind == EntityKind::GameObject {
-            self.collision_revision = self.collision_revision.wrapping_add(1);
+            self.note_go_collision_change(guid, "remove");
         }
         true
     }
@@ -652,12 +662,24 @@ impl WorldView {
         engine.scene_manager.remove_scene(self.scene_handle);
     }
     pub(crate) fn tick_client_scales(&mut self, engine: &mut Engine, dt: f32) {
+        let mut changed = Vec::new();
         if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
-            for actor in self.client_actors.actors.values_mut() {
+            for (&guid, actor) in &mut self.client_actors.actors {
                 if let Some(root) = actor.root {
-                    scene.edit_node(root).set_scale(actor.scale.advance(dt));
+                    let scale = actor.scale.advance(dt);
+                    if actor.kind == EntityKind::GameObject
+                        && scene
+                            .node(root)
+                            .is_some_and(|node| node.transform.scale != Vec3::splat(scale))
+                    {
+                        changed.push(guid);
+                    }
+                    scene.edit_node(root).set_scale(scale);
                 }
             }
+        }
+        for guid in changed {
+            self.note_go_collision_change(guid, "scale");
         }
     }
 }

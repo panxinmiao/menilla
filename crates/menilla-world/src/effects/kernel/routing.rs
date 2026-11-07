@@ -35,6 +35,19 @@ impl<'a> RoutingFrame<'a> {
         })
     }
 
+    pub fn from_parts(
+        environment: &'a PreparedEnvironment,
+        camera: &'a CameraVerdict,
+        clip: myth::prelude::Mat4,
+        origin: Vec3,
+    ) -> Self {
+        Self {
+            environment,
+            camera,
+            visibility: BodyVisibilityFrame::new(environment, camera, Some(clip)),
+            origin,
+        }
+    }
     /// `transform` is the host's local-render model transform. Bounds retain
     /// authored WoW model axes and are converted exactly once before the query.
     /// The host keeps the returned claim with its effect's lifecycle.

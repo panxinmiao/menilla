@@ -17,6 +17,7 @@ pub mod sound;
 pub mod ui;
 
 pub use camera::FlyInput;
+pub use interior::ModelPublicationProfile;
 
 use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
@@ -114,6 +115,8 @@ pub struct WorldView {
     client_focus_wow: Option<[f32; 3]>,
     client_actors: presentation::actors::ClientActors,
     collision_revision: u64,
+    client_static_collision_revision: u64,
+    client_collision_parts: std::cell::RefCell<presentation::actors::ClientCollisionCache>,
     collision_ready_revision: Option<u64>,
     client_collision_cache: Option<(u64, menilla_movement::BodyGeometry)>,
     collision_models: BTreeMap<String, benilla_formats::CollisionMesh>,
@@ -270,6 +273,8 @@ impl WorldView {
             client_focus_wow: client_mode.then_some(options.anchor_wow),
             client_actors: Default::default(),
             collision_revision: 1,
+            client_static_collision_revision: 1,
+            client_collision_parts: Default::default(),
             collision_ready_revision: None,
             client_collision_cache: None,
             collision_models: BTreeMap::new(),
@@ -569,6 +574,11 @@ impl WorldView {
             ("atmosphere", self.update_phase_times[4]),
         ]
     }
+    /// MENILLA_PROFILE=1 only. Per-binding probes add measurement overhead;
+    /// they do not change the publication gates or any material sampling law.
+    pub fn model_publication_profile(&self) -> Option<ModelPublicationProfile> {
+        self.rooms.publication_profile()
+    }
 
     pub fn next_animation(&mut self, engine: &mut Engine) {
         let count = self.animation_count();
@@ -755,6 +765,7 @@ impl WorldView {
                 .publish_models(scene, self.origin, dt, &mut self.lights, &light)?;
         }
         self.update_phase_times[2] = phase.elapsed();
+        self.update_client_actor_lod(engine)?;
         let phase = Instant::now();
         for (root, policy) in self.rooms.effect_policies() {
             self.effects.set_policy(root, policy);
@@ -1237,8 +1248,11 @@ impl WorldView {
         if wanted.is_empty() {
             return Ok(());
         }
+        let previous_tiles: BTreeSet<_> = self.tiles.keys().copied().collect();
+        let mut load_failed = false;
         for location in &wanted {
             if let Err(error) = self.load_tile(engine, *location, false) {
+                load_failed = true;
                 self.record_error(format!("ADT {location:?}: {error:#}"));
             }
         }
@@ -1271,8 +1285,13 @@ impl WorldView {
                 }
             }
         }
+        if !load_failed && previous_tiles == self.tiles.keys().copied().collect() {
+            return Ok(());
+        }
         self.rooms.rebuild()?;
         self.collision_revision = self.collision_revision.wrapping_add(1);
+        self.client_static_collision_revision =
+            self.client_static_collision_revision.wrapping_add(1);
         self.effects.set_ground(self.rooms.ground_callback());
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.rebuild_liquid(

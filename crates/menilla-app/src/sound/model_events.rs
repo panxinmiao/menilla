@@ -32,10 +32,36 @@ impl ViewerAudio {
             kit: marker.event.data,
             position: marker.world_position.to_array(),
         });
+        self.source_model_events(events, &live, dt)
+    }
+    /// Shared model-marker pool accepts actual namespaced independent M2
+    /// identities as well as scene-node hosts; never invent a NodeHandle.
+    pub fn source_model_events(
+        &mut self,
+        events: impl IntoIterator<Item = SourceSoundEvent>,
+        live: &[String],
+        dt: f32,
+    ) -> Result<()> {
         let mut runtime = std::mem::take(&mut self.models.runtime);
-        let result = runtime.sync(events, &live, dt, self.listener, self);
+        let result = runtime.sync(events, live, dt, self.listener, self);
         self.models.runtime = runtime;
         result
+    }
+    pub fn clear_model_sounds(&mut self) {
+        for emitter in self.models.emitters.values() {
+            if let Some((_, voice, _)) = emitter.voice {
+                self.engine
+                    .stop_voice_fade(voice, Duration::from_millis(15));
+            }
+        }
+        self.models.emitters.clear();
+        self.models.runtime = Default::default();
+    }
+    /// Map replacement removes model registrations, not the global ambient
+    /// pool. Only the last record of an actual pooled loop starts its existing
+    /// three-second fade; $SND/$DSO one-shots are never pool-owned here.
+    pub fn release_model_sounds(&mut self) {
+        self.models.runtime.release_all();
     }
     pub fn model_sound_stats(&self) -> serde_json::Value {
         self.models.runtime.stats()

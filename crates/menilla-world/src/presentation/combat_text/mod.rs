@@ -7,13 +7,13 @@ pub mod law;
 pub(crate) mod smart_rect;
 
 use benilla_ui::script::{JustifyH, JustifyV, Outline, UiScript};
-use law::{CATEGORIES, argb, claimed_box_px, fade_alpha, scale_value, shadow_offset_px, text_px};
-pub use law::{DamageSource, DamageTextGates, damage_color, melee_styled};
+use law::{argb, claimed_box_px, fade_alpha, scale_value, shadow_offset_px, text_px, CATEGORIES};
+pub use law::{damage_color, melee_styled, DamageSource, DamageTextGates};
 use menilla_assets::ui::source_text::{
     self, FontSpec, Justify, Rect, TextSeat, UiFontAtlas, UiQuad,
 };
 use myth::math::{Mat4, Vec2, Vec3};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,18 +59,28 @@ pub struct CombatText {
 }
 
 impl CombatText {
+    /// The login UI-load tail supplies this immutable receipt before its first
+    /// PLAYER_LOGIN tick. A bound missing/empty value also stays missing until
+    /// the owner is replaced on the next login.
+    pub fn bind_source_font(&mut self, font: Option<String>) {
+        if !self.font_bound {
+            self.font = font.filter(|font| !font.is_empty());
+            self.font_bound = true;
+        }
+    }
+
     /// Font is read once after the world-entry UI load. Gates remain live CVars;
     /// a later Lua font assignment, including reloadui, does not replace the face.
-    pub fn set_source_ui(&mut self, script: &UiScript) {
+    pub fn set_source_options(&mut self, script: &UiScript) {
         if !self.font_bound {
-            self.font = script
+            let font = script
                 .lua()
                 .globals()
                 .get::<Option<String>>("DAMAGE_TEXT_FONT")
                 .ok()
                 .flatten()
                 .filter(|s| !s.is_empty());
-            self.font_bound = true;
+            self.bind_source_font(font);
         }
         let flag = |name| script.cvar_int(name).is_none_or(|v| v != 0);
         self.gates = DamageTextGates {
@@ -79,6 +89,12 @@ impl CombatText {
             pet_spell: flag("PetSpellDamage"),
         };
         self.widescreen_off = !flag("widescreen");
+    }
+
+    /// Compatibility for producers that submit through `spawn` without the
+    /// VM. The native source consumer resolves only an actual word at spawn.
+    pub fn set_source_ui(&mut self, script: &UiScript) {
+        self.set_source_options(script);
         for key in [
             "MISS", "RESIST", "DODGE", "PARRY", "BLOCK", "EVADE", "IMMUNE", "DEFLECT", "ABSORB",
             "REFLECT",
@@ -147,6 +163,25 @@ impl CombatText {
                 color,
             });
         }
+    }
+
+    /// `FrameScript_GetText` runs for this word when it is admitted, even when
+    /// all four slots are occupied. A missing/empty word draws nothing.
+    pub fn spawn_from_ui(&mut self, mut spawn: Spawn, script: &UiScript) {
+        if let TextBody::Word(key) = &spawn.text {
+            let Some(text) = script
+                .lua()
+                .globals()
+                .get::<Option<String>>(*key)
+                .ok()
+                .flatten()
+                .filter(|text| !text.is_empty())
+            else {
+                return;
+            };
+            spawn.text = TextBody::Literal(text);
+        }
+        self.spawn(spawn);
     }
 
     pub fn spawn(&mut self, spawn: Spawn) {
@@ -337,6 +372,94 @@ fn project(view_projection: &Mat4, size: Vec2, point: Vec3) -> Option<Vec2> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_font_receipt_is_bound_before_login_tick_and_survives_later_vm_assignments() {
+        let script = UiScript::new().unwrap();
+        script
+            .run("DAMAGE_TEXT_FONT = 'Fonts\\\\Late.ttf'")
+            .unwrap();
+        let mut text = CombatText::default();
+        text.bind_source_font(Some("Fonts\\Login.ttf".into()));
+        text.set_source_ui(&script);
+        assert_eq!(text.font.as_deref(), Some("Fonts\\Login.ttf"));
+        text.clear(); // retained-VM scene reset, not a new login
+        text.set_source_ui(&script);
+        assert_eq!(text.font.as_deref(), Some("Fonts\\Login.ttf"));
+        let mut absent = CombatText::default();
+        absent.bind_source_font(None);
+        absent.set_source_ui(&script);
+        assert_eq!(
+            absent.font, None,
+            "a missing login font cannot be replaced at the first float"
+        );
+        let mut next_login = CombatText::default();
+        next_login.set_source_ui(&script); // compatibility API
+        assert_eq!(next_login.font.as_deref(), Some("Fonts\\Late.ttf"));
+    }
+
+    #[test]
+    fn native_word_lookup_occurs_only_for_actual_spawns_and_keeps_each_localized_snapshot() {
+        let script = UiScript::new().unwrap();
+        // A minimal VM has not loaded GlobalStrings/world bootstrap, which
+        // publishes _G. Expose its actual globals table, not a substitute map.
+        let globals = script.lua().globals();
+        globals.set("_G", globals.clone()).unwrap();
+        script
+            .run(
+                r#"
+            fct_word_reads=0 fct_locale='Résiste'
+            RESIST=nil
+            local words={MISS=true,RESIST=true,DODGE=true,PARRY=true,BLOCK=true,EVADE=true,
+                IMMUNE=true,DEFLECT=true,ABSORB=true,REFLECT=true}
+            setmetatable(_G,{__index=function(_,key)
+                if words[key] then
+                    fct_word_reads=fct_word_reads+1
+                    if key=='RESIST' then return fct_locale end
+                end
+            end})
+        "#,
+            )
+            .unwrap();
+        let mut text = CombatText::default();
+        text.bind_source_font(None);
+        let spawn = |body| Spawn {
+            anchor: 7,
+            overhead: Vec3::Y,
+            text: body,
+            category: 3,
+            color: None,
+        };
+        text.set_source_options(&script);
+        text.spawn_from_ui(spawn(TextBody::Literal("53".into())), &script);
+        assert_eq!(
+            script.eval::<u32>("return fct_word_reads").unwrap(),
+            0,
+            "options and numeric text do not prefetch outcome words"
+        );
+        text.spawn_from_ui(spawn(TextBody::Word("RESIST")), &script);
+        script.run("fct_locale='Résistance suivante'").unwrap();
+        text.set_source_options(&script);
+        text.spawn_from_ui(spawn(TextBody::Word("RESIST")), &script);
+        assert_eq!(script.eval::<u32>("return fct_word_reads").unwrap(), 2);
+        assert_eq!(
+            text.texts
+                .iter()
+                .map(|t| t.text.as_str())
+                .collect::<Vec<_>>(),
+            ["53", "Résiste", "Résistance suivante"]
+        );
+        script.run("fct_locale=''").unwrap();
+        text.spawn_from_ui(spawn(TextBody::Word("RESIST")), &script);
+        script.run("fct_locale=nil").unwrap();
+        text.spawn_from_ui(spawn(TextBody::Word("RESIST")), &script);
+        assert_eq!(script.eval::<u32>("return fct_word_reads").unwrap(), 4);
+        assert_eq!(
+            text.texts.len(),
+            3,
+            "empty and missing actual localized words admit nothing"
+        );
+    }
 
     #[test]
     fn result_gates_four_slots_and_lifetime_keep_spawn_snapshot() {

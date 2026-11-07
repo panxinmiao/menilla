@@ -7,6 +7,20 @@ use benilla_protocol::SessionEvent;
 use benilla_ui::script::{ScriptValue, UiScript};
 use menilla_session::world::ObjectNotice;
 use std::time::Instant;
+
+#[cfg(test)]
+#[path = "combat_lane/world_cut_tests.rs"]
+mod world_cut_tests;
+
+fn current_melee_victim(
+    objects: &menilla_session::world::ObjectWorld,
+    guid: u64,
+    allocation: Option<u64>,
+) -> bool {
+    objects
+        .object(guid)
+        .is_some_and(|record| record.is_unit() && Some(record.allocation) == allocation)
+}
 pub(super) enum CombatNotice {
     ChestTarget {
         caster: u64,
@@ -42,6 +56,7 @@ impl NativeSession {
             casting_items,
             commands,
             combat_presentation,
+            cvars,
             ..
         } = &mut *s;
         if matches!(event, SessionEvent::Connected { .. }) {
@@ -152,6 +167,18 @@ impl NativeSession {
         }
         // Presentation has its own actual packet requests, never health authority.
         combat_presentation.event(event, objects);
+        let floating = super::combat_text_input::CombatTextReceipt::capture_packet(
+            event,
+            objects,
+            self.catalogs.spells.as_ref(),
+            cvars,
+        );
+        let has_floating = !floating.is_empty();
+        for receipt in floating {
+            combat_presentation.queue_fx_notice(
+                super::combat_presentation::PresentationDebt::CombatText(receipt),
+            );
+        }
         let feedback =
             combat::spell_feedback(event, self.catalogs.spells.as_ref().map(|s| &s.catalog))
                 .is_some();
@@ -159,7 +186,7 @@ impl NativeSession {
             self.combat_lane
                 .push((super::group::stamp(), CombatNotice::Feedback(event.clone())));
         }
-        cast || action || aura || item || time || feedback
+        cast || action || aura || item || time || feedback || has_floating
     }
     pub(super) fn combat_object_notice(
         &mut self,
@@ -178,6 +205,22 @@ impl NativeSession {
         spell_state.notice(n);
         casting_items.notice(n, objects, commands);
         combat_presentation.notice(n);
+        if let Some(debt) = super::spell_fx_receipts::display_notice(
+            n,
+            objects,
+            &self.names_watch,
+            Some(&self.catalogs.creatures),
+        ) {
+            combat_presentation.queue_fx_notice(debt);
+        }
+        if let Some(debt) = super::spell_fx_receipts::aura_notice(n, objects) {
+            combat_presentation.queue_fx_notice(debt);
+        }
+        if let Some(receipt) = super::unit_fx_receipts::level_notice(n, objects) {
+            combat_presentation.queue_fx_notice(
+                super::combat_presentation::PresentationDebt::LevelUpFx(receipt),
+            );
+        }
         let mut out: Vec<_> = combat_watch::notice(n, objects, selection.guid)
             .into_iter()
             .map(|n| ((n.range, n.object), FieldNotice::Vital(n.notice)))
@@ -476,16 +519,16 @@ impl NativeSession {
             if let super::combat_presentation::PresentationDebt::MeleeImpact {
                 swing,
                 text_only: false,
+                victim_allocation,
                 ..
             } = &debt
             {
                 if swing.displayed()
-                    && self
-                        .shared
-                        .borrow()
-                        .objects
-                        .object(swing.victim)
-                        .is_some_and(|r| r.is_unit())
+                    && current_melee_victim(
+                        &self.shared.borrow().objects,
+                        swing.victim,
+                        *victim_allocation,
+                    )
                 {
                     if let (Some(ui), Some(feedback)) =
                         (&mut self.world_ui, combat::melee_feedback(swing))
@@ -500,6 +543,23 @@ impl NativeSession {
                 .actions
                 .push(HostAction::Combat(debt));
         }
+    }
+    /// Actor markers are produced after Engine.update. Only drain their new
+    /// presentation work here; other synchronous VM work stays in the pump.
+    pub(crate) fn take_render_combat_actions(
+        &mut self,
+    ) -> Vec<super::combat_presentation::PresentationDebt> {
+        let mut shared = self.shared.borrow_mut();
+        let actions = std::mem::take(&mut shared.actions);
+        let mut debts = Vec::new();
+        for action in actions {
+            if let HostAction::Combat(debt) = action {
+                debts.push(debt);
+            } else {
+                shared.actions.push(action);
+            }
+        }
+        debts
     }
 }
 impl ClientHost {

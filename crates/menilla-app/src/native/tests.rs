@@ -3,6 +3,9 @@ use crate::client::tests::{character, transport};
 use benilla_ui::script::{GlueNotice, GlueSignal};
 use menilla_session::{CharRequest, ParkRequest};
 
+#[path = "tests/combat_text.rs"]
+mod world_text_probe;
+
 fn step(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) {
     *elapsed += Duration::from_secs_f64(1. / 30.);
     let previous = client.session.ui_frame();
@@ -381,6 +384,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     capture(&client, &mut engine, "world-direct-control");
     engine.renderer.set_gpu_driven_mode(previous_gpu_mode);
     capture_self_unlit_control(&mut client, &mut engine);
+    world_text_probe::verify(&mut client, &mut engine, &harness, &mut elapsed, &create);
     // The stock Lua input reaches the same body which publishes to rendering
     // and the wire. It must advance against the installed map's real collision.
     harness.commands.try_iter().for_each(drop);

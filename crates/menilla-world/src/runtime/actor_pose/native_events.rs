@@ -118,6 +118,9 @@ impl NativeAttackEvents {
     pub fn reset_update_observation(&mut self) {
         self.consumed_step = None;
     }
+    pub(super) fn clear_source_track(&mut self) {
+        self.source_track = None;
+    }
     /// Pinned creature_anim/events.rs::advance_track + scan_events. This is
     /// deliberately distinct from Bevy's generic animation event crossing:
     /// the arm frame is silent and a following fresh arm opens at the head.

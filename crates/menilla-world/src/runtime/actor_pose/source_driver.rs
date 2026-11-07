@@ -30,6 +30,8 @@ pub(super) struct SourceState {
     model_shakes: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
+    event_scans: u64,
+    event_markers: u64,
 }
 
 impl ActorPoseHandle {
@@ -89,6 +91,8 @@ impl ActorPoseHandle {
             model_shakes: vec![],
             missile: vec![],
             overlays: vec![],
+            event_scans: 0,
+            event_markers: 0,
         });
         Ok(())
     }
@@ -176,14 +180,19 @@ impl SourceState {
         &mut self,
         owner: Option<NodeHandle>,
     ) -> (MissileReleaseFrame, Vec<CastAnimationEvent>) {
+        let frame = self.missile_frame_snapshot(owner);
         let events = std::mem::take(&mut self.missile);
-        let frame = MissileReleaseFrame {
+        (frame, events)
+    }
+    pub(super) fn missile_frame_snapshot(&self, owner: Option<NodeHandle>) -> MissileReleaseFrame {
+        MissileReleaseFrame {
             owner,
             instance: self.instance,
             has_animation: self.ranged,
             live: self.live,
             ended: self.ended,
-            prop_markers: events
+            prop_markers: self
+                .missile
                 .iter()
                 .filter_map(|e| {
                     let (body_animation, remaining) = e.source_animation?;
@@ -197,15 +206,15 @@ impl SourceState {
                 })
                 .collect(),
             ..Default::default()
-        };
-        (frame, events)
+        }
     }
     pub(super) fn stats(&self) -> Value {
         json!({"driver":"pinned creature mode/play; actual Myth FrameCrossings actions",
             "source_age_seconds":self.time,
             "accepted_casts":self.accepted,"requests":self.requested,
             "overlay_active":!self.overlays.is_empty(),"overlay_samples":self.overlays,
-            "one_shot_action":self.action,"live":self.live,"ended":self.ended})
+            "one_shot_action":self.action,"live":self.live,"ended":self.ended,
+            "source_event_scans":self.event_scans,"source_event_markers":self.event_markers})
     }
 }
 
@@ -221,102 +230,10 @@ impl PoseBehavior {
                 .animation_mixers
                 .get(self.root)
                 .context("source hero mixer absent")?;
-            let mut locals = math::rest_locals(&self.source.skeleton);
-            let mut plain = cfg!(any(test, feature = "pose-audits")).then(|| locals.clone());
-            source.overlays.clear();
-            let mut material: Option<(usize, f32, f32, String)> = None;
-            let mut count = 0;
-            for node in &source.pose_nodes {
-                let binding = source
-                    .bindings
-                    .get(node)
-                    .context("source pose lane absent")?;
-                let action = mixer
-                    .get_action(&binding.action)
-                    .context("source hero action absent")?;
-                if !action.enabled || action.weight <= 0. {
-                    continue;
+            if state.pose_parked && !state.more_audible {
+                for memory in &mut source.markers {
+                    memory.clear_source_track();
                 }
-                let clip = self
-                    .source
-                    .animations
-                    .iter()
-                    .find(|clip| clip.seq_index == binding.sequence)
-                    .context("raw source sequence absent")?;
-                let sampled = sample_locals(&self.source.skeleton, clip, action.time);
-                for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
-                    if !binding.masked || self.source.upper_mask[index] {
-                        local.accumulate(sample, action.weight);
-                    }
-                    if !binding.masked {
-                        if let Some(plain) = &mut plain {
-                            plain[index].accumulate(sample, action.weight);
-                        }
-                    }
-                }
-                if binding.masked {
-                    source.overlays.push((action.time, action.weight));
-                } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
-                    material = Some((
-                        binding.sequence,
-                        action.time,
-                        action.weight,
-                        binding.action.clone(),
-                    ));
-                }
-                count += 1;
-            }
-            if count == 0 {
-                return Ok(());
-            }
-            if let Some(previous) = &state.previous_animated {
-                for (index, (local, previous)) in locals.iter_mut().zip(previous).enumerate() {
-                    local.keep_unkeyed(previous);
-                    if let Some(plain) = &mut plain {
-                        plain[index].keep_unkeyed(previous);
-                    }
-                }
-            }
-            math::apply_globals(&mut locals, &self.source.globals, source.time);
-            if let Some(plain) = &mut plain {
-                math::apply_globals(plain, &self.source.globals, source.time);
-            }
-            state.previous_animated = Some(locals.clone());
-            math::apply_twist(&self.source.skeleton, &mut locals, state.yaw_gap);
-            let view = if self
-                .source
-                .skeleton
-                .bones
-                .iter()
-                .any(|b| b.billboard.is_some())
-            {
-                Some((
-                    crate::runtime::source_visibility::live_world(
-                        scene,
-                        state.conform_carrier.unwrap_or(self.root),
-                    )
-                    .context("source hero root missing")?,
-                    self.camera
-                        .lock()
-                        .expect("actor camera poisoned")
-                        .and_then(|camera| camera.world(scene))
-                        .context("source hero billboard camera missing")?,
-                ))
-            } else {
-                None
-            };
-            let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
-            if let Some(plain) = &plain {
-                let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
-                state.lower_error = state.lower_error.max(
-                    models
-                        .iter()
-                        .zip(base_models)
-                        .enumerate()
-                        .filter(|(i, _)| !self.source.upper_mask[*i])
-                        .map(|(_, (a, b))| matrix_error(*a, b))
-                        .fold(0., f32::max),
-                );
             }
             // Source fire_anim_events owns independent base/overlay memories.
             // A newly accepted base shot must never be sampled on an older upper
@@ -329,8 +246,10 @@ impl PoseBehavior {
                     &track.clip,
                     &track.action,
                     action,
-                    true,
+                    !state.pose_parked || state.more_audible,
                 );
+                source.event_scans += u64::from(!state.pose_parked || state.more_audible);
+                source.event_markers += markers.len() as u64;
                 for marker in &mut markers {
                     if let Some((_, attack, instance)) = source.identities.get(&track.action) {
                         marker.attack_id = *attack;
@@ -395,6 +314,114 @@ impl PoseBehavior {
             {
                 source.live = state.alive && !action.is_finished();
                 source.ended |= action.is_finished();
+            }
+            state.source_ticks += 1;
+            if state.pose_parked {
+                state.parked_pose_frames += 1;
+                state.frame_dt = 0.;
+                return Ok(());
+            }
+            let mut locals = math::rest_locals(&self.source.skeleton);
+            let mut plain = cfg!(any(test, feature = "pose-audits")).then(|| locals.clone());
+            source.overlays.clear();
+            let mut material: Option<(usize, f32, f32, String)> = None;
+            let mut count = 0;
+            for node in &source.pose_nodes {
+                let binding = source
+                    .bindings
+                    .get(node)
+                    .context("source pose lane absent")?;
+                let action = mixer
+                    .get_action(&binding.action)
+                    .context("source hero action absent")?;
+                if !action.enabled || action.weight <= 0. {
+                    continue;
+                }
+                let clip = self
+                    .source
+                    .animations
+                    .iter()
+                    .find(|clip| clip.seq_index == binding.sequence)
+                    .context("raw source sequence absent")?;
+                let sampled = sample_locals(&self.source.skeleton, clip, action.time);
+                for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
+                    if !binding.masked || self.source.upper_mask[index] {
+                        local.accumulate(sample, action.weight);
+                    }
+                    if !binding.masked {
+                        if let Some(plain) = &mut plain {
+                            plain[index].accumulate(sample, action.weight);
+                        }
+                    }
+                }
+                if binding.masked {
+                    source.overlays.push((action.time, action.weight));
+                } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
+                    material = Some((
+                        binding.sequence,
+                        action.time,
+                        action.weight,
+                        binding.action.clone(),
+                    ));
+                }
+                count += 1;
+            }
+            if count == 0 {
+                return Ok(());
+            }
+            if let Some(previous) = &state.previous_animated {
+                for (index, (local, previous)) in locals.iter_mut().zip(previous).enumerate() {
+                    local.keep_unkeyed(previous);
+                    if let Some(plain) = &mut plain {
+                        plain[index].keep_unkeyed(previous);
+                    }
+                }
+            }
+            math::apply_globals(&mut locals, &self.source.globals, source.time);
+            if let Some(plain) = &mut plain {
+                math::apply_globals(plain, &self.source.globals, source.time);
+            }
+            state.previous_animated = Some(locals.clone());
+            math::apply_twist_with_mount(
+                &self.source.skeleton,
+                &mut locals,
+                state.yaw_gap,
+                state.twist_mounted,
+            );
+            let view = if self
+                .source
+                .skeleton
+                .bones
+                .iter()
+                .any(|b| b.billboard.is_some())
+            {
+                Some((
+                    crate::runtime::source_visibility::live_world(
+                        scene,
+                        state.conform_carrier.unwrap_or(self.root),
+                    )
+                    .context("source hero root missing")?,
+                    self.camera
+                        .lock()
+                        .expect("actor camera poisoned")
+                        .and_then(|camera| camera.world(scene))
+                        .context("source hero billboard camera missing")?,
+                ))
+            } else {
+                None
+            };
+            let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
+            if let Some(plain) = &plain {
+                let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
+                state.lower_error = state.lower_error.max(
+                    models
+                        .iter()
+                        .zip(base_models)
+                        .enumerate()
+                        .filter(|(i, _)| !self.source.upper_mask[*i])
+                        .map(|(_, (a, b))| matrix_error(*a, b))
+                        .fold(0., f32::max),
+                );
             }
             let c = math::basis();
             let ci = c.inverse();

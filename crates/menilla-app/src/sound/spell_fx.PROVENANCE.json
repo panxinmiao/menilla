@@ -1,0 +1,36 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Latest source multi-loop spell sound ownership and per-kit stops/replay/display-release packet ordering, plus force-looped moving missile sounds; actual MPQ clips and Kira output reuse ViewerAudio. DynamicObject area-loop destruction uses the source fixed three-second fade.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/spell.rs": "3ee21dc996a37a15a5a67f68c6454f08874963bf3850ecb59e2a335b9e00e0c7",
+    "crates/benilla-app/src/sound/missile.rs": "16f59479d76900282504d3daedfa55bb3e002b45fb612f08b0d6468fc82b1d5a",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/sound/mixer.rs": "a3956dcc958b5a38cdde4fd2d769f7a7df442fe01cb8864a87f7e2ce31d7f154",
+    "crates/benilla-app/src/entities/dest_fx.rs": "401613bf53865c593fd199012f42b88e6c68ab9b60bfda156482d49974a4c9b7"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/sound/spell_fx.rs": "d5564a8206fcf8ec6c864d48fbb5a0766bd9f3ecbb8a6ca4e811a7c0992ff104"
+  },
+  "contracts": {
+    "clock": "Caller supplies the original ordered packet stamp; no audio/gameplay clock is created. begin_frame clears only source per-frame owner/kit deduplication.",
+    "identity": "Owner includes canonical GUID and allocation. Multiple spells and multiple kit voices coexist. StopHold(None) stops cast-hold loops only.",
+    "stops": "Every kit stop/rebuilt/replay/release fades 150ms; DynamicObject StopArea clears every held loop of the exact GUID/allocation and fades its actual loop voices for 3 seconds. Other source destruction and missile stop use the shared engine 15ms de-click. Rebuilt/Release take strictly older holds.",
+    "position": "Actual render-space position or explicit source absence; no fabricated origin. MoveOwner/MissileMove follow and distance-cull the real source-tagged channels.",
+    "integration": "sound::spell_fx is registered. The native SpellConsequences consumer delivers actual unit/kit/replay/release, missile and DynamicObject area consequences and actual live positions to the existing ViewerAudio MPQ/Kira/AudioEngine owner. World-cut StopArea runs before force-clearing remaining channels; terminal teardown retains the shared force-stop law.",
+    "validation": "The native consequence mapping, including moving missiles and area-stop routing, is registered and compiled. Silent/headless installed visual fixtures do not constitute audible-device acceptance or an audible three-second envelope measurement."
+  },
+  "registered": {
+    "module": "sound.rs declares pub(crate) mod spell_fx.",
+    "consumer": "native::spell_fx_consequences::SpellConsequences consumes real FX sound edges, positions and source allocation identities; world_cut stops actual area-owner loops with StopArea before terminal channel clear.",
+    "existing_output": "ViewerAudio.spell_sounds and clear_spell_sounds reuse the existing MPQ clip cache and AudioEngine, without a second audio device or source cache."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/sound/spell_fx.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

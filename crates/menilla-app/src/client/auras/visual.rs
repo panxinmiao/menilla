@@ -59,6 +59,12 @@ impl AuraNodes {
             ..Default::default()
         }
     }
+    /// Source display-row refresh changes the target from the current ramp
+    /// value; it does not replace live nodes or restart an unchanged target.
+    pub(crate) fn refresh_base(&mut self, base: f32, now: f32) {
+        self.base = base;
+        self.retarget(now);
+    }
 
     /// `0x60d180`: `baseAlpha` times the head alpha node's factor alone, never a product over the
     /// list; an empty list leaves `baseAlpha` (`0x60d195`).

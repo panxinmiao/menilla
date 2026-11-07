@@ -20,8 +20,18 @@ pub(crate) enum KitStage {
 /// them or expose them as unbound; none is a guessed hit or completed FX play.
 #[derive(Clone, Debug)]
 pub(crate) enum PresentationDebt {
+    /// The actual object-manager world-load cut, never its announcement.
+    WorldFxCut {
+        at: u64,
+    },
+    CombatText(super::combat_text_input::CombatTextReceipt),
+    CombatTextFont {
+        font: Option<String>,
+    },
     Kit {
         unit: u64,
+        allocation: u64,
+        at: u64,
         spell_id: u32,
         kit_id: u32,
         kit: VisualKit,
@@ -30,10 +40,14 @@ pub(crate) enum PresentationDebt {
     },
     StopHold {
         unit: u64,
+        allocation: u64,
+        at: u64,
         spell_id: Option<u32>,
     },
     Reap {
         unit: u64,
+        allocation: u64,
+        at: u64,
         spell_id: u32,
         force: bool,
     },
@@ -45,6 +59,8 @@ pub(crate) enum PresentationDebt {
         swing: AttackerState,
         text_only: bool,
         natural: Option<u8>,
+        attacker_allocation: Option<u64>,
+        victim_allocation: Option<u64>,
     },
     Defense {
         victim: u64,
@@ -55,8 +71,24 @@ pub(crate) enum PresentationDebt {
     },
     /// Original targets/misses/ammo/location are retained for the actual FX
     /// owner; this module never launches a projectile or impact on a timer.
-    SpellGoFx(Box<SessionEvent>),
-    ChainTargetsFx(Box<SessionEvent>),
+    SpellGoFx(Box<super::spell_fx_receipts::GoReceipt>),
+    ReleaseFx {
+        unit: u64,
+        allocation: Option<u64>,
+        at: u64,
+    },
+    RebuildFx {
+        unit: u64,
+        allocation: u64,
+        at: u64,
+    },
+    ChainTargetsFx(Box<super::spell_fx_receipts::GoReceipt>),
+    LevelUpFx(super::unit_fx_receipts::LevelReceipt),
+    AuraFxEdge {
+        unit: u64,
+        allocation: u64,
+        at: u64,
+    },
 }
 #[derive(Clone, Copy, Debug)]
 struct Hold {
@@ -69,9 +101,11 @@ struct UnitPresentation {
     hold: Option<Hold>,
     channel: u32,
     requests: Vec<Request>,
+    recompute: Option<u16>,
 }
 struct PendingSwing {
     allocation: u64,
+    victim_allocation: Option<u64>,
     serial: u64,
     swing: AttackerState,
     defended: bool,
@@ -165,13 +199,33 @@ impl CombatPresentation {
         self.pending.clear();
         self.debts.clear();
     }
+    /// Worldport retires old presentation ownership at this exact FIFO place.
+    /// Earlier receipts still precede the cut; new packets may append after it
+    /// before the native destination has finished loading.
+    pub(crate) fn world_cut(&mut self) {
+        self.units.clear();
+        self.pending.clear();
+        self.debts.push_back(PresentationDebt::WorldFxCut {
+            at: super::group::stamp(),
+        });
+    }
     pub(crate) fn notice(&mut self, notice: &ObjectNotice) {
         match notice {
             ObjectNotice::Allocated(guid) | ObjectNotice::Destroyed(guid) => {
+                self.debts.push_back(PresentationDebt::ReleaseFx {
+                    unit: *guid,
+                    allocation: self.units.get(guid).map(|u| u.allocation),
+                    at: super::group::stamp(),
+                });
                 self.units.remove(guid);
                 self.pending.remove(guid);
             }
             ObjectNotice::Released(guid) => {
+                self.debts.push_back(PresentationDebt::ReleaseFx {
+                    unit: *guid,
+                    allocation: self.units.get(guid).map(|u| u.allocation),
+                    at: super::group::stamp(),
+                });
                 self.pending.remove(guid);
                 // Kept::Body preserves descriptors/movement, not render
                 // CastHold or the channel poll's per-entity local memory.
@@ -179,6 +233,41 @@ impl CombatPresentation {
             }
             _ => {}
         }
+    }
+    /// Actual kit/arrival animation lane; allocation prevents a late projectile
+    /// from addressing a different unit that reused the same GUID.
+    pub(crate) fn fx_request(
+        &mut self,
+        objects: &ObjectWorld,
+        owner: menilla_world::effects::client::Owner,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    ) -> bool {
+        if !objects
+            .object(owner.guid)
+            .is_some_and(|r| r.allocation == owner.allocation)
+        {
+            return false;
+        }
+        let Some(state) = self.unit(objects, owner.guid) else {
+            return false;
+        };
+        use menilla_assets::spell_visual::AnimationIntent as I;
+        match intent {
+            I::Recompute(id) => state.recompute = Some(id),
+            I::Play(anim_id) => state.requests.push(Request::Emote {
+                anim_id,
+                via_player: false,
+            }),
+            I::Wound => state.requests.push(Request::Wound(WoundRequest {
+                edge: WoundEdge::Spell,
+                no_wound_anim: false,
+                proc11_rate_node: false,
+            })),
+        };
+        true
+    }
+    pub(crate) fn queue_fx_notice(&mut self, debt: PresentationDebt) {
+        self.debts.push_back(debt);
     }
     pub(crate) fn take_debts(&mut self) -> Vec<PresentationDebt> {
         self.debts.drain(..).collect()
@@ -203,6 +292,8 @@ impl CombatPresentation {
         self.unit(objects, unit)?;
         self.debts.push_back(PresentationDebt::Kit {
             unit,
+            allocation: objects.object(unit).map_or(0, |r| r.allocation),
+            at: super::group::stamp(),
             spell_id: id,
             kit_id,
             kit,
@@ -226,11 +317,15 @@ impl CombatPresentation {
         let prior = state.hold.map(|h| h.spell_id);
         self.debts.push_back(PresentationDebt::StopHold {
             unit,
+            allocation: objects.object(unit).map_or(0, |r| r.allocation),
+            at: super::group::stamp(),
             spell_id: None,
         });
         if let Some(spell_id) = prior {
             self.debts.push_back(PresentationDebt::Reap {
                 unit,
+                allocation: objects.object(unit).map_or(0, |r| r.allocation),
+                at: super::group::stamp(),
                 spell_id,
                 force: true,
             });
@@ -269,10 +364,14 @@ impl CombatPresentation {
         }
         self.debts.push_back(PresentationDebt::StopHold {
             unit,
+            allocation: objects.object(unit).map_or(0, |r| r.allocation),
+            at: super::group::stamp(),
             spell_id: Some(id),
         });
         self.debts.push_back(PresentationDebt::Reap {
             unit,
+            allocation: objects.object(unit).map_or(0, |r| r.allocation),
+            at: super::group::stamp(),
             spell_id: id,
             force,
         });
@@ -380,6 +479,7 @@ impl CombatPresentation {
                     });
                     let pending = PendingSwing {
                         allocation: attacker.allocation,
+                        victim_allocation: victim.map(|r| r.allocation),
                         serial,
                         swing: swing.clone(),
                         defended: false,
@@ -387,6 +487,8 @@ impl CombatPresentation {
                     if let Some(old) = self.pending.insert(swing.attacker, pending) {
                         self.debts.push_back(PresentationDebt::MeleeImpact {
                             swing: old.swing,
+                            attacker_allocation: Some(old.allocation),
+                            victim_allocation: old.victim_allocation,
                             text_only: true,
                             natural: None,
                         });
@@ -399,6 +501,8 @@ impl CombatPresentation {
                         });
                 } else if victim.is_some_and(|r| !r.fields.unit_lootable()) {
                     self.debts.push_back(PresentationDebt::MeleeImpact {
+                        attacker_allocation: None,
+                        victim_allocation: victim.map(|r| r.allocation),
                         swing,
                         text_only: false,
                         natural: None,
@@ -410,6 +514,8 @@ impl CombatPresentation {
                     if let Some(old) = self.pending.remove(attacker) {
                         self.debts.push_back(PresentationDebt::MeleeImpact {
                             swing: old.swing,
+                            attacker_allocation: Some(old.allocation),
+                            victim_allocation: old.victim_allocation,
                             text_only: true,
                             natural: None,
                         });
@@ -428,12 +534,15 @@ impl CombatPresentation {
                     self.reap(objects, unit, *spell_id, false);
                 }
             }
-            SessionEvent::SpellGo { .. } => self
-                .debts
-                .push_back(PresentationDebt::SpellGoFx(Box::new(event.clone()))),
-            SessionEvent::SpellChainTargets { .. } => self
-                .debts
-                .push_back(PresentationDebt::ChainTargetsFx(Box::new(event.clone()))),
+            SessionEvent::SpellGo { .. } => self.debts.push_back(PresentationDebt::SpellGoFx(
+                Box::new(super::spell_fx_receipts::GoReceipt::capture(event, objects)),
+            )),
+            SessionEvent::SpellChainTargets { .. } => {
+                self.debts
+                    .push_back(PresentationDebt::ChainTargetsFx(Box::new(
+                        super::spell_fx_receipts::GoReceipt::capture(event, objects),
+                    )))
+            }
             _ => return false,
         }
         true
@@ -456,11 +565,15 @@ impl CombatPresentation {
             if channel != 0 {
                 self.debts.push_back(PresentationDebt::StopHold {
                     unit: guid,
+                    allocation: objects.object(guid).map_or(0, |r| r.allocation),
+                    at: super::group::stamp(),
                     spell_id: None,
                 });
                 if prev != 0 {
                     self.debts.push_back(PresentationDebt::Reap {
                         unit: guid,
+                        allocation: objects.object(guid).map_or(0, |r| r.allocation),
+                        at: super::group::stamp(),
                         spell_id: prev,
                         force: true,
                     });
@@ -511,6 +624,7 @@ impl CombatPresentation {
             cast_hold: state.hold.map(|h| h.anim_id),
             requests: std::mem::take(&mut state.requests),
             swing_id,
+            aura_recompute: state.recompute.take(),
             ..Default::default()
         })
     }
@@ -540,7 +654,10 @@ impl CombatPresentation {
             if !pending.defended {
                 pending.defended = true;
                 if matches!(pending.swing.victim_state, 2 | 3 | 5 | 8) {
-                    if objects.object(pending.swing.victim).is_some() {
+                    if objects
+                        .object(pending.swing.victim)
+                        .is_some_and(|r| Some(r.allocation) == pending.victim_allocation)
+                    {
                         self.debts.push_back(PresentationDebt::Defense {
                             victim: pending.swing.victim,
                             victim_state: pending.swing.victim_state,
@@ -568,7 +685,9 @@ impl CombatPresentation {
             self.debts
                 .push_back(PresentationDebt::SwingSlowdown { attacker });
         }
-        let victim = objects.object(swing.victim).filter(|r| r.is_unit());
+        let victim = objects
+            .object(swing.victim)
+            .filter(|r| r.is_unit() && Some(r.allocation) == pending.victim_allocation);
         if victim.is_some_and(|r| r.fields.unit_lootable()) {
             return;
         }
@@ -589,6 +708,8 @@ impl CombatPresentation {
             }
         }
         self.debts.push_back(PresentationDebt::MeleeImpact {
+            attacker_allocation: Some(pending.allocation),
+            victim_allocation: pending.victim_allocation,
             swing,
             text_only: false,
             natural,
@@ -820,7 +941,8 @@ mod tests {
             PresentationDebt::Reap {
                 unit: ATTACKER,
                 spell_id: 100,
-                force: false
+                force: false,
+                ..
             }
         )));
     }
@@ -1093,7 +1215,21 @@ mod tests {
         create(&mut o, ATTACKER);
         assert_ne!(o.object(ATTACKER).unwrap().allocation, old);
         p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
-        assert!(p.take_debts().is_empty());
+        let debts = p.take_debts();
+        assert!(matches!(
+            debts.as_slice(),
+            [PresentationDebt::ReleaseFx {
+                unit: ATTACKER,
+                allocation: Some(allocation),
+                ..
+            }] if *allocation == old
+        ));
+        assert!(
+            !debts
+                .iter()
+                .any(|debt| matches!(debt, PresentationDebt::MeleeImpact { .. })),
+            "a contact marker from the new allocation cannot flush the old swing"
+        );
     }
     #[test]
     fn unresolved_attacker_dispatches_in_packet_and_lootable_victim_suppresses_it() {
@@ -1108,5 +1244,104 @@ mod tests {
         });
         p.event(&swing(10, 1, 2), &o);
         assert!(p.take_debts().is_empty());
+    }
+
+    #[test]
+    fn impact_keeps_the_received_victim_identity_across_destroy_and_same_guid_reuse() {
+        for initially_held in [false, true] {
+            let mut o = ObjectWorld::default();
+            create(&mut o, ATTACKER);
+            if initially_held {
+                create(&mut o, VICTIM);
+            }
+            let old = o.object(VICTIM).map(|r| r.allocation);
+            let mut p = CombatPresentation::default();
+            p.event(&swing(42, 1, 2), &o);
+            p.take_debts();
+            if initially_held {
+                o.apply(&SessionEvent::ObjectDestroyed(VICTIM)).unwrap();
+            }
+            create(&mut o, VICTIM);
+            assert_ne!(old, Some(o.object(VICTIM).unwrap().allocation));
+            p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
+            let debts = p.take_debts();
+            let [PresentationDebt::MeleeImpact {
+                victim_allocation, ..
+            }] = debts.as_slice()
+            else {
+                panic!("actual one contact consequence: {debts:?}")
+            };
+            assert_eq!(
+                *victim_allocation, old,
+                "receipt cannot borrow a newly allocated victim"
+            );
+            assert!(
+                p.frame(&o, VICTIM, false, None, None, &NameCache::default())
+                    .unwrap()
+                    .requests
+                    .is_empty(),
+                "an old swing cannot flinch the new same-guid body"
+            );
+        }
+    }
+
+    #[test]
+    fn world_cut_keeps_receipt_fifo_and_drops_the_old_animation_owner() {
+        use super::super::{combat_text_input::CombatTextReceipt, unit_fx_receipts::LevelReceipt};
+        use menilla_world::{effects::client::Owner, presentation::combat_text::TextBody};
+        let mut objects = objects();
+        let before = Owner {
+            guid: VICTIM,
+            allocation: objects.object(VICTIM).unwrap().allocation,
+        };
+        let mut presentation = CombatPresentation::default();
+        presentation.event(&swing(42, 1, 2), &objects);
+        presentation.take_debts();
+        let text = |owner, value: &str| {
+            PresentationDebt::CombatText(CombatTextReceipt {
+                target: owner,
+                text: TextBody::Literal(value.into()),
+                category: 0,
+                color: None,
+            })
+        };
+        presentation.queue_fx_notice(text(before, "before"));
+        presentation.queue_fx_notice(PresentationDebt::LevelUpFx(LevelReceipt {
+            owner: before,
+            at: 1,
+        }));
+        presentation.world_cut();
+        objects.world_load();
+        create(&mut objects, ATTACKER);
+        create(&mut objects, VICTIM);
+        let after = Owner {
+            guid: VICTIM,
+            allocation: objects.object(VICTIM).unwrap().allocation,
+        };
+        assert_ne!(before, after);
+        presentation.queue_fx_notice(text(after, "after"));
+        presentation.queue_fx_notice(PresentationDebt::LevelUpFx(LevelReceipt {
+            owner: after,
+            at: 2,
+        }));
+        presentation.tag(&objects, &NameCache::default(), ATTACKER, b"$CAH");
+        let debts = presentation.take_debts();
+        let [PresentationDebt::CombatText(old), PresentationDebt::LevelUpFx(old_level), PresentationDebt::WorldFxCut { .. }, PresentationDebt::CombatText(new), PresentationDebt::LevelUpFx(new_level)] =
+            debts.as_slice()
+        else {
+            panic!("all receipts must keep their actual place around the cut: {debts:?}");
+        };
+        assert_eq!(old.target, before);
+        assert_eq!(old_level.owner, before);
+        assert_eq!(new.target, after);
+        assert_eq!(new_level.owner, after);
+        assert!(
+            presentation
+                .frame(&objects, ATTACKER, false, None, None, &NameCache::default())
+                .unwrap()
+                .requests
+                .is_empty(),
+            "the old swing and its request cannot enter a replacement allocation"
+        );
     }
 }

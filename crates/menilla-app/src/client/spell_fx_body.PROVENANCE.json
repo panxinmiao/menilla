@@ -1,0 +1,44 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source body CharProc nodes and state-kit animation pins over canonical allocations; no second aura slot or spell catalog. Actual actor material publication is the standing WorldRooms PartGate writer.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/aura_visual.rs": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-world/src/instance_tint.rs": "872612226430f30eb5bebbf875eeb6a9adbb7fc9e22e2ff88b865ce18ce52d33"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/spell_fx_body.rs": "9ee42532ce8c8e79b7194ebcc769b059a4e0db35f9b85e91cd9a253bd987e2ed",
+    "crates/menilla-app/src/client/auras/visual.rs": "3b9747490e81df4db495eaa5584158c1d39410426ca50e795ed499936fa7c89a",
+    "crates/menilla-world/src/presentation/actors/spell_body.rs": "5a3bac27a5b4e368781af30526ca365b4eb21b1a278248ffd5740c2e150a2625",
+    "crates/menilla-app/src/native/locomotion_tests.rs": "d4783f97976ce489d01fe7bc6aa2d70e84d24259d6be7caf94976eb12c0a1652",
+    "crates/menilla-app/src/native/locomotion_tests/body.rs": "0dbc4edcbe857a49d059dd6311d0a68edb4a7d3eeb4bd73ee12b456c1f85be3e",
+    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad"
+  },
+  "contracts": {
+    "early": "Unique FX aura watcher prepares Begin/Reap/Release before actor driver. Whole kit procs are installed in source slot order at once; same occupied spell refresh/rebuild does not rearm or reorder nodes.",
+    "animation": "Last source stage-2 recompute wins; positive animation pins only, newest first; head rate presence and zero freeze are delivered to the single ordinary driver frame. No second bone tick.",
+    "alpha": "Display base starts at opaque when translucent, then the same one-second cubic ramp. Head alpha factor only, not product. Opaque settlement authors once then releases; tint/recycled material resets use the existing writer.",
+    "material": "WorldView apply_client_spell_body_frames calls WorldRooms.set_actor_body_visual; MatAnim/room/body alpha products, quantization and pipeline publication remain in the single material writer. Instance tint multiplies independently of source M2Color, and an absent aura preserves/restores its actual RGB rather than forcing all models white.",
+    "lifetime": "Owner is canonical GUID+allocation, pruned against ObjectWorld each frame. World teardown clears presentation nodes, and no mutable gameplay/aura/inventory state is created.",
+    "validation": "This is channels/installed-MPQ fixture validation, not a live-account or whole-client gameplay claim."
+  },
+  "registered": {
+    "client": "client::spell_fx_body and SharedState.spell_body are installed; NativeSession begin/reap/release/frames/clear methods are called by the native presentation lane.",
+    "early_order": "SpellFxBindings.prepare feeds body Begin/Reap/Release before spell_body_frames, material publication and the ordinary ActorCombatFrame/driver merge.",
+    "material": "actors::spell_body is registered; WorldView.apply_client_spell_body_frames routes to the standing WorldRooms/PartGate material writer, including source instance-tint multiplication/restoration."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/auras/visual.rs",
+      "crates/menilla-app/src/client/spell_fx_body.rs",
+      "crates/menilla-app/src/native/locomotion_tests.rs",
+      "crates/menilla-app/src/native/locomotion_tests/body.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors/spell_body.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

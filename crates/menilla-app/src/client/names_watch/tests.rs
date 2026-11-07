@@ -323,3 +323,79 @@ fn display_preflight_precedes_cached_entry_debt_even_before_bridge_returns() {
     assert!(debt.is_empty(), "an entry miss waits for its answer");
     assert_creature_query(&rx, 301, owner);
 }
+
+#[test]
+fn fx_display_receipt_borrows_the_one_records_latch_instead_of_every_raw_display_change() {
+    let (tx, _rx) = crossbeam_channel::unbounded();
+    let mut world = ObjectWorld::default();
+    let mut watch = NamesWatch::default();
+    let names = NameCache::default();
+    let cat = catalog();
+    let owner = u64::from(guid::HIGH_UNIT) << 48 | 299 << 24 | 1;
+    step(
+        &mut world,
+        &mut watch,
+        &names,
+        &cat,
+        &tx,
+        create(owner, 10, 0),
+    );
+    step(
+        &mut world,
+        &mut watch,
+        &names,
+        &cat,
+        &tx,
+        SessionEvent::ObjectUpdateEnd,
+    );
+    let allocation = world.object(owner).unwrap().allocation;
+    for (display, changed) in [(12, false), (11, true)] {
+        world
+            .apply(&SessionEvent::ObjectValues {
+                guid: owner,
+                fields: ObjectFields::from_pairs(&[(131, display)]),
+            })
+            .unwrap();
+        let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+        let display_watch = notices
+            .iter()
+            .find(|n| matches!(n,ObjectNotice::DisplayWatch(g) if *g==owner))
+            .expect("actual source display preflight");
+        let debt = super::super::spell_fx_receipts::display_notice(
+            display_watch,
+            &world,
+            &watch,
+            Some(&cat),
+        );
+        assert_eq!(debt.is_some(), changed);
+        if let Some(super::super::combat_presentation::PresentationDebt::RebuildFx {
+            unit,
+            allocation: a,
+            ..
+        }) = debt
+        {
+            assert_eq!((unit, a), (owner, allocation));
+        }
+        for raw in notices
+            .iter()
+            .filter(|n| matches!(n, ObjectNotice::Field { index: 131, .. }))
+        {
+            assert!(
+                super::super::spell_fx_receipts::display_notice(raw, &world, &watch, Some(&cat))
+                    .is_none(),
+                "raw display id is not the source records rebuild gate"
+            );
+        }
+        watch.notice(display_watch, &world, &names, Some(&cat), &tx);
+        assert!(
+            super::super::spell_fx_receipts::display_notice(
+                display_watch,
+                &world,
+                &watch,
+                Some(&cat)
+            )
+            .is_none(),
+            "the one latch has committed, no second FX records owner"
+        );
+    }
+}

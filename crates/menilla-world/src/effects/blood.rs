@@ -23,16 +23,44 @@ pub fn resolve(table: &BloodCatalog, request: BloodRequest) -> Option<BloodPlay>
     if !request.connected || !request.damage.is_finite() || request.damage <= 0. {
         return None;
     }
-    let front = request.attacker_position.is_none_or(|attacker| {
-        let forward = request.victim_rotation * Vec3::NEG_Z;
-        let d = attacker - request.victim_position;
-        forward.x * d.x + forward.z * d.z >= 0.
-    });
+    let front = is_front(request);
     Some(BloodPlay {
         victim: request.victim,
         effect: table
             .effect(request.display, front, request.crushing)?
             .clone(),
+        attachment: if front { 15 } else { 16 },
+    })
+}
+fn is_front(request: BloodRequest) -> bool {
+    request.attacker_position.is_none_or(|attacker| {
+        let forward = request.victim_rotation * Vec3::NEG_Z;
+        let d = attacker - request.victim_position;
+        forward.x * d.x + forward.z * d.z >= 0.
+    })
+}
+/// Native current-CVar variant. Reuse the source table's original three-tier
+/// blood lookup instead of the legacy pre-resolved violence2 cold table.
+pub fn resolve_with_catalog(
+    table: &benilla_formats::BloodCatalog,
+    creatures: &benilla_formats::CreatureCatalog,
+    visuals: &benilla_formats::SpellVisualCatalog,
+    violence: usize,
+    request: BloodRequest,
+) -> Option<BloodPlay> {
+    if !request.connected || !request.damage.is_finite() || request.damage <= 0. {
+        return None;
+    }
+    let model = creatures.model(request.display)?;
+    let key = table.level_key(model.blood_display, model.blood_model)?;
+    let front = is_front(request);
+    let id = table.effect_id(key as i32, violence, front, request.crushing)?;
+    Some(BloodPlay {
+        victim: request.victim,
+        effect: BloodEffect {
+            effect_id: id,
+            path: visuals.effect_path(id)?.to_owned(),
+        },
         attachment: if front { 15 } else { 16 },
     })
 }

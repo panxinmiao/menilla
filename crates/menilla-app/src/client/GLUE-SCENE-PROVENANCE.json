@@ -18,7 +18,7 @@
     "crates/menilla-app/src/client/glue_scene.rs": "c9633ad585c1b1aa568e73c227162ff4369eb1fa25a2d8621a5c7012b5eae134",
     "crates/menilla-assets/src/ui/mod.rs": "7afa41541e3db1024714f2ed2b07a2e1d047a04e804b18664239a2296c84c8d9",
     "crates/menilla-assets/src/ui/gpu.rs": "2c898f5f60d7e410e9f4e3ce53599b2f4446f2e1cbcf6b4ad7ca2471d68d9dff",
-    "crates/menilla-world/src/ui/draw.rs": "a474ea3142f520fbd2726943a3e4a3220972e7833ed16a4826c76356e799b458",
+    "crates/menilla-world/src/ui/draw.rs": "d72f338a40de8bbbdadbda0b7cabc14366602d194f2bafb7c1f3938946c02836",
     "crates/menilla-world/src/ui/gpu.rs": "bfa434991005bf33ab49be45f3f8b8d67368d6c46cf4803ce9d70b0717fe6fa6",
     "crates/menilla-world/src/runtime/actor_pose/offworld.rs": "7431e47ba9a80e0b4d40f02aba172c4538e4db056b2a50d535799cb7a7732226",
     "crates/benilla-formats/src/models/records.rs": "05915ff5f957a080647afb7cc056e844a614b70fce0a559e50add07939a18151"
@@ -77,5 +77,12 @@
     "description": "The existing engine-free Worker transport seam adds serde::Serialize and serde::Deserialize derives only to M2Light and WmoLight. The previous source-hash entry incorrectly named this adapted working-tree file. Removing exactly those two derive additions reproduces the pinned631 Git blob byte-for-byte; parser, camera and lighting-record algorithms are unchanged.",
     "transport_documentation": "crates/benilla-formats/WEB-PLATFORM.md",
     "audit": "Compared git show 63167449d89a65dfc4f62400cacb1bbf54d9f1ff:crates/benilla-formats/src/models/records.rs directly with normalized working-tree bytes; only the two serde derive additions differ."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/draw.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
   }
 }

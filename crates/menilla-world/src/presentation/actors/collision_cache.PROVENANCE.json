@@ -1,0 +1,66 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Source entity-owned collider lifecycle on immutable resident walking/camera BVHs and a canonical GameObject overlay. This changes backend preparation/retention, not geometry, mask, contact or gameplay policy.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/collision.rs": "db79988a2d1f7ff0395ba00e28d8a01a96f7a8ad5793632274add4c3fb685145",
+    "crates/benilla-world/src/collision/one_sided.rs": "45cee3e7a7dfa488095f64fe04df78f04f04969f8290e75bd025246c44977318",
+    "crates/benilla-world/src/terrain_stream/collider.rs": "d1d820726f0af3fec80abb62ab97ccfd202042986a00f77a7535201907faef92",
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e",
+    "crates/benilla-app/src/entities/display.rs": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
+    "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-movement/src/collision.rs": "33bb3dae2affcbf80af6b1062d9cb81efe7d26fabdef80fb9d94775bd14b39e8",
+    "crates/menilla-movement/src/collision_prepared.rs": "2cf91132d6582e3509267e0add17d52dc2b4453ce855e8239ab8e6aafc52c665",
+    "crates/menilla-movement/src/collision_cache_tests.rs": "f763bd45ec0fd035823483ead3b858e222e821b8e13da04ba44512da9691f923",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
+    "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
+    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "c0c5e8ef31d4b4ce5331cf0694ecb1671c8d7d72d26a751bd9ed60248f6cc4e5",
+    "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
+    "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
+    "crates/menilla-app/src/client/world/motion.rs": "a34f591135e326518e97e70184b2faeda5ba9cf0e02236750b06706e9ffff475",
+    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
+    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad"
+  },
+  "contracts": {
+    "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
+    "prepared_shapes": "Weak lookup contains exact source_id, audience, placed vertices and face order. Hash is only a bucket; full exact mesh equality validates hits. Live BodyWorlds alone retain prepared shapes; dead metadata is pruned at the next preparation.",
+    "body": "with_appended preserves all static collider identities/ordering, per-mesh BVHs, terrain policy and original fingerprint stream; only ordered GO meshes and top-level BVH are prepared. Walking one-sided/contact/edge-tie algorithms are unchanged.",
+    "camera": "Terrain/WMO camera/LOS, walking, physical M2 and liquid masks remain separate. Shared static BVHs plus GO overlay return the same nearest scalar distances. GO hulls never become mouse-world occluders.",
+    "picking": "World occlusion uses shared static terrain/WMO walking mesh only. Actual GO posed-model candidates are still enumerated/read independently every query.",
+    "cache_lifetime": "Static geometry/camera belong to WorldView; overlays replace at object epoch; source body-hull ground publication remains current. No global strong world cache.",
+    "validation": "Pure full-vs-appended body query/fingerprint and full-vs-overlay camera/mask regressions are present. Root performs the final uniform LF fingerprint refresh.",
+    "ground": "Resident terrain/WMO down-query and original entity-outdoors projection are shared; source-ordered static M2 and GO overlays add physical down-ray candidates only. Equal-height ties retain the earlier source normal; no camera-only faces or fabricated floor."
+  },
+  "validation": {
+    "scope": "Actual installed MPQ/GPU singleWorldView fixture, no socket/account. The original native baseline and fixture outputs remain separate.",
+    "contracts": "Full body fingerprint/casts and ground hit height/normal/outdoors match bitwise; actual GO adds/moves/scales/removes authoritative blockers; camera overlays preserve all masks; mouse targets remain separate posed-model candidates.",
+    "remaining": "Raw BodyGeometry clone is retained for the public geometry contract; no current native FPS or audio acceptance is inferred from this geometry fixture."
+  },
+  "registered": {
+    "walking": "Native motion construction uses WorldView.client_prepared_body_world and BodyMotionWorld.new_with_prepared; resident mesh BVHs remain shared while ordered GO overlays replace at the canonical object revision.",
+    "ground": "The ordinary collision publication routes resident ground plus exact dynamic body overlay through WorldRooms.publish_prepared_body_hulls; the original SourceGroundQuery owns room/outdoors/height policy.",
+    "camera_picking": "Camera uses the shared static camera world plus exact GO overlays; picking world occlusion reads the resident static terrain/WMO body mask while actual GO candidates are still posed-model queries.",
+    "measurement": "Native FrameProfile/audit records collision cache preparation stages, counts and recent source causes; no test-only replacement path is used."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion.rs",
+      "crates/menilla-assets/src/source_wmo_portal/runtime.rs",
+      "crates/menilla-movement/src/collision.rs",
+      "crates/menilla-movement/src/collision_cache_tests.rs",
+      "crates/menilla-movement/src/collision_prepared.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors/collision.rs",
+      "crates/menilla-world/src/presentation/actors/collision_cache.rs",
+      "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs",
+      "crates/menilla-world/src/presentation/actors/picking.rs",
+      "crates/menilla-world/src/runtime/camera_source/collision.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

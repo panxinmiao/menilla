@@ -1,0 +1,53 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native world-text consumers over the already ported WORLDTEXTSTRING/SmartScreenRect kernel and existing StockUi font atlas, with actual packet/impact/arrival receipts. No damage state, projectile timer, gameplay rules or second descriptor store.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/combat_text/mod.rs": "f34073848d9e866aae1efb9aafeb8e6fca72aa2a05096b6f7a39d57ffcb5c24b",
+    "crates/benilla-app/src/combat_text/law.rs": "cab815e964b93c29d7c27837985247d95063c7a197a5ac6de0a6cc112bd24020",
+    "crates/benilla-app/src/combat_log/text.rs": "cc01b907f44376de75c80414d416c2851bedb6ac5347762c4b067e7d29008d68",
+    "crates/benilla-app/src/combat_log/mod.rs": "234b8ced517b5fbecf09df9436bdd2fe9667c5f7ce103229c282f7ca3a5391df",
+    "crates/benilla-app/src/entities.rs": "3a6f0c88bd0228195a1e2f769d51d5c6c615846dd3d37b66892e4230653c91d6",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_text_input.rs": "03c109c1f8dfa1ec6ffd0c41ac04d1576a348ce183010665b6542220bb20da54",
+    "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
+    "crates/menilla-app/src/native/tests.rs": "30df4848de7d6c20fce36ad8e6faaad8eb841d69d7706f8d848bb691b1978ee0",
+    "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
+    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
+    "crates/menilla-world/src/presentation/combat_text/mod.rs": "f69984b375635842ef0336919fe27311e71a60f4bd23391cde7b5f04816c0087",
+    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96"
+  },
+  "contracts": {
+    "producers": "SpellDamageLog, damage-only periodic ticks, DamageShield reversed roles, nonextended SpellLogMiss, speed-zero SpellGo inline misses/reflect outcomes, XP exception, real swing impact displayed verdict, real missile arrival. Heal/energize/leech/exploration do not acquire invented floating numbers.",
+    "classification": "Original packet position captures canonical recipient allocation, source self/summoned/created-by class, Spell.dbc feedback record and int CVar gates. Colors are source white/orange/gold rather than school or crit palettes. Miss words remain GlobalStrings keys, with missing/empty strings drawing nothing.",
+    "snapshot": "One float pass after the ordinary posed hierarchy, before UI renderer preparation, samples actual PlayerName attachment or source bbox/feet fallback. Stored snapshots are absolute source render positions (actual local overhead plus WorldView origin); projection composes local VP with translation(-currentOrigin), so scene-origin changes cannot move retained words. Removed/reused canonical allocations cannot inherit an old unadmitted receipt or slot cap.",
+    "font": "Initial Roster login install_world tail captures DAMAGE_TEXT_FONT once after files/addons/account readers and initial UI setup, before PLAYER_LOGIN ticks. The Lua read occurs before acquiring SharedState RefMut. Both present and missing fonts are immutable receipts. Runtime assignments, retained-VM worldport and ReloadUI do not replace that login font. Full logout clear replaces the complete owner.",
+    "renderer": "Uses existing shared atlas and gamma compositor band below FrameXML; no new renderer, no English substitute for untranslated words, no second animation tick. Existing category/seat law is unchanged between historical 03b99f4 core and pinned631 except comment wording.",
+    "mount_boundary": "The current actor owner does not publish an attached mount/seat graph; it therefore has no actual MountChild for slot29 election. This adapter uses source slot18/bbox for that current graph, never infers attachment readiness from UNIT_FIELD_MOUNTDISPLAYID. SourceEndpoints retains the generic NamePoint mounted29 branch for the actual future mount publisher.",
+    "gpu_fixture": "The same-clock on/off/on control changes only the actual text append band and observes 6 glyph/shadow quads, with 1506 changed pixels on both comparisons. Health remains authoritative. The fixture separately retains its original worldport assertions; it does not assert live admitted glyph pixels across an origin-changing port.",
+    "fifo": "Every packet float, initial Roster font receipt and world cut shares canonical CombatPresentation debt FIFO. A cut drops only unadmitted old-map receipts and endpoint caches, preserving already admitted absolute strings, birth times and login font; no later-map receipt is cleared by physical WorldView replacement.",
+    "localization": "Native set_source_options and StockUi.prepare_combat_text_bound read no outcome-word globals. spawn_from_ui reads only the actual Word key at admission, before the slot-cap test, resolves empty/missing to no spawn and retains the localized result in that text. Old set_source_ui/spawn remains compatible for preexisting non-native callers; one common glyph conversion path serves both."
+  },
+  "registered": {
+    "client": "client::combat_text_input captures actual packets at combat_event and Roster font at install_world tail; CombatPresentation owns the shared CombatText/CombatTextFont/WorldFxCut FIFO.",
+    "native": "native::combat_text is registered on Client; packet, melee impact and actual missile-arrival inputs feed one CombatTextBindings owner. Source world cut drops pending old-map anchors while preserving admitted absolute positions, birth times and login font.",
+    "renderer": "Native float preparation runs after the one posed transform settlement and before the single UI prepare_render/composition. StockUi.prepare_combat_text_bound uses the existing atlas/quads conversion and world-text append band; no eager outcome-word reads occur there."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_text_input.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/combat_text.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-app/src/native/tests/combat_text.rs",
+      "crates/menilla-world/src/presentation/combat_text/mod.rs",
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

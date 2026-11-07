@@ -8,6 +8,11 @@ const GRAVITY: f32 = menilla_movement::GRAVITY;
 const TERMINAL_VELOCITY: f32 = menilla_movement::TERMINAL_FALL_SPEED;
 const RECONCILE_TOL_SQ: f32 = 7.716e-4;
 const FACING_DEAD_ZONE: f32 = 9.5367e-7;
+
+pub(super) fn wrap_pi(angle: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    PI - (PI - angle).rem_euclid(TAU)
+}
 #[derive(Clone, Debug)]
 pub(super) struct RemoteMotion {
     pub flags: u32,

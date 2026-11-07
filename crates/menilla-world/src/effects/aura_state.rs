@@ -66,6 +66,13 @@ impl<K: Clone + PartialEq> AuraState<K> {
     pub fn is_empty(&self) -> bool {
         self.armed.is_empty()
     }
+    pub fn keys(&self) -> impl Iterator<Item = &AuraKey<K>> {
+        self.armed.iter()
+    }
+    /// Source owner teardown discards the occupied-slot registry with it.
+    pub fn forget_where(&mut self, mut removed: impl FnMut(&K) -> bool) {
+        self.armed.retain(|key| !removed(&key.owner));
+    }
     pub fn contains(&self, key: &AuraKey<K>) -> bool {
         self.armed.contains(key)
     }

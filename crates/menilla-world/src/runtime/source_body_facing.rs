@@ -83,6 +83,14 @@ pub struct BodyFacing {
 }
 
 impl BodyFacing {
+    /// A newly constructed rendered body starts at its constructor facing.
+    pub fn seeded(facing: f32) -> Self {
+        let mut state = Self::default();
+        state.initialized = true;
+        state.output.body_yaw = facing;
+        state.output.aim = facing;
+        state
+    }
     pub fn output(&self) -> &BodyFacingOutput {
         &self.output
     }
@@ -132,6 +140,37 @@ impl BodyFacing {
             self.output.airborne_dirs = 0;
         }
 
+        self.drive_heading(frame, word, airborne, dt)
+    }
+
+    /// Native canonical AnimationMotion already owns takeoff/one-nudge direction
+    /// latching. Consume its final pose word without constructing a second arc.
+    pub fn update_final_flags(&mut self, frame: BodyFacingFrame, dt: f32) -> &BodyFacingOutput {
+        if !self.initialized {
+            *self = Self::seeded(frame.facing);
+        }
+        let dt = if dt.is_finite() && dt >= 0. { dt } else { 0. };
+        self.output.aim = frame.facing;
+        self.output.speed = frame.speed;
+        self.air = None;
+        let airborne =
+            frame.move_flags & flags::FALLING != 0 && frame.move_flags & flags::SWIMMING == 0;
+        self.output.airborne_dirs = if airborne {
+            frame.move_flags & flags::ANY_MOVE
+        } else {
+            0
+        };
+        self.drive_heading(frame, frame.move_flags, airborne, dt)
+    }
+
+    fn drive_heading(
+        &mut self,
+        frame: BodyFacingFrame,
+        mut word: u32,
+        airborne: bool,
+        dt: f32,
+    ) -> &BodyFacingOutput {
+        let swimming = word & flags::SWIMMING != 0;
         // Pinned gait::drive_body_heading; source easing and sign-fold helpers
         // already belong to menilla-assets and are shared without another copy.
         let moving = word & flags::ANY_MOVE != 0;

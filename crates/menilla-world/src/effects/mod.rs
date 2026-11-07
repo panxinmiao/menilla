@@ -4,6 +4,7 @@
 pub mod aura_state;
 pub mod blood;
 pub mod chain;
+pub mod client;
 pub mod dynamic_object;
 pub mod emit;
 mod geometry;
@@ -144,7 +145,13 @@ pub struct EffectsRuntime {
     light: Option<SourceEffectFrame>,
     latest_frame: FxFrame,
     latest_far: FxFrame,
+    groups: Vec<client::DrawGroup>,
+    view_projection: Mat4,
     eye_size_scale: f32,
+    deferred_publication: bool,
+    publication_dirty: bool,
+    publication_count: u64,
+    frame_publications: u32,
 }
 impl Default for EffectsRuntime {
     fn default() -> Self {
@@ -164,7 +171,13 @@ impl Default for EffectsRuntime {
             light: None,
             latest_frame: FxFrame::default(),
             latest_far: FxFrame::default(),
+            groups: Vec::new(),
+            view_projection: Mat4::IDENTITY,
             eye_size_scale: 1.,
+            deferred_publication: false,
+            publication_dirty: false,
+            publication_count: 0,
+            frame_publications: 0,
         }
     }
 }
@@ -202,6 +215,9 @@ impl EffectsRuntime {
     }
     pub fn take_events(&self) -> Vec<ModelEffectEvent> {
         std::mem::take(&mut self.state.lock().events)
+    }
+    pub fn has_owner(&self, root: NodeHandle) -> bool {
+        self.state.lock().hosts.contains_key(&root)
     }
     pub fn owners(&self) -> Vec<NodeHandle> {
         self.state.lock().hosts.keys().copied().collect()
@@ -394,8 +410,7 @@ impl EffectsRuntime {
                 .extend_textures(self.textures[self.uploaded..].iter().cloned());
             self.uploaded = self.textures.len();
         }
-        let mut near = FxFrame::default();
-        let mut far = FxFrame::default();
+        let mut groups = Vec::new();
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
         let state = self.state.lock();
         let mut ordered: Vec<_> = state
@@ -413,11 +428,8 @@ impl EffectsRuntime {
                 .then_with(|| a.serial.cmp(&b.serial))
         });
         for host in ordered {
-            let frame = if host.policy.far_side_of_water {
-                &mut far
-            } else {
-                &mut near
-            };
+            let mut group = FxFrame::default();
+            let frame = &mut group;
             let start = frame.batches.len();
             for (emitter, pool) in host.model.emitters.iter().zip(&host.pools) {
                 let transform = bone_frame(host, emitter.source.bone);
@@ -476,19 +488,106 @@ impl EffectsRuntime {
                     vertex.color[3] *= host.policy.alpha;
                 }
             }
+            groups.push(client::DrawGroup {
+                depth: -(host.world.w_axis.truncate() - eye).dot(forward)
+                    + bf::owner_last_rung(host.model.reach * host.world.x_axis.truncate().length()),
+                serial: host.serial,
+                far: host.policy.far_side_of_water,
+                frame: group,
+            });
         }
         drop(state);
         self.pass
             .set_source_light_with_up(light.as_ref().map(|l| &l.header), eye, target, up);
         self.far_pass
             .set_source_light_with_up(light.as_ref().map(|l| &l.header), eye, target, up);
+        self.groups = groups;
+        self.view_projection = view_projection;
+        self.light = light;
+        self.publish_or_defer();
+    }
+    pub fn begin_deferred_frame(&mut self) {
+        self.deferred_publication = true;
+        self.publication_dirty = false;
+        self.frame_publications = 0;
+    }
+    pub fn finish_deferred_frame(&mut self) {
+        self.deferred_publication = false;
+        if std::mem::take(&mut self.publication_dirty) {
+            self.publish_groups();
+        }
+    }
+    fn publish_or_defer(&mut self) {
+        if self.deferred_publication {
+            self.publication_dirty = true;
+        } else {
+            self.publish_groups();
+        }
+    }
+    fn publish_groups(&mut self) {
+        self.publication_count += 1;
+        self.frame_publications += 1;
+        self.groups.sort_by(|a, b| {
+            a.depth
+                .total_cmp(&b.depth)
+                .then_with(|| a.serial.cmp(&b.serial))
+        });
+        let (mut far, mut near) = (FxFrame::default(), FxFrame::default());
+        for group in &self.groups {
+            if group.far {
+                far.batches.extend(group.frame.batches.iter().cloned());
+            } else {
+                near.batches.extend(group.frame.batches.iter().cloned());
+            }
+        }
         self.pass
-            .set_frame(near.clone(), view_projection.to_cols_array_2d());
+            .set_frame(near.clone(), self.view_projection.to_cols_array_2d());
         self.far_pass
-            .set_frame(far.clone(), view_projection.to_cols_array_2d());
+            .set_frame(far.clone(), self.view_projection.to_cols_array_2d());
         self.latest_frame = near;
         self.latest_far = far;
-        self.light = light;
+    }
+    /// One source effect draw heap, including independent spell owners.
+    pub fn append_client_groups(&mut self, groups: Vec<client::DrawGroup>) {
+        if self.uploaded < self.textures.len() {
+            self.pass
+                .extend_textures(self.textures[self.uploaded..].iter().cloned());
+            self.far_pass
+                .extend_textures(self.textures[self.uploaded..].iter().cloned());
+            self.uploaded = self.textures.len();
+        }
+        self.groups.extend(groups);
+        self.publish_or_defer();
+    }
+    pub fn reserve_owner_serial(&self) -> u64 {
+        let mut state = self.state.lock();
+        state.serial = state.serial.wrapping_add(1);
+        state.serial
+    }
+    /// A worker's local texture bank joins the same two HDR passes by actual path.
+    pub fn merge_client_textures(
+        &mut self,
+        paths: &[String],
+        textures: Vec<FxTexture>,
+    ) -> Vec<usize> {
+        paths
+            .iter()
+            .zip(textures)
+            .map(|(path, texture)| {
+                if let Some(at) = self
+                    .texture_paths
+                    .iter()
+                    .position(|p| p.eq_ignore_ascii_case(path))
+                {
+                    at
+                } else {
+                    let at = self.textures.len();
+                    self.textures.push(texture);
+                    self.texture_paths.push(path.clone());
+                    at
+                }
+            })
+            .collect()
     }
     pub fn pass(&mut self) -> &mut WowEffectPass {
         &mut self.pass
@@ -513,6 +612,7 @@ impl EffectsRuntime {
             "live_particles":state.hosts.values().flat_map(|h|&h.pools).map(|pool| recursive::live_count(&pool.shared)).sum::<usize>(),
             "ribbon_edges":state.hosts.values().flat_map(|h|&h.trails).map(|t|t.edges.len()).sum::<usize>(),
             "births":state.hosts.values().map(|h|h.births).sum::<u64>(),"emission_deferred":state.hosts.values().map(|h|h.dropped).sum::<u64>(),"pending_model_events":state.events.len(),
+            "draw_publications":self.publication_count,"frame_publications":self.frame_publications,
             "draw_batches":self.latest_frame.batches.len()+self.latest_far.batches.len(),"gpu":self.pass.stats(),"far_gpu":self.far_pass.stats(),
             "owner_loss":"Free; node-owned behavior releases pools on source destruction", "clock":"after current palette; culled model freezes without catch-up"})
     }

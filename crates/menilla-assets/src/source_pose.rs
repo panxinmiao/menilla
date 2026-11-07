@@ -49,7 +49,14 @@ impl Local {
 /// frame, so the source's base/last_out guard is structural: twist never feeds
 /// the next frame's animation input. Source Z maps to Myth world Y.
 pub fn apply_twist(skeleton: &Skeleton, locals: &mut [Local], gap: f32) {
+    apply_twist_with_mount(skeleton, locals, gap, false);
+}
+
+/// Pinned creature_anim/twist::armed_shares: mounting disarms only SpineLow;
+/// Head keeps its residual share. Fresh source locals restore a zeroed channel.
+pub fn apply_twist_with_mount(skeleton: &Skeleton, locals: &mut [Local], gap: f32, mounted: bool) {
     let (spine, head) = twist_shares(gap);
+    let spine = if mounted { 0. } else { spine };
     for (key, angle) in [(4, spine), (6, head)] {
         let Some(bone) = skeleton.bones.iter().position(|b| b.key_bone == key) else {
             continue;

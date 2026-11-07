@@ -126,6 +126,8 @@ pub struct SpellVisualDefinition {
     pub speed: f32,
     pub source_radius: f32,
     pub channeled: bool,
+    #[serde(default)]
+    pub root_aura: bool,
     /// Source row references, including an id whose kit row is unavailable:
     /// precast, cast, impact, state, channel, then DynamicObject area kit.
     pub kit_ids: [u32; 6],
@@ -227,37 +229,13 @@ impl SourceSpellCatalog {
         if let Some(definition) = cache.get(&(spell_id, weapon_visual)) {
             return Ok(definition.clone());
         }
-        let spell = self
-            .spells
-            .get(spell_id)
-            .with_context(|| format!("missing spell {spell_id}"))?;
-        let own = self.visuals.stages(spell.visual).copied();
-        // Fixed resolve_stages 0x60d450: consult the equipped ranged visual only
-        // under Attributes & 2; the parser's merge excludes state/channel/dest.
-        let fallback = spell.ranged_slot().then_some(weapon_visual).flatten();
-        let stages = match fallback.and_then(|id| self.visuals.stages(id)) {
-            Some(weapon) => Some(own.unwrap_or_default().merged_over_weapon(weapon)),
-            None => own,
-        };
-        if spell.visual != 0 && stages.is_none() {
-            anyhow::bail!("missing SpellVisual {} for spell {spell_id}", spell.visual);
-        }
-        let radius = spell
-            .effect_radius_index
-            .iter()
-            .filter_map(|id| self.radii.get(*id))
-            .map(|r| r.radius)
-            .fold(0., f32::max);
-        let definition = Arc::new(prepare(
+        let definition = Arc::new(resolve_borrowed(
+            &self.spells,
             &self.visuals,
+            &self.radii,
             spell_id,
-            spell.visual,
-            fallback,
-            stages,
-            spell.speed,
-            radius,
-            spell.tooltip_channeled(),
-        ));
+            weapon_visual,
+        )?);
         cache.insert((spell_id, weapon_visual), definition.clone());
         Ok(definition)
     }
@@ -288,6 +266,80 @@ impl SourceSpellCatalog {
         cache.insert(visual_id, definition.clone());
         Ok(definition)
     }
+}
+
+/// Native session adapter: borrow the unique immutable DBC owners rather than
+/// loading another catalog. The existing cached resolver uses this same route.
+pub fn resolve_borrowed(
+    spells: &SpellCatalog,
+    visuals: &SpellVisualCatalog,
+    radii: &SpellRadiusCatalog,
+    spell_id: u32,
+    weapon_visual: Option<u32>,
+) -> Result<SpellVisualDefinition> {
+    let spell = spells
+        .get(spell_id)
+        .with_context(|| format!("missing spell {spell_id}"))?;
+    let own = visuals.stages(spell.visual).copied();
+    let fallback = spell.ranged_slot().then_some(weapon_visual).flatten();
+    let stages = match fallback.and_then(|id| visuals.stages(id)) {
+        Some(weapon) => Some(own.unwrap_or_default().merged_over_weapon(weapon)),
+        None => own,
+    };
+    if spell.visual != 0 && stages.is_none() {
+        anyhow::bail!("missing SpellVisual {} for spell {spell_id}", spell.visual);
+    }
+    let radius = spell
+        .effect_radius_index
+        .iter()
+        .filter_map(|id| radii.get(*id))
+        .map(|r| r.radius)
+        .fold(0., f32::max);
+    let mut definition = prepare(
+        visuals,
+        spell_id,
+        spell.visual,
+        fallback,
+        stages,
+        spell.speed,
+        radius,
+        spell.tooltip_channeled(),
+    );
+    definition.root_aura = spell.effect_apply_aura.contains(&26);
+    Ok(definition)
+}
+
+/// Raw server kit pushes use the same authored attachment and char-proc decoder.
+pub fn kit_borrowed(
+    visuals: &SpellVisualCatalog,
+    id: u32,
+    stage: SpellVisualStage,
+) -> Option<KitDefinition> {
+    let source = visuals.kit(id)?;
+    Some(KitDefinition {
+        stage,
+        id,
+        animation_id: source.anim_id,
+        sound: source.sound,
+        shake: source.shake,
+        effects: source
+            .effects()
+            .filter_map(|(attachment, effect_id)| {
+                Some(EffectBinding {
+                    stage,
+                    attachment,
+                    effect_id,
+                    path: visuals.effect_path(effect_id)?.to_owned(),
+                })
+            })
+            .collect(),
+        char_proc_slots: source.char_proc_slots.map(|p| {
+            p.map(|p| CharProcDefinition {
+                ty: p.ty,
+                params: p.params,
+            })
+        }),
+    })
 }
 
 const SHARD_MODELS: [&str; 7] = [
@@ -325,37 +377,12 @@ fn prepare(
         if id == 0 {
             return None;
         }
-        let source = visuals.kit(id)?;
-        let effects: Vec<_> = source
-            .effects()
-            .filter_map(|(attachment, effect_id)| {
-                Some(EffectBinding {
-                    stage,
-                    attachment,
-                    effect_id,
-                    path: visuals.effect_path(effect_id)?.to_owned(),
-                })
-            })
-            .collect();
-        // DynamicObject's area kit dispatches char-procs/sound; its model is
-        // area_effect, not the kit's unit attachment list (dest_fx.rs).
+        let kit = kit_borrowed(visuals, id, stage)?;
+        // DynamicObject area attaches its area_effect, not the kit's unit slots.
         if stage != SpellVisualStage::Area {
-            bindings.extend(effects.iter().cloned());
+            bindings.extend(kit.effects.iter().cloned());
         }
-        Some(KitDefinition {
-            stage,
-            id,
-            animation_id: source.anim_id,
-            sound: source.sound,
-            shake: source.shake,
-            effects,
-            char_proc_slots: source.char_proc_slots.map(|p| {
-                p.map(|p| CharProcDefinition {
-                    ty: p.ty,
-                    params: p.params,
-                })
-            }),
-        })
+        Some(kit)
     })
     .collect();
     let sound = |stage| {
@@ -403,6 +430,7 @@ fn prepare(
         speed,
         source_radius,
         channeled,
+        root_aura: false,
         kit_ids: [
             stages.precast,
             stages.cast,

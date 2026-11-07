@@ -1,0 +1,1212 @@
+//! Native CEffect/CMissile hosts over the shared source FX kernels and HDR heap.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+//! Commands carry actual source identities/DBC rows. No gameplay clock or damage is owned here.
+use super::{
+    host::{EffectHost, ParentFrame},
+    kernel, lighting, pose, FxFrame, FxTexture,
+};
+use anyhow::Result;
+use benilla_formats::Chain;
+use menilla_assets::source_wmo_portal::body::UnitRoomClaim;
+use menilla_assets::spell_visual::{
+    EffectBinding, KitDefinition, SpellVisualDefinition, SpellVisualStage as Stage,
+};
+use myth::prelude::*;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::{mpsc, Arc},
+};
+#[cfg(not(target_arch = "wasm32"))]
+mod chains;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod dynamic;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_tests;
+#[cfg(not(target_arch = "wasm32"))]
+mod model_events;
+#[cfg(not(target_arch = "wasm32"))]
+mod render;
+#[cfg(not(target_arch = "wasm32"))]
+mod routing;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Owner {
+    pub guid: u64,
+    pub allocation: u64,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    Hold,
+    Aura,
+}
+#[derive(Clone)]
+pub struct DrawGroup {
+    pub depth: f32,
+    pub serial: u64,
+    pub far: bool,
+    pub frame: FxFrame,
+}
+#[derive(Clone)]
+pub struct Unit {
+    pub owner: Owner,
+    pub dead: bool,
+    pub position_wow: [f32; 3],
+    pub auras: Vec<Arc<SpellVisualDefinition>>,
+    pub channel: u32,
+    pub channel_object: Option<Owner>,
+    pub channel_visual: Option<Arc<SpellVisualDefinition>>,
+}
+pub struct ActorFrame {
+    pub root: NodeHandle,
+    pub world: Mat4,
+    pub parent: Option<ParentFrame>,
+    pub attachments: BTreeMap<u16, Mat4>,
+    pub launch: Vec3,
+    pub chain_caster: Vec3,
+    pub chain_targets: BTreeMap<u16, Vec3>,
+    pub release: crate::runtime::actor_pose::MissileReleaseFrame,
+    pub defense_spans: [Option<f32>; 2],
+}
+#[derive(Clone)]
+pub struct Go {
+    pub caster: Option<Owner>,
+    pub definition: Arc<SpellVisualDefinition>,
+    pub harmful: bool,
+    pub target_mask: u32,
+    pub source: Option<[f32; 3]>,
+    pub dest: Option<[f32; 3]>,
+    pub hits: Vec<Owner>,
+    pub misses: Vec<(Owner, u8, u8)>,
+    pub ammo_path: Option<String>,
+    pub ammo_present: bool,
+}
+#[derive(Clone)]
+pub enum Command {
+    Kit {
+        owner: Owner,
+        spell: u32,
+        kit: KitDefinition,
+        persistent: bool,
+        class: Class,
+        follow_root: bool,
+        at: Option<u64>,
+    },
+    Reap {
+        owner: Owner,
+        spell: u32,
+        force: bool,
+        class: Class,
+    },
+    Release(Owner),
+    ReleaseGuid {
+        guid: u64,
+        allocation: Option<u64>,
+        at: Option<u64>,
+    },
+    Rebuild {
+        owner: Owner,
+        at: Option<u64>,
+    },
+    StopSound {
+        owner: Owner,
+        spell: Option<u32>,
+        at: Option<u64>,
+    },
+    Go(Go),
+    /// Free-standing source blood/natural/ground M2, not a synthetic primitive.
+    Model {
+        spell: u32,
+        binding: EffectBinding,
+        placement: Mat4,
+    },
+    AuraStamp {
+        owner: Owner,
+        at: u64,
+    },
+    ChainHops {
+        caster: Owner,
+        targets: Vec<Owner>,
+    },
+}
+#[derive(Clone, Debug)]
+pub enum Consequence {
+    KitSound {
+        owner: Owner,
+        spell: u32,
+        kit: u32,
+        hold: bool,
+        at: Option<u64>,
+    },
+    ReplaySound {
+        owner: Owner,
+        spell: u32,
+        kit: u32,
+        hold: bool,
+        at: Option<u64>,
+    },
+    ReleaseSound {
+        owner: Owner,
+        at: Option<u64>,
+    },
+    StopKitSound {
+        owner: Owner,
+        kit: u32,
+        at: Option<u64>,
+    },
+    StopSound {
+        owner: Owner,
+        spell: Option<u32>,
+        at: Option<u64>,
+    },
+    ModelSoundEvent {
+        serial: u64,
+        ident: [u8; 4],
+        kit: u32,
+        position: Vec3,
+    },
+    ModelOwners(Vec<u64>),
+    AreaSound {
+        owner: Owner,
+        spell: u32,
+        kit: u32,
+        position: Vec3,
+    },
+    AreaSoundMove {
+        owner: Owner,
+        position: Vec3,
+    },
+    AreaSoundStop(Owner),
+    SoundAt {
+        position: Vec3,
+        kit: u32,
+    },
+    MissileSound {
+        id: u64,
+        kit: u32,
+        position: Vec3,
+    },
+    MissileMove {
+        id: u64,
+        position: Vec3,
+    },
+    MissileStop {
+        id: u64,
+    },
+    Defense {
+        owner: Owner,
+        victim_state: u32,
+    },
+    Shake {
+        owner: Option<Owner>,
+        position: Option<Vec3>,
+        group: u32,
+    },
+    Animation {
+        owner: Owner,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    },
+    Wound(Owner),
+    Miss {
+        caster: Owner,
+        target: Owner,
+        spell: u32,
+        code: u8,
+    },
+    AuraBodyBegin {
+        owner: Owner,
+        spell: u32,
+        procs: Vec<benilla_formats::CharProc>,
+        animation: Option<u16>,
+    },
+    AuraBodyReap {
+        owner: Owner,
+        spell: u32,
+    },
+    BodyRelease(Owner),
+    UnboundCharProc {
+        owner: Owner,
+        spell: u32,
+        kind: i32,
+    },
+    ModelError {
+        path: String,
+        error: String,
+    },
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone)]
+struct Prepared {
+    model: Option<kernel::Model>,
+    paths: Vec<String>,
+    textures: Vec<FxTexture>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+struct Loader {
+    send: mpsc::Sender<String>,
+    receive: mpsc::Receiver<(String, Result<Prepared, String>)>,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Loader {
+    fn new(chain: Arc<Chain>) -> Self {
+        let (tx, rx) = mpsc::channel::<String>();
+        let (done, out) = mpsc::channel();
+        std::thread::Builder::new()
+            .name("menilla-spell-assets".into())
+            .spawn(move || {
+                while let Ok(path) = rx.recv() {
+                    let load = (|| {
+                        let mut paths = vec![String::new()];
+                        let mut textures = vec![FxTexture {
+                            width: 1,
+                            height: 1,
+                            rgba: vec![255; 4],
+                            mipmaps: vec![],
+                        }];
+                        let mut table = kernel::prepare::TextureTable {
+                            paths: &mut paths,
+                            textures: &mut textures,
+                        };
+                        let model = if path.to_ascii_lowercase().ends_with(".blp") {
+                            kernel::prepare::texture(&|p| chain.read(p), &mut table, Some(&path))?;
+                            None
+                        } else {
+                            Some(kernel::prepare::model(
+                                &|p| chain.read(p),
+                                &|p| chain.read(p),
+                                &mut table,
+                                &path,
+                                None,
+                            )?)
+                        };
+                        Ok::<_, anyhow::Error>(Prepared {
+                            model,
+                            paths,
+                            textures,
+                        })
+                    })()
+                    .map_err(|e| format!("{e:#}"));
+                    if done.send((path, load)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .expect("source spell loader thread");
+        Self {
+            send: tx,
+            receive: out,
+        }
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+struct Instance {
+    serial: u64,
+    owner: Option<Owner>,
+    body_root: Option<NodeHandle>,
+    spell: u32,
+    binding: EffectBinding,
+    persistent: bool,
+    class: Class,
+    stage: Stage,
+    follow_root: bool,
+    queued: f64,
+    age: f32,
+    decay: Option<f32>,
+    retiring: bool,
+    attached: bool,
+    placement: Mat4,
+    palette: Vec<Mat4>,
+    pools: Vec<kernel::Pool>,
+    trails: Vec<kernel::Trail>,
+    rng: Vec<u32>,
+    room: Option<UnitRoomClaim>,
+    alpha: f32,
+    events: model_events::EffectModelEvents,
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl Instance {
+    fn retire(&mut self) {
+        self.retiring = true;
+        self.decay = None;
+        self.owner = None;
+        // The destroyed model link ends ModelAlphas' parent walk; the orphan
+        // pool drains in place with the source missing-owner multiplier 1.
+        self.alpha = 1.;
+    }
+    fn empty(&self) -> bool {
+        self.pools
+            .iter()
+            .all(|p| kernel::recursive::live_count(p) == 0)
+            && self.trails.iter().all(|t| t.edges.is_empty())
+    }
+}
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Default)]
+pub struct ClientSpellEffects {
+    loader: Option<Loader>,
+    requested: BTreeSet<String>,
+    models: BTreeMap<String, Arc<kernel::Model>>,
+    texture_ids: BTreeMap<String, usize>,
+    decoded: BTreeMap<String, Prepared>,
+    bank_dirty: bool,
+    chains: chains::Chains,
+    trails: super::weapon_trail::WeaponTrailRuntime<Owner>,
+    trail_frames: Vec<super::weapon_trail::UnitFrame<Owner>>,
+    equipment: BTreeMap<NodeHandle, crate::runtime::source_equipment::EquipmentHandle>,
+    trail_serial: Option<u64>,
+    dynamic: dynamic::DynamicBindings,
+    dynamic_frames: Vec<dynamic::DynamicFrame>,
+    dynamic_level: Option<i32>,
+    dynamic_models: BTreeMap<Owner, u64>,
+    failed: BTreeSet<String>,
+    pending: Vec<Command>,
+    instances: Vec<Instance>,
+    pub(crate) endpoints: BTreeMap<String, menilla_assets::source_attachments::SourceEndpoints>,
+    auras: super::aura_state::AuraState<Owner>,
+    aura_edges: Vec<super::aura_state::AuraEvent<Owner>>,
+    aura_stamps: BTreeMap<Owner, u64>,
+    prepared: bool,
+    inline_prepared: BTreeSet<usize>,
+    aura_sounds: BTreeMap<(Owner, u32), u32>,
+    release: BTreeMap<Owner, super::release::ReleaseQueue<routing::Volley>>,
+    flights: super::missile::Runtime<routing::Impact>,
+    flight_models: BTreeMap<u64, u64>,
+    flight_serial: u64,
+    flight_inputs: BTreeMap<u64, (Owner, Option<Owner>)>,
+    reactions: BTreeMap<u64, (Owner, f32, u32)>,
+    consequences: Vec<Consequence>,
+    births: u64,
+    drawn: usize,
+    drawn_serials: BTreeSet<u64>,
+    last_now: f64,
+    origin: Vec3,
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn key(path: &str) -> String {
+    benilla_formats::m2_file_name(path)
+        .unwrap_or_else(|| path.into())
+        .to_ascii_lowercase()
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl ClientSpellEffects {
+    pub fn queue(&mut self, command: Command) {
+        self.pending.push(command);
+    }
+    pub fn clear(&mut self) {
+        self.pending.clear();
+        self.consequences.clear();
+        self.chains.clear();
+        self.trails.clear();
+        self.trail_frames.clear();
+        self.equipment.clear();
+        self.trail_serial = None;
+        self.dynamic.clear();
+        self.dynamic_frames.clear();
+        self.dynamic_models.clear();
+        self.instances.clear();
+        self.drawn_serials.clear();
+        self.auras.clear();
+        self.aura_edges.clear();
+        self.aura_stamps.clear();
+        self.prepared = false;
+        self.inline_prepared.clear();
+        self.aura_sounds.clear();
+        self.release.clear();
+        self.flights.clear();
+        self.flight_models.clear();
+        self.flight_inputs.clear();
+        self.reactions.clear();
+        self.endpoints.clear();
+    }
+    /// Physical WorldView replacement changes global texture indices. Logical
+    /// cut ordering belongs to clear(); post-cut commands remain untouched here.
+    pub fn rebind_bank(&mut self) {
+        self.models.clear();
+        self.texture_ids.clear();
+        self.bank_dirty = true;
+        self.equipment.clear();
+        for inst in &mut self.instances {
+            inst.body_root = None;
+            inst.attached = false;
+            inst.palette.clear();
+            inst.pools.clear();
+            inst.trails.clear();
+            inst.rng.clear();
+        }
+    }
+    pub fn take_consequences(&mut self) -> Vec<Consequence> {
+        std::mem::take(&mut self.consequences)
+    }
+    pub fn diagnostics(&self) -> serde_json::Value {
+        serde_json::json!({"models":self.models.len(),"pending_models":self.requested.len()-self.models.len()-self.texture_ids.len()-self.failed.len(),"instances":self.instances.len(),"draw_groups":self.drawn,"particle_births":self.births,"flights":self.flight_models.len(),"failed_models":self.failed})
+    }
+    fn ensure_loader(&mut self, chain: Arc<Chain>) {
+        if self.loader.is_none() {
+            let loader = Loader::new(chain);
+            for path in &self.requested {
+                if !self.models.contains_key(path)
+                    && !self.texture_ids.contains_key(path)
+                    && !self.failed.contains(path)
+                {
+                    let _ = loader.send.send(path.clone());
+                }
+            }
+            self.loader = Some(loader);
+        }
+    }
+    fn request(&mut self, path: &str) {
+        let path = key(path);
+        if self.requested.insert(path.clone()) {
+            if let Some(loader) = &self.loader {
+                let _ = loader.send.send(path);
+            }
+        }
+    }
+    fn bind_decoded(
+        &mut self,
+        path: String,
+        ready: &Prepared,
+        effects: &mut super::EffectsRuntime,
+    ) {
+        let map = effects.merge_client_textures(&ready.paths, ready.textures.clone());
+        if let Some(model) = &ready.model {
+            let mut model = model.clone();
+            remap(&mut model, &map);
+            self.models.insert(path, Arc::new(model));
+        } else if let Some(&id) = map.get(1) {
+            self.texture_ids.insert(path, id);
+        }
+    }
+    fn receive(&mut self, effects: &mut super::EffectsRuntime) {
+        if std::mem::take(&mut self.bank_dirty) {
+            let cache = std::mem::take(&mut self.decoded);
+            for (path, ready) in &cache {
+                self.bind_decoded(path.clone(), ready, effects);
+            }
+            self.decoded = cache;
+        }
+        let results: Vec<_> = self
+            .loader
+            .as_ref()
+            .map(|l| l.receive.try_iter().collect())
+            .unwrap_or_default();
+        for (path, result) in results {
+            match result {
+                Ok(ready) => {
+                    self.bind_decoded(path.clone(), &ready, effects);
+                    self.decoded.insert(path, ready);
+                }
+                Err(error) => {
+                    self.failed.insert(path.clone());
+                    self.consequences
+                        .push(Consequence::ModelError { path, error });
+                }
+            }
+        }
+    }
+    fn play(
+        &mut self,
+        owner: Owner,
+        spell: u32,
+        kit: KitDefinition,
+        persistent: bool,
+        class: Class,
+        follow_root: bool,
+        now: f64,
+        effects: &super::EffectsRuntime,
+        at: Option<u64>,
+    ) {
+        if let Some(sound) = kit.sound {
+            self.consequences.push(Consequence::KitSound {
+                owner,
+                spell,
+                kit: sound,
+                hold: persistent && class == Class::Hold,
+                at,
+            });
+        }
+        if let Some(group) = kit.shake {
+            self.consequences.push(Consequence::Shake {
+                owner: Some(owner),
+                position: None,
+                group,
+            });
+        }
+        if let Some(intent) = kit.animation_intent() {
+            if !matches!(kit.stage, Stage::Precast | Stage::Cast | Stage::Channel) {
+                self.consequences
+                    .push(Consequence::Animation { owner, intent });
+            }
+        }
+        for proc in kit.char_procs() {
+            // State body nodes are emitted in one whole-kit batch by the one
+            // occupancy watcher below. Chains and trails dispatch at every stage.
+            if let Some(proc) = proc.as_chain() {
+                self.chains.plays.push((owner, spell, proc, now));
+            } else if let Some(trail) = proc.as_weapon_trail() {
+                self.trails.arm(owner, trail);
+            } else if !matches!(proc.ty, 1 | 11 | 14) {
+                self.consequences.push(Consequence::UnboundCharProc {
+                    owner,
+                    spell,
+                    kind: proc.ty,
+                });
+            }
+        }
+        if persistent {
+            self.reap(owner, spell, class, true);
+        }
+        for binding in kit.effects {
+            let host = EffectHost::new(Some(owner), binding.effect_id, binding.attachment);
+            for old in &mut self.instances {
+                if host.replaces(
+                    &EffectHost::new(old.owner, old.binding.effect_id, old.binding.attachment),
+                    old.decay.is_some(),
+                    old.retiring,
+                ) {
+                    old.retire();
+                }
+            }
+            self.spawn(
+                Some(owner),
+                spell,
+                binding,
+                persistent,
+                class,
+                follow_root,
+                now,
+                effects,
+                None,
+            );
+        }
+    }
+    fn spawn(
+        &mut self,
+        owner: Option<Owner>,
+        spell: u32,
+        binding: EffectBinding,
+        persistent: bool,
+        class: Class,
+        follow_root: bool,
+        now: f64,
+        effects: &super::EffectsRuntime,
+        at: Option<Mat4>,
+    ) -> u64 {
+        self.request(&binding.path);
+        let serial = effects.reserve_owner_serial();
+        let stage = if binding.stage == Stage::Channel {
+            Stage::State
+        } else {
+            binding.stage
+        };
+        self.instances.push(Instance {
+            serial,
+            owner,
+            body_root: None,
+            spell,
+            binding,
+            persistent,
+            class,
+            stage,
+            follow_root,
+            queued: now,
+            age: 0.,
+            decay: None,
+            retiring: false,
+            attached: false,
+            placement: at.unwrap_or(Mat4::IDENTITY),
+            palette: vec![],
+            pools: vec![],
+            trails: vec![],
+            rng: vec![],
+            room: None,
+            alpha: 1.,
+            events: Default::default(),
+        });
+        serial
+    }
+    fn reap(&mut self, owner: Owner, spell: u32, class: Class, force: bool) {
+        for inst in &mut self.instances {
+            if inst.owner != Some(owner)
+                || inst.spell != spell
+                || inst.class != class
+                || !inst.persistent
+                || inst.decay.is_some()
+                || inst.retiring
+            {
+                continue;
+            }
+            if !force && inst.stage != Stage::Precast {
+                continue;
+            }
+            let decay = self
+                .models
+                .get(&key(&inst.binding.path))
+                .and_then(|m| m.clip(159));
+            if inst.attached && decay.is_some() {
+                inst.decay = Some(0.);
+            } else {
+                inst.retire();
+            }
+        }
+    }
+    fn rebuild_models(
+        &mut self,
+        owner: Owner,
+        heal: bool,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        let replay: Vec<_> = self
+            .instances
+            .iter()
+            .filter(|i| {
+                i.owner == Some(owner)
+                    && i.persistent
+                    && !i.retiring
+                    && i.decay.is_none()
+                    && (heal || i.stage == Stage::State)
+            })
+            .map(|i| (i.spell, i.binding.clone(), i.class, i.follow_root))
+            .collect();
+        for i in &mut self.instances {
+            if i.owner == Some(owner) {
+                i.retire();
+            }
+        }
+        for (spell, binding, class, follow) in replay {
+            self.spawn(
+                Some(owner),
+                spell,
+                binding,
+                true,
+                class,
+                follow,
+                now,
+                effects,
+                None,
+            );
+        }
+    }
+    pub fn requested_owners(&self, units: &[Unit]) -> BTreeSet<Owner> {
+        let mut owners: BTreeSet<_> = self.instances.iter().filter_map(|i| i.owner).collect();
+        owners.extend(self.release.keys().copied());
+        owners.extend(
+            units
+                .iter()
+                .filter(|u| !u.auras.is_empty())
+                .map(|u| u.owner),
+        );
+        for &(caster, target) in self.flight_inputs.values() {
+            owners.insert(caster);
+            owners.extend(target);
+        }
+        owners.extend(self.chains.owners());
+        for c in &self.pending {
+            match c {
+                Command::Kit { owner, .. }
+                | Command::Reap { owner, .. }
+                | Command::Release(owner)
+                | Command::Rebuild { owner, .. }
+                | Command::StopSound { owner, .. } => {
+                    owners.insert(*owner);
+                }
+                Command::ChainHops { caster, targets } => {
+                    owners.insert(*caster);
+                    owners.extend(targets);
+                }
+                Command::Go(go) => {
+                    owners.extend(go.caster);
+                    owners.extend(go.hits.iter().copied());
+                    owners.extend(go.misses.iter().map(|m| m.0));
+                }
+                _ => {}
+            }
+        }
+        owners
+    }
+    pub fn needs_trail_points(&self, owner: Owner) -> bool {
+        self.trails.needs_points(&owner)
+            || self.pending.iter().any(|c| match c {
+                Command::Kit { owner: o, kit, .. } => *o == owner && kit.trail_proc().is_some(),
+                Command::Go(g) => {
+                    g.hits.contains(&owner)
+                        && g.definition.kits.iter().any(|k| k.trail_proc().is_some())
+                }
+                _ => false,
+            })
+            || self.flight_inputs.values().any(|(_, o)| *o == Some(owner))
+    }
+    pub fn requested_tags(&self) -> BTreeSet<u16> {
+        let mut tags: BTreeSet<_> = self
+            .instances
+            .iter()
+            .filter(|i| i.owner.is_some())
+            .map(|i| i.binding.attachment)
+            .collect();
+        tags.extend(self.chains.tags.values().copied());
+        tags.insert(34);
+        for id in self.flight_inputs.keys() {
+            if let Some(tag) = self.flights.get(id).and_then(|f| f.source.target_tag) {
+                tags.insert(tag);
+            }
+        }
+        for command in &self.pending {
+            match command {
+                Command::Kit { kit, .. } => tags.extend(kit.effects.iter().map(|e| e.attachment)),
+                Command::Go(go) => {
+                    tags.extend(go.definition.bindings.iter().map(|e| e.attachment));
+                    if let Some(t) = go.definition.missile_attach {
+                        tags.insert(t);
+                    }
+                }
+                _ => {}
+            }
+        }
+        tags
+    }
+    pub fn warm(
+        &mut self,
+        chain: Arc<Chain>,
+        definitions: impl IntoIterator<Item = Arc<SpellVisualDefinition>>,
+    ) {
+        self.ensure_loader(chain);
+        for definition in definitions {
+            for binding in &definition.bindings {
+                self.request(&binding.path);
+            }
+        }
+    }
+    /// One occupancy election before the actor driver. Models consume the
+    /// recorded FX edges after the one pose update; body nodes never lag a frame.
+    pub fn prepare(&mut self, units: &[Unit]) {
+        if self.prepared {
+            return;
+        }
+        self.prepared = true;
+        for (index, command) in self.pending.iter().enumerate() {
+            match command {
+                Command::Go(go) if go.definition.speed <= 0. => {
+                    for owner in &go.hits {
+                        if !units.iter().any(|u| u.owner == *owner) {
+                            continue;
+                        }
+                        for stage in [Stage::Impact, Stage::State] {
+                            if let Some(kit) = go.definition.kit(stage) {
+                                if let Some(trail) = kit.trail_proc() {
+                                    self.trails.arm(*owner, trail);
+                                }
+                                if let Some(intent) = kit.animation_intent() {
+                                    self.consequences.push(Consequence::Animation {
+                                        owner: *owner,
+                                        intent,
+                                    });
+                                }
+                            }
+                        }
+                        if go.harmful {
+                            self.consequences.push(Consequence::Wound(*owner));
+                        }
+                    }
+                    self.inline_prepared.insert(index);
+                }
+
+                Command::AuraStamp { owner, at } => {
+                    self.aura_stamps.entry(*owner).or_insert(*at);
+                }
+                Command::Release(owner) => {
+                    self.auras.forget_where(|o| o == owner);
+                    self.consequences.push(Consequence::BodyRelease(*owner));
+                }
+                Command::ReleaseGuid {
+                    guid, allocation, ..
+                } => {
+                    let mut old: BTreeSet<_> = self
+                        .auras
+                        .keys()
+                        .filter(|k| {
+                            k.owner.guid == *guid
+                                && allocation.is_none_or(|a| a == k.owner.allocation)
+                        })
+                        .map(|k| k.owner)
+                        .collect();
+                    self.auras.forget_where(|o| {
+                        o.guid == *guid && allocation.is_none_or(|a| a == o.allocation)
+                    });
+                    if let Some(allocation) = allocation {
+                        old.insert(Owner {
+                            guid: *guid,
+                            allocation: *allocation,
+                        });
+                    }
+                    for owner in old {
+                        self.consequences.push(Consequence::BodyRelease(owner));
+                    }
+                }
+                _ => {}
+            }
+        }
+        let edges = self.auras.sync(units.iter().flat_map(aura_facts));
+        for event in &edges {
+            match *event {
+                super::aura_state::AuraEvent::Begin(key) => {
+                    if let Some(kit) = units
+                        .iter()
+                        .find(|u| u.owner == key.owner)
+                        .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
+                        .and_then(|d| d.kit(Stage::State))
+                    {
+                        self.consequences.push(Consequence::AuraBodyBegin {
+                            owner: key.owner,
+                            spell: key.spell_id,
+                            procs: kit.char_procs().collect(),
+                            animation: kit.animation_id,
+                        });
+                    }
+                }
+                super::aura_state::AuraEvent::Reap(key) => {
+                    self.consequences.push(Consequence::AuraBodyReap {
+                        owner: key.owner,
+                        spell: key.spell_id,
+                    })
+                }
+            }
+        }
+        self.aura_edges.extend(edges);
+    }
+    /// Runs after the actor's one pose update, before composing the same shared HDR heap.
+    pub fn frame(
+        &mut self,
+        chain: Arc<Chain>,
+        effects: &mut super::EffectsRuntime,
+        units: &[Unit],
+        actors: &BTreeMap<Owner, ActorFrame>,
+        now: f64,
+        dt: f32,
+        routing: Option<&kernel::routing::RoutingFrame<'_>>,
+        eye: Vec3,
+        target: Vec3,
+        light: Option<&super::SourceEffectFrame>,
+        ground: &dyn Fn(Vec3) -> Option<f32>,
+    ) -> Result<()> {
+        self.ensure_loader(chain);
+        self.receive(effects);
+        self.prepare(units);
+        self.last_now = now;
+        let live: BTreeSet<_> = units.iter().map(|u| u.owner).collect();
+        self.instances
+            .retain(|i| i.owner.is_none_or(|o| live.contains(&o)));
+        self.release
+            .retain(|owner, _| live.contains(owner) && actors.contains_key(owner));
+        // Root replacement is a real display rebuild: release old models, then replay aura registry.
+        let explicit: BTreeSet<_> = self
+            .pending
+            .iter()
+            .filter_map(|c| match c {
+                Command::Rebuild { owner, .. } => Some(*owner),
+                _ => None,
+            })
+            .collect();
+        let rebuilt: BTreeSet<_> = self
+            .instances
+            .iter()
+            .filter_map(|i| {
+                let owner = i.owner?;
+                (!explicit.contains(&owner)
+                    && actors
+                        .get(&owner)
+                        .is_some_and(|a| i.body_root.is_some_and(|r| r != a.root)))
+                .then_some(owner)
+            })
+            .collect();
+        for &owner in &rebuilt {
+            self.rebuild_models(owner, true, now, effects);
+        }
+        let mut rebuilds: BTreeMap<_, _> = rebuilt.into_iter().map(|o| (o, None)).collect();
+        self.chains.runtime.advance(dt);
+        // The source packet handlers fill the one hop array before the render
+        // dispatcher consumes plays, including a cast kit emitted before its GO.
+        for command in &self.pending {
+            match command {
+                Command::Go(go) => {
+                    if let Some(caster) = go.caster {
+                        self.chains.hops.insert(
+                            caster,
+                            go.hits.iter().copied().filter(|o| *o != caster).collect(),
+                        );
+                    }
+                }
+                Command::ChainHops { caster, targets } => {
+                    self.chains.hops.insert(
+                        *caster,
+                        targets.iter().copied().filter(|o| o != caster).collect(),
+                    );
+                }
+                _ => {}
+            }
+        }
+        for (index, command) in std::mem::take(&mut self.pending).into_iter().enumerate() {
+            match command {
+                Command::Kit {
+                    owner,
+                    spell,
+                    kit,
+                    persistent,
+                    class,
+                    follow_root,
+                    at,
+                } => {
+                    if live.contains(&owner) {
+                        self.play(
+                            owner,
+                            spell,
+                            kit,
+                            persistent,
+                            class,
+                            follow_root,
+                            now,
+                            effects,
+                            at,
+                        )
+                    }
+                }
+                Command::Reap {
+                    owner,
+                    spell,
+                    force,
+                    class,
+                } => {
+                    self.reap(owner, spell, class, force);
+                    if class == Class::Hold {
+                        self.chains.reap(owner, Some(spell));
+                    }
+                }
+                Command::Release(owner) => {
+                    self.instances.retain(|i| i.owner != Some(owner));
+                    self.release.remove(&owner);
+                    self.chains.release(owner);
+                    self.trails.release(owner);
+                }
+                Command::ReleaseGuid {
+                    guid,
+                    allocation,
+                    at,
+                } => {
+                    if let Some(allocation) = allocation {
+                        self.consequences.push(Consequence::ReleaseSound {
+                            owner: Owner { guid, allocation },
+                            at,
+                        });
+                    }
+                    self.instances
+                        .retain(|i| i.owner.is_none_or(|o| o.guid != guid));
+                    self.release.retain(|o, _| o.guid != guid);
+                    self.chains.release_guid(guid);
+                    let edges = self.dynamic.release_guid(guid);
+                    self.dynamic_edges(edges, now, effects);
+                }
+                Command::Rebuild { owner, at } => {
+                    self.consequences
+                        .push(Consequence::ReleaseSound { owner, at });
+                    self.rebuild_models(owner, false, now, effects);
+                    self.chains.reap(owner, None);
+                    self.trails.release(owner);
+                    rebuilds.insert(owner, at);
+                }
+                Command::StopSound { owner, spell, at } => self
+                    .consequences
+                    .push(Consequence::StopSound { owner, spell, at }),
+                Command::Go(go) => self.go(
+                    go,
+                    actors,
+                    units,
+                    now,
+                    effects,
+                    self.inline_prepared.contains(&index),
+                ),
+                Command::ChainHops { .. } | Command::AuraStamp { .. } => {}
+                Command::Model {
+                    spell,
+                    binding,
+                    placement,
+                } => {
+                    self.spawn(
+                        None,
+                        spell,
+                        binding,
+                        false,
+                        Class::Hold,
+                        false,
+                        now,
+                        effects,
+                        Some(placement),
+                    );
+                }
+            }
+        }
+        let aura_edges = std::mem::take(&mut self.aura_edges);
+        // Aura occupancy follows cast and impact routing, as source arm_aura_state_fx.
+        for event in aura_edges {
+            match event {
+                super::aura_state::AuraEvent::Reap(key) => {
+                    self.reap(key.owner, key.spell_id, Class::Aura, true);
+                    if let Some(kit) = self.aura_sounds.remove(&(key.owner, key.spell_id)) {
+                        self.consequences.push(Consequence::StopKitSound {
+                            owner: key.owner,
+                            kit,
+                            at: self.aura_stamps.get(&key.owner).copied(),
+                        });
+                    }
+                }
+                super::aura_state::AuraEvent::Begin(key) => {
+                    let follow_root = units
+                        .iter()
+                        .find(|u| u.owner == key.owner)
+                        .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
+                        .is_some_and(|d| d.root_aura);
+                    if let Some(kit) = units
+                        .iter()
+                        .find(|u| u.owner == key.owner)
+                        .and_then(|u| u.auras.iter().find(|d| d.spell_id == key.spell_id))
+                        .and_then(|d| d.kit(Stage::State))
+                        .cloned()
+                    {
+                        if let Some(sound) = kit.sound {
+                            self.aura_sounds.insert((key.owner, key.spell_id), sound);
+                        }
+                        let mut kit = kit;
+                        if rebuilds.contains_key(&key.owner) {
+                            kit.sound = None;
+                        }
+                        kit.animation_id = None;
+                        kit.shake = None;
+                        kit.char_proc_slots = [None; 4];
+                        self.play(
+                            key.owner,
+                            key.spell_id,
+                            kit,
+                            true,
+                            Class::Aura,
+                            follow_root,
+                            now,
+                            effects,
+                            self.aura_stamps.get(&key.owner).copied(),
+                        );
+                    }
+                }
+            }
+        }
+        // Source rebuild replays channel's kind-2 sound without rearming its
+        // animation hold, body nodes or one-shot casts.
+        for (owner, at) in &rebuilds {
+            if let Some(unit) = units.iter().find(|u| u.owner == *owner) {
+                for definition in &unit.auras {
+                    if let Some(sound) = definition.kit(Stage::State).and_then(|k| k.sound) {
+                        self.consequences.push(Consequence::ReplaySound {
+                            owner: *owner,
+                            spell: definition.spell_id,
+                            kit: sound,
+                            hold: false,
+                            at: *at,
+                        });
+                    }
+                }
+                if unit.channel != 0 {
+                    if let Some(sound) = unit
+                        .channel_visual
+                        .as_ref()
+                        .and_then(|d| d.kit(Stage::Channel))
+                        .and_then(|k| k.sound)
+                    {
+                        self.consequences.push(Consequence::ReplaySound {
+                            owner: *owner,
+                            spell: unit.channel,
+                            kit: sound,
+                            hold: true,
+                            at: *at,
+                        });
+                    }
+                }
+            }
+        }
+        self.aura_stamps.clear();
+        let frames: Vec<_> = self
+            .dynamic_frames
+            .iter()
+            .cloned()
+            .map(|mut f| {
+                f.position -= self.origin;
+                f
+            })
+            .collect();
+        let edges = self.dynamic.frame(&frames, self.dynamic_level, dt);
+        self.dynamic_edges(edges, now, effects);
+        self.advance_flights(actors, units, now, dt, effects);
+        let mut groups = self.draw(actors, now, dt, routing, eye, target, light, ground)?;
+        self.chain_frame(actors, units, now, effects, eye, target, &mut groups);
+        let frame = self.trails.after_animation(
+            (now * 1000.) as u32,
+            std::mem::take(&mut self.trail_frames),
+            eye,
+            target,
+        );
+        if !frame.batches.is_empty() {
+            let serial = *self
+                .trail_serial
+                .get_or_insert_with(|| effects.reserve_owner_serial());
+            groups.push(DrawGroup {
+                depth: 0.,
+                serial,
+                far: false,
+                frame,
+            });
+        }
+        self.consequences.push(Consequence::ModelOwners(
+            self.instances
+                .iter()
+                .filter(|i| i.attached && !i.retiring)
+                .map(|i| i.serial)
+                .collect(),
+        ));
+        self.drawn = groups.len();
+        self.drawn_serials = groups.iter().map(|g| g.serial).collect();
+        effects.append_client_groups(groups);
+        self.prepared = false;
+        self.inline_prepared.clear();
+        Ok(())
+    }
+}
+fn aura_facts(unit: &Unit) -> impl Iterator<Item = super::aura_state::AuraFact<Owner>> + '_ {
+    unit.auras.iter().map(|d| super::aura_state::AuraFact {
+        key: super::aura_state::AuraKey {
+            owner: unit.owner,
+            spell_id: d.spell_id,
+        },
+        definition: super::aura_state::AuraDefinition::from_spell(d),
+    })
+}
+#[cfg(not(target_arch = "wasm32"))]
+fn remap(model: &mut kernel::Model, map: &[usize]) {
+    fn mesh(m: &mut kernel::Mesh, map: &[usize]) {
+        m.texture = map[m.texture];
+        m.stage1_texture = m.stage1_texture.map(|id| map[id]);
+    }
+    for m in &mut model.meshes {
+        mesh(m, map);
+    }
+    for e in &mut model.emitters {
+        e.texture = map[e.texture];
+        for c in &mut e.children {
+            c.texture = map[c.texture];
+        }
+        if let Some(g) = &mut e.geometry {
+            for m in &mut g.meshes {
+                mesh(m, map);
+            }
+        }
+    }
+    for r in &mut model.ribbons {
+        r.texture = map[r.texture];
+    }
+}

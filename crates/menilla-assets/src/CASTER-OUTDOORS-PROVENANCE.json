@@ -10,8 +10,8 @@
     "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "bb0c060de0f2a2f63582818c90f80d9b0832f2d5cbbfc6abfa68125bdb18c0e9",
-    "crates/menilla-app/src/client/world/motion.rs": "925c43061d02e69dac2abf6c94e4a0df28d8ee2f898c952f8a5d14a79d953553"
+    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
+    "crates/menilla-app/src/client/world/motion.rs": "a34f591135e326518e97e70184b2faeda5ba9cf0e02236750b06706e9ffff475"
   },
   "contracts": [
     "Faces-only global nearest down-ray at caster feet plus source0.1yd float safety lift, 1000yd bound, source terrain race and placement order. Reuses the existing source body::nearest_claim and seed exactly.",
@@ -34,5 +34,13 @@
     "The controller/session publisher owns foreign-mover/reseat hold rules; this method stores no second player pose.",
     "Query expects the same validated required environment as the resident publisher.",
     "No real-map GPU, OS input or external-server acceptance by this extraction."
-  ]
+  ],
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion.rs",
+      "crates/menilla-assets/src/source_wmo_portal/runtime.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
 }

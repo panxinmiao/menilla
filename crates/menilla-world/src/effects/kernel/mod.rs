@@ -51,7 +51,7 @@ pub struct Ribbon {
     pub source: RibbonEmitterDef,
     pub texture: usize,
 }
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Model {
     pub path: String,
     /// Authored M2 bounds retained by host-decoded independent effect owners.
@@ -68,6 +68,15 @@ pub struct Model {
 impl Model {
     pub fn clip(&self, id: u16) -> Option<&ModelAnimation> {
         self.animations.iter().find(|a| a.anim_id == id)
+    }
+    /// Source M2 loader first_seq_span is the flash deadline; Stand's own
+    /// span independently owns the animation lifecycle's Hold handover.
+    pub fn lifetime_span(&self) -> f32 {
+        self.animations
+            .first()
+            .map(|a| a.duration)
+            .filter(|d| *d > 0.)
+            .unwrap_or(1.)
     }
     pub fn birth_span(&self) -> f32 {
         self.clip(0)

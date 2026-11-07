@@ -126,8 +126,13 @@ pub struct ObjectMotion {
     transport_armed: bool,
     render_scale: Option<f32>,
     controlled: Option<AnimationMotion>,
+    // Source remote extrapolation's actual applied yaw, not a render-frame diff.
+    facing_step: Option<f32>,
 }
 impl ObjectMotion {
+    pub fn facing_step(&self) -> Option<f32> {
+        self.facing_step
+    }
     pub fn speeds(&self) -> Option<MoveSpeeds> {
         self.speeds
     }
@@ -198,6 +203,7 @@ impl ObjectMotion {
         self.derived_swimming = false;
         self.transport_armed = false;
         self.controlled = None;
+        self.facing_step = None;
     }
 }
 impl ObjectRecord {
@@ -896,6 +902,7 @@ impl ObjectWorld {
         let mut targets = Vec::new();
         for &(_, guid) in &ids {
             let r = self.live.get_mut(&guid).unwrap();
+            r.motion.facing_step = None;
             let Some(mut pose) = r.pose() else { continue };
             let Some(s) = r.motion.spline.take() else {
                 continue;
@@ -1100,6 +1107,18 @@ impl ObjectWorld {
                     );
                 }
             }
+            // remote::extrapolate_remote_units 0x607ed0 shuffle latch: only
+            // this actual integration/reconcile increment counts. A packet
+            // snap before this step must not become a guessed turn animation.
+            let still = rm.flags
+                & (move_flags::ANY_MOVE
+                    | move_flags::TURN_LEFT
+                    | move_flags::TURN_RIGHT
+                    | move_flags::FALLING
+                    | move_flags::SWIMMING)
+                == 0;
+            let step = remote::wrap_pi(p.orientation - pose.orientation);
+            m.facing_step = (still && step.abs() > 1e-5).then_some(step);
             rm.vertical_velocity = vertical;
             rm.speed = speed;
             r.write_pose(p);

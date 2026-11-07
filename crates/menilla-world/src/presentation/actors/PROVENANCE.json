@@ -21,15 +21,15 @@
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
     "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
-    "crates/menilla-world/src/presentation/actors.rs": "6ab6db36ffb60a32ed8e5a4e206979d527c997deeb3478762ca3f5d0662ca3f4",
+    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
     "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
-    "crates/menilla-world/src/presentation/actors/world.rs": "eec08dae60593147712909404235f563edd03a2169307a632b18beb7efe6c2b8",
-    "crates/menilla-world/src/presentation/actors/collision.rs": "00deac6d1a7d012e3170fb1fd6cdf216f7721478d0d43fca2a8f50240919f843",
+    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
-    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "8e7cfef52d7fae1158466f804056e8ba6faf0b4aa2220a2ea5a530a5e0632195",
-    "crates/menilla-world/src/interior.rs": "15f7f1e2050e933f87016d169e7abd4f7284ad30c34f1d1fa36bd17dd5acbeb2",
-    "crates/menilla-world/src/lib.rs": "27d4c31549378d8f3389b250cc31ea9268abe471d7f01194dbd06fb88a3274cf",
-    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "a3e092f2101de3a6614d48d7a83469350d745d660f2051dcc119e5d201a328ea",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
+    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad",
+    "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
   },
   "ownership": "ObjectWorld owns descriptors, simulation, transport and spline clocks. This adapter borrows those facts at each source synchronous notice.",
@@ -47,7 +47,7 @@
     "Scene::behavior_mut<L>: idle-time typed state rebinding preserves behavior lifecycle."
   ],
   "remaining": [
-    "Full mount/parent and source body-facing/pitch/bank/terrain-conform graph",
+    "Full mount/parent graph, spline pitch/bank and terrain-conform; ordinary canonical actor display-facing/swim-pitch/twist is now bound in crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
     "SourceBodyState display-base/aura alpha, camera self fade and source appear/despawn visual lifetimes are not connected to network actors.",
     "Full gameobject transient/state/custom animation dispatch; corpse drowned verdict",
     "WorldView uses the assets material host; the full source wow_material_animation/source_equipment/source_render item consumers still need a coherent owner integration.",
@@ -89,5 +89,40 @@
       "crates/menilla-world/src/presentation/actors.rs"
     ],
     "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  },
+  "p10_native_locomotion_delta": {
+    "manifest": "crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
+    "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/locomotion.rs",
+      "crates/menilla-app/src/native/locomotion_tests.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion/tests.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/runtime/source_body_facing.rs",
+      "crates/menilla-world/src/runtime/actor_pose/mod.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs",
+      "crates/menilla-assets/src/source_pose.rs",
+      "crates/menilla-session/src/world/motion/mod.rs",
+      "crates/menilla-session/src/world/motion/remote.rs",
+      "crates/menilla-session/src/world/motion/tests.rs"
+    ],
+    "note": "Native display-facing, source turn-view flags and mounted countertwist now have a real consumer. Historical validation and original extraction baselines are retained; current gates are recorded in the new manifest."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/collision.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
   }
 }

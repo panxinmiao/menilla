@@ -51,6 +51,16 @@ impl BodyMotionWorld {
         revision: u64,
     ) -> anyhow::Result<Self> {
         let body = BodyWorld::shared(&geometry)?;
+        Self::new_with_prepared(geometry, ground, catalogs, revision, body)
+    }
+    /// The resident world already prepared its immutable colliders and GO overlay.
+    pub fn new_with_prepared(
+        geometry: Arc<BodyGeometry>,
+        ground: Arc<SourceGroundQuery>,
+        catalogs: Rc<ClientCatalogs>,
+        revision: u64,
+        body: Arc<BodyWorld>,
+    ) -> anyhow::Result<Self> {
         Ok(Self {
             geometry,
             body,

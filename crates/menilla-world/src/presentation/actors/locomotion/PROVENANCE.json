@@ -1,0 +1,137 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "86fc400311960ec2364f2b9fac8bbf270fbb562a",
+  "engine_revision": "d3990c54d01439a30851be36371e82b54335457c",
+  "copyright": "Copyright (c) 2026 Sam",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native canonical actor facts to source display heading, stationary facing, post-animation countertwist and original frustum/PVS animation parking. This owner writes only render root/bone pose and source animation-view turn bits; animation clocks remain action-owned.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/player/gait.rs": "3009c896d58ea1ba2d022126253f70f51e7010ade94b5d5aa5d0f63020f956ca",
+    "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39",
+    "crates/benilla-app/src/player/flags.rs": "1adbba746da191c85b6b0c793bde11437519155b8a154c15f2cb64c06b90e9ec",
+    "crates/benilla-app/src/player/state.rs": "c247a4adabe1602d879a5c960bf7d5a7dbb01701c3d09e4088d955b2f76ff1c2",
+    "crates/benilla-app/src/player/controller.rs": "2ba292f22ff5e1cafbbe380977c431d5b7a7e2428f9012bd69c801c9e137a5f2",
+    "crates/benilla-app/src/net/motion/facing.rs": "7a96597af25ee523cbca94a8f7336cf855083b1d3ac34ba09c53b7a2693060f1",
+    "crates/benilla-app/src/net/motion/remote.rs": "b2dff3998e284c7a6fbc5cf17730fe23280044ec0299fc84afd9564a997e460e",
+    "crates/benilla-app/src/creature_anim/twist.rs": "0e5d2ac28677d82fc6f1c284313d2b298d5cdb6967569e979db90ad752e076bc",
+    "crates/benilla-app/src/creature_anim/select.rs": "09e64633b59fbcd6cf2af54e73e2a0a3d198f37d19b3a1a05a4f0a0a4293418c",
+    "crates/benilla-app/src/creature_anim/driver.rs": "30d988dad1296b89cd65a01cc7cdc016388ca2bad8c77716f0e7672ff1b35121",
+    "crates/benilla-formats/src/emotes.rs": "0046d57b20945ce76a0bc0cb689f07c72b467cb024fc25cab962978dd8f03436",
+    "crates/benilla-world/src/rig_anim/pose.rs": "a4b9cd73ab0656d09b4156de13add763ae7b29300b0465591858e5a3f2be8fe9",
+    "crates/benilla-app/src/creature_anim/lod.rs": "3fca816d57fe395ef3ff958309b0b1ac84be1962aaefbafc3123362d5f6331c7",
+    "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+    "crates/benilla-app/src/player/embody.rs": "b2b77791616a1e126f271f8db6aec622c07f8710dac851e196344355af46828a",
+    "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+    "crates/benilla-app/src/entities/display.rs": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
+    "crates/benilla-world/src/wmo_portal/room_vis.rs": "b67e333c32304dd761ed622ad2c658bb1f496d87796916bcb6e8205bb31d56d9",
+    "crates/benilla-world/src/rig_anim/global_seq.rs": "7e73207e66db70adf050f551575fbd5b0f9f11cf9b7e7e042f3910e4a1d43657",
+    "crates/benilla-app/src/names.rs": "5ababefa4291bc2c33c46130b78d05a8b6184a081056306c2bda96a6e1f47921"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/locomotion.rs": "18ee9a46b077aab86a50ccf86d60e89708bb408b8bfcc8a28d4888af3ae8e046",
+    "crates/menilla-app/src/native/locomotion_tests.rs": "d4783f97976ce489d01fe7bc6aa2d70e84d24259d6be7caf94976eb12c0a1652",
+    "crates/menilla-world/src/presentation/actors.rs": "a49c6cf1b76ce399c8997c5d71d366ba19b1fee0a6777f56b6da9e71b8047445",
+    "crates/menilla-world/src/presentation/actors/world.rs": "dd01b7f07cfb2e2cc4db8b8bb1f6b833e6a7a116168286a876ba0b91c8adc01c",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
+    "crates/menilla-world/src/presentation/actors/locomotion.rs": "ed4654d8255931590f232620f7cd633fb660e0213972f2522b0b6f8e290a29a5",
+    "crates/menilla-world/src/presentation/actors/locomotion/tests.rs": "a22b325ad7dd30f5ae3345e641f8fce505b1c2433c9e17a97ebbefda6361002e",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "33c1bbd193b5badd01ae786473dcb2e40582491e523f6cec68cb092438a118d4",
+    "crates/menilla-world/src/runtime/source_body_facing.rs": "a269747a6878cbc2f154f6422be6b11a025b98562dea33d3e0dd31c8e2606eab",
+    "crates/menilla-world/src/runtime/actor_pose/mod.rs": "54d4ecf78e9e251b3dd3d07041f63c21f0ab37aa71e095a267fa1e926a66bfa2",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
+    "crates/menilla-assets/src/source_pose.rs": "80025c22dfc7dadee93a7f2a43f68d08dc9f2fbc06955866a0813e45b67b979e",
+    "crates/menilla-session/src/world/motion/mod.rs": "d18ad0523a5703a275f1581bf5583b9face8161c24a3ac9711ab12dd2e72c8b0",
+    "crates/menilla-session/src/world/motion/remote.rs": "9c872ef0940360d5745a229dcf5fb6be4e514c3a662e13cd91e7cbd3c265eb39",
+    "crates/menilla-session/src/world/motion/tests.rs": "4339e34242282c4081a8df9b0085a8b5178221f4fa2c54b56cfef5065ef558e5",
+    "crates/menilla-world/src/presentation/actors/lod.rs": "35b453f05305ef1dbce60504d92d50b902dc57bf19f0353bf6b4a5b42c838bc8",
+    "crates/menilla-world/src/interior.rs": "48bc77ae1b4d9ee4662f2aa243095532404e678495536a73065e3cc2584e17ad",
+    "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
+    "crates/menilla-world/src/runtime/actor_pose/native_events.rs": "d09bf8e1cf6f47ce5e12a49ddb5d169d77485a48db0f2c5630a6e64eb4346c7f",
+    "crates/menilla-assets/src/billboard.rs": "ef99c13ecb31c2ed9ffc8e486773ba4f96d04551bfe4240920cacb7e0322b931"
+  },
+  "root_cause": "Native ground clip selection was already source-correct (Run/Walk/WalkBackwards). Network actor publication did not drive source display-facing or BodyTwist, leaving feet directed along the authoritative aim while moving laterally.",
+  "contracts": [
+    "Canonical position/orientation, wire flags, camera aim and controller movement authority are read-only. Rendered body_yaw is stored separately and written after raw pose projection.",
+    "Active mover consumes the canonical final animation flags: takeoff and one-nudge direction freeze remain in SelfController, with no second jump/physics owner.",
+    "Forward/back snaps aim; strafe eases aim-relative +/-90 degrees, diagonals +/-45 degrees with backpedal mirror; left-right flips cross the front. Existing pinned time-based 17.26/s easing remains unchanged.",
+    "Stationary active mover enforces the 90-degree ceiling even at valid zero delta; release chases at eight times the actual mover turn rate. Zero/missing ctor turn rate falls back to source PI. Animation shuffle keys on actual body step, separate from held keyboard turn bits.",
+    "Swim heading snaps aim; only forward/back swim pitches the body with Ry(yaw)*Rx(pitch).",
+    "Stationary inactive Unit or non-player-controlled Player uses source ordered stand/emote/stun -> target -> interaction -> raw goal, actual held target/self positions, and the source per-frame four-sample delta filter. Unknown emote rows suppress nothing; missing nonzero target suppresses interaction.",
+    "Moving/spline release stationary ring state. Remote FacingStep is published by the actual canonical remote integration/reconciliation, comparing its before/after yaw this tick; packet reseating is excluded. It is cleared every motion frame and on release. The source creature driver admits the shuffle only without movement, engagement or cast hold.",
+    "Fresh source locals receive SpineLow key4 and Head key6 countertwist after animation/global-channel sampling, before actual affine bone publication. Each share caps at45 degrees; mounted descriptor disarms only SpineLow. No twist accumulates into next-frame animation locals.",
+    "World clock, actual Myth mixer action clocks and AfterAnimation palette publication remain shared; no independent animation timer or copied rig is introduced.",
+    "Remote strafe easing uses the native real UiFrame.delta; controlled heading and source mixers use virtual delta. The stationary NPC four-sample filter is per frame and uses no delta.",
+    "The controlled-body fact uses the canonical control_lost gate and actual mover/active-player fallback, including foreign possession; it does not mistake a fear/charm server-owned body for local input.",
+    "Only a real ActorPoseSource/source-driver claim disables the imported Myth bone sampler permanently. The room publisher records that claim and never re-enables an alternate sampler; ordinary imported model/GO mixers remain clock-and-pose owners while admitted.",
+    "Native actor LOD follows source creature_anim/lod.rs: actual SelectionRadius ring footprint * maximum root scale *2 +4; absent radius fallback6; current camera sphere with far-plane excluded, own/one-portal-hop body-room PVS, missing data fail-open. No guessed distance threshold or quality reduction.",
+    "A rig parks at0.5 virtual seconds continuously outside the gate; visibility wakes immediately. Source Embodied remains exempt under fear/control loss; a future rendered mount child must inherit its actual host exemption. WOW_NO_ANIM_LOD, WOW_ANIM_PARK_ALL and WOW_NO_ROOM_LOD retain source diagnostic switches.",
+    "Parked source rigs retain actual bone matrices while Myth actions, source global age and one-shot/live polling continue. The original per-frame source event scanner runs only for MORE_AUDIBLE templates while parked; both source track memories drop for an unflagged parked rig, preventing wake from replaying the hidden interval.",
+    "The source driver already samples the body PreparedRig global curves before twist. Claim removes only the duplicate generic body GlobalChannels behavior. Surviving equipment/card palette behavior shares the existing InstanceAdmission; independent item source metadata is retained."
+  ],
+  "validation": {
+    "cpu": {
+      "selector": "presentation::actors::locomotion::tests",
+      "cases": 9,
+      "previous_attempt": {
+        "cause": "The flip fixture sampled0.04s before the exact source17.26/s half-gap crossing while expecting a negative yaw. The controlled sample was corrected to0.05s with strict front/sign checks retained; the final central composition passed."
+      }
+    },
+    "gpu": {
+      "selector": "native::locomotion_tests::installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_clock",
+      "requires": "installed read-only MYTH_WOW_DATA and headless GPU",
+      "contract": "Actual installed Human Male/Female, all8 ground directions, source gait IDs, same actual clip/global clocks, SpineLow/Head/actual $FL0 bone matrix differences against an untwisted same-clock control; canonical aim unchanged; adjacent raw-heading/production GPU pixels.",
+      "scope_limit": "This fixture proves source actor pose and skin pixels in an actual loaded world scene via render_active_scene. It is not validation of the production WorldView compositor, room/FX lanes, native OS input or live server behavior.",
+      "lod_contract": "Same installed Human pair additionally exercises actual WorldView room publication before Engine.update: imported sampler remains disabled, source_ticks advances once, source bone sample count stops at park while absolute age continues, actual foot matrix is frozen, MORE_AUDIBLE run markers continue, Embodied twin stays awake, and wake foot matrix equals the never-parked same-clock twin. Numeric evidence in outputs/locomotion/lod-gpu.json."
+    },
+    "live": {
+      "note": "Root alone owns the user-authorized live Human Mage server reproduction. No account/socket/OS-input acceptance is inferred from the installed fixture."
+    },
+    "session": {
+      "selector": "world::motion::tests::remote_shuffle_step_is_the_actual_reconcile_increment_and_not_a_packet_snap",
+      "scope": "Real ObjectWorld replay chain: future heartbeat pre-fire facing interpolation produces the exact derived step, packet fire reseating produces none."
+    },
+    "lod_cpu": {
+      "selector": "presentation::actors::lod::tests",
+      "cases": 2,
+      "contracts": "Exact0.5s deadline/immediate wake and actual padded sphere with no distance cut."
+    }
+  },
+  "remaining": [
+    "Full mount visual/parent-seat graph is not supplied by this delta; only the actual source mounted twist gate is applied.",
+    "Spline pitch/bank, terrain-conform and the source display-base/alpha/fade owner are separate mechanisms and are not completed by this heading adapter.",
+    "Pinned source stationary combat facing override row5 is itself unbuilt; preserve its raw fallback rather than inventing a new target law.",
+    "Legacy ActorMotionFrame hosts explicitly passing facing=None retain their existing unbound behavior; the NativeSession producer is the production binding.",
+    "Full source_equipment native consumer (item flex/independent global/material/light and event graph) remains unbound from WorldView. This node preserves existing item palettes and source metadata; it does not claim that separate extracted kernel/API is integrated.",
+    "Actor LOD covers canonical published actor rigs. Placed doodads retain their existing separate admission gate; the FX kernel owner has a distinct model/particle clock and visibility boundary.",
+    "Final CPU/installed GPU gates passed for this composition; native OS input and user-account live play acceptance remain separate from these fixtures."
+  ],
+  "shared_fx_seam": "ActorPoseHandle also exposes a non-consuming actual missile-release snapshot for the separately owned FX composition. The existing consuming event drain remains unchanged; the FX owner records its own spatial helper/provenance.",
+  "digest_note": "Actual central final gates are recorded without replacing historical attempts/counts. Parent performs the final LF composition-hash refresh after formatting.",
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/locomotion.rs",
+      "crates/menilla-app/src/native/locomotion_tests.rs",
+      "crates/menilla-assets/src/billboard.rs",
+      "crates/menilla-assets/src/source_pose.rs",
+      "crates/menilla-session/src/world/motion/mod.rs",
+      "crates/menilla-session/src/world/motion/remote.rs",
+      "crates/menilla-session/src/world/motion/tests.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion.rs",
+      "crates/menilla-world/src/presentation/actors/locomotion/tests.rs",
+      "crates/menilla-world/src/presentation/actors/lod.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/actor_pose/mod.rs",
+      "crates/menilla-world/src/runtime/actor_pose/native_events.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs",
+      "crates/menilla-world/src/runtime/source_body_facing.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

@@ -37,7 +37,7 @@ use super::{FxBatch, FxBlend, FxFrame, FxVertex};
 use crate::runtime::source_equipment::EquippedProp;
 use benilla_formats::TrailProc;
 use myth::{math::Vec3, prelude::NodeHandle};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
     hash::Hash,
@@ -212,7 +212,11 @@ fn fade_step(dt_ms: u32, alpha: u8) -> u32 {
     // `fild`, `fmul [0x811278]`, `fimul`, `_ftol` at PC_53: f64 with an f32 constant, which
     // `dt · alpha / 300.0` is not.
     let raw = (f64::from(dt_ms) * f64::from(FADE_PER_MS) * f64::from(alpha)).trunc() as i64 as u32;
-    if raw & 0xff >= 1 { raw } else { 1 }
+    if raw & 0xff >= 1 {
+        raw
+    } else {
+        1
+    }
 }
 
 /// Actual post-pose facts for a live unit. Hidden props still supply endpoints:
@@ -273,6 +277,11 @@ impl<K: Clone + Eq + Hash> WeaponTrailRuntime<K> {
         self.units.remove(&owner);
     }
 
+    pub fn needs_points(&self, owner: &K) -> bool {
+        self.units
+            .get(owner)
+            .is_some_and(|u| u.pending.is_some() || u.weapons.values().any(|w| w.swing.is_some()))
+    }
     /// Ordered KitPlay dispatch writes the latch before the source animation
     /// starts are observed. A second proc overwrites this same pending slot.
     pub fn arm(&mut self, owner: K, trail: TrailProc) {

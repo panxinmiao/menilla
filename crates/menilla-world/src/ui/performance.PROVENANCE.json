@@ -1,0 +1,34 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Opt-in read-only CPU stage timing and exact per-frame stock UI rebuild/extract/conversion counts. No paint memo, source UI/Lua changes, omitted tick, or altered presentation.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_script/extract/mod.rs": "2eb16fe35380858a382ada78348eeea59271d3ec0c7efa0841aa7e77e9b253be"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
+    "crates/menilla-world/src/ui/draw.rs": "d72f338a40de8bbbdadbda0b7cabc14366602d194f2bafb7c1f3938946c02836",
+    "crates/menilla-world/src/ui/timings.rs": "992da92514497ba9c2f6e68ef472c6d7c1b6f355601d897222fbd6f6683c2932"
+  },
+  "measurement": {
+    "enabled": "MENILLA_PROFILE=1, read once; disabled frames take no clock samples. Integer work counts remain available.",
+    "boundary": "begin_frame resets; both tick-tail and prepare_render rebuilds accumulate. Read frame_timings/frame_work after prepare_render.",
+    "overlap": "ui_rebuild includes ui_model_stream/ui_resolve/ui_extract/ui_convert; do not sum parent and children.",
+    "validation": "Registered native FrameProfile consumes frame_timings/frame_work after prepare_render.",
+    "next_mechanism": "Pinned ui_script/extract GateInputs/settled/splice memo is not implemented by this P10 instrumentation delta."
+  },
+  "registered": {
+    "owner": "StockUi owns UiFrameProfile; draw.rs records existing rebuild/model-stream/resolve/extract/convert work without replacing those operations.",
+    "consumer": "native Client::render records frame_timings and the four exact frame_work counters in the existing FrameProfile. Counters accumulate tick and prepare_render work and reset in begin_frame."
+  },
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/draw.rs",
+      "crates/menilla-world/src/ui/mod.rs",
+      "crates/menilla-world/src/ui/timings.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

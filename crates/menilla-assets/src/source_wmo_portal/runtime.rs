@@ -502,6 +502,8 @@ pub struct GroundHit {
 }
 
 pub struct SourceGroundQuery {
+    // Immutable earlier audiences, retaining their source enumeration precedence.
+    base: Option<Arc<SourceGroundQuery>>,
     raw: Arc<RegionEnvironment>,
     terrain: super::terrain::TerrainIndex,
     triangles: Vec<[[f32; 3]; 3]>,
@@ -613,6 +615,7 @@ impl SourceGroundQuery {
             (lo, hi)
         });
         Self {
+            base: None,
             raw,
             terrain,
             triangles,
@@ -621,10 +624,52 @@ impl SourceGroundQuery {
             placement_instances,
         }
     }
+    /// A new resident publication's original WMO/terrain audience. This is
+    /// deliberately independent of any old object overlay in the current query.
+    pub fn without_body_hulls(&self) -> Self {
+        Self::new(self.raw.clone())
+    }
+
+    /// Append physical hulls after the base audiences without rebuilding their
+    /// terrain/WMO indices. Equal-height contacts keep the base's normal, as
+    /// the source's original strict `height > best` enumeration does.
+    pub fn with_body_overlay(base: Arc<Self>, body_hulls: &[[Vec3; 3]]) -> Arc<Self> {
+        if body_hulls.is_empty() {
+            return base;
+        }
+        let triangles: Vec<_> = body_hulls
+            .iter()
+            .map(|tri| tri.map(render_to_wow))
+            .collect();
+        let grid = ColumnGrid::build(triangles.len(), |i| {
+            let tri = triangles[i];
+            let lo = [
+                tri.iter().map(|v| v[0]).fold(f32::INFINITY, f32::min),
+                tri.iter().map(|v| v[1]).fold(f32::INFINITY, f32::min),
+            ];
+            let hi = [
+                tri.iter().map(|v| v[0]).fold(f32::NEG_INFINITY, f32::max),
+                tri.iter().map(|v| v[1]).fold(f32::NEG_INFINITY, f32::max),
+            ];
+            (lo, hi)
+        });
+        Arc::new(Self {
+            raw: base.raw.clone(),
+            base: Some(base),
+            terrain: super::terrain::TerrainIndex::new(&[]),
+            triangles,
+            grid,
+            placement_models: Vec::new(),
+            placement_instances: Vec::new(),
+        })
+    }
     /// Pinned631 EntityOutdoors::at / IsEntityOutdoors 0x6706f0, at the body's
     /// absolute source-render feet. Uses the global nearest faces-only down ray
     /// and terrain race; camera rooms and the lighting mask 0x48 play no part.
     pub fn entity_outdoors(&self, feet_absolute_render: Vec3) -> bool {
+        if let Some(base) = &self.base {
+            return base.entity_outdoors(feet_absolute_render);
+        }
         let terrain = |point: Vec3| {
             self.terrain
                 .sample_at(&self.raw.terrain, render_to_wow(point))
@@ -662,11 +707,14 @@ impl SourceGroundQuery {
         }
         let wow = render_to_wow(origin);
         let valid = |z: f32| z <= wow[2] && wow[2] - z <= max_drop;
-        let mut best = self
-            .terrain
-            .sample_at(&self.raw.terrain, wow)
-            .filter(|hit| valid(hit.0))
-            .map(|(height, normal)| GroundHit { height, normal });
+        let mut best = match &self.base {
+            Some(base) => base.cast_hit(origin, max_drop),
+            None => self
+                .terrain
+                .sample_at(&self.raw.terrain, wow)
+                .filter(|hit| valid(hit.0))
+                .map(|(height, normal)| GroundHit { height, normal }),
+        };
         let mut consider = |i: usize| {
             if let Some((height, normal)) =
                 super::terrain::triangle_sample(&self.triangles[i], wow).filter(|hit| valid(hit.0))
@@ -807,6 +855,59 @@ mod host_tests {
             SourceGroundQuery::with_body_hulls(Arc::new(input), &backface).cast_down(at, 20.),
             Some(3.),
             "source body ray ignores the hull's back face"
+        );
+    }
+    #[test]
+    fn body_overlays_keep_full_ground_height_normal_ties_and_original_entity_room_claim() {
+        let raw = Arc::new(raw());
+        let static_hull = [[
+            Vec3::new(0., 4., 0.),
+            Vec3::new(0., 4., 1.),
+            Vec3::new(1., 4., 0.),
+        ]];
+        let base = Arc::new(SourceGroundQuery::with_body_hulls(
+            raw.clone(),
+            &static_hull,
+        ));
+        for dynamic in [
+            vec![[
+                Vec3::new(0., 6., 0.),
+                Vec3::new(0., 6., 1.),
+                Vec3::new(1., 6., 0.),
+            ]],
+            // Same height at (0.25,0.25), different normal: the earlier static
+            // hull must win, exactly like the complete source enumeration.
+            vec![[
+                Vec3::new(0., 3.75, 0.),
+                Vec3::new(0., 3.75, 1.),
+                Vec3::new(1., 4.75, 0.),
+            ]],
+            vec![[
+                Vec3::new(3., 6., 0.),
+                Vec3::new(3., 6., 1.),
+                Vec3::new(4., 6., 0.),
+            ]],
+            vec![],
+        ] {
+            let overlay = SourceGroundQuery::with_body_overlay(base.clone(), &dynamic);
+            let mut all = static_hull.to_vec();
+            all.extend_from_slice(&dynamic);
+            let full = SourceGroundQuery::with_body_hulls(raw.clone(), &all);
+            for y in [2., 3.5, 4., 5., 10.] {
+                for max in [0., 1., 20., f32::INFINITY] {
+                    let point = wow_to_render([-0.25, -0.25, y]);
+                    assert_eq!(overlay.cast_hit(point, max), full.cast_hit(point, max));
+                    assert_eq!(overlay.entity_outdoors(point), full.entity_outdoors(point));
+                }
+            }
+            if dynamic.is_empty() {
+                assert!(Arc::ptr_eq(&base, &overlay));
+            }
+        }
+        let removed = SourceGroundQuery::with_body_overlay(base.clone(), &[]);
+        assert_eq!(
+            removed.cast_down(wow_to_render([-0.25, -0.25, 10.]), 20.),
+            Some(4.)
         );
     }
     #[test]

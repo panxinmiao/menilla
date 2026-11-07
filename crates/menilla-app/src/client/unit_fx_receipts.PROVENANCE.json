@@ -1,0 +1,52 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "86fc400311960ec2364f2b9fac8bbf270fbb562a",
+  "copyright": "Copyright (c) 2026 Sam",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual unit level-field deltas to the existing native CEffect OneShot model; no new mutable descriptor, presentation timer, damage or level state.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-formats/src/spell_visual/mod.rs": "1abc6cc73627a19a608dd6dae86fd9cbb74bad4aa1b1c8fb5df5e2acc7e36f4e"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/unit_fx_receipts.rs": "b0edc3565d0e3374a72df92c5da2797de89a4df5198a7f96ff58d15bb3c76d39",
+    "crates/menilla-app/src/native/unit_fx.rs": "7634e07f5e1917051ef275e3367b59a0c35672ea2ee32cb4d96ceae6c2309cc7"
+  },
+  "contracts": [
+    "Pinned arm_level_up_fx observes UNIT_FIELD_LEVEL(34) on streamed Unit or Player. Any changed value qualifies, including decrease; object creation and SMSG_LEVELUP_INFO do not produce the ding.",
+    "Receipt captures canonical allocation identity and the original global lane stamp at the actual notify visit; no later GUID relookup can borrow a replacement allocation.",
+    "Resolve HARDCODED Unit Level Up by the original case-insensitive EffectName name. Preserve record ID and path, attachment19, spell0, persistent=false, ClassHold and source stamp. Missing tables/row produce no fabricated fallback.",
+    "The shared host Impact model stage implements source OneShot. No kit animation, kit sound, camera shake or CharProc is invented; actual model lifetime and $SND events remain with the existing model host."
+  ],
+  "integration": {
+    "status": "registered_and_connected_native_fifo",
+    "client_module": "pub(crate) mod unit_fx_receipts;",
+    "native_module": "mod unit_fx;",
+    "receipt": "level_notice runs at the actual combat_object_notice place and appends LevelUpFx to CombatPresentation. It shares FIFO with WorldFxCut, text/font and spell receipts, preserving pre/post-cut order and original allocation.",
+    "native": "Client::combat_action consumes LevelUpFx through unit_fx::level_up and the shared SpellFxBindings. Native world replacement rebinds the texture bank without discarding post-cut level-up commands."
+  },
+  "validation": {
+    "selectors": [
+      "client::unit_fx_receipts::tests",
+      "native::unit_fx::tests"
+    ],
+    "scope": "All three level-up source/command checks passed: real ObjectWorld creation/no-ding, increasing/decreasing/unchanged fields, non-unit and allocation reuse, plus actual named-record/tag19 command contents.",
+    "gpu": {
+      "scope": "The real named LevelUp M2 reached GPU pixels through the generic actual-Human host. Its sole authored Stand $SND888 key at0.033s (bone21) was checked before/at crossing and emitted exactly once. No synthetic time0 sound or user-account levelling is claimed."
+    }
+  },
+  "remaining": [
+    "Loot sparkle is not migrated by this delta: source death settlement/created-dead/reactivated-dead, actual $DTH, health death release, dynflags edge ordering, corpse-specific persistent OneShot and Relive semantics require their own actual bridge.",
+    "Morph latch and rebuilt impact replay remain outside this helper. Existing WorldView actor display/geometry ownership and shared FX aura/channel rebuild are reused rather than duplicated."
+  ],
+  "digest_note": "Registered production receipt/renderer bridge and actual final central results are recorded. Parent refreshes composition hashes after formatting; no live-account levelling claim is inferred.",
+  "p10_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/unit_fx_receipts.rs",
+      "crates/menilla-app/src/native/unit_fx.rs"
+    ],
+    "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  }
+}

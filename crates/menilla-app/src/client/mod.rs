@@ -17,9 +17,11 @@ mod character_stats;
 mod chat;
 pub mod clock;
 mod combat;
+pub(crate) mod combat_fx_input;
 mod combat_host;
 mod combat_lane;
 mod combat_presentation;
+pub(crate) mod combat_text_input;
 mod combat_watch;
 pub mod cvars;
 mod game_time;
@@ -43,6 +45,7 @@ mod item_use_host;
 mod item_use_integration_tests;
 #[cfg(test)]
 mod live_service_tests;
+mod locomotion;
 mod logout;
 mod loot;
 mod merchant;
@@ -79,10 +82,14 @@ mod selection_host;
 #[cfg(test)]
 mod service_integration_tests;
 mod spell_facts;
+mod spell_fx_body;
+pub(crate) mod spell_fx_input;
+mod spell_fx_receipts;
 mod spell_host;
 mod spells;
 mod state;
 mod tutorial;
+pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
 
@@ -347,6 +354,7 @@ impl NativeSession {
             spell_stages: Default::default(),
             caster_outdoors: None,
             combat_presentation: Default::default(),
+            spell_body: Default::default(),
             selection: Default::default(),
             attack: Default::default(),
             selection_reports: Default::default(),
@@ -758,6 +766,11 @@ impl NativeSession {
             ui.host.commit_cast_views(s);
             ui.host.inventory_copy_suffix(s);
         });
+        let font = combat_text_input::source_font(&ui.script);
+        self.shared
+            .borrow_mut()
+            .combat_presentation
+            .queue_fx_notice(combat_presentation::PresentationDebt::CombatTextFont { font });
         self.world_ui = Some(ui);
         self.pending_entry_load = false;
         Ok(())
@@ -807,7 +820,7 @@ impl NativeSession {
         };
         self.shared.borrow_mut().spell_state.world_load();
         self.forget_freed_inventory();
-        self.shared.borrow_mut().combat_presentation.clear();
+        self.shared.borrow_mut().combat_presentation.world_cut();
         self.shared.borrow_mut().caster_outdoors = None;
         self.names_watch.clear();
         for notice in &notices {
