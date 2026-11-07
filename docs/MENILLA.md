@@ -56,6 +56,10 @@ Or use `scripts/Build-Menilla.ps1` and `scripts/Start-Menilla.ps1 -Data <path>`.
 The data path can name a Data directory or one MPQ. `WOW_DATA` is the upstream
 fallback. No automatic login and no writes to the installation occur.
 
+The native network client's optional [local test documents](MENILLA-TEST-CLIENT.md)
+use an isolated Data reference and configuration for testing first-run agreement
+panels. They are Menilla-authored placeholders and retain manual confirmation.
+
 Controls: WASD movement, Q/E down/up, Shift faster, right mouse look, mouse wheel
 speed, Home reset, Tab next animation, Space pause, F1 hide controls. Escape uses
 stock panel handling; with the HUD hidden it exits. The window close button exits.

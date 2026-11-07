@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native stock interface-file lookup scoped to the selected chain, preserving source loose-first flag-1 opens and failed-loose-hit ownership. No agreement text, acceptance policy, stock Lua or shared UI code is replaced.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_script/reference_ui.rs": "d6fdc00cbc339cee3423b2de6ff2597e31ef6bff602af6c9ddf2f58bb5f9cdc6",
+    "crates/benilla-formats/src/loose.rs": "c14870b529e64532a575cc2d1f01ae5059829c3628100b86ec2ffb91bc6af5ed",
+    "crates/benilla-formats/src/chain.rs": "9be0bd5bc4f37e41fc12edf1d795d49bdc30445e0fe6565f023869cd9b4c3a9f",
+    "crates/benilla-ui/src/loader/widgets.rs": "4b5ad58a33e05712954a1c83c46d8d854c54a9dcb2e9b709d855dd8eb5412bf8"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/ui/files.rs": "1ddf3058a8d77af05e7925fd6164087065e2873a7d43fb18c073affa54e0f22c",
+    "crates/menilla-world/src/ui/files/tests.rs": "e4ecb0dc12ebeb204a8b9d65affb3ac970819df5593b7e950f49773745c567c1",
+    "crates/menilla-world/src/ui/files/fixture.rs": "761d7251f794e3b07e20388f3c9f77330640722d171ba8cefecafd26d97b5681",
+    "crates/menilla-world/src/ui/mod.rs": "5c5a129e870a6feef013523f06278d84437a68ad9f83b56406f66ab1d76c5256"
+  },
+  "adaptation": [
+    "The winning GlueXML.toc or FrameXML.toc archive determines the native Data directory; its parent is the install base. Archive paths are made absolute without canonicalizing directory aliases, preserving a selected Data junction or symlink and its own base documents. The unchanged source LooseIndex owns base-before-Data order, case handling, moved-aside directories and loose-MPQ opens. No global WOW_DATA discovery or alternative installation is consulted.",
+    "An explicitly selected single MPQ follows the same containing-directory and parent scopes, but fallback stays within the caller-selected Chain. No neighbouring MPQs are mounted. No winning stock TOC gives no loose scope. Web HTTP chains remain archive-provider only.",
+    "Top-level stock TOC/Lua/XML, nested loader dependencies and stock binding files share the scoped provider. Loader slash names normalize to the backslash index form. A loose hit that cannot read fails without falling back to a lower archive copy.",
+    "Synthetic CPU regression fixtures cover actual stored-file MPQs, patch priority, two distinct installations, install-before-Data documents, missing files, a corrupt loose MPQ shadowing a readable archive copy, a real Windows junction or Unix symlink selecting its own install documents while sharing the original archive, and real SimpleHTML document creation without changing notice flags or readEULA. Tests are not an original-asset or user-acceptance fixture."
+  ],
+  "remaining_boundaries": [
+    "A genuinely missing agreement document remains missing. This reader does not fabricate text, enable an acceptance button or preaccept an agreement. Host-owned missing-resource presentation is separate.",
+    "This patch does not extend the separate texture, sound or font source adapters to loose files. No installation assets are bundled or modified."
+  ],
+  "validation": "Early fixture parsing and sandbox-link failures remain in the external attempt logs. Native input acceptance is recorded separately in the local test-client report."
+}

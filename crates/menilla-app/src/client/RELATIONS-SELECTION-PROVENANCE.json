@@ -40,7 +40,7 @@
     "crates/menilla-app/src/native/mod.rs": "a95e405ee85b4d868de909bcbe97f09e8a6d64d8c00c9ddcccbe8f9c48a1d76d",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
     "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
-    "crates/menilla-world/src/ui/mod.rs": "be63e5552cb5f42a93ead11fce884777d8b771be8686b5d85715aa8c2cb39347",
+    "crates/menilla-world/src/ui/mod.rs": "5c5a129e870a6feef013523f06278d84437a68ad9f83b56406f66ab1d76c5256",
     "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a"
   },
@@ -100,5 +100,11 @@
       "crates/menilla-app/src/client/world_input.rs"
     ],
     "note": "Current adapter digests include P8. Historical validation/counts are unchanged; current bounded evidence is separately recorded in p8_central_validation."
+  },
+  "local_test_documents_delta": {
+    "scope": "Selected-install loose-file reader; docs/MENILLA-TEST-CLIENT.md",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/mod.rs"
+    ]
   }
 }

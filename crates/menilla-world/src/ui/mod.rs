@@ -25,6 +25,7 @@ pub mod source_config;
 pub mod world_hover;
 use source_config::{SourceUiConfig, UiScreen};
 mod draw;
+pub mod files;
 pub use draw::character_preview_rect;
 pub mod gpu;
 mod input;
@@ -396,15 +397,16 @@ impl<H: UiHost> StockUi<H> {
             r"Interface\FrameXML"
         };
         let toc_path = format!("{base}\\{}.toc", if glue { "GlueXML" } else { "FrameXML" });
-        let toc_bytes = chain
-            .read(&toc_path)
+        let stock_files = files::StockFiles::for_stock(chain.clone(), glue);
+        let toc_bytes = stock_files
+            .read_result(&toc_path)
             .with_context(|| format!("stock interface {toc_path}"))?;
         let toc = benilla_ui::toc::Toc::parse(&benilla_ui::source::decode(&toc_bytes));
         let (mut errors, mut warnings, mut files, mut frames) = (Vec::new(), Vec::new(), 0, 0);
         script.push_sound_suppression();
         for file in toc.files {
             let path = format!("{base}\\{file}");
-            let bytes = match chain.read(&path) {
+            let bytes = match stock_files.read_result(&path) {
                 Ok(b) => b,
                 Err(e) => {
                     errors.push(format!("{path}: {e}"));
@@ -424,7 +426,7 @@ impl<H: UiHost> StockUi<H> {
                     Ok(doc) => {
                         let report = script.hosted(&mut host, |s| {
                             benilla_ui::loader::load_in(s, &doc, &path.replace('\\', "/"), &|p| {
-                                chain.read(&p.replace('/', "\\")).ok()
+                                stock_files.read(p)
                             })
                         });
                         frames += report.frames;
@@ -443,7 +445,7 @@ impl<H: UiHost> StockUi<H> {
         }
         if !glue {
             let path = r"Interface\FrameXML\Bindings.xml";
-            match chain.read(path).and_then(|bytes| {
+            match stock_files.read_result(path).and_then(|bytes| {
                 Ok(benilla_ui::bindings_xml::parse(
                     &benilla_ui::source::decode(&bytes),
                 )?)
@@ -451,7 +453,7 @@ impl<H: UiHost> StockUi<H> {
                 Ok(bindings) => script.register_bindings(&bindings),
                 Err(e) => errors.push(format!("{path}: {e}")),
             }
-            if let Ok(bytes) = chain.read(r"WTF\DefaultBindings.wtf") {
+            if let Ok(bytes) = stock_files.read_result(r"WTF\DefaultBindings.wtf") {
                 script.set_default_bindings(benilla_ui::script::keybind::parse_bindings_wtf(
                     &String::from_utf8_lossy(&bytes),
                 ));
