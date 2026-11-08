@@ -356,6 +356,46 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         fields,
     };
     harness.events.send(create.clone()).unwrap();
+    // Destination objects and a landing may follow the header in this same
+    // pump, before its WorldFxCut FIFO is consumed by the native presenter.
+    const ENTRY_FALLER: u64 = 0x7f1;
+    let mut faller = create.clone();
+    let mut landing_position = position;
+    landing_position[0] += 3.;
+    if let SessionEvent::ObjectCreate {
+        guid,
+        position,
+        mover,
+        ..
+    } = &mut faller
+    {
+        *guid = ENTRY_FALLER;
+        *position = landing_position;
+        position[2] += 20.;
+        *mover = Some(benilla_protocol::MoverState {
+            flags: menilla_session::world::motion::move_flags::FALLING,
+            pitch: 0.,
+            time: 0,
+            fall_time: 0,
+            jump: None,
+        });
+    }
+    harness.events.send(faller).unwrap();
+    harness
+        .events
+        .send(SessionEvent::UnitMove {
+            guid: ENTRY_FALLER,
+            position: landing_position,
+            orientation: 0.,
+            flags: 0,
+            pitch: 0.,
+            time: 0,
+            verb: benilla_protocol::RelayVerb::Pose,
+            fall_time: 0,
+            jump: None,
+            transport: None,
+        })
+        .unwrap();
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     step(&mut client, &mut engine, &mut elapsed);
     assert!(
@@ -373,6 +413,15 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     );
     assert!(client.world.is_some());
     assert!(client.session.arrived());
+    assert_eq!(
+        client.hard_landings.diagnostics()["predicted_kits"].as_u64(),
+        Some(1),
+        "destination landing survives the old header's delayed FX cut in the same pump"
+    );
+    harness
+        .events
+        .send(SessionEvent::ObjectDestroyed(ENTRY_FALLER))
+        .unwrap();
     assert!(
         !client.cover.active,
         "actual world readiness released the cover"

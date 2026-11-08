@@ -15,7 +15,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_text_input.rs": "96b3170dd95770a4e842a35c9c63dd1b8e678780032eaca461d13a9cb64671e7",
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
-    "crates/menilla-app/src/native/tests.rs": "c125efc2de7e64fa5ee75aece3aedcf2c57c0bcdda90e1ddc6bb58d81bf1e0dc",
+    "crates/menilla-app/src/native/tests.rs": "c4b3660140d9096f7da54083a50732b3f8b811f8ce41d1f5ea1db5f31d7a27c0",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
     "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
     "crates/menilla-world/src/presentation/combat_text/mod.rs": "e14c63d10e9ab56457fe359de310e61faaf7734d61762c2d5ef10598fed796ca",

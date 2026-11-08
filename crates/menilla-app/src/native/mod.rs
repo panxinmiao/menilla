@@ -359,7 +359,8 @@ impl Client {
                 // starts and text receipts, not the later blocking scene load.
                 self.spell_fx.clear();
                 self.model_events.clear();
-                self.hard_landings.clear();
+                // Landing receipts were cut synchronously in world_loaded.
+                // This delayed FIFO may already have destination-world edges.
                 self.spell_consequences.world_cut(&mut self.audio);
                 self.session.clear_spell_body();
                 self.combat_fx.clear();

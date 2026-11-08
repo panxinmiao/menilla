@@ -25,7 +25,7 @@
     "crates/menilla-app/src/client/world/mod.rs": "5ca78643020dcf748b6f627bee9ed346b8a29baf4526840b135e112cb9951a5b",
     "crates/menilla-app/src/client/tests.rs": "96e6fddbd047fbfd4bcfb39c47ecb974fcd03ac02a305e807882d85db7efba73",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc",
-    "crates/menilla-app/src/native/mod.rs": "887521bf738cdf2ff593ad8a99f1abd9fb1d4483bc7f4641be72f054bc8493e0"
+    "crates/menilla-app/src/native/mod.rs": "b2a7f1df6ae97d8e878449a553cae0eefd28dff720cc07059ba7e3241f7201ae"
   },
   "contracts": [
     "NameCache commits at the admitted packet handler before any direct auxiliary callback. FieldNotice-equivalent debts queue until after bindings.event at ends_its_packet, before another packet; all RefCell object/name borrows end before hosted Lua.",

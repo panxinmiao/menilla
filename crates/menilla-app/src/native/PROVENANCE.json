@@ -47,11 +47,11 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "887521bf738cdf2ff593ad8a99f1abd9fb1d4483bc7f4641be72f054bc8493e0",
+    "crates/menilla-app/src/native/mod.rs": "b2a7f1df6ae97d8e878449a553cae0eefd28dff720cc07059ba7e3241f7201ae",
     "crates/menilla-app/src/native/cover.rs": "4bd90153acf83221525961527b8d4b8119038a92434e0e759b59bb6cafe2c783",
     "crates/menilla-app/src/native/objects.rs": "1eba19d34fdf2aad2218211a31eb53ce19f7135aa60a0d68ed9a3ee7aac73d00",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/tests.rs": "c125efc2de7e64fa5ee75aece3aedcf2c57c0bcdda90e1ddc6bb58d81bf1e0dc",
+    "crates/menilla-app/src/native/tests.rs": "c4b3660140d9096f7da54083a50732b3f8b811f8ce41d1f5ea1db5f31d7a27c0",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
     "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
