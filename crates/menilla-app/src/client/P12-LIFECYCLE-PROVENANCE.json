@@ -56,7 +56,7 @@
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx/morph.rs": "f329ed437eeab1acd1a6ac1654e3cde293d9fee29abc4f299569e0f8de6e3e84",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
+    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/tests/loading.rs": "81c3443d73f503518681cb11877e44ad273fb32f9d2dc4f318d633633d338a6a",
     "crates/menilla-app/src/native/unit_fx.rs": "d4eb94c09f1d17d856a09848524a7b5b63919d8c814d30d341d181a47aa60d01",
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
@@ -105,7 +105,7 @@
     "crates/menilla-world/src/interior/binding_index_tests.rs": "9e406c60298e17f32add9e3cc52e48cdd9fa6a7493b112906bad75989bf23515",
     "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
     "crates/menilla-world/src/loading.rs": "c4e11b659457a4dc6bb32c203137263f64319fd22bd288d7837ad1284830caf1",
-    "crates/menilla-world/src/loading/tests.rs": "7766cc5f51a8407c7e0e98eae8b7ad6c8d4da62e702cec0c5b9599ef393f1142",
+    "crates/menilla-world/src/loading/tests.rs": "e1e248aa90280771e2fb971a4b3a5ea8bf90d141a537ba4bb0d32dafc7eba74b",
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
@@ -311,5 +311,14 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p18_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P18-RENDER-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-world/src/loading/tests.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
   }
 }

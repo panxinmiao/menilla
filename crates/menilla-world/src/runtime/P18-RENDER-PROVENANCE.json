@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "b6e0e976857bc67f433f387a0d0dfeda1b81f0ad",
+  "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+  "license": "MIT OR Apache-2.0",
+  "scope": "16 source terrain cells per ADT and runtime transparent-only order admission; no streaming window expansion or static GX claim.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream/furnish.rs": "9dea2f56a240af2d1e4101f64a43a08e40e15f38147d3e01bea6f13df3ecd6ef",
+    "crates/benilla-assets/src/adt.rs": "fe0800ecf3356e40d2a8a6803c3f2c19d88295eacef3b0567beaa6e0c9f1cad8",
+    "crates/benilla-world/src/model_render/order.rs": "b7c27f1c886cf7dfd1abcc115495226f6da9c2e733c372038ab12b4078ecf877",
+    "crates/benilla-world/src/zfill.rs": "c9a3e3db79d337433522e2e87af75f6c5f682394825054e6550c649bf45fd355",
+    "crates/benilla-world/src/terrain_stream/window.rs": "faccf9c6469686ea1ea8e970863f2ab55ecbbc3f345e4a1e01340ae7455089a9",
+    "crates/benilla-world/src/static_gx/mod.rs": "9a2a26ff5d99127a82f1b0db21749fe0d3b2d7ce75cd0e422726c1d3978747a7",
+    "crates/benilla-world/src/terrain_stream/merge.rs": "f836dd3896e2e3445a6179f27de64e19663e47d58c13621f5b5eb3c27c0d4bd0"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
+    "crates/menilla-app/src/native/tests/streaming.rs": "deb7554f7ccd92942e7cca14bbadc1cb15e2ba7b81b610bbd1bac5b2f320147a",
+    "crates/menilla-assets/src/source_terrain.rs": "fe01090b785750c28fce2b6070faf1b5f31f3639f3dbb9225c4165b8c8976ecc",
+    "crates/menilla-world/src/loading/tests.rs": "e1e248aa90280771e2fb971a4b3a5ea8bf90d141a537ba4bb0d32dafc7eba74b",
+    "crates/menilla-world/src/runtime/source_order.rs": "a3270b0c6f56a30da523ce7a7c902ae13372bd96b0f07f5b91ad5cbfb9c1bf04",
+    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "14b7b5f7f0faec993173b59104ff0dff69f4f1fbdc82db56ca1ac4a3f24bdad9",
+    "crates/menilla-world/src/runtime/source_visibility.rs": "53d448915c298a1df6f7ddafc447165126a6122721cb1bdf6a7c83f7b5180a6a",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "b8a624be969b1e63c658c5c69a02726f42be2d9fb8157e7f1c64373a0789658d"
+  },
+  "source_mechanism_manifests": [
+    "crates/menilla-app/src/client/combat_text_input.PROVENANCE.json",
+    "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "crates/menilla-app/src/native/PROVENANCE.json",
+    "crates/menilla-app/src/native/spell_fx/MORPH-PROVENANCE.json",
+    "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "crates/menilla-world/src/runtime/SOURCE-ORDER-PROVENANCE.json"
+  ],
+  "fixed_clock_terrain_gpu": {
+    "camera": {
+      "camera_claim": "None",
+      "camera_terrain_height": 83.49043273925781,
+      "eye_wow": [
+        -8949.3046875,
+        -131.25,
+        95.49040985107422
+      ],
+      "source_clock": 123.25,
+      "target_wow": [
+        -8949.3046875,
+        -131.25,
+        83.49040985107422
+      ],
+      "terrain_height": 83.49043273925781
+    },
+    "cell_chunk_changed": 0,
+    "cell_control_changed": 0,
+    "cell_nodes": 16,
+    "chunk_control_changed": 0,
+    "original_chunk_nodes": 256,
+    "remaining_scene_restored": true,
+    "restoration_changed": 0,
+    "restored_cell_nodes": 16,
+    "restored_control_changed": 0,
+    "source_clock": 123.25,
+    "temporary_geometries_released": 256,
+    "terrain_hidden_changed": 9216,
+    "tiles": 1,
+    "wdl_tiles": 121
+  },
+  "native_dependency_graph": {
+    "sha256": "7169855c1d1b796dcf2c8f150abbedef22112926eb6c67e17c19828776ea1f84",
+    "bevy_avian_absent": true
+  },
+  "retained_reference_oracles": {
+    "baseline": "b6e0e976857bc67f433f387a0d0dfeda1b81f0ad",
+    "sha256": "3a97d035ca36117274679d83156cbbd56dfbf71506340517de1db8f214184908",
+    "files": {
+      "crates/menilla-world/tests/fixtures/recursive_particles/reference.json": {
+        "bytes": 1645834,
+        "sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7",
+        "baseline_sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7"
+      },
+      "crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json": {
+        "bytes": 165484,
+        "sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba",
+        "baseline_sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba"
+      },
+      "tests/fixtures/equipment_animation/source-flex.json": {
+        "bytes": 195925,
+        "sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e",
+        "baseline_sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e"
+      },
+      "tests/fixtures/footstep_audio/source-selector.json": {
+        "bytes": 20222,
+        "sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374",
+        "baseline_sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374"
+      }
+    }
+  },
+  "engine_changes_this_node": false,
+  "shared_source_changes_this_node": false,
+  "full_client_complete": false,
+  "unified_fps_acceptance": false,
+  "os_input_acceptance_this_node": false,
+  "validation_limits": [
+    "Cell visibility follows source union bounds; authored holes, vertices and source shader attributes are retained. Terrain is still published atomically per tile, not source outer-four-cell frame budget.",
+    "Transparent admission uses actual live Blend or BlendMask materials. All root/attachment parent keys remain available; no new CPU frustum or hidden filter is introduced.",
+    "Static GX retained buffers, fallback static merge, chunk/farclip window and keep band, per-tile stable task/priority and independent residency/cover remain unfinished.",
+    "Original install remains read-only; synthetic MemoryNet/offscreen GPU tests do not establish live socket, OS-input or whole-world content acceptance."
+  ]
+}

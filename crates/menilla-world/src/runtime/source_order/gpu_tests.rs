@@ -202,6 +202,24 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         &[(fixture.red, false), (fixture.blue, false)]
     );
     assert_eq!(preview.depth_primes(), 0);
+
+    // Match the engine's complete transparent classification, including the
+    // BlendMask lane even though the source contract normally emits Blend.
+    let red = fixture
+        .engine
+        .assets
+        .materials
+        .get(fixture.red_material)
+        .unwrap();
+    red.as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .settings_mut()
+        .alpha_mode = AlphaMode::BlendMask;
+    red_after_blue(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
 }
 
 #[test]
@@ -235,13 +253,54 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .unwrap()
         .edit_node(fixture.blue)
         .set_visible(false);
+    // Source alpha episodes select different steady/fading handles on this
+    // same leaf. The steady opaque draw belongs to Main, while fading colour
+    // and its depth twin belong to the source transparent subsequence.
+    let steady = surface(Vec3::X, true);
+    steady.set_instance(Vec4::ONE);
+    steady.settings_mut().alpha_mode = AlphaMode::Opaque;
+    let steady = fixture
+        .engine
+        .assets
+        .materials
+        .add(Material::new_custom(steady));
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .material = steady;
     let mut preview = SourceOrder::preview();
+    let steady_control = fixture.source(&mut preview);
+    let mut world = SourceOrder::default();
+    let steady_world = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(!world
+        .last_order()
+        .iter()
+        .any(|(node, _)| *node == fixture.red));
+    assert!(
+        steady_world[0] > 30 && steady_world[2] < 5,
+        "opaque Main remains drawable: {steady_world:?}"
+    );
+    for channel in 0..4 {
+        assert!(steady_world[channel].abs_diff(steady_control[channel]) <= 2);
+    }
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .material = fixture.red_material;
     let reference = fixture.source(&mut preview);
     assert!(
         reference[0] > 30 && reference[2] < 5,
         "visible control: {reference:?}"
     );
-    let mut world = SourceOrder::default();
     let primed = fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 1);
     assert_eq!(
@@ -335,6 +394,27 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
             .is_none(),
         "the previous prime releases its private material"
     );
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .material = steady;
+    let opaque = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(!world
+        .last_order()
+        .iter()
+        .any(|(node, _)| *node == fixture.red));
+    assert!(
+        opaque[0] > primed[0] + 15,
+        "fade completion reaches full colour: {opaque:?} vs {primed:?}"
+    );
+
+    // An authored transparent at alpha one is still transparent. Do not
+    // replace the runtime material-lane predicate with an alpha heuristic.
     let material = fixture
         .engine
         .assets
@@ -345,12 +425,20 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .as_custom::<WowSurfaceMaterial>()
         .unwrap()
         .set_instance(Vec4::ONE);
-    let opaque = fixture.source(&mut world);
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .material = fixture.red_material;
+    let full_blend = fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 0);
-    assert!(
-        opaque[0] > primed[0] + 15,
-        "fade completion reaches full colour: {opaque:?} vs {primed:?}"
-    );
+    assert!(world.last_order().contains(&(fixture.red, false)));
+    for channel in 0..4 {
+        assert!(full_blend[channel].abs_diff(opaque[channel]) <= 2);
+    }
 
     // Source Blend/custom twins intentionally stay CPU-direct. Exercise the
     // same generic colour-write policy through a real GPU-Scene-compatible

@@ -113,14 +113,18 @@ impl DepthPrimes {
         let active: std::collections::HashSet<_> = batches
             .iter()
             .filter_map(|batch| {
+                // The authored fill predicate is immutable; reject it before
+                // opening the current material. Still run stale-twin cleanup
+                // below when fill is disabled for this view or instance.
+                if !depth_fill || !batch.primes_depth {
+                    return None;
+                }
                 let mesh = scene.mesh(batch.node)?;
                 let material = assets.materials.get(mesh.material)?;
                 let surface =
                     material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()?;
                 let alpha = surface.instance().w;
-                (depth_fill
-                    && batch.primes_depth
-                    && alpha > 0.
+                (alpha > 0.
                     && alpha < 1.
                     && scene.node(batch.node).is_some_and(|n| n.visible)
                     && mesh.visible)

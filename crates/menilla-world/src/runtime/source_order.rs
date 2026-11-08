@@ -102,6 +102,42 @@ impl SourceOrder {
         };
         let mut keys = Vec::new();
         for (root, parent, batch) in entries {
+            // Like the upstream Transparent3d consumer, order only the live
+            // transparent material lane. Opaque/Mask batches remain in the
+            // root map above: an attached transparent still inherits their
+            // model's key. Read the actual current material on every view,
+            // because source alpha episodes swap steady/fading handles.
+            let draws = [
+                Some((batch.node, false)),
+                self.primes.twin(batch.node).map(|node| (node, true)),
+            ]
+            .map(|source| {
+                let (node, copy) = source?;
+                let draw = scene.mesh(node)?;
+                let material = assets.materials.get(draw.material)?;
+                if !matches!(
+                    material.settings().alpha_mode,
+                    AlphaMode::Blend | AlphaMode::BlendMask
+                ) {
+                    return None;
+                }
+                let band = material
+                    .pipeline_overrides()
+                    .transparent_sort_bias
+                    .unwrap_or(0.);
+                Some((
+                    TransparentDrawIdentity {
+                        node,
+                        geometry: draw.geometry,
+                        material: draw.material,
+                    },
+                    copy,
+                    band,
+                ))
+            });
+            if draws.iter().all(Option::is_none) {
+                continue;
+            }
             let mut key_root = parent.unwrap_or(root);
             for _ in 0..64 {
                 if let Some(Some(next)) = parents.get(&key_root) {
@@ -137,19 +173,7 @@ impl SourceOrder {
             };
             let no_fill = no_fill_roots.contains(&key_root);
             let point = if no_fill { center } else { anchor };
-            for (node, copy) in std::iter::once((batch.node, false))
-                .chain(self.primes.twin(batch.node).map(|node| (node, true)))
-            {
-                let Some(draw) = scene.mesh(node) else {
-                    continue;
-                };
-                let Some(material) = assets.materials.get(draw.material) else {
-                    continue;
-                };
-                let band = material
-                    .pipeline_overrides()
-                    .transparent_sort_bias
-                    .unwrap_or(0.);
+            for (draw, copy, band) in draws.into_iter().flatten() {
                 keys.push(Key {
                     order: batch.order,
                     key_depth: squared(point),
@@ -162,11 +186,7 @@ impl SourceOrder {
                     instance: batch.instance,
                     band,
                     merge: view.transform_point3(point).z + band,
-                    draw: TransparentDrawIdentity {
-                        node,
-                        geometry: draw.geometry,
-                        material: draw.material,
-                    },
+                    draw,
                 });
             }
         }

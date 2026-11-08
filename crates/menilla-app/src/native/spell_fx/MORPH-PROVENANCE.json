@@ -20,7 +20,7 @@
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx/morph.rs": "f329ed437eeab1acd1a6ac1654e3cde293d9fee29abc4f299569e0f8de6e3e84",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
+    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/tests/morph.rs": "f522c862b71be6108bdb0f3075530f4bbee208cac5299828d772c2a94c98396d",
     "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/tests.rs": "0e6266afdc6a9ca3a830838f488e799e5eb01c1cedb1f33bfa7dd79c69db21ad",
@@ -173,5 +173,13 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p18_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P18-RENDER-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
   }
 }

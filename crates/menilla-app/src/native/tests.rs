@@ -443,6 +443,10 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     for _ in 0..2 {
         step(&mut client, &mut engine, &mut elapsed);
     }
+    streaming_probe::verify_policy(&mut client, &mut engine, &harness, &mut elapsed);
+    if std::env::var_os("MENILLA_POLICY_PROFILE").is_some_and(|path| !path.is_empty()) {
+        return;
+    }
     streaming_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
     if std::env::var_os("MENILLA_STREAM_PROFILE").is_some_and(|path| !path.is_empty()) {
         // This opt-in segment keeps source clocks fixed while real worker and

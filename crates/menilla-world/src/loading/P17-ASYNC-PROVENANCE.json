@@ -20,9 +20,9 @@
     "crates/menilla-app/src/native/camera.rs": "83861a42bcaf40e7041f6e71c816d7ec487feee241cae2448dde91cd6830b24b",
     "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
-    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
+    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/tests/morph.rs": "f522c862b71be6108bdb0f3075530f4bbee208cac5299828d772c2a94c98396d",
-    "crates/menilla-app/src/native/tests/streaming.rs": "7ef1aed6a4a7357894edd9beeaa9fc11fac2c332f23b1bcc8d6ca09c2462d18f",
+    "crates/menilla-app/src/native/tests/streaming.rs": "deb7554f7ccd92942e7cca14bbadc1cb15e2ba7b81b610bbd1bac5b2f320147a",
     "crates/menilla-world/src/atmosphere.rs": "50b3b8a9b59241ea2626a182574112a8b1a025f73c585b0492b0dd2dab478cc6",
     "crates/menilla-world/src/effects/mod.rs": "5592339e50707a9ba76747c5e9c6beb45ec4756d332f2ab6c72d4bd149e646d0",
     "crates/menilla-world/src/effects/preparation.rs": "5e9606134600815c4a929caa9a7931e51183fd48507a8cfdcd83368c2eff36c0",
@@ -34,7 +34,7 @@
     "crates/menilla-world/src/loading.rs": "c4e11b659457a4dc6bb32c203137263f64319fd22bd288d7837ad1284830caf1",
     "crates/menilla-world/src/loading/stream.rs": "1254f42aef0d0f95f00366458df003da989322282814cd203a76b85e45654480",
     "crates/menilla-world/src/loading/stream_tests.rs": "d03121d087479175e90449bb391ec11642ccc0b0332571839f22335808998c38",
-    "crates/menilla-world/src/loading/tests.rs": "7766cc5f51a8407c7e0e98eae8b7ad6c8d4da62e702cec0c5b9599ef393f1142",
+    "crates/menilla-world/src/loading/tests.rs": "e1e248aa90280771e2fb971a4b3a5ea8bf90d141a537ba4bb0d32dafc7eba74b",
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
     "crates/menilla-world/src/presentation/actors/collision_prepare.rs": "abba11fccf2409eb5b7bb2dd2b4ff21849e954030dfa8fae42affa46481cc63e",
@@ -144,5 +144,15 @@
     "Exact chunk/farclip StreamWindow and keep-band policy, full source request-priority scheduling.",
     "Remaining initial boot and atomic host/GPU publication costs, equipment/other independent cold producers and unified performance acceptance.",
     "Remaining client business windows, social/chat writes, mounts/transports/cinematic/farsight and render/audio parity."
-  ]
+  ],
+  "p18_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P18-RENDER-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-app/src/native/tests/streaming.rs",
+      "crates/menilla-world/src/loading/tests.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
+  }
 }

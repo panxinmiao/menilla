@@ -15,7 +15,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_text_input.rs": "96b3170dd95770a4e842a35c9c63dd1b8e678780032eaca461d13a9cb64671e7",
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
-    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
+    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
     "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
     "crates/menilla-world/src/presentation/combat_text/mod.rs": "e14c63d10e9ab56457fe359de310e61faaf7734d61762c2d5ef10598fed796ca",
@@ -114,5 +114,13 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p18_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P18-RENDER-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
   }
 }

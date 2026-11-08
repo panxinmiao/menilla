@@ -82,8 +82,9 @@ pub struct InstanceVisibility {
     material_visibility: Option<crate::runtime::wow_material_animation::VisibilityInputs>,
 }
 impl InstanceVisibility {
-    /// Each original ADT chunk remains its own exterior piece. GPU vertices
-    /// are local to the map origin; bounds use exactly those same vertices.
+    /// The source's 4x4-chunk terrain cell is one exterior piece. GPU vertices
+    /// are local to the map origin; its union bound is computed from exactly
+    /// those same live chunks (benilla terrain_stream/furnish.rs at 63167449).
     pub fn attach_terrain(
         scene: &Scene,
         root: NodeHandle,
@@ -99,20 +100,25 @@ impl InstanceVisibility {
             pending.extend_from_slice(view.children());
             let Some(index) = scene
                 .name(node)
-                .and_then(|s| s.strip_prefix("source_terrain_chunk_"))
+                .and_then(|s| s.strip_prefix("source_terrain_cell_"))
                 .and_then(|s| s.parse::<u32>().ok())
             else {
                 continue;
             };
-            let Some(chunk) = tile.chunks.iter().find(|c| c.index == index) else {
-                continue;
-            };
             let mut min = Vec3::splat(f32::INFINITY);
             let mut max = Vec3::splat(f32::NEG_INFINITY);
-            for p in &chunk.positions {
-                let p = Vec3::from(*p) - origin;
-                min = min.min(p);
-                max = max.max(p);
+            for chunk in tile.chunks.iter().filter(|c| {
+                c.indices.len() >= 3
+                    && menilla_assets::source_terrain::terrain_cell_index(c.index) == index
+            }) {
+                for p in &chunk.positions {
+                    let p = Vec3::from(*p) - origin;
+                    min = min.min(p);
+                    max = max.max(p);
+                }
+            }
+            if !min.is_finite() || !max.is_finite() {
+                continue;
             }
             pieces.push(Piece {
                 node,
@@ -126,8 +132,14 @@ impl InstanceVisibility {
                 last: None,
             });
         }
+        let expected_cells: BTreeSet<_> = tile
+            .chunks
+            .iter()
+            .filter(|c| c.indices.len() >= 3)
+            .map(|c| menilla_assets::source_terrain::terrain_cell_index(c.index))
+            .collect();
         Self {
-            unmatched: tile.chunks.len().saturating_sub(pieces.len()),
+            unmatched: expected_cells.len().saturating_sub(pieces.len()),
             pieces,
             baked: false,
             frames: 0,

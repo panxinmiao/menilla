@@ -47,8 +47,27 @@ fn settle_view(view: &mut WorldView, engine: &mut Engine) {
     eye[2] += 18.;
     view.set_client_camera(engine, eye, Quat::from_euler(EulerRot::YXZ, 0., -0.35, 0.))
         .unwrap();
-    view.update(engine, 0.).unwrap();
-    engine.update(0.);
+    // Fixed clocks do not discharge the WDL publisher's actual resource debt.
+    // Use its existing readiness observer, as the same-world boundary case does.
+    let local_eye = menilla_assets::wow_to_myth(eye) - view.origin;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        view.update(engine, 0.).unwrap();
+        engine.update(0.);
+        if view
+            .atmosphere
+            .as_ref()
+            .unwrap()
+            .pending_horizon_tiles(local_eye, view.origin)
+            == 0
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "authored horizon did not settle at fixed source clock"
+        );
+    }
     view.prepare_render(engine).unwrap();
     assert_eq!(view.seconds, CLOCK);
     assert_eq!(view.scene_clock.get(), CLOCK);
@@ -351,6 +370,311 @@ fn changed(a: &[u8], b: &[u8]) -> usize {
         .zip(b.chunks_exact(4))
         .filter(|(a, b)| a != b)
         .count()
+}
+
+/// Reconstruct the pre-cell publisher from actual packed source chunks. This
+/// deliberately does not call the production cell builder. The old interleaved
+/// stream was sorted by attribute name: COLOR, NORMAL, POSITION, UV, UV1.
+fn original_chunk_geometry(
+    chunk: &benilla_formats::source_terrain::TerrainChunk,
+    origin: Vec3,
+) -> myth::resources::Geometry {
+    use myth::resources::Geometry;
+    let mut vertices = Vec::<f32>::with_capacity(chunk.positions.len() * 14);
+    for i in 0..chunk.positions.len() {
+        vertices.extend(chunk.layers.map(|v| v as f32));
+        vertices.extend(chunk.normals[i]);
+        vertices.extend((Vec3::from(chunk.positions[i]) - origin).to_array());
+        vertices.extend(chunk.uvs[i]);
+        vertices.extend([chunk.alpha as f32, chunk.shadow as f32]);
+    }
+    let mut geometry = Geometry::new();
+    geometry.set_interleaved_attributes(
+        bytemuck::cast_slice(&vertices).to_vec(),
+        56,
+        vec![
+            ("color", wgpu::VertexFormat::Float32x4, 0),
+            ("normal", wgpu::VertexFormat::Float32x3, 16),
+            ("position", wgpu::VertexFormat::Float32x3, 28),
+            ("uv", wgpu::VertexFormat::Float32x2, 40),
+            ("uv1", wgpu::VertexFormat::Float32x2, 48),
+        ],
+    );
+    geometry.set_indices_u32(&chunk.indices);
+    geometry.set_static_vertex_streams(true);
+    geometry
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; original chunk/cell pixels"]
+fn installed_terrain_cells_match_original_chunks_at_fixed_clock() {
+    use myth::resources::Mesh;
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    settle_view(&mut view, &mut engine);
+
+    // Read the same authored ADTs independently. Reuse the actual live tile
+    // material, arrays and SourceLightBindings; no second light sample/publication.
+    let residents: Vec<_> = view
+        .tiles
+        .iter()
+        .map(|(&key, t)| (key, t.root, t._terrain.material, t.source.clone()))
+        .collect();
+    assert!(!residents.is_empty());
+    let mut originals = Vec::new();
+    for (key, root, material, source) in residents {
+        let raw = benilla_formats::load_tile_mesh(&mut view.chain, &view.options.map, key.0, key.1)
+            .unwrap();
+        let tile =
+            menilla_assets::terrain_packing::build_tile(&mut view.chain, &source, &raw.chunks)
+                .unwrap();
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        originals.push((
+            root,
+            scene.node(root).unwrap().visible,
+            scene.world_transform(root).unwrap(),
+            material,
+            tile,
+        ));
+    }
+
+    // Choose an actual authored, upward-facing terrain triangle near the anchor.
+    // A source terrain query must agree with it, and the real physical query
+    // must reach that terrain without a WMO/doodad hull above it. Keep all model
+    // and portal owners live; the test never clears scene geometry to expose ADT.
+    let anchor = menilla_assets::wow_to_myth(view.options.anchor_wow);
+    let mut candidates = Vec::new();
+    let ground = view.rooms.ground_query().unwrap();
+    for (_, _, _, _, tile) in &originals {
+        for chunk in &tile.chunks {
+            for tri in chunk.indices.chunks_exact(3) {
+                let [a, b, c] =
+                    [tri[0], tri[1], tri[2]].map(|i| Vec3::from(chunk.positions[i as usize]));
+                if (b - a).cross(c - a).y <= 0. {
+                    continue;
+                }
+                let point = (a + b + c) / 3.;
+                candidates.push(((point - anchor).length_squared(), point));
+            }
+        }
+    }
+    candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+    let (target, terrain_height) = candidates
+        .into_iter()
+        .find_map(|(_, point)| {
+            let wow = menilla_assets::myth_to_wow(point);
+            let height = view.rooms.prepared().unwrap().terrain_height_under(wow)?;
+            let eye = point + Vec3::Y * 12.;
+            let physical = ground.cast_down(eye, 12.25)?;
+            ((height - point.y).abs() < 0.01
+                && (physical - height).abs() < 0.01
+                && ground.entity_outdoors(eye))
+            .then_some((point, height))
+        })
+        .expect("actual loaded ADT must provide unobstructed exterior terrain");
+    let eye_wow = menilla_assets::myth_to_wow(target + Vec3::Y * 12.);
+    view.set_client_camera(
+        &mut engine,
+        eye_wow,
+        Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2),
+    )
+    .unwrap();
+    let local_eye = menilla_assets::wow_to_myth(eye_wow) - view.origin;
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        // Sample the actual new camera before freezing any source owner.
+        view.update(&mut engine, 0.).unwrap();
+        engine.update(0.);
+        if view
+            .atmosphere
+            .as_ref()
+            .unwrap()
+            .pending_horizon_tiles(local_eye, view.origin)
+            == 0
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "top-down source horizon must settle"
+        );
+    }
+    view.prepare_render(&mut engine).unwrap();
+    let camera_verdict = view.rooms.verdict().unwrap();
+    assert!(
+        camera_verdict.claim.is_none(),
+        "authored top-down camera must remain exterior"
+    );
+    let camera_facts = serde_json::json!({
+        "eye_wow":eye_wow,"target_wow":menilla_assets::myth_to_wow(target),
+        "terrain_height":terrain_height,"camera_terrain_height":camera_verdict.terrain_z,
+        "camera_claim":format!("{:?}",camera_verdict.claim),
+        "source_clock":view.seconds
+    });
+    eprintln!("[terrain-cell-camera] {camera_facts}");
+
+    // Myth node visibility is per mesh leaf, not inherited from an empty
+    // prefab root (render/graph/extracted.rs). Save the actual source writer
+    // outputs and hide those leaves in the negative-control/oracle phases.
+    let mut cell_leaves = Vec::new();
+    {
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let mut pending: Vec<_> = originals.iter().map(|o| o.0).collect();
+        while let Some(node) = pending.pop() {
+            let n = scene.node(node).unwrap();
+            pending.extend_from_slice(n.children());
+            if scene.mesh(node).is_some() {
+                cell_leaves.push((node, n.visible));
+            }
+        }
+    }
+    assert!(cell_leaves.iter().any(|(_, visible)| *visible));
+    let cell_pixels = render(&mut view, &mut engine);
+    let cell_control = render(&mut view, &mut engine);
+    let remaining = remaining_scene_payload(&view, &engine);
+    let cell_nodes = view.rooms.stats()["terrain_nodes"].as_u64().unwrap();
+    let horizon = view.atmosphere.as_ref().unwrap().audit()["wdl_tiles"].clone();
+    {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(view.scene_handle)
+            .unwrap();
+        for (root, _, _, _, _) in &originals {
+            scene.edit_node(*root).set_visible(false);
+        }
+        for (leaf, _) in &cell_leaves {
+            scene.edit_node(*leaf).set_visible(false);
+        }
+        scene.prepare_render();
+    }
+    let no_terrain = render(&mut view, &mut engine);
+
+    let mut temporary_roots = Vec::new();
+    let mut temporary_geometries = Vec::new();
+    {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(view.scene_handle)
+            .unwrap();
+        for (_, _, world, material, tile) in &originals {
+            let root = scene.add_node(Node::new());
+            scene.set_node_local_affine_override(root, Some(*world));
+            for chunk in tile.chunks.iter().filter(|c| c.indices.len() >= 3) {
+                let geometry = engine
+                    .assets
+                    .geometries
+                    .add(original_chunk_geometry(chunk, view.origin));
+                temporary_geometries.push(geometry);
+                scene.add_mesh_to_parent(Mesh::new(geometry, *material), root);
+            }
+            // Exercise the actual live WorldRooms terrain AABB/exterior writer.
+            view.rooms.bind_terrain(scene, &engine.assets, root);
+            temporary_roots.push(root);
+        }
+        scene.prepare_render();
+        view.rooms.publish_terrain(scene, view.origin);
+        // The real source publisher also visits existing cell bindings. Keep
+        // their entire mesh population excluded from the independent oracle.
+        for (leaf, _) in &cell_leaves {
+            scene.edit_node(*leaf).set_visible(false);
+        }
+    }
+    // From the first cell capture through restoration there is no WorldView or
+    // engine update: actor/animation, atmosphere, lights and source clocks stay put.
+    let chunk_pixels = render(&mut view, &mut engine);
+    let chunk_control = render(&mut view, &mut engine);
+    let chunk_nodes = temporary_geometries.len();
+    {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(view.scene_handle)
+            .unwrap();
+        for root in &temporary_roots {
+            scene.remove_node(*root);
+        }
+        for (root, visible, _, _, _) in &originals {
+            scene.edit_node(*root).set_visible(*visible);
+        }
+        scene.prepare_render();
+        // This also prunes the removed temporary terrain bindings.
+        view.rooms.publish_terrain(scene, view.origin);
+        for (leaf, visible) in &cell_leaves {
+            scene.edit_node(*leaf).set_visible(*visible);
+        }
+    }
+    for geometry in &temporary_geometries {
+        assert!(engine.assets.geometries.remove(*geometry).is_some());
+    }
+    let restored = render(&mut view, &mut engine);
+    let restored_control = render(&mut view, &mut engine);
+    let restored_remaining = remaining_scene_payload(&view, &engine);
+    let restored_nodes = view.rooms.stats()["terrain_nodes"].as_u64().unwrap();
+
+    let lengths_equal = [
+        &cell_control,
+        &no_terrain,
+        &chunk_pixels,
+        &chunk_control,
+        &restored,
+        &restored_control,
+    ]
+    .iter()
+    .all(|p| p.len() == cell_pixels.len());
+    let evidence = serde_json::json!({
+        "source_clock":CLOCK,"camera":camera_facts,"tiles":originals.len(),"cell_nodes":cell_nodes,
+        "original_chunk_nodes":chunk_nodes,"restored_cell_nodes":restored_nodes,
+        "cell_control_changed":changed(&cell_pixels,&cell_control),
+        "chunk_control_changed":changed(&chunk_pixels,&chunk_control),
+        "restored_control_changed":changed(&restored,&restored_control),
+        "cell_chunk_changed":changed(&cell_pixels,&chunk_pixels),
+        "restoration_changed":changed(&cell_pixels,&restored),
+        "terrain_hidden_changed":changed(&cell_pixels,&no_terrain),
+        "remaining_scene_restored":remaining==restored_remaining,
+        "wdl_tiles":horizon,"temporary_geometries_released":temporary_geometries.len()
+    });
+    eprintln!("[terrain-cell-original-chunk-parity] {evidence}");
+    assert!(lengths_equal && cell_pixels.len() == 96 * 96 * 4);
+    assert!(cell_pixels == cell_control, "cell render/render control");
+    assert!(chunk_pixels == chunk_control, "chunk render/render control");
+    assert!(
+        restored == restored_control,
+        "restored render/render control"
+    );
+    assert!(
+        changed(&cell_pixels, &no_terrain) > 0,
+        "terrain must contribute actual GPU pixels"
+    );
+    assert!(
+        cell_pixels == chunk_pixels,
+        "fixed-clock original chunk/cell pixels differ: {evidence}"
+    );
+    assert!(
+        cell_pixels == restored,
+        "restoring actual cell owner changed pixels: {evidence}"
+    );
+    assert!(
+        remaining == restored_remaining,
+        "non-terrain resource payload changed"
+    );
+    assert_eq!(cell_nodes, restored_nodes);
+    assert_eq!(view.seconds, CLOCK);
+    assert_eq!(view.scene_clock.get(), CLOCK);
+    assert_eq!(
+        view.atmosphere.as_ref().unwrap().audit()["wdl_tiles"],
+        horizon
+    );
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    for root in temporary_roots {
+        assert!(scene.node(root).is_none());
+    }
+    for (root, visible, _, _, _) in originals {
+        assert_eq!(scene.node(root).unwrap().visible, visible);
+    }
+    for (leaf, visible) in cell_leaves {
+        assert_eq!(scene.node(leaf).unwrap().visible, visible);
+    }
+    view.unload(&mut engine);
 }
 
 #[test]
