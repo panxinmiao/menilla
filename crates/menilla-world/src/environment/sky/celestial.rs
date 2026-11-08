@@ -111,6 +111,29 @@ pub struct CelestialFrame<'a> {
     pub view_projection: [[f32; 4]; 4],
 }
 impl SourceCelestial {
+    /// Read the published scene and material values without resampling a curve.
+    pub fn diagnostics(&self, scene: &Scene) -> serde_json::Value {
+        let parts: Vec<_> = self.parts.iter().filter_map(|part| {
+            let node = scene.node(part.node)?;
+            let body = match part.body {
+                Body::Sun => "sun",
+                Body::SunGlare => "sun_glare",
+                Body::Moon => "moon",
+                Body::MoonGlare => "moon_glare",
+                Body::Moon02 => "moon02",
+                Body::Stars(_) => "stars",
+            };
+            let material = self.resources.assets.materials.get(part.material)
+                .and_then(|asset| asset.as_custom::<SourceCelestialMaterial>().map(|m| {
+                    serde_json::json!({"tint":m.tint().to_array(),"fade":m.fade().to_array(),"span":m.span().to_array()})
+                }));
+            Some(serde_json::json!({"body":body,"position":node.transform.position.to_array(),
+                "rotation":node.transform.rotation.to_array(),"scale":node.transform.scale.to_array(),
+                "visible":node.visible,"material":material}))
+        }).collect();
+        serde_json::json!(parts)
+    }
+
     pub fn despawn(self, scene: &mut Scene) {
         for part in &self.parts {
             scene.remove_node(part.node);

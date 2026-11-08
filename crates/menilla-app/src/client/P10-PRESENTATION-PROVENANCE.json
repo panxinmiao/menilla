@@ -56,7 +56,7 @@
     "crates/menilla-app/src/client/combat_text_input.rs": "96b3170dd95770a4e842a35c9c63dd1b8e678780032eaca461d13a9cb64671e7",
     "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/locomotion.rs": "e04dd2bef43252ee7ee1bbe341197464cbc5285546aaf76ce10ca0297e846389",
-    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
     "crates/menilla-app/src/client/names_watch/tests.rs": "f93792a8b881dd2429575522b317901ac090b0450ecb4fbfa9915635a75b5838",
     "crates/menilla-app/src/client/spell_fx_body.rs": "9c14b5a4d2073d680d946738f4c59be64c94ad3c4544f6f28ff3252e612e960e",
@@ -68,10 +68,10 @@
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
     "crates/menilla-app/src/native/unit_fx.rs": "d4eb94c09f1d17d856a09848524a7b5b63919d8c814d30d341d181a47aa60d01",
     "crates/menilla-app/src/profiling.rs": "7e7a5c032a334c79578f3cbbad3c690dd512adc2dfc82f71cefd51d028af3045",
@@ -108,7 +108,7 @@
     "crates/menilla-world/src/effects/mod.rs": "9bf1ea6ffa64d346dbbca61d1e35dcfd20c87c5ea1f298c6e4493baf5709327b",
     "crates/menilla-world/src/effects/weapon_trail/mod.rs": "794c70a18dad239e46400385df4442049baba0406e0c2bdbe38e1726fb4136f1",
     "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
-    "crates/menilla-world/src/lib.rs": "b8463b5b3a0e197d51a7fc3897e9dc0c6ad607254b10f5a8113dce276c9158f1",
+    "crates/menilla-world/src/lib.rs": "52744164906fa664b1e4647ee3b491faf93978105787e6659b2b1761b1981c7e",
     "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
@@ -371,5 +371,16 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-world/src/lib.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

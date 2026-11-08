@@ -19,6 +19,7 @@ pub mod source_model_shakes;
 pub mod source_picking;
 pub mod source_surface_feedback;
 pub mod source_target_ring;
+pub mod source_world_time;
 
 /// Authored batch identity, shared by material, visibility and body bindings.
 /// Canonical prefab nodes retain source order even when a mesh has no name.

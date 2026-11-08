@@ -171,6 +171,7 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     options.cvars.insert("realmName".into(), "Alpha".into());
     let (io, harness) = transport();
     let mut session = NativeSession::with_io(options, io).unwrap();
+    super::world_time_tests::assert_cold(&session);
     let mut elapsed = Duration::ZERO;
     let glue = session.glue.as_mut().unwrap();
     assert!(glue.errors.is_empty(), "{:?}", glue.errors);
@@ -278,6 +279,7 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         .unwrap();
     pump_clean(&mut session, &mut elapsed);
     assert_eq!(session.state, ClientState::CharSelect);
+    super::world_time_tests::assert_cold(&session);
     assert!(
         !session
             .glue
@@ -529,6 +531,8 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         "source ticket verbs send synchronously in call order without coalescing"
     );
     ui_reload::assert_installed_round_trip(&mut session, &harness, &mut elapsed);
+    let before_logout =
+        super::world_time_tests::assert_world_packets(&mut session, &harness, &mut elapsed);
     harness.events.send(SessionEvent::LoggedOut).unwrap();
     let logout = pump_clean(&mut session, &mut elapsed);
     assert_eq!(session.state, ClientState::CharSelect);
@@ -584,6 +588,7 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         "Nativeprobe",
         "immutable roster identity outlives the object manager"
     );
+    super::world_time_tests::assert_logout_frozen(&mut session, &mut elapsed, before_logout);
 }
 
 /// An existing ancestor (junction included) is resolved before a state directory

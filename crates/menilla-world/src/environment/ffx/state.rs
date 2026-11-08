@@ -4,8 +4,8 @@
 //! ECS resources are explicit input values. No game clock or room authority is owned here.
 use benilla_formats::Submersion;
 
-/// Bindings to the source resources. Elapsed time is the free-running wall
-/// clock in integer milliseconds, not animation or paused combat time.
+/// Bindings to the source resources. Elapsed time is the host's explicit
+/// source render clock in integer milliseconds; this value owns no timer.
 #[derive(Clone, Copy, Debug)]
 pub struct FfxInput {
     pub view: FfxGlow,

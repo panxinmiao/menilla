@@ -3,7 +3,7 @@
 use benilla_formats::ZoneMusicEntry;
 
 pub fn phase(minute: u16) -> usize {
-    usize::from(!(330..1260).contains(&(minute % 1440)))
+    usize::from(!(330..1260).contains(&minute))
 }
 
 // Original reseeded SRandom multiply-high draw, not a new random interval.
@@ -63,8 +63,14 @@ mod tests {
     #[test]
     fn day_night_edges_and_original_reseeded_gap_are_exact() {
         assert_eq!(
-            [phase(329), phase(330), phase(1259), phase(1260)],
-            [1, 0, 0, 1]
+            [
+                phase(329),
+                phase(330),
+                phase(1259),
+                phase(1260),
+                phase(1770)
+            ],
+            [1, 0, 0, 1, 1]
         );
         assert_eq!(music_delay_ms(30_000, 60_000), 32_665);
         assert_eq!(music_delay_ms(180_000, 300_000), 190_661);

@@ -11,12 +11,12 @@
     "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/combat_lane.rs": "fda354a2ab496b3680bee5d3d30af0bc2dc12fc9d3473a73091ada36d1a22e1d",
     "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "15f995d63e879456811180240d2497caa703dbb8fda80f2563ca16afa438d36a",
     "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/combat_fx.rs": "08032c91db05c18a97c0a091ad0c8ed3729f655cbcb785b893173754dd3d9f16",
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17"
@@ -127,5 +127,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

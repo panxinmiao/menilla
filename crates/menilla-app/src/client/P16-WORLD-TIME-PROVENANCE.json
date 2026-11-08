@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "a88ec1f53d27fbdd921a4b4f0782c389c8400243",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Net-published source WorldTime integer minute, fractional phase and continuous calendar day reach same-frame Light.dbc, sky/celestial/moon02 publication and the resolved GameClock minute reaches zone audio; virtual render steps remain separate from real weather time.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/game_time.rs": "a09668581eacca6925a9f0bc83d599979c7b223e13353b3ace5a2a4ebfc8d2e6",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-world/src/lighting/mod.rs": "d62a08d4a841ad6695415029f59eef41629b522f988db1bb08aa4be903b4959a",
+    "crates/benilla-world/src/lighting/resolve.rs": "af1cf9d5e9a017c8ba3276d077ad0d18737e0b2c4fafd3c02803d08ca6df7bb1",
+    "crates/benilla-world/src/lighting/daynight.rs": "61cb00bbdfee57faaf71e490051f097fb80f15f3658b2dad9a26931700845085",
+    "crates/benilla-world/src/dev_state.rs": "9631fdc354888095a7a537df45461fd816f91aae280983f5d6dac2e46fb76881",
+    "crates/benilla-world/src/frame_pace.rs": "045205a8e975ab2fa4b59b07ec5d675b4d3045fb37196b72e91a906044de9082",
+    "crates/benilla-world/src/weather/mod.rs": "f13322865e527ea7d999140ed5b79cef3ae4f0ba0c695e64a767932939521f6b",
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a"
+  },
+  "source_hash_method": "Original fixed631 git-show blob bytes, LF-normalized for these fields; current shared/adapted files are not original source hashes.",
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
+    "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
+    "crates/menilla-app/src/client/world_time_tests.rs": "e4235782985416479096e96d3e466dfaf47bc4ae49f86c263c718d3e9591825a",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
+    "crates/menilla-app/src/native/world_time.rs": "f27375cf94ba39215fb96723b3f6d8402608ba45ee9f64e3bd2cac62200c933e",
+    "crates/menilla-app/src/native/zone_audio.rs": "eb107e9b2b633bc254df3e9f5d537d3983ecc4ae3091db8f73ac44ec2599c141",
+    "crates/menilla-assets/src/environment/liquid_gpu.rs": "3d0bcad5ff909c14f9361aa06b3fbfd60f8e928ef5eb6684a98b53c509d16265",
+    "crates/menilla-world/src/atmosphere.rs": "8a475347a2929bd7b7fbd4758f0a40343c9ddfb43ffbe3a3850bf1d7dfc501b2",
+    "crates/menilla-world/src/environment/ffx/state.rs": "1b8fcbf83de52199d6c8b543158ca5db7534648d224da03821be7a2edba886a9",
+    "crates/menilla-world/src/environment/sky/celestial.rs": "c53ba5bf0fe314d238280af6cf8c272594b8e519eb5aa76749cdad9a0535d9c1",
+    "crates/menilla-world/src/lib.rs": "52744164906fa664b1e4647ee3b491faf93978105787e6659b2b1761b1981c7e",
+    "crates/menilla-world/src/runtime/mod.rs": "948277f04f1b72a9df4374383605ce69120a4468d118aad69f70b59185d7e983",
+    "crates/menilla-world/src/runtime/source_world_time.rs": "245731869220f1135912bee29d90bdbf884a180af127a55febb3a50983b7a2d7",
+    "crates/menilla-world/src/sound/music_schedule.rs": "f968ef77df13504a4628ad05b57d1ee4e1a171229e20579dde8e1bb430a3156f"
+  },
+  "engine_changes_this_node": false,
+  "asset_decoder_changes_this_node": false,
+  "metadata_sha256_lf": {},
+  "native_dependency_graph": {
+    "sha256": "7164b9b8f458e606113f32f846d6db2288c08865e626919e53c8d2d4c17ed12c",
+    "bevy_avian_absent": true
+  },
+  "retained_reference_oracles": {
+    "baseline": "a88ec1f53d27fbdd921a4b4f0782c389c8400243",
+    "sha256": "b329e2f253a5f50a060848589910c6572f528981a210e88ad469e47b7832e8b4",
+    "files": {
+      "crates/menilla-world/tests/fixtures/recursive_particles/reference.json": {
+        "bytes": 1645834,
+        "sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7",
+        "baseline_sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7"
+      },
+      "crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json": {
+        "bytes": 165484,
+        "sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba",
+        "baseline_sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba"
+      },
+      "tests/fixtures/equipment_animation/source-flex.json": {
+        "bytes": 195925,
+        "sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e",
+        "baseline_sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e"
+      },
+      "tests/fixtures/footstep_audio/source-selector.json": {
+        "bytes": 20222,
+        "sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374",
+        "baseline_sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374"
+      }
+    }
+  },
+  "full_client_complete": false,
+  "hardware_audio_acceptance": false,
+  "os_input_acceptance_this_node": false,
+  "original_server_acceptance_this_node": false,
+  "unified_fps_acceptance": false,
+  "validation_limits": [
+    "Clock semantics are CPU assertions; installed native numeric publication and near-fixed-view GPU pixels with recorded bounded camera drift are a separate scope within the application gate. Counts can overlap.",
+    "The application gate retains explicit unchanged live-local-service and full-map exclusions where recorded by the actual log; no external-server acceptance is inferred.",
+    "The unchanged Windows UI junction fixture is filtered in world CPU; its earlier acceptance remains historical.",
+    "Native/Web checks establish compilation; bounded native startup establishes the published executable identity and Login frames, not OS input or gameplay acceptance.",
+    "Myth Engine core remains exactly295629b3fda98c2d6569464daf541d9457c767e3. P16 changes no asset decoder; comments or composition digests do not upgrade existing asset/lighting/sky kernel source pins.",
+    "Net publication precedes movement and world UI OnUpdate; packet mutation stays synchronous and per-packet readers retain their live GameTime law.",
+    "Integer minutes sample DBC bands, fractional phase drives directional/celestial curves, and continuous day drives moon02. Source black moon02 is validated by actual transforms/materials, not a fabricated visible second moon.",
+    "Virtual render/fog/glare steps and real weather time remain independent; no reset of UI, model/effect or environment clocks is inferred from a game-time packet.",
+    "Native cinematic playback, farsight/detached camera and other existing incomplete owners remain incomplete. No hardware-audio, original-server, complete OS-input or unified FPS acceptance is claimed.",
+    "A focused-final log is accepted only when passed; initial failed attempts are not relabelled as passing."
+  ],
+  "remaining": [
+    "Native cinematic playback and detached farsight ownership, including their real environment/listener integration.",
+    "EAX/reverb, complete source channel/provider lifecycle, remaining world sounds, GameObject audio and UI voices/error speech.",
+    "Social ignore supplying received TextEmote admission; mount-child audio and actual sheath/portrait revision producers.",
+    "Remaining world-enter services and durable chat/channel/write owners, including chat formatting.",
+    "Actor model/composite-skin cold misses and cross-tile asynchronous streaming with measured budgets.",
+    "Remaining full-client/content/platform parity, external-server, physical audio-device and unified performance acceptance."
+  ],
+  "source_mechanism_manifests": [
+    "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_lane/WORLD-CUT-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_text_input.PROVENANCE.json",
+    "crates/menilla-app/src/client/NAMES-INTEGRATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "crates/menilla-app/src/client/P6-HOST-PROVENANCE.json",
+    "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/LOOK-PROVENANCE.json",
+    "crates/menilla-app/src/native/death_loot/DEATH-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/native/pointer/POINTER-PROVENANCE.json",
+    "crates/menilla-app/src/native/PROVENANCE.json",
+    "crates/menilla-app/src/native/spell_fx/MORPH-PROVENANCE.json",
+    "crates/menilla-app/src/native/WORLD-TIME-PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/DESPAWN-PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/PROVENANCE.json",
+    "crates/menilla-world/src/runtime/SOURCE-ORDER-PROVENANCE.json",
+    "crates/menilla-world/src/runtime/source_world_time/PROVENANCE.json"
+  ]
+}

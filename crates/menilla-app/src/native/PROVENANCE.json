@@ -47,15 +47,15 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/cover.rs": "4bd90153acf83221525961527b8d4b8119038a92434e0e759b59bb6cafe2c783",
     "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
     "crates/menilla-app/src/native/camera.rs": "77d672a3f4434b76a23228265ff62033b4645d1fbe40357afd4ff73e920c5506",
-    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
-    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
-    "crates/menilla-app/src/client/tests.rs": "976c1ed6cef0fc856001d29f77075733fabdde7a54db690c0862ac58c941b22d",
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
+    "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
     "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
     "crates/menilla-world/src/ui/input.rs": "a29d60c6bf3498ec8360a8aff60c530519407abacaa66e6c2e7c19a36d212d5e",
@@ -254,5 +254,16 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/tests.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

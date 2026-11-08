@@ -89,6 +89,8 @@ mod service_integration_tests;
 mod spell_facts;
 mod spell_fx_body;
 mod ui_reload;
+#[cfg(test)]
+mod world_time_tests;
 pub(crate) use spell_fx_body::SpellBodyState;
 pub(crate) mod spell_fx_input;
 mod spell_fx_receipts;
@@ -243,6 +245,7 @@ pub struct NativeSession {
     account_files: Rc<RefCell<account_data::FileStore>>,
     binding_readers: Rc<RefCell<account_data::BindingReaders>>,
     ui_clock: Rc<RefCell<clock::UiClock>>,
+    published_world_time: menilla_world::runtime::source_world_time::WorldTime,
     pending_glue_load: Option<GlueScreen>,
     creature_file: names_store::CreatureStoreFile,
     gameobject_file: gameobjects::store::GameObjectStoreFile,
@@ -410,6 +413,7 @@ impl NativeSession {
             account_files,
             binding_readers: Default::default(),
             ui_clock,
+            published_world_time: Default::default(),
             pending_glue_load: None,
             creature_file,
             gameobject_file,
@@ -550,6 +554,10 @@ impl NativeSession {
     /// The live server-synced clock, including its unset-night state.
     pub fn game_time_minute(&self) -> u32 {
         self.shared.borrow().game_time.minute_of_day()
+    }
+    /// Source publish_world_time's Net-phase stamp, before movement and UI.
+    pub fn world_time_snapshot(&self) -> menilla_world::runtime::source_world_time::WorldTime {
+        self.published_world_time
     }
     pub fn controller(&self) -> Rc<RefCell<control::SelfController>> {
         self.shared.borrow().controller.clone()
@@ -1975,6 +1983,23 @@ impl NativeSession {
                 ui_frame.elapsed.as_millis() as u32,
             );
         }
+        // Source tick_game_time -> publish_world_time is one Net-stage chain.
+        // Publication is unconditional: the process clock survives Glue/logout.
+        self.published_world_time = {
+            let shared = self.shared.borrow();
+            let clock = &shared.game_time;
+            if clock.live() {
+                let phase = clock.phase(ui_frame.elapsed.as_millis() as u32);
+                menilla_world::runtime::source_world_time::WorldTime {
+                    minute: clock.minute_of_day(),
+                    minute_f: phase * 1440.0,
+                    day: clock.day_count() as f64 + f64::from(phase),
+                    live: true,
+                }
+            } else {
+                Default::default()
+            }
+        };
         let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
         for handoff in departing_motion {
             bindings.deactivating_motion(handoff, None);

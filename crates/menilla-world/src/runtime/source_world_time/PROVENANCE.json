@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "source_repository": "https://github.com/samwhosung/benilla",
+  "source_commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "WorldTime value and the native session-to-world clock publication boundary; no new clock or timer advancement",
+  "source_files": [
+    {
+      "path": "crates/benilla-world/src/lighting/mod.rs",
+      "sha256": "d62a08d4a841ad6695415029f59eef41629b522f988db1bb08aa4be903b4959a"
+    },
+    {
+      "path": "crates/benilla-app/src/net/game_time.rs",
+      "sha256": "a09668581eacca6925a9f0bc83d599979c7b223e13353b3ace5a2a4ebfc8d2e6"
+    },
+    {
+      "path": "crates/benilla-world/src/lighting/resolve.rs",
+      "sha256": "af1cf9d5e9a017c8ba3276d077ad0d18737e0b2c4fafd3c02803d08ca6df7bb1"
+    },
+    {
+      "path": "crates/benilla-world/src/lighting/daynight.rs",
+      "sha256": "61cb00bbdfee57faaf71e490051f097fb80f15f3658b2dad9a26931700845085"
+    },
+    {
+      "path": "crates/benilla-world/src/skybox.rs",
+      "sha256": "d584432784314d7fcd7b6df600e02a28dc5a2b6c4217305907890c733b4a61e2"
+    },
+    {
+      "path": "crates/benilla-assets/src/shaders/liquid.wgsl",
+      "sha256": "4d873078aa7f2b143652955ee28c057e84638069b661e3c73ed2af7a3e651846"
+    },
+    {
+      "path": "crates/benilla-world/src/ffx_glow.rs",
+      "sha256": "c4d560790a9e14319c78fee3646186cd072b7818493a5be43cd200a8c33f903d"
+    }
+  ],
+  "hash_basis": "SHA256 of the original byte output of git show <source_commit>:<path>; no adapted menilla path is used as source evidence",
+  "world_time_value": {
+    "fields": "minute: u32, minute_f: f32, day: f64, live: bool",
+    "default": "minute=720, minute_f=720.0, day=0.5, live=false",
+    "publication": "The existing session GameTime receives network ingress and ticks in Net. One phase is sampled at that same frame's elapsed millisecond tick narrowed to u32; WorldTime contains minute_of_day(), phase * 1440.0, day_count() as f64 + f64::from(phase), and live=true. The unset clock publishes the source noon default.",
+    "literal_values": "The world consumes the supplied integer minute, fractional minute, calendar day and live flag literally. No clamp, finite-value filter, modulo, synthetic fractional phase, wall-derived time of day, smoothing or rate state is introduced. Existing GameTime owns wrapping tick subtraction, source phase==1 boundary and NaN behavior."
+  },
+  "consumer_split": {
+    "light_dbc": "Whole minute * 2 selects the existing camera/map/weather/liquid LightCatalog bands; the native zone music schedule reads the same consumed whole minute.",
+    "fractional_minute": "Lighting sun, visible sun and white moon direction, disc size, star alpha, SIDN, sky warp, flare time-of-day curves and cloud glow direction/track use minute_f.",
+    "calendar_day": "SkyFrame.day_continuous receives WorldTime.day unchanged; moon02_state consumes the actual calendar day plus phase instead of a recreated minute/1440 fraction.",
+    "virtual_elapsed": "The native world's already application-owned self.seconds feeds skybox spin, liquid runtime.x and the FFX integer-millisecond wave input, matching the pinned source Time<Virtual> consumers. Publication never advances this clock.",
+    "real_elapsed": "WeatherState tick/retarget and the existing WeatherFrame now keep the independently supplied real wall clock. Fog crossfade, clouds, flare envelopes and drift retain the existing native virtual delta.",
+    "spatial_state": "Camera room/PVS, skybox selection and WmoCrossfade skybox weight retain their existing owners. Model light rows are published on the same world update; no world reload or residency replacement implements clock changes."
+  },
+  "legacy_viewer_policy": "Without a supplied WorldTime, ViewOptions.minute remains fixed, minute_f equals that integer and day equals minute/1440. set_minute clears the supplied snapshot. Existing Atmosphere sync/sync_scene/sync_sample APIs retain their manual day-fraction behavior and pass their prior now value to both real and render clock inputs. Standalone viewer render/environment animation remains free-running wall time, including viewer animation pause; only externally clocked native clients use the existing virtual elapsed input.",
+  "unchanged_algorithm_provenance": "Existing model_lighting/daynight, sky, clouds, liquid, FFX, lighting and coordinate kernels retain their prior extraction provenance. This bridge does not relabel them as newly ported at 63167449. Read-only normalized comparison of the daynight pure arithmetic against the pinned source found equality after accounting for imports, function visibility and the unchanged coordinate helper; vector axes, tables, arithmetic and samplers were not changed.",
+  "diagnostics": "Consumed WorldTime, resolved lighting, actual published celestial node transforms/material uniforms, liquid runtime uniforms and retained FFX frame uniforms are read only when requested. These observers do not resample curves or advance clocks.",
+  "validation": "Scoped builds and installed CPU/GPU acceptance are owned by the parent integration task; this provenance file does not assert a completed validation run.",
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "status": "validated_with_scoped_p16_gates"
+}

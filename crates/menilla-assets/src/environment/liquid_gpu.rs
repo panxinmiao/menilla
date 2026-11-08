@@ -45,7 +45,7 @@ pub struct LiquidUniforms {
     pub path: Vec4,
     #[uniform]
     pub anim: Vec4,
-    /// x=wall time, y=current room fog bit, z=enabled, w=view mip bias.
+    /// x=source render time, y=current room fog bit, z=enabled, w=view mip bias.
     #[uniform]
     pub runtime: Vec4,
 }
@@ -211,7 +211,8 @@ impl Drop for LiquidLease {
 }
 impl PublishedLiquidWorld {
     /// One same-frame camera publication. Missing input hides surfaces; it is not
-    /// an outdoor assumption. Time is wall time, not paused combat simulation time.
+    /// an outdoor assumption. The host supplies the source render clock; this
+    /// publication never advances or substitutes a clock.
     pub fn sync(
         &mut self,
         scene: &mut Scene,

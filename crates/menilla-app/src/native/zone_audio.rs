@@ -128,7 +128,9 @@ impl ZoneAudioFacts {
         let area = self.area.sample(map, in_world, settled, found);
         ZoneFrame {
             now,
-            minute: (session.game_time_minute() % 1440) as u16,
+            // Source zone_audio reads lighting::GameClock after resolve,
+            // including the cold noon fallback, rather than the raw clock.
+            minute: world.consumed_world_time().unwrap_or_default().minute as u16,
             location: AudioLocation {
                 area,
                 interior: listener_room.as_ref().map(Into::into),

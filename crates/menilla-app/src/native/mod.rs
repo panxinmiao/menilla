@@ -554,6 +554,9 @@ impl Client {
         )?;
         self.profile
             .record("session_pump", session_started.elapsed());
+        if let Some(world) = self.world.as_mut() {
+            world.set_world_time(self.session.world_time_snapshot());
+        }
         // The source look phase follows the UI records. Charge only a click
         // still armed after those calls, including one newly armed by OnUpdate.
         let pointer_held = {

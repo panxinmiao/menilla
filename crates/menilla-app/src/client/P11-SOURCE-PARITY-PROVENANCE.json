@@ -16,11 +16,11 @@
     "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
     "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1",
     "crates/menilla-app/src/client/spell_fx_receipts.rs": "6b8414961e2abc6694df3fa6dad5d9b42db916e46546723adca90de74331cc21",
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx/morph.rs": "f329ed437eeab1acd1a6ac1654e3cde293d9fee29abc4f299569e0f8de6e3e84",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
     "crates/menilla-app/src/native/tests/morph.rs": "95a10917ea68445b6191c766d80f1d314e1175ba52021fe27049adb78aae38c9",
     "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/arrival_tests.rs": "435a565e04cb46f472f820ab9126e5ae96825b8ddfc9b547e7af0aedde2de080",
@@ -168,5 +168,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

@@ -9,26 +9,40 @@ mod loading_probe;
 mod morph_probe;
 #[path = "tests/combat_text.rs"]
 mod world_text_probe;
+#[path = "world_time.rs"]
+mod world_time_probe;
 
 fn step(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) {
+    step_with_clocks(
+        client,
+        engine,
+        elapsed,
+        Duration::from_secs_f64(1. / 30.),
+        1. / 30.,
+    );
+}
+
+fn step_with_clocks(
+    client: &mut Client,
+    engine: &mut Engine,
+    elapsed: &mut Duration,
+    real_delta: Duration,
+    virtual_delta: f32,
+) {
     let started = Instant::now();
-    *elapsed += Duration::from_secs_f64(1. / 30.);
+    *elapsed += real_delta;
     let previous = client.session.ui_frame();
     let ui_origin = previous.at - previous.elapsed;
     client
         .update(
             engine,
-            crate::client::clock::UiFrame::unpaced(
-                ui_origin + *elapsed,
-                *elapsed,
-                Duration::from_secs_f64(1. / 30.),
-            ),
-            1. / 30.,
-            Duration::from_secs_f64(1. / 30.),
+            crate::client::clock::UiFrame::unpaced(ui_origin + *elapsed, *elapsed, real_delta),
+            virtual_delta,
+            real_delta,
             true,
         )
         .unwrap();
-    engine.update(1. / 30.);
+    engine.update(virtual_delta);
     client.render(engine).unwrap();
     assert!(
         started.elapsed() < Duration::from_secs(5),
@@ -456,6 +470,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     capture(&client, &mut engine, "world-direct-control");
     engine.renderer.set_gpu_driven_mode(previous_gpu_mode);
     capture_self_unlit_control(&mut client, &mut engine);
+    world_time_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
     world_text_probe::verify(&mut client, &mut engine, &harness, &mut elapsed, &create);
     morph_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
     pointer::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);

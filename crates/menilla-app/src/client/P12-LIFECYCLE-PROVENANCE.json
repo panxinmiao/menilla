@@ -22,7 +22,7 @@
     "crates/menilla-app/src/client/death_loot.rs": "4d2654285d75a3bc99cb196040118084cc48b7cb40847128357dcdbf47db36cc",
     "crates/menilla-app/src/client/gameobjects.rs": "0df70f39cd343087c7e8f61e3f244283414dc78b4ebfe31a30d9937338aa2e0d",
     "crates/menilla-app/src/client/locomotion.rs": "e04dd2bef43252ee7ee1bbe341197464cbc5285546aaf76ce10ca0297e846389",
-    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/names.rs": "035466c95ec23dcdfbc1b00ec7705feb4c15b46f497b123dc1a6a36c06c5f00b",
     "crates/menilla-app/src/client/names/tests.rs": "18c42130fde9c985e4c104af36785ba8c98343b73be77a876f5363034b47d7f1",
     "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
@@ -45,7 +45,7 @@
     "crates/menilla-app/src/native/death_loot/tests.rs": "e569823af04f9b8bfd2d2a818d134280222c314464884900fd3a8dae6d14b230",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
     "crates/menilla-app/src/native/objects/retiring.rs": "2252a0e6dc0222843995c41e21c696d2bc554b26ec5a4a67b3190b51a0b893d1",
     "crates/menilla-app/src/native/pointer.rs": "9c30d5d3c5949fd4838c4ed61ed7c568fb605714e34dd4bdc3f78e6507092bf1",
@@ -56,7 +56,7 @@
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx/morph.rs": "f329ed437eeab1acd1a6ac1654e3cde293d9fee29abc4f299569e0f8de6e3e84",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
     "crates/menilla-app/src/native/tests/loading.rs": "81c3443d73f503518681cb11877e44ad273fb32f9d2dc4f318d633633d338a6a",
     "crates/menilla-app/src/native/unit_fx.rs": "d4eb94c09f1d17d856a09848524a7b5b63919d8c814d30d341d181a47aa60d01",
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
@@ -103,7 +103,7 @@
     "crates/menilla-world/src/effects/missile.rs": "7b87de77492fcdcdffbbfaafda84c15e97caa1cb890889817eed85113e189e23",
     "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
     "crates/menilla-world/src/interior/binding_index_tests.rs": "9e406c60298e17f32add9e3cc52e48cdd9fa6a7493b112906bad75989bf23515",
-    "crates/menilla-world/src/lib.rs": "b8463b5b3a0e197d51a7fc3897e9dc0c6ad607254b10f5a8113dce276c9158f1",
+    "crates/menilla-world/src/lib.rs": "52744164906fa664b1e4647ee3b491faf93978105787e6659b2b1761b1981c7e",
     "crates/menilla-world/src/loading.rs": "f0f41469d551160f45228efc78b2f2aeabbaef3bf7aa9114fd0e70136164bad9",
     "crates/menilla-world/src/loading/tests.rs": "02cc780ec87554e6a1eb0d47198f0309247287c62f1e9df71c0042c1457d5ce2",
     "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
@@ -282,5 +282,16 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-world/src/lib.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

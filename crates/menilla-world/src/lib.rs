@@ -23,23 +23,23 @@ pub use interior::ModelPublicationProfile;
 #[cfg(not(target_arch = "wasm32"))]
 pub use loading::ClientWorldLoad;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
-    LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
-    material_animation::ModelAnimationKind,
-    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
-    myth_to_wow,
-    source_light_gpu::SourceLightPublisher,
-    wow_to_myth,
-};
-use menilla_assets::{
     environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
 };
+use menilla_assets::{
+    material_animation::ModelAnimationKind,
+    model_lighting::{sample_model_lighting, LightingSampleInput, ModelLightHeader, WmoCrossfade},
+    myth_to_wow,
+    source_light_gpu::SourceLightPublisher,
+    wow_to_myth, LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
+};
 use myth::{animation::LoopMode, prelude::*};
-use serde_json::{Value, json};
+use runtime::source_world_time::WorldTime;
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -138,6 +138,8 @@ pub struct WorldView {
     collision_models: BTreeMap<String, benilla_formats::CollisionMesh>,
     source_config: runtime::source_environment_config::SourceEnvironmentConfig,
     options: ViewOptions,
+    world_time: Option<WorldTime>,
+    consumed_world_time: Option<WorldTime>,
     chain: Chain,
     map_tiles: Option<MapTiles>,
     tiles: BTreeMap<(u32, u32), TileResident>,
@@ -311,6 +313,8 @@ impl WorldView {
                 ..Default::default()
             },
             options,
+            world_time: None,
+            consumed_world_time: None,
             chain,
             map_tiles,
             tiles: BTreeMap::new(),
@@ -532,7 +536,27 @@ impl WorldView {
     pub fn set_minute(&mut self, minute: u32) -> Result<()> {
         ensure!(minute < 1440, "minute must be 0..1439");
         self.options.minute = minute;
+        self.world_time = None;
         Ok(())
+    }
+    /// Consume the session's already sampled clock; this never ticks or repairs it.
+    pub fn set_world_time(&mut self, time: WorldTime) {
+        self.world_time = Some(time);
+    }
+    /// The time sample used by the latest completed light publication.
+    pub fn consumed_world_time(&self) -> Option<WorldTime> {
+        self.consumed_world_time
+    }
+    pub fn resolved_lighting(
+        &self,
+    ) -> Option<&menilla_assets::model_lighting::ResolvedModelLighting> {
+        self.last_light.as_ref()
+    }
+    pub fn environment_publication_diagnostics(&self, engine: &Engine) -> Option<Value> {
+        Some(self.atmosphere.as_ref()?.publication_diagnostics(
+            engine.scene_manager.get_scene(self.scene_handle)?,
+            &engine.assets,
+        ))
     }
     pub fn set_camera(
         &mut self,
@@ -765,6 +789,10 @@ impl WorldView {
             "actor_body_claim":format!("{:?}",self.rooms.body_claim(self.actor)),"actor_light":format!("{:?}",self.rooms.entity_light(self.actor)),
             "camera_room":self.rooms.verdict().map(|v|json!({"claim":v.claim.map(|c|json!({"placement":c.room.instance.0,"group":c.room.group,"exterior_visible":c.exterior_visible})),"liquid":format!("{:?}",v.liquid.submersion),"liquid_depth":v.liquid.depth,"eye_z":v.liquid.eye_z,"visible_groups":v.placements.iter().map(|p|p.visible.iter().filter(|v|**v).count()).sum::<usize>(),"total_groups":v.placements.iter().map(|p|p.visible.len()).sum::<usize>()})),
             "load_errors":self.stats.load_errors});
+        audit["world_time"] = self.consumed_world_time.map_or(
+            Value::Null,
+            |t| json!({"minute":t.minute,"minute_f":t.minute_f,"day":t.day,"live":t.live}),
+        );
         audit["placement_publication_profile"] = self.placement_profile();
         audit["scene_work"] = scene.map_or(Value::Null, |s|json!({
             "nodes":s.nodes.len(),"skins":s.skins.len(),"skeletons":s.skeleton_pool.len(),
@@ -807,13 +835,19 @@ impl WorldView {
         self.update_phase_times[0] = phase.elapsed();
         let phase = Instant::now();
         let camera_wow = query.eye_wow;
+        let time = self.world_time.unwrap_or(WorldTime {
+            minute: self.options.minute,
+            minute_f: self.options.minute as f32,
+            day: f64::from(self.options.minute) / 1440.,
+            live: false,
+        });
         let light = sample_model_lighting(
             &self.light_catalog,
             LightingSampleInput {
                 map: self.map_id,
                 camera_wow,
-                minute: self.options.minute,
-                minute_f: self.options.minute as f32,
+                minute: time.minute,
+                minute_f: time.minute_f,
                 submersion: verdict.liquid.submersion,
                 eye_z: camera_wow[2],
                 ghost: false,
@@ -847,12 +881,19 @@ impl WorldView {
         )?;
         self.update_phase_times[3] = phase.elapsed();
         let phase = Instant::now();
+        // Native skybox, liquid and FFX read source Time<Virtual>; weather's
+        // state reads Time<Real>. The standalone viewer keeps its free environment.
+        let animation_seconds = if self.client_external_clock {
+            self.seconds
+        } else {
+            self.wall_seconds
+        };
         if let Some(atmosphere) = &mut self.atmosphere {
             let ground = self
                 .rooms
                 .ground_query()
                 .context("source ground unavailable")?;
-            atmosphere.sync(
+            atmosphere.sync_world_time(
                 engine,
                 self.rooms
                     .prepared()
@@ -860,8 +901,9 @@ impl WorldView {
                 &verdict,
                 &self.light_catalog,
                 self.map_id,
-                self.options.minute as f32,
+                time,
                 self.wall_seconds,
+                animation_seconds,
                 dt,
                 self.origin,
                 &light,
@@ -874,6 +916,7 @@ impl WorldView {
             let color = light.sky.sky[2];
             scene.set_background_color(color[0], color[1], color[2]);
         }
+        self.consumed_world_time = Some(time);
         Ok(())
     }
 

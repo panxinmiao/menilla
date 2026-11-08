@@ -28,7 +28,7 @@
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "263035e565478c20ef3d8d8f23dd01720e71c61dd1595c9d7983a89a28f0062c",
     "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
-    "crates/menilla-world/src/lib.rs": "b8463b5b3a0e197d51a7fc3897e9dc0c6ad607254b10f5a8113dce276c9158f1",
+    "crates/menilla-world/src/lib.rs": "52744164906fa664b1e4647ee3b491faf93978105787e6659b2b1761b1981c7e",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "3977f7fd56837453c6b3f544d85eaa2343c11400a802305ba5df7ec9ea64addc",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
   },
@@ -176,5 +176,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/lib.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
   }
 }

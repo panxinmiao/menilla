@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Bounded continuation of the existing installed native presentation fixture: actual time-packet ingress, completed world publication, actor light headers, celestial scene transforms and GPU noon/night contrast at one observation point within 0.02 yards.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/game_time.rs": "a09668581eacca6925a9f0bc83d599979c7b223e13353b3ace5a2a4ebfc8d2e6",
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-world/src/lighting/mod.rs": "d62a08d4a841ad6695415029f59eef41629b522f988db1bb08aa4be903b4959a",
+    "crates/benilla-world/src/lighting/resolve.rs": "af1cf9d5e9a017c8ba3276d077ad0d18737e0b2c4fafd3c02803d08ca6df7bb1",
+    "crates/benilla-world/src/lighting/daynight.rs": "61cb00bbdfee57faaf71e490051f097fb80f15f3658b2dad9a26931700845085"
+  },
+  "source_hash_method": "SHA256 of stdout bytes from git show 63167449d89a65dfc4f62400cacb1bbf54d9f1ff:<path>; no adapted/shared working-tree file is identified as original source.",
+  "adapted": [
+    "crates/menilla-app/src/native/world_time.rs",
+    "crates/menilla-app/src/native/tests.rs"
+  ],
+  "contracts": [
+    "Eight native steps reuse the existing resident world and an observation point whose natural source follow/physics settling is bounded to 0.02 yards (about 2 cm). Each actual eye, the maximum drift and the noon/night drift are recorded; no bit-exact camera invariance is claimed and no camera state is frozen or reset. TimeSpeed, GameTimeSet, GameTimeUpdate and GameSpeedSet enter through the existing in-memory network channel. One controlled frame uses a real UiFrame delta of two seconds and a virtual render step of one thirtieth of a second, with exactly one client update, engine update and render.",
+    "Completed consumed_world_time must equal the session's immutable Net-stage publication. Original integer minutes independently sample installed Light.dbc at the actual map and camera, and the resulting ambient/diffuse/specular bands must reach the actual self material diagnostic light rows.",
+    "Noon and midnight produce actual native renderer readbacks with a bounded pixel-difference assertion. Fractional phase within one unchanged integer minute moves the real sun scene node. An actual GameSpeedSet packet restores the source minimum rate before the same-hour calendar comparison; GameTimeSet preserves its accumulated fraction. A different calendar date changes the real moon02 scene node and is checked against its source day curve.",
+    "The moon02 material retains the source black tint. The fixture observes its actual transform and does not create a visible second moon, model or voice.",
+    "The controlled stalled frame checks the actual submitted FFX phases against the existing source resolver at the actual virtual clock and rejects the real-clock phases. World/atmosphere audits retain distinct real-weather and virtual-animation times. Actual resident liquid material runtime values are checked when present; absence is an explicit evidence limit and does not create a replacement liquid/map.",
+    "An actual final TimeSpeed packet restores noon and the source minimum rate before older presentation probes continue, preserving the live session clock and independent UI/animation/environment clocks."
+  ],
+  "validation": {
+    "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop",
+    "limits": "Channels-only transport; no external realm, OS-input, physical audio-device or complete environmental-subsystem acceptance."
+  },
+  "camera_validation_scope": "Only the noon/night pixel pair requires at most 0.02 yards drift. All eight observations record actual eye positions; numeric DBC/header/celestial checks use each actual eye, including natural follow after the deliberate real-time stall. No camera state is reset or frozen.",
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "status": "validated_with_scoped_p16_gates"
+}

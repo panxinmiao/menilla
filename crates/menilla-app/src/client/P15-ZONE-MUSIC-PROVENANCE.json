@@ -19,13 +19,13 @@
     "crates/benilla-world/src/world_point.rs": "43d9a969b461a1ca1079ce9aa85313e3ecb9fd731e83956bfc2ccedd8cdf3e45"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
+    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
-    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
     "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
     "crates/menilla-app/src/native/packet_audio.rs": "1725a3cc27affe1a4661848659a23dbe75324d76f05f23cb84d8dd326d6a1eb9",
-    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
-    "crates/menilla-app/src/native/zone_audio.rs": "595b4a0f4f225377741707a0c2bf9b6a603754c0c5bf140b016475e3f7a354eb",
+    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
+    "crates/menilla-app/src/native/zone_audio.rs": "eb107e9b2b633bc254df3e9f5d537d3983ecc4ae3091db8f73ac44ec2599c141",
     "crates/menilla-app/src/native/zone_audio/installed_world.rs": "00471b4bee21885a60b61ce3af9d1bce3d51245fb9c77ca33a5b20d05b5c2751",
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
     "crates/menilla-app/src/sound/glue.rs": "084c7f70c3b3607060c74e025105c2a593569860953812f4cce8c94444295e49",
@@ -127,5 +127,16 @@
     "crates/menilla-app/src/sound/GLUE-PROVENANCE.json",
     "crates/menilla-app/src/sound/zone/PROVENANCE.json",
     "crates/menilla-world/src/presentation/actors/DESPAWN-PROVENANCE.json"
-  ]
+  ],
+  "p16_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-app/src/native/zone_audio.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  }
 }

@@ -12,6 +12,7 @@ use super::{
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
 };
+use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
@@ -19,7 +20,7 @@ use menilla_assets::{
     environment::{
         atmosphere_assets::{load_environment_assets, EnvironmentAssets},
         liquid_assets::load_liquid_assets,
-        liquid_gpu::{publish_world, PublishedLiquidWorld},
+        liquid_gpu::{publish_world, PublishedLiquidWorld, SourceLiquidMaterial},
         sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
@@ -88,7 +89,9 @@ pub struct Atmosphere {
     wind: Option<AtmosphereWind>,
     updates: u64,
     source_seconds: f64,
+    animation_seconds: f64,
     minute: f32,
+    day: f64,
     published: bool,
 }
 
@@ -154,7 +157,9 @@ impl Atmosphere {
             wind: None,
             updates: 0,
             source_seconds: 0.,
+            animation_seconds: 0.,
             minute: 720.,
+            day: 0.5,
             published: false,
         })
     }
@@ -234,13 +239,67 @@ impl Atmosphere {
         wmo_weight: f32,
         ground: &SourceGroundQuery,
     ) -> Result<()> {
+        self.sync_world_time(
+            engine,
+            env,
+            verdict,
+            catalog,
+            map,
+            WorldTime {
+                minute: minute as u32,
+                minute_f: minute,
+                day: f64::from(minute) / 1440.,
+                live: false,
+            },
+            now,
+            now,
+            dt,
+            origin,
+            light,
+            wmo_weight,
+            ground,
+        )
+    }
+
+    /// Publish the same session time sample used by model lighting. `now` is
+    /// weather's real clock; skybox, liquid and FFX use `animation_seconds`,
+    /// the native source Time<Virtual> elapsed sample, without advancing it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_world_time(
+        &mut self,
+        engine: &mut Engine,
+        env: &PreparedEnvironment,
+        verdict: &CameraVerdict,
+        catalog: &LightCatalog,
+        map: u32,
+        time: WorldTime,
+        now: f64,
+        animation_seconds: f64,
+        dt: f32,
+        origin: Vec3,
+        light: &ResolvedModelLighting,
+        wmo_weight: f32,
+        ground: &SourceGroundQuery,
+    ) -> Result<()> {
         ffx::configure_source_view(engine);
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("source atmosphere has no scene")?;
-        self.sync_scene(
-            scene, env, verdict, catalog, map, minute, now, dt, origin, light, wmo_weight, ground,
+        self.sync_scene_world_time(
+            scene,
+            env,
+            verdict,
+            catalog,
+            map,
+            time,
+            now,
+            animation_seconds,
+            dt,
+            origin,
+            light,
+            wmo_weight,
+            ground,
         )
     }
 
@@ -278,6 +337,45 @@ impl Atmosphere {
         map: u32,
         minute: f32,
         now: f64,
+        dt: f32,
+        origin: Vec3,
+        light: &ResolvedModelLighting,
+        wmo_weight: f32,
+        ground: &SourceGroundQuery,
+    ) -> Result<()> {
+        self.sync_scene_world_time(
+            scene,
+            env,
+            verdict,
+            catalog,
+            map,
+            WorldTime {
+                minute: minute as u32,
+                minute_f: minute,
+                day: f64::from(minute) / 1440.,
+                live: false,
+            },
+            now,
+            now,
+            dt,
+            origin,
+            light,
+            wmo_weight,
+            ground,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_scene_world_time(
+        &mut self,
+        scene: &mut Scene,
+        env: &PreparedEnvironment,
+        verdict: &CameraVerdict,
+        catalog: &LightCatalog,
+        map: u32,
+        time: WorldTime,
+        now: f64,
+        animation_seconds: f64,
         dt: f32,
         origin: Vec3,
         light: &ResolvedModelLighting,
@@ -332,9 +430,9 @@ impl Atmosphere {
                 submersion: verdict.liquid.submersion,
                 submerged_depth: verdict.liquid.depth,
                 camera_interior: verdict.claim.is_some(),
-                minute_f: minute,
-                day_continuous: f64::from(minute) / 1440.,
-                source_seconds: now as f32,
+                minute_f: time.minute_f,
+                day_continuous: time.day,
+                source_seconds: animation_seconds as f32,
                 delta_seconds: dt,
                 disabled: false,
                 view_projection: vp.to_cols_array_2d(),
@@ -344,7 +442,8 @@ impl Atmosphere {
                     .map(|z| z - origin.y)
             },
         );
-        self.liquid.sync(scene, now as f32, Some((verdict, abs_vp)));
+        self.liquid
+            .sync(scene, animation_seconds as f32, Some((verdict, abs_vp)));
         let wind = self.wind.unwrap_or(AtmosphereWind {
             position: origin,
             facing: Vec3::NEG_Z,
@@ -385,12 +484,14 @@ impl Atmosphere {
             light: &header,
             relative_view_projection: relative_vp.to_cols_array_2d(),
         });
-        let mut ffx_input = Self::ffx_input(Some(light), Some(verdict), now);
+        let mut ffx_input = Self::ffx_input(Some(light), Some(verdict), animation_seconds);
         ffx_input.switches = self.config.ffx;
         self.frame = ffx::frame(ffx_input);
         self.updates += 1;
         self.source_seconds = now;
-        self.minute = minute;
+        self.animation_seconds = animation_seconds;
+        self.minute = time.minute_f;
+        self.day = time.day;
         self.published = true;
         Ok(())
     }
@@ -554,11 +655,33 @@ impl Atmosphere {
         Some((composer, gamma))
     }
 
+    /// Read actual publication values, never reconstruct their clocks or curves.
+    pub fn publication_diagnostics(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+    ) -> serde_json::Value {
+        let liquid: Vec<_> = self
+            .liquid
+            .surfaces
+            .iter()
+            .filter_map(|surface| {
+                let asset = assets.materials.get(surface.material)?;
+                let material = asset.as_custom::<SourceLiquidMaterial>()?;
+                Some(serde_json::json!({"runtime":material.runtime().to_array(),
+                "visible":scene.node(surface.node).map(|node|node.visible)}))
+            })
+            .collect();
+        serde_json::json!({"celestial":self.sky.celestial.diagnostics(scene),
+            "liquid":liquid,"ffx_uniform":self.frame.uniform})
+    }
+
     pub fn audit(&self) -> serde_json::Value {
         let state = &self.weather.state;
         serde_json::json!({
             "status":if self.published {"published"} else if self.updates == 0 {"prepared"} else {"hidden"},
-            "updates":self.updates,"source_seconds":self.source_seconds,"minute":self.minute,
+            "updates":self.updates,"source_seconds":self.source_seconds,"animation_seconds":self.animation_seconds,
+            "minute":self.minute,"day":self.day,
             "published_sky_nodes":{"dome":1,"cloud":1,"skybox_parts":self.sky.skyboxes.part_count()},
             "sky_missing":self.sky_missing,"sky_paths":self.sky_paths,
             "skybox_missing_selected":self.sky.missing_skybox,
@@ -570,7 +693,8 @@ impl Atmosphere {
                 "intensity":state.intensity_a,"effect_density":state.effect_density,
                 "sky_density":state.sky_density,"quality":state.weather_density,"cut_seq":state.cut_seq},
             "weather":self.precipitation.stats(),"drift":self.drift.stats(),
-            "source_config":self.config.diagnostics(),"ffx_frames":self.ffx.submitted_frames()
+            "source_config":self.config.diagnostics(),"ffx_frames":self.ffx.submitted_frames(),
+            "ffx_uniform":self.frame.uniform
         })
     }
 }
