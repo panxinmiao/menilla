@@ -37,7 +37,7 @@
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a",
     "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/world/mod.rs": "c700ee6afb4adc26e7a53462178bce3b718f28b827ff594cb810b6c2c397ea8f",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/camera.rs": "83861a42bcaf40e7041f6e71c816d7ec487feee241cae2448dde91cd6830b24b",
     "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d",
     "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c",

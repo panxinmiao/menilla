@@ -22,7 +22,7 @@
   "source_hash_method": "Original fixed631 git-show blobs, LF-normalized; hashes do not upgrade unported source families.",
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/glue_scene.rs": "6fe53c197f99b991451c70655cbb96e30ec940a2f6154ae89d4579fe3ebc3be2",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/portraits.rs": "a7a2f55ed5c3d99d9bc2f743556910a2a6fb788d965db8ef22830cc4a5459287",
     "crates/menilla-app/src/native/tests/streaming.rs": "40a3ae7a0fc140bf0cd52fe5a56d3f6d0e5f24a99fcf5bc35b3630d7e499a139",
     "crates/menilla-assets/src/lib.rs": "ac74991ac416479dcabe710c3fc5b3692a856a44d3a83bb7718e399911d7069b",
@@ -48,7 +48,7 @@
     "UPSTREAM.json": "fd0071bbff14d060e826c4ee616b8748cfa53bee480176fdd5cdfbe9c0eea5ea",
     "crates/menilla-app/Cargo.toml": "c12509e14da9398ffa1b1648c0d8ff40ad1df1fcfcdac351ffc31a5364152e23",
     "crates/menilla-app/src/client/glue_scene.rs": "6fe53c197f99b991451c70655cbb96e30ec940a2f6154ae89d4579fe3ebc3be2",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/portraits.rs": "a7a2f55ed5c3d99d9bc2f743556910a2a6fb788d965db8ef22830cc4a5459287",
     "crates/menilla-app/src/native/tests/streaming.rs": "40a3ae7a0fc140bf0cd52fe5a56d3f6d0e5f24a99fcf5bc35b3630d7e499a139",
     "crates/menilla-assets/src/lib.rs": "ac74991ac416479dcabe710c3fc5b3692a856a44d3a83bb7718e399911d7069b",

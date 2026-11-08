@@ -157,7 +157,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         std::env::set_var("WOW_NOSOUND", "1");
     }
     println!(
-        "menilla {} {} 路 native Myth client 路 shared source {}",
+        "menilla {} {} · native Myth client · shared source {}",
         build.version,
         build.short,
         &menilla_assets::upstream_revision()[..8]
@@ -208,7 +208,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         .set(options)
         .map_err(|_| anyhow::anyhow!("client already running"))?;
     App::new()
-        .with_title("menilla 路 Myth WoW client")
+        .with_title("menilla · Myth WoW client")
         .with_inner_size(size.0, size.1)
         .with_max_frame_delta(Duration::from_millis(250))
         .run::<NativeClient>()?;

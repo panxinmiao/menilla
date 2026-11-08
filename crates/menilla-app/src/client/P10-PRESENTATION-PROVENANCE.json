@@ -68,7 +68,7 @@
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",

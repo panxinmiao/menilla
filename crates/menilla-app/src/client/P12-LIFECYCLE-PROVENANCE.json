@@ -45,7 +45,7 @@
     "crates/menilla-app/src/native/death_loot/tests.rs": "e569823af04f9b8bfd2d2a818d134280222c314464884900fd3a8dae6d14b230",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/objects/retiring.rs": "2252a0e6dc0222843995c41e21c696d2bc554b26ec5a4a67b3190b51a0b893d1",
     "crates/menilla-app/src/native/pointer.rs": "9c30d5d3c5949fd4838c4ed61ed7c568fb605714e34dd4bdc3f78e6507092bf1",

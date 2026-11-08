@@ -44,7 +44,7 @@
     "crates/menilla-app/src/native/hard_landing.rs": "f1758f5cd88ee71acb4d8823fb7d989cce6057e64b42d817ff6bb785df5d6edc",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/model_events.rs": "9f19e181c9e4c880f8904717e80bebb45cced31b9c33e5eb761a3420e054a7a1",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/objects/retiring.rs": "2252a0e6dc0222843995c41e21c696d2bc554b26ec5a4a67b3190b51a0b893d1",

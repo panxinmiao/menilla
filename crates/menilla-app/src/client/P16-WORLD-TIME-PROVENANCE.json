@@ -22,7 +22,7 @@
     "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
     "crates/menilla-app/src/client/world_time_tests.rs": "e4235782985416479096e96d3e466dfaf47bc4ae49f86c263c718d3e9591825a",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/world_time.rs": "f27375cf94ba39215fb96723b3f6d8402608ba45ee9f64e3bd2cac62200c933e",
     "crates/menilla-app/src/native/zone_audio.rs": "eb107e9b2b633bc254df3e9f5d537d3983ecc4ae3091db8f73ac44ec2599c141",

@@ -36,7 +36,7 @@
     "crates/menilla-app/src/native/creature_audio.rs": "4d628c6e88c151c078ce468333c3fbc0339639b4af9dc4555688e3cfa687f814",
     "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
     "crates/menilla-app/src/native/melee_audio.rs": "e493f86e123181568c94e23f2f4dbb8ce7716bc30bed9d0217a2bb7180763e13",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/model_events.rs": "9f19e181c9e4c880f8904717e80bebb45cced31b9c33e5eb761a3420e054a7a1",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/packet_audio.rs": "1725a3cc27affe1a4661848659a23dbe75324d76f05f23cb84d8dd326d6a1eb9",

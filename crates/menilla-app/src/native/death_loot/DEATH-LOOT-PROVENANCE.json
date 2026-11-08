@@ -29,7 +29,7 @@
     "crates/menilla-app/src/native/death_loot.rs": "df3cad53034f6138d5c14ea46f658bda8cd03f6f92df0be5897d1eb6c60e5317",
     "crates/menilla-app/src/native/death_loot/tests.rs": "e569823af04f9b8bfd2d2a818d134280222c314464884900fd3a8dae6d14b230",
     "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-assets/src/source_creature_animation/mod.rs": "20e7b37df27b09f169f50b0158ff9534b52c5f359c647788f0b9ddb089e3a72d",

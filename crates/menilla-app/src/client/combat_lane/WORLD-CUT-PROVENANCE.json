@@ -16,7 +16,7 @@
     "crates/menilla-app/src/client/combat_lane.rs": "fda354a2ab496b3680bee5d3d30af0bc2dc12fc9d3473a73091ada36d1a22e1d",
     "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "15f995d63e879456811180240d2497caa703dbb8fda80f2563ca16afa438d36a",
     "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
-    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
+    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
     "crates/menilla-app/src/native/combat_fx.rs": "08032c91db05c18a97c0a091ad0c8ed3729f655cbcb785b893173754dd3d9f16",
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17"
