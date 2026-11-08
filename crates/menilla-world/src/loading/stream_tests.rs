@@ -3,6 +3,107 @@ use super::*;
 use crate::runtime::camera::CameraCollision;
 use menilla_movement::{BodyAudience, BodyGeometry, BodyShape, Capsule};
 
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; real GO WMO source retirement, no socket/account"]
+fn installed_go_wmo_source_lease_survives_retirement_and_cached_recreation() {
+    use crate::presentation::actors::{ActorChange, ActorInput};
+    use benilla_protocol::{EntityKind, ObjectFields};
+    let data = std::env::var_os("MYTH_WOW_DATA")
+        .map(PathBuf::from)
+        .or_else(benilla_formats::wow_data)
+        .expect("set MYTH_WOW_DATA");
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    let catalog = benilla_formats::load_gameobject_catalog(&mut view.chain).unwrap();
+    let mut candidates = catalog
+        .iter()
+        .filter(|(_, path)| path.to_ascii_lowercase().ends_with(".wmo"))
+        .filter(|(_, path)| !view.wmo_sources.contains_key(&path.to_ascii_lowercase()))
+        .map(|(display, path)| (display, path.to_owned()))
+        .collect::<Vec<_>>();
+    candidates.sort_by_key(|(display, _)| *display);
+    let (display, path) = candidates
+        .into_iter()
+        .find(|(_, path)| {
+            menilla_assets::scene::PreparedWmo::read_permissive(&mut view.chain, path)
+                .is_ok_and(|source| !source.physical.is_empty() && !source.camera.is_empty())
+        })
+        .expect("installed GO WMO with actual physical and camera faces outside the static residency");
+    let raw_key = path.to_ascii_lowercase();
+    let guid = 0xf110_0000_0000_0043;
+    let fields = ObjectFields::from_pairs(&[(2, 0x21), (4, 1f32.to_bits()), (8, display), (14, 1)]);
+    let mut at = view.options.anchor_wow;
+    at[2] += 200.;
+    let create = |view: &mut WorldView, engine: &mut Engine| {
+        view.observe_client_actor(
+            engine,
+            ActorInput {
+                guid,
+                kind: EntityKind::GameObject,
+                fields: &fields,
+                position_wow: at,
+                orientation: 0.,
+            },
+            ActorChange::Create,
+        )
+        .unwrap();
+        assert!(view.client_actor_root(guid).is_some());
+    };
+    create(&mut view, &mut engine);
+    let model_key = view.client_actors.actors[&guid].model_key.clone().unwrap();
+    assert_ne!(model_key, raw_key);
+    assert!(view.wmo_sources.contains_key(&raw_key));
+    assert!(!view.client_pick_ready());
+    engine.update(0.);
+    let first = collision_snapshot(&mut view, &engine);
+    assert!(view.client_pick_ready());
+    assert!(view.collision_models.contains_key(&raw_key));
+    let mut stream = ClientWorldStream::new(&view);
+    let collect = |stream: &mut ClientWorldStream, view: &mut WorldView| {
+        for _ in 0..20 {
+            if stream.collect.is_empty() {
+                return;
+            }
+            stream.collect_unused(view, Instant::now()).unwrap();
+        }
+        assert!(stream.collect.is_empty(), "actual retirement queue must process the source keys");
+    };
+    stream.collect.extend([model_key.clone(), raw_key.clone()]);
+    collect(&mut stream, &mut view);
+    assert!(view.models.contains_key(&model_key));
+    assert!(view.wmo_sources.contains_key(&raw_key), "a live GO holds its raw WMO source as well as its display key");
+    assert!(view.remove_client_actor(&mut engine, guid));
+    view.client_collision_geometry(&engine).unwrap();
+    stream.collect.extend([model_key.clone(), raw_key.clone()]);
+    collect(&mut stream, &mut view);
+    assert!(!view.models.contains_key(&model_key));
+    assert!(!view.wmo_sources.contains_key(&raw_key));
+    assert!(view.collision_models.contains_key(&raw_key), "the retained physical cache reproduces the live failure branch");
+    // The completed actor preparation remains cached after source retirement.
+    // Its next actual visual attachment must re-seat camera and physical faces
+    // before the new collision epoch can be published, even with an old hull.
+    create(&mut view, &mut engine);
+    assert!(view.wmo_sources.contains_key(&raw_key));
+    assert!(!view.client_pick_ready());
+    engine.update(0.);
+    let recreated = collision_snapshot(&mut view, &engine);
+    recreated.same_as(&first, "GO WMO cached reattachment after actual source retirement");
+    assert!(view.client_pick_ready());
+    eprintln!("[go-wmo-source-lease] {}", serde_json::json!({"display":display,"source":path,
+        "live_source_retained":true,"unused_source_retired":true,"old_physical_hull_retained":true,
+        "cached_visual_and_camera_republished_together":true,"body_camera_queries_equal":true}));
+    view.unload(&mut engine);
+}
+
 struct RenderInputs {
     frame: Vec<u8>,
     probes: Vec<u8>,

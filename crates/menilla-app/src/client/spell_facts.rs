@@ -40,6 +40,7 @@ pub(crate) struct ActualFacts<'a> {
     pub actions: &'a actions::Actions,
     pub items: &'a CastingInventory,
     pub controller: &'a RefCell<SelfController>,
+    pub sheaths: &'a super::sheath::Sheaths,
     pub cvars: &'a Cvars,
     pub game_time: &'a GameTime,
     pub outdoors: Option<bool>,
@@ -60,6 +61,7 @@ impl<'a> ActualFacts<'a> {
             actions: &state.action_state,
             items: &state.casting_items,
             controller: state.controller.as_ref(),
+            sheaths: &state.sheaths,
             cvars: &state.cvars,
             game_time: &state.game_time,
             outdoors: state.caster_outdoors,
@@ -321,7 +323,9 @@ impl<'a> ActualFacts<'a> {
                 guid: Some(guid),
                 active: true,
                 stand_state: controller.stand_state(player.unit_stand_state()),
-                sheathe_state: player.unit_sheath_state().unwrap_or(0),
+                sheathe_state: self
+                    .sheaths
+                    .state(guid, player.unit_sheath_state().unwrap_or(0)),
                 move_flags: controller.spell_move_flags(self.objects),
                 daytime: self.game_time.is_daytime(),
                 outdoors: self.outdoors.unwrap_or(true),

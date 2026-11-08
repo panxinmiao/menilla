@@ -4,8 +4,130 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
 use benilla_formats::ChatChannelsCatalog;
-use benilla_ui::script::{ChatTypeColor, ChatWindowLook, ScriptValue, UiScript, MESSAGE_GROUPS};
+use benilla_ui::script::{ChatTypeColor, ChatWindowLook, MESSAGE_GROUPS, ScriptValue, UiScript};
 use std::time::{Duration, Instant};
+
+#[cfg(test)]
+#[path = "chat_send_tests.rs"]
+mod send_tests;
+
+impl super::ClientHost {
+    /// Pinned ui_chat/input/send: the ordinary, sober send path inside its VM call.
+    /// AFK/DND echo/mirror and drunk speech still require their separate source owners.
+    pub(super) fn send_chat_here(
+        &mut self,
+        script: &mut UiScript,
+        mut send: benilla_ui::script::ChatSend,
+    ) -> bool {
+        use menilla_session::{ChatKind as K, ClientCommand};
+        let mut kind = match send.chat_type.as_str() {
+            "SAY" => K::Say,
+            "YELL" => K::Yell,
+            "EMOTE" => K::Emote,
+            "WHISPER" => K::Whisper,
+            "PARTY" => K::Party,
+            "RAID" => K::Raid,
+            "RAID_WARNING" => K::RaidWarning,
+            "GUILD" => K::Guild,
+            "OFFICER" => K::Officer,
+            "BATTLEGROUND" => K::Battleground,
+            "CHANNEL" => K::Channel,
+            _ => return false,
+        };
+        let refused = match kind {
+            K::Party if !send.group.in_party => Some("ERR_NOT_IN_GROUP"),
+            K::Raid | K::RaidWarning | K::Battleground if send.group.raid_members == 0 => {
+                Some("ERR_NOT_IN_RAID")
+            }
+            K::RaidWarning if !send.group.leads_or_assists => Some("ERR_NOT_LEADER"),
+            _ => None,
+        };
+        if let Some(key) = refused {
+            super::host::display_key(script, &self.shared, key);
+            script.signal_point(self);
+            return true;
+        }
+        if kind == K::Raid && send.group.leads {
+            kind = K::RaidLeader;
+        }
+        if kind == K::Battleground && send.group.leads {
+            kind = K::BattlegroundLeader;
+        }
+        if kind == K::Channel {
+            send.target = send
+                .target
+                .as_deref()
+                .and_then(|target| script.chat_channel_target(target));
+            if send.target.is_none() {
+                return true;
+            }
+        }
+        let (dead, unsupported_policy) = {
+            let shared = self.shared.borrow();
+            let own = shared
+                .objects
+                .active_player()
+                .and_then(|guid| shared.objects.object(guid));
+            (
+                own.is_some_and(|r| r.fields.is_dead_or_ghost()),
+                own.is_some_and(|r| {
+                    r.fields.player_drunk_byte().unwrap_or(0) != 0
+                        || (r.fields.player_flags() & 0x2 != 0
+                            && script.cvar_int("autoClearAFK").is_none_or(|v| v != 0))
+                }),
+            )
+        };
+        if unsupported_policy {
+            return false;
+        }
+        if dead && matches!(kind, K::Say | K::Yell | K::Emote) {
+            super::host::display_key(script, &self.shared, "ERR_CHAT_WHILE_DEAD");
+            script.signal_point(self);
+            return true;
+        }
+        {
+            let mut shared = self.shared.borrow_mut();
+            let commands = shared.commands.clone();
+            shared.tutorials.apply(
+                benilla_ui::script::TutorialCall::Flag(super::tutorial::id::CHATTING),
+                &commands,
+            );
+        }
+        let mut text = benilla_ui::script::expand_target_tokens(&send.text, || {
+            let shared = self.shared.borrow();
+            let not_found = || script.global_text("TARGET_TOKEN_NOT_FOUND");
+            let Some(guid) = shared.selection.guid.filter(|&guid| guid != 0) else {
+                return not_found();
+            };
+            if let Some(unit) = shared.objects.object(guid).filter(|r| r.is_unit()) {
+                shared
+                    .names
+                    .resolve_unit(
+                        guid,
+                        Some(&unit.fields),
+                        super::query_cache::Ask::New(&shared.commands),
+                    )
+                    .map_or_else(|| script.unknown_object_text(), str::to_owned)
+            } else {
+                shared
+                    .names
+                    .resolve_player(guid, super::query_cache::Ask::Read)
+                    .map_or_else(not_found, str::to_owned)
+            }
+        });
+        if benilla_ui::script::validate_escapes(&mut text).is_err() {
+            script.raise_in_call(benilla_ui::script::INVALID_ESCAPE);
+            return true;
+        }
+        let _ = self.shared.borrow().commands.send(ClientCommand::Chat {
+            kind,
+            target: send.target,
+            text,
+            language: send.language,
+        });
+        true
+    }
+}
 
 /// A pending account-data section is different from a settled missing file.
 /// A state-less host may pass `Settled(None)`; configured persistence must wait
@@ -236,11 +358,7 @@ impl Reader {
 }
 
 fn zone_bit(id: u32) -> u32 {
-    if id == 0 || id > 32 {
-        0
-    } else {
-        1 << (id - 1)
-    }
+    if id == 0 || id > 32 { 0 } else { 1 << (id - 1) }
 }
 
 const HEADER: &str = "\
@@ -593,9 +711,11 @@ mod tests {
     fn pending_section_neither_initializes_windows_nor_writes_lua_changes() {
         let mut s = script();
         let mut reader = Reader::default();
-        assert!(reader
-            .register(&mut s, "Realm", "Character", Section::Pending, &catalog())
-            .is_none());
+        assert!(
+            reader
+                .register(&mut s, "Realm", "Character", Section::Pending, &catalog())
+                .is_none()
+        );
         assert!(reader.is_pending());
         assert!(!reader.is_restored());
         assert_eq!(s.eval::<usize>("return table.getn(chat_trace)").unwrap(), 0);
@@ -608,7 +728,9 @@ mod tests {
                 .is_none(),
             "an unread character section must not be overwritten with boot/Lua state"
         );
-        let text=format!("{WRITER_GENERATION}\nADDEDVERSION 2\nZONECHANNELS 1\nWINDOW 1\nNAME Stored\nCOLOR 7 11 13 17\nEND\n");
+        let text = format!(
+            "{WRITER_GENERATION}\nADDEDVERSION 2\nZONECHANNELS 1\nWINDOW 1\nNAME Stored\nCOLOR 7 11 13 17\nEND\n"
+        );
         let facts = reader.settled(&mut s, Some(&text), &catalog()).unwrap();
         assert_eq!(
             facts.zone_mask, 1,
@@ -660,15 +782,17 @@ mod tests {
             s.chat_colors().len() + 1,
             "the loader fires one color event for every registry entry, file or no file"
         );
-        assert!(reader
-            .register(
-                &mut s,
-                "Realm",
-                "Character",
-                Section::Settled(None),
-                &catalog()
-            )
-            .is_none());
+        assert!(
+            reader
+                .register(
+                    &mut s,
+                    "Realm",
+                    "Character",
+                    Section::Settled(None),
+                    &catalog()
+                )
+                .is_none()
+        );
         assert_eq!(
             s.eval::<usize>("return table.getn(chat_trace)").unwrap(),
             count

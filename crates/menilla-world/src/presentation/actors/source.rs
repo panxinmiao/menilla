@@ -36,12 +36,16 @@ pub(super) struct Request {
     path: String,
     skins: [Option<String>; 3],
     appearance: Option<ClientAppearanceRequest>,
+    held: Option<[VirtualItem; 3]>,
+    sheath: u8,
     kind: EntityKind,
     display: Option<menilla_assets::UnitDisplayFacts>,
 }
 pub(super) struct PreparedModel {
     pub decoded: Arc<DecodedModel>,
     pub ancillary: Option<PreparedAncillary>,
+    /// A WMO's visual, physical and camera faces share one completed source.
+    pub wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
 }
 pub(super) struct PreparedAncillary {
     pub effects: crate::effects::PreparedModelEffects,
@@ -153,6 +157,14 @@ pub(super) fn desired(
                             };
                             look.show_helmet = !input.fields.player_hides_helm();
                             look.show_cloak = !input.fields.player_hides_cloak();
+                            look.enchants = std::array::from_fn(|hand| {
+                                std::array::from_fn(|slot| {
+                                    input
+                                        .fields
+                                        .player_visible_item_enchant(15 + hand as u8, slot as u8)
+                                        .unwrap_or(0)
+                                })
+                            });
                         }
                         EntityKind::Corpse => {
                             for slot in 0..19 {
@@ -193,8 +205,15 @@ pub(super) fn desired(
         }
         _ => return Ok(Desired::Empty),
     };
+    let held = (request.is_none() && input.kind == EntityKind::Unit)
+        .then(|| std::array::from_fn(|slot| virtual_item(input.fields, slot as u8)));
     let candidate = request.as_ref().map_or_else(
-        || format!("client-object:{display}:{path}"),
+        || {
+            held.map_or_else(
+                || format!("client-object:{display}:{path}"),
+                |held| format!("client-object:{display}:{path}:{held:?}"),
+            )
+        },
         |request| format!("client:{display}:{}", client::key(&path, request)),
     );
     if let Some(prepared) = cache.get(&candidate) {
@@ -208,6 +227,8 @@ pub(super) fn desired(
         path,
         skins,
         appearance: request,
+        held,
+        sheath: input.fields.unit_sheath_state().unwrap_or(0),
         kind: input.kind,
         display: matches!(input.kind, EntityKind::Unit | EntityKind::Player).then(|| {
             menilla_assets::UnitDisplayFacts {
@@ -226,6 +247,11 @@ pub(super) fn prepare(
 ) -> Result<Arc<PreparedModel>> {
     let path = &request.path;
     let skins = &request.skins;
+    let wmo = path
+        .to_ascii_lowercase()
+        .ends_with(".wmo")
+        .then(|| menilla_assets::scene::PreparedWmo::read_permissive(chain, path).map(Arc::new))
+        .transpose()?;
     let mut decoded = if let Some(appearance) = &request.appearance {
         let appearance = client::prepare(chain, path, appearance)?;
         Arc::unwrap_or_clone(appearance.decoded)
@@ -234,18 +260,37 @@ pub(super) fn prepare(
         let bytes = chain.read(&file)?;
         let source = menilla_assets::model_prepare::M2Source::read(&bytes)?;
         let directory = file.rsplit_once('\\').map_or("", |(dir, _)| dir);
-        let meshes = benilla_formats::parse_m2_render_submeshes(&bytes, directory, skins)?;
+        let mut meshes = benilla_formats::parse_m2_render_submeshes(&bytes, directory, skins)?;
+        let body_batches = (0..meshes.len()).collect::<Vec<_>>();
+        let attached = if let Some(held) = request.held {
+            menilla_assets::appearance::virtual_items::append_source_slots(
+                chain,
+                &bytes,
+                held,
+                request.sheath,
+                &mut meshes,
+            )?
+        } else {
+            vec![]
+        };
         let mut model = if source.skeleton.bones.is_empty() {
             menilla_assets::decode_model(chain, path, skins, false)?
         } else {
             let aliases = source.alias("idle", 0).into_iter().collect::<Vec<_>>();
             source.decode(chain, path, &bytes, &meshes, &HashMap::new(), &aliases)?
         };
+        if request.held.is_some() {
+            model.metadata["appearance"] = serde_json::json!({"source":"canonical UNIT_VIRTUAL_ITEM slots","body_batches":body_batches,
+                "attachments":attached,"sheath":request.sheath});
+            menilla_assets::appearance::preserve_equipment_palettes(chain, &mut model)?;
+        }
         // Preserve source emitter/bounds/light metadata through ordinary publication.
         if model.source_info.is_none() {
             model.source_info = Some(Arc::new(menilla_assets::ModelSourceInfo::from_m2(&bytes)?));
         }
         model
+    } else if let Some(wmo) = &wmo {
+        wmo.decode_model(chain)?
     } else {
         menilla_assets::decode_model(chain, path, skins, false)?
     };
@@ -283,6 +328,7 @@ pub(super) fn prepare(
     Ok(Arc::new(PreparedModel {
         decoded: Arc::new(decoded),
         ancillary,
+        wmo,
     }))
 }
 pub(super) fn cache(

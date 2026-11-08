@@ -1,0 +1,24 @@
+{
+  "upstream": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "sources": [
+    "crates/benilla-app/src/script_calls/engine.rs::send_chat",
+    "crates/benilla-app/src/ui_chat/input/send.rs",
+    "crates/benilla-ui/src/script/chat_send.rs",
+    "crates/benilla-ui/src/script/channel.rs"
+  ],
+  "native_binding": "ScriptCall::SendChat runs inside the source VM call, through the existing ClientCommand::Chat and WorldWriter::send_message_chat pipeline. The VM owns argument/type/language validation; None language remains the writer's actual character language. The adapter retains group/leader/dead gates, tutorial-before-chat ordering, target-token expansion and escape validation. Channel numbers resolve only to the existing confirmed-slot mirror; no guessed channel or target is substituted.",
+  "shared_source_extension": {
+    "path": "crates/benilla-ui/src/script/channel.rs",
+    "api": "UiScript::chat_channel_target(&self, target: &str) -> Option<String>",
+    "reason": "The Myth CallHost needs to reuse the confirmed channel-slot parser without re-entering Lua from an active SendChatMessage callback. The existing public API supplied a mirror setter and the pure parser, but no read access. This read-only method delegates to the unchanged channel_send_target over that same mirror; existing Lua binding semantics and schemas are unchanged."
+  },
+  "not_claimed": [
+    "AFK/DND local echo and optimistic AFK mirror, automatic AFK clear, drunk/profanity speech: these still need their source owners and remain explicitly unbound",
+    "Full incoming chat feed, channel join/leave lifecycle, complete language-list/default-language producers, chat logging or all chat UI parity",
+    "Any interpersonal chat sent during validation"
+  ],
+  "validation": {
+    "test": "client::chat::send_tests::installed_chat_send_reaches_wire_in_call_order_with_resolved_fields",
+    "scope": "One original FrameXML/DBC fixture with MemoryNet only. SAY GM self-command, WHISPER explicit parsed language/target, CHANNEL number-to-confirmed-name and an unjoined slot, interleaved with RandomRoll. Lua checkpoints observe the queued packets before its next statement."
+  }
+}

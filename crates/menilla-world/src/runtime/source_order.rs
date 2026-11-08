@@ -2,7 +2,7 @@
 //! and ribbons keep their existing far/near passes; this is not cross-kind FX
 //! interleaving. Each view computes its own distances without changing clocks.
 use super::source_zfill::DepthPrimes;
-use benilla_formats::{transparent_cmp, BatchOrder, TransparentElement};
+use benilla_formats::{BatchOrder, TransparentElement, transparent_cmp};
 use menilla_assets::source_order_metadata::{Batch, Bindings};
 use myth::{
     prelude::*,
@@ -11,13 +11,16 @@ use myth::{
 use std::{
     collections::{HashMap, HashSet},
     sync::atomic::Ordering,
+    time::Duration,
 };
+use web_time::Instant;
 
 #[derive(Default)]
 pub struct SourceOrder {
     no_depth_fill: bool,
     primes: DepthPrimes,
     last: Vec<(NodeHandle, bool)>,
+    phase_times: [Duration; 5],
 }
 #[derive(Clone, Copy)]
 struct Key {
@@ -42,6 +45,15 @@ impl Key {
     }
 }
 impl SourceOrder {
+    pub fn timings(&self) -> Option<[(&'static str, Duration); 5]> {
+        profile_order().then_some([
+            ("source_order_collect", self.phase_times[0]),
+            ("source_order_depth_primes", self.phase_times[1]),
+            ("source_order_flush", self.phase_times[2]),
+            ("source_order_keys", self.phase_times[3]),
+            ("source_order_sort", self.phase_times[4]),
+        ])
+    }
     pub fn preview() -> Self {
         Self {
             no_depth_fill: true,
@@ -61,6 +73,8 @@ impl SourceOrder {
         assets: &AssetServer,
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
+        self.phase_times = [Duration::ZERO; 5];
+        let mut probe = profile_order().then(Instant::now);
         let mut entries = Vec::<(NodeHandle, Option<NodeHandle>, Batch)>::new();
         let mut no_fill_roots = HashSet::new();
         for source in scene
@@ -80,12 +94,15 @@ impl SourceOrder {
                 (source.root, parent, b)
             }));
         }
+        record_phase(&mut probe, &mut self.phase_times[0]);
         let batches: Vec<_> = entries.iter().map(|(_, _, b)| *b).collect();
         self.primes
             .sync(scene, assets, &batches, !self.no_depth_fill);
+        record_phase(&mut probe, &mut self.phase_times[1]);
         // Flush late billboard/attachment transforms and new twins without
         // advancing simulation, source curves, material clocks or events.
         scene.flush_render_state();
+        record_phase(&mut probe, &mut self.phase_times[2]);
         let parents: HashMap<_, _> = entries
             .iter()
             .map(|(root, parent, _)| (*root, *parent))
@@ -94,11 +111,7 @@ impl SourceOrder {
         let view = camera_world.inverse();
         let squared = |p: Vec3| {
             let d = p.distance_squared(eye);
-            if d.is_nan() {
-                0.
-            } else {
-                d
-            }
+            if d.is_nan() { 0. } else { d }
         };
         let mut keys = Vec::new();
         for (root, parent, batch) in entries {
@@ -114,6 +127,11 @@ impl SourceOrder {
             .map(|source| {
                 let (node, copy) = source?;
                 let draw = scene.mesh(node)?;
+                // The source orders the view's live Transparent3d phase. Keep
+                // every parent's metadata, but never inspect a hidden leaf's material.
+                if !draw.visible || !scene.node(node)?.visible {
+                    return None;
+                }
                 let material = assets.materials.get(draw.material)?;
                 if !matches!(
                     material.settings().alpha_mode,
@@ -190,13 +208,14 @@ impl SourceOrder {
                 });
             }
         }
+        record_phase(&mut probe, &mut self.phase_times[3]);
         keys.sort_by(|a, b| {
             a.band
                 .total_cmp(&b.band)
                 .then_with(|| transparent_cmp(&a.element(), &b.element()))
         });
         self.last = keys.iter().map(|k| (k.draw.node, k.fill_copy)).collect();
-        TransparentOrderCohort::new(
+        let cohort = TransparentOrderCohort::new(
             scene.id(),
             keys.into_iter()
                 .map(|key| TransparentOrderEntry {
@@ -205,7 +224,21 @@ impl SourceOrder {
                 })
                 .collect(),
         )
-        .expect("finite source view and distinct M2 mesh leaves")
+        .expect("finite source view and distinct M2 mesh leaves");
+        record_phase(&mut probe, &mut self.phase_times[4]);
+        cohort
+    }
+}
+
+fn profile_order() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MENILLA_PROFILE").as_deref() == Ok("1"))
+}
+fn record_phase(probe: &mut Option<Instant>, elapsed: &mut Duration) {
+    if let Some(started) = probe {
+        let now = Instant::now();
+        *elapsed = now.duration_since(*started);
+        *started = now;
     }
 }
 

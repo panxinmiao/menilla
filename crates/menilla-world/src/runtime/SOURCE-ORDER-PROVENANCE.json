@@ -13,20 +13,21 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476",
-    "crates/menilla-assets/src/model.rs": "990f37f415a8638a51222e2d745d41e369542ec81545014edcb2d7c909070665",
-    "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
+    "crates/menilla-assets/src/model.rs": "e944daaf7de70066851c5d170a7d4d0670f09f27633f654398d886fadb8cc36b",
+    "crates/menilla-assets/src/model_runtime.rs": "76d7389f1f4ebc500c0bb09b8b95b4a1fe12858cdfb07b243f87b3f986c9ac4f",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
-    "crates/menilla-assets/src/appearance/equipment.rs": "ec7081982611ca4101711fa5ef020603736e0dc1b747fa4094daebe4a649b47e",
-    "crates/menilla-world/src/runtime/source_order.rs": "b185e4ec2c36218e6ff8d7371ba5a455d933395dfcc2ff9c79e631ba2f2e878b",
-    "crates/menilla-world/src/runtime/source_zfill.rs": "b8a624be969b1e63c658c5c69a02726f42be2d9fb8157e7f1c64373a0789658d",
+    "crates/menilla-assets/src/appearance/equipment.rs": "75bfa20ff8e0de7176e422f4bbe66c694d4567c59b0a8d5c1de6dfaa0d621aa9",
+    "crates/menilla-world/src/runtime/source_order.rs": "5f3ac767d76611ad6181b4b6cb4f4a128e67fdcb3885be4dffe132d70aaf19e9",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "a19e10ebcd9f8499e69106700dae094a94c64c341de0ebc756d603ea9c999afd",
     "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "14b7b5f7f0faec993173b59104ff0dff69f4f1fbdc82db56ca1ac4a3f24bdad9",
-    "crates/menilla-world/src/atmosphere.rs": "035d6233365d34267f1ba2603f8c5ec31f7ca2af47dc27829f6c35d4bb3b1b31",
+    "crates/menilla-world/src/atmosphere.rs": "5d561d3aa750c1b04eafa04b0cbf34e179d0f2f6684440953fe892b6f963af87",
     "crates/menilla-world/src/presentation/preview.rs": "8a087738f14f269ddc7821e4aac7de6482ffc11637675231b0950696210b66d6",
     "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af"
   },
   "behavior": [
     "Use the unchanged benilla-formats BatchOrder/transparent_cmp, including signed planes, fill-copy priority, shader, squared batch/instance distance, fixed instance key, layer and opaque-tail keys. Preserve source band comparison and stable depth head-merge with ordinary accepted scene draws.",
     "Capture each instantiated batch leaf rather than its shared material. Generic Myth ordering matches generational node, geometry and material only after source acceptance. The cohort cannot admit dead, hidden or stale-identity draws; each rendering view owns its own cohort.",
+    "Reject a same-view leaf whose actual mesh.visible or node.visible is false before opening its material, both for keys and depth-prime admission. This follows Myth's actual render extraction predicate and pinned order_m2_transparents over the view's accepted Transparent3d phase. Keep the complete parent/root metadata map, stale-twin cleanup and live material checks for accepted leaves; add no frustum, distance, alpha-threshold, comparator, culling or clock change.",
     "Ordinary M2 batches use source band zero, replacing the former batch-index float bias. WMO batch biases and source sky bands retain their separate law.",
     "Retain compact prepared-appearance attachment ranges in PublishedModel so equipment retains its own instance ID while sharing its parent origin key. Move an attached batch authored centre with the same bind-mesh translation as its vertices.",
     "Under depth fill use the parent instance origin key and f32::MAX batch depth for authored depth writers. Preview views use each batch centre and create no depth copies. Like the pinned upstream adapter, centres are bind-pose points transformed by their batch frame, not independently resampled centre-bone poses. Myth native leaves retain full model-local skinned vertices, so no billboard pivot is subtracted unless the actual representation was rebased.",
@@ -104,5 +105,8 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "p20_composition_delta": {
+    "engine_revision": "819c8504531550be2ea0805075b69a2a24945240"
   }
 }

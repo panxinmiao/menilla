@@ -238,6 +238,8 @@ pub struct PublishedModel {
     /// Preserved source definitions. The viewer has not connected their simulation/draw yet.
     pub particle_emitters: Arc<[benilla_formats::ParticleEmitterDef]>,
     pub ribbon_emitters: Arc<[benilla_formats::RibbonEmitterDef]>,
+    /// Independent worn-model FX owners retain their own source model/attachment records.
+    pub equipment_attachments: Arc<[serde_json::Value]>,
     pub(super) materials: Vec<(MaterialHandle, Arc<RenderSubmesh>)>,
     source_batches: Vec<Arc<RenderSubmesh>>,
     pub(super) source_order_ranges: Vec<std::ops::Range<usize>>,
@@ -248,6 +250,12 @@ pub struct PublishedModel {
 }
 
 impl PublishedModel {
+    pub fn source_bone_pivot(&self, index: usize) -> Option<Vec3> {
+        self.skeleton
+            .bones
+            .get(index)
+            .map(|bone| crate::wow_to_myth(bone.pivot))
+    }
     /// Reuse the positively decoded model skeleton/bounds for static source
     /// lights. Only the raw light records still need reading from these bytes.
     pub fn source_light_input(
@@ -1240,6 +1248,11 @@ fn publish_source_model_with_batches(
         authored_bounds: source.bounds,
         particle_emitters: source.particles,
         ribbon_emitters: source.ribbons,
+        equipment_attachments: prepared
+            .and_then(|m| m.metadata["appearance"]["attachments"].as_array())
+            .cloned()
+            .unwrap_or_default()
+            .into(),
         materials,
         source_batches,
         source_order_ranges: prepared

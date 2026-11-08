@@ -1,0 +1,31 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "AreaTrigger.dbc geometry and source current-volume latch, native post-input entry reporting. The server retains teleport, quest, eligibility and instance decisions.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/area_trigger.rs": "7ae17c6ee41faf4bdf0c5ba1feb4e0a1e816407deb4c2bde18c9d83dddc83d61"
+  },
+  "adapters": [
+    "crates/menilla-app/src/client/catalogs.rs",
+    "crates/menilla-app/src/client/mod.rs",
+    "crates/menilla-app/src/client/world/motion/control.rs",
+    "crates/menilla-app/src/client/world/motion/control/area_trigger.rs"
+  ],
+  "ownership_and_order": [
+    "The startup catalog is optional exactly as the source resource; a missing DBC logs its failure and supplies no fabricated trigger.",
+    "An uncovered InWorld check follows the canonical controlled input commit. An active mover and the actual own player's live non-dead descriptor gate the check.",
+    "The source contains algorithm remains in benilla-formats. Trigger rows retain file order; the first overlapping volume wins. A current-volume latch suppresses repeat sends until exit or a map change and survives a same-map reconnect.",
+    "Entry sends the original wire::send_heartbeat with live pose/flags/pitch/fall/deck first, rearming its deadline, then ClientCommand::AreaTrigger. It does not teleport the character locally."
+  ],
+  "remaining_owners": [
+    "The source ui_chat packet-to-UI owner for AreaTriggerMessage/TransferAborted text remains separate from this volume-entry producer; this extraction does not claim complete chat/refusal presentation."
+  ],
+  "validation": {
+    "cpu_selector": "client::world::motion::control::area_trigger::tests",
+    "contracts": [
+      "Live heartbeat precedes first-volume claim; no repeat while inside; latch survives controller reset and rearms on map change",
+      "Inactive/dead own player cannot claim a trigger; leaving and reentering rearms exactly one pair"
+    ]
+  }
+}

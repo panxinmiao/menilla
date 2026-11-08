@@ -1,7 +1,7 @@
 //! Combat/book/aura packet places in the existing shared notification lane.
 use super::{
-    ClientHost, HostAction, NativeSession, actions, auras, combat, combat_watch, host::SharedState,
-    relation_host::FieldNotice,
+    actions, auras, combat, combat_watch, host::SharedState, relation_host::FieldNotice,
+    ClientHost, HostAction, NativeSession,
 };
 use benilla_protocol::SessionEvent;
 use benilla_ui::script::{ScriptValue, UiScript};
@@ -470,6 +470,8 @@ impl NativeSession {
             names,
             combat_presentation,
             loot_latch,
+            sheaths,
+            spell_state,
             ..
         } = &mut *s;
         let mut frame = combat_presentation.frame(
@@ -481,6 +483,15 @@ impl NativeSession {
             names,
         )?;
         frame.looting = super::loot::kneels(objects, loot_latch, guid);
+        frame.sheath = sheaths.input(
+            objects,
+            guid,
+            &self.catalogs.classes,
+            objects.active_player() == Some(guid) && spell_state.auto_repeat.0.is_some(),
+        );
+        if let Some(input) = &mut frame.sheath {
+            input.ranged_hold = frame.ranged_hold;
+        }
         Some(frame)
     }
     /// The actual scanner/impact phase precedes EntityVisuals. It captures

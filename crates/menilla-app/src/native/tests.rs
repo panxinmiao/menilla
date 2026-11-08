@@ -9,6 +9,8 @@ mod loading_probe;
 mod morph_probe;
 #[path = "tests/streaming.rs"]
 mod streaming_probe;
+#[path = "tests/transfer.rs"]
+mod transfer_probe;
 #[path = "tests/combat_text.rs"]
 mod world_text_probe;
 #[path = "world_time.rs"]
@@ -353,7 +355,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         (194, 2 << 24),
     ])
     .into_created(benilla_protocol::messages::ObjectType::Player);
-    let create = SessionEvent::ObjectCreate {
+    let mut create = SessionEvent::ObjectCreate {
         guid: 0x42,
         kind: benilla_protocol::EntityKind::Player,
         display_id: Some(display),
@@ -633,6 +635,13 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             > 0
     );
 
+    transfer_probe::equip_before_worldport(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        &harness,
+        &mut create,
+    );
     // NEW_WORLD posts the load. Leave observers see the old player on the
     // next tick, then ACK is released by actual residency before new creation.
     let vm = client.session.world_ui.as_ref().unwrap().script.session();
@@ -682,10 +691,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         None,
         None,
         |_client| {
-            ack |= harness
-                .commands
-                .try_iter()
-                .any(|c| matches!(c, menilla_session::ClientCommand::WorldportAck));
+            ack |= transfer_probe::take_worldport_acks(&harness) > 0;
             ack
         },
     );
@@ -717,7 +723,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         .script
         .eval::<bool>("return transfer_old_player")
         .unwrap());
-    harness.events.send(create).unwrap();
+    harness.events.send(create.clone()).unwrap();
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     loading_probe::until(
         &mut client,
@@ -726,15 +732,23 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         "worldport-after-ack-loading",
         None,
         None,
-        |client| client.session.arrived() && !client.cover.active,
+        |client| {
+            client.session.arrived()
+                && !client.cover.active
+                && client.session.objects().object(0x42).is_some_and(|object| {
+                    client.portraits.live_player_face(0x42, object.allocation)
+                })
+        },
     );
     for _ in 0..2 {
         step(&mut client, &mut engine, &mut elapsed);
     }
     assert!(client.session.arrived());
     assert!(!client.cover.active);
+    transfer_probe::equipped_ready(&client, &engine, &harness);
     music_probe.finish(&mut client, &mut engine, &harness, &mut elapsed, step);
     capture(&client, &mut engine, "worldport");
+    transfer_probe::exercise(&mut client, &mut engine, &mut elapsed, &harness, create);
     {
         let ui = client.session.world_ui.as_mut().unwrap();
         ui.script

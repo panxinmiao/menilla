@@ -829,6 +829,10 @@ impl CombatPresentation {
         Some(ActorCombatFrame {
             engaged,
             cast_hold: state.hold.map(|h| h.anim_id),
+            ranged_hold: state
+                .hold
+                .and_then(|h| spells?.catalog.get(h.spell_id))
+                .is_some_and(|d| d.ranged_attack()),
             requests,
             swing_id,
             aura_recompute: state.recompute.take().or(state.prior_recompute.take()),

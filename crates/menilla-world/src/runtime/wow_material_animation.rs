@@ -6,7 +6,7 @@
 //! Keep the registry while its root is alive, and drop it after root removal;
 //! alternatively `detach` restores the original handles before releasing them.
 
-use anyhow::{Result, ensure};
+use anyhow::{ensure, Result};
 use benilla_formats::RenderSubmesh;
 use menilla_assets::{
     material_animation::{HostFrame, MaterialAnimation, ModelAnimationKind},
@@ -28,18 +28,28 @@ mod cache;
 /// Explicit presentation clock, advanced by its owning world or preview. Hidden
 /// previews do not advance it; alpha global-sequence attach still uses f64.
 #[derive(Clone, Default)]
-pub struct SceneClock(Arc<Mutex<f64>>, bool);
+pub struct SceneClock(
+    Arc<Mutex<f64>>,
+    bool,
+    Option<menilla_assets::SharedSceneClock>,
+);
 impl SceneClock {
     /// Off-world scenes supply their own f64 SceneClock. World UV/tint instead
     /// retain source Time's f32-derived global clock; alpha stays f64 in both.
     pub fn local() -> Self {
-        Self(Arc::default(), true)
+        Self(Arc::default(), true, None)
+    }
+    pub fn from_shared(clock: menilla_assets::SharedSceneClock) -> Self {
+        Self(Arc::default(), false, Some(clock))
     }
     pub fn advance(&self, dt: f32) {
         *self.0.lock().expect("material clock poisoned") += f64::from(dt);
     }
     pub fn now(&self) -> f64 {
-        *self.0.lock().expect("material clock poisoned")
+        self.2.as_ref().map_or_else(
+            || *self.0.lock().expect("material clock poisoned"),
+            |clock| clock.get(),
+        )
     }
 }
 
@@ -1535,13 +1545,11 @@ mod tests {
         assert_eq!(surface.instance().w, 0.5);
         assert_eq!(surface.source_tag(), (5 << 6) | (1 << 30));
         scene.remove_node(root);
-        assert!(
-            inputs
-                .handles
-                .iter()
-                .flat_map(|(_, _, pair)| *pair)
-                .all(|h| assets.materials.get(h).is_none())
-        );
+        assert!(inputs
+            .handles
+            .iter()
+            .flat_map(|(_, _, pair)| *pair)
+            .all(|h| assets.materials.get(h).is_none()));
         // Retaining the cached input does not retain materials or panic after despawn.
         inputs.publish(SourceLightingFrame {
             enabled: false,
@@ -1783,11 +1791,9 @@ mod tests {
         let a_handles = [a.batches[0].steady, a.batches[0].fading];
         scene.remove_node(first);
         drop(a);
-        assert!(
-            a_handles
-                .iter()
-                .all(|&handle| assets.materials.get(handle).is_none())
-        );
+        assert!(a_handles
+            .iter()
+            .all(|&handle| assets.materials.get(handle).is_none()));
         assert!(assets.materials.get(original).is_some());
         b.detach(&mut scene);
         assert_eq!(scene.mesh(second).unwrap().material, original);

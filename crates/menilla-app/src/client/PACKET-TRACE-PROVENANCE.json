@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Optional private world-packet observation through existing menilla-session TraceHooks. This observer does not change packet parsing, sends, movement, account state or worldport readiness.",
+  "source_sha256_lf": {
+    "crates/benilla-assets/src/trace.rs": "0ef7ae9ec91aa51ea88efda8c8cd4e5e1d0b5e2efe2370f8ef3906c4a5792712"
+  },
+  "source_sink_copy": "crates/menilla-assets/src/trace.rs",
+  "host_adapter": "crates/menilla-app/src/client/packet_trace.rs",
+  "existing_packet_policy": "crates/menilla-session/src/io/wire_trace.rs",
+  "ownership_and_order": [
+    "The pure-std source sink is copied unchanged: WOW_MOVE_TRACE names one file; its Unix t0 header and Instant clock align all tagged rows; WOW_MOVE_TRACE_TAGS filters before taking the write mutex.",
+    "NativeSession::connect guards the trace path against the whole read-only installation with StateStore before installing TraceHooks and before spawn_net can register its actual outbound observer or start a socket worker.",
+    "No trace path leaves the original default disabled. Repeated or embedding sessions retain the first installed process trace owner.",
+    "Inbound/outbound/skip/dropped formatting stays in the existing IO owner. Auth/session/channel credentials and dot/bang chat commands remain redacted. Chat/bulk player lists remain withheld with WOW_MOVE_TRACE_CHAT=0, including skip-line byte previews.",
+    "Raw packet files are private local diagnostic output, excluded from public provenance/evidence bundles. Public reports contain only selected typed transfer facts. Unbuffered tracing is not a performance-acceptance run."
+  ],
+  "validation": {
+    "existing_redaction_selector": "menilla_session::io::wire_trace::tests"
+  }
+}

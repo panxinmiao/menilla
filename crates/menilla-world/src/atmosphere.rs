@@ -745,6 +745,10 @@ impl Atmosphere {
         )
     }
 
+    pub(crate) fn source_order_timings(&self) -> Option<[(&'static str, std::time::Duration); 5]> {
+        self.source_order.timings()
+    }
+
     pub fn compose<'a>(
         &'a mut self,
         effects: &'a mut EffectsRuntime,

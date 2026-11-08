@@ -27,9 +27,12 @@ pub struct ClientAppearanceRequest {
     pub hair_color: u8,
     pub facial_hair: u8,
     pub equipment: [VirtualItem; 19],
+    /// Seven descriptor enchant slots for mainhand, offhand and ranged, in wire order.
+    pub enchants: [[u32; 7]; 3],
     pub show_helmet: bool,
     pub show_cloak: bool,
-    /// Source unit sheath byte; Glue draws melee (1) and excludes the ranged slot.
+    /// Initial held-slot placement; live units subsequently use their committed
+    /// and per-arm visual sheath. Glue draws melee (1) and excludes ranged.
     pub sheath: u8,
     pub emblem: Option<GuildEmblem>,
     /// CreatureDisplayInfoExtra's baked atlas name; players and Glue leave it absent.
@@ -46,6 +49,7 @@ impl Default for ClientAppearanceRequest {
             hair_color: 0,
             facial_hair: 0,
             equipment: [VirtualItem::default(); 19],
+            enchants: [[0; 7]; 3],
             show_helmet: true,
             show_cloak: true,
             sheath: 0,
@@ -56,7 +60,10 @@ impl Default for ClientAppearanceRequest {
 }
 /// Complete appearance identity for the existing publication/worker caches.
 pub fn key(path: &str, request: &ClientAppearanceRequest) -> String {
-    format!("source-client:{}:{request:?}", path.to_ascii_lowercase())
+    let mut identity = request.clone();
+    // Held roots move on the live rig; sheathing never rebuilds its body atlas.
+    identity.sheath = 0;
+    format!("source-client:{}:{identity:?}", path.to_ascii_lowercase())
 }
 
 pub fn prepare(
@@ -207,7 +214,23 @@ pub fn prepare(
         } else {
             "Weapon"
         };
-        attachments.push((slot, 0, dir, at, false));
+        // Even a currently detached ranged/unsheathable item keeps its prop root
+        // resident. The source held-slot gate owns visibility, not preparation.
+        attachments.push((
+            slot,
+            0,
+            dir,
+            at.or(Some(if hand == 0 {
+                1
+            } else if hand == 1 && item.inventory_type == Some(14) {
+                0
+            } else if hand == 2 && item.inventory_type != Some(15) {
+                1
+            } else {
+                2
+            })),
+            false,
+        ));
     }
     for (slot, column, directory, at, helmet) in attachments {
         let item = request.equipment[slot];
@@ -231,8 +254,21 @@ pub fn prepare(
             &mut meshes,
         )? {
             if slot >= 15 {
+                record["requires_live_palette"] = json!(true);
+                record["initially_visible"] = json!(held_item_attachment(
+                    slot - 15,
+                    u32::from(item.inventory_type.unwrap_or(0)),
+                    item.sheath.unwrap_or(0),
+                    request.sheath
+                )
+                .is_some());
                 record["held_slot"] = json!(slot - 15);
                 record["held_item_facts"] = serde_json::to_value(item)?;
+                let base = displays.get(item.display).map_or(0, |d| d.item_visual);
+                let item_bytes = chain.read(record["source_m2"].as_str().unwrap())?;
+                let points = benilla_formats::parse_m2_attachments(&item_bytes)?;
+                record["item_glow"] =
+                    super::item_glow::resolve(chain, base, &request.enchants[slot - 15], &points)?;
             }
             record["inventory_slot"] = json!(slot);
             attached.push(record);

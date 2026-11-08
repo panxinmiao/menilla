@@ -61,6 +61,7 @@ mod names_store;
 mod names_watch;
 mod npc_session;
 mod npc_text;
+mod packet_trace;
 pub mod policy;
 pub(crate) mod portraits;
 mod query_cache;
@@ -88,6 +89,7 @@ mod selection_host;
 mod service_integration_tests;
 mod spell_facts;
 mod spell_fx_body;
+pub(crate) mod transfer_trace;
 mod ui_reload;
 #[cfg(test)]
 mod world_time_tests;
@@ -124,6 +126,7 @@ use std::{
 };
 
 pub use attack::{AttackDebt, CastOperation};
+mod sheath;
 pub use catalogs::ClientCatalogs;
 pub use group::{GroupDebt, GroupEffect, GroupFieldNotice};
 use host::SharedState;
@@ -265,6 +268,7 @@ impl NativeSession {
     /// Start the original parked IO owner. It dials only when an actual source
     /// login action or the explicitly supplied environment policy submits one.
     pub fn connect(options: NativeSessionOptions) -> Result<Self> {
+        packet_trace::install(&options.data)?;
         let handles = spawn_net(!options.environment.capture);
         Self::with_io(options, handles)
     }
@@ -369,6 +373,7 @@ impl NativeSession {
             spell_body: Default::default(),
             selection: Default::default(),
             attack: Default::default(),
+            sheaths: Default::default(),
             selection_reports: Default::default(),
             tab_history: Default::default(),
             last_enemy: Default::default(),
@@ -869,6 +874,7 @@ impl NativeSession {
                 names,
                 commands,
                 attack,
+                sheaths,
                 selection,
                 click,
                 ..
@@ -886,6 +892,7 @@ impl NativeSession {
             selection.target = None;
             selection.lit = None;
             attack.clear_units();
+            sheaths.clear();
             click.disarm();
             objects.world_load()
         };
@@ -900,6 +907,17 @@ impl NativeSession {
         output.object_notices.extend(notices);
         self.controller().borrow_mut().world_loaded(destination);
         bindings.world_loaded(&destination);
+        {
+            // Items::ItemTemplates is process-owned in the source. A fresh
+            // WorldView must see completed records before self's CreateHook;
+            // an already answered query has no new network callback to replay.
+            let shared = self.shared.borrow();
+            for entry in shared.casting_items.cached_template_ids() {
+                if let Some(info) = shared.casting_items.held(entry) {
+                    bindings.cached_item_template(entry, info);
+                }
+            }
+        }
         self.arrived = false;
         output.world_loads.push(destination);
     }
@@ -919,6 +937,7 @@ impl NativeSession {
             let mut shared = self.shared.borrow_mut();
             shared.selection.clear_with_no_world();
             shared.attack.reset();
+            shared.sheaths.clear();
             shared.click.disarm();
             shared.hover_guid = None;
             shared.interaction_guid = None;
@@ -1585,16 +1604,32 @@ impl NativeSession {
                     transport_entry,
                     ..
                 } => {
+                    transfer_trace::event(
+                        "TRANSFER_PENDING",
+                        format_args!("map={map_id} transport={transport_entry:?}"),
+                    );
                     self.transfer = Some((*map_id, *transport_entry));
                     self.interface_covered = true;
                 }
-                SessionEvent::TransferAborted { .. } => self.transfer = None,
+                SessionEvent::TransferAborted { reason } => {
+                    transfer_trace::event(
+                        "TRANSFER_ABORTED",
+                        format_args!("pending={:?} reason={reason}", self.transfer),
+                    );
+                    self.transfer = None;
+                }
                 SessionEvent::Worldport {
                     map_id,
                     position,
                     orientation,
                     needs_ack,
                 } => {
+                    transfer_trace::event(
+                        "NEW_WORLD",
+                        format_args!(
+                            "map={map_id} position={position:?} orientation={orientation} needs_ack={needs_ack}"
+                        ),
+                    );
                     let destination = control::WorldDestination {
                         map_id: *map_id,
                         position: *position,
@@ -1673,10 +1708,12 @@ impl NativeSession {
                         objects,
                         selection,
                         attack,
+                        sheaths,
                         group,
                         ..
                     } = &mut *shared;
                     attack.notice(notice);
+                    sheaths.notice(notice);
                     match *notice {
                         ObjectNotice::CreateHook(guid) | ObjectNotice::ReactivatedEnd(guid) => {
                             if let Some(object) = objects.object(guid) {
@@ -2037,6 +2074,18 @@ impl NativeSession {
             bindings.control_frame(&mut shared.objects, &commands)
         };
         self.control_effects(control_output.effects);
+        // Source area_trigger runs after Input has committed the pose which
+        // its heartbeat reports, gated by the same uncovered InWorld state.
+        if self.state == ClientState::InWorld && !self.interface_covered {
+            if let Some(triggers) = self.catalogs.area_triggers.as_ref() {
+                let shared = self.shared.borrow();
+                shared.controller.borrow_mut().check_area_triggers(
+                    triggers,
+                    &shared.objects,
+                    &shared.commands,
+                );
+            }
+        }
         {
             let mut shared = self.shared.borrow_mut();
             let SharedState {

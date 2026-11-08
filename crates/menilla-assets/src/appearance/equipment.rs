@@ -443,6 +443,18 @@ pub(super) fn append_item(
     metadata["source_equipment_animation"] = serde_json::to_value(equipment_animation)?;
     metadata["source_event_markers"] =
         serde_json::to_value(benilla_formats::parse_m2_event_markers(&bytes)?)?;
+    metadata["source_particle_emitters"] =
+        serde_json::to_value(benilla_formats::parse_m2_particle_emitters(&bytes)?)?;
+    metadata["source_ribbon_emitters"] =
+        serde_json::to_value(benilla_formats::parse_m2_ribbon_emitters(&bytes)?)?;
+    if matches!(dir, "Weapon" | "Shield") {
+        metadata["item_glow"] = super::item_glow::resolve(
+            chain,
+            item.item_visual,
+            &[0; 7],
+            &parse_m2_attachments(&bytes)?,
+        )?;
+    }
     metadata
         .as_object_mut()
         .expect("attachment metadata")

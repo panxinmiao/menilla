@@ -6,6 +6,7 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
+    pub area_triggers: Option<benilla_formats::AreaTriggerCatalog>,
     pub quest_log: super::quest_log::Tables,
     pub page_materials: Option<benilla_formats::PageTextMaterialCatalog>,
     pub emote_sounds: Option<benilla_formats::EmoteSoundCatalog>,
@@ -62,6 +63,13 @@ impl ClientCatalogs {
             }
         };
         Ok(Self {
+            area_triggers: match benilla_formats::load_area_trigger_catalog(chain) {
+                Ok(catalog) => Some(catalog),
+                Err(error) => {
+                    log::warn!("area_trigger: AreaTrigger.dbc failed to load: {error:#}");
+                    None
+                }
+            },
             quest_log: super::quest_log::Tables::load(chain),
             page_materials: benilla_formats::load_page_text_material_catalog(chain).ok(),
             emote_sounds: benilla_formats::load_emote_sound_catalog(chain).ok(),

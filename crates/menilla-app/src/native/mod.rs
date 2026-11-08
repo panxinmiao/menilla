@@ -6,6 +6,7 @@ mod cover;
 mod creature_audio;
 mod death_loot;
 mod hard_landing;
+mod hold;
 mod melee_audio;
 mod model_events;
 mod objects;
@@ -13,6 +14,7 @@ mod packet_audio;
 mod pointer;
 mod portraits;
 mod quest_markers;
+mod sheath;
 mod spell_fx;
 mod spell_fx_consequences;
 mod unit_fx;
@@ -237,6 +239,7 @@ struct Client {
     hard_landings: hard_landing::HardLandings,
     model_events: model_events::ModelEvents,
     melee_audio: melee_audio::MeleeAudioBindings,
+    sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
     zone_audio: zone_audio::ZoneAudioFacts,
     motion: Option<crate::client::BodyMotionWorld>,
@@ -250,6 +253,7 @@ struct Client {
     /// Set by the actual world-load cut, cleared only when its scene exists.
     fx_waiting_for_world: bool,
     cursor: Option<[f32; 2]>,
+    deferred_mouse_motion: Vec2,
     item_asks: std::collections::HashSet<u32>,
     data: PathBuf,
     exit: bool,
@@ -304,6 +308,7 @@ impl Client {
         let hard_landings = hard_landing::HardLandings::new(&mut chain);
         let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
+        let sheath_audio = sheath::SheathAudio::new(&mut chain);
         let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
         Ok(Self {
             session,
@@ -324,6 +329,7 @@ impl Client {
             hard_landings,
             model_events,
             melee_audio,
+            sheath_audio,
             packet_audio: Default::default(),
             zone_audio,
             motion: None,
@@ -336,6 +342,7 @@ impl Client {
             combat_text: Default::default(),
             fx_waiting_for_world: false,
             cursor: None,
+            deferred_mouse_motion: Vec2::ZERO,
             item_asks: Default::default(),
             data: options.data()?,
             exit: false,
@@ -363,6 +370,10 @@ impl Client {
         late: bool,
     ) -> bool {
         use crate::client::spell_fx_input::PresentationDebt as D;
+        if let D::Sheath { unit, state } = debt {
+            self.session.request_sheath(*unit, *state);
+            return true;
+        }
         if let D::RetiringCombat {
             unit,
             allocation,
@@ -457,20 +468,30 @@ impl Client {
             self.session.entry_cover_presented();
         }
         self.session.set_interface_covered(self.cover.active);
+        let input_held = self.query_input_held();
+        let raw_motion = engine.input.relative_mouse_delta();
+        let mouse_motion = if input_held {
+            // Winit DeviceEvent enters Engine directly, so retain its relative
+            // motion alongside the source window-record FIFO until release.
+            self.deferred_mouse_motion += raw_motion;
+            Vec2::ZERO
+        } else {
+            raw_motion + std::mem::replace(&mut self.deferred_mouse_motion, Vec2::ZERO)
+        };
         let controller = self.session.controller();
         let click_pointer_continuous = self.was_focused;
         let mouse = {
             let mut control = controller.borrow_mut();
             let (right, _) = control.primary_buttons();
             let both_rise = control.take_both_button_handoff();
-            let enabled = focused && !self.cover.active && self.world.is_some();
+            let enabled = focused && !self.cover.active && !input_held && self.world.is_some();
             self.camera.sync_look(&control);
             let delta = if enabled
                 && self.was_focused
                 && control.is_looking()
                 && control.camera_word_held()
             {
-                engine.input.relative_mouse_delta()
+                mouse_motion
             } else {
                 Vec2::ZERO
             };
@@ -482,10 +503,8 @@ impl Client {
             if let Some(ui) = &mut self.session.world_ui {
                 // Source releases inside UI run before the look session has
                 // charged this frame; they read its raw requested travel.
-                let travel = if focused {
-                    self.camera
-                        .rig
-                        .click_travel(engine.input.relative_mouse_delta().to_array())
+                let travel = if focused && !input_held {
+                    self.camera.rig.click_travel(mouse_motion.to_array())
                 } else {
                     [0.; 2]
                 };
@@ -630,6 +649,9 @@ impl Client {
                     if !self.combat_action(&debt, false) {
                         self.unbound_actions += 1;
                     }
+                }
+                HostAction::Attack(crate::client::AttackDebt::SheathMelee { unit }) => {
+                    self.session.request_sheath(unit, 1);
                 }
                 _ => self.unbound_actions += 1,
             }
@@ -882,6 +904,13 @@ impl Client {
                 }
             }
         }
+        self.sheath_audio.update(
+            engine,
+            self.world.as_ref(),
+            &self.session,
+            &mut self.audio,
+            &mut self.portraits,
+        );
         self.session.collect_combat_presentation();
         for debt in self.session.take_render_combat_actions() {
             if !self.combat_action(&debt, true) {
@@ -999,7 +1028,9 @@ impl Client {
                     u64::from(profile.scene_visibility_reused),
                 );
             }
-            if let Some(ui) = &mut self.session.world_ui {
+            let query_admitted =
+                world.client_pick_ready() && !self.session.controller().borrow().world_reload();
+            if let Some(ui) = self.session.world_ui.as_mut().filter(|_| query_admitted) {
                 crate::client::world_input::dispatch(
                     &mut ui.script,
                     &mut ui.host,
@@ -1121,6 +1152,7 @@ impl Client {
         self.profile
             .record("client_update", update_started.elapsed());
         self.engine_update_started = Some(Instant::now());
+        crate::client::transfer_trace::sample(&self.session, self.world.as_ref());
         Ok(())
     }
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
@@ -1227,6 +1259,13 @@ impl Client {
             self.audio
                 .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
         }
+        if self.present_held() {
+            // Source loading_screen::hold leaves the last presented image in
+            // the window. Net, stream, Engine and effect clocks still advanced.
+            self.profile
+                .record("client_render", render_started.elapsed());
+            return Ok(());
+        }
         let pointer_started = Instant::now();
         let looking = self.session.controller().borrow().is_looking();
         self.pointer.frame(
@@ -1290,24 +1329,31 @@ impl Client {
             .as_mut()
             .filter(|w| w.initial_load_progress().is_none())
         {
-            let compose_started = Instant::now();
-            let composition = world.compose(engine);
-            // Includes atmosphere preparation and source order before RDG render.
-            self.profile
-                .record("world_compose_pre_rdg", compose_started.elapsed());
-            if let Some((composer, gamma)) = composition {
-                composed = true;
-                composer
-                    .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
-                        if cover.active {
-                            cover.render.wire(graph, bb, gamma.get())
-                        } else if let Some(ui) = ui {
-                            ui.wire(graph, bb, gamma.get())
-                        } else {
-                            bb
-                        }
-                    })
-                    .render();
+            {
+                let compose_started = Instant::now();
+                let composition = world.compose(engine);
+                // Includes atmosphere preparation and source order before RDG render.
+                self.profile
+                    .record("world_compose_pre_rdg", compose_started.elapsed());
+                if let Some((composer, gamma)) = composition {
+                    composed = true;
+                    composer
+                        .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
+                            if cover.active {
+                                cover.render.wire(graph, bb, gamma.get())
+                            } else if let Some(ui) = ui {
+                                ui.wire(graph, bb, gamma.get())
+                            } else {
+                                bb
+                            }
+                        })
+                        .render();
+                }
+            }
+            if let Some(timings) = world.source_order_timings() {
+                for (name, duration) in timings {
+                    self.profile.record(name, duration);
+                }
             }
         } else if let Some(composer) = self.gamma.compose(engine) {
             composed = true;
@@ -1432,11 +1478,16 @@ struct NativeClient {
     cursor: Option<winit::dpi::PhysicalPosition<f64>>,
     cursor_stash: Option<winit::dpi::PhysicalPosition<f64>>,
     cursor_grabbed: bool,
+    deferred_input: hold::DeferredInput,
+    replaying_input: bool,
     exit: bool,
 }
 impl NativeClient {
     fn fail(&mut self, error: anyhow::Error) {
-        let message = format!("{error:#}");
+        let context = self.client.as_ref().map(|client| {
+            crate::client::transfer_trace::context(&client.session, client.world.as_ref())
+        });
+        let message = format!("{error:#}; world state: {context:?}");
         eprintln!("menilla: {message}");
         *FAILURE.lock().unwrap() = Some(message);
         self.exit = true;
@@ -1462,6 +1513,8 @@ impl AppHandler for NativeClient {
             cursor: None,
             cursor_stash: None,
             cursor_grabbed: false,
+            deferred_input: Default::default(),
+            replaying_input: false,
             exit: false,
         };
         match Client::new(engine, OPTIONS.get().unwrap()) {
@@ -1477,6 +1530,13 @@ impl AppHandler for NativeClient {
         let Some(client) = &mut self.client else {
             return false;
         };
+        if !client.cover.active
+            && !self.replaying_input
+            && (client.query_input_held() || self.deferred_input.pending())
+            && self.deferred_input.push(event)
+        {
+            return true;
+        }
         if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) {
             self.cursor = None;
             client.cursor = None;
@@ -1505,7 +1565,7 @@ impl AppHandler for NativeClient {
             }
             return true;
         }
-        if client.cover.active {
+        if client.cover.active || client.query_input_held() {
             return true;
         }
         if let (Some(world), Some(ui)) = (&client.world, &mut client.session.world_ui) {
@@ -1552,6 +1612,17 @@ impl AppHandler for NativeClient {
         let now = Instant::now();
         let real_delta = now.duration_since(self.last);
         self.last = now;
+        if self
+            .client
+            .as_ref()
+            .is_some_and(|client| !client.query_input_held())
+        {
+            self.replaying_input = true;
+            for event in self.deferred_input.drain() {
+                self.on_event(engine, window, &event);
+            }
+            self.replaying_input = false;
+        }
         let Some(client) = &mut self.client else {
             return;
         };

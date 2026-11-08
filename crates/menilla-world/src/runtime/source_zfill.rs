@@ -120,15 +120,16 @@ impl DepthPrimes {
                     return None;
                 }
                 let mesh = scene.mesh(batch.node)?;
+                // Same live-leaf predicate as render extraction, before opening
+                // material state. The stale-twin cleanup below still runs.
+                if !mesh.visible || !scene.node(batch.node)?.visible {
+                    return None;
+                }
                 let material = assets.materials.get(mesh.material)?;
                 let surface =
                     material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()?;
                 let alpha = surface.instance().w;
-                (alpha > 0.
-                    && alpha < 1.
-                    && scene.node(batch.node).is_some_and(|n| n.visible)
-                    && mesh.visible)
-                    .then_some(batch.node)
+                (alpha > 0. && alpha < 1.).then_some(batch.node)
             })
             .collect();
         let stale: Vec<_> = self

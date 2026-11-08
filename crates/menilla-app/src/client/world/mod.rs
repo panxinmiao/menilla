@@ -79,6 +79,9 @@ pub trait WorldHost {
     fn ui_reloaded(&mut self, _ui: &mut StockUi<ClientHost>) {}
     /// Objects were destroyed and the next map manager was seated.
     fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
+    /// The source item-template cache survives a map cut. Bootstrap the new
+    /// renderer's visual cache before its first destination create callback.
+    fn cached_item_template(&mut self, _entry: u32, _info: &benilla_protocol::ItemInfo) {}
     fn control_frame(
         &mut self,
         _objects: &mut menilla_session::world::ObjectWorld,

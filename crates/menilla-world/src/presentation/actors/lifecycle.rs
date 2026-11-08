@@ -63,6 +63,11 @@ impl DriverFacts {
             off: item(1).class.zip(item(1).subclass),
             ranged: item(2).class.zip(item(2).subclass),
             disarmed: input.fields.unit_flags() & 0x200000 != 0,
+            main_sheath: item(0).sheath.unwrap_or(0),
+            off_sheath: item(1).sheath.unwrap_or(0),
+            ranged_sheath: item(2).sheath.unwrap_or(0),
+            ranged_inv: item(2).inventory_type.unwrap_or(0),
+            materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
         };
     }
 }
@@ -76,7 +81,14 @@ impl super::ClientActors {
         self.actors
             .values()
             .chain(self.retired.values().map(|retired| &retired.actor))
-            .any(|actor| actor.model_key.as_deref() == Some(key))
+            .any(|actor| {
+                actor.model_key.as_deref() == Some(key)
+                    || actor
+                        .decoded
+                        .as_ref()
+                        .and_then(|decoded| decoded.metadata["source"].as_str())
+                        .is_some_and(|source| source.eq_ignore_ascii_case(key))
+            })
     }
 }
 
@@ -172,6 +184,7 @@ impl ActorState {
             status: ActorStatus::NoDisplay,
             scale: ScaleEase::new(source::scale(input)),
             driver: None,
+            sheath: None,
             pose: None,
             decoded: None,
             locomotion: locomotion::Locomotion::new(input.orientation),

@@ -21,8 +21,9 @@ pub mod source_wmo_fog;
 pub mod source_wmo_portal;
 pub mod source_world_lights;
 pub use model_runtime::{
-    arm_source_despawn_nodes, set_source_highlight_nodes, source_despawn_constant_alphas,
-    source_teardown_fade_alpha, InstanceAdmission, SharedSceneClock,
+    arm_source_despawn_nodes, equipment_visibility, set_source_highlight_nodes,
+    source_despawn_constant_alphas, source_teardown_fade_alpha, EquipmentVisibility,
+    InstanceAdmission, SharedSceneClock,
 };
 pub mod model_lighting;
 pub mod model_material;
@@ -33,6 +34,8 @@ pub mod static_gx;
 pub mod surface_material;
 mod terrain_data;
 pub mod terrain_packing;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod trace;
 pub use model::{
     decode_model, load_character_model, load_doodad_model_with_lighting, load_model,
     load_model_with_lighting, load_model_with_skins, publish_appearance,

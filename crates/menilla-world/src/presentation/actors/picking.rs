@@ -24,6 +24,10 @@ pub struct ClientPicking {
     revision: Option<(myth::assets::SceneHandle, u64)>,
 }
 impl ClientPicking {
+    /// Last accepted resident publication; observing a stream never fabricates a new stamp.
+    pub fn publication(&self) -> Option<(myth::assets::SceneHandle, u64)> {
+        self.revision
+    }
     pub fn reset(&mut self) {
         self.state.reset();
         self.world = None;
@@ -68,6 +72,11 @@ impl ClientProjection {
 }
 
 impl WorldView {
+    /// A native input owner must defer world queries while a stream is between
+    /// resident publications. This does not mark incomplete geometry as ready.
+    pub fn client_pick_ready(&self) -> bool {
+        self.client_mode && self.collision_ready_revision == Some(self.collision_revision)
+    }
     /// Use the view's actual camera at the press, including an unpropagated local
     /// edit. DPI-to-physical-pixel conversion remains the native input owner's.
     pub fn client_camera_projection(
@@ -139,7 +148,7 @@ impl WorldView {
             "network picking requires a client world view"
         );
         ensure!(
-            self.collision_ready_revision == Some(self.collision_revision),
+            self.client_pick_ready(),
             "resident pick publication is stale"
         );
         let scene = engine

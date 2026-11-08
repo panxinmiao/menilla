@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/items.rs": "05144292405393ab26dedf9773a31a7aedd4168be279eec60c0165115a206f4d"
+  },
+  "scope": "Rebind completed process-owned item-template records to a new Myth WorldView at the source world-load cut, before destination actor create callbacks.",
+  "demonstrated_gap": [
+    "Each WorldView starts with an empty visual item cache, but native item_asks survives worldports. A player's previously answered equipped entries therefore enter PendingItems without any new query or reply callback. Both the world body and its portrait require that completed body.",
+    "The earlier naked ordinary-worldport fixture did not exercise any equipped entry and could not exclude this failure. The reported P19 original-server hearthstone symptom has now been reproduced; exact private packet confirmation and repaired same-spot acceptance remain separate validation."
+  ],
+  "ownership_and_order": [
+    "CastingInventory.cached_template_ids and held read the canonical source QueryCache's completed positive records. The world cut does not clear that process cache.",
+    "NativeSession.load_world calls WorldHost.world_loaded, then cached_item_template for each completed record before the next inbound object create. Presentation only projects it into WorldView.cache_client_item, so the original CreateHook/equipment read and async preparation continue normally.",
+    "No item query is retransmitted to populate this renderer cache. Pending/refused records are not invented or converted to positive answers, and QueryCache refusal/reask policy is unchanged.",
+    "Self is still destroyed/recreated by the source worldport Objects leg. The server's forced-map-change homebind and its ACK-dependent SendInitSelf remain authoritative; no retained self or synthetic server create is added to production."
+  ],
+  "validation": {
+    "selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop",
+    "regression": "After the existing performance probes, equip the robe6116 and boots55 using actual ObjectValues -> observed ItemQuery -> ItemTemplate replies. Then replace WorldView without another template reply, assert no duplicate query, no pending actor items, current canonical body transform and the current allocation's real settled player portrait."
+  }
+}

@@ -93,6 +93,7 @@ pub(super) struct SharedState {
     pub spell_body: super::spell_fx_body::SpellBodyState,
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
+    pub sheaths: super::sheath::Sheaths,
     pub selection_reports: super::selection_host::Reports,
     pub tab_history: super::selection::TabHistory,
     pub last_enemy: super::selection::LastEnemy,
@@ -382,6 +383,15 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::Input(input) = &call {
+            if matches!(
+                input,
+                benilla_ui::script::BindingInput::Fire(
+                    benilla_ui::script::FiredInput::ToggleSheath
+                )
+            ) {
+                self.toggle_sheath_here();
+                return Some(Box::new(|_| {}));
+            }
             let output = {
                 let shared = self.shared.borrow();
                 let output =
@@ -432,9 +442,19 @@ impl CallHost for ClientHost {
         // These verbs have no cached answer: the source owner sends inside the
         // Lua call. In particular, two ticket calls remain two ordered packets.
         // Ticket writes and Stuck still require their position/cast owners.
+        if let ScriptCall::SendChat(send) = &call {
+            if self.send_chat_here(script, send.clone()) {
+                return Some(Box::new(|_| {}));
+            }
+        }
         use benilla_ui::script::{GmTicketCall, GmTicketIntent, PartyRequest};
         use menilla_session::ClientCommand;
         let command = match &call {
+            // 0x48c832; the original VM binding already checked the range.
+            ScriptCall::RandomRoll { min, max } => Some(ClientCommand::RandomRoll {
+                min: *min,
+                max: *max,
+            }),
             ScriptCall::Party(PartyRequest::RequestRaidInfo) => {
                 Some(ClientCommand::RequestRaidInfo)
             }

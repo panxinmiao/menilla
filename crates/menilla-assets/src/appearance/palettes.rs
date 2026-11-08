@@ -2,11 +2,11 @@
 //! Preserve its own bind geometry/skin under the authored body attachment. Item
 //! internal flex animation is sampled by its own live source prop clock. Resting
 //! geometry remains bind-pose, including items whose emitter anchors animate.
-use crate::{DecodedBone, DecodedBoneTrack, DecodedModel, ModelRig, decode_model_meshes};
-use anyhow::{Context, Result, ensure};
+use crate::{decode_model_meshes, DecodedBone, DecodedBoneTrack, DecodedModel, ModelRig};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::CharSkinSlot;
 use benilla_formats::{
-    Chain, load_m2_mesh_skinned, parse_m2_global_sequence_bones, parse_m2_skeleton,
+    load_m2_mesh_skinned, parse_m2_global_sequence_bones, parse_m2_skeleton, Chain,
 };
 use glam::{Mat4, Quat, Vec3};
 use serde_json::json;
@@ -92,7 +92,14 @@ pub fn preserve_equipment_palettes(chain: &mut Chain, body: &mut DecodedModel) -
         // include the animated body attachment, so its own inverse bind is kept.
         for (i, original) in item.meshes.iter().enumerate() {
             let mut mesh = original.clone();
+            if item.bones.is_empty() {
+                mesh.joints = vec![[anchor as u16, 0, 0, 0]; mesh.positions.len()];
+                mesh.weights = vec![[1., 0., 0., 0.]; mesh.positions.len()];
+            }
             for (joints, weights) in mesh.joints.iter_mut().zip(&mesh.weights) {
+                if item.bones.is_empty() {
+                    continue;
+                }
                 for lane in 0..4 {
                     if weights[lane] != 0. {
                         joints[lane] += start as u16;

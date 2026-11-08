@@ -1,14 +1,14 @@
 //! Native synchronous SetSelection host. Canonical borrows end at every Lua point.
 use super::{
-    ClientCatalogs, ClientHost, HostAction,
     attack::{self, AttackDebt, StartHead, StartTarget, StopTail},
     host::{self, SharedState},
     relations::LiveRelations,
     selection::{
-        self, ObjectRef, OwedSend, OwedWire, SelectAudience, SelectCommit, SelectDebt,
-        SelectionSeam,
+        self,
         host::{SelectionVm, Signalled},
+        ObjectRef, OwedSend, OwedWire, SelectAudience, SelectCommit, SelectDebt, SelectionSeam,
     },
+    ClientCatalogs, ClientHost, HostAction,
 };
 use super::{spell_facts::ActualFacts, spells};
 use benilla_ui::script::{
@@ -243,6 +243,7 @@ impl ClientHost {
             action_state,
             casting_items,
             controller,
+            sheaths,
             game_time,
             caster_outdoors,
             ui_clock,
@@ -278,6 +279,7 @@ impl ClientHost {
             actions: action_state,
             items: casting_items,
             controller: controller.as_ref(),
+            sheaths,
             cvars,
             game_time,
             outdoors: *caster_outdoors,

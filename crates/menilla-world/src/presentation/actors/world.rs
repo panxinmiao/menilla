@@ -68,6 +68,7 @@ impl WorldView {
                 status: ActorStatus::NoDisplay,
                 scale: ScaleEase::new(source::scale(input)),
                 driver: None,
+                sheath: None,
                 pose: None,
                 decoded: None,
                 locomotion: super::locomotion::Locomotion::new(input.orientation),
@@ -300,6 +301,12 @@ impl WorldView {
         prepared: std::sync::Arc<source::PreparedModel>,
     ) -> Result<()> {
         let decoded = prepared.decoded.clone();
+        // Publish the same completed WMO source before its GO root can enter
+        // collision. A retained physical hull alone is not its camera lease.
+        if let Some(wmo) = &prepared.wmo {
+            self.wmo_sources
+                .insert(wmo.source.to_ascii_lowercase(), wmo.clone());
+        }
         if !self.models.contains_key(&key) {
             let model = menilla_assets::publish_decoded_appearance_source(
                 &engine.assets,
@@ -320,7 +327,7 @@ impl WorldView {
             }
             self.models.insert(key.clone(), ModelEntry { model });
         }
-        if let (EntityKind::Player, Some(root), Some(previous)) =
+        if let (EntityKind::Player | EntityKind::Unit, Some(root), Some(previous)) =
             (input.kind, actor.root, actor.decoded.as_ref())
         {
             let display = |model: &menilla_assets::DecodedModel| {
@@ -339,6 +346,33 @@ impl WorldView {
                     .context("client scene removed")?;
                 let model = &self.models[&key].model;
                 model.redress_character(scene, &engine.assets, root, previous, &decoded)?;
+                // Item-dependent drivers receive the new props, retaining the
+                // body's mixer and its source animation/committed sheath word.
+                crate::runtime::source_equipment::redress(
+                    scene,
+                    root,
+                    &decoded,
+                    &crate::runtime::wow_material_animation::SceneClock::from_shared(
+                        self.scene_clock.clone(),
+                    ),
+                )?;
+                if let Some(driver) = &mut actor.driver {
+                    driver.refresh_equipment(scene);
+                    driver.seat_equipment(
+                        scene,
+                        input.fields.unit_sheath_state().unwrap_or(0),
+                        &actor.last_frame.map(|f| f.wielded).unwrap_or_default(),
+                    );
+                }
+                self.effects.redress_equipment(
+                    scene,
+                    &engine.assets,
+                    root,
+                    self.camera.node,
+                    model,
+                    self.scene_clock.clone(),
+                )?;
+                self.effects.order_after_pose(scene, root)?;
                 self.rooms
                     .redress_model(scene, &engine.assets, root, model)?;
                 actor.model_key = Some(key);
@@ -377,6 +411,14 @@ impl WorldView {
                     ModelAnimationKind::PlacedDoodad
                 },
             )?;
+            crate::runtime::source_equipment::install(
+                scene,
+                root,
+                &decoded,
+                &crate::runtime::wow_material_animation::SceneClock::from_shared(
+                    self.scene_clock.clone(),
+                ),
+            )?;
             if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
                 self.rooms.set_entity(root);
                 if let Some(rig) = decoded
@@ -384,7 +426,13 @@ impl WorldView {
                     .as_ref()
                     .filter(|r| !r.skeleton.bones.is_empty())
                 {
-                    let animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
+                    let mut animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
+                    animation.set_sheath(actor.sheath.clone());
+                    animation.seat_equipment(
+                        scene,
+                        input.fields.unit_sheath_state().unwrap_or(0),
+                        &actor.last_frame.map(|f| f.wielded).unwrap_or_default(),
+                    );
                     let source = ActorPoseSource::from_prepared_rig(
                         &self.models[&key].model.path,
                         &decoded.metadata,
@@ -478,6 +526,7 @@ impl WorldView {
                     }
                 }
             }
+            self.effects.order_after_pose(scene, root)?;
             Ok::<_, anyhow::Error>(())
         })();
         if let Err(error) = installed {

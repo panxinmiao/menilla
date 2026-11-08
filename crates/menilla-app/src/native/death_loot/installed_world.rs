@@ -175,7 +175,11 @@ pub(crate) fn verify(
         })
         .unwrap();
     step(client, engine, elapsed);
-    for _ in 0..60 {
+    // Remote relays retain the sender's cadence on Instant's movement clock.
+    // The fixture's 1/30 UI/animation steps do not advance that clock, so a
+    // fixed frame count can expire before this +1200 ms stop is due in Release.
+    let stop_wait = std::time::Instant::now();
+    while stop_wait.elapsed() < Duration::from_secs(3) {
         if client
             .session
             .objects()
@@ -189,10 +193,14 @@ pub(crate) fn verify(
             break;
         }
         step(client, engine, elapsed);
+        std::thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(client.session.objects().object(GUID).unwrap().animation_motion().flags
         & menilla_assets::source_creature_animation::move_flags::ANY_MOVE, 0,
-        "the received remote stop must reach the actual animation owner before the in-place laugh control");
+        "the received remote stop must reach the actual animation owner before the in-place laugh control; wall_wait={:?}; pending={}; pose={:?}",
+        stop_wait.elapsed(),
+        client.session.objects().object(GUID).unwrap().motion.pending_moves(),
+        client.session.objects().object(GUID).unwrap().pose());
     // The original HumanMale laugh's authored CSD reaches the independent
     // vocal lane through the same actual driver and preflush scan. This is a
     // source request fixture, not a claim that SMSG_EMOTE has an animation owner.

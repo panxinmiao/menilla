@@ -38,13 +38,20 @@ affected actors; the application retains canonical `listed` dispatch order. The 
 composite slots, helm/shoulders/cape and held attachments. Glue uses the same helper with source
 roster/outfit facts, melee sheath 1 and ranged slot omitted.
 
-Same-display player redress preserves the actual root, body joints, mixer/action/event clocks,
+Same-body player/NPC redress preserves the actual root, body joints, mixer/action/event clocks,
 source creature driver, source pose state, global channels and body FX host. Stable source body
 batch identities reveal/hide parts; stable inventory-slot/side/display identities retain item
 mesh and palette handles, including re-seating a sheath change. Materials are re-bound in the
 existing behavior, preserving complete clocks of standing parts. Room publication retains the
 living light/ground/fade owner. A different display remains a model teardown. New item models
 receive new item lifetimes; no old action time is replayed to imitate continuity.
+
+Live sheath uses the unit's shared committed word and each ceremony arm's actual visual state.
+Attack/cast requests and per-play AnimationData reconciliation move the independent held carriers
+and update equipment material/effect gates; the body atlas and source actions stay resident.
+Z commits and sends synchronously, then the real arm clips supply swap sounds and portrait marks.
+Hand sockets close only their own clamped HandsClosed finger poses; shields stay open.
+See `menilla-assets/src/source_creature_animation/sheath.provenance.json` for its source boundary.
 
 Collision publication uses the current ADT/WMO walking geometry, source liquid grids and placed
 physical M2 hulls. The same resident revision publishes the source down-ray ground query.

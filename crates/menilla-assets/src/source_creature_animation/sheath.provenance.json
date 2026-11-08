@@ -1,0 +1,38 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_git_blobs": {
+    "crates/benilla-app/src/creature_anim/sheath.rs": "05f44b6db6db294a50bc7ccccfa030697c634653",
+    "crates/benilla-app/src/creature_anim/driver.rs": "354845d7aab6dee4ad1f93c9a0412312a0c3c029",
+    "crates/benilla-app/src/player/posture.rs": "bfd33b503ca950b23c683dab86e29a8376dc565f",
+    "crates/benilla-app/src/sound/sheathe.rs": "b1b71257a7b024623110527c32e42f9447c81062",
+    "crates/benilla-app/src/entities/equipment/resolve.rs": "133009767bc95d155eba3335fe326fccfd8cb302",
+    "crates/benilla-app/src/creature_anim/driver/grip.rs": "314356ab8db992e703bb8472589d395ba2964255"
+  },
+  "unit_owner": "client::sheath::Sheaths shares the one CommittedSheath word with ActorCombatFrame, actual ActorState and SourceCreatureAnimation through Rc<RefCell<UnitSheath>>. Display rebuild retains it; Released keeps the retiring Entity's Rc, Reactivated creates a new Entity even when canonical allocation survives and seeds its own word.",
+  "source_laws": [
+    "Constructor seeds the descriptor byte untested once. Later byte changes and SetSheathed requests use the ranged-class setter refusal. Only a real local committed change sends CMSG_SETSHEATHED.",
+    "StartAttack's SheathMelee and original server/cast Sheath debts enter the same pending request, in source FIFO order. The descriptor is never rewritten for presentation.",
+    "Every successful base/one-shot/hold play reconciles its requested AnimationData WeaponFlags with engagement, local/remote byte, mounted stow and live ranged hold. Silent frames do not repeat a reconcile.",
+    "ToggleSheath applies its control/death/mount/stun/engaged/channel/precast/stand/model/ceremony gates and commits/sends inside the Lua call. Only its ceremony runs two independently masked real arm actions.",
+    "Each arm crosses its first authored SHL/SHR time, or the source half-span fallback when absent. A finished stow hands that arm to its deferred draw; only actual swap edges ring SheatheSoundLookups and mark portraits. Instant snaps stay silent.",
+    "HandsClosed finger rotations are clamped through the source key windows. A placed right/left hand socket adds the source weight-8 finger overlay; forearm shields and absent props do not close a hand.",
+    "A disarm removes a drawn hand weapon and freezes any existing non-hand attachment. A unit first seen disarmed has no such frozen attachment. Weapon class selection remains driven by actual item/virtual class and subclass facts."
+  ],
+  "myth_bindings": [
+    "Creature driver imports actual Myth action clocks; no sheath/ceremony/swing timer is created. Two arm-only actions share immutable clip tracks, and the raw source pose uses the same arm masks and actions.",
+    "Held geometry uses an independent carrier and its source item palette, including a rigid carrier for zero-bone items. The three equipped slots can remain resident while hidden. A sheath move reattaches only its carrier and publishes an independent equipment gate into the actual InstanceMaterials writer; it never decodes a body atlas or rebuilds its animation.",
+    "Generic non-Character NPC models append the canonical three UNIT_VIRTUAL_ITEM slots. Same-body redress preserves source driver, body clocks, surviving item carriers and equipment clock/pose/sound cursors by source slot/display/model identity.",
+    "World source-equipment clocks read the existing SharedSceneClock, and attached FX are ordered after current body/equipment pose. Equipment particles and ItemVisual owners follow the same carrier; their independent provenance is effects/equipment.PROVENANCE.json."
+  ],
+  "behavioral_tests": [
+    "sheath_engagement_draws_a_real_sword_and_cast_reconcile_restores_it",
+    "sheath_ceremony_crosses_each_real_arm_clock_once_and_defers_ranged_draw",
+    "sheath_model_rebuild_keeps_committed_and_descriptor_change_is_class_gated",
+    "sheath_release_keeps_retiring_word_but_relisted_entity_seeds_a_new_one",
+    "installed_sheath_toggle_sends_inside_lua_and_debounces_the_owed_arm_ceremony",
+    "installed_thunderfury_particles_glow_reseat_redress_and_unload"
+  ],
+  "separate_mechanisms": "This node binds weapon sheath/held placement and grip. Full rider/mount graph, physical NockedAmmo entity publication, general posture/stand-state execution and all ranged-flex missile admission remain their own mechanisms. No network account, damage timer or server hit result is manufactured here. Historical kernel provenance outside the changed sheath/grip mechanisms is retained."
+}

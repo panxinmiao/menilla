@@ -168,7 +168,6 @@ impl PreparedAppearanceRig {
             ensure!(
                 anchor == palette_end
                     && anchor.checked_add(1) == Some(start)
-                    && count > 0
                     && parent < body_count
                     && end <= appearance.decoded.bones.len(),
                 "Prepared equipment palette {i} is missing or overlaps the body"

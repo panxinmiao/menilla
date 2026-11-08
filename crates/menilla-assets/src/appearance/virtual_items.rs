@@ -26,6 +26,79 @@ impl VirtualItem {
     }
 }
 
+/// Canonical UNIT_VIRTUAL_ITEM slots on a non-character unit body. Like live
+/// player props, every equipped slot retains one carrier across sheath moves.
+pub fn append_source_slots(
+    chain: &mut Chain,
+    body: &[u8],
+    items: [VirtualItem; 3],
+    sheath: u8,
+    meshes: &mut Vec<RenderSubmesh>,
+) -> Result<Vec<Value>> {
+    if items.iter().all(|item| item.display == 0) {
+        return Ok(vec![]);
+    }
+    let displays = load_item_display_catalog(chain)?;
+    let points = parse_m2_attachments(body)?;
+    let bones = parse_m2_skeleton(body)?.bones.len();
+    if bones == 0 {
+        return Ok(vec![]);
+    }
+    let mut rows = Vec::new();
+    for (slot, item) in items.into_iter().enumerate() {
+        if item.display == 0 {
+            continue;
+        }
+        let live = super::equipment::held_item_attachment(
+            slot,
+            u32::from(item.inventory_type.unwrap_or(0)),
+            item.sheath.unwrap_or(0),
+            sheath,
+        );
+        let fallback = if slot == 0 {
+            1
+        } else if slot == 1 && item.inventory_type == Some(14) {
+            0
+        } else if slot == 2 && item.inventory_type != Some(15) {
+            1
+        } else {
+            2
+        };
+        let live = live.filter(|at| points.iter().any(|point| point.id == *at));
+        let attach = live.unwrap_or(fallback);
+        if !points.iter().any(|point| point.id == attach) {
+            continue;
+        }
+        if let Some(mut row) = super::equipment::append_item(
+            chain,
+            &displays,
+            item.display,
+            0,
+            if slot == 1 && item.inventory_type == Some(14) {
+                "Shield"
+            } else {
+                "Weapon"
+            },
+            attach,
+            false,
+            slot == 2,
+            0,
+            0,
+            &points,
+            bones,
+            meshes,
+        )? {
+            row["held_slot"] = json!(slot);
+            row["held_item_facts"] = serde_json::to_value(item)?;
+            row["inventory_slot"] = json!(15 + slot);
+            row["requires_live_palette"] = json!(true);
+            row["initially_visible"] = json!(live.is_some());
+            rows.push(row);
+        }
+    }
+    Ok(rows)
+}
+
 /// Prepares all host-declared display changes in the body's existing palette.
 /// Runtime switching changes only equipment gates; the body driver is retained.
 pub fn append(

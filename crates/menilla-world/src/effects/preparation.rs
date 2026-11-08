@@ -8,6 +8,7 @@ pub struct PreparedModelEffects {
     ribbons: Vec<Ribbon>,
     textures: Vec<FxTexture>,
     paths: Vec<String>,
+    equipment: Vec<equipment::PreparedEquipment>,
 }
 impl PreparedModelEffects {
     pub fn read(chain: &Chain, path: &str, decoded: &menilla_assets::DecodedModel) -> Result<Self> {
@@ -18,6 +19,9 @@ impl PreparedModelEffects {
             source.map_or(&[], |s| s.particles.as_ref()),
             source.map_or(&[], |s| s.ribbons.as_ref()),
             decoded.clips.iter().any(|clip| !clip.events.is_empty()),
+            decoded.metadata["appearance"]["attachments"]
+                .as_array()
+                .map_or(&[], Vec::as_slice),
         )
     }
     pub fn read_published(chain: &Chain, model: &PublishedModel) -> Result<Self> {
@@ -27,6 +31,7 @@ impl PreparedModelEffects {
             &model.particle_emitters,
             &model.ribbon_emitters,
             model.clips.iter().any(|clip| !clip.events.is_empty()),
+            &model.equipment_attachments,
         )
     }
     fn prepare(
@@ -35,6 +40,7 @@ impl PreparedModelEffects {
         particles: &[ParticleEmitterDef],
         ribbons: &[RibbonEmitterDef],
         events: bool,
+        attachments: &[Value],
     ) -> Result<Self> {
         let mut result = Self {
             skeleton: None,
@@ -47,8 +53,9 @@ impl PreparedModelEffects {
                 mipmaps: vec![],
             }],
             paths: vec![String::new()],
+            equipment: Vec::new(),
         };
-        if particles.is_empty() && ribbons.is_empty() && !events {
+        if particles.is_empty() && ribbons.is_empty() && !events && attachments.is_empty() {
             return Ok(result);
         }
         let path = bf::m2_file_name(path).context("effect owner is not M2")?;
@@ -80,6 +87,14 @@ impl PreparedModelEffects {
                 .ribbons
                 .push(kernel::prepare::ribbon(&read, &mut table, source)?);
         }
+        result.equipment = equipment::prepare(chain, attachments, &mut table)?;
+        if result.emitters.is_empty()
+            && result.ribbons.is_empty()
+            && !events
+            && result.equipment.is_empty()
+        {
+            result.skeleton = None;
+        }
         Ok(result)
     }
 }
@@ -90,7 +105,7 @@ impl EffectsRuntime {
         published: &PublishedModel,
         prepared: &PreparedModelEffects,
     ) -> Result<()> {
-        let key = model_key(&published.path);
+        let key = published_key(published);
         if self.models.contains_key(&key) {
             return Ok(());
         }
@@ -99,18 +114,7 @@ impl EffectsRuntime {
         };
         let map = self.merge_client_textures(&prepared.paths, prepared.textures.clone());
         let mut emitters = prepared.emitters.clone();
-        for emitter in &mut emitters {
-            emitter.texture = map[emitter.texture];
-            for child in &mut emitter.children {
-                child.texture = map[child.texture];
-            }
-            if let Some(geometry) = &mut emitter.geometry {
-                for mesh in &mut geometry.meshes {
-                    mesh.texture = map[mesh.texture];
-                    mesh.stage1_texture = mesh.stage1_texture.map(|id| map[id]);
-                }
-            }
-        }
+        remap_emitters(&mut emitters, &map);
         let mut ribbons = prepared.ribbons.clone();
         for ribbon in &mut ribbons {
             ribbon.texture = map[ribbon.texture];
@@ -140,8 +144,25 @@ impl EffectsRuntime {
                 reach: published
                     .authored_bounds
                     .map_or(radius, |b| b.vert_max_from_origin),
+                source: None,
+                equipment: equipment::register(&prepared.equipment, &map),
             }),
         );
         Ok(())
+    }
+}
+
+pub(super) fn remap_emitters(emitters: &mut [Emitter], map: &[usize]) {
+    for emitter in emitters {
+        emitter.texture = map[emitter.texture];
+        for child in &mut emitter.children {
+            child.texture = map[child.texture];
+        }
+        if let Some(geometry) = &mut emitter.geometry {
+            for mesh in &mut geometry.meshes {
+                mesh.texture = map[mesh.texture];
+                mesh.stage1_texture = mesh.stage1_texture.map(|id| map[id]);
+            }
+        }
     }
 }

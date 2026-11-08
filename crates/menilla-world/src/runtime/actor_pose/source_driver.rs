@@ -7,8 +7,11 @@ struct Binding {
     action: String,
     sequence: usize,
     masked: bool,
+    mask: Option<Vec<bool>>,
 }
 pub(super) struct SourceState {
+    hand_grip: [bool; 2],
+    grip_poses: [Vec<(u16, [f32; 4])>; 2],
     bindings: BTreeMap<usize, Binding>,
     pose_nodes: Vec<usize>,
     markers: [NativeAttackEvents; 2],
@@ -49,6 +52,10 @@ impl ActorPoseHandle {
                 self.source.upper_root.is_some(),
             )?;
         let mut bindings = BTreeMap::new();
+        let arms = menilla_assets::source_creature_animation::SheathAnimations::from_metadata(
+            &model.metadata,
+        )
+        .arms;
         for clip in prepared.animations.clips {
             if clip.clip_name.is_empty() {
                 continue;
@@ -56,9 +63,10 @@ impl ActorPoseHandle {
             bindings.insert(
                 clip.node,
                 Binding {
-                    action: clip.clip_name,
+                    action: clip.clip_name.clone(),
                     sequence: clip.seq_index,
                     masked: false,
+                    mask: None,
                 },
             );
             if let Some(node) = clip.upper_node {
@@ -68,11 +76,47 @@ impl ActorPoseHandle {
                         action: format!("source_upper_seq_{}", clip.seq_index),
                         sequence: clip.seq_index,
                         masked: true,
+                        mask: None,
                     },
                 );
             }
+            if matches!(clip.anim_id, 89 | 90) {
+                if let Some(roots) = arms {
+                    for (arm, root) in roots.into_iter().enumerate() {
+                        let mask = (0..self.source.skeleton.bones.len())
+                            .map(|index| {
+                                let mut cursor = Some(index);
+                                while let Some(bone) = cursor {
+                                    if bone == root {
+                                        return true;
+                                    }
+                                    cursor =
+                                        usize::try_from(self.source.skeleton.bones[bone].parent)
+                                            .ok();
+                                }
+                                false
+                            })
+                            .collect();
+                        bindings.insert(
+                            menilla_assets::source_creature_animation::sheath_arm_node(
+                                clip.seq_index,
+                                arm,
+                            ),
+                            Binding {
+                                action: format!("source_sheath_{arm}_seq_{}", clip.seq_index),
+                                sequence: clip.seq_index,
+                                masked: true,
+                                mask: Some(mask),
+                            },
+                        );
+                    }
+                }
+            }
         }
         state.source_driver = Some(SourceState {
+            hand_grip: [false; 2],
+            grip_poses: serde_json::from_value(model.metadata["source_sheath"]["grip"].clone())
+                .unwrap_or_default(),
             bindings,
             pose_nodes: Vec::new(),
             markers: std::array::from_fn(|_| NativeAttackEvents::new(model)),
@@ -135,6 +179,7 @@ impl ActorPoseHandle {
         let previous_action = std::mem::replace(&mut source.action, update.live_one_shot.clone());
         source.event_tracks.clone_from(&update.event_tracks);
         source.pose_nodes.clone_from(&update.pose_nodes);
+        source.hand_grip = update.hand_grip;
         if let Some(accepted) = &update.accepted_one_shot {
             source.instance = source.instance.wrapping_add(1);
             source.accepted += 1;
@@ -293,7 +338,13 @@ impl PoseBehavior {
                     .context("raw source sequence absent")?;
                 let sampled = sample_locals(&self.source.skeleton, clip, action.time);
                 for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
-                    if !binding.masked || self.source.upper_mask[index] {
+                    if binding
+                        .mask
+                        .as_ref()
+                        .map_or(!binding.masked || self.source.upper_mask[index], |mask| {
+                            mask[index]
+                        })
+                    {
                         local.accumulate(sample, action.weight);
                     }
                     if !binding.masked {
@@ -316,6 +367,17 @@ impl PoseBehavior {
             }
             if count == 0 {
                 return Ok(());
+            }
+            // CloseHand clamps HandsClosed through its source key windows,
+            // on the occupied hand's finger subtrees only (0x479660).
+            for (hand, poses) in source.grip_poses.iter().enumerate() {
+                if source.hand_grip[hand] {
+                    for &(bone, rotation) in poses {
+                        if let Some(local) = locals.get_mut(usize::from(bone)) {
+                            local.accumulate_rotation(Quat::from_array(rotation), 8.);
+                        }
+                    }
+                }
             }
             if let Some(previous) = &state.previous_animated {
                 for (index, (local, previous)) in locals.iter_mut().zip(previous).enumerate() {

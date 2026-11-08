@@ -1,0 +1,64 @@
+{
+  "upstream": "https://github.com/samwhosung/benilla",
+  "commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "source": [
+    {
+      "path": "crates/benilla-app/src/entities/attach/mod.rs",
+      "sha256": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+      "lines": [
+        [
+          344,
+          355
+        ],
+        [
+          839,
+          851
+        ]
+      ]
+    },
+    {
+      "path": "crates/benilla-app/src/entities/display.rs",
+      "sha256": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
+      "lines": [
+        [
+          447,
+          456
+        ]
+      ]
+    }
+  ],
+  "scope": "GameObject WMO visual, physical/camera source publication and source lease lifetime",
+  "source_behavior": [
+    "A loading display with parts=None retries without attaching the GO body.",
+    "A WMO display resolves its collider from the same loaded WmoModel used for visuals.",
+    "The GO attachment stamps ColliderEpoch only after attaching the collider."
+  ],
+  "confirmed_host_defect": [
+    "GO display cache keys are client-object:{display}:{path}; raw prepared WMO cache keys are the lowercase source path.",
+    "The live-source retirement predicate previously recognized only the display key, so it could retire the camera-bearing raw WMO lease of a live GO.",
+    "The independent physical hull cache outlived raw WMO retirement; a late/recreated GO skipped physical preparation and failed at the strict camera-face lookup."
+  ],
+  "adaptation": [
+    "Actor preparation retains one completed PreparedWmo and decodes visual meshes from it. Physical and camera source faces complete before the GO root can publish its collision epoch.",
+    "GO model installation re-seats the same prepared raw WMO lease before visual root attachment, including a cached preparation after source retirement.",
+    "Live and retained actors protect both their display key and canonical decoded source path; unused sources remain eligible for the existing retirement queue.",
+    "The collision publication, camera readiness gates and strict missing-geometry errors remain intact. Missing data is never converted to an empty query."
+  ],
+  "host_files": [
+    "presentation/actors/source.rs",
+    "presentation/actors/world.rs",
+    "presentation/actors/lifecycle.rs",
+    "lib.rs"
+  ],
+  "verification": {
+    "installed_fixture": "loading::stream::tests::installed_go_wmo_source_lease_survives_retirement_and_cached_recreation",
+    "contract": [
+      "actual installed GameObjectDisplayInfo WMO with physical and camera faces",
+      "actual retirement queue retains a live GO source",
+      "unused raw/display sources actually retire while the physical cache remains",
+      "cached GO reattachment restores raw source before collision publication",
+      "actual complete body/camera/down-query snapshots match before and after recreation"
+    ]
+  },
+  "privacy": "No account identifiers, chat, private packet bytes or server-owned files are included."
+}

@@ -1,16 +1,16 @@
 //! Pinned631 cursor's two mode writers, one pointer-device flag and independent
 //! hover/selection highlight reasons on actual allocation-owned Myth roots.
 use crate::client::{
-    ClientHost,
     world_input::{self, pointer::Facts},
+    ClientHost,
 };
 use anyhow::Result;
 use benilla_formats::Chain;
 use benilla_ui::script::{UiCursorMode, UiScript};
 use menilla_world::{
-    WorldView,
     presentation::actors::picking::ClientPicking,
-    ui::{StockUi, cursor::stock::StockCursor},
+    ui::{cursor::stock::StockCursor, StockUi},
+    WorldView,
 };
 use myth::{
     app::Window,
@@ -151,6 +151,12 @@ impl PointerHost {
         covered: bool,
         focused: bool,
     ) -> Result<()> {
+        // The source publishes world query geometry atomically. During this
+        // backend's in-flight publication retain the shown cursor/halo facts,
+        // without running a trace or stamping partial resident geometry.
+        if !covered && world.is_some_and(|world| !world.client_pick_ready()) {
+            return Ok(());
+        }
         if let Some(ui) = ui {
             self.seat_ui(ui);
             let shift = ui

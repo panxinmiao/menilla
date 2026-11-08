@@ -691,6 +691,11 @@ impl WorldView {
         self.rooms.publication_profile()
     }
 
+    /// Nested source-order CPU intervals; absent unless MENILLA_PROFILE=1.
+    pub fn source_order_timings(&self) -> Option<[(&'static str, Duration); 5]> {
+        self.atmosphere.as_ref()?.source_order_timings()
+    }
+
     pub fn next_animation(&mut self, engine: &mut Engine) {
         let count = self.animation_count();
         if count > 0 {
@@ -1503,7 +1508,9 @@ impl WorldView {
                 .filter_map(|actor| actor.model_key.clone()),
         );
         self.models.retain(|key, _| used.contains(key));
-        self.wmo_sources.retain(|key, _| used.contains(key));
+        let actors = &self.client_actors;
+        self.wmo_sources
+            .retain(|key, _| used.contains(key) || actors.owns_model(key));
         self.refresh_stats();
         Ok(())
     }

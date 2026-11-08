@@ -2,10 +2,10 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
 use crate::{
-    WorldView,
     runtime::{actor_pose::CastAnimationEvent, source_creature_animation::CreatureFrame},
+    WorldView,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use menilla_assets::source_creature_animation::{Request, Wielded};
 
 #[derive(Clone, Debug, Default)]
@@ -20,6 +20,8 @@ pub struct ActorCombatFrame {
     pub aura_pin: Option<u16>,
     pub aura_rate: Option<f32>,
     pub aura_recompute: Option<u16>,
+    pub sheath: Option<menilla_assets::source_creature_animation::SheathInput>,
+    pub ranged_hold: bool,
 }
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ActorCombatReport {
@@ -107,6 +109,10 @@ impl WorldView {
             })
             .transpose()?;
         let driver = actor.driver.as_mut().unwrap();
+        if let Some(sheath) = combat.sheath.clone() {
+            actor.sheath = Some(sheath);
+        }
+        driver.set_sheath(actor.sheath.clone());
         driver.set_source_time(self.seconds as f32);
         let pose = actor.pose.as_ref().unwrap();
         let requested = !combat.requests.is_empty();
@@ -138,6 +144,11 @@ impl WorldView {
                 off: item(1).class.zip(item(1).subclass),
                 ranged: item(2).class.zip(item(2).subclass),
                 disarmed: input.fields.unit_flags() & 0x200000 != 0,
+                main_sheath: item(0).sheath.unwrap_or(0),
+                off_sheath: item(1).sheath.unwrap_or(0),
+                ranged_sheath: item(2).sheath.unwrap_or(0),
+                ranged_inv: item(2).inventory_type.unwrap_or(0),
+                materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
             },
             cast_hold: combat.cast_hold,
         };
@@ -160,6 +171,11 @@ impl WorldView {
                     off: item(1).class.zip(item(1).subclass),
                     ranged: item(2).class.zip(item(2).subclass),
                     disarmed: input.fields.unit_flags() & 0x200000 != 0,
+                    main_sheath: item(0).sheath.unwrap_or(0),
+                    off_sheath: item(1).sheath.unwrap_or(0),
+                    ranged_sheath: item(2).sheath.unwrap_or(0),
+                    ranged_inv: item(2).inventory_type.unwrap_or(0),
+                    materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
                 },
                 cast_hold: combat.cast_hold,
                 melee_tick: None,

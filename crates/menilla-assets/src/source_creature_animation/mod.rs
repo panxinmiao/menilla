@@ -9,6 +9,7 @@ mod model;
 mod play;
 mod rng;
 pub mod select;
+mod sheath;
 #[cfg(test)]
 mod tests;
 mod wound;
@@ -16,16 +17,22 @@ mod wound;
 mod wound_contract;
 use backend::{AnimationPlayer, AnimationTransitions, Entity};
 use benilla_formats::AnimDataCatalog;
-pub use driver::{Frame, Request, run_ground_frame};
+pub use driver::run_ground_frame_with_sheath;
+pub use driver::{run_ground_frame, Frame, Request};
 pub use driver_helpers::oneshot_is_live;
 use driver_helpers::*;
 pub use model::{
-    ModelAnimations, ModelClip, PreparedAnimations, ResolvedAnim, find_resolved,
-    publish_animation_selection_metadata,
+    find_resolved, publish_animation_selection_metadata, ModelAnimations, ModelClip,
+    PreparedAnimations, ResolvedAnim,
 };
 pub use rng::AnimRng;
+pub use select::{move_flags, MovementState};
 use select::{Mode, STAND};
-pub use select::{MovementState, move_flags};
+pub use sheath::{
+    holds_the_toggle, sheath_arm_node, toggle_sheath_next, CommittedSheath, DisarmPlacement,
+    SheathAnimations, SheathEvent, SheathInput, SheathRequest, ToggleModel, UnitSheath,
+    VisualSheath,
+};
 pub use wound::{WoundEdge, WoundRequest};
 
 const ONESHOT_OVERLAY_WEIGHT: f32 = 8.;
@@ -64,6 +71,11 @@ pub struct Wielded {
     pub off: Option<(u8, u8)>,
     pub ranged: Option<(u8, u8)>,
     pub disarmed: bool,
+    pub main_sheath: u8,
+    pub off_sheath: u8,
+    pub ranged_sheath: u8,
+    pub ranged_inv: u8,
+    pub materials: [u8; 3],
 }
 impl Wielded {
     fn disarmed_hand(&self) -> Option<usize> {
@@ -87,6 +99,7 @@ impl Wielded {
 
 #[derive(Clone, Debug)]
 pub struct AnimDriver {
+    sheath_swap: Option<sheath::SheathSwap>,
     mode: Mode,
     gait: Option<u16>,
     gait_pinned: bool,
@@ -114,6 +127,7 @@ pub struct AnimDriver {
 impl Default for AnimDriver {
     fn default() -> Self {
         Self {
+            sheath_swap: None,
             mode: Mode::Gait,
             gait: None,
             gait_pinned: false,

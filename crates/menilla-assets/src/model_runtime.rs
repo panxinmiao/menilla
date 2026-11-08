@@ -2,12 +2,12 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
+        Arc,
     },
 };
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{GlobalSeqBone, GlobalSeqChannel};
 use glam::{Mat3, Quat, Vec3};
 use myth::{
@@ -19,10 +19,10 @@ use myth::{
 
 use crate::{
     material_animation::{
-        HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind, PlayingClip,
-        playing_sequence,
+        playing_sequence, HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind,
+        PlayingClip,
     },
-    model::{PublishedModel, apply_sample_with_pipeline},
+    model::{apply_sample_with_pipeline, PublishedModel},
     surface_material::WowSurfaceMaterial,
 };
 
@@ -424,6 +424,7 @@ impl PublishedModel {
                 admission,
                 publish_pipeline,
                 despawn: None,
+                equipment: Default::default(),
             },
         )?;
         crate::billboard::attach_with_admission(scene, root, camera, pose_admission)?;
@@ -446,6 +447,24 @@ struct InstanceMaterials {
     admission: Option<InstanceAdmission>,
     publish_pipeline: bool,
     despawn: Option<DespawnMaterials>,
+    equipment: EquipmentVisibility,
+}
+#[derive(Clone, Debug, Default)]
+pub struct EquipmentVisibility(Arc<parking_lot::RwLock<HashMap<NodeHandle, bool>>>);
+impl EquipmentVisibility {
+    pub fn publish(&self, states: impl IntoIterator<Item = (NodeHandle, bool)>) {
+        let mut values = self.0.write();
+        values.clear();
+        values.extend(states);
+    }
+}
+pub fn equipment_visibility(scene: &Scene, root: NodeHandle) -> Option<EquipmentVisibility> {
+    let id = format!("menilla-material-clocks-{root:?}");
+    scene
+        .behavior_instances()
+        .find(|b| b.metadata().id == id)
+        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>())
+        .map(|b| b.equipment.clone())
 }
 struct DespawnMaterials {
     started: f64,
@@ -626,11 +645,13 @@ impl SceneLogic for InstanceMaterials {
             scene_seconds: Some(seconds),
         };
         let admission = self.admission.as_ref().map(|a| a.0.read());
+        let equipment = self.equipment.0.read();
         for (batch, (_, source)) in self.batches.iter_mut().zip(&self.host.materials) {
             let own = batch.own;
             let admitted = admission
                 .as_ref()
-                .is_none_or(|states| states.get(&batch.node).copied().unwrap_or(true));
+                .is_none_or(|states| states.get(&batch.node).copied().unwrap_or(true))
+                && equipment.get(&batch.node).copied().unwrap_or(true);
             let fade = self.despawn.as_ref().and_then(|fade| {
                 (!fade.room_owned)
                     .then(|| {

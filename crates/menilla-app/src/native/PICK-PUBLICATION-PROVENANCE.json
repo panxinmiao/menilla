@@ -1,0 +1,25 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/loading_screen/hold.rs": "a1410b992509eadcf179862989f911e042a905f74fb4dcae9cf9db7defec37f8"
+  },
+  "ownership_and_order": [
+    "WorldView.client_pick_ready exposes the actual collision publication revision match. The strict client_pick_ray stale-publication ensure remains intact; no failed trace is converted into a miss and no stamp is invented.",
+    "Native pointer publication retains the last shown hover, halo and cursor facts while that snapshot is unavailable. Press/keyboard/text/window-pointer records wait in an ordered FIFO; newer live records cannot jump ahead. The latest actual cursor motion is delivered first, and focus loss closes its release frame as in source DeferredKeys.",
+    "Winit feeds DeviceEvent relative mouse motion directly into Engine, so Native retains that motion beside the deferred WindowEvent records rather than applying or dropping it under the hold.",
+    "The source SelfController.world_reload gate now withholds the final window composer during a far same-map settle hold. Network, source streaming, Engine updates and world/effect clocks still advance. Myth's Winit runner does not present separately from the user composer, so the last submitted window image remains visible.",
+    "The source settle/residency/stall ceiling still decides when the present hold ends. The backend separately defers world-input queries until the actual resident publication is usable. Ordinary covers keep their existing discard-input behavior; close and resize remain window-management operations."
+  ],
+  "validation": {
+    "cpu_selector": "native::hold::tests",
+    "installed_selector": "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop",
+    "contracts": [
+      "The real Deadmines/Stockade exterior transfer probe now supplies a real physical-pixel cursor and an accepted pre-transfer pick publication",
+      "A source-held frame leaves GPU image bytes and submitted-frame count unchanged",
+      "The production pointer reader is called during partially published actual resident geometry, retaining previous facts and publication stamp",
+      "A revealed ready destination admits a fresh current-publication trace; no blanket error suppression is installed"
+    ]
+  }
+}

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
 pub mod equipment;
+pub mod item_glow;
 pub mod npc;
 pub mod palettes;
 pub mod virtual_items;

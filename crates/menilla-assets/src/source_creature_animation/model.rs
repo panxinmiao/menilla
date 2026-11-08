@@ -1,6 +1,6 @@
 //! Source model selection without Bevy graph handles. `node` is an adapter key
 //! for one real sequence/track, never an animation clock.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{AnimDataCatalog, PlayableAnim};
 use serde_json::Value;
 
@@ -47,6 +47,50 @@ pub fn publish_animation_selection_metadata(
     model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready",
         "playable_animation_lookup":benilla_formats::parse_m2_playable_animation_lookup(bytes)?,
         "catalog_available":available,"catalog_error":diagnostic,"policy":policy,"sequences":rows});
+    let skeleton = benilla_formats::parse_m2_skeleton(bytes)?;
+    let points = benilla_formats::parse_m2_attachments(bytes)?;
+    let shoulder = |hand| -> Option<usize> {
+        let mut bone = points.iter().find(|point| point.id == hand)?.bone as usize;
+        for _ in 0..skeleton.bones.len() {
+            let row = skeleton.bones.get(bone)?;
+            if matches!(row.key_bone, 2 | 3) {
+                return Some(bone);
+            }
+            bone = usize::try_from(row.parent).ok()?;
+        }
+        None
+    };
+    let arms = shoulder(1)
+        .zip(shoulder(2))
+        .map(|(right, left)| [right, left]);
+    let lookup = benilla_formats::parse_m2_animation_lookup(bytes)?;
+    let grip = [(8, 12), (13, 17)].map(|(lo, hi)| {
+        let roots = skeleton
+            .bones
+            .iter()
+            .enumerate()
+            .filter_map(|(i, b)| (lo..=hi).contains(&b.key_bone).then_some(i))
+            .collect::<Vec<_>>();
+        let bones = (0..skeleton.bones.len())
+            .filter(|&i| {
+                let mut cursor = Some(i);
+                while let Some(bone) = cursor {
+                    if roots.contains(&bone) {
+                        return true;
+                    }
+                    cursor = usize::try_from(skeleton.bones[bone].parent).ok();
+                }
+                false
+            })
+            .map(|i| i as u16)
+            .collect::<Vec<_>>();
+        benilla_formats::hand_grip_finger_poses(bytes, &bones)
+    });
+    model.metadata["source_sheath"] = json!({"arms":arms,"attachments":points,"grip":grip,
+        "owns":([89usize,90].map(|id|lookup.get(id).is_some_and(|&slot|slot != 0xffff))),
+        "swaps":animations.iter().filter(|clip|matches!(clip.anim_id,89|90)).map(|clip|json!({
+            "sequence":clip.seq_index,"time":clip.events.iter().find(|event|matches!(&event.ident,b"$SHL"|b"$SHR"))
+                .map_or(clip.duration * 0.5,|event|event.time)})).collect::<Vec<_>>()});
     Ok(())
 }
 

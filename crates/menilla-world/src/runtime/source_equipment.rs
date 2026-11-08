@@ -96,6 +96,7 @@ impl Clock {
     }
 }
 struct Item {
+    key: String,
     index: usize,
     source: EquipmentAnimation,
     clock: Option<Clock>,
@@ -114,6 +115,11 @@ struct Prop {
     parent: NodeHandle,
     offset: Vec3,
     trail: Option<[Vec3; 2]>,
+    anchor: Option<NodeHandle>,
+    inventory_type: u8,
+    sheath_type: u8,
+    visible: bool,
+    attachment: Option<u16>,
 }
 #[derive(Clone, Debug)]
 pub struct EquippedProp {
@@ -137,6 +143,12 @@ struct State {
     props: Vec<Prop>,
     selected: Option<[menilla_assets::appearance::virtual_items::VirtualItem; 2]>,
     visibility: Option<super::wow_material_animation::EquipmentVisibilityInputs>,
+    sockets: HashMap<u16, (NodeHandle, Vec3)>,
+    sheath: Option<u8>,
+    material_visibility: Option<menilla_assets::EquipmentVisibility>,
+    batch_nodes: HashMap<usize, NodeHandle>,
+    seen_disarmed: Option<bool>,
+    disarm_freeze: Option<(usize, u32, Option<u16>)>,
 }
 struct Equipment {
     state: Arc<Mutex<State>>,
@@ -151,8 +163,26 @@ pub fn install(
     model: &menilla_assets::DecodedModel,
     clock: &SceneClock,
 ) -> Result<()> {
+    install_inner(scene, root, model, clock, false)
+}
+pub fn redress(
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &menilla_assets::DecodedModel,
+    clock: &SceneClock,
+) -> Result<()> {
+    install_inner(scene, root, model, clock, true)
+}
+fn install_inner(
+    scene: &mut Scene,
+    root: NodeHandle,
+    model: &menilla_assets::DecodedModel,
+    clock: &SceneClock,
+    replace: bool,
+) -> Result<()> {
     let id = format!("source-equipment-{root:?}");
-    if scene.behavior_instances().any(|b| b.metadata().id == id) {
+    let previous = state(scene, root);
+    if !replace && previous.is_some() {
         return Ok(());
     }
     let mut names = HashMap::new();
@@ -166,6 +196,36 @@ pub fn install(
         }
     }
     let mut state = State::default();
+    state.batch_nodes = names
+        .iter()
+        .filter_map(|(name, &node)| {
+            Some((
+                name.strip_prefix("batch_")?
+                    .split('_')
+                    .next()?
+                    .parse()
+                    .ok()?,
+                node,
+            ))
+        })
+        .collect();
+    state.material_visibility = menilla_assets::equipment_visibility(scene, root);
+    if let Ok(points) = serde_json::from_value::<Vec<benilla_formats::M2Attachment>>(
+        model.metadata["source_sheath"]["attachments"].clone(),
+    ) {
+        for point in points {
+            if let (Some(&node), Some(bone)) = (
+                names.get(&format!("m2_bone_{}", point.bone)),
+                model.bones.get(usize::from(point.bone)),
+            ) {
+                let pivot = bone.inverse_bind.inverse().transform_point3(Vec3::ZERO);
+                state.sockets.insert(
+                    point.id,
+                    (node, menilla_assets::wow_to_myth(point.position) - pivot),
+                );
+            }
+        }
+    }
     for (index, row) in model.metadata["appearance"]["attachments"]
         .as_array()
         .into_iter()
@@ -221,6 +281,15 @@ pub fn install(
                 parent,
                 offset: menilla_assets::wow_to_myth(offset) - pivot,
                 trail,
+                anchor: row["palette_anchor"]
+                    .as_u64()
+                    .and_then(|_| names.get(&format!("wow_attachment_root_{index}")).copied()),
+                inventory_type: row["held_item_facts"]["inventory_type"]
+                    .as_u64()
+                    .unwrap_or(0) as u8,
+                sheath_type: row["held_item_facts"]["sheath"].as_u64().unwrap_or(0) as u8,
+                visible: row["initially_visible"].as_bool().unwrap_or(true),
+                attachment: row["attachment"].as_u64().map(|v| v as u16),
             });
         }
         let source: EquipmentAnimation =
@@ -255,6 +324,13 @@ pub fn install(
             vec![]
         };
         state.items.push(Item {
+            key: format!(
+                "{}:{}:{}:{}",
+                row["held_slot"],
+                row["display_id"],
+                row["side"],
+                row["source_m2"].as_str().unwrap_or("").to_ascii_lowercase()
+            ),
             index,
             clock: Clock::idle(&source),
             source,
@@ -264,6 +340,28 @@ pub fn install(
             sound_cursor: None,
             was_enabled: row.get("virtual_item").is_none(),
         });
+    }
+    if let Some(previous) = previous {
+        let mut old = previous.lock().expect("equipment state poisoned");
+        state.nocked = old.nocked;
+        state.unnock_pending = old.unnock_pending;
+        state.last_instance = old.last_instance;
+        state.global_time = old.global_time;
+        state.selected = old.selected;
+        state.sheath = old.sheath;
+        state.seen_disarmed = old.seen_disarmed;
+        state.disarm_freeze = old.disarm_freeze;
+        for item in &mut state.items {
+            if let Some(before) = old.items.iter_mut().find(|before| before.key == item.key) {
+                item.clock = before.clock;
+                item.pose = std::mem::take(&mut before.pose);
+                item.models = std::mem::take(&mut before.models);
+                item.sound_cursor = before.sound_cursor;
+                item.was_enabled = before.was_enabled;
+            }
+        }
+        *old = state;
+        return Ok(());
     }
     if state.items.is_empty() && state.props.is_empty() {
         return Ok(());
@@ -305,17 +403,179 @@ fn enabled(state: &State, index: usize) -> bool {
     let Some(prop) = state.props.iter().find(|prop| prop.index == index) else {
         return true;
     };
-    prop.virtual_hand.is_none_or(|hand| {
-        state
-            .selected
-            .is_some_and(|items| items[hand].display == prop.display)
-    })
+    prop.visible
+        && prop.virtual_hand.is_none_or(|hand| {
+            state
+                .selected
+                .is_some_and(|items| items[hand].display == prop.display)
+        })
 }
 pub fn item_enabled(scene: &Scene, root: NodeHandle, index: usize) -> bool {
     state(scene, root)
         .is_none_or(|state| enabled(&state.lock().expect("equipment state poisoned"), index))
 }
 impl EquipmentHandle {
+    /// Cached consumers can read a prop during another SceneLogic callback;
+    /// the scheduler's active behavior batch is deliberately not introspectable.
+    pub fn item_enabled(&self, index: usize) -> bool {
+        enabled(&self.state.lock().expect("equipment state poisoned"), index)
+    }
+    pub fn sequence(&self, index: usize) -> Option<(usize, f32)> {
+        self.state
+            .lock()
+            .ok()?
+            .items
+            .iter()
+            .find(|item| item.index == index)?
+            .clock
+            .map(|clock| (clock.sequence, clock.time))
+    }
+    pub fn emitter_pose(&self, index: usize) -> Option<Vec<Mat4>> {
+        let state = self.state.lock().ok()?;
+        let item = state.items.iter().find(|item| item.index == index)?;
+        Some(
+            item.models
+                .iter()
+                .zip(&item.source.skeleton.bones)
+                .map(|(model, bone)| *model * Mat4::from_translation(-Vec3::from(bone.pivot)))
+                .collect(),
+        )
+    }
+    pub fn disarm_placement(&self) -> menilla_assets::source_creature_animation::DisarmPlacement {
+        let state = self.state.lock().expect("equipment state poisoned");
+        menilla_assets::source_creature_animation::DisarmPlacement {
+            seen: state.seen_disarmed,
+            frozen: state.disarm_freeze,
+        }
+    }
+    pub fn restore_disarm_placement(
+        &self,
+        placement: menilla_assets::source_creature_animation::DisarmPlacement,
+    ) {
+        let mut state = self.state.lock().expect("equipment state poisoned");
+        state.seen_disarmed = placement.seen;
+        state.disarm_freeze = placement.frozen;
+    }
+    pub fn hand_grip(&self) -> [bool; 2] {
+        let state = self.state.lock().expect("equipment state poisoned");
+        [1, 2].map(|socket| {
+            state
+                .props
+                .iter()
+                .any(|prop| enabled(&state, prop.index) && prop.attachment == Some(socket))
+        })
+    }
+    /// Pinned held-slot placement moves only the prop carrier. Geometry, its
+    /// emitter pools, animation clock and body atlas retain their identities.
+    pub fn set_sheath(
+        &self,
+        scene: &mut Scene,
+        cur: u8,
+        visual: Option<menilla_assets::source_creature_animation::VisualSheath>,
+        w: &menilla_assets::source_creature_animation::Wielded,
+    ) {
+        let mut state = self.state.lock().expect("equipment state poisoned");
+        if state.sheath == Some(2) && cur != 2 {
+            state.unnock_pending = true;
+            state.nocked = false;
+        }
+        state.sheath = Some(cur);
+        let hidden = if w.disarmed {
+            if w.main.is_some_and(|(class, _)| class == 2) {
+                Some(0)
+            } else if w.off.is_some_and(|(class, _)| class == 2) {
+                Some(1)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let disarm_edge = hidden.is_some() && state.seen_disarmed == Some(false);
+        if hidden.is_none() {
+            state.disarm_freeze = None;
+        }
+        if w.main.is_some() || w.off.is_some() || w.ranged.is_some() || w.disarmed {
+            state.seen_disarmed = Some(w.disarmed);
+        }
+        for index in 0..state.props.len() {
+            let prop = &state.props[index];
+            let Some(slot) = prop.held_slot else {
+                continue;
+            };
+            let placing = visual.map_or(cur, |v| v.for_slot(slot, u32::from(prop.inventory_type)));
+            let live = menilla_assets::appearance::equipment::held_item_attachment(
+                slot,
+                u32::from(prop.inventory_type),
+                prop.sheath_type,
+                placing,
+            );
+            let display = prop.display;
+            // 0x5ff580 removes a drawn weapon, retaining a stowed attachment
+            // across later sheath changes. A unit first seen disarmed has none.
+            let socket = if hidden == Some(slot) {
+                if disarm_edge {
+                    let kept = live.filter(|at| !matches!(*at, 1 | 2));
+                    state.disarm_freeze = Some((slot, display, kept));
+                    kept
+                } else {
+                    state
+                        .disarm_freeze
+                        .filter(|(hand, id, _)| *hand == slot && *id == display)
+                        .and_then(|(_, _, at)| at)
+                }
+            } else {
+                live
+            };
+            let frame = socket.and_then(|socket| state.sockets.get(&socket).copied());
+            let prop = &mut state.props[index];
+            prop.visible = frame.is_some();
+            prop.attachment = socket;
+            if let Some((parent, offset)) = frame {
+                prop.parent = parent;
+                prop.offset = offset;
+                if let Some(anchor) = prop.anchor {
+                    if scene
+                        .node(anchor)
+                        .is_some_and(|node| node.parent() != Some(parent))
+                    {
+                        scene.attach(anchor, parent);
+                    }
+                    scene.edit_node(anchor).set_position_vec(offset);
+                }
+            }
+        }
+        if state.visibility.is_none() && state.material_visibility.is_none() {
+            state.visibility =
+                super::wow_material_animation::equipment_visibility_inputs(scene, self.root);
+        }
+        let gates = state
+            .props
+            .iter()
+            .flat_map(|prop| {
+                let visible = enabled(&state, prop.index);
+                prop.meshes.clone().map(move |mesh| (mesh, visible))
+            })
+            .collect();
+        if let Some(visibility) = &state.visibility {
+            visibility.publish(gates);
+        }
+        if let Some(visibility) = &state.material_visibility {
+            visibility.publish(state.props.iter().flat_map(|prop| {
+                let visible = enabled(&state, prop.index);
+                prop.meshes
+                    .clone()
+                    .filter_map(|mesh| {
+                        state
+                            .batch_nodes
+                            .get(&mesh)
+                            .copied()
+                            .map(|node| (node, visible))
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+    }
     /// Changes only declared held-display gates. Source classes are optional
     /// facts; missing class/subclass is never reconstructed from a display id.
     pub fn set_virtual_items(

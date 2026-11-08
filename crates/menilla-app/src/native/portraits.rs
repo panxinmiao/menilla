@@ -179,6 +179,26 @@ impl Default for Portraits {
     }
 }
 impl Portraits {
+    #[cfg(test)]
+    pub(super) fn live_player_face(&self, guid: u64, allocation: u64) -> bool {
+        let player = SLOTS.iter().position(|token| *token == "player").unwrap();
+        let booth = &self.booths[player];
+        booth
+            .unit
+            .is_some_and(|unit| unit.guid == guid && unit.allocation == allocation)
+            && matches!(booth.binding, Some(Binding::Live(_)))
+            && booth.face.is_some()
+            && booth.settled()
+    }
+    #[cfg(test)]
+    pub(super) fn live_player_face_recipe(&self, guid: u64, allocation: u64, key: &str) -> bool {
+        let player = SLOTS.iter().position(|token| *token == "player").unwrap();
+        self.live_player_face(guid, allocation)
+            && self.booths[player]
+                .look
+                .as_ref()
+                .is_some_and(|look| look.key == key)
+    }
     #[cfg(feature = "scene-profile")]
     pub fn scene_profiles(&self) -> Vec<serde_json::Value> {
         self.booths

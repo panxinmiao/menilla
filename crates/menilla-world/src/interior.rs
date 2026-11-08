@@ -100,6 +100,11 @@ impl Default for PartGate {
         }
     }
 }
+// Source InteriorLit::steady_material: Matte keeps the exterior shader and
+// its shade-byte payload. Only Bake consumes an interior probe-slot payload.
+fn interior_probe_law(law: AppliedLaw) -> bool {
+    matches!(law, AppliedLaw::Bake(_))
+}
 #[derive(Clone)]
 pub struct ModelVisibilityGate(Arc<RwLock<Vec<PartGate>>>);
 struct Part {
@@ -1296,7 +1301,7 @@ impl WorldRooms {
             let common = PartGate {
                 visible: entity_visible && alpha > 0.,
                 alpha,
-                interior: applied.map(|a| a != AppliedLaw::Exterior),
+                interior: applied.map(interior_probe_law),
                 fog: own_fog,
                 slot,
                 shade: applied.map(|a| match a {
@@ -2055,6 +2060,85 @@ mod body_colour_tests {
         let mut scene = Scene::new();
         let node = scene.add_mesh(Mesh::new(assets.geometries.add(Geometry::new()), material));
         (scene, assets, node, material, source)
+    }
+
+    #[test]
+    fn matte_bake_matte_surface_keeps_the_source_daynight_and_probe_payloads_distinct() {
+        use menilla_assets::model_lighting::{
+            lighting_terms, required_probe_slot, ModelLightHeader, ProbeSample, LIGHT_HEADER_ROWS,
+        };
+
+        let (mut scene, assets, node, handle, source) = fixture(Vec3::ONE);
+        let material = assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        let mut header = ModelLightHeader {
+            rows: [[0.; 4]; LIGHT_HEADER_ROWS],
+        };
+        // A real source day/night light sum, distinct from the owned room probe.
+        header.rows[0] = [0.2, 0.3, 0.4, 0.];
+        header.rows[2] = [0., 0., -1., 0.];
+        let probe = menilla_assets::model_lighting::prop_probe_coeffs([0.7; 3], &[]);
+        for law in [AppliedLaw::Matte, AppliedLaw::Bake(17), AppliedLaw::Matte] {
+            let (slot, shade) = match law {
+                AppliedLaw::Bake(slot) => (Some(slot), ShadeSelector::Rig),
+                AppliedLaw::Matte => (None, ShadeSelector::Matte),
+                AppliedLaw::Exterior => unreachable!(),
+            };
+            let gate = PartGate {
+                interior: Some(interior_probe_law(law)),
+                slot,
+                shade: Some(shade.value()),
+                shade_byte: 191,
+                fog: true,
+                ..Default::default()
+            };
+            assert!(publish_part(
+                &mut scene, &assets, node, handle, &source, None, gate
+            ));
+            let tag = surface.source_tag();
+            let mut uniforms =
+                ModelMaterialContract::from_mesh(&source, Default::default()).uniforms;
+            uniforms.model_flags = surface.model_flags().to_array();
+            uniforms.sun_scale = surface.sun_scale().to_array();
+            assert_ne!(tag & 0x4000_0000, 0, "fog is independent of the shader law");
+            if let Some(slot) = slot {
+                assert_eq!(
+                    required_probe_slot(&uniforms, tag, None),
+                    Some(u32::from(slot))
+                );
+                assert_eq!(
+                    lighting_terms(&header, &uniforms, tag, Vec3::Y, None, None)
+                        .unwrap_err()
+                        .required_slot,
+                    u32::from(slot)
+                );
+                let lit = lighting_terms(
+                    &header,
+                    &uniforms,
+                    tag,
+                    Vec3::Y,
+                    None,
+                    Some(ProbeSample {
+                        slot: u32::from(slot),
+                        coefficients: &probe,
+                    }),
+                )
+                .unwrap();
+                assert!((lit.diffuse - Vec3::splat(0.7)).abs().max_element() < 1e-6);
+            } else {
+                assert_eq!(
+                    (tag >> 6) & 0x1fff,
+                    191,
+                    "Matte retains a shade byte, not a stale Bake slot"
+                );
+                assert_eq!(required_probe_slot(&uniforms, tag, None), None);
+                let lit = lighting_terms(&header, &uniforms, tag, Vec3::Y, None, None).unwrap();
+                assert!(
+                    (lit.diffuse - Vec3::new(0.2, 0.3, 0.4)).abs().max_element() < 1e-6,
+                    "Matte consumes source day/night lighting with no unowned probe read"
+                );
+            }
+        }
     }
 
     #[test]

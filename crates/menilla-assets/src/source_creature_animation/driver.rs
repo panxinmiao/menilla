@@ -1,8 +1,8 @@
-//! Offline unit entry to the copied source phases. Server/spline, sheath and
-//! aura producers are not fabricated. Wounds consume explicit impact facts.
+//! Source unit phases over borrowed movement, aura and optional sheath owners.
+//! Wounds consume explicit impact facts; no network/simulation input is fabricated.
 use super::*;
 use play::{holds_own_clip, oneshot_finished, play_clip, roll_loop, roll_oneshot};
-use select::{DEATH, OneShotRoute, route_mounted, route_oneshot};
+use select::{route_mounted, route_oneshot, OneShotRoute, DEATH};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -50,6 +50,20 @@ pub fn run_ground_frame(
     catalog: Option<&AnimDataCatalog>,
     rng: &mut AnimRng,
 ) -> anyhow::Result<Option<u16>> {
+    run_ground_frame_with_sheath(f, drv, tr, player, anims, catalog, rng, None)
+}
+
+#[allow(clippy::too_many_arguments)] // One original driver transaction and its unit-state owner.
+pub fn run_ground_frame_with_sheath(
+    f: Frame<'_>,
+    drv: &mut AnimDriver,
+    tr: &mut AnimationTransitions,
+    player: &mut AnimationPlayer,
+    anims: &ModelAnimations,
+    catalog: Option<&AnimDataCatalog>,
+    rng: &mut AnimRng,
+    sheath: Option<(&SheathInput, &SheathAnimations)>,
+) -> anyhow::Result<Option<u16>> {
     let entity = f.entity;
     let mv = f.movement;
     let moving = mv.flags & move_flags::ANY_MOVE != 0;
@@ -75,7 +89,7 @@ pub fn run_ground_frame(
     let airborne_frozen =
         falling && (mv.flags & move_flags::FALLING_FAR != 0 || mv.vertical_speed != 0.0);
     let special = select::current_special(&mv, drv.jump_arc);
-    let mounted = false;
+    let mounted = sheath.is_some_and(|(input, _)| input.mounted);
     let mount_body: Option<()> = None;
     let pending_recompute = drv.state_recompute.take();
     let kit_pin = drv
@@ -137,6 +151,17 @@ pub fn run_ground_frame(
     }
     drv.base_lock.release_finished(player, anims, catalog);
     let pre_state = (drv.mode, drv.gait);
+    if let Some((input, data)) = sheath {
+        sheath::prepare(
+            input,
+            data,
+            drv,
+            player,
+            anims,
+            catalog,
+            &wielded.copied().unwrap_or_default(),
+        );
+    }
     let mut requests: Vec<(u16, Option<u16>)> = f
         .requests
         .iter()
@@ -255,14 +280,14 @@ pub fn run_ground_frame(
             looting,
             engaged,
             airborne_frozen,
-            auto_repeat: false,
+            auto_repeat: sheath.is_some_and(|(input, _)| input.auto_repeat),
             cast_hold,
             kit_pin,
             wielded,
             store: None,
             emote_sounds: None,
             interacting: false,
-            sheath: None,
+            sheath: sheath.and_then(|(input, _)| input.unit.borrow().committed.cur),
             walk,
             model_scale,
             traced: false,
@@ -279,6 +304,26 @@ pub fn run_ground_frame(
     let masked_played = masked_played || hold_played.is_some();
     let base_played =
         base_played || ((drv.mode, drv.gait) != pre_state && !drv.base_lock.refuses());
+    if let Some((input, data)) = sheath {
+        sheath::reconcile(
+            input,
+            drv,
+            catalog,
+            engaged,
+            played_oneshot,
+            hold_played,
+            base_played,
+        );
+        input.unit.borrow_mut().model = Some(ToggleModel {
+            wielded: wielded.copied().unwrap_or_default(),
+            refuses: !data.owns.iter().all(|&v| v)
+                || drv
+                    .upper_anim()
+                    .or_else(|| drv.active_anim())
+                    .is_some_and(holds_the_toggle),
+            ceremony: drv.sheath_swap.is_some(),
+        });
+    }
     wound::wound_evict(entity, drv, player, masked_played, base_played);
     // Source collects all melee impacts, then spell edges; the last of each
     // lane wins and the spell lane has precedence within this frame.

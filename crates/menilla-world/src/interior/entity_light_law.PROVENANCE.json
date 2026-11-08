@@ -1,0 +1,21 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/interior.rs": "ebd3e5225912d728c19773d3e31578820e3dd399e506fcc4e574ba785563334d",
+    "crates/benilla-world/src/model_render/batch.rs": "2e8bb3446fc434820ba3b6b12069b9fdad7a810671b9222cb0b8a5ec07089f37",
+    "crates/benilla-assets/src/shaders/wow_model.wgsl": "dffb198b1f68283b04cbba01305e7df800cffca7f7c1982960fcf5e590656ac7"
+  },
+  "source_contract": [
+    "InteriorLit::steady_material at interior.rs:194-216 selects a Bake material only for AppliedLaw::Bake; Matte shares the exterior material and its day/night shade payload.",
+    "write_part_law at interior.rs:652-655 writes an interior probe payload only for Bake. Matte and Exterior reset to the exterior payload; fog remains an independent bit.",
+    "model_render/batch.rs:355-357 constructs the Matte variant with is_interior=false, and only the Bake variants with is_interior=true.",
+    "wow_model.wgsl:471-498 and the transported model lighting evaluator distinguish the day/night shade byte from an owned SH probe slot. A Matte tag must never read its shade byte as a probe index."
+  ],
+  "backend_fix": "WorldRooms PartGate now selects the shader's interior-probe flag only for Bake. EntityLightState room classification, GroundShade.indoor, ambient/intensity ramps, fog, visibility and probe allocation/lifetime are unchanged.",
+  "validation": {
+    "selector": "interior::body_colour_tests::matte_bake_matte_surface_keeps_the_source_daynight_and_probe_payloads_distinct",
+    "contract": "Publishes Matte -> Bake(17) -> Matte through the actual surface writer. The transported source lighting evaluator consumes positive day/night light without any probe for Matte, requires the exact owned slot for Bake, evaluates that real probe, then returns to the shade-byte route. The independent fog bit survives all transitions."
+  }
+}

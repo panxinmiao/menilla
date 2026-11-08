@@ -21,6 +21,7 @@ use menilla_session::{
     ClientCommand,
 };
 use std::time::Duration;
+mod area_trigger;
 mod look;
 pub use look::LookEdges;
 
@@ -129,6 +130,7 @@ struct Inbox {
 }
 #[derive(Default)]
 pub struct SelfController {
+    inside_trigger: area_trigger::InsideTrigger,
     inputs: Inputs,
     look: look::LookSession,
     pub wire: WireState,
@@ -282,9 +284,13 @@ impl SelfController {
     pub fn reset(&mut self) {
         let unattended = self.unattended;
         let post_stream_settle = self.post_stream_settle;
+        // Source InsideTrigger is process-local, retaining a same-map latch
+        // across logout/reconnect; the next check clears it on a map change.
+        let inside_trigger = std::mem::take(&mut self.inside_trigger);
         *self = Self::default();
         self.unattended = unattended;
         self.post_stream_settle = post_stream_settle;
+        self.inside_trigger = inside_trigger;
     }
     /// Actual Lua input owner. Unsupported camera/sheath families stay with
     /// their own host; accepted held bits change before the Lua call resumes.
@@ -457,6 +463,10 @@ impl SelfController {
         if self.self_guid != Some(guid) {
             return out;
         }
+        crate::client::transfer_trace::event(
+            "SELF_ARRIVAL",
+            format_args!("guid={guid:#x} map={:?}", self.map_id),
+        );
         if self.own_control_lost {
             out.effects
                 .push(ControlEffect::PlayerControl { in_control: true });
@@ -690,6 +700,13 @@ impl SelfController {
         if !self.mover.settling && self.owes_worldport_ack && !self.blocked_transport {
             self.owes_worldport_ack = false;
             let _ = sender.send(ClientCommand::WorldportAck);
+            crate::client::transfer_trace::event(
+                "WORLDPORT_ACK",
+                format_args!(
+                    "map={:?} position={:?} presentable={} resident={} counters={:?}",
+                    self.map_id, pose.position, p.presentable, p.focus_resident, p.counters
+                ),
+            );
         }
     }
     fn set_mode(&mut self, mode: MoveMode, apply: bool) {
@@ -845,6 +862,13 @@ impl SelfController {
             });
         }
         for (guid, counter, position, orientation) in inbox.teleports {
+            crate::client::transfer_trace::event(
+                "TELEPORT",
+                format_args!(
+                    "guid={guid:#x} counter={counter} map={:?} position={position:?}",
+                    self.map_id
+                ),
+            );
             self.snap(
                 objects,
                 guid,
@@ -868,6 +892,10 @@ impl SelfController {
                 bank: 0.,
             });
             let _ = sender.send(ClientCommand::TeleportAck { guid, counter });
+            crate::client::transfer_trace::event(
+                "TELEPORT_ACK",
+                format_args!("guid={guid:#x} counter={counter}"),
+            );
         }
         for ev in inbox.moves {
             if !self.active {

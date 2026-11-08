@@ -53,6 +53,35 @@ ACK before the server's next self-create. The FrameXML VM survives this transfer
 Cross-map transport entry remains blocked without its real retained-deck and
 timetable owner; deck-local positions must never become fabricated map poses.
 
+AreaTrigger.dbc entry checks follow the controlled input commit. The live
+movement heartbeat precedes CMSG_AREATRIGGER; dungeon admission and any resulting
+teleport remain server decisions. The current-volume latch prevents repeated
+claims while standing inside a portal.
+
+`MENILLA_TRANSFER_TRACE=1` enables typed transfer-stage diagnostics: destination
+header, scene creation, ACK, self arrival, allocation/entity/body attachment and
+residency changes. It never logs account inputs or chat packet bodies. Native
+fatal errors include the current map/body/residency context even without this
+switch. The transfer fixture extends the existing channels-only installed loop
+after its performance probes; it does not establish live-server acceptance.
+
+`WOW_MOVE_TRACE=<private-path>` optionally records actual world packets using
+the original trace sink and the existing IO formatter. Set
+`WOW_MOVE_TRACE_TAGS=in,out,skip,wire` and `WOW_MOVE_TRACE_CHAT=0` for a transfer
+investigation. Credentials and dot/bang chat commands remain redacted; chat and
+bulk player lists remain withheld. The host rejects paths inside the installation.
+Keep raw traces private and do not use an enabled unbuffered trace as FPS evidence.
+The installed transfer probe uses the deployed GM handbook's real Deadmines and
+Stockade exterior map0 points, Ragefire exterior map1 point, and the reported
+character's read-only homebind. `MENILLA_TRANSFER_GLOBAL_WMO=1` appends the
+separate Stockade interior path; the handbook itself only teleports outside.
+
+Far same-map reloads now retain the last presented frame and defer source input
+records until release. While resident collision publication is in flight, hover
+keeps its last shown facts and world presses wait for a usable snapshot. The
+picker's strict stale-publication check remains active. The transfer fixture
+includes a real cursor, partial-publication reads and the first revealed frame.
+
 The window forwards source key and mouse bindings. Button releases use the
 binding selected on the press, even if Lua changes the live table meanwhile.
 The controller owns primary mouse channels and hands facing/pitch to the source

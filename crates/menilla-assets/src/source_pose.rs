@@ -33,6 +33,9 @@ impl Local {
     pub fn rotation(&self) -> Quat {
         self.rotation.map_or(Quat::IDENTITY, |r| r.0)
     }
+    pub fn accumulate_rotation(&mut self, rotation: Quat, weight: f32) {
+        fold_quat(&mut self.rotation, Some(rotation), weight);
+    }
 
     pub fn accumulate(&mut self, other: &Self, weight: f32) {
         fold_vec(

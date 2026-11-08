@@ -1,0 +1,26 @@
+{
+  "upstream": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "sources": [
+    "crates/benilla-app/src/entities/equipment/resolve.rs",
+    "crates/benilla-app/src/entities/equipment/spawn.rs",
+    "crates/benilla-app/src/entities/item_glow.rs",
+    "crates/benilla-world/src/particles.rs",
+    "crates/benilla-world/src/ribbons.rs",
+    "crates/benilla-formats/src/item_visuals.rs"
+  ],
+  "bindings": {
+    "intrinsic": "Actual item M2 owns independent particle/ribbon pools; its geometry remains in the dressed body. Emitter pose uses its raw item skeleton/idle or ranged prop clock, not the body animation sequence. Worn ribbons read Fixed(Stand, 0).",
+    "glow": "ItemDisplayInfo column 22, else the first descriptor enchant visual among seven slots, through the unchanged ItemVisualCatalog. Valid display rows suppress enchant visuals. Missing/invalid slots and absent item attachment ids are skipped by the source catalog and bind lookup.",
+    "readiness": "Worker prepares every model of a glow set before publishing any owner; zero-mesh emitter-only models are ready. The initial wardrobe and redress use the same PreparedModelEffects registration and production EffectsRuntime attach path.",
+    "ownership": "Each source prop and glow has a node-owned effect host. Same slot/display/source identity preserves clock, serial and live pools through sheath reseating and unrelated wardrobe changes. Glow changes replace only the overlay. Unequip/model destruction frees pools immediately, without orphan draining.",
+    "visibility": "Each owner inherits the wearer's actual effect policy, committed light, alpha and ride frame. The held-slot gate is distinct from room culling: a detached prop frees its pools, whereas a culled owner freezes without catch-up. Equip FX follow the live palette anchor and are reordered after current-pose writers without stop/start.",
+    "callback_state": "Idle attach/redress/order stages cache the actual EquipmentHandle. SceneLogic callbacks read gate/sequence/emitter palette through this shared handle; they never scan the scheduler's temporarily unavailable active behavior batch.",
+    "geometry": "External glow meshes, material/UV tracks, particles and ribbons join the existing shared source HDR effect heap; raw asset data is never bundled.",
+    "round_portraits": "World owners do not imply portrait mirroring. External glow geometry is not covered by this round; round portrait particles remain disabled by source policy."
+  },
+  "validation": {
+    "cpu": "appearance::item_glow::tests::display_row_suppresses_enchants_and_slot_order_preserves_signed_visual",
+    "installed_gpu": "effects::equipment::tests::installed_thunderfury_particles_glow_reseat_redress_and_unload",
+    "fixture_identity": "Existing local VMaNGOS static item_template dump: entry 19019 patch 7, display 30606, class 2, subclass 7, inventory_type 21, material 1, sheath 1. Model names, particles, ribbons and compatible enchant rows are read from the supplied installation rather than guessed."
+  }
+}

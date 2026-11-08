@@ -7,6 +7,7 @@ pub mod chain;
 pub mod client;
 pub mod dynamic_object;
 pub mod emit;
+mod equipment;
 mod geometry;
 pub mod host;
 pub mod kernel;
@@ -57,6 +58,8 @@ struct Model {
     radius: f32,
     center: Vec3,
     reach: f32,
+    source: Option<Arc<kernel::Model>>,
+    equipment: Vec<equipment::EquipmentTemplate>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -104,6 +107,8 @@ struct Host {
     births: u64,
     dropped: u64,
     ride: Option<NodeHandle>,
+    equipment: Option<equipment::EquipmentOwner>,
+    palette: Vec<Mat4>,
 }
 /// Source event payload and the current-palette callback position. The audio/event
 /// host consumes these after Engine::update; identifiers and DBC ids stay upstream.
@@ -189,6 +194,10 @@ fn model_key(path: &str) -> String {
         .unwrap_or_else(|| path.to_owned())
         .to_ascii_lowercase()
 }
+fn published_key(model: &PublishedModel) -> String {
+    // Different wardrobes share an M2 path but carry different attached models and glows.
+    format!("{}:{:?}", model_key(&model.path), model.handle)
+}
 impl EffectsRuntime {
     /// Source DrawFrame::size_scale: FrameXML's star units, world default 1.
     /// The authored instance-size flag still selects placement.scale.x instead.
@@ -234,7 +243,7 @@ impl EffectsRuntime {
     }
 
     pub fn register_model(&mut self, chain: &Chain, published: &PublishedModel) -> Result<()> {
-        if self.models.contains_key(&model_key(&published.path)) {
+        if self.models.contains_key(&published_key(published)) {
             return Ok(());
         }
         let prepared = PreparedModelEffects::read_published(chain, published)?;
@@ -251,7 +260,7 @@ impl EffectsRuntime {
         clock: SharedSceneClock,
         kind: OwnerKind,
     ) -> Result<usize> {
-        let Some(model) = self.models.get(&model_key(&published.path)).cloned() else {
+        let Some(model) = self.models.get(&published_key(published)).cloned() else {
             return Ok(0);
         };
         let mut pending = vec![root];
@@ -301,6 +310,8 @@ impl EffectsRuntime {
                 dropped: 0,
                 ride: None,
                 model,
+                equipment: None,
+                palette: Vec::new(),
             },
         );
         drop(state);
@@ -318,6 +329,7 @@ impl EffectsRuntime {
                 last_clock: clock.get(),
             },
         )?;
+        self.rebind_equipment(scene, root, camera, published, clock)?;
         Ok(count)
     }
 
@@ -372,6 +384,33 @@ impl EffectsRuntime {
             let mut group = FxFrame::default();
             let frame = &mut group;
             let start = frame.batches.len();
+            if let Some(source) = &host.model.source {
+                let sequence = host.playing.map(|p| p.0).or(host.model.idle);
+                let time = host.playing.map_or(host.age, |p| p.1);
+                for mesh in &source.meshes {
+                    if let Some(mut batch) = kernel::mesh_batch(
+                        mesh,
+                        &host.palette,
+                        host.world,
+                        sequence,
+                        time,
+                        host.age,
+                    ) {
+                        lighting::model_mesh_light(
+                            &mut batch,
+                            mesh,
+                            &host.palette,
+                            host.world,
+                            sequence,
+                            time,
+                            host.age,
+                            light.as_ref(),
+                            None,
+                        );
+                        frame.batches.push(batch);
+                    }
+                }
+            }
             for (emitter, pool) in host.model.emitters.iter().zip(&host.pools) {
                 let transform = bone_frame(host, emitter.source.bone);
                 if let Some(geometry) = &emitter.geometry {
@@ -553,6 +592,7 @@ impl EffectsRuntime {
             "live_particles":state.hosts.values().flat_map(|h|&h.pools).map(|pool| recursive::live_count(&pool.shared)).sum::<usize>(),
             "ribbon_edges":state.hosts.values().flat_map(|h|&h.trails).map(|t|t.edges.len()).sum::<usize>(),
             "births":state.hosts.values().map(|h|h.births).sum::<u64>(),"emission_deferred":state.hosts.values().map(|h|h.dropped).sum::<u64>(),"pending_model_events":state.events.len(),
+            "equipment_owners":equipment::stats(&state),
             "draw_publications":self.publication_count,"frame_publications":self.frame_publications,
             "draw_batches":self.latest_frame.batches.len()+self.latest_far.batches.len(),"gpu":self.pass.stats(),"far_gpu":self.far_pass.stats(),
             "owner_loss":"Free; node-owned behavior releases pools on source destruction", "clock":"after current palette; culled model freezes without catch-up"})
@@ -605,9 +645,20 @@ impl SceneLogic for OwnerEffects {
         let ground = state.ground.clone();
         let source_origin = state.source_origin;
         let density = state.density;
-        let Some(host) = state.hosts.get_mut(&self.root) else {
+        let inherited = state
+            .hosts
+            .get(&self.root)
+            .and_then(|h| h.equipment.as_ref())
+            .and_then(|e| state.hosts.get(&e.wearer))
+            .map(|h| (h.policy, h.ride));
+        let State { hosts, serial, .. } = &mut *state;
+        let Some(host) = hosts.get_mut(&self.root) else {
             return Ok(());
         };
+        if let Some((policy, ride)) = inherited {
+            host.policy = policy;
+            host.ride = ride;
+        }
         host.world = root_world;
         let center = root_world.transform_point3(host.model.center);
         let radius = host.model.radius * root_world.x_axis.truncate().length();
@@ -624,39 +675,48 @@ impl SceneLogic for OwnerEffects {
                     });
             (center - eye).dot(forward) - radius <= far && lateral
         });
-        visible &= host.policy.visible && host.policy.alpha > 0. && in_view;
+        let attached = equipment::enabled(host, serial);
+        visible &= host.policy.visible && host.policy.alpha > 0. && in_view && attached;
         host.visible = visible;
-        if !visible || dt <= 0. {
+        if !visible {
             return Ok(());
         }
         host.age += dt;
-        host.bones.clear();
-        for (index, bone) in host.model.skeleton.bones.iter().enumerate() {
-            let matrix = self
-                .joints
-                .get(&index)
-                .and_then(|node| context.world_transform(*node))
-                .map(Mat4::from)
-                .map(|m| m * pose::basis() * Mat4::from_translation(-Vec3::from(bone.pivot)))
-                .unwrap_or(root_world * pose::basis());
-            host.bones.push(matrix);
+        if host.equipment.is_some() {
+            equipment::sample(host, eye, eye - camera_world.transform_vector3(Vec3::Z));
+        } else {
+            host.bones.clear();
+            for (index, bone) in host.model.skeleton.bones.iter().enumerate() {
+                let matrix = self
+                    .joints
+                    .get(&index)
+                    .and_then(|node| context.world_transform(*node))
+                    .map(Mat4::from)
+                    .map(|m| m * pose::basis() * Mat4::from_translation(-Vec3::from(bone.pivot)))
+                    .unwrap_or(root_world * pose::basis());
+                host.bones.push(matrix);
+            }
+            host.playing = context
+                .scene()
+                .animation_mixers
+                .get(self.root)
+                .and_then(|m| {
+                    m.actions()
+                        .filter(|(_, a)| a.enabled && a.weight > 0.)
+                        .max_by(|(_, a), (_, b)| a.weight.total_cmp(&b.weight))
+                        .and_then(|(_, action)| {
+                            host.model
+                                .clips
+                                .iter()
+                                .find(|c| c.name == action.clip().name)
+                                .map(|clip| (clip.sequence, action.time))
+                        })
+                });
         }
-        host.playing = context
-            .scene()
-            .animation_mixers
-            .get(self.root)
-            .and_then(|m| {
-                m.actions()
-                    .filter(|(_, a)| a.enabled && a.weight > 0.)
-                    .max_by(|(_, a), (_, b)| a.weight.total_cmp(&b.weight))
-                    .and_then(|(_, action)| {
-                        host.model
-                            .clips
-                            .iter()
-                            .find(|c| c.name == action.clip().name)
-                            .map(|clip| (clip.sequence, action.time))
-                    })
-            });
+        // Zero source time still re-seats live transforms/billboards without advancing pools/events.
+        if dt <= 0. {
+            return Ok(());
+        }
         let mut events = Vec::new();
         if let Some(mixer) = context.scene().animation_mixers.get(self.root) {
             for fired in mixer.events() {
@@ -742,15 +802,22 @@ impl SceneLogic for OwnerEffects {
             };
             ride::retarget_trail(&mut host.trails[index], ride);
             let transform = host.trails[index].ride.matrix().inverse() * transform;
-            let animation = seq
-                .and_then(|s| host.model.clips.iter().find(|c| c.sequence == s))
-                .map_or(0, |c| c.anim_id);
+            let (animation, ribbon_time) = if host.kind == OwnerKind::Equipment {
+                // equipment/spawn.rs: worn ribbons use RibbonSeq::Fixed(Stand), not ranged flex.
+                (0, 0.)
+            } else {
+                (
+                    seq.and_then(|s| host.model.clips.iter().find(|c| c.sequence == s))
+                        .map_or(0, |c| c.anim_id),
+                    time,
+                )
+            };
             simulate_trail(
                 &ribbon.source,
                 &mut host.trails[index],
                 transform,
                 animation,
-                time,
+                ribbon_time,
                 dt,
                 true,
             );

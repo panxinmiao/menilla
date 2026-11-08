@@ -1,7 +1,7 @@
 //! Thin Myth action backend for the pinned creature driver. Gameplay
 //! supplies facts; immutable clips and their actual mixer clocks supply poses.
-use anyhow::{Context, Result, ensure};
-use menilla_assets::{DecodedModel, source_creature_animation as source};
+use anyhow::{ensure, Context, Result};
+use menilla_assets::{source_creature_animation as source, DecodedModel};
 use myth::animation::PlaybackPolicy;
 use myth::prelude::*;
 use source::backend::{ActiveAnimation, AnimationPlayer, AnimationTransitions, RepeatAnimation};
@@ -36,6 +36,7 @@ pub struct AcceptedMelee {
 }
 
 pub struct CreatureUpdate {
+    pub hand_grip: [bool; 2],
     /// Source transaction's live pose lanes, including outgoing fades and wounds.
     pub pose_nodes: Vec<usize>,
     pub base_clip: Option<String>,
@@ -81,9 +82,35 @@ pub struct SourceCreatureAnimation {
     aura_was_frozen: bool,
     pending_kit_requests: Vec<source::Request>,
     animation_start_serial: u64,
+    sheath: Option<source::SheathInput>,
+    sheath_animations: source::SheathAnimations,
+    equipment: Option<super::source_equipment::EquipmentHandle>,
 }
 
 impl SourceCreatureAnimation {
+    pub fn set_sheath(&mut self, input: Option<source::SheathInput>) {
+        self.sheath = input;
+    }
+    pub fn refresh_equipment(&mut self, scene: &Scene) {
+        self.equipment = super::source_equipment::binding(scene, self.root);
+    }
+    pub fn seat_equipment(&self, scene: &mut Scene, descriptor: u8, w: &source::Wielded) {
+        if let Some(equipment) = &self.equipment {
+            if let Some(input) = &self.sheath {
+                let mut unit = input.unit.borrow_mut();
+                equipment.restore_disarm_placement(unit.disarm);
+                equipment.set_sheath(
+                    scene,
+                    unit.committed.cur.unwrap_or(descriptor),
+                    unit.visual,
+                    w,
+                );
+                unit.disarm = equipment.disarm_placement();
+            } else {
+                equipment.set_sheath(scene, descriptor, None, w);
+            }
+        }
+    }
     pub fn set_source_time(&mut self, now: f32) {
         self.driver.set_source_time(now);
     }
@@ -256,6 +283,25 @@ impl SourceCreatureAnimation {
             }
         }
         let prepared = source::PreparedAnimations::from_metadata(&model.metadata, upper.is_some())?;
+        let sheath_animations = source::SheathAnimations::from_metadata(&model.metadata);
+        let arm_masks = sheath_animations.arms.map(|roots| {
+            roots.map(|root| {
+                (0..skeleton.len())
+                    .map(|index| {
+                        let mut cursor = Some(index);
+                        while let Some(bone) = cursor {
+                            if bone == root {
+                                return true;
+                            }
+                            cursor = skeleton[bone]["parent"]
+                                .as_i64()
+                                .and_then(|p| usize::try_from(p).ok());
+                        }
+                        false
+                    })
+                    .collect::<Vec<_>>()
+            })
+        });
         let mixer = scene
             .animation_mixers
             .get_mut(root)
@@ -271,6 +317,30 @@ impl SourceCreatureAnimation {
             let data = action.clip().clone();
             let bindings = action.clip_binding.clone();
             actions.insert(clip.node, clip.clip_name.clone());
+            if matches!(clip.anim_id, 89 | 90) {
+                if let Some(masks) = &arm_masks {
+                    for (arm, mask) in masks.iter().enumerate() {
+                        let name = format!("source_sheath_{arm}_seq_{}", clip.seq_index);
+                        let mut twin = AnimationAction::new(data.clone());
+                        twin.clip_binding.bindings = bindings
+                            .bindings
+                            .iter()
+                            .filter(|binding| {
+                                mixer.rig().bone_paths[binding.bone_index]
+                                    .last()
+                                    .and_then(|name| name.strip_prefix("m2_bone_"))
+                                    .and_then(|id| id.parse::<usize>().ok())
+                                    .and_then(|index| mask.get(index))
+                                    .copied()
+                                    .unwrap_or(false)
+                            })
+                            .cloned()
+                            .collect();
+                        mixer.add_action_named(name.clone(), twin);
+                        actions.insert(source::sheath_arm_node(clip.seq_index, arm), name);
+                    }
+                }
+            }
             if let Some(node) = clip.upper_node {
                 let name = format!("source_upper_seq_{}", clip.seq_index);
                 let mut twin = AnimationAction::new(data);
@@ -300,6 +370,15 @@ impl SourceCreatureAnimation {
                 .set_playback_policy(PlaybackPolicy::FrameCrossings);
         }
         mixer.stop_all();
+        let equipment = super::source_equipment::binding(scene, root);
+        if let Some(equipment) = &equipment {
+            equipment.set_sheath(
+                scene,
+                model.metadata["appearance"]["sheath"].as_u64().unwrap_or(0) as u8,
+                None,
+                &Default::default(),
+            );
+        }
         Ok(Self {
             root,
             prepared,
@@ -314,6 +393,9 @@ impl SourceCreatureAnimation {
             aura_was_frozen: false,
             pending_kit_requests: Vec::new(),
             animation_start_serial: 0,
+            sheath: None,
+            sheath_animations,
+            equipment,
         })
     }
 
@@ -383,7 +465,7 @@ impl SourceCreatureAnimation {
             }),
         );
         let hold = frame.cast_hold.map(|anim_id| source::CastHold { anim_id });
-        let played = source::run_ground_frame(
+        let played = source::run_ground_frame_with_sheath(
             source::Frame {
                 entity: frame.entity,
                 movement: frame.movement,
@@ -403,6 +485,9 @@ impl SourceCreatureAnimation {
             &self.prepared.animations,
             self.prepared.catalog.as_ref(),
             rng,
+            self.sheath
+                .as_ref()
+                .map(|input| (input, &self.sheath_animations)),
         )?;
         self.transitions.advance_weights(&mut self.player, frame.dt);
         if [self.transitions.main, self.driver.upper_node()]
@@ -510,6 +595,9 @@ impl SourceCreatureAnimation {
             }
         }
         self.aura_was_frozen = frozen;
+        if let Some(input) = &self.sheath {
+            self.seat_equipment(scene, input.descriptor, &frame.wielded);
+        }
         let clip_name = |node| {
             self.prepared
                 .animations
@@ -528,6 +616,10 @@ impl SourceCreatureAnimation {
             })
             .collect();
         Ok(CreatureUpdate {
+            hand_grip: self
+                .equipment
+                .as_ref()
+                .map_or([false; 2], |equipment| equipment.hand_grip()),
             pose_nodes: self
                 .player
                 .active
@@ -554,7 +646,7 @@ mod tests {
 
     #[test]
     fn actual_myth_clock_and_markers_match_independently_executed_bevy() {
-        use myth::animation::{AnimationEvent, EventContext, sample_frame_crossing_events};
+        use myth::animation::{sample_frame_crossing_events, AnimationEvent, EventContext};
         let data: serde_json::Value = serde_json::from_str(include_str!(
             "../../../menilla-assets/tests/fixtures/creature_animation/clock-reference.json"
         ))
@@ -903,12 +995,10 @@ mod tests {
         );
         assert_eq!(action.weight, 27.);
         assert_eq!(action.time, 0.);
-        assert!(
-            driver
-                .event_tracks(&scene)
-                .iter()
-                .all(|track| track.action != wound)
-        );
+        assert!(driver
+            .event_tracks(&scene)
+            .iter()
+            .all(|track| track.action != wound));
         scene.update(&Default::default(), 0.5);
         driver.sync(&mut scene, frame(None), &mut rng).unwrap();
         let mixer = scene.animation_mixers.get(root).unwrap();

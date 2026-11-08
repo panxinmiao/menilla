@@ -36,7 +36,7 @@ fn object() -> SessionEvent {
         .into_created(ObjectType::Player),
     }
 }
-fn setup() -> (
+pub(super) fn setup() -> (
     SelfController,
     ObjectWorld,
     Sender<ClientCommand>,
@@ -334,10 +334,9 @@ fn self_ride_and_its_ack_use_the_real_body_ray_floor_and_keep_one_canonical_pose
     frame(&mut c, &mut w, Some(&world), &tx, 0., Some(loaded()));
     assert!(c.server_riding);
     assert!((w.object(1).unwrap().pose().unwrap().position[2] - 7.5).abs() < 1e-4);
-    assert!(
-        !rx.try_iter()
-            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
-    );
+    assert!(!rx
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
     c.walking = true; // a keybind toggle during the ride survives subsequent samples
     w.advance_motion(
         start + Duration::from_millis(500),
@@ -390,10 +389,9 @@ fn self_ride_keeps_wire_altitude_for_flight_swim_and_missing_ground() {
         frame(&mut c, &mut w, Some(&world), &tx, 0., Some(loaded()));
         assert_eq!(w.object(1).unwrap().pose().unwrap().position[2], 9.4);
         assert!(c.server_riding);
-        assert!(
-            !rx.try_iter()
-                .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
-        );
+        assert!(!rx
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
     }
 }
 
@@ -426,11 +424,9 @@ fn teleport_aborts_the_current_ride_and_never_acknowledges_its_stale_endpoint() 
             .count(),
         1
     );
-    assert!(
-        !commands
-            .iter()
-            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
-    );
+    assert!(!commands
+        .iter()
+        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
     assert_eq!(w.object(1).unwrap().pose().unwrap().position, [30., 0., 4.]);
 
     // The abort latch can also arrive after the frame captured a live path. It
@@ -442,10 +438,9 @@ fn teleport_aborts_the_current_ride_and_never_acknowledges_its_stale_endpoint() 
     frame(&mut c, &mut w, None, &tx, 3., None);
     assert!(!c.server_riding);
     assert!(w.object(1).unwrap().motion.spline().is_none());
-    assert!(
-        !rx.try_iter()
-            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
-    );
+    assert!(!rx
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
 }
 
 #[test]

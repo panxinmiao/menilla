@@ -6,6 +6,10 @@ use menilla_session::{
 };
 use std::sync::{atomic::AtomicU64, Mutex};
 
+pub(crate) fn item_info(name: &str) -> benilla_protocol::ItemInfo {
+    super::item_use::tests::info(name)
+}
+
 pub(crate) struct Harness {
     pub(crate) events: Sender<SessionEvent>,
     pub(crate) login: Receiver<LoginRequest>,

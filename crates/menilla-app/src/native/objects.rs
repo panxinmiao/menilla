@@ -148,6 +148,15 @@ impl WorldHost for Presentation<'_> {
         self.motion?.caster_outdoors(guid, objects.object(guid)?)
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
+        crate::client::transfer_trace::event(
+            "SCENE_BEGIN",
+            format_args!(
+                "map={} position={:?} replacing={}",
+                destination.map_id,
+                destination.position,
+                self.world.is_some()
+            ),
+        );
         self.hard_landings.clear();
         self.packet_audio.clear();
         self.audio.source_zone_hold();
@@ -189,11 +198,28 @@ impl WorldHost for Presentation<'_> {
                 world.begin_client_actor_frame();
                 *self.world = Some(world);
                 *self.world_load = Some(load);
+                crate::client::transfer_trace::event(
+                    "SCENE_CREATED",
+                    format_args!(
+                        "map={} position={:?} active_scene={:?}",
+                        destination.map_id,
+                        destination.position,
+                        self.engine.scene_manager.active_handle()
+                    ),
+                );
             }
             Err(error) => {
                 self.engine.scene_manager.set_active(self.empty_scene);
-                self.errors.push(format!("destination scene: {error:#}"));
+                self.errors.push(format!(
+                    "destination scene map={} position={:?}: {error:#}",
+                    destination.map_id, destination.position
+                ));
             }
+        }
+    }
+    fn cached_item_template(&mut self, entry: u32, info: &benilla_protocol::ItemInfo) {
+        if let Some(world) = self.world.as_mut() {
+            world.cache_client_item(entry, info);
         }
     }
     fn control_frame(

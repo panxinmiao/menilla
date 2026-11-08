@@ -720,6 +720,13 @@ impl super::UiScript {
     pub fn set_joined_channels(&mut self, joined: Vec<Option<JoinedChannel>>) {
         self.model_mut().joined_channels = joined;
     }
+
+    /// A backend send reads the existing confirmed-slot mirror without re-entering Lua.
+    /// The channel owner updates this mirror with `set_joined_channels` at each source write.
+    pub fn chat_channel_target(&self, target: &str) -> Option<String> {
+        let model = self.lua().app_data_ref::<Model>().expect("model app_data");
+        channel_send_target(&model.joined_channels, target)
+    }
 }
 
 /// `SendChatMessage`'s channel target (`0x49f4d9`-`0x49f4ea`) in `joined`, the slot array as it

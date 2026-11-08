@@ -102,7 +102,7 @@
     "not_claimed": [
       "Original-server user acceptance",
       "Cursor/highlight (other owners)",
-      "Existing world ItemGlows/enchant independent geometry is not yet implemented and therefore cannot be mirrored by a portrait; round particles are correctly absent by source policy",
+      "World equipment particles/ribbons and independent ItemGlows/enchant models now have production owners; portrait mirroring of external glow geometry is not covered by this round. Round particles remain disabled by source policy",
       "Guild emblem/designer appearance owners beyond the existing published dressed model"
     ]
   },
