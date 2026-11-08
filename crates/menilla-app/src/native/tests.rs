@@ -240,16 +240,14 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     for _ in 0..30 {
         step(&mut client, &mut engine, &mut elapsed);
     }
-    assert!(
-        client
-            .session
-            .glue
-            .as_ref()
-            .unwrap()
-            .script
-            .glue_create_look()
-            .is_some()
-    );
+    assert!(client
+        .session
+        .glue
+        .as_ref()
+        .unwrap()
+        .script
+        .glue_create_look()
+        .is_some());
     capture(&client, &mut engine, "create");
     client
         .session
@@ -296,12 +294,10 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .unwrap();
     }
     step(&mut client, &mut engine, &mut elapsed);
-    assert!(
-        harness
-            .park
-            .try_iter()
-            .any(|r| matches!(r, ParkRequest::Char(CharRequest::Enter(0x42))))
-    );
+    assert!(harness
+        .park
+        .try_iter()
+        .any(|r| matches!(r, ParkRequest::Char(CharRequest::Enter(0x42)))));
     harness
         .events
         .send(SessionEvent::Connected {
@@ -481,13 +477,11 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", true))
             .unwrap();
     }
-    assert!(
-        client
-            .session
-            .controller()
-            .borrow()
-            .held(benilla_ui::script::HeldInput::MoveForward)
-    );
+    assert!(client
+        .session
+        .controller()
+        .borrow()
+        .held(benilla_ui::script::HeldInput::MoveForward));
     for _ in 0..10 {
         step(&mut client, &mut engine, &mut elapsed);
     }
@@ -497,13 +491,11 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", false))
             .unwrap();
     }
-    assert!(
-        !client
-            .session
-            .controller()
-            .borrow()
-            .held(benilla_ui::script::HeldInput::MoveForward)
-    );
+    assert!(!client
+        .session
+        .controller()
+        .borrow()
+        .held(benilla_ui::script::HeldInput::MoveForward));
     step(&mut client, &mut engine, &mut elapsed);
     let after = client
         .session
@@ -541,6 +533,14 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     );
     capture(&client, &mut engine, "movement");
 
+    let music_probe = zone_audio::installed_world::Probe::begin(
+        &mut client,
+        &mut engine,
+        &harness,
+        &mut elapsed,
+        step,
+    );
+
     // An announced transfer covers the retained world immediately. A refusal
     // releases that cover through real old-world readiness without loading a VM.
     let before_transfer_vm = client.session.world_ui.as_ref().unwrap().script.session();
@@ -567,6 +567,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         .unwrap();
     step(&mut client, &mut engine, &mut elapsed);
     assert!(client.cover.active);
+    music_probe.covered(&client);
     assert!(client.session.objects().object(0x42).is_some());
     assert_eq!(
         client
@@ -587,6 +588,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         step(&mut client, &mut engine, &mut elapsed);
     }
     assert!(!client.cover.active);
+    music_probe.playing(&client);
     assert_eq!(
         client.session.world_ui.as_ref().unwrap().script.session(),
         before_transfer_vm
@@ -637,6 +639,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     );
     step(&mut client, &mut engine, &mut elapsed);
     assert!(client.cover.active);
+    music_probe.covered(&client);
     assert!(client.session.objects().object(0x42).is_none());
     let port_camera = client.camera.rig.stats();
     assert!((client.camera.rig.facing_yaw() - 0.75).abs() < 0.0001);
@@ -682,11 +685,10 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .unwrap(),
         1
     );
-    assert!(
-        ui.script
-            .eval::<bool>("return transfer_old_player")
-            .unwrap()
-    );
+    assert!(ui
+        .script
+        .eval::<bool>("return transfer_old_player")
+        .unwrap());
     harness.events.send(create).unwrap();
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     loading_probe::until(
@@ -703,6 +705,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     }
     assert!(client.session.arrived());
     assert!(!client.cover.active);
+    music_probe.finish(&mut client, &mut engine, &harness, &mut elapsed, step);
     capture(&client, &mut engine, "worldport");
     {
         let ui = client.session.world_ui.as_mut().unwrap();

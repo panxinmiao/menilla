@@ -55,7 +55,7 @@
     "crates/menilla-app/src/client/combat_watch.rs": "cf697130f0e752da27f45d4d547847d00357919f1727c80f713b0a6c9876330d",
     "crates/menilla-app/src/client/game_time.rs": "398640298c40332bf3da75117b69cd28aab28e58e81216544e81259327bbc2b5",
     "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
-    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
     "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
     "crates/menilla-app/src/client/selection.rs": "6ba0a30d40f8a444c02bfb088bb010534cc41f1209e6a62541be4c0da8ca156d",
     "crates/menilla-app/src/client/selection/host.rs": "db7df0bc0afb60e04b7761efa7b294c042c452d2728b09cb894f249e86b6bcd7",
@@ -84,11 +84,11 @@
     "crates/menilla-app/src/client/spells/validator_tests.rs": "cba51780921a1b4bd05e7caec86ecbd86e65338aafff90e7d3bf9caaf4b448bd",
     "crates/menilla-app/src/client/world/mod.rs": "c700ee6afb4adc26e7a53462178bce3b718f28b827ff594cb810b6c2c397ea8f",
     "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a",
-    "crates/menilla-app/src/client/world/motion/control.rs": "b897eb02674d4bec0daba969703a23452a6eac0edb874c41921200d955d8e060",
+    "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
     "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
-    "crates/menilla-app/src/native/mod.rs": "545707f24f7a14d9551eb3202cadd2cd0db6b5e8ec00cf6511334219e213cec0",
-    "crates/menilla-app/src/native/objects.rs": "0b695f88beff12437f69336e4a0faacef09fff539ddcea309e1f19066469d0f8",
+    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
     "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
@@ -249,6 +249,17 @@
       "crates/menilla-app/src/native/objects.rs",
       "crates/menilla-world/src/presentation/actors.rs",
       "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/world/motion/control.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/objects.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

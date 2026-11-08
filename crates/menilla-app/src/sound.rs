@@ -16,6 +16,7 @@ pub use menilla_world::sound::browser;
 pub(crate) mod body_events;
 mod model_events;
 pub(crate) mod source_channels;
+pub(crate) mod zone;
 pub use menilla_world::sound::music;
 pub use menilla_world::sound::stream_source;
 
@@ -37,6 +38,8 @@ pub struct ViewerAudio {
     applied_gains: Option<menilla_world::sound::host::SoundGains>,
     source_config: menilla_world::sound::host::SourceSoundConfig,
     glue: glue::GlueMusic,
+    stream_source: stream_source::SharedStreamSource,
+    zone: Option<zone::ZoneAudio>,
 }
 
 impl ViewerAudio {
@@ -56,8 +59,12 @@ impl ViewerAudio {
         source: stream_source::SharedStreamSource,
     ) -> Result<Self> {
         let catalog = benilla_formats::load_sound_kit_catalog(&mut chain)?;
+        let areas = benilla_formats::load_area_sound_catalog(&mut chain)
+            .map_err(|error| log::warn!("area sound catalogs unavailable: {error:#}"))
+            .ok();
         let chain = Arc::new(chain);
-        let glue = glue::GlueMusic::new(chain.clone(), source)?;
+        let glue = glue::GlueMusic::new(chain.clone(), source.clone())?;
+        let zone = Some(zone::ZoneAudio::new(areas, chain.clone())?);
         let config = AudioConfig {
             master_volume: 1.,
             ..Default::default()
@@ -84,6 +91,8 @@ impl ViewerAudio {
             applied_gains: None,
             source_config: Default::default(),
             glue,
+            stream_source: source,
+            zone,
         })
     }
 
@@ -234,6 +243,7 @@ impl ViewerAudio {
     }
 
     pub fn stop_all(&mut self) {
+        self.source_zone_leave();
         self.models.runtime.release_all();
         self.engine.stop_all();
         self.active.clear();

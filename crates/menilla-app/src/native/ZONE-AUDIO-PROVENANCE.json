@@ -1,0 +1,56 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native zone/server music world-point facts over canonical mover poses, retained CurrentArea, installed WMO rows, actual camera submersion and last wire weather soundId.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-world/src/terrain_stream/queries.rs": "ae02f4ec28a28e7f84e8f13359b0f2542934f4f7018f8cc9635010ce4d5b42b2",
+    "crates/benilla-world/src/wmo_portal/interior.rs": "a335b7642b85235b1d8f540c1d71780465dbe0cbee23c8df377f8dbef78dcca4",
+    "crates/benilla-app/src/sound/interior.rs": "e63a3c9e9b0e227607d7dd97cb69fc32402f61d586617b110c03327e254e2b9e",
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a",
+    "crates/benilla-app/src/sound/weather.rs": "cdf0e938615bb2a807a48b346815664320e49817f7d8025dbe937357112fbb8f",
+    "crates/benilla-formats/src/wmo_area.rs": "17371a68791ab4ac01550b975a5cd79afd4adda4c6bca263221c50cd5fec3e2b",
+    "crates/benilla-world/src/surface.rs": "1265de596f512f67e440a65b5c103b2b2c6611abf0e04e2b4aeba02725a2f1bf"
+  },
+  "adapted": [
+    "crates/menilla-app/src/native/zone_audio.rs",
+    "crates/menilla-world/src/presentation/actors/model_events.rs"
+  ],
+  "contracts": [
+    "Source Player.pos and ViewFocus follow the actual embodied mover, including possession. The ghost bed alone reads the SelfPlayer descriptor. Canonical ObjectRecord poses supply those feet even when a display or equipment asset is unresolved.",
+    "The existing PreparedEnvironment performs distinct feet+0.1 faces-only area and feet+1.7 scored render/portal listener queries. WMOAreaTable exact group/default/name-set fallback and independent nonzero field overlay stay in the existing shared Rooms catalog adapter; its documented untraced fallback boundaries remain unchanged.",
+    "CurrentArea retains the last nonzero answer over resident misses and unsettled frames. Missing body and actual map changes clear it. A same-map WorldLoaded does not clear it independently. The actual terminal leave_world fact hook clears only the area answer, retaining AreaMap and WeatherAmbience as source update_current_area's no-body arm does. WDT one-object maps use Map.dbc field19 directly without a WMO/ADT fallback.",
+    "Audio reads retained resident MCNK areaId fields from the existing sound-terrain tile lifetimes; no ADT reparse, duplicated terrain geometry or guessed zone identity is introduced.",
+    "The actual existing camera verdict supplies underwater ambience classification. Positive body water depth is never used as camera submersion. Before the initial camera sample the false value matches the source Underwater resource's Dry constructor state.",
+    "Weather audio is exactly the last SMSG_WEATHER.sound_id. WeatherAmbience has no source teardown reset, so the fact survives world-load and same-link transitions. Grade/type do not select a substitute sound.",
+    "The host reads NativeSession's actual GameTime minute and SelfController's source settled predicate. Cover/world lifecycle is passed to the dedicated audio owner independently of CurrentArea retention. The actual camera listener, Glue handoff, slot scheduling and voice lifetime remain with their existing or dedicated owners.",
+    "A missing WMOAreaTable catalog is reported and leaves the WMO override empty, matching source missing WmoAreas behavior; terrain/Map AreaTable resolution and the native client continue."
+  ],
+  "validation": {
+    "selector": "native::zone_audio::tests::resident_misses_and_unsettled_same_map_keep_area_but_new_map_or_no_body_clear_it"
+  },
+  "remaining": [
+    "Native cinematic playback, cinematic/farsight/detached camera identity and their actual music-suppression edge owner remain incomplete. music_suppressed=false states that absent playback owner explicitly; it is not inferred from the VM InCinematic presentation flag and does not claim cinematic parity.",
+    "No physical audio-device or external-server acceptance is established by these fact adapters."
+  ],
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "status": "validated_with_scoped_p15_gates",
+  "existing_dependencies": [
+    {
+      "path": "crates/menilla-assets/src/source_wmo_portal/runtime/audio.rs",
+      "sha256_lf": "eb1fea6dd3d1a8f3ffdedb97a037efe279b114461aae4eea6283ea398b24a7c0",
+      "scope": "Existing adapted surface/interior query kernel, unchanged by P15. This is a dependency digest, not an original benilla source hash."
+    },
+    {
+      "path": "crates/benilla-formats/src/wmo_area.rs",
+      "scope": "Current shared parser retains the earlier worker serde serialization seam; P15 changes no parser source. source_sha256_lf identifies the actual original631 blob."
+    }
+  ]
+}

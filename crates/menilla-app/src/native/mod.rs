@@ -16,6 +16,7 @@ mod quest_markers;
 mod spell_fx;
 mod spell_fx_consequences;
 mod unit_fx;
+mod zone_audio;
 
 use crate::{
     client::{
@@ -237,6 +238,7 @@ struct Client {
     model_events: model_events::ModelEvents,
     melee_audio: melee_audio::MeleeAudioBindings,
     packet_audio: packet_audio::PacketAudio,
+    zone_audio: zone_audio::ZoneAudioFacts,
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
@@ -302,6 +304,7 @@ impl Client {
         let hard_landings = hard_landing::HardLandings::new(&mut chain);
         let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
+        let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
         Ok(Self {
             session,
             glue,
@@ -322,6 +325,7 @@ impl Client {
             model_events,
             melee_audio,
             packet_audio: Default::default(),
+            zone_audio,
             motion: None,
             camera: Default::default(),
             picking: Default::default(),
@@ -533,6 +537,8 @@ impl Client {
                 spell_consequences: &mut self.spell_consequences,
                 pointer: &mut self.pointer,
                 packet_audio: &mut self.packet_audio,
+                zone_audio: &mut self.zone_audio,
+                audio: &mut self.audio,
                 hard_landings: &mut self.hard_landings,
                 motion: self.motion.as_ref(),
                 errors: &mut self.errors,
@@ -680,6 +686,8 @@ impl Client {
                     self.melee_audio.clear();
                     self.packet_audio.clear();
                     self.audio.source_clear_units();
+                    self.audio.source_zone_leave();
+                    self.zone_audio.leave_world();
                     self.motion = None;
                     self.camera = Default::default();
                     self.item_asks.clear();
@@ -1086,9 +1094,12 @@ impl Client {
                 self.audio.play_request(request)?;
             }
             for request in ui.take_music() {
-                self.audio.music_request(request)?;
+                self.audio
+                    .source_zone_lua(request, self.virtual_elapsed.as_secs_f64());
             }
         }
+        self.audio
+            .source_zone_lua_tick(self.virtual_elapsed.as_secs_f64());
         self.audio.glue_frame(
             self.session.state == ClientState::InWorld,
             self.cover.active,
@@ -1151,6 +1162,15 @@ impl Client {
                 self.virtual_elapsed.as_secs_f64(),
             )?;
             self.packet_audio.frame(engine, world, &mut self.audio)?;
+            let zone_frame = self.zone_audio.frame(
+                engine,
+                world,
+                &self.session,
+                &self.maps,
+                self.virtual_elapsed.as_secs_f64(),
+                self.cover.active,
+            );
+            self.audio.source_zone_frame(zone_frame);
             for event in self.packet_audio.take_creature() {
                 self.model_events.queue_creature(event);
             }
@@ -1183,6 +1203,9 @@ impl Client {
             self.combat_text.frame(engine, world, &self.session)?;
             world.finish_client_spell_frame();
         } else {
+            if self.cover.active {
+                self.audio.source_zone_hold();
+            }
             // The source ambient pool continues its orphan fades while the
             // map is covered. Exactly one pump uses the ordinary frame delta.
             self.audio
@@ -1345,6 +1368,8 @@ impl Client {
             "model_events":self.model_events.diagnostics(),
             "melee_audio":self.melee_audio.diagnostics(),
             "packet_audio":self.packet_audio.diagnostics(),
+            "zone_audio":self.audio.source_zone_diagnostics(),
+            "zone_audio_facts":self.zone_audio.diagnostics(),
             "source_channels":self.audio.source_channels_diagnostics(),
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),

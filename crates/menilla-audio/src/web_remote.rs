@@ -26,6 +26,11 @@ pub(crate) enum Command {
         volume: f32,
         millis: u32,
     },
+    VoicePause {
+        voice: u32,
+        paused: bool,
+        millis: u32,
+    },
     Position {
         voice: u32,
         position: [f32; 3],
@@ -99,6 +104,7 @@ struct RemoteVoice {
     playback: Playback,
     encoded_bytes: usize,
     pcm_bytes: usize,
+    paused: bool,
     stopping: bool,
     fade: Duration,
     failure: Option<VoiceFailureWatch>,
@@ -297,6 +303,7 @@ impl Remote {
                 playback: p,
                 encoded_bytes: 0,
                 pcm_bytes: 0,
+                paused: false,
                 stopping: false,
                 fade: Duration::MAX,
                 failure: None,
@@ -350,6 +357,7 @@ impl Remote {
                 playback: p,
                 encoded_bytes: stream.encoded_bytes,
                 pcm_bytes,
+                paused: false,
                 stopping: false,
                 fade: Duration::MAX,
                 failure: Some(VoiceFailureWatch::default()),
@@ -383,6 +391,20 @@ impl Remote {
             self.send(Command::VoiceVolume {
                 voice: id.0 as u32,
                 volume,
+                millis: duration.as_millis() as u32,
+            });
+        }
+    }
+    pub(super) fn set_voice_paused(&mut self, id: VoiceId, paused: bool, duration: Duration) {
+        if let Some(v) = self
+            .voices
+            .get_mut(&id)
+            .filter(|v| !v.stopping && v.paused != paused)
+        {
+            v.paused = paused;
+            self.send(Command::VoicePause {
+                voice: id.0 as u32,
+                paused,
                 millis: duration.as_millis() as u32,
             });
         }
@@ -422,6 +444,12 @@ impl Remote {
         // update removes exactly the worker's Ended/Rejected receipt. A stop
         // request alone cannot impersonate completion of the real fade.
         self.voices.contains_key(&id)
+    }
+    pub(super) fn allocated_streams(&self) -> usize {
+        self.voices
+            .values()
+            .filter(|v| v.clip.is_none() && !v.stopping)
+            .count()
     }
     pub(super) fn voice_failure_watch(&self, id: VoiceId) -> Option<VoiceFailureWatch> {
         self.voices.get(&id)?.failure.clone()

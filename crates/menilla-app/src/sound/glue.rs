@@ -8,7 +8,7 @@ use anyhow::{Context, Result};
 use benilla_formats::{Chain, LooseIndexCell, LooseOpen};
 use benilla_ui::script::GlueRequest;
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
 const THEME_VOLUME: f32 = 0.8;
@@ -83,6 +83,13 @@ struct State {
     failures: BTreeMap<String, String>,
 }
 impl State {
+    fn retained_fading_streams(&self, engine: &AudioEngine) -> usize {
+        usize::from(
+            self.theme
+                .as_ref()
+                .is_some_and(|theme| theme.fading && engine.voice_active(theme.voice)),
+        )
+    }
     fn opening(&mut self, slot: Slot) -> &mut Option<Opening> {
         match slot {
             Slot::Theme => &mut self.theme_open,
@@ -260,6 +267,9 @@ pub(super) struct GlueMusic {
     state: State,
 }
 impl GlueMusic {
+    pub fn retained_fading_streams(&self, engine: &AudioEngine) -> usize {
+        self.state.retained_fading_streams(engine)
+    }
     pub fn new(
         chain: Arc<Chain>,
         source: super::stream_source::SharedStreamSource,

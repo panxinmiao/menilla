@@ -276,6 +276,9 @@ struct Voice {
     spatial: Option<SpatialTrackHandle>,
     bus: Bus,
     owner: Option<u64>,
+    paused: bool,
+    published_paused: bool,
+    pending_pause: Option<(bool, Duration)>,
     stopping: bool,
     stop_fade: Duration,
     failure: Option<VoiceFailureWatch>,
@@ -608,6 +611,9 @@ impl AudioEngine {
                 spatial,
                 bus: p.bus,
                 owner: p.owner,
+                paused: false,
+                published_paused: self.world_paused && matches!(p.bus, Bus::Sfx | Bus::Ambience),
+                pending_pause: None,
                 stopping: false,
                 stop_fade: Duration::MAX,
                 failure: None,
@@ -729,6 +735,9 @@ impl AudioEngine {
                 spatial,
                 bus: p.bus,
                 owner: p.owner,
+                paused: false,
+                published_paused: self.world_paused && matches!(p.bus, Bus::Sfx | Bus::Ambience),
+                pending_pause: None,
                 stopping: false,
                 stop_fade: Duration::MAX,
                 failure: Some(VoiceFailureWatch::default()),
@@ -744,6 +753,40 @@ impl AudioEngine {
 
     pub fn stop_voice(&mut self, id: VoiceId) {
         self.stop_voice_fade(id, Duration::from_millis(15));
+    }
+    /// Pause or resume one voice with a 15 ms de-click fade. The voice retains
+    /// its playback position and remains logically playing while paused.
+    /// World pause independently holds Sfx/Ambience voices. Controls coalesce
+    /// until `update` or offline rendering, so the last state in a frame wins.
+    pub fn set_voice_paused(&mut self, id: VoiceId, paused: bool) {
+        self.set_voice_paused_with_duration(id, paused, Duration::from_millis(15));
+    }
+    /// Set one voice's pause state with an explicit fade. A zero duration can
+    /// hold a newly admitted voice before its first mix block. Native device
+    /// hosts publish controls by calling `update` after their control phase.
+    /// Unknown and stopping voices are ignored; a resume never revives a stop.
+    pub fn set_voice_paused_with_duration(
+        &mut self,
+        id: VoiceId,
+        paused: bool,
+        duration: Duration,
+    ) {
+        let duration = duration.min(Duration::from_secs(60));
+        #[cfg(target_arch = "wasm32")]
+        if let Some(remote) = self.remote.as_mut() {
+            remote.set_voice_paused(id, paused, duration);
+            return;
+        }
+        if let Some(voice) = self.voices.get_mut(&id).filter(|v| !v.stopping) {
+            let world_paused = self.world_paused && matches!(voice.bus, Bus::Sfx | Bus::Ambience);
+            let was_paused = voice.paused || world_paused;
+            voice.paused = paused;
+            let paused = paused || world_paused;
+            if was_paused != paused {
+                voice.pending_pause =
+                    (paused != voice.published_paused).then_some((paused, duration));
+            }
+        }
     }
     /// Set one voice's linear amplitude, leaving bus/user volume independent.
     /// Callers may drive a data-authored envelope rather than a decibel tween.
@@ -790,6 +833,7 @@ impl AudioEngine {
             });
             v.stopping = true;
             v.stop_fade = duration;
+            v.pending_pause = None;
         }
     }
     pub fn stop_owner(&mut self, owner: u64) {
@@ -856,6 +900,22 @@ impl AudioEngine {
         self.voices
             .get(&id)
             .is_some_and(|v| v.handle.state() != PlaybackState::Stopped)
+    }
+
+    /// Streams still admitted for playback, including paused and browser
+    /// pending-decode voices. Requested stop fades relinquish admission at once;
+    /// `stats().active_streams` counts their resources until actual completion.
+    pub fn allocated_streams(&self) -> usize {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(remote) = self.remote.as_ref() {
+            return remote.allocated_streams();
+        }
+        self.voices
+            .values()
+            .filter(|v| {
+                v.clip.is_none() && !v.stopping && v.handle.state() != PlaybackState::Stopped
+            })
+            .count()
     }
 
     /// Subscribe while a stream handle is live. The watch survives removal of
@@ -948,6 +1008,8 @@ impl AudioEngine {
                 .set_volume(gain(volume.clamp(0.0, 1.0)), ramp());
         }
     }
+    /// Hold Sfx/Ambience independently of explicit per-voice pause. Like the
+    /// per-voice controls, this publishes at `update` or offline rendering.
     pub fn pause_world(&mut self, paused: bool) {
         #[cfg(target_arch = "wasm32")]
         if let Some(remote) = self.remote.as_mut() {
@@ -963,12 +1025,27 @@ impl AudioEngine {
         for voice in self
             .voices
             .values_mut()
-            .filter(|v| matches!(v.bus, Bus::Sfx | Bus::Ambience) && !v.stopping)
+            .filter(|v| matches!(v.bus, Bus::Sfx | Bus::Ambience) && !v.paused && !v.stopping)
         {
-            if paused {
-                voice.handle.pause(ramp());
-            } else {
-                voice.handle.resume(ramp());
+            voice.pending_pause =
+                (paused != voice.published_paused).then_some((paused, Duration::from_millis(15)));
+        }
+    }
+    fn publish_pause_controls(&mut self) {
+        // Kira consumes separate pause/resume slots in a fixed order. Publish
+        // only the final effective state from this host control phase.
+        for voice in self.voices.values_mut().filter(|v| !v.stopping) {
+            if let Some((paused, duration)) = voice.pending_pause.take() {
+                let tween = Tween {
+                    duration,
+                    ..Default::default()
+                };
+                if paused {
+                    voice.handle.pause(tween);
+                } else {
+                    voice.handle.resume(tween);
+                }
+                voice.published_paused = paused;
             }
         }
     }
@@ -978,6 +1055,7 @@ impl AudioEngine {
             remote.update();
             return;
         }
+        self.publish_pause_controls();
         if self.manager.backend_mut().offline() && delta_seconds.is_finite() && delta_seconds > 0.0
         {
             let frames = f64::from(delta_seconds.min(1.0)) * f64::from(self.status.sample_rate)
@@ -1021,6 +1099,7 @@ impl AudioEngine {
                 "offline capture exceeds 60 seconds",
             ));
         }
+        self.publish_pause_controls();
         let mut pcm = vec![0.0; frames * 2];
         self.manager.backend_mut().render(&mut pcm)?;
         self.update(0.0);

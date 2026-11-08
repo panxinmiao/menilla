@@ -74,7 +74,7 @@
     "crates/menilla-app/src/client/merchant/tests.rs": "ead246bbc03eea00407397e4143c44afee83a4087ffeb192398c73fdab48ffe9",
     "crates/menilla-app/src/client/merchant_host.rs": "c87e67bb1ee3b2cd7532f7bca6edf71547dadc73c53813549c934b5efa8c5cf4",
     "crates/menilla-app/src/client/merchant_integration_tests.rs": "e4cc8091b0303c747bd1a9fe43c3a8e28b7a77abef831b609f3c1d3477a739fa",
-    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
     "crates/menilla-app/src/client/npc_session.rs": "7148969b01a3b3f37400a6922bf586bb7ad15f04223d16cb0b34ca43f6c73444",
     "crates/menilla-app/src/client/npc_text.rs": "08f5a76436a67c470bcb1878b99af9f57ea678d0db1ef6eba12f02e05d01a060",
     "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
@@ -194,6 +194,14 @@
       "crates/menilla-app/src/client/host.rs",
       "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/client/relation_host.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

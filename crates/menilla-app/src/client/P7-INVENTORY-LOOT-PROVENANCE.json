@@ -60,7 +60,7 @@
     "crates/menilla-app/src/client/loot/push.rs": "5232bd9bf2b447c251ec6338f38ca753b36c345852f7deace12ab90079847465",
     "crates/menilla-app/src/client/loot/tests.rs": "613bb7f69cdd4dfd351078299d41e3e11fbd071c6cd049361ea3590af77f06be",
     "crates/menilla-app/src/client/loot_host.rs": "94c2705897329486831f6a4c51a3a291b704d9ee55b128cc94809fea793d5354",
-    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
     "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
     "crates/menilla-app/src/client/selection_host.rs": "ae2b127d302805068982ba266152f4a658626756a780ffc20efcd63cbb25f73d",
@@ -175,6 +175,14 @@
       "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/client/relation_host.rs",
       "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

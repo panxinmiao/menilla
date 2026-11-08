@@ -547,6 +547,10 @@ impl NativeSession {
     pub fn cvar(&self, name: &str) -> Option<String> {
         self.shared.borrow().cvars.get(name).map(str::to_owned)
     }
+    /// The live server-synced clock, including its unset-night state.
+    pub fn game_time_minute(&self) -> u32 {
+        self.shared.borrow().game_time.minute_of_day()
+    }
     pub fn controller(&self) -> Rc<RefCell<control::SelfController>> {
         self.shared.borrow().controller.clone()
     }

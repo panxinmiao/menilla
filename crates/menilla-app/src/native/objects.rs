@@ -56,6 +56,8 @@ pub(super) struct Presentation<'a> {
     pub death_loot: &'a mut super::death_loot::DeathLoot,
     pub hard_landings: &'a mut super::hard_landing::HardLandings,
     pub packet_audio: &'a mut super::packet_audio::PacketAudio,
+    pub zone_audio: &'a mut super::zone_audio::ZoneAudioFacts,
+    pub audio: &'a mut crate::sound::ViewerAudio,
     pub camera: &'a mut super::camera::FollowCamera,
     pub spell_consequences: &'a mut super::spell_fx_consequences::SpellConsequences,
     pub pointer: &'a mut super::pointer::PointerHost,
@@ -148,6 +150,8 @@ impl WorldHost for Presentation<'_> {
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
         self.hard_landings.clear();
         self.packet_audio.clear();
+        self.audio.source_zone_hold();
+        self.zone_audio.world_loaded(destination.map_id);
         self.loading = true;
         // The map cut is the source creation point: later notifications in
         // this pump must bind to real entities in the destination scene.
@@ -234,6 +238,7 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        self.zone_audio.weather(event);
         if let Some(world) = self.world.as_ref() {
             self.packet_audio.capture(world, event);
             use super::creature_audio::CreaturePacket as C;

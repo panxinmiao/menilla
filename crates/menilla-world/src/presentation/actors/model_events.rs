@@ -78,6 +78,37 @@ impl WorldView {
         let (_, chunks) = self.client_actors.sound_terrain.0.get(&tile)?;
         benilla_formats::ground_effect_at(chunks, wow)
     }
+    /// Current resident MCNK areaId, with the same tile lifetime as underfoot sounds.
+    pub fn client_area_id_at(&self, absolute_render: Vec3) -> Option<u32> {
+        let wow = menilla_assets::myth_to_wow(absolute_render);
+        let tile = benilla_formats::world_to_tile(wow[0], wow[1]);
+        let (_, chunks) = self.client_actors.sound_terrain.0.get(&tile)?;
+        benilla_formats::area_id_at(chunks, wow).filter(|id| *id != 0)
+    }
+    pub fn client_map_id(&self) -> u32 {
+        self.map_id
+    }
+    /// WDT one-object maps take their area from Map.dbc rather than a group or ADT.
+    pub fn is_one_object_map(&self) -> bool {
+        self.map_tiles.is_none()
+    }
+    /// Same camera verdict consumed by the environment, never the body's water depth.
+    pub fn camera_submerged(&self) -> bool {
+        self.rooms
+            .verdict()
+            .is_some_and(|frame| frame.liquid.submersion.is_water())
+    }
+    /// Source Player.pos queries do not depend on a display/item model being ready.
+    /// Only the two interior keys are read; unit surface/liquid ownership stays separate.
+    pub fn client_zone_audio_environment(
+        &self,
+        absolute_feet: Vec3,
+    ) -> Option<menilla_assets::source_wmo_portal::AudioEnvironmentFrame> {
+        self.rooms
+            .prepared()?
+            .sample_audio_environment(absolute_feet, None)
+            .ok()
+    }
     pub fn client_actor_model_frame(
         &self,
         engine: &Engine,

@@ -1,0 +1,131 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "76aa6e0d81483a3bc0f1d66b8dbd1a26cc0e60d3",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual automatic area/intro/day-clock/WMO/ghost/camera-water/weather soundscape, three zone/server/Lua music slots and EOF/deadline owners; source shared RNG and packet FIFO; additive generic per-voice pause and allocated-stream observations in the audio incubator.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a",
+    "crates/benilla-app/src/sound/interior.rs": "e63a3c9e9b0e227607d7dd97cb69fc32402f61d586617b110c03327e254e2b9e",
+    "crates/benilla-app/src/sound/weather.rs": "cdf0e938615bb2a807a48b346815664320e49817f7d8025dbe937357112fbb8f",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/sound/mod.rs": "395a52e6c216b214de7ccfa2cf8585d9d4f5a10449cd9d2f1ff2e77d493af250",
+    "crates/benilla-app/src/sound/mixer.rs": "a3956dcc958b5a38cdde4fd2d769f7a7df442fe01cb8864a87f7e2ce31d7f154",
+    "crates/benilla-app/src/sound/net.rs": "e7b47f3a5496aaf2ec98def3ae0904d902f109a33bec9ff0cca064e821588045",
+    "crates/benilla-app/src/sound/glue.rs": "efe47d353b79f67af3cb118f3e66d6e91107c860d28b8c16d51c82c1d1cc8416",
+    "crates/benilla-app/src/net/game_time.rs": "a09668581eacca6925a9f0bc83d599979c7b223e13353b3ace5a2a4ebfc8d2e6",
+    "crates/benilla-world/src/world_point.rs": "43d9a969b461a1ca1079ce9aa85313e3ecb9fd731e83956bfc2ccedd8cdf3e45"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
+    "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
+    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
+    "crates/menilla-app/src/native/packet_audio.rs": "1725a3cc27affe1a4661848659a23dbe75324d76f05f23cb84d8dd326d6a1eb9",
+    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
+    "crates/menilla-app/src/native/zone_audio.rs": "595b4a0f4f225377741707a0c2bf9b6a603754c0c5bf140b016475e3f7a354eb",
+    "crates/menilla-app/src/native/zone_audio/installed_world.rs": "00471b4bee21885a60b61ce3af9d1bce3d51245fb9c77ca33a5b20d05b5c2751",
+    "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
+    "crates/menilla-app/src/sound/glue.rs": "084c7f70c3b3607060c74e025105c2a593569860953812f4cce8c94444295e49",
+    "crates/menilla-app/src/sound/glue_tests.rs": "721961f7489467e20426d0b2422940f4c7072afbe18d8d4f7b3b4e8abddf2c5f",
+    "crates/menilla-app/src/sound/source_channels.rs": "01d57b313241eaa1db5a7b8b217e087fa07e8d3095810f2a5eec7f3a40a80146",
+    "crates/menilla-app/src/sound/zone.rs": "5314f8a4714e89f7620a13974508b7d0608697f441f15c3058014c8d3d05d6e5",
+    "crates/menilla-app/src/sound/zone/tests.rs": "58208e08f3a0d75f4b11ca12d745b45998e14c739d77f83ea44287af5fe5a9a0",
+    "crates/menilla-audio/src/lib.rs": "7b95a7dabcc8715414fd30878720373278f173d5d0e15fb40c7e4bef1ea3ddb7",
+    "crates/menilla-audio/src/tests.rs": "65b6095ae309623fc0de2b4084bf411668b28d849ac0d8d22273fc547fd5aeea",
+    "crates/menilla-audio/src/web_remote.rs": "de8bc8968e2262f0988f6a0f3a5a387438f7d84f78d4779f7c8d2189f1821170",
+    "crates/menilla-audio/src/web_worker.rs": "992bf0972fadccad984bf7a5e46ffbcffe8d1aa6fe8e234a1ce99bc86cd6fc91",
+    "crates/menilla-world/src/presentation/actors/model_events.rs": "26ec97fdfc3042062e746a334d3d524c2ab6f2e0cf609cda676ca06c1a3ed4a7"
+  },
+  "engine_changes_this_node": false,
+  "audio_incubator_changes_this_node": true,
+  "audio_incubator_adapters": [
+    "crates/menilla-audio/src/lib.rs",
+    "crates/menilla-audio/src/tests.rs",
+    "crates/menilla-audio/src/web_remote.rs",
+    "crates/menilla-audio/src/web_worker.rs"
+  ],
+  "metadata_sha256_lf": {
+    "crates/menilla-audio/UPSTREAM.json": "bfa50c308df3f2091d02dacb8d7bf81ae1f74e5b04f26c8216576deae3d0b66d"
+  },
+  "audio_incubator_scope": "Generic additive per-voice pause/resume and allocated-stream observations remain in menilla-audio, outside Myth Engine core. WoW stream slots, ownership, choices, packet order and deadlines remain in menilla-app.",
+  "retained_reference_oracles": {
+    "baseline": "76aa6e0d81483a3bc0f1d66b8dbd1a26cc0e60d3",
+    "sha256": "f9d7e98b4fb7479be7a25626ca4f2e0499bc69ae1353ccc457f5ab9e384fa0bd",
+    "files": {
+      "crates/menilla-world/tests/fixtures/recursive_particles/reference.json": {
+        "bytes": 1645834,
+        "sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7",
+        "baseline_sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7"
+      },
+      "crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json": {
+        "bytes": 165484,
+        "sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba",
+        "baseline_sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba"
+      },
+      "tests/fixtures/equipment_animation/source-flex.json": {
+        "bytes": 195925,
+        "sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e",
+        "baseline_sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e"
+      },
+      "tests/fixtures/footstep_audio/source-selector.json": {
+        "bytes": 20222,
+        "sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374",
+        "baseline_sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374"
+      }
+    }
+  },
+  "full_client_complete": false,
+  "hardware_audio_acceptance": false,
+  "original_server_acceptance_this_node": false,
+  "unified_fps_acceptance": false,
+  "validation_limits": [
+    "The application gate includes original MPQ, actual GPU and silent real-PCM fixtures; these scopes overlap CPU test totals.",
+    "The unchanged live-local-service workflow is explicitly filtered. No external-server or speaker acceptance is claimed.",
+    "The unchanged Windows UI junction fixture is filtered in world CPU; its P12 acceptance remains historical.",
+    "Native/Web checks are builds, and bounded native startup checks are separate from gameplay and OS-input acceptance.",
+    "Myth Engine core stays at295629b3fda98c2d6569464daf541d9457c767e3; generic audio-incubator changes are included in the current audio gate.",
+    "Common SFX admission counts actual allocated streams and retained stopping Glue handles. Released outgoing fades relinquish allocation while retaining real backend resources. Pinned zone music opens do not call claim_voice: no reverse stream-admission policy is invented.",
+    "Kernel suppression/pause edges are tested, but native cinematic playback and detached far-sight ownership remain unbound. These tests do not establish end-to-end cinematic acceptance.",
+    "A focused-final log is accepted only when passed; no initial failed focused log is required or relabelled as passing."
+  ],
+  "remaining": [
+    "Native cinematic playback and detached far-sight ownership, including their real environment/listener integration.",
+    "EAX/reverb and complete source channel/provider lifecycle.",
+    "Remaining world sound families, GameObject audio and UI voices/error speech.",
+    "The Social ignore owner supplying received TextEmote admission; mount-child audio and actual sheath/portrait revision producers.",
+    "Remaining world-enter services and durable chat/channel/write owners, including durability chat formatting.",
+    "Remaining native server-clock consumers such as sky/lighting; this node connects the actual clock to music.",
+    "Actor model/composite skin cold misses and cross-tile asynchronous streaming with measured budgets.",
+    "Remaining full-client/content/platform parity, external-server and unified performance acceptance."
+  ],
+  "source_mechanism_manifests": [
+    "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_lane/WORLD-CUT-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_text_input.PROVENANCE.json",
+    "crates/menilla-app/src/client/NAMES-INTEGRATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "crates/menilla-app/src/client/P6-HOST-PROVENANCE.json",
+    "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/client/P8-SERVICES-PROVENANCE.json",
+    "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/CONTROL-PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/LOOK-PROVENANCE.json",
+    "crates/menilla-app/src/native/death_loot/DEATH-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/native/model_events/MODEL-EVENTS-PROVENANCE.json",
+    "crates/menilla-app/src/native/pointer/POINTER-PROVENANCE.json",
+    "crates/menilla-app/src/native/PROVENANCE.json",
+    "crates/menilla-app/src/native/spell_fx/MORPH-PROVENANCE.json",
+    "crates/menilla-app/src/native/ZONE-AUDIO-PROVENANCE.json",
+    "crates/menilla-app/src/sound/GLUE-PROVENANCE.json",
+    "crates/menilla-app/src/sound/zone/PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/DESPAWN-PROVENANCE.json"
+  ]
+}

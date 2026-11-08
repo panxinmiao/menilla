@@ -254,6 +254,10 @@ impl SelfController {
     pub fn settling(&self) -> bool {
         self.mover.settling
     }
+    /// Source ViewFocus permits terrain/area queries only after both gates.
+    pub fn world_settled(&self) -> bool {
+        !self.mover.settling && !self.world_stale
+    }
     pub fn world_reload(&self) -> bool {
         self.world_reload && self.mover.settling && self.active
     }

@@ -101,6 +101,12 @@ fn world_load_hold_falls_once_and_slider_feed_does_not_extend_three_second_fade(
     assert_eq!(state.theme.as_ref().unwrap().voice, voice);
     assert!(engine.voice_active(voice));
     assert!(!engine.is_playing(voice));
+    assert_eq!(engine.allocated_streams(), 0);
+    assert_eq!(
+        state.retained_fading_streams(&engine),
+        1,
+        "the source budget keeps the retained Glue handle while released fades are unowned"
+    );
     assert_eq!(state.handoffs, 1);
     assert!(
         capture(&mut engine, 4800) > 0.01,

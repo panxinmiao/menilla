@@ -9,10 +9,14 @@ use menilla_world::WorldView;
 use myth::prelude::Engine;
 #[derive(Default)]
 pub(super) struct PacketAudio {
-    pending: Vec<(u32, Option<SourceSoundOwner>)>,
+    pending: Vec<PacketSound>,
     creature: Vec<super::creature_audio::CreaturePacket>,
     played: u64,
     failures: u64,
+}
+enum PacketSound {
+    Kit(u32, Option<SourceSoundOwner>),
+    Music(u32),
 }
 impl PacketAudio {
     pub fn queue_creature(&mut self, event: super::creature_audio::CreaturePacket) {
@@ -22,6 +26,10 @@ impl PacketAudio {
         std::mem::take(&mut self.creature)
     }
     pub fn capture(&mut self, world: &WorldView, event: &SessionEvent) {
+        if let SessionEvent::PlayMusic { music_id } = event {
+            self.pending.push(PacketSound::Music(*music_id));
+            return;
+        }
         let (id, owner) = match event {
             SessionEvent::PlaySound { sound_id } => (*sound_id, None),
             SessionEvent::PlayObjectSound { sound_id, guid } => (
@@ -35,7 +43,7 @@ impl PacketAudio {
             ),
             _ => return,
         };
-        self.pending.push((id, owner));
+        self.pending.push(PacketSound::Kit(id, owner));
     }
     pub fn frame(
         &mut self,
@@ -43,7 +51,14 @@ impl PacketAudio {
         world: &WorldView,
         audio: &mut ViewerAudio,
     ) -> anyhow::Result<()> {
-        for (kit, owner) in std::mem::take(&mut self.pending) {
+        for receipt in std::mem::take(&mut self.pending) {
+            let (kit, owner) = match receipt {
+                PacketSound::Kit(kit, owner) => (kit, owner),
+                PacketSound::Music(id) => {
+                    audio.source_zone_server(id);
+                    continue;
+                }
+            };
             let position = owner
                 .and_then(|o| world.client_actor_entity_world(engine, o.entity))
                 .map(|t| t.translation.to_array());

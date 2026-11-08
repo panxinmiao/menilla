@@ -25,12 +25,12 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/death_loot.rs": "4d2654285d75a3bc99cb196040118084cc48b7cb40847128357dcdbf47db36cc",
-    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
     "crates/menilla-app/src/native/death_loot.rs": "df3cad53034f6138d5c14ea46f658bda8cd03f6f92df0be5897d1eb6c60e5317",
     "crates/menilla-app/src/native/death_loot/tests.rs": "e569823af04f9b8bfd2d2a818d134280222c314464884900fd3a8dae6d14b230",
     "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
-    "crates/menilla-app/src/native/mod.rs": "545707f24f7a14d9551eb3202cadd2cd0db6b5e8ec00cf6511334219e213cec0",
-    "crates/menilla-app/src/native/objects.rs": "0b695f88beff12437f69336e4a0faacef09fff539ddcea309e1f19066469d0f8",
+    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
+    "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-assets/src/source_creature_animation/mod.rs": "20e7b37df27b09f169f50b0158ff9534b52c5f359c647788f0b9ddb089e3a72d",
     "crates/menilla-assets/src/source_creature_animation/driver.rs": "9ee36f48217ccb666dff53652341f783a006d1ae5f31687d9b5486c5f56cc1ab",
@@ -131,6 +131,16 @@
       "crates/menilla-world/src/presentation/actors/world.rs",
       "crates/menilla-world/src/runtime/actor_pose/mod.rs",
       "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/objects.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

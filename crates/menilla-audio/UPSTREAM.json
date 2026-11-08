@@ -145,5 +145,18 @@
       "crates/menilla-audio/src/web_remote.rs": "f26ef4484776b2fea07bd7c4b767d5befb6c792b3236e00797b5ae563dd7ea2b",
       "crates/menilla-audio/src/web_worker.rs": "2bd771bbda6a682fc5f218bc990e1cb5961c5cac02b69f2354fdff29703267da"
     }
+  },
+  "p15_incubation_delta": {
+    "capabilities": [
+      "AudioEngine.set_voice_paused pauses one static or streaming voice with the existing 15 ms de-click duration; set_voice_paused_with_duration additionally accepts an explicit fade or zero-duration initial hold.",
+      "Explicit voice pause and world Sfx/Ambience pause hold independently. Paused voices keep their logical identity and playback position; stop fades retire them and later pause/resume requests cannot revive a stop.",
+      "Pause controls coalesce during a host control phase and publish in AudioEngine.update or immediately before offline/Worker rendering. Browser pending decode retains the final per-voice pause flag and starts held before its first PCM block.",
+      "AudioEngine.allocated_streams counts logical non-stopping streams, including paused voices and browser pending decode, independently of active_streams physical resources retained through requested stop fades."
+    ],
+    "publication_boundary": "Native device hosts call AudioEngine.update after their control phase. Coalescing does not order opposite controls published by separate update calls before one native mixer callback; Kira retains its separate pause/resume command slots.",
+    "boundary": "Engine-neutral voice lifecycle only; no archive, DBC, Lua ownership or gameplay policy. Incubation stays in menilla-audio; Myth Engine core and vendored Kira are unchanged.",
+    "historical_hashes": "Earlier source and adaptation hashes describe their named checkpoints and are retained unchanged.",
+    "baseline": "76aa6e0d81483a3bc0f1d66b8dbd1a26cc0e60d3",
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json"
   }
 }

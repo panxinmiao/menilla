@@ -56,7 +56,7 @@
     "crates/menilla-app/src/client/combat_text_input.rs": "96b3170dd95770a4e842a35c9c63dd1b8e678780032eaca461d13a9cb64671e7",
     "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/locomotion.rs": "e04dd2bef43252ee7ee1bbe341197464cbc5285546aaf76ce10ca0297e846389",
-    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/mod.rs": "08265b73a11b4be2e0351f42b04d727365ef2acbfebf83e3d81a72d43e882f84",
     "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
     "crates/menilla-app/src/client/names_watch/tests.rs": "f93792a8b881dd2429575522b317901ac090b0450ecb4fbfa9915635a75b5838",
     "crates/menilla-app/src/client/spell_fx_body.rs": "9c14b5a4d2073d680d946738f4c59be64c94ad3c4544f6f28ff3252e612e960e",
@@ -68,14 +68,14 @@
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "545707f24f7a14d9551eb3202cadd2cd0db6b5e8ec00cf6511334219e213cec0",
+    "crates/menilla-app/src/native/mod.rs": "eccd43c233081507daf12d6f792b23decbeca7532b1ca172fa280d675d769af8",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
-    "crates/menilla-app/src/native/tests.rs": "c4b3660140d9096f7da54083a50732b3f8b811f8ce41d1f5ea1db5f31d7a27c0",
+    "crates/menilla-app/src/native/tests.rs": "9957158a096a7a6138cac121c65dcf732e025ee876bf55e0008bb8c6baaac234",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
     "crates/menilla-app/src/native/unit_fx.rs": "d4eb94c09f1d17d856a09848524a7b5b63919d8c814d30d341d181a47aa60d01",
     "crates/menilla-app/src/profiling.rs": "7e7a5c032a334c79578f3cbbad3c690dd512adc2dfc82f71cefd51d028af3045",
-    "crates/menilla-app/src/sound.rs": "7cfbd3269ef2a59bc6368ea5337c8358734d6a5e74747950c247513666e2fbcd",
+    "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
     "crates/menilla-app/src/sound/model_events.rs": "201338dadbd7fdf82c81614213ea67fa021644aa41d987a953e075e3a6cc91b3",
     "crates/menilla-app/src/sound/spell_fx.rs": "b354b339bf3e4ae15ba35a525c7e73409ec33aad078556c16bcaeaafa87a8c6c",
     "crates/menilla-assets/src/billboard.rs": "ef99c13ecb31c2ed9ffc8e486773ba4f96d04551bfe4240920cacb7e0322b931",
@@ -357,6 +357,17 @@
       "crates/menilla-world/src/presentation/actors/world.rs",
       "crates/menilla-world/src/runtime/actor_pose/mod.rs",
       "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-app/src/sound.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "76aa6e0d",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual ViewerAudio-owned zone, server, Lua and ambience streams over the existing neutral AudioEngine; the old menilla-world MusicController is not upgraded or replaced.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/sound/mod.rs": "395a52e6c216b214de7ccfa2cf8585d9d4f5a10449cd9d2f1ff2e77d493af250",
+    "crates/benilla-app/src/sound/net.rs": "e7b47f3a5496aaf2ec98def3ae0904d902f109a33bec9ff0cca064e821588045",
+    "crates/benilla-app/src/sound/interior.rs": "e63a3c9e9b0e227607d7dd97cb69fc32402f61d586617b110c03327e254e2b9e"
+  },
+  "source_points": [
+    "sound/zone.rs::plugin: unconditional Lua UiDrain after the VM and before server_sounds; server_sounds then zone_audio are chained in Present under world_audio_live.",
+    "sound/zone.rs::zone_audio: suppression edge before cover hold, location changes, ambience selection/open completion, server completion/hold, natural zone EOF and silence pump, then per-frame gains.",
+    "sound/zone.rs::{start_music_stream,open_music_kit,open_music_file}: weighted stream selection, synchronous loose/MPQ read and actual stream admission; these source functions have no SOFTWARE_CHANNELS claim_voice call.",
+    "sound/zone.rs::{set_lua_music,take_lua_music_slot,open_lua_music,lua_music}: shared verb head, conditional zone fade, explicit EOF reopen and slider feed.",
+    "sound/zone.rs::{server_push_refused,duplicate_refused,play_server_music,server_track_holds}: intro/Lua/suppression/EnableMusic refusal, same-file flag0x20 check, successful-open replacement and fixed return deadline.",
+    "sound/zone.rs::{begin_bed_open,land_ambience,start_bed,reap_stopped_bed,stop_world_soundscape}: latest open identity, actual completion crossfade, error-state recovery and retained process intro throttle."
+  ],
+  "contracts": [
+    "ViewerAudio owns every real voice on its existing AudioEngine, shares the source catalog, variation pools and RNG, and retains the existing source CVar/category/focus gains. Stream picks use choose_variation directly and consume no per-shot VARY_PITCH or VARY_VOLUME words.",
+    "Only a changed ZoneMusic row restarts the zone slot. Same-row subzones preserve the stream. Lua/server-held location changes record only the new row without changing the existing deadline or trying an intro. Nonzero WMO music/intro/ambience fields override the existing AreaTable parent walk independently.",
+    "Zone entry tries an eligible intro immediately, stamps MinDelayMinutes only after a real successful start, and otherwise tries the phase track. Failed/no-kit picks keep the deadline armed; future frames make fresh shared weighted picks. First-unplayable diagnostics never permanently blacklist a path. Intro timestamps survive cover holds and relogs.",
+    "The day/night band is 05:30 inclusive to 21:00 exclusive. Natural zone EOF uses the current phase and original reseeded multiply-high silence draw. SoundZoneMusicNoDelay removes only this natural-EOF gap. Incoming music starts at full kit volume with no fade-in; ordinary outgoing zone and Lua tracks use4s.",
+    "Server music has its own slot. Intro, Lua path, suppression or EnableMusic=false refuses before selection. NO_DUPLICATES checks case-insensitive paths on live non-stopping zone/server streams. A failed open preserves both old tracks. A successful open fades old server and zone streams3s, then holds the pump until actual server EOF; the zone deadline is then now+32.665s and the EOF frame stays held.",
+    "Either Lua verb first fades server3s, fades old Lua4s, clears those slots and writes now+6s, including Stop from cold. Play resolves the supplied name verbatim and fades zone4s only after success. A covered Play is dropped before that shared head; covered Stop still lands. The Lua path remains the live override across its explicit actual-EOF reopen; no guessed duration or invented queue is used.",
+    "Suppression is an explicit input, not a fabricated cinematic owner. Its rising edge cuts server immediately. With a live Lua path it pauses/resumes only Lua and leaves the zone deadline alone; otherwise it cuts zone on the rising edge and schedules now+3s on the falling edge. A Lua stream opened under suppression is immediately paused with zero duration. Ambience is untouched by suppression.",
+    "Ambience ranks ghost, submerged, outdoor weather, WMO/area phase bed. Missing forced ghost/underwater rows select silence rather than falling through. Submerge/emerge changes use an instant swap; other changes crossfade both legs5s. A still-playing bed remains until actual new-open completion; both legs begin then, including failure. Missing choices stop the outgoing bed immediately through the requested fade. A stopped looping bed clears its desired kit only with no newer open pending.",
+    "Ambience alone uses the existing bounded OpenWorker and MPQ-only ChainStreamSource. New choices invalidate older serials. The worker reads encoded bytes and prepares the decoder off the presentation thread; this retains the existing adapter memory limits rather than claiming the original MPQ sector callback implementation. Music opens remain synchronous in their source call position.",
+    "An inactive world_audio_live body skips the world pump; only the actual world-exit owner tears down Lua. Cover hold stops zone/server/ambience over250ms, invalidates pending ambience and resets location/schedule/suppression to cold while retaining the caller's Lua stream. World exit additionally stops Lua over250ms without rearming a deadline. Released outgoing zone fades relinquish the source stream allocation book while retaining real backend resources until actual completion. No reciprocal12-voice stream admission policy is invented: the pinned zone stream opens do not call the common kit allocator. Generic backend capacity errors remain real admission failures."
+  ],
+  "native_hooks": [
+    "Synchronize settled sound CVars, drain source_zone_lua(request, virtual_now), then source_zone_lua_tick(virtual_now) every UiDrain, before Present receipts.",
+    "Preserve one server receipt FIFO across PlaySound, PlayObjectSound and PlayMusic; source_zone_server(id) consumes its music entry at Present after Lua and before the zone frame.",
+    "Supply ZoneFrame from actual embodied-mover/resident environment, actual source game time and existing cover lifecycle; call source_zone_frame after server receipts and before model audio.",
+    "Call source_zone_leave for real world exit and before stop_all; ReloadUI alone does not leave the world. If cover stops the world pump entirely, source_zone_hold performs only the world-bed cut and preserves Lua. Expose source_zone_diagnostics beside existing source channel/Glue diagnostics."
+  ],
+  "validation": {
+    "root_runs_required": [
+      "WOW_NOSOUND=1 installed_zone_server_and_lua_keep_source_priority_and_actual_eof_deadlines",
+      "WOW_NOSOUND=1 installed_lua_reopens_actual_eof_pauses_for_suppression_and_survives_cover",
+      "Scoped menilla-app Native compile/tests and existing native composition acceptance after all native hooks are integrated",
+      "Native/WASM checks for additive generic per-voice pause controls and existing consumer behavior"
+    ],
+    "evidence_limits": "The two added ignored tests read original installed Elwynn music, the original igMainMenuOpen file and forced ghost bed, exercise real stream decode/EOF/offline PCM, and never open a hardware device. Their presence is not evidence of a passing run."
+  },
+  "boundaries": [
+    "No shared benilla-formats/protocol/Lua/UI source or pinned Bevy implementation is edited by this adapter.",
+    "No actual cinematic player, reverb DSP/provider projection, remaining sound-water loops, transport timeline, external-server acceptance or physical audio-device acceptance is claimed by this module. Their facts must come from their actual owners.",
+    "Existing GlueMusic, old extracted MusicController, standalone/Web consumers and their provenance remain separate. This native owner does not silently change their policies."
+  ],
+  "p15_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "status": "validated_with_scoped_p15_gates"
+}

@@ -14,6 +14,7 @@ struct Pending {
     voice: u32,
     playback: Playback,
     transient: bool,
+    paused: bool,
 }
 struct Running {
     local: VoiceId,
@@ -74,6 +75,10 @@ impl WorkerState {
         };
         match self.engine.play(local_clip, pending.playback) {
             Ok(local) => {
+                if pending.paused {
+                    self.engine
+                        .set_voice_paused_with_duration(local, true, Duration::ZERO);
+                }
                 self.voices.insert(
                     pending.voice,
                     Running {
@@ -158,6 +163,7 @@ pub fn audio_worker_command(command_json: String) -> Result<(), JsValue> {
                     voice,
                     playback,
                     transient,
+                    paused: false,
                 },
             ),
             Command::Unload { clip } => {
@@ -211,6 +217,28 @@ pub fn audio_worker_command(command_json: String) -> Result<(), JsValue> {
                                 pending.playback.volume = volume;
                             }
                         }
+                    }
+                }
+            }
+            Command::VoicePause {
+                voice,
+                paused,
+                millis,
+            } => {
+                if let Some(v) = state.voices.get(&voice) {
+                    state.engine.set_voice_paused_with_duration(
+                        v.local,
+                        paused,
+                        Duration::from_millis(u64::from(millis)),
+                    );
+                } else {
+                    for pending in state
+                        .pending
+                        .values_mut()
+                        .flatten()
+                        .filter(|p| p.voice == voice)
+                    {
+                        pending.paused = paused;
                     }
                 }
             }

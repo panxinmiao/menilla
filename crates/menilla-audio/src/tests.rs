@@ -149,6 +149,52 @@ fn voices_created_during_pause_wait_and_stop_all_cannot_leak_loops() {
 }
 
 #[test]
+fn voice_and_world_pause_hold_independently_and_last_control_in_a_frame_wins() {
+    let mut engine = engine();
+    let clip = tone(&mut engine);
+    let voice = engine
+        .play(
+            clip,
+            Playback {
+                looped: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    engine.set_voice_paused_with_duration(voice, true, Duration::ZERO);
+    assert!(energy(&engine.render_offline_frames(4800).unwrap()) < 1e-6);
+    assert!(engine.is_playing(voice));
+    assert_eq!(engine.voices[&voice].handle.state(), PlaybackState::Paused);
+
+    engine.pause_world(true);
+    engine.set_voice_paused(voice, false);
+    assert!(energy(&engine.render_offline_frames(2400).unwrap()) < 1e-6);
+    engine.pause_world(false);
+    assert!(energy(&engine.render_offline_frames(2400).unwrap()) > 1.);
+
+    engine.set_voice_paused(voice, true);
+    engine.set_voice_paused(voice, false);
+    engine.set_voice_paused(voice, true);
+    engine.render_offline_frames(2400).unwrap();
+    assert!(energy(&engine.render_offline_frames(2400).unwrap()) < 1e-6);
+    engine.pause_world(true);
+    engine.pause_world(false);
+    assert!(energy(&engine.render_offline_frames(2400).unwrap()) < 1e-6);
+
+    engine.set_voice_paused(voice, false);
+    engine.pause_world(true);
+    engine.set_voice_paused(voice, true);
+    engine.pause_world(false);
+    engine.set_voice_paused(voice, false);
+    assert!(energy(&engine.render_offline_frames(2400).unwrap()) > 1.);
+    engine.stop_voice(voice);
+    engine.set_voice_paused(voice, true);
+    engine.render_offline_frames(2400).unwrap();
+    assert!(!engine.voice_active(voice));
+    assert_eq!(engine.stats().stopped, 1);
+}
+
+#[test]
 fn spatial_listener_pans_and_distance_attenuates_real_pcm() {
     let mut engine = engine();
     let clip = tone(&mut engine);
@@ -403,6 +449,85 @@ fn music_stream_survives_world_pause_and_explicit_fade_is_not_reset() {
         !failure.failed(),
         "requested fade must not revive menu music"
     );
+}
+
+#[test]
+fn pausing_one_music_stream_preserves_other_music_and_stop_retires_a_paused_stream() {
+    let mut engine = engine();
+    let music = engine
+        .load_pcm(
+            &(0..4800)
+                .map(|i| {
+                    [
+                        0.,
+                        (i as f32 * 440. * std::f32::consts::TAU / 48000.).sin() * 0.2,
+                    ]
+                })
+                .collect::<Vec<_>>(),
+            48000,
+        )
+        .unwrap();
+    let background = engine
+        .play(
+            music,
+            Playback {
+                bus: Bus::Music,
+                looped: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let mut bytes = stream_tone_bytes(48000).to_vec();
+    for frame in bytes[44..].chunks_exact_mut(4) {
+        frame[2..].fill(0);
+    }
+    let voice = engine
+        .play_stream(
+            PreparedStream::from_bytes(bytes.into()).unwrap(),
+            Playback {
+                bus: Bus::Music,
+                looped: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let failure = engine.voice_failure_watch(voice).unwrap();
+    let channel_energy = |pcm: &[[f32; 2]], channel: usize| -> f64 {
+        pcm.iter().map(|f| f64::from(f[channel]).powi(2)).sum()
+    };
+    let before = stream_capture(&mut engine, 2400);
+    assert!(channel_energy(&before, 0) > 1.);
+    assert!(channel_energy(&before, 1) > 1.);
+
+    engine.set_voice_paused(voice, true);
+    stream_capture(&mut engine, 2400);
+    let paused = stream_capture(&mut engine, 4800);
+    assert!(channel_energy(&paused, 0) < 1e-6);
+    assert!(channel_energy(&paused, 1) > 1.);
+    assert_eq!(engine.voices[&voice].handle.state(), PlaybackState::Paused);
+    assert!(engine.is_playing(voice));
+    assert!(engine.is_playing(background));
+    assert_eq!(engine.allocated_streams(), 1);
+
+    engine.pause_world(true);
+    engine.pause_world(false);
+    assert!(channel_energy(&stream_capture(&mut engine, 2400), 0) < 1e-6);
+    engine.set_voice_paused(voice, false);
+    assert!(channel_energy(&stream_capture(&mut engine, 2400), 0) > 1.);
+    engine.set_voice_paused(voice, true);
+    stream_capture(&mut engine, 2400);
+    engine.stop_voice_fade(voice, Duration::from_millis(80));
+    assert_eq!(engine.allocated_streams(), 0);
+    assert_eq!(engine.stats().active_streams, 1);
+    engine.set_voice_paused(voice, false);
+    let stopped = stream_capture(&mut engine, 9600);
+    assert!(channel_energy(&stopped, 0) < 1e-6);
+    assert!(channel_energy(&stopped, 1) > 1.);
+    assert!(!engine.voice_active(voice));
+    assert_eq!(engine.stats().active_streams, 0);
+    assert_eq!(engine.stats().stream_encoded_bytes, 0);
+    assert_eq!(engine.stats().stopped, 1);
+    assert!(!failure.failed());
 }
 
 #[test]

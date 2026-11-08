@@ -89,6 +89,11 @@ fn atten(listener: [f32; 3], position: Option<[f32; 3]>, min: f32, cutoff: f32) 
     rolloff * near
 }
 impl ViewerAudio {
+    fn source_stream_count(&self) -> usize {
+        // Source zone drops its fading handles; Glue retains its current theme
+        // through the fade and still reports that slot until backend Stopped.
+        self.engine.allocated_streams() + self.glue.retained_fading_streams(&self.engine)
+    }
     pub(crate) fn source_roll(&mut self) -> u32 {
         menilla_world::sound::variation::random_word(&mut self.rng)
     }
@@ -241,12 +246,10 @@ impl ViewerAudio {
         Ok(Some(voice))
     }
     fn source_claim_voice(&mut self, amp: f32) -> bool {
-        if self.source_channels.channels.len() + self.engine.stats().active_streams
-            >= SOFTWARE_CHANNELS
-        {
+        if self.source_channels.channels.len() + self.source_stream_count() >= SOFTWARE_CHANNELS {
             self.reap();
         }
-        let live = self.source_channels.channels.len() + self.engine.stats().active_streams;
+        let live = self.source_channels.channels.len() + self.source_stream_count();
         if live < SOFTWARE_CHANNELS {
             return true;
         }
