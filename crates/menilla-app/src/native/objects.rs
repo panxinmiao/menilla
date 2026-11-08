@@ -180,6 +180,12 @@ impl WorldHost for Presentation<'_> {
             });
         match result {
             Ok((mut world, load)) => {
+                if let Err(error) = world.enable_client_actor_preparation() {
+                    world.unload(self.engine);
+                    self.errors
+                        .push(format!("destination actor preparation: {error:#}"));
+                    return;
+                }
                 world.begin_client_actor_frame();
                 *self.world = Some(world);
                 *self.world_load = Some(load);

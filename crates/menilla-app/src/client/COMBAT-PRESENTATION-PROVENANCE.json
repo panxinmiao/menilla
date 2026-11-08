@@ -18,9 +18,9 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
-    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
-    "crates/menilla-world/src/presentation/actors/world.rs": "f8f180b711a9fbbd5bdf1c9c208a27baab616722039a7bbf7e889b41d8680b8e",
+    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122"
   },
   "interface": {
@@ -134,5 +134,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

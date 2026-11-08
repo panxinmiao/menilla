@@ -14,10 +14,12 @@ pub mod lighting;
 pub mod missile;
 pub mod native;
 pub mod pose;
+mod preparation;
 mod recursive;
 pub mod release;
 mod ride;
 mod simulation;
+pub use preparation::PreparedModelEffects;
 #[cfg(test)]
 mod tests;
 pub mod weapon_trail;
@@ -232,72 +234,11 @@ impl EffectsRuntime {
     }
 
     pub fn register_model(&mut self, chain: &Chain, published: &PublishedModel) -> Result<()> {
-        if published.particle_emitters.is_empty()
-            && published.ribbon_emitters.is_empty()
-            && published.clips.iter().all(|c| c.events.is_empty())
-        {
+        if self.models.contains_key(&model_key(&published.path)) {
             return Ok(());
         }
-        let key = model_key(&published.path);
-        if self.models.contains_key(&key) {
-            return Ok(());
-        }
-        let path = bf::m2_file_name(&published.path).context("effect owner is not M2")?;
-        let bytes = chain.read(&path)?;
-        let skeleton = bf::parse_m2_skeleton(&bytes)?;
-        let read = |path: &str| chain.read(path);
-        let mut table = kernel::prepare::TextureTable {
-            textures: &mut self.textures,
-            paths: &mut self.texture_paths,
-        };
-        let mut emitters = Vec::new();
-        for source in published.particle_emitters.iter().cloned() {
-            if source.params.peak_lifespan() <= 0. || source.timing.peak_rate() <= 0. {
-                continue;
-            }
-            if source.texture.is_none() && source.geometry_model.is_none() {
-                continue;
-            }
-            emitters.push(kernel::prepare::emitter(&read, &read, &mut table, source)?);
-        }
-        let mut ribbons = Vec::new();
-        for source in published.ribbon_emitters.iter().cloned() {
-            if source.texture.is_none()
-                || source.edges_per_second <= 0.
-                || source.edge_lifetime <= 0.
-            {
-                continue;
-            }
-            ribbons.push(kernel::prepare::ribbon(&read, &mut table, source)?);
-        }
-        let radius = published.authored_bounds.map_or_else(
-            || (published.bounds_max - published.bounds_min).length() * 0.5,
-            |b| b.sphere_radius,
-        );
-        self.models.insert(
-            key,
-            Arc::new(Model {
-                path,
-                skeleton,
-                clips: published.clips.clone(),
-                idle: published.idle_sequence,
-                emitters,
-                ribbons,
-                radius,
-                center: published.authored_bounds.map_or(
-                    (published.bounds_min + published.bounds_max) * 0.5,
-                    |b| {
-                        pose::basis().transform_point3(
-                            (Vec3::from(b.bbox_min) + Vec3::from(b.bbox_max)) * 0.5,
-                        )
-                    },
-                ),
-                reach: published
-                    .authored_bounds
-                    .map_or(radius, |b| b.vert_max_from_origin),
-            }),
-        );
-        Ok(())
+        let prepared = PreparedModelEffects::read_published(chain, published)?;
+        self.register_prepared_model(published, &prepared)
     }
 
     /// Register after PublishedModel::attach_runtime, so same-frame palette writers precede it.

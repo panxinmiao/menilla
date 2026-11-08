@@ -76,7 +76,7 @@
     "crates/menilla-world/src/runtime/source_picking.rs": "fe9b1c09f121a0471a78c1de8cb87b0c2770f57181351f6d7c617589bddd29b6",
     "crates/menilla-world/src/runtime/source_picking/contract_tests.rs": "a6526bbd86deec7ff907dd0ab9f1dec2650cd4c906f63c8022f6f3b30a0f5a20",
     "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
-    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784"
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f"
   },
   "upstream_diff": "git diff 03b99f4..63167449: target/hover.rs and interact/pick.rs are byte-identical; collision.rs changes only camera prose. The world adapter now implements previously unbound source lane/part mechanisms; a baseline pin alone was not treated as proof.",
   "p5_composition_delta": {
@@ -138,5 +138,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

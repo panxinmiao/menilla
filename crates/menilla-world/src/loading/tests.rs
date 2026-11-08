@@ -29,7 +29,7 @@ fn finish(job: &mut ClientWorldLoad, view: &mut WorldView, engine: &mut Engine) 
         std::thread::sleep(Duration::from_millis(1));
     }
 }
-fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
+pub(super) fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
     let mut pixels = Vec::new();
     for _ in 0..3 {
         view.compose(engine)
@@ -83,17 +83,107 @@ struct MaterialPayload {
     textures: Vec<usize>,
 }
 #[derive(Debug, PartialEq)]
-struct Payload {
+pub(super) struct Payload {
     nodes: Vec<(String, [u32; 16], bool, usize, usize)>,
     geometries: Vec<GeometryPayload>,
     materials: Vec<MaterialPayload>,
     textures: Vec<TexturePayload>,
     images: Vec<ImagePayload>,
 }
+impl Payload {
+    /// Bounded diagnostics only: acceptance still compares the complete payload.
+    pub(super) fn first_difference(&self, other: &Self) -> serde_json::Value {
+        fn first<T: PartialEq>(a: &[T], b: &[T]) -> Option<usize> {
+            a.iter()
+                .zip(b)
+                .position(|(a, b)| a != b)
+                .or_else(|| (a.len() != b.len()).then_some(a.len().min(b.len())))
+        }
+        fn texture_equal(a: &Payload, ai: usize, b: &Payload, bi: usize) -> bool {
+            let (a_texture, b_texture) = (&a.textures[ai], &b.textures[bi]);
+            a_texture.view == b_texture.view
+                && a_texture.sampler == b_texture.sampler
+                && a_texture.color == b_texture.color
+                && a_texture.mips == b_texture.mips
+                && a.images[a_texture.image] == b.images[b_texture.image]
+        }
+        fn material_equal(a: &Payload, ai: usize, b: &Payload, bi: usize) -> bool {
+            let (am, bm) = (&a.materials[ai], &b.materials[bi]);
+            am.shader == bm.shader
+                && am.settings == bm.settings
+                && am.pipeline == bm.pipeline
+                && am.uniforms == bm.uniforms
+                && am.textures.len() == bm.textures.len()
+                && am
+                    .textures
+                    .iter()
+                    .zip(&bm.textures)
+                    .all(|(&ai, &bi)| texture_equal(a, ai, b, bi))
+        }
+        let node = first(&self.nodes, &other.nodes);
+        let geometry = first(&self.geometries, &other.geometries);
+        let material = first(&self.materials, &other.materials);
+        let texture = first(&self.textures, &other.textures);
+        let image = first(&self.images, &other.images);
+        let resolved_node_difference = self.nodes.iter().zip(&other.nodes).position(|(a, b)| {
+            a.0 != b.0
+                || a.1 != b.1
+                || a.2 != b.2
+                || self.geometries[a.3] != other.geometries[b.3]
+                || !material_equal(self, a.4, other, b.4)
+        });
+        let material_detail=material.and_then(|i|self.materials.get(i).zip(other.materials.get(i))).map(|(a,b)| {
+            let words=a.uniforms.chunks_exact(4).zip(b.uniforms.chunks_exact(4)).enumerate()
+                .filter_map(|(i,(a,b))| {
+                    let (a,b)=(u32::from_le_bytes(a.try_into().unwrap()),u32::from_le_bytes(b.try_into().unwrap()));
+                    (a!=b).then(||serde_json::json!({"offset":i*4,"vec4":i/4,"lane":i%4,
+                        "expected_bits":a,"actual_bits":b,
+                        "expected_float":f32::from_bits(a).is_finite().then_some(f32::from_bits(a)),
+                        "actual_float":f32::from_bits(b).is_finite().then_some(f32::from_bits(b))}))
+                }).take(24).collect::<Vec<_>>();
+            serde_json::json!({"shader":[a.shader,b.shader],"settings_equal":a.settings==b.settings,
+                "pipeline_equal":a.pipeline==b.pipeline,"uniform_lengths":[a.uniforms.len(),b.uniforms.len()],
+                "first_uniform_byte":first(&a.uniforms,&b.uniforms),"uniform_words":words,
+                "texture_slots":[a.textures,b.textures]})
+        });
+        let geometry_detail=geometry.and_then(|i|self.geometries.get(i).zip(other.geometries.get(i))).map(|(a,b)| {
+            let attribute=first(&a.attributes,&b.attributes);
+            let data=attribute.and_then(|i|a.attributes.get(i).zip(b.attributes.get(i))).map(|(a,b)| {
+                serde_json::json!({"expected_meta":[a.0,a.1,a.2.to_string(),a.3.to_string(),a.4.to_string(),a.5],
+                    "actual_meta":[b.0,b.1,b.2.to_string(),b.3.to_string(),b.4.to_string(),b.5],
+                    "byte_lengths":[a.6.as_ref().map(|d|d.len()),b.6.as_ref().map(|d|d.len())],
+                    "first_data_byte":a.6.as_ref().zip(b.6.as_ref()).and_then(|(a,b)|first(a,b))})
+            });
+            serde_json::json!({"attribute_counts":[a.attributes.len(),b.attributes.len()],
+                "first_attribute":attribute,"attribute":data,"index_equal":a.indices==b.indices})
+        });
+        let image_detail=image.and_then(|i|self.images.get(i).zip(other.images.get(i))).map(|(a,b)|serde_json::json!({
+            "shape":[a.shape,b.shape],"format":[a.format,b.format],"dimension":[a.dimension,b.dimension],
+            "byte_lengths":[a.bytes.len(),b.bytes.len()],"first_byte":first(&a.bytes,&b.bytes)}));
+        serde_json::json!({"counts":{"nodes":[self.nodes.len(),other.nodes.len()],
+            "geometry":[self.geometries.len(),other.geometries.len()],"materials":[self.materials.len(),other.materials.len()],
+            "textures":[self.textures.len(),other.textures.len()],"images":[self.images.len(),other.images.len()]},
+            "first_node":node,"expected_node":node.and_then(|i|self.nodes.get(i)),"actual_node":node.and_then(|i|other.nodes.get(i)),
+            "resolved_node_payload_equal_ignoring_resource_slot_numbering":self.nodes.len()==other.nodes.len() && resolved_node_difference.is_none(),
+            "first_resolved_node_difference":resolved_node_difference,
+            "first_geometry":geometry,"geometry":geometry_detail,"first_material":material,"material":material_detail,
+            "first_texture":texture,"expected_texture":texture.and_then(|i|self.textures.get(i)).map(|t|format!("{t:?}")),
+            "actual_texture":texture.and_then(|i|other.textures.get(i)).map(|t|format!("{t:?}")),
+            "first_image":image,"image":image_detail})
+    }
+}
 /// Actual published CPU geometry, uniforms, sampler state and complete image
 /// bytes, deduplicated by handle only within this one scene. No backend IDs or
 /// hashes stand in for content equality between the two publication routes.
-fn payload(view: &WorldView, engine: &Engine) -> Payload {
+pub(super) fn payload(view: &WorldView, engine: &Engine) -> Payload {
+    payload_kind(view, engine, false)
+}
+/// The same complete resource observer for scene roots outside tile/placement
+/// ownership, including liquid, sky, cloud, celestial and WDL draw owners.
+pub(super) fn remaining_scene_payload(view: &WorldView, engine: &Engine) -> Payload {
+    payload_kind(view, engine, true)
+}
+fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
     let mut out = Payload {
         nodes: Vec::new(),
         geometries: Vec::new(),
@@ -112,6 +202,45 @@ fn payload(view: &WorldView, engine: &Engine) -> Payload {
     }
     for (id, p) in &view.placements {
         roots.push((format!("placement/{}/{}", id.0, id.1), p.root));
+    }
+    if remaining {
+        let placed: BTreeSet<_> = roots.iter().map(|(_, node)| *node).collect();
+        let source_roots: BTreeMap<_, _> = view
+            .atmosphere
+            .as_ref()
+            .map(|atmosphere| atmosphere.source_draw_roots())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(path, node)| (node, path))
+            .collect();
+        let mut extra = scene
+            .nodes
+            .iter()
+            .filter(|(node, value)| value.parent().is_none() && !placed.contains(node))
+            .map(|(node, _)| {
+                (
+                    source_roots
+                        .get(&node)
+                        .cloned()
+                        .unwrap_or_else(|| scene.name(node).unwrap_or("unnamed").to_owned()),
+                    node,
+                )
+            })
+            .collect::<Vec<_>>();
+        extra.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.cmp(&b.1)));
+        let mut ordinals = BTreeMap::<String, usize>::new();
+        roots = extra
+            .into_iter()
+            .map(|(name, node)| {
+                if let Some(path) = source_roots.get(&node) {
+                    return (format!("remaining/{path}"), node);
+                }
+                let ordinal = ordinals.entry(name.clone()).or_default();
+                let path = format!("remaining/{name}/{}", *ordinal);
+                *ordinal += 1;
+                (path, node)
+            })
+            .collect();
     }
     let mut pending = roots;
     while let Some((path, node)) = pending.pop() {

@@ -21,10 +21,10 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
-    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
-    "crates/menilla-app/src/native/objects.rs": "2a24f61b0c947d7bd998efc0c13b595f0fa94857bf097ad10f97874012f85532",
+    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/packet_audio.rs": "1725a3cc27affe1a4661848659a23dbe75324d76f05f23cb84d8dd326d6a1eb9",
-    "crates/menilla-app/src/native/tests.rs": "00858310efa7638db387b86f06d829a59951c84a56777f7d7289876801388614",
+    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
     "crates/menilla-app/src/native/zone_audio.rs": "eb107e9b2b633bc254df3e9f5d537d3983ecc4ae3091db8f73ac44ec2599c141",
     "crates/menilla-app/src/native/zone_audio/installed_world.rs": "00471b4bee21885a60b61ce3af9d1bce3d51245fb9c77ca33a5b20d05b5c2751",
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
@@ -138,5 +138,15 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/objects.rs",
+      "crates/menilla-app/src/native/tests.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

@@ -1,8 +1,8 @@
 //! Pinned net::objects::tear_down and model_fade::DespawnFade on real scene nodes.
 //! No descriptor table or logical object allocation is owned here.
 use super::*;
-use crate::{WorldView, runtime::source_creature_animation::CreatureFrame};
-use anyhow::{Context, Result, ensure};
+use crate::{runtime::source_creature_animation::CreatureFrame, WorldView};
+use anyhow::{ensure, Context, Result};
 use menilla_assets::source_creature_animation::{MovementState, Wielded};
 
 #[derive(Clone, Copy, Debug)]
@@ -70,6 +70,14 @@ pub(super) struct RetiredActor {
     pub actor: ActorState,
     fade: Option<crate::runtime::wow_material_animation::DespawnInputs>,
     started: Option<f64>,
+}
+impl super::ClientActors {
+    pub(crate) fn owns_model(&self, key: &str) -> bool {
+        self.actors
+            .values()
+            .chain(self.retired.values().map(|retired| &retired.actor))
+            .any(|actor| actor.model_key.as_deref() == Some(key))
+    }
 }
 
 /// Ephemeral driver messages for one actual Entity. The previous missile
@@ -171,6 +179,8 @@ impl ActorState {
             last_frame: None,
             retired_store: None,
             entity_intents: Default::default(),
+            prepare_revision: 0,
+            preparing: None,
         }
     }
 }
@@ -399,6 +409,7 @@ impl WorldView {
         actor.pending_display = false; // refresh_live_display excludes DespawnFade.
         actor.pending_display_row = None;
         actor.pending_attach = false;
+        actor.preparing = None;
         if actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "remove");
         }

@@ -31,9 +31,9 @@
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
     "crates/menilla-app/src/sound/model_events.rs": "201338dadbd7fdf82c81614213ea67fa021644aa41d987a953e075e3a6cc91b3",
     "crates/menilla-app/src/sound/body_events.rs": "14a90e74791f51528669c6c68f631113188d6714a8afbc87f6851e83e7109070",
-    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/model_events.rs": "26ec97fdfc3042062e746a334d3d524c2ab6f2e0cf609cda676ca06c1a3ed4a7",
-    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
+    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
     "crates/menilla-world/src/interior/audio.rs": "274ea671fe6fff71b80c23ceb05dc7cdf7767cf3fc7bed7e791753700c626ff4",
     "crates/menilla-world/src/sound/mod.rs": "70a668ae67649be6d8eddc654aaa136554c957c20d1440f5364387566601972e",
     "crates/menilla-world/src/sound/body_events.rs": "5103dcb737ea259960557b18c19abdfdbcb2b27fec27b29aba7cbca4fea7feef",
@@ -141,5 +141,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

@@ -14,7 +14,7 @@
     "crates/menilla-world/src/presentation/actors/spell_body.rs": "5ce5ffa804cb9ec01e2ee2e31f93b16584b48b536b1d26970c02f2760f2790f2",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837"
+    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55"
   },
   "contracts": {
     "early": "Unique FX aura watcher prepares Begin/Reap/Release before actor driver. Whole kit procs are installed in source slot order at once; same occupied spell refresh/rebuild does not rearm or reorder nodes.",
@@ -76,5 +76,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

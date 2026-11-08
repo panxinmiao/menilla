@@ -891,6 +891,7 @@ impl Client {
         if let Some(world) = &mut self.world {
             // Source fire_weapon_trails reads the old driver's actual start
             // before EntityVisualsSet closes that body's WTOBJECTs.
+            world.poll_client_actor_preparation()?;
             let rebuilds = world.client_actor_display_rebuilds();
             let attachments = world.client_actor_pending_attachments();
             self.spell_fx
@@ -927,6 +928,9 @@ impl Client {
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
             if self.loading.is_none()
+                && world
+                    .stream_load_progress()
+                    .is_none_or(|load| load.complete)
                 && self
                     .motion
                     .as_ref()

@@ -28,6 +28,19 @@ pub struct SourceSkyboxes {
     frozen: bool,
 }
 impl SourceSkyboxes {
+    #[cfg(test)]
+    pub(crate) fn source_nodes(&self) -> Vec<(String, NodeHandle)> {
+        let mut batches = std::collections::BTreeMap::<&str, usize>::new();
+        self.parts
+            .iter()
+            .map(|part| {
+                let batch = batches.entry(&part.path).or_default();
+                let path = format!("skybox/{}/{}", part.path, *batch);
+                *batch += 1;
+                (path, part.node)
+            })
+            .collect()
+    }
     pub fn spawn(
         assets: &AssetServer,
         scene: &mut Scene,

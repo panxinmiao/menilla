@@ -10,6 +10,11 @@ mod cache;
 pub(crate) use cache::ClientCollisionCache;
 pub use cache::ClientCollisionStats;
 use cache::{DynamicBodies, StaticBody};
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "collision_prepare.rs"]
+mod prepare;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use prepare::{PreparedStaticCollision, StaticCollisionInputs};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "collision_cache_tests.rs"]
 mod tests;

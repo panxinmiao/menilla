@@ -65,9 +65,9 @@
     "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
     "crates/menilla-app/src/client/reputation_host.rs": "4d7b5a987c28179f2d948864f6af6f7a9e7d64ce4cb9c578971d10166ff87b49",
     "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
-    "crates/menilla-app/src/native/mod.rs": "c394cb467f0d011b459811c7e55500feeb8084669898433cab740db6cd13adbb",
+    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
     "crates/menilla-app/src/native/quest_markers.rs": "946d5e3295f3df2af6e1617be8a6cb843e6ec80758fa5a6ab370c8365d4cfdc0",
-    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/quest_markers.rs": "d90dfdce37cb3517f745561e32c5e9791fd13066bf02ea6cec778debf5d20448"
   },
   "p9_composition_delta": {
@@ -189,5 +189,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

@@ -111,6 +111,24 @@ pub struct CelestialFrame<'a> {
     pub view_projection: [[f32; 4]; 4],
 }
 impl SourceCelestial {
+    #[cfg(test)]
+    pub(crate) fn source_nodes(&self) -> Vec<(String, NodeHandle)> {
+        self.parts
+            .iter()
+            .enumerate()
+            .map(|(index, part)| {
+                let role = match part.body {
+                    Body::Sun => "sun",
+                    Body::SunGlare => "sun_glare",
+                    Body::Moon => "moon",
+                    Body::MoonGlare => "moon_glare",
+                    Body::Moon02 => "moon02",
+                    Body::Stars(_) => "stars",
+                };
+                (format!("celestial/{role}/{index}"), part.node)
+            })
+            .collect()
+    }
     /// Read the published scene and material values without resampling a curve.
     pub fn diagnostics(&self, scene: &Scene) -> serde_json::Value {
         let parts: Vec<_> = self.parts.iter().filter_map(|part| {

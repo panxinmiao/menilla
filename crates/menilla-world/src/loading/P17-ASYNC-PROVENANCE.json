@@ -1,0 +1,148 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "d43932868b2da2c70993dba6a3d6cd4fa08a9eec",
+  "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native opt-in bounded actor CPU preparation and same-WorldView asynchronous tile resources, rooms, liquid/sky assets and static collision; source logical mutation and visual-stage ownership remain on the host.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+    "crates/benilla-app/src/entities/live_display.rs": "434f941478fd6dd9c2b8c00ebebd79c2356305b64665fcde96953193830f2fbe",
+    "crates/benilla-app/src/entities/display.rs": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
+    "crates/benilla-world/src/terrain_stream.rs": "8115e3197642666945732cc833667572fb10c32570cc4fb9f3174a97a12060eb",
+    "crates/benilla-world/src/terrain_stream/window.rs": "faccf9c6469686ea1ea8e970863f2ab55ecbbc3f345e4a1e01340ae7455089a9",
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e",
+    "crates/benilla-world/src/model_forms.rs": "f199eb559519a7e108cdd18b148ca5c41761edde7d932f703a1baef631db2788"
+  },
+  "source_hash_method": "Original fixed631 git-show blob bytes, LF-normalized; shared/adapted files are not original-source hashes.",
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/camera.rs": "83861a42bcaf40e7041f6e71c816d7ec487feee241cae2448dde91cd6830b24b",
+    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
+    "crates/menilla-app/src/native/tests.rs": "ae0df596d32133302f830e50a535353ec013dba37f698ebb6fb638a671408f24",
+    "crates/menilla-app/src/native/tests/morph.rs": "f522c862b71be6108bdb0f3075530f4bbee208cac5299828d772c2a94c98396d",
+    "crates/menilla-app/src/native/tests/streaming.rs": "7ef1aed6a4a7357894edd9beeaa9fc11fac2c332f23b1bcc8d6ca09c2462d18f",
+    "crates/menilla-world/src/atmosphere.rs": "50b3b8a9b59241ea2626a182574112a8b1a025f73c585b0492b0dd2dab478cc6",
+    "crates/menilla-world/src/effects/mod.rs": "5592339e50707a9ba76747c5e9c6beb45ec4756d332f2ab6c72d4bd149e646d0",
+    "crates/menilla-world/src/effects/preparation.rs": "5e9606134600815c4a929caa9a7931e51183fd48507a8cfdcd83368c2eff36c0",
+    "crates/menilla-world/src/environment/sky/celestial.rs": "b47c293e99f05e7573f851781d8318e8508065fb5268e3a250b93e6791d8bc44",
+    "crates/menilla-world/src/environment/sky/skyboxes.rs": "05d704d3b9065ca7b2c714b3064a26732f44639d9761d529d933d29b402768c4",
+    "crates/menilla-world/src/environment/sky/wdl.rs": "49a67996860e906bec9754f3e944261e73b02227f339b051d358defc54b5ade3",
+    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
+    "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
+    "crates/menilla-world/src/loading.rs": "c4e11b659457a4dc6bb32c203137263f64319fd22bd288d7837ad1284830caf1",
+    "crates/menilla-world/src/loading/stream.rs": "1254f42aef0d0f95f00366458df003da989322282814cd203a76b85e45654480",
+    "crates/menilla-world/src/loading/stream_tests.rs": "d03121d087479175e90449bb391ec11642ccc0b0332571839f22335808998c38",
+    "crates/menilla-world/src/loading/tests.rs": "7766cc5f51a8407c7e0e98eae8b7ad6c8d4da62e702cec0c5b9599ef393f1142",
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
+    "crates/menilla-world/src/presentation/actors/collision_prepare.rs": "abba11fccf2409eb5b7bb2dd2b4ff21849e954030dfa8fae42affa46481cc63e",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
+    "crates/menilla-world/src/presentation/actors/lifecycle.rs": "5f7cad670458b058fb87fa941e1781836904516187b942e975f0e427d592dc8b",
+    "crates/menilla-world/src/presentation/actors/prepare.rs": "1da337b516f5db798f4b535c99449670fc248b888c2aa6e873ebff2d8740412c",
+    "crates/menilla-world/src/presentation/actors/source.rs": "7fb05723d434d15dc8058acc97b01564d70dab100917af5a657c4bdd4927960c",
+    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59"
+  },
+  "source_mechanism_manifests": [
+    "crates/menilla-app/src/client/CASTING-COMBAT-PROVENANCE.json",
+    "crates/menilla-app/src/client/COMBAT-PRESENTATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_lane/WORLD-CUT-PROVENANCE.json",
+    "crates/menilla-app/src/client/combat_text_input.PROVENANCE.json",
+    "crates/menilla-app/src/client/loot/PROVENANCE.json",
+    "crates/menilla-app/src/client/NAMES-INTEGRATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P10-PRESENTATION-PROVENANCE.json",
+    "crates/menilla-app/src/client/P11-SOURCE-PARITY-PROVENANCE.json",
+    "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "crates/menilla-app/src/client/P15-ZONE-MUSIC-PROVENANCE.json",
+    "crates/menilla-app/src/client/P16-WORLD-TIME-PROVENANCE.json",
+    "crates/menilla-app/src/client/P7-INVENTORY-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/client/P9-QUESTS-PROVENANCE.json",
+    "crates/menilla-app/src/client/quest_markers/PROVENANCE.json",
+    "crates/menilla-app/src/client/RELATIONS-SELECTION-PROVENANCE.json",
+    "crates/menilla-app/src/client/spell_fx_body.PROVENANCE.json",
+    "crates/menilla-app/src/client/world/motion/LOOK-PROVENANCE.json",
+    "crates/menilla-app/src/native/death_loot/DEATH-LOOT-PROVENANCE.json",
+    "crates/menilla-app/src/native/model_events/MODEL-EVENTS-PROVENANCE.json",
+    "crates/menilla-app/src/native/PROVENANCE.json",
+    "crates/menilla-app/src/native/spell_fx/MORPH-PROVENANCE.json",
+    "crates/menilla-world/src/effects/client/PROVENANCE.json",
+    "crates/menilla-world/src/interior/visibility_reuse.PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/collision_cache.PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/DESPAWN-PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/locomotion/PROVENANCE.json",
+    "crates/menilla-world/src/presentation/actors/PROVENANCE.json",
+    "crates/menilla-world/src/runtime/SOURCE-ORDER-PROVENANCE.json",
+    "crates/menilla-world/src/runtime/source_picking.PROVENANCE.json"
+  ],
+  "engine_changes_this_node": true,
+  "asset_decoder_changes_this_node": false,
+  "metadata_sha256_lf": {
+    "UPSTREAM.json": "4e7ca4599532a24d67bae234196dbf9a11367befd8ac2e7efb351384a119efed"
+  },
+  "engine_delta": {
+    "baseline": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "commit": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "scope": "Generic atomic scene-forest removal and batched owned-behavior lifecycle; single-node terrain teardown timing retained.",
+    "files_sha256_lf": {
+      "crates/myth_scene/src/scene.rs": "d0e984d343dd280e65eff80e58d5f5135e1f9f5e2d66524cad16599d142b9ef4",
+      "crates/myth_scene/src/behavior.rs": "8511dead6f94f50b8038fcf951ec6587a18189edfae813ffcd152046c1ca0837"
+    }
+  },
+  "native_dependency_graph": {
+    "sha256": "d4cbb7cf881b6669342f444b54ab599e3fca32f7c0b5cb47ffeaf3dbefd838b9",
+    "bevy_avian_absent": true
+  },
+  "retained_reference_oracles": {
+    "baseline": "d43932868b2da2c70993dba6a3d6cd4fa08a9eec",
+    "sha256": "121f79d66d7988b5d1c2cc4cd25e7dd402996ce3bcb800332134214bcb6e3442",
+    "files": {
+      "crates/menilla-world/tests/fixtures/recursive_particles/reference.json": {
+        "bytes": 1645834,
+        "sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7",
+        "baseline_sha256_raw": "50945c5bad2e91bfe62332a14bbb26cc456a37a42d73c801ac5253a0f6c819d7"
+      },
+      "crates/menilla-assets/tests/fixtures/creature_animation/clock-reference.json": {
+        "bytes": 165484,
+        "sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba",
+        "baseline_sha256_raw": "ded5473daecc7a3b432a90874f7898e60d1cd5d7051059c409daf8958dd339ba"
+      },
+      "tests/fixtures/equipment_animation/source-flex.json": {
+        "bytes": 195925,
+        "sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e",
+        "baseline_sha256_raw": "d585ebd12893b232240cf46fbf60874f19faf5c821d5bba232a0aa5b0c93da2e"
+      },
+      "tests/fixtures/footstep_audio/source-selector.json": {
+        "bytes": 20222,
+        "sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374",
+        "baseline_sha256_raw": "26b621cb687b9ecc2b57326bbc524cea8176209490fd39ba9b7a6c2a723c2374"
+      }
+    }
+  },
+  "full_client_complete": false,
+  "unified_fps_acceptance": false,
+  "os_input_acceptance_this_node": false,
+  "original_server_acceptance_this_node": false,
+  "hardware_audio_acceptance": false,
+  "validation_limits": [
+    "Worker and scene publication are distinct: request/result channels are bounded, no host waits/joins, and atomic scene/resource steps can exceed the soft4ms inter-step target.",
+    "Myth scene batching preserves owned Stop order, queued callback/ID rules and legacy single-node terrain timing. This migration worktree uses the new engine pin; existing game consumers retain their accepted pins.",
+    "Detached CPU model resources retire through a bounded FIFO; presentation readiness does not wait for resource destructors. Live and retained actor ownership is checked before retirement.",
+    "The exact same-world GPU oracle waits for the actual desired WDL horizon ring to finish its existing eight-per-update publication, without changing source clocks or runtime loading policy.",
+    "Measured source age can differ at probe entry; fixed123.25 same-world tests compare actual CPU resource payloads and GPU pixels independently of performance measurements.",
+    "The opt-in Release probe returns after its measured actors/boundary/restore segment; the default full native workflow is separately exercised without the flag. Frozen source time during a long real-time probe is not a valid precondition for later finite-voice assertions.",
+    "Initial-world boot remains its prior asynchronous loader; source metadata catalogs remain synchronous prerequisites.",
+    "Fixed631 logical display changes tear down the old body at the existing visual rung; an outstanding new body stays bodyless and attaches later without a duplicate pose pass.",
+    "Ordinary tile wanted/retain sets remain the existing existing_in_radius policy; source chunk/farclip StreamWindow and keep-band hysteresis are not claimed.",
+    "New source read failures are diagnostic; no fabricated models, gameplay state, original assets or test account files are bundled.",
+    "CPU/GPU installed fixtures and compile checks do not establish socket-server, OS-input, hardware-audio or full content acceptance.",
+    "Existing adapted kernels retain their actual provenance; scheduling adaptation does not upgrade all model/effect/environment source revisions."
+  ],
+  "remaining": [
+    "Exact chunk/farclip StreamWindow and keep-band policy, full source request-priority scheduling.",
+    "Remaining initial boot and atomic host/GPU publication costs, equipment/other independent cold producers and unified performance acceptance.",
+    "Remaining client business windows, social/chat writes, mounts/transports/cinematic/farsight and render/audio parity."
+  ]
+}

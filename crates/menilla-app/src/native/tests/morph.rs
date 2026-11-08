@@ -79,12 +79,6 @@ pub(super) fn verify(
 ) {
     let male = client.session.catalogs.create.body_display(1, 0).unwrap();
     let female = client.session.catalogs.create.body_display(1, 1).unwrap();
-    let original = client
-        .world
-        .as_ref()
-        .unwrap()
-        .client_actor_root(0x42)
-        .unwrap();
     let allocation = client.session.objects().object(0x42).unwrap().allocation;
     let owner = Owner {
         guid: 0x42,
@@ -107,6 +101,43 @@ pub(super) fn verify(
             .unwrap();
         harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     };
+    // This fixture measures adjacent logical swap/morph receipts with cached
+    // bodies. Prime those exact canonical appearances through the ordinary
+    // native path first; cold preparation is covered by the stream fixture.
+    let clock = client.virtual_elapsed;
+    let real_clock = *elapsed;
+    for (bytes0, display) in [(0x010101, female), (0x0101, male)] {
+        update(&[(36, bytes0), (131, display)]);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        loop {
+            assert!(
+                Instant::now() < deadline,
+                "morph appearance did not become ready: {}",
+                client.audit()
+            );
+            step_with_clocks(client, engine, elapsed, Duration::ZERO, 0.);
+            if client
+                .world
+                .as_ref()
+                .unwrap()
+                .client_actor_root(0x42)
+                .is_some()
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    // Drain the unmeasured restore's next-frame receipt before arming 118.
+    step_with_clocks(client, engine, elapsed, Duration::ZERO, 0.);
+    assert_eq!(client.virtual_elapsed, clock);
+    assert_eq!(*elapsed, real_clock);
+    let original = client
+        .world
+        .as_ref()
+        .unwrap()
+        .client_actor_root(0x42)
+        .unwrap();
     let consumed = |client: &Client| {
         client.spell_fx.diagnostics()["morph"]["consumed"]
             .as_u64()
@@ -140,8 +171,16 @@ pub(super) fn verify(
         .unwrap();
     assert_ne!(restored, shifted);
     assert_eq!(consumed(client), before + 1);
-    assert_eq!(client.world.as_ref().unwrap().client_actor_animation_diagnostics(0x42).unwrap()["source_age_seconds"],0.,
-        "a current swap resets the actual pre-visuals driver rather than replaying on the new driver");
+    assert_eq!(
+        client
+            .world
+            .as_ref()
+            .unwrap()
+            .client_actor_animation_diagnostics(0x42)
+            .unwrap()["source_age_seconds"],
+        0.,
+        "a current swap resets the actual pre-visuals driver rather than replaying on the new driver"
+    );
     let mut drawn = client.spell_fx.morph_drawn(owner, 118);
     for _ in 0..120 {
         if drawn {
@@ -276,8 +315,10 @@ pub(super) fn verify(
         (0, 0),
         "same-clock controls must not introduce unrelated visible changes"
     );
-    assert!(changed > 24 && changed_again > 24,
-        "real native Polymorph must contribute GPU pixels, beyond a draw serial: {changed}/{changed_again}; fx={fx_on}");
+    assert!(
+        changed > 24 && changed_again > 24,
+        "real native Polymorph must contribute GPU pixels, beyond a draw serial: {changed}/{changed_again}; fx={fx_on}"
+    );
     assert_eq!(bounds, bounds_again);
     capture(client, engine, "morph-replay");
     if let Some(folder) = std::env::var_os("MENILLA_NATIVE_EVIDENCE") {

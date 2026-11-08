@@ -39,7 +39,7 @@
     "crates/menilla-world/src/effects/client/tests.rs": "0e6266afdc6a9ca3a830838f488e799e5eb01c1cedb1f33bfa7dd79c69db21ad",
     "crates/menilla-world/src/effects/client/gpu_tests.rs": "1159fd5fa4263cf869d5608cb9171790de54ee160b4addd32bbd2d1124b967ae",
     "crates/menilla-world/src/effects/client/dynamic.rs": "e1966169725776258674925a4ae604da4364b0339dcdba252aefb54a39bcace5",
-    "crates/menilla-world/src/effects/mod.rs": "9bf1ea6ffa64d346dbbca61d1e35dcfd20c87c5ea1f298c6e4493baf5709327b",
+    "crates/menilla-world/src/effects/mod.rs": "5592339e50707a9ba76747c5e9c6beb45ec4756d332f2ab6c72d4bd149e646d0",
     "crates/menilla-world/src/effects/aura_state.rs": "a4be22485282ff1d866f86030c1db6b51759622664335bf78a009086ce64528a",
     "crates/menilla-world/src/effects/chain.rs": "a37b166340dcfd993b10376343c5064fa66fa5a39d530cfd7ee30c92a786f944",
     "crates/menilla-world/src/effects/missile.rs": "7b87de77492fcdcdffbbfaafda84c15e97caa1cb890889817eed85113e189e23",
@@ -181,5 +181,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/effects/mod.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

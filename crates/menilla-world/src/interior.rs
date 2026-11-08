@@ -4,7 +4,6 @@ use super::effects::EffectPolicy;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
 use menilla_assets::{
-    InstanceAdmission, PublishedModel,
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
     environment_extract,
     material_animation::{MaterialAnimation, ModelAnimationKind},
@@ -14,14 +13,15 @@ use menilla_assets::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
     },
     source_light_gpu::SourceLightPublisher,
-    source_prop_light::{PropLight, interior_light_up},
+    source_prop_light::{interior_light_up, PropLight},
     source_wmo_portal::{
-        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
         body::{BodyVisibilityFrame, UnitRoomClaim},
         visibility::{ExteriorGate, PieceLane, VisibilityFrame},
+        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
     },
     source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
     surface_material::WowSurfaceMaterial,
+    InstanceAdmission, PublishedModel,
 };
 use myth::{
     assets::AssetServer,
@@ -197,6 +197,31 @@ pub struct WorldRooms {
     #[cfg(test)]
     visibility_force_full: bool,
 }
+/// Immutable source queries prepared away from the scene/window owner.
+pub(crate) struct PreparedRoomRebuild {
+    raw: Arc<RegionEnvironment>,
+    body_hulls: Arc<Vec<[Vec3; 3]>>,
+    prepared: PreparedEnvironment,
+    ground: Arc<SourceGroundQuery>,
+    lights: Vec<source_world_lights::PlacedPointLight>,
+}
+impl PreparedRoomRebuild {
+    pub(crate) fn prepare(
+        raw: Arc<RegionEnvironment>,
+        body_hulls: Arc<Vec<[Vec3; 3]>>,
+    ) -> Result<Self> {
+        let prepared = PreparedEnvironment::new(raw.clone())?;
+        let ground = Arc::new(SourceGroundQuery::with_body_hulls(raw.clone(), &body_hulls));
+        let lights = source_world_lights::region_wmo_lights(&raw)?;
+        Ok(Self {
+            raw,
+            body_hulls,
+            prepared,
+            ground,
+            lights,
+        })
+    }
+}
 impl WorldRooms {
     fn binding(&self, root: NodeHandle) -> Option<&ModelBinding> {
         let index = *self.binding_indices.get(&root)?;
@@ -276,6 +301,11 @@ impl WorldRooms {
                 .insert(key, Arc::new(model.source_light_input(&chain.read(&path)?)));
         }
         Ok(())
+    }
+    pub(crate) fn register_prepared_m2(&mut self, path: &str, prepared: Arc<StaticM2LightInput>) {
+        if let Some(path) = benilla_formats::m2_file_name(path) {
+            self.m2.entry(path.to_ascii_lowercase()).or_insert(prepared);
+        }
     }
     pub fn prepared(&self) -> Option<&PreparedEnvironment> {
         self.prepared.as_ref()
@@ -361,6 +391,29 @@ impl WorldRooms {
         self.wmo_lights = source_world_lights::region_wmo_lights(self.source())?;
         self.generation = self.generation.wrapping_add(1);
         Ok(())
+    }
+    pub(crate) fn rebuild_inputs(&mut self) -> (Arc<RegionEnvironment>, Arc<Vec<[Vec3; 3]>>) {
+        (self.source_snapshot(), self.body_hulls.clone())
+    }
+    /// An intervening residency or physical-body change invalidates the whole
+    /// prepared query; liquid visit latches are inherited only at publication.
+    pub(crate) fn publish_rebuild(&mut self, mut fresh: PreparedRoomRebuild) -> bool {
+        if !Arc::ptr_eq(&self.source_snapshot(), &fresh.raw)
+            || !Arc::ptr_eq(&self.body_hulls, &fresh.body_hulls)
+        {
+            return false;
+        }
+        if let Some(old) = &self.prepared {
+            fresh.prepared.inherit_liquid_visits(old);
+        }
+        for id in std::mem::take(&mut self.forgotten) {
+            fresh.prepared.reset_liquid_visits(id);
+        }
+        *self.ground.write() = Some(fresh.ground);
+        self.prepared = Some(fresh.prepared);
+        self.wmo_lights = fresh.lights;
+        self.generation = self.generation.wrapping_add(1);
+        true
     }
     pub fn sample(&mut self, query: CameraQuery) -> Result<CameraVerdict> {
         if self.prepared.is_none() {

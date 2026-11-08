@@ -63,6 +63,85 @@ fn resident_sky_paths(env: &RegionEnvironment) -> BTreeSet<String> {
         .collect()
 }
 
+pub(crate) struct ResidencyAssets {
+    frames: Option<menilla_assets::environment::liquid_assets::LiquidAssets>,
+    liquid_definition: Arc<Vec<u8>>,
+    paths: BTreeSet<String>,
+    sky: Option<menilla_assets::environment::sky_assets::SkyAssets>,
+}
+impl ResidencyAssets {
+    pub(crate) fn read(
+        chain: &mut Chain,
+        env: &RegionEnvironment,
+        previous_paths: &BTreeSet<String>,
+        previous_liquid: Option<&[u8]>,
+    ) -> Result<Self> {
+        let liquid_definition = liquid_definition(env)?;
+        let frames = if previous_liquid == Some(liquid_definition.as_slice()) {
+            None
+        } else {
+            let frames = load_liquid_assets(chain, env);
+            frames.validate_transport()?;
+            Some(frames)
+        };
+        let paths = resident_sky_paths(env);
+        let sky = if &paths != previous_paths {
+            let data = load_skybox_assets(chain, &paths.iter().cloned().collect::<Vec<_>>());
+            data.validate_transport()?;
+            Some(data)
+        } else {
+            None
+        };
+        Ok(Self {
+            frames,
+            liquid_definition,
+            paths,
+            sky,
+        })
+    }
+}
+
+/// Exact authored publish_world inputs, in its source enumeration order.
+/// The source worker compares the data itself, never a guessed tile/path key.
+pub(crate) fn liquid_definition(env: &RegionEnvironment) -> Result<Arc<Vec<u8>>> {
+    let mut definitions = Vec::new();
+    for liquid in &env.adt_liquids {
+        if !liquid.mesh.indices.is_empty() {
+            definitions.push(serde_json::json!({"source":liquid.source_path,"mesh":liquid.mesh}));
+        }
+    }
+    for placement in &env.wmo_placements {
+        let model = &env.wmo_models[placement.model as usize];
+        let room =
+            model.wmo_id != 0 || (!model.portal_refs.is_empty() && !model.portal_infos.is_empty());
+        for (index, group) in model.groups.iter().enumerate() {
+            let Some(group) = group else {
+                continue;
+            };
+            let Some(liquid) = &group.liquid else {
+                continue;
+            };
+            if liquid.indices.is_empty() {
+                continue;
+            }
+            let interior = group.bounds.as_ref().is_some_and(|bounds| bounds.interior);
+            let body = if interior && !liquid.kind.is_fullbright() {
+                liquid
+                    .material_id
+                    .and_then(|id| model.material_diff_colors.get(id as usize).copied())
+            } else {
+                None
+            };
+            definitions.push(serde_json::json!({
+                "source":model.source_path,"placement":placement.id,"transform":placement.transform,
+                "room":room.then_some((placement.id,index as u16)),
+                "path":if interior {2} else {1},"body":body,"mesh":liquid
+            }));
+        }
+    }
+    Ok(Arc::new(serde_json::to_vec(&definitions)?))
+}
+
 pub type GammaGround = Rc<Cell<Option<TextureNodeId>>>;
 /// The host's actual avatar/ride inputs to the source wind state.
 #[derive(Clone, Copy)]
@@ -78,6 +157,7 @@ pub struct Atmosphere {
     sky: SourceSkyScene,
     sky_paths: BTreeSet<String>,
     liquid: PublishedLiquidWorld,
+    liquid_definition: Option<Arc<Vec<u8>>>,
     pub weather: WeatherTimeline,
     precipitation: Precipitation,
     drift: UnderwaterDrift,
@@ -117,7 +197,9 @@ impl Atmosphere {
             .scene_manager
             .active_scene_mut()
             .context("source atmosphere has no scene")?;
-        Self::from_assets(&engine.assets, scene, &data, env, origin, lights)
+        let mut atmosphere = Self::from_assets(&engine.assets, scene, &data, env, origin, lights)?;
+        atmosphere.liquid_definition = Some(liquid_definition(env)?);
+        Ok(atmosphere)
     }
 
     /// GPU publication from the map worker's canonical decoded source assets.
@@ -141,6 +223,7 @@ impl Atmosphere {
             sky,
             sky_paths: resident_sky_paths(env),
             liquid,
+            liquid_definition: None,
             weather: WeatherTimeline::default(),
             precipitation: Precipitation::from_assets(&data.weather),
             drift: UnderwaterDrift::from_assets(&data.drift),
@@ -189,25 +272,91 @@ impl Atmosphere {
         origin: Vec3,
         lights: Arc<SourceLightBindings>,
     ) -> Result<()> {
-        let frames = load_liquid_assets(chain, env);
-        frames.validate_transport()?;
-        let paths = resident_sky_paths(env);
-        let sky_data = if paths != self.sky_paths {
-            let data = load_skybox_assets(chain, &paths.iter().cloned().collect::<Vec<_>>());
-            data.validate_transport()?;
-            Some(data)
-        } else {
-            None
-        };
+        let data = ResidencyAssets::read(
+            chain,
+            env,
+            &self.sky_paths,
+            self.liquid_definition.as_deref().map(Vec::as_slice),
+        )?;
+        self.publish_residency(engine, env, origin, lights, data)
+    }
+    pub(crate) fn residency_sky_paths(&self) -> BTreeSet<String> {
+        self.sky_paths.clone()
+    }
+    pub(crate) fn residency_liquid_definition(&self) -> Option<Arc<Vec<u8>>> {
+        self.liquid_definition.clone()
+    }
+    #[cfg(test)]
+    pub(crate) fn pending_horizon_tiles(&self, eye: Vec3, origin: Vec3) -> usize {
+        self.sky.wdl.pending_tiles(eye, origin)
+    }
+    #[cfg(test)]
+    pub(crate) fn horizon_nodes(&self) -> Vec<((u32, u32), NodeHandle)> {
+        self.sky.wdl.loaded_nodes()
+    }
+    #[cfg(test)]
+    pub(crate) fn source_draw_roots(&self) -> Vec<(String, NodeHandle)> {
+        let mut roots = vec![
+            ("sky/dome".into(), self.sky.dome.node),
+            ("sky/clouds".into(), self.sky.clouds.node),
+            ("liquid".into(), self.liquid.root),
+        ];
+        roots.extend(
+            self.horizon_nodes()
+                .into_iter()
+                .map(|((x, y), node)| (format!("wdl/{x}/{y}"), node)),
+        );
+        roots.extend(self.sky.celestial.source_nodes());
+        roots.extend(self.sky.skyboxes.source_nodes());
+        roots
+    }
+    #[cfg(test)]
+    pub(crate) fn residency_draw_nodes(
+        &self,
+    ) -> (
+        NodeHandle,
+        Vec<(NodeHandle, myth::assets::MaterialHandle)>,
+        Vec<(NodeHandle, bool)>,
+    ) {
+        (
+            self.liquid.root,
+            self.liquid
+                .surfaces
+                .iter()
+                .map(|surface| (surface.node, surface.material))
+                .collect(),
+            self.source_order.last_order().to_vec(),
+        )
+    }
+    pub(crate) fn set_liquid_definition(&mut self, definition: Arc<Vec<u8>>) {
+        self.liquid_definition = Some(definition);
+    }
+    pub(crate) fn publish_residency(
+        &mut self,
+        engine: &mut Engine,
+        env: &RegionEnvironment,
+        origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+        data: ResidencyAssets,
+    ) -> Result<()> {
+        let ResidencyAssets {
+            frames,
+            liquid_definition,
+            paths,
+            sky: sky_data,
+        } = data;
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("source liquid has no scene")?;
-        let replacement =
-            publish_world(&engine.assets, scene, env, &frames, origin, lights.clone())?;
-        let old = std::mem::replace(&mut self.liquid, replacement);
-        old.despawn(scene);
-        self.liquid_missing = frames.missing;
+        if let Some(frames) = frames {
+            let replacement =
+                publish_world(&engine.assets, scene, env, &frames, origin, lights.clone())?;
+            let old = std::mem::replace(&mut self.liquid, replacement);
+            old.despawn(scene);
+            self.liquid_missing = frames.missing;
+        }
+        self.liquid_definition = Some(liquid_definition);
         if let Some(data) = sky_data {
             let next = SourceSkyboxes::spawn(&engine.assets, scene, &data, lights, false);
             std::mem::replace(&mut self.sky.skyboxes, next).despawn(scene);

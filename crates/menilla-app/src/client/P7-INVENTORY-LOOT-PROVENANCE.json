@@ -76,7 +76,7 @@
     "crates/menilla-assets/src/source_creature_animation/tests.rs": "76135bff3c65fcb16a0cdbc46792050b9dc441bbf9a3b821f8e2a8deb6fa0364",
     "crates/menilla-assets/src/source_creature_animation/wound_contract.rs": "3efe7010aafcbd46d3a562eb02a87549cfc92d135b51b16c6fe026c801807482",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
-    "crates/menilla-world/src/presentation/actors/world.rs": "f8f180b711a9fbbd5bdf1c9c208a27baab616722039a7bbf7e889b41d8680b8e",
+    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122"
   },
   "p8_composition_delta": {
@@ -194,5 +194,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

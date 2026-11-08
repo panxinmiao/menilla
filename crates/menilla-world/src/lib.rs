@@ -175,6 +175,10 @@ pub struct WorldView {
     /// Actual initial terrain/placement work, independent of presentation time.
     #[cfg(not(target_arch = "wasm32"))]
     initial_load: Option<loading::LoadProgress>,
+    #[cfg(not(target_arch = "wasm32"))]
+    stream_load: Option<loading::ClientWorldStream>,
+    #[cfg(not(target_arch = "wasm32"))]
+    async_streaming: bool,
 }
 
 impl WorldView {
@@ -348,6 +352,10 @@ impl WorldView {
             update_phase_times: [Duration::ZERO; 5],
             #[cfg(not(target_arch = "wasm32"))]
             initial_load: deferred.then(loading::LoadProgress::default),
+            #[cfg(not(target_arch = "wasm32"))]
+            stream_load: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            async_streaming: deferred,
         };
 
         // The window host prepares source resources on its worker and publishes
@@ -632,6 +640,13 @@ impl WorldView {
         let streaming = self.initial_load.is_none();
         #[cfg(target_arch = "wasm32")]
         let streaming = true;
+        #[cfg(not(target_arch = "wasm32"))]
+        if streaming && self.async_streaming && self.map_tiles.is_some() {
+            self.tick_stream_load(engine, focus)?;
+            self.last_tile = tile;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let streaming = streaming && !self.async_streaming;
         if streaming && tile != self.last_tile {
             if self.map_tiles.is_some() {
                 self.stream(engine, focus)?;

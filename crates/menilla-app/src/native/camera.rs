@@ -79,8 +79,14 @@ impl FollowCamera {
             .collision
             .as_ref()
             .is_none_or(|(old, _)| *old != revision)
+            && world.client_ground_query().is_some()
         {
             self.collision = Some((revision, world.client_camera_collision(engine)?));
+        }
+        // A live residency demand retains the last accepted query while the
+        // new rooms and walking publication are still settling.
+        if self.collision.is_none() {
+            return Ok(());
         }
         self.rig.sync_cvars(&|key| session.cvar(key));
         let controller = session.controller();

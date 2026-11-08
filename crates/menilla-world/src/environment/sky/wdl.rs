@@ -81,6 +81,23 @@ impl SourceWdl {
     pub fn loaded_tiles(&self) -> usize {
         self.loaded.len()
     }
+    #[cfg(test)]
+    pub(crate) fn pending_tiles(&self, eye: Vec3, origin: Vec3) -> usize {
+        let absolute = eye + origin;
+        self.data.as_ref().map_or(0, |data| {
+            data.tiles_in_ring(-absolute.z, -absolute.x, 5)
+                .into_iter()
+                .filter(|tile| !self.loaded.contains_key(tile))
+                .count()
+        })
+    }
+    #[cfg(test)]
+    pub(crate) fn loaded_nodes(&self) -> Vec<((u32, u32), NodeHandle)> {
+        self.loaded
+            .iter()
+            .map(|(tile, value)| (*tile, value.node))
+            .collect()
+    }
     /// Absolute source-render coordinates; returns absolute WoW Z/render Y.
     pub fn height_under(&self, p: Vec3) -> Option<f32> {
         self.data.as_ref()?.height_at(-p.z, -p.x)

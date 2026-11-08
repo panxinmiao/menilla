@@ -2,9 +2,9 @@
 use crate::effects::{EffectsRuntime, OwnerKind};
 use crate::runtime::actor_pose::{ActorPoseSource, CameraFrame};
 use menilla_assets::{
-    SharedSceneClock,
     appearance::client::{self, ClientAppearanceRequest},
     material_animation::ModelAnimationKind,
+    SharedSceneClock,
 };
 use myth::prelude::*;
 use myth::resources::AntiAliasingMode;
@@ -140,12 +140,10 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     };
     objects.apply(&create).unwrap();
     assert!(view.client_actor_root(guid).is_none());
-    assert!(
-        objects
-            .apply(&SessionEvent::ObjectUpdateEnd)
-            .unwrap()
-            .contains(&ObjectNotice::CreateHook(guid))
-    );
+    assert!(objects
+        .apply(&SessionEvent::ObjectUpdateEnd)
+        .unwrap()
+        .contains(&ObjectNotice::CreateHook(guid)));
     let ActorStatus::Ready(first) = publish(&mut view, &mut engine, &objects, ActorChange::Create)
     else {
         panic!("initial model")
@@ -245,14 +243,12 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     assert_eq!(removed, vec![ObjectNotice::Released(guid)]);
     view.retire_client_actor(&mut engine, guid);
     view.update_retired_client_actors(&mut engine).unwrap();
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(first)
-            .is_some()
-    );
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(first)
+        .is_some());
     assert!(view.client_actor_root(guid).is_none());
     assert_eq!(
         objects
@@ -267,16 +263,12 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         })
         .unwrap();
     let notices = objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
-    assert!(
-        !notices
-            .iter()
-            .any(|n| matches!(n, ObjectNotice::CreateHook(_)))
-    );
-    assert!(
-        notices
-            .iter()
-            .any(|n| matches!(n, ObjectNotice::Field { bridged: false, .. }))
-    );
+    assert!(!notices
+        .iter()
+        .any(|n| matches!(n, ObjectNotice::CreateHook(_))));
+    assert!(notices
+        .iter()
+        .any(|n| matches!(n, ObjectNotice::Field { bridged: false, .. })));
     for notice in notices {
         match notice {
             ObjectNotice::Field {
@@ -319,11 +311,10 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         returned_entity, first_entity,
         "Kept reactivation creates a new actual Entity even under the same canonical allocation"
     );
-    assert!(
-        view.client_actor_entities()
-            .iter()
-            .any(|a| a.entity == first_entity && a.body == Some(first) && a.retiring)
-    );
+    assert!(view
+        .client_actor_entities()
+        .iter()
+        .any(|a| a.entity == first_entity && a.body == Some(first) && a.retiring));
     assert_eq!(
         pose_age(&view),
         0.,
@@ -333,11 +324,9 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     let scene = engine.scene_manager.active_scene().unwrap();
     assert!(scene.node(returned).is_some());
     assert!(scene.animation_mixers.get(returned).is_some());
-    assert!(
-        scene
-            .behavior_instances()
-            .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}"))
-    );
+    assert!(scene
+        .behavior_instances()
+        .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}")));
     // A real record rebuild is deferred only through the old driver's phase;
     // pending item data must not leave that old body available to new effects.
     let female = view
@@ -385,11 +374,10 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         "old driver remains until visuals phase"
     );
     animate(&mut view, &mut engine, &objects, 0.);
-    assert!(
-        view.client_actor_display_rebuilds()
-            .iter()
-            .any(|&(g, serial)| g == guid && serial.is_some())
-    );
+    assert!(view
+        .client_actor_display_rebuilds()
+        .iter()
+        .any(|&(g, serial)| g == guid && serial.is_some()));
     let flush = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld| {
         let record = objects.object(guid).unwrap();
         let ObjectBody::World {
@@ -418,14 +406,12 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         view.client_actor_root(guid).is_none(),
         "unanswered item query cannot keep old morph body"
     );
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(returned)
-            .is_none()
-    );
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(returned)
+        .is_none());
     assert!(matches!(
         view.client_actors.actors[&guid].status,
         ActorStatus::PendingItems(_)
@@ -508,30 +494,24 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     let live = view.client_actor_root(guid).unwrap();
     view.set_client_clock(view.seconds + 2.).unwrap();
     view.update_retired_client_actors(&mut engine).unwrap();
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(first_entity)
-            .is_none()
-    );
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(first)
-            .is_none()
-    );
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(live)
-            .is_some()
-    );
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(first_entity)
+        .is_none());
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(first)
+        .is_none());
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(live)
+        .is_some());
     let commit = |view: &crate::WorldView, objects: &mut ObjectWorld| {
         for (owner, row) in view.client_actor_committed_displays() {
             objects.commit_source_display(owner.guid, owner.allocation, row);
@@ -608,14 +588,12 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         before_port_display
     );
     assert_ne!(view.client_actor_entity(guid), Some(returned_entity));
-    assert!(
-        engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(live)
-            .is_some()
-    );
+    assert!(engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .node(live)
+        .is_some());
     commit(&view, &mut objects);
     // HeldDisplay adopts the watcher's row in Net; NetEntity.display_id
     // changes only if the real visuals rung survives the packet's release.
@@ -721,10 +699,9 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         "a first attachment does not invent a display-swap/morph edge"
     );
     animate(&mut view, &mut engine, &objects, 0.25);
-    assert!(
-        view.take_client_actor_entity_death_stamp(late_entity)
-            .is_none()
-    );
+    assert!(view
+        .take_client_actor_entity_death_stamp(late_entity)
+        .is_none());
     flush(&mut view, &mut engine, &objects);
     assert!(view.client_actor_root(guid).is_some());
     assert_eq!(
@@ -745,16 +722,14 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         None,
         "visual attachment has never run the driver, including an extra zero-delta pass"
     );
-    assert!(
-        view.take_client_actor_entity_death_stamp(late_entity)
-            .is_none()
-    );
+    assert!(view
+        .take_client_actor_entity_death_stamp(late_entity)
+        .is_none());
     assert_eq!(pose_age(&view), 0.);
     engine.update(0.);
-    assert!(
-        view.take_client_actor_entity_death_stamp(late_entity)
-            .is_none()
-    );
+    assert!(view
+        .take_client_actor_entity_death_stamp(late_entity)
+        .is_none());
     view.set_client_clock(view.seconds + 0.25).unwrap();
     view.begin_client_actor_frame();
     animate(&mut view, &mut engine, &objects, 0.25);
@@ -775,6 +750,90 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         pose_age(&view),
         0.25,
         "global-sequence age starts at actual visual attach, not first driver"
+    );
+    // A completed real MPQ result may arrive after the source entity left.
+    // Keep the payload at that boundary while Kept reuses the same logical
+    // allocation on a distinct actual Entity; only the new ticket may attach.
+    view.enable_client_actor_preparation().unwrap();
+    view.client_actors.decoded_cache.clear();
+    view.begin_client_actor_frame();
+    publish(&mut view, &mut engine, &objects, ActorChange::Refresh);
+    assert!(view.client_actors.actors[&guid].preparing.is_some());
+    let late = view
+        .client_actors
+        .preparation
+        .as_mut()
+        .unwrap()
+        .receive_for_test();
+    assert!(
+        late.result.is_ok(),
+        "real source payload: {:?}",
+        late.result.as_ref().err()
+    );
+    let late_key = late.ticket.key.clone();
+    let queued_entity = view.client_actor_entity(guid).unwrap();
+    let queued_root = view.client_actor_root(guid).unwrap();
+    let queued_allocation = objects.object(guid).unwrap().allocation;
+    objects
+        .apply(&SessionEvent::ObjectsRemoved(vec![guid]))
+        .unwrap();
+    assert!(view.retire_client_actor(&mut engine, guid));
+    let held = view.client_actors.retired[&queued_entity].actor.records;
+    objects
+        .apply(&SessionEvent::ObjectsNear(vec![guid]))
+        .unwrap();
+    objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    seed(&mut view, &mut engine, &objects, held);
+    publish(
+        &mut view,
+        &mut engine,
+        &objects,
+        ActorChange::ReactivatedEnd,
+    );
+    let replacement_entity = view.client_actor_entity(guid).unwrap();
+    assert_ne!(replacement_entity, queued_entity);
+    assert_eq!(objects.object(guid).unwrap().allocation, queued_allocation);
+    assert!(view.client_actor_root(guid).is_none());
+    assert!(!view.client_actors.accept_prepared(view.scene_handle, late));
+    assert!(
+        !view.client_actors.decoded_cache.contains_key(&late_key),
+        "a stale actual-Entity result cannot even enter the bounded cache"
+    );
+    assert_eq!(
+        view.client_actors.retired[&queued_entity].actor.root,
+        Some(queued_root)
+    );
+    assert!(
+        view.client_actor_root(guid).is_none(),
+        "late old owner cannot revive the new body"
+    );
+    let current = view
+        .client_actors
+        .preparation
+        .as_mut()
+        .unwrap()
+        .receive_for_test();
+    assert!(current.result.is_ok());
+    assert!(view
+        .client_actors
+        .accept_prepared(view.scene_handle, current));
+    assert_eq!(view.client_actor_pending_attachments(), [guid]);
+    assert!(
+        view.client_actor_display_rebuilds().is_empty(),
+        "readiness is only an attach edge"
+    );
+    flush(&mut view, &mut engine, &objects);
+    assert_eq!(view.client_actor_entity(guid), Some(replacement_entity));
+    assert!(view.client_actor_root(guid).is_some());
+    assert_eq!(
+        view.client_actors.retired[&queued_entity].actor.root,
+        Some(queued_root)
+    );
+    assert_eq!(view.client_actor_preparation_stats().stale, 1);
+    assert_eq!(
+        pose_age(&view),
+        0.,
+        "new body's clock begins at actual attach"
     );
     view.unload(&mut engine);
 }
@@ -957,13 +1016,11 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
         action.frame_crossing_step()
     );
     assert_eq!(effects.owner_clock(root), Some(effect_clock));
-    assert!(
-        scene
-            .behavior_instances()
-            .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
-            .unwrap()
-            .is_started()
-    );
+    assert!(scene
+        .behavior_instances()
+        .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
+        .unwrap()
+        .is_started());
     // Publish new materials at the very same body/FX time: pixels cannot differ
     // merely because an animation advanced between the two images.
     engine.update(0.);

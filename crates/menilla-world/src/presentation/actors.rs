@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 mod collision;
 pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use collision::{PreparedStaticCollision, StaticCollisionInputs};
 mod combat;
 mod lifecycle;
 mod melee_audio;
@@ -27,6 +29,8 @@ pub use spell_body::SpellBodyFrame;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
 mod portraits;
+mod prepare;
+pub use prepare::ActorPreparationStats;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -127,6 +131,8 @@ pub(crate) struct ActorState {
     last_frame: Option<lifecycle::DriverFacts>,
     retired_store: Option<std::sync::Arc<ObjectFields>>,
     entity_intents: lifecycle::EntityIntents,
+    prepare_revision: u64,
+    preparing: Option<prepare::Demand>,
 }
 pub(crate) struct ClientActors {
     sound_terrain: model_events::SoundTerrain,
@@ -135,7 +141,8 @@ pub(crate) struct ClientActors {
     retired: BTreeMap<NodeHandle, lifecycle::RetiredActor>,
     catalogs: Option<source::Catalogs>,
     items: BTreeMap<u32, VirtualItem>,
-    decoded_cache: BTreeMap<String, std::sync::Arc<menilla_assets::DecodedModel>>,
+    decoded_cache: BTreeMap<String, std::sync::Arc<source::PreparedModel>>,
+    preparation: Option<prepare::ActorPreparation>,
     rng: AnimRng,
     errors: BTreeMap<u64, String>,
     defer_displays: bool,
@@ -150,6 +157,7 @@ impl Default for ClientActors {
             catalogs: None,
             items: BTreeMap::new(),
             decoded_cache: BTreeMap::new(),
+            preparation: None,
             rng: AnimRng::default(),
             errors: BTreeMap::new(),
             defer_displays: false,
@@ -160,7 +168,7 @@ impl ClientActors {
     pub(crate) fn pending(&self) -> usize {
         self.actors
             .values()
-            .filter(|a| matches!(a.status, ActorStatus::PendingItems(_)))
+            .filter(|a| matches!(a.status, ActorStatus::PendingItems(_)) || a.preparing.is_some())
             .count()
     }
     pub(crate) fn cache_item(&mut self, entry: u32, item: &ItemInfo) {

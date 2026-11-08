@@ -75,6 +75,8 @@ impl WorldView {
                 last_frame: None,
                 retired_store: None,
                 entity_intents: Default::default(),
+                prepare_revision: 0,
+                preparing: None,
             }
         };
         if matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd) {
@@ -122,6 +124,11 @@ impl WorldView {
             actor.pose = None;
             actor.decoded = None;
             actor.status = ActorStatus::NoDisplay;
+            // DisplayRebuilt commits at this rung even when the new body's
+            // CPU work is still outstanding. Completion is only attachment.
+            if self.client_actors.preparation.is_some() {
+                actor.pending_display = false;
+            }
         }
         if let Some(scale) = input
             .fields
@@ -131,16 +138,29 @@ impl WorldView {
             actor.scale.retarget(scale);
         }
         let desired = source::desired(
-            &mut self.chain,
             catalogs,
             &self.client_actors.items,
             input,
             actor.pending_display_row.or(actor.display).unwrap_or(0),
-            &mut self.client_actors.decoded_cache,
-        );
+            &self.client_actors.decoded_cache,
+        )
+        .and_then(|desired| match desired {
+            source::Desired::Prepare(request) if self.client_actors.preparation.is_none() => {
+                let prepared = source::prepare(&mut self.chain, &request, false)?;
+                let key = request.key;
+                source::cache(
+                    &mut self.client_actors.decoded_cache,
+                    key.clone(),
+                    prepared.clone(),
+                );
+                Ok(source::Desired::Model { key, prepared })
+            }
+            desired => Ok(desired),
+        });
         let result = desired.and_then(|desired| {
             match desired {
                 source::Desired::Empty => {
+                    actor.preparing = None;
                     if !actor.pending_display || !self.client_actors.defer_displays {
                         if let Some(root) = actor.root.take() {
                             if let Some(scene) =
@@ -159,17 +179,31 @@ impl WorldView {
                     }
                 }
                 source::Desired::Pending(entries) => {
+                    actor.preparing = None;
                     actor.status = ActorStatus::PendingItems(entries);
                     actor.pending_attach = actor.root.is_none();
                 }
-                source::Desired::Model { key, decoded } => {
+                source::Desired::Prepare(request) => {
+                    self.client_actors.request_prepare(
+                        self.scene_handle,
+                        input.guid,
+                        &mut actor,
+                        request,
+                    )?;
+                    actor.status = actor
+                        .root
+                        .map_or(ActorStatus::NoDisplay, ActorStatus::Ready);
+                    actor.pending_attach = false;
+                }
+                source::Desired::Model { key, prepared } => {
+                    actor.preparing = None;
                     if self.client_actors.defer_displays && actor.root.is_none() {
                         // attach_entity_visuals follows the driver's source
                         // rung, including a body whose item reply just landed.
                         actor.pending_attach = true;
                     } else if !actor.pending_display || !self.client_actors.defer_displays {
                         if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
-                            self.install_client_model(engine, input, &mut actor, key, decoded)?;
+                            self.install_client_model(engine, input, &mut actor, key, prepared)?;
                         }
                         actor.status = ActorStatus::Ready(actor.root.unwrap());
                         actor.pending_display = false;
@@ -263,8 +297,9 @@ impl WorldView {
         input: ActorInput<'_>,
         actor: &mut ActorState,
         key: String,
-        decoded: std::sync::Arc<menilla_assets::DecodedModel>,
+        prepared: std::sync::Arc<source::PreparedModel>,
     ) -> Result<()> {
+        let decoded = prepared.decoded.clone();
         if !self.models.contains_key(&key) {
             let model = menilla_assets::publish_decoded_appearance_source(
                 &engine.assets,
@@ -273,8 +308,16 @@ impl WorldView {
                 self.lights.bindings(),
             )?;
             model.set_source_origin(&engine.assets, self.origin);
-            self.effects.register_model(&self.chain, &model)?;
-            self.rooms.register_m2(&self.chain, &model)?;
+            if let Some(ancillary) = &prepared.ancillary {
+                self.effects
+                    .register_prepared_model(&model, &ancillary.effects)?;
+                if let Some(lights) = &ancillary.lights {
+                    self.rooms.register_prepared_m2(&model.path, lights.clone());
+                }
+            } else {
+                self.effects.register_model(&self.chain, &model)?;
+                self.rooms.register_m2(&self.chain, &model)?;
+            }
             self.models.insert(key.clone(), ModelEntry { model });
         }
         if let (EntityKind::Player, Some(root), Some(previous)) =
@@ -399,32 +442,38 @@ impl WorldView {
                 }
             } else if input.kind == EntityKind::GameObject {
                 let path = &self.models[&key].model.path;
-                if let Some(file) = benilla_formats::m2_file_name(path) {
+                let state = input.fields.gameobject_state().unwrap_or(0);
+                let rest = if let Some(ancillary) = &prepared.ancillary {
+                    usize::try_from(state)
+                        .ok()
+                        .and_then(|state| ancillary.go_rests.get(state).copied())
+                        .flatten()
+                } else if let Some(file) = benilla_formats::m2_file_name(path) {
                     let bytes = self.chain.read(&file)?;
                     let format = benilla_m2::parse_m2(&mut std::io::Cursor::new(&bytes))
                         .map_err(|error| anyhow::anyhow!("GameObject animation model: {error}"))?;
-                    if let Some(rest) = menilla_assets::source_gameobject::resolve_rest(
-                        format.model(),
-                        input.fields.gameobject_state().unwrap_or(0),
-                    ) {
-                        if let Some(clip) = rest.slot.and_then(|slot| {
-                            self.models[&key]
-                                .model
-                                .clips
-                                .iter()
-                                .find(|clip| clip.sequence == slot)
-                        }) {
-                            if let Some(action) = scene
-                                .animation_mixers
-                                .get_mut(root)
-                                .and_then(|m| m.action(&clip.name))
-                            {
-                                action
-                                    .play()
-                                    .set_loop_mode(LoopMode::Once)
-                                    .set_time(0.)
-                                    .set_time_scale(if rest.frozen { 0. } else { 1. });
-                            }
+                    menilla_assets::source_gameobject::resolve_rest(format.model(), state)
+                } else {
+                    None
+                };
+                if let Some(rest) = rest {
+                    if let Some(clip) = rest.slot.and_then(|slot| {
+                        self.models[&key]
+                            .model
+                            .clips
+                            .iter()
+                            .find(|clip| clip.sequence == slot)
+                    }) {
+                        if let Some(action) = scene
+                            .animation_mixers
+                            .get_mut(root)
+                            .and_then(|m| m.action(&clip.name))
+                        {
+                            action
+                                .play()
+                                .set_loop_mode(LoopMode::Once)
+                                .set_time(0.)
+                                .set_time_scale(if rest.frozen { 0. } else { 1. });
                         }
                     }
                 }
@@ -711,6 +760,13 @@ impl WorldView {
         if self.initial_load.is_some() {
             return false;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self
+            .stream_load_progress()
+            .is_some_and(|load| !load.complete)
+        {
+            return false;
+        }
         self.client_mode
             && self.collision_ready_revision == Some(self.collision_revision)
             && self.rooms.prepared().is_some()
@@ -721,6 +777,23 @@ impl WorldView {
         let focus = self.last_tile;
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(load) = self.initial_load {
+            return ClientWorldLoadFacts {
+                focus_tile: Some((focus.0 as i32, focus.1 as i32)),
+                focus_resident: self.tiles.contains_key(&focus)
+                    || self.failed_tiles.contains(&focus),
+                presentable: false,
+                counters: [
+                    load.ready,
+                    load.total,
+                    1,
+                    0,
+                    load.total.saturating_sub(load.ready),
+                    0,
+                ],
+            };
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(load) = self.stream_load_progress().filter(|load| !load.complete) {
             return ClientWorldLoadFacts {
                 focus_tile: Some((focus.0 as i32, focus.1 as i32)),
                 focus_resident: self.tiles.contains_key(&focus)
@@ -758,7 +831,6 @@ impl WorldView {
                 !self.placements.is_empty() || self.failed_placements.contains(&(true, 0)),
             )
         };
-        // This loader has no asynchronous merge, placement or graphics task lanes.
         // Failed source reads remain explicit errors rather than invented queue work.
         let collision = usize::from(self.collision_ready_revision != Some(self.collision_revision));
         ClientWorldLoadFacts {
@@ -795,6 +867,14 @@ impl WorldView {
         Ok(())
     }
     pub fn client_progress(&self) -> serde_json::Value {
+        #[cfg(not(target_arch = "wasm32"))]
+        let stream = self.stream_load_progress();
+        #[cfg(target_arch = "wasm32")]
+        let stream: Option<()> = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        let stream_stats = self.stream_load_stats();
+        #[cfg(target_arch = "wasm32")]
+        let stream_stats: Option<()> = None;
         let sources = self.client_actors.actors.iter().filter_map(|(guid,actor)| {
             let decoded = actor.decoded.as_ref()?;
             Some(serde_json::json!({"guid":guid,"display":actor.display,
@@ -805,10 +885,11 @@ impl WorldView {
                 "uv_range":decoded.meshes.iter().map(|mesh|mesh.uvs.iter().fold(([f32::INFINITY;2],[f32::NEG_INFINITY;2]),|(mut lo,mut hi),uv|{for i in 0..2 {lo[i]=lo[i].min(uv[i]);hi[i]=hi[i].max(uv[i]);}(lo,hi)})).collect::<Vec<_>>(),
                 "mesh_textures":decoded.meshes.iter().map(|mesh|&mesh.texture).collect::<Vec<_>>()}))
         }).collect::<Vec<_>>();
-        serde_json::json!({"resident_tiles":self.tiles.len(),"terrain_chunks":self.stats.terrain_chunks,
+        serde_json::json!({"stream_load":stream,"stream_stats":stream_stats,"resident_tiles":self.tiles.len(),"terrain_chunks":self.stats.terrain_chunks,
             "placements":self.placements.len(),"actors":self.client_actors.actors.len(),
             "virtual_seconds":self.seconds,"external_virtual_clock":self.client_external_clock,
             "actor_sources":sources,
+            "actor_preparation":self.client_actor_preparation_stats(),
             "pending_actor_items":self.pending_client_items(),"collision_revision":self.collision_revision,
             "collision_ready":self.collision_ready_revision==Some(self.collision_revision),
             "errors":self.stats.load_errors,"actor_errors":self.client_actors.errors,"presentable":self.client_presentable()})

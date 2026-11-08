@@ -26,8 +26,27 @@ pub(super) enum Desired {
     Pending(Vec<u32>),
     Model {
         key: String,
-        decoded: Arc<DecodedModel>,
+        prepared: Arc<PreparedModel>,
     },
+    Prepare(Request),
+}
+#[derive(Clone)]
+pub(super) struct Request {
+    pub key: String,
+    path: String,
+    skins: [Option<String>; 3],
+    appearance: Option<ClientAppearanceRequest>,
+    kind: EntityKind,
+    display: Option<menilla_assets::UnitDisplayFacts>,
+}
+pub(super) struct PreparedModel {
+    pub decoded: Arc<DecodedModel>,
+    pub ancillary: Option<PreparedAncillary>,
+}
+pub(super) struct PreparedAncillary {
+    pub effects: crate::effects::PreparedModelEffects,
+    pub lights: Option<Arc<menilla_assets::source_world_lights::StaticM2LightInput>>,
+    pub go_rests: [Option<menilla_assets::source_gameobject::RestingAnimation>; 3],
 }
 pub(super) fn display(input: ActorInput<'_>) -> u32 {
     match input.kind {
@@ -58,12 +77,11 @@ pub(super) fn scale(input: ActorInput<'_>) -> f32 {
         .unwrap_or(1.)
 }
 pub(super) fn desired(
-    chain: &mut Chain,
     catalogs: &Catalogs,
     items: &BTreeMap<u32, VirtualItem>,
     input: ActorInput<'_>,
     display: u32,
-    cache: &mut BTreeMap<String, Arc<DecodedModel>>,
+    cache: &BTreeMap<String, Arc<PreparedModel>>,
 ) -> Result<Desired> {
     let mut request = None;
     let (path, skins) = match input.kind {
@@ -76,7 +94,12 @@ pub(super) fn desired(
                     return Ok(Desired::Empty);
                 };
                 let sex = if look.sex == 0 { "Male" } else { "Female" };
-                (format!("World\\Generic\\PassiveDoodads\\DeathSkeletons\\{race}{sex}DeathSkeleton.mdx"),[None,None,None])
+                (
+                    format!(
+                        "World\\Generic\\PassiveDoodads\\DeathSkeletons\\{race}{sex}DeathSkeleton.mdx"
+                    ),
+                    [None, None, None],
+                )
             } else {
                 let Some(model) = catalogs.creatures.model(display).filter(|m| m.scale > 0.) else {
                     return Ok(Desired::Empty);
@@ -174,26 +197,49 @@ pub(super) fn desired(
         || format!("client-object:{display}:{path}"),
         |request| format!("client:{display}:{}", client::key(&path, request)),
     );
-    if let Some(decoded) = cache.get(&candidate) {
+    if let Some(prepared) = cache.get(&candidate) {
         return Ok(Desired::Model {
             key: candidate,
-            decoded: decoded.clone(),
+            prepared: prepared.clone(),
         });
     }
-    let mut decoded = if let Some(request) = request {
-        let appearance = client::prepare(chain, &path, &request)?;
+    Ok(Desired::Prepare(Request {
+        key: candidate,
+        path,
+        skins,
+        appearance: request,
+        kind: input.kind,
+        display: matches!(input.kind, EntityKind::Unit | EntityKind::Player).then(|| {
+            menilla_assets::UnitDisplayFacts {
+                display_id: display,
+                base_alpha: catalogs.creatures.display_base_alpha(display).unwrap_or(1.),
+                footstep_shake: catalogs.creatures.footstep_shake(display),
+                death_thud_shake: catalogs.creatures.death_thud_shake(display),
+            }
+        }),
+    }))
+}
+pub(super) fn prepare(
+    chain: &mut Chain,
+    request: &Request,
+    ancillary: bool,
+) -> Result<Arc<PreparedModel>> {
+    let path = &request.path;
+    let skins = &request.skins;
+    let mut decoded = if let Some(appearance) = &request.appearance {
+        let appearance = client::prepare(chain, path, appearance)?;
         Arc::unwrap_or_clone(appearance.decoded)
-    } else if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
-        let file = benilla_formats::m2_file_name(&path).context("unit model is not M2")?;
+    } else if matches!(request.kind, EntityKind::Unit | EntityKind::Player) {
+        let file = benilla_formats::m2_file_name(path).context("unit model is not M2")?;
         let bytes = chain.read(&file)?;
         let source = menilla_assets::model_prepare::M2Source::read(&bytes)?;
         let directory = file.rsplit_once('\\').map_or("", |(dir, _)| dir);
-        let meshes = benilla_formats::parse_m2_render_submeshes(&bytes, directory, &skins)?;
+        let meshes = benilla_formats::parse_m2_render_submeshes(&bytes, directory, skins)?;
         let mut model = if source.skeleton.bones.is_empty() {
-            menilla_assets::decode_model(chain, &path, &skins, false)?
+            menilla_assets::decode_model(chain, path, skins, false)?
         } else {
             let aliases = source.alias("idle", 0).into_iter().collect::<Vec<_>>();
-            source.decode(chain, &path, &bytes, &meshes, &HashMap::new(), &aliases)?
+            source.decode(chain, path, &bytes, &meshes, &HashMap::new(), &aliases)?
         };
         // Preserve source emitter/bounds/light metadata through ordinary publication.
         if model.source_info.is_none() {
@@ -201,20 +247,53 @@ pub(super) fn desired(
         }
         model
     } else {
-        menilla_assets::decode_model(chain, &path, &skins, false)?
+        menilla_assets::decode_model(chain, path, skins, false)?
     };
-    if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
-        menilla_assets::set_unit_display_metadata(&mut decoded, &catalogs.creatures, display);
+    if let Some(display) = &request.display {
+        let source = decoded
+            .source_info
+            .get_or_insert_with(|| Arc::new(Default::default()));
+        Arc::make_mut(source).display = Some(display.clone());
     }
-    let decoded = Arc::new(decoded);
+    let ancillary = if ancillary {
+        let effects = crate::effects::PreparedModelEffects::read(chain, path, &decoded)?;
+        let mut lights = None;
+        let mut go_rests = [None; 3];
+        if let Some(file) = benilla_formats::m2_file_name(path) {
+            let bytes = chain.read(&file)?;
+            lights = Some(Arc::new(
+                menilla_assets::source_world_lights::StaticM2LightInput::from_m2(&bytes)?,
+            ));
+            if request.kind == EntityKind::GameObject {
+                let format = benilla_m2::parse_m2(&mut std::io::Cursor::new(&bytes))
+                    .map_err(|error| anyhow::anyhow!("GameObject animation model: {error}"))?;
+                go_rests = std::array::from_fn(|state| {
+                    menilla_assets::source_gameobject::resolve_rest(format.model(), state as u32)
+                });
+            }
+        }
+        Some(PreparedAncillary {
+            effects,
+            lights,
+            go_rests,
+        })
+    } else {
+        None
+    };
+    Ok(Arc::new(PreparedModel {
+        decoded: Arc::new(decoded),
+        ancillary,
+    }))
+}
+pub(super) fn cache(
+    cache: &mut BTreeMap<String, Arc<PreparedModel>>,
+    key: String,
+    prepared: Arc<PreparedModel>,
+) {
     if cache.len() >= 64 {
         cache.pop_first();
     }
-    cache.insert(candidate.clone(), decoded.clone());
-    Ok(Desired::Model {
-        key: candidate,
-        decoded,
-    })
+    cache.insert(key, prepared);
 }
 fn player_look(fields: &ObjectFields) -> Result<ClientAppearanceRequest> {
     Ok(ClientAppearanceRequest {

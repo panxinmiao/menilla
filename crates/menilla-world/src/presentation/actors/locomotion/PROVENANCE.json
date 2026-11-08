@@ -31,12 +31,12 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/locomotion.rs": "e04dd2bef43252ee7ee1bbe341197464cbc5285546aaf76ce10ca0297e846389",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
-    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
-    "crates/menilla-world/src/presentation/actors/world.rs": "f8f180b711a9fbbd5bdf1c9c208a27baab616722039a7bbf7e889b41d8680b8e",
+    "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
+    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
     "crates/menilla-world/src/presentation/actors/locomotion.rs": "ed4654d8255931590f232620f7cd633fb660e0213972f2522b0b6f8e290a29a5",
     "crates/menilla-world/src/presentation/actors/locomotion/tests.rs": "a22b325ad7dd30f5ae3345e641f8fce505b1c2433c9e17a97ebbefda6361002e",
-    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "263035e565478c20ef3d8d8f23dd01720e71c61dd1595c9d7983a89a28f0062c",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
     "crates/menilla-world/src/runtime/source_body_facing.rs": "a269747a6878cbc2f154f6422be6b11a025b98562dea33d3e0dd31c8e2606eab",
     "crates/menilla-world/src/runtime/actor_pose/mod.rs": "e4c32dccce648b1430aa9300c2f2143e2b8f30f4b7d86b6ff779c6bca180b889",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "3977f7fd56837453c6b3f544d85eaa2343c11400a802305ba5df7ec9ea64addc",
@@ -45,8 +45,8 @@
     "crates/menilla-session/src/world/motion/remote.rs": "9c872ef0940360d5745a229dcf5fb6be4e514c3a662e13cd91e7cbd3c265eb39",
     "crates/menilla-session/src/world/motion/tests.rs": "4339e34242282c4081a8df9b0085a8b5178221f4fa2c54b56cfef5065ef558e5",
     "crates/menilla-world/src/presentation/actors/lod.rs": "f4e394a192f79c624bb61e23735d56c198d99cc5136f3fca680a438b8c99003e",
-    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
-    "crates/menilla-world/src/lib.rs": "52744164906fa664b1e4647ee3b491faf93978105787e6659b2b1761b1981c7e",
+    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
+    "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
     "crates/menilla-world/src/runtime/actor_pose/native_events.rs": "b9ee0a226127c28d3a2cd531d7aefb81dc5386af84a69fc86040f2d54bc206d5",
     "crates/menilla-assets/src/billboard.rs": "ef99c13ecb31c2ed9ffc8e486773ba4f96d04551bfe4240920cacb7e0322b931"
   },
@@ -203,5 +203,17 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes and mechanism source pins are unchanged."
+  },
+  "p17_composition_delta": {
+    "manifest": "crates/menilla-world/src/loading/P17-ASYNC-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+    "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
   }
 }

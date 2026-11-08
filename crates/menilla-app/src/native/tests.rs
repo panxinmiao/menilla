@@ -7,6 +7,8 @@ use menilla_session::{CharRequest, ParkRequest};
 mod loading_probe;
 #[path = "tests/morph.rs"]
 mod morph_probe;
+#[path = "tests/streaming.rs"]
+mod streaming_probe;
 #[path = "tests/combat_text.rs"]
 mod world_text_probe;
 #[path = "world_time.rs"]
@@ -440,6 +442,13 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     // before taking its pixels; the just-submitted image still is the cover.
     for _ in 0..2 {
         step(&mut client, &mut engine, &mut elapsed);
+    }
+    streaming_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
+    if std::env::var_os("MENILLA_STREAM_PROFILE").is_some_and(|path| !path.is_empty()) {
+        // This opt-in segment keeps source clocks fixed while real worker and
+        // device time passes. Later finite-voice gameplay probes have their own
+        // full, normally clocked run with this flag absent.
+        return;
     }
     {
         let ui = client.session.world_ui.as_ref().unwrap();

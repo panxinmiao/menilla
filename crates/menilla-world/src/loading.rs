@@ -2,13 +2,32 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
 use std::sync::{
-    Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
+    Arc,
 };
 
 /// Pinned terrain_stream.rs SPAWN_BUDGET; work finishes at an asset boundary.
 const SPAWN_BUDGET: Duration = Duration::from_millis(4);
+mod stream;
+pub use stream::{ClientWorldStream, StreamStats};
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct PublicationStepTotals {
+    pub steps: u64,
+    pub total_ms: f64,
+    pub max_ms: f64,
+}
+fn record_publication_step(
+    totals: &mut BTreeMap<&'static str, PublicationStepTotals>,
+    kind: &'static str,
+    elapsed: f64,
+) {
+    let total = totals.entry(kind).or_default();
+    total.steps += 1;
+    total.total_ms += elapsed;
+    total.max_ms = total.max_ms.max(elapsed);
+}
 
 #[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct LoadProgress {
@@ -90,6 +109,8 @@ enum Prepared {
         key: String,
         model: PublishedModel,
         wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
+        effects: effects::PreparedModelEffects,
+        light: Option<Arc<menilla_assets::source_world_lights::StaticM2LightInput>>,
     },
     FailedModel {
         key: String,
@@ -99,6 +120,7 @@ enum Prepared {
         tile: Option<(u32, u32)>,
         placement: Placement,
     },
+    TileComplete((u32, u32)),
     Finish(LayerCache),
 }
 
@@ -113,9 +135,19 @@ pub struct ClientWorldLoad {
     counted: BTreeSet<(bool, u32)>,
     finishing: u8,
     pending_placement: Option<(Option<(u32, u32)>, Placement, PlacementBuild)>,
-    atmosphere:
-        Option<Receiver<Result<menilla_assets::environment::atmosphere_assets::EnvironmentAssets>>>,
+    atmosphere: Option<
+        Receiver<
+            Result<(
+                menilla_assets::environment::atmosphere_assets::EnvironmentAssets,
+                Arc<Vec<u8>>,
+            )>,
+        >,
+    >,
     started: Instant,
+    streaming: bool,
+    touched_tiles: BTreeSet<(u32, u32)>,
+    complete_tiles: BTreeSet<(u32, u32)>,
+    steps: BTreeMap<&'static str, PublicationStepTotals>,
 }
 impl Drop for ClientWorldLoad {
     fn drop(&mut self) {
@@ -179,6 +211,10 @@ impl ClientWorldLoad {
             pending_placement: None,
             atmosphere: None,
             started: Instant::now(),
+            streaming: false,
+            touched_tiles: BTreeSet::new(),
+            complete_tiles: BTreeSet::new(),
+            steps: BTreeMap::new(),
         })
     }
     pub fn progress(&self) -> LoadProgress {
@@ -187,12 +223,20 @@ impl ClientWorldLoad {
     /// Called once per source frame, never waiting for a decode or joining a
     /// thread. Scene mutation stays on the host; its actor driver is unchanged.
     pub fn tick(&mut self, engine: &mut Engine, view: &mut WorldView) -> Result<bool> {
+        self.tick_budget(engine, view, SPAWN_BUDGET)
+    }
+    fn tick_budget(
+        &mut self,
+        engine: &mut Engine,
+        view: &mut WorldView,
+        budget: Duration,
+    ) -> Result<bool> {
         ensure!(
             self.scene == view.scene_handle,
             "load demand belongs to a different world scene"
         );
         ensure!(
-            view.initial_load.is_some(),
+            self.streaming || view.initial_load.is_some(),
             "load demand has no matching initial world"
         );
         ensure!(
@@ -212,6 +256,13 @@ impl ClientWorldLoad {
                     self.pending_placement = Some((tile, placement, build));
                 }
                 (true, "wmo_prop")
+            } else if self.streaming && self.finishing != 0 {
+                ensure!(
+                    self.progress.ready == self.progress.total,
+                    "incomplete streamed source publication"
+                );
+                self.progress.complete = true;
+                (true, "source_ready")
             } else if self.finishing != 0 {
                 let kind = match self.finishing {
                     1 => "rooms",
@@ -232,6 +283,7 @@ impl ClientWorldLoad {
                                 "failed_asset"
                             }
                             Prepared::Placement { .. } => "placement_root",
+                            Prepared::TileComplete(_) => "tile_ready",
                             Prepared::Finish(_) => "source_complete",
                         };
                         self.publish(engine, view, message)?;
@@ -246,12 +298,13 @@ impl ClientWorldLoad {
             if worked {
                 self.progress.wmo_prop_steps += u64::from(kind == "wmo_prop");
                 let elapsed = step.elapsed().as_secs_f64() * 1000.;
+                record_publication_step(&mut self.steps, kind, elapsed);
                 if elapsed > self.progress.max_step_ms {
                     self.progress.max_step_ms = elapsed;
                     self.progress.max_step_kind = kind;
                 }
             }
-            if !worked || self.progress.complete || tick.elapsed() >= SPAWN_BUDGET {
+            if !worked || self.progress.complete || tick.elapsed() >= budget {
                 break;
             }
         }
@@ -259,7 +312,9 @@ impl ClientWorldLoad {
         self.progress.max_tick_ms = self.progress.max_tick_ms.max(tick_ms);
         self.progress.publication_ms += tick_ms;
         self.progress.elapsed_ms = self.started.elapsed().as_secs_f64() * 1000.;
-        view.initial_load = (!self.progress.complete).then_some(self.progress);
+        if !self.streaming {
+            view.initial_load = (!self.progress.complete).then_some(self.progress);
+        }
         Ok(self.progress.complete)
     }
     fn publish(
@@ -281,6 +336,7 @@ impl ClientWorldLoad {
                 chunks,
                 terrain,
             } => {
+                self.touched_tiles.insert(location);
                 view.rooms.add_tile(&source, &chunks);
                 view.seed_client_sound_terrain(&source, &chunks);
                 let prefab = engine
@@ -306,16 +362,22 @@ impl ClientWorldLoad {
                 );
                 self.progress.ready += 1;
             }
-            Prepared::Model { key, model, wmo } => {
+            Prepared::Model {
+                key,
+                model,
+                wmo,
+                effects,
+                light,
+            } => {
                 if let Some(wmo) = wmo {
                     view.wmo_sources.insert(key.clone(), wmo);
                 }
-                let registered = view
-                    .effects
-                    .register_model(&view.chain, &model)
-                    .and_then(|_| view.rooms.register_m2(&view.chain, &model));
+                let registered = view.effects.register_prepared_model(&model, &effects);
                 match registered {
                     Ok(()) => {
+                        if let Some(light) = light {
+                            view.rooms.register_prepared_m2(&model.path, light);
+                        }
                         view.models.insert(key, ModelEntry { model });
                     }
                     Err(error) => {
@@ -368,6 +430,9 @@ impl ClientWorldLoad {
                 view.layer_cache = cache;
                 self.finishing = 1;
             }
+            Prepared::TileComplete(location) => {
+                self.complete_tiles.insert(location);
+            }
         }
         Ok(())
     }
@@ -403,16 +468,17 @@ impl ClientWorldLoad {
                             let result = (|| {
                                 ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
                                 let mut chain = Chain::open(&options.data)?;
-                                menilla_assets::environment::atmosphere_assets::load_environment_assets(
+                                let data = menilla_assets::environment::atmosphere_assets::load_environment_assets(
                                     &mut chain, &source, &options.map,
-                                )
+                                )?;
+                                Ok((data, atmosphere::liquid_definition(&source)?))
                             })();
                             if !cancel.load(Ordering::Relaxed) { let _ = sender.send(result); }
                         })?;
                     self.atmosphere = Some(receiver);
                     return Ok(false);
                 }
-                let data = match self.atmosphere.as_ref().unwrap().try_recv() {
+                let (data, liquid_definition) = match self.atmosphere.as_ref().unwrap().try_recv() {
                     Ok(data) => data?,
                     Err(TryRecvError::Empty) => return Ok(false),
                     Err(TryRecvError::Disconnected) => {
@@ -424,14 +490,16 @@ impl ClientWorldLoad {
                     .scene_manager
                     .active_scene_mut()
                     .context("loading atmosphere scene missing")?;
-                view.atmosphere = Some(atmosphere::Atmosphere::from_assets(
+                let mut atmosphere = atmosphere::Atmosphere::from_assets(
                     &engine.assets,
                     scene,
                     &data,
                     view.rooms.source(),
                     view.origin,
                     view.lights.bindings(),
-                )?);
+                )?;
+                atmosphere.set_liquid_definition(liquid_definition);
+                view.atmosphere = Some(atmosphere);
                 self.atmosphere = None;
             }
             3 => view.publish_light(engine, 0.)?,
@@ -501,6 +569,37 @@ fn prepare(
             tiles.push((location, tile));
         }
     }
+    prepare_resources(
+        sender,
+        cancel,
+        &options,
+        &assets,
+        &lights,
+        origin,
+        &mut chain,
+        tiles,
+        global,
+        BTreeSet::new(),
+        BTreeMap::new(),
+        LayerCache::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_resources(
+    sender: &SyncSender<Result<Prepared>>,
+    cancel: &AtomicBool,
+    options: &ViewOptions,
+    assets: &myth::assets::AssetServer,
+    lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+    origin: Vec3,
+    chain: &mut Chain,
+    tiles: Vec<((u32, u32), Result<benilla_formats::TileMesh>)>,
+    global: Option<Placement>,
+    mut models: BTreeSet<String>,
+    mut wmos: BTreeMap<String, Arc<menilla_assets::scene::PreparedWmo>>,
+    mut layers: LayerCache,
+) -> Result<()> {
     let mut identities = BTreeSet::new();
     if let Some(p) = &global {
         identities.insert(p.identity());
@@ -517,10 +616,7 @@ fn prepare(
         cancel,
         Prepared::Plan(tiles.len() + identities.len()),
     )?;
-    let mut models = BTreeSet::new();
-    let mut wmos = BTreeMap::new();
     let mut seen = BTreeSet::new();
-    let mut layers = LayerCache::default();
     let mut dependencies = |p: &Placement, chain: &mut Chain| -> Result<()> {
         if !seen.insert(p.identity()) {
             return Ok(());
@@ -529,8 +625,8 @@ fn prepare(
             sender,
             cancel,
             chain,
-            &assets,
-            &lights,
+            assets,
+            lights,
             origin,
             &p.path,
             &mut models,
@@ -547,8 +643,8 @@ fn prepare(
                                 sender,
                                 cancel,
                                 chain,
-                                &assets,
-                                &lights,
+                                assets,
+                                lights,
                                 origin,
                                 &d.model,
                                 &mut models,
@@ -565,7 +661,7 @@ fn prepare(
         Ok(())
     };
     if let Some(p) = global {
-        dependencies(&p, &mut chain)?;
+        dependencies(&p, chain)?;
         send(
             sender,
             cancel,
@@ -595,10 +691,10 @@ fn prepare(
             options.map, location.0, location.1
         );
         let terrain = menilla_assets::publish_terrain_tile_cached(
-            &mut chain,
+            chain,
             &tile.chunks,
             &source,
-            &assets,
+            assets,
             origin,
             lights.clone(),
             &mut layers,
@@ -615,7 +711,7 @@ fn prepare(
         )?;
         for d in tile.doodads {
             let p = Placement::doodad(&d);
-            dependencies(&p, &mut chain)?;
+            dependencies(&p, chain)?;
             send(
                 sender,
                 cancel,
@@ -627,7 +723,7 @@ fn prepare(
         }
         for w in tile.wmos {
             let p = Placement::wmo(&w);
-            dependencies(&p, &mut chain)?;
+            dependencies(&p, chain)?;
             send(
                 sender,
                 cancel,
@@ -637,6 +733,7 @@ fn prepare(
                 },
             )?;
         }
+        send(sender, cancel, Prepared::TileComplete(location))?;
     }
     send(sender, cancel, Prepared::Finish(layers))
 }
@@ -684,7 +781,30 @@ fn prepare_model(
     let message = match prepared.with_context(|| format!("loading model {path}")) {
         Ok((model, wmo)) => {
             model.set_source_origin(assets, origin);
-            Prepared::Model { key, model, wmo }
+            let ancillary = (|| -> Result<_> {
+                let effects = effects::PreparedModelEffects::read_published(chain, &model)?;
+                let light = benilla_formats::m2_file_name(&model.path)
+                    .map(|path| {
+                        chain
+                            .read(&path)
+                            .map(|bytes| Arc::new(model.source_light_input(&bytes)))
+                    })
+                    .transpose()?;
+                Ok((effects, light))
+            })();
+            match ancillary {
+                Ok((effects, light)) => Prepared::Model {
+                    key,
+                    model,
+                    wmo,
+                    effects,
+                    light,
+                },
+                Err(error) => Prepared::FailedModel {
+                    key,
+                    error: format!("{error:#}"),
+                },
+            }
         }
         Err(error) => Prepared::FailedModel {
             key,
