@@ -1,7 +1,7 @@
 //! Thin Myth action backend for the pinned creature driver. Gameplay
 //! supplies facts; immutable clips and their actual mixer clocks supply poses.
-use anyhow::{ensure, Context, Result};
-use menilla_assets::{source_creature_animation as source, DecodedModel};
+use anyhow::{Context, Result, ensure};
+use menilla_assets::{DecodedModel, source_creature_animation as source};
 use myth::animation::PlaybackPolicy;
 use myth::prelude::*;
 use source::backend::{ActiveAnimation, AnimationPlayer, AnimationTransitions, RepeatAnimation};
@@ -84,6 +84,12 @@ pub struct SourceCreatureAnimation {
 }
 
 impl SourceCreatureAnimation {
+    pub fn set_source_time(&mut self, now: f32) {
+        self.driver.set_source_time(now);
+    }
+    pub fn take_death_stamp(&mut self) -> Option<f32> {
+        self.driver.take_death_stamp()
+    }
     /// A real source packet/kit request. Preserve hit-info (offhand and the
     /// animation-suppress bit included); the shared driver owns clip selection.
     pub fn queue_request(&mut self, request: source::Request) {
@@ -548,7 +554,7 @@ mod tests {
 
     #[test]
     fn actual_myth_clock_and_markers_match_independently_executed_bevy() {
-        use myth::animation::{sample_frame_crossing_events, AnimationEvent, EventContext};
+        use myth::animation::{AnimationEvent, EventContext, sample_frame_crossing_events};
         let data: serde_json::Value = serde_json::from_str(include_str!(
             "../../../menilla-assets/tests/fixtures/creature_animation/clock-reference.json"
         ))
@@ -897,10 +903,12 @@ mod tests {
         );
         assert_eq!(action.weight, 27.);
         assert_eq!(action.time, 0.);
-        assert!(driver
-            .event_tracks(&scene)
-            .iter()
-            .all(|track| track.action != wound));
+        assert!(
+            driver
+                .event_tracks(&scene)
+                .iter()
+                .all(|track| track.action != wound)
+        );
         scene.update(&Default::default(), 0.5);
         driver.sync(&mut scene, frame(None), &mut rng).unwrap();
         let mixer = scene.animation_mixers.get(root).unwrap();

@@ -2,9 +2,9 @@
 use crate::effects::{EffectsRuntime, OwnerKind};
 use crate::runtime::actor_pose::{ActorPoseSource, CameraFrame};
 use menilla_assets::{
+    SharedSceneClock,
     appearance::client::{self, ClientAppearanceRequest},
     material_animation::ModelAnimationKind,
-    SharedSceneClock,
 };
 use myth::prelude::*;
 use myth::resources::AntiAliasingMode;
@@ -74,18 +74,23 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
             else {
                 panic!("world object")
             };
-            view.observe_client_actor(
+            let input = ActorInput {
+                guid,
+                kind: *kind,
+                fields: &record.fields,
+                position_wow: *position,
+                orientation: *orientation,
+            };
+            view.begin_client_actor_entity(
                 engine,
-                ActorInput {
+                input,
+                crate::effects::client::Owner {
                     guid,
-                    kind: *kind,
-                    fields: &record.fields,
-                    position_wow: *position,
-                    orientation: *orientation,
+                    allocation: record.allocation,
                 },
-                change,
             )
-            .unwrap()
+            .unwrap();
+            view.observe_client_actor(engine, input, change).unwrap()
         };
     let animate = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld, dt| {
         let record = objects.object(guid).unwrap();
@@ -135,15 +140,56 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     };
     objects.apply(&create).unwrap();
     assert!(view.client_actor_root(guid).is_none());
-    assert!(objects
-        .apply(&SessionEvent::ObjectUpdateEnd)
-        .unwrap()
-        .contains(&ObjectNotice::CreateHook(guid)));
+    assert!(
+        objects
+            .apply(&SessionEvent::ObjectUpdateEnd)
+            .unwrap()
+            .contains(&ObjectNotice::CreateHook(guid))
+    );
     let ActorStatus::Ready(first) = publish(&mut view, &mut engine, &objects, ActorChange::Create)
     else {
         panic!("initial model")
     };
     assert!(view.client_actor_model(guid).unwrap().drawable_batches > 0);
+    let first_entity = view.client_actor_entity(guid).unwrap();
+    assert_ne!(
+        first_entity, first,
+        "source Entity identity is the real parent of its replaceable M2 body"
+    );
+    {
+        let scene = engine.scene_manager.active_scene_mut().unwrap();
+        assert!(
+            scene.root_nodes().contains(&first_entity),
+            "the actual NetEntity is a registered scene root"
+        );
+        assert!(
+            !scene.root_nodes().contains(&first),
+            "the replaceable body is a child, not a second scene root"
+        );
+        let probe = Vec3::new(11., 7., -5.);
+        // The supported legacy storage mutation forces the genuine full
+        // traversal, whose only entry points are the registered scene roots.
+        let node = scene.nodes.get_mut(first_entity).unwrap();
+        node.transform.position = probe;
+        node.transform.mark_dirty();
+        let work = scene.flush_dirty_world_matrices();
+        assert!(work.full_traversal);
+        assert_eq!(
+            scene
+                .world_transform(first_entity)
+                .unwrap()
+                .translation
+                .to_array(),
+            probe.to_array()
+        );
+        assert_eq!(
+            scene.world_transform(first).unwrap().translation.to_array(),
+            probe.to_array(),
+            "full traversal must reach the actual body subtree through its registered Entity"
+        );
+        scene.edit_node(first_entity).set_position_vec(Vec3::ZERO);
+        scene.flush_dirty_world_matrices();
+    }
     // This is the production pose driver's global time, not a copy of the
     // external clock field. A newly loaded scene at a late app time starts at
     // body age zero, then follows only subsequent virtual increments.
@@ -197,13 +243,16 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         .apply(&SessionEvent::ObjectsRemoved(vec![guid]))
         .unwrap();
     assert_eq!(removed, vec![ObjectNotice::Released(guid)]);
-    view.remove_client_actor(&mut engine, guid);
-    assert!(engine
-        .scene_manager
-        .active_scene()
-        .unwrap()
-        .node(first)
-        .is_none());
+    view.retire_client_actor(&mut engine, guid);
+    view.update_retired_client_actors(&mut engine).unwrap();
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(first)
+            .is_some()
+    );
     assert!(view.client_actor_root(guid).is_none());
     assert_eq!(
         objects
@@ -218,12 +267,16 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         })
         .unwrap();
     let notices = objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
-    assert!(!notices
-        .iter()
-        .any(|n| matches!(n, ObjectNotice::CreateHook(_))));
-    assert!(notices
-        .iter()
-        .any(|n| matches!(n, ObjectNotice::Field { bridged: false, .. })));
+    assert!(
+        !notices
+            .iter()
+            .any(|n| matches!(n, ObjectNotice::CreateHook(_)))
+    );
+    assert!(
+        notices
+            .iter()
+            .any(|n| matches!(n, ObjectNotice::Field { bridged: false, .. }))
+    );
     for notice in notices {
         match notice {
             ObjectNotice::Field {
@@ -261,6 +314,16 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         .client_actor_root(guid)
         .expect("slot 3 restores the removed visual");
     assert_ne!(returned, first);
+    let returned_entity = view.client_actor_entity(guid).unwrap();
+    assert_ne!(
+        returned_entity, first_entity,
+        "Kept reactivation creates a new actual Entity even under the same canonical allocation"
+    );
+    assert!(
+        view.client_actor_entities()
+            .iter()
+            .any(|a| a.entity == first_entity && a.body == Some(first) && a.retiring)
+    );
     assert_eq!(
         pose_age(&view),
         0.,
@@ -270,9 +333,11 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     let scene = engine.scene_manager.active_scene().unwrap();
     assert!(scene.node(returned).is_some());
     assert!(scene.animation_mixers.get(returned).is_some());
-    assert!(scene
-        .behavior_instances()
-        .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}")));
+    assert!(
+        scene
+            .behavior_instances()
+            .any(|b| b.metadata().id == format!("wow-actor-pose-{returned:?}"))
+    );
     // A real record rebuild is deferred only through the old driver's phase;
     // pending item data must not leave that old body available to new effects.
     let female = view
@@ -320,10 +385,11 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         "old driver remains until visuals phase"
     );
     animate(&mut view, &mut engine, &objects, 0.);
-    assert!(view
-        .client_actor_display_rebuilds()
-        .iter()
-        .any(|&(g, serial)| g == guid && serial.is_some()));
+    assert!(
+        view.client_actor_display_rebuilds()
+            .iter()
+            .any(|&(g, serial)| g == guid && serial.is_some())
+    );
     let flush = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld| {
         let record = objects.object(guid).unwrap();
         let ObjectBody::World {
@@ -352,12 +418,14 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         view.client_actor_root(guid).is_none(),
         "unanswered item query cannot keep old morph body"
     );
-    assert!(engine
-        .scene_manager
-        .active_scene()
-        .unwrap()
-        .node(returned)
-        .is_none());
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(returned)
+            .is_none()
+    );
     assert!(matches!(
         view.client_actors.actors[&guid].status,
         ActorStatus::PendingItems(_)
@@ -410,6 +478,304 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     assert_eq!(view.client_actor_display_rebuilds().len(), 1);
     flush(&mut view, &mut engine, &objects);
     assert_ne!(view.client_actor_root(guid), Some(rebuilt));
+    assert_eq!(
+        view.client_actor_entity(guid),
+        Some(returned_entity),
+        "display swaps replace the body but never the source Entity"
+    );
+    let retired_age = view.client_actors.retired[&first_entity]
+        .actor
+        .pose
+        .as_ref()
+        .unwrap()
+        .stats()["source_age_seconds"]
+        .as_f64()
+        .unwrap();
+    view.set_client_clock(view.seconds + 0.25).unwrap();
+    view.animate_retired_client_actors(&mut engine, 0.25, &[])
+        .unwrap();
+    engine.update(0.25);
+    assert_eq!(
+        view.client_actors.retired[&first_entity]
+            .actor
+            .pose
+            .as_ref()
+            .unwrap()
+            .stats()["source_age_seconds"]
+            .as_f64(),
+        Some(retired_age + 0.25)
+    );
+    let live = view.client_actor_root(guid).unwrap();
+    view.set_client_clock(view.seconds + 2.).unwrap();
+    view.update_retired_client_actors(&mut engine).unwrap();
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(first_entity)
+            .is_none()
+    );
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(first)
+            .is_none()
+    );
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(live)
+            .is_some()
+    );
+    let commit = |view: &crate::WorldView, objects: &mut ObjectWorld| {
+        for (owner, row) in view.client_actor_committed_displays() {
+            objects.commit_source_display(owner.guid, owner.allocation, row);
+        }
+    };
+    let seed = |view: &mut crate::WorldView,
+                engine: &mut Engine,
+                objects: &ObjectWorld,
+                records: Option<u32>| {
+        let record = objects.object(guid).unwrap();
+        let ObjectBody::World {
+            kind,
+            display_id,
+            position,
+            orientation,
+            ..
+        } = &record.body
+        else {
+            panic!("source world body");
+        };
+        view.begin_client_actor_entity(
+            engine,
+            ActorInput {
+                guid,
+                kind: *kind,
+                fields: &record.fields,
+                position_wow: *position,
+                orientation: *orientation,
+            },
+            crate::effects::client::Owner {
+                guid,
+                allocation: record.allocation,
+            },
+        )
+        .unwrap();
+        view.seed_client_actor_display(guid, *display_id);
+        // This is the original HeldDisplay word supplied by NamesWatch in the
+        // native notify bridge, never a resolve against a later descriptor.
+        view.seed_client_actor_display_records(guid, records);
+    };
+    // A display committed on a previous frame survives the canonical Kept
+    // round-trip, as a new real Entity beside the original fading body.
+    commit(&view, &mut objects);
+    let before_port_display = view.client_actors.actors[&guid].display;
+    let before_port_records = view.client_actors.actors[&guid].records;
+    let before_port_allocation = objects.object(guid).unwrap().allocation;
+    objects
+        .apply(&SessionEvent::ObjectsRemoved(vec![guid]))
+        .unwrap();
+    view.retire_client_actor(&mut engine, guid);
+    assert!(
+        matches!(objects.released(guid).unwrap().body,ObjectBody::World {display_id,..} if display_id==before_port_display)
+    );
+    objects
+        .apply(&SessionEvent::ObjectsNear(vec![guid]))
+        .unwrap();
+    objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    view.begin_client_actor_frame();
+    seed(&mut view, &mut engine, &objects, before_port_records);
+    publish(
+        &mut view,
+        &mut engine,
+        &objects,
+        ActorChange::ReactivatedEnd,
+    );
+    assert_eq!(
+        objects.object(guid).unwrap().allocation,
+        before_port_allocation
+    );
+    assert!(view.client_actor_display_rebuilds().is_empty());
+    flush(&mut view, &mut engine, &objects);
+    assert_eq!(
+        view.client_actors.actors[&guid].display,
+        before_port_display
+    );
+    assert_ne!(view.client_actor_entity(guid), Some(returned_entity));
+    assert!(
+        engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(live)
+            .is_some()
+    );
+    commit(&view, &mut objects);
+    // HeldDisplay adopts the watcher's row in Net; NetEntity.display_id
+    // changes only if the real visuals rung survives the packet's release.
+    let pending_source_entity = view.client_actor_entity(guid).unwrap();
+    let pending_source_root = view.client_actor_root(guid).unwrap();
+    let applied_before_release = view.client_actors.actors[&guid].display;
+    view.begin_client_actor_frame();
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(131, display), (36, 0x0101)]),
+        })
+        .unwrap();
+    for notice in objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap() {
+        if let ObjectNotice::Field {
+            index, old, new, ..
+        } = notice
+        {
+            publish(
+                &mut view,
+                &mut engine,
+                &objects,
+                ActorChange::Field { index, old, new },
+            );
+        }
+    }
+    assert!(view.client_actors.actors[&guid].pending_display);
+    assert_eq!(
+        view.client_actors.actors[&guid].display,
+        applied_before_release
+    );
+    objects
+        .apply(&SessionEvent::ObjectsRemoved(vec![guid]))
+        .unwrap();
+    view.retire_client_actor(&mut engine, guid);
+    let retained = &view.client_actors.retired[&pending_source_entity].actor;
+    assert_eq!(retained.root, Some(pending_source_root));
+    assert_eq!(
+        retained.display, applied_before_release,
+        "a canceled rebuild cannot replace the actual old NetEntity display row"
+    );
+    assert!(retained.pending_display_row.is_none());
+    let pending_source_records = retained.records;
+    assert!(
+        matches!(objects.released(guid).unwrap().body,ObjectBody::World {display_id,..} if display_id==applied_before_release)
+    );
+
+    // A living object can die while its first body waits on an item reply.
+    // A cold body is attached after this frame's driver rung, with default
+    // player/driver state. A dt=0 initializer must not stamp it dead early.
+    let late_item = missing_item + 1;
+    objects
+        .apply(&SessionEvent::ObjectsNear(vec![guid]))
+        .unwrap();
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(item_field, late_item)]),
+        })
+        .unwrap();
+    objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    seed(&mut view, &mut engine, &objects, pending_source_records);
+    assert!(matches!(
+        publish(
+            &mut view,
+            &mut engine,
+            &objects,
+            ActorChange::ReactivatedEnd
+        ),
+        ActorStatus::PendingItems(_)
+    ));
+    let late_entity = view.client_actor_entity(guid).unwrap();
+    assert_ne!(late_entity, pending_source_entity);
+    assert_eq!(
+        view.client_actors.actors[&guid].display, applied_before_release,
+        "slot 3 naming HeldDisplay's same records keeps the Kept NetEntity display even while raw DISPLAYID differs"
+    );
+    objects
+        .apply(&SessionEvent::ObjectValues {
+            guid,
+            fields: ObjectFields::from_pairs(&[(22, 0)]),
+        })
+        .unwrap();
+    for notice in objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap() {
+        if let ObjectNotice::Field {
+            index, old, new, ..
+        } = notice
+        {
+            publish(
+                &mut view,
+                &mut engine,
+                &objects,
+                ActorChange::Field { index, old, new },
+            );
+        }
+    }
+    view.cache_client_item_missing(late_item);
+    publish(&mut view, &mut engine, &objects, ActorChange::Refresh);
+    assert!(view.client_actor_root(guid).is_none());
+    assert_eq!(view.client_actor_pending_attachments(), [guid]);
+    assert!(
+        view.client_actor_display_rebuilds().is_empty(),
+        "a first attachment does not invent a display-swap/morph edge"
+    );
+    animate(&mut view, &mut engine, &objects, 0.25);
+    assert!(
+        view.take_client_actor_entity_death_stamp(late_entity)
+            .is_none()
+    );
+    flush(&mut view, &mut engine, &objects);
+    assert!(view.client_actor_root(guid).is_some());
+    assert_eq!(
+        view.client_actors.actors[&guid].display,
+        applied_before_release
+    );
+    assert_ne!(
+        view.client_actors.actors[&guid].display,
+        Some(display),
+        "raw descriptor cannot replace the source elected row after a canceled rebuild"
+    );
+    assert_eq!(
+        view.client_actors.actors[&guid]
+            .driver
+            .as_ref()
+            .unwrap()
+            .active_anim(),
+        None,
+        "visual attachment has never run the driver, including an extra zero-delta pass"
+    );
+    assert!(
+        view.take_client_actor_entity_death_stamp(late_entity)
+            .is_none()
+    );
+    assert_eq!(pose_age(&view), 0.);
+    engine.update(0.);
+    assert!(
+        view.take_client_actor_entity_death_stamp(late_entity)
+            .is_none()
+    );
+    view.set_client_clock(view.seconds + 0.25).unwrap();
+    view.begin_client_actor_frame();
+    animate(&mut view, &mut engine, &objects, 0.25);
+    assert_eq!(
+        view.take_client_actor_entity_death_stamp(late_entity),
+        Some(view.seconds as f32),
+        "first formal dead-driver pass stamps the real source time, for the next prepare reader"
+    );
+    assert_eq!(
+        view.client_actors.actors[&guid]
+            .driver
+            .as_ref()
+            .unwrap()
+            .active_anim(),
+        Some(1)
+    );
+    assert_eq!(
+        pose_age(&view),
+        0.25,
+        "global-sequence age starts at actual visual attach, not first driver"
+    );
     view.unload(&mut engine);
 }
 
@@ -591,11 +957,13 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
         action.frame_crossing_step()
     );
     assert_eq!(effects.owner_clock(root), Some(effect_clock));
-    assert!(scene
-        .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
-        .unwrap()
-        .is_started());
+    assert!(
+        scene
+            .behavior_instances()
+            .find(|b| b.metadata().id == format!("wow-actor-pose-{root:?}"))
+            .unwrap()
+            .is_started()
+    );
     // Publish new materials at the very same body/FX time: pixels cannot differ
     // merely because an animation advanced between the two images.
     engine.update(0.);

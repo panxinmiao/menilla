@@ -2,7 +2,7 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{actions::Spells, names::NameCache, spells::SpellEffect};
 use benilla_formats::{SpellVisualCatalog, VisualKit, VisualStages};
-use benilla_protocol::{messages::AttackerState, SessionEvent};
+use benilla_protocol::{SessionEvent, messages::AttackerState};
 use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectWorld};
 use menilla_world::{
@@ -20,6 +20,28 @@ pub(crate) enum KitStage {
 /// them or expose them as unbound; none is a guessed hit or completed FX play.
 #[derive(Clone, Debug)]
 pub(crate) enum PresentationDebt {
+    /// The actual native scene Entity was created at this packet place. This
+    /// references a real render node, never allocates a logical object.
+    RenderEntityBind {
+        unit: u64,
+        allocation: u64,
+        entity: myth::prelude::NodeHandle,
+    },
+    RenderEntityRelease {
+        unit: u64,
+        allocation: u64,
+        entity: myth::prelude::NodeHandle,
+        at: u64,
+    },
+    /// Current CastEvent presentation survives GUID unindexing on its original
+    /// still-live render Entity. Kept reactivation starts a fresh presentation.
+    RetiringCombat {
+        unit: u64,
+        allocation: u64,
+        frame: ActorCombatFrame,
+        channel: u32,
+        hold_spell: Option<u32>,
+    },
     /// The actual object-manager world-load cut, never its announcement.
     WorldFxCut {
         at: u64,
@@ -228,25 +250,28 @@ impl CombatPresentation {
     }
     pub(crate) fn notice(&mut self, notice: &ObjectNotice) {
         match notice {
-            ObjectNotice::Allocated(guid) | ObjectNotice::Destroyed(guid) => {
-                self.debts.push_back(PresentationDebt::ReleaseFx {
-                    unit: *guid,
-                    allocation: self.units.get(guid).map(|u| u.allocation),
-                    at: super::group::stamp(),
-                });
+            ObjectNotice::Allocated(guid) => {
                 self.units.remove(guid);
                 self.pending.remove(guid);
             }
-            ObjectNotice::Released(guid) => {
-                self.debts.push_back(PresentationDebt::ReleaseFx {
-                    unit: *guid,
-                    allocation: self.units.get(guid).map(|u| u.allocation),
-                    at: super::group::stamp(),
-                });
+            ObjectNotice::Released(guid) | ObjectNotice::Destroyed(guid) => {
+                if let Some(mut state) = self.units.remove(guid) {
+                    let mut requests = std::mem::take(&mut state.prior_requests);
+                    requests.append(&mut state.requests);
+                    self.debts.push_back(PresentationDebt::RetiringCombat {
+                        unit: *guid,
+                        allocation: state.allocation,
+                        channel: state.channel,
+                        hold_spell: state.hold.map(|h| h.spell_id),
+                        frame: ActorCombatFrame {
+                            cast_hold: state.hold.map(|h| h.anim_id),
+                            requests,
+                            aura_recompute: state.recompute.or(state.prior_recompute),
+                            ..Default::default()
+                        },
+                    });
+                }
                 self.pending.remove(guid);
-                // Kept::Body preserves descriptors/movement, not render
-                // CastHold or the channel poll's per-entity local memory.
-                self.units.remove(guid);
             }
             _ => {}
         }
@@ -762,7 +787,7 @@ impl CombatPresentation {
 mod tests {
     use super::*;
     use benilla_formats::{SpellCatalog, SpellDisplay};
-    use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
+    use benilla_protocol::{EntityKind, ObjectFields, messages::ObjectType};
     use std::collections::HashMap;
     const ATTACKER: u64 = 7;
     const VICTIM: u64 = 8;
@@ -829,6 +854,79 @@ mod tests {
             },
             I::Play(16)
         ));
+    }
+    #[test]
+    fn retirement_hands_off_pending_requests_and_hold_without_lending_them_to_reactivation() {
+        use menilla_assets::spell_visual::AnimationIntent as I;
+        let mut o = objects();
+        let (spells, visuals) = tables();
+        let owner = menilla_world::effects::client::Owner {
+            guid: ATTACKER,
+            allocation: o.object(ATTACKER).unwrap().allocation,
+        };
+        let mut p = CombatPresentation::default();
+        p.spell_effect(
+            &SpellEffect::PrecastStart {
+                unit: ATTACKER,
+                spell_id: 100,
+            },
+            &o,
+            Some(&spells),
+            Some(&visuals),
+            None,
+            None,
+        );
+        p.take_debts();
+        assert!(p.fx_request(&o, owner, I::Play(16)));
+        assert!(p.fx_request(&o, owner, I::Recompute(5)));
+        assert!(p.fx_prior_request(&o, owner, I::Wound));
+        assert!(p.fx_prior_request(&o, owner, I::Recompute(0)));
+        for notice in o
+            .apply(&SessionEvent::ObjectsRemoved(vec![ATTACKER]))
+            .unwrap()
+        {
+            p.notice(&notice);
+        }
+        let debts = p.take_debts();
+        let [
+            PresentationDebt::RetiringCombat {
+                unit,
+                allocation,
+                frame,
+                hold_spell,
+                ..
+            },
+        ] = debts.as_slice()
+        else {
+            panic!("retirement must hand off the actual pending driver state");
+        };
+        assert_eq!(
+            (*unit, *allocation, *hold_spell),
+            (ATTACKER, owner.allocation, Some(100))
+        );
+        assert_eq!(frame.cast_hold, Some(52));
+        assert_eq!(frame.aura_recompute, Some(5));
+        assert!(matches!(
+            frame.requests.as_slice(),
+            [Request::Wound(_), Request::Emote { anim_id: 16, .. }]
+        ));
+        for notice in o.apply(&SessionEvent::ObjectsNear(vec![ATTACKER])).unwrap() {
+            p.notice(&notice);
+        }
+        assert_eq!(o.object(ATTACKER).unwrap().allocation, owner.allocation);
+        let fresh = p
+            .frame(
+                &o,
+                ATTACKER,
+                false,
+                Some(&spells),
+                Some(&visuals),
+                &NameCache::default(),
+            )
+            .unwrap();
+        assert!(fresh.requests.is_empty());
+        assert_eq!((fresh.cast_hold, fresh.aura_recompute), (None, None));
+        assert!(p.take_debts().is_empty());
     }
     fn tables() -> (Spells, SpellVisualCatalog) {
         let mut spells = Spells::empty_for_tests();
@@ -1313,11 +1411,12 @@ mod tests {
                 ..
             }]
         ));
-        assert!(p
-            .frame(&o, VICTIM, false, None, None, &names)
-            .unwrap()
-            .requests
-            .is_empty());
+        assert!(
+            p.frame(&o, VICTIM, false, None, None, &names)
+                .unwrap()
+                .requests
+                .is_empty()
+        );
         p.tag(&o, &names, ATTACKER, b"$AH0");
         assert!(p.take_debts().is_empty());
         p.event(&swing(42, 1, 2), &o);
@@ -1386,9 +1485,9 @@ mod tests {
         let debts = p.take_debts();
         assert!(matches!(
             debts.as_slice(),
-            [PresentationDebt::ReleaseFx {
+            [PresentationDebt::RetiringCombat {
                 unit: ATTACKER,
-                allocation: Some(allocation),
+                allocation,
                 ..
             }] if *allocation == old
         ));
@@ -1433,9 +1532,11 @@ mod tests {
             assert_ne!(old, Some(o.object(VICTIM).unwrap().allocation));
             p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
             let debts = p.take_debts();
-            let [PresentationDebt::MeleeImpact {
-                victim_allocation, ..
-            }] = debts.as_slice()
+            let [
+                PresentationDebt::MeleeImpact {
+                    victim_allocation, ..
+                },
+            ] = debts.as_slice()
             else {
                 panic!("actual one contact consequence: {debts:?}")
             };
@@ -1494,8 +1595,13 @@ mod tests {
         }));
         presentation.tag(&objects, &NameCache::default(), ATTACKER, b"$CAH");
         let debts = presentation.take_debts();
-        let [PresentationDebt::CombatText(old), PresentationDebt::LevelUpFx(old_level), PresentationDebt::WorldFxCut { .. }, PresentationDebt::CombatText(new), PresentationDebt::LevelUpFx(new_level)] =
-            debts.as_slice()
+        let [
+            PresentationDebt::CombatText(old),
+            PresentationDebt::LevelUpFx(old_level),
+            PresentationDebt::WorldFxCut { .. },
+            PresentationDebt::CombatText(new),
+            PresentationDebt::LevelUpFx(new_level),
+        ] = debts.as_slice()
         else {
             panic!("all receipts must keep their actual place around the cut: {debts:?}");
         };

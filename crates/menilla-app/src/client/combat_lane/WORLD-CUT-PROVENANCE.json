@@ -11,15 +11,15 @@
     "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
+    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
     "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
     "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
     "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "fbc80226bfee5dd75491cb8d18892bd7d54fecf6f3826f521ce603bffa767c3e",
-    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
-    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
-    "crates/menilla-app/src/native/combat_fx.rs": "42bd35d131256ae6250a09d04194307863446692c169cb859235725a1ec89240",
-    "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
-    "crates/menilla-app/src/native/spell_fx.rs": "690ae2af36c5d49027d07978e1e26d6524220029a61389c9abee1d0c8a1cdea8"
+    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
+    "crates/menilla-app/src/native/mod.rs": "fcb16cf481017dc3b601d4d9f85c9f5893fda5046039774c33a9a6b4f6944686",
+    "crates/menilla-app/src/native/combat_fx.rs": "f06e1e878b2a8c7e5cfc69d1adae1616620d119f083a4047a84d0c26386cc7c6",
+    "crates/menilla-app/src/native/combat_text.rs": "451e93e0133dbbec31fde989e657d3f4c687659db65bd65296bd87d311fb59fa",
+    "crates/menilla-app/src/native/spell_fx.rs": "0b51c61963f211784fc9edff8ef1be234184f16c713050396306c16f1a622eef"
   },
   "contracts": [
     "Pinned net/session.rs WorldLoad::objects_destroyed destroys live/released objects and hands the real destination to the app. needs_ack NEW_WORLD remains posted until the next tick; LOGIN_VERIFY_WORLD executes in place. NativeSession.load_world is that existing executor, and appends WorldFxCut exactly there.",
@@ -77,5 +77,18 @@
       "crates/menilla-app/src/native/spell_fx.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/combat_fx.rs",
+      "crates/menilla-app/src/native/combat_text.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/spell_fx.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

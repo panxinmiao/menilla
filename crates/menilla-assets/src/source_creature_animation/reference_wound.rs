@@ -2,11 +2,11 @@
 // The wound flinch: a decaying blend in the struck bone's secondary slot (`0x60ea70`).
 
 use super::super::ModelAnimations;
-use benilla_formats::AnimDataCatalog;
 use super::super::backend::{AnimationPlayer, Entity};
+use benilla_formats::AnimDataCatalog;
 
-use super::super::{find_resolved, AnimDriver, MovementState, Wound};
 use super::super::select::{self, STAND};
+use super::super::{AnimDriver, MovementState, Wound, find_resolved};
 
 /// A wound trigger into `0x60ea70`: a melee hit, severity its crit bit, or a spell, severity 0.
 #[derive(Clone, Copy)]

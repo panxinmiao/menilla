@@ -1,6 +1,6 @@
 //! Source model selection without Bevy graph handles. `node` is an adapter key
 //! for one real sequence/track, never an animation clock.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{AnimDataCatalog, PlayableAnim};
 use serde_json::Value;
 
@@ -15,21 +15,35 @@ pub fn publish_animation_selection_metadata(
     use serde_json::json;
     let catalog = benilla_formats::load_anim_data_catalog(chain);
     let (policy, available, diagnostic) = match catalog {
-        Ok(catalog) => ((0u16..208).map(|id| json!({"id":id,
-            "weapon_flags":catalog.weapon_flags(id), "fallback":catalog.fallback(id).unwrap_or(0)}))
-            .collect::<Vec<_>>(), true, None),
+        Ok(catalog) => (
+            (0u16..208)
+                .map(|id| {
+                    json!({"id":id,
+            "weapon_flags":catalog.weapon_flags(id), "fallback":catalog.fallback(id).unwrap_or(0)})
+                })
+                .collect::<Vec<_>>(),
+            true,
+            None,
+        ),
         Err(error) => (Vec::new(), false, Some(error.to_string())),
     };
-    let names = model.metadata["validation"]["animations"].as_array()
+    let names = model.metadata["validation"]["animations"]
+        .as_array()
         .context("published source animation directory missing")?;
-    let rows = animations.iter().map(|clip| {
-        let name = names.iter().find(|row| row["sequence_index"].as_u64() == Some(clip.seq_index as u64))
-            .and_then(|row| row["name"].as_str()).unwrap_or("");
-        json!({"animation_id":clip.anim_id,"sequence_index":clip.seq_index,
+    let rows = animations
+        .iter()
+        .map(|clip| {
+            let name = names
+                .iter()
+                .find(|row| row["sequence_index"].as_u64() == Some(clip.seq_index as u64))
+                .and_then(|row| row["name"].as_str())
+                .unwrap_or("");
+            json!({"animation_id":clip.anim_id,"sequence_index":clip.seq_index,
             "duration":clip.duration,"looping":clip.looping,"move_speed":clip.move_speed,
             "blend_time":clip.blend_time,"frequency":clip.frequency,
             "replay":[clip.min_replay,clip.max_replay],"clip_name":name})
-    }).collect::<Vec<_>>();
+        })
+        .collect::<Vec<_>>();
     model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready",
         "playable_animation_lookup":benilla_formats::parse_m2_playable_animation_lookup(bytes)?,
         "catalog_available":available,"catalog_error":diagnostic,"policy":policy,"sequences":rows});

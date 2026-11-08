@@ -1,5 +1,5 @@
 use super::*;
-use benilla_protocol::{messages::ObjectType, EntityKind};
+use benilla_protocol::{EntityKind, messages::ObjectType};
 
 fn fields(values: &[(u16, u32)]) -> ObjectFields {
     ObjectFields::from_pairs(values)
@@ -180,10 +180,12 @@ fn player_reply_commits_before_its_ordered_callback_debt_and_spends_waits_once()
         debt, expected,
         "the waiter is deduped, not the source's distinct callbacks"
     );
-    assert!(cache
-        .apply_event(&player(0x42, "Updated"), &objects)
-        .unwrap()
-        .is_empty());
+    assert!(
+        cache
+            .apply_event(&player(0x42, "Updated"), &objects)
+            .unwrap()
+            .is_empty()
+    );
     assert_eq!(
         cache.resolve_player(0x42, Ask::Read),
         Some("Updated"),
@@ -248,10 +250,12 @@ fn creature_and_pet_answers_notify_matching_held_units_in_guid_order_only() {
         });
     }
     assert_eq!(debt, expected);
-    assert!(cache
-        .apply_event(&creature(299, Some("Wolf")), &objects)
-        .unwrap()
-        .is_empty());
+    assert!(
+        cache
+            .apply_event(&creature(299, Some("Wolf")), &objects)
+            .unwrap()
+            .is_empty()
+    );
     let pet = SessionEvent::PetName {
         pet_number: 17,
         name: "Rex".into(),
@@ -334,4 +338,44 @@ fn unsaved_session_lifetime_and_saved_pending_are_separate_owners() {
         rx.try_recv().unwrap(),
         ClientCommand::CreatureQuery { entry: 300, .. }
     ));
+}
+
+#[test]
+fn portrait_name_callback_is_ordered_found_once_and_freed_by_store_teardown() {
+    let mut names = NameCache::default();
+    let objects = ObjectWorld::default();
+    names.wait_for_player(0x42, NameCallback::Portrait);
+    names.wait_for_player(0x42, NameCallback::Portrait);
+    let debts = names.apply_event(&player(0x42, "Face"), &objects).unwrap();
+    assert_eq!(
+        debts
+            .iter()
+            .filter(|d| matches!(d, NameDebt::PortraitLanded { guid: 0x42 }))
+            .count(),
+        1
+    );
+    assert_eq!(debts.last(), Some(&NameDebt::PortraitLanded { guid: 0x42 }));
+    assert!(
+        names
+            .apply_event(&player(0x42, "Again"), &objects)
+            .unwrap()
+            .is_empty()
+    );
+    names.wait_for_player(0x43, NameCallback::Portrait);
+    assert!(
+        !names
+            .apply_event(&player(0x43, ""), &objects)
+            .unwrap()
+            .iter()
+            .any(|d| matches!(d, NameDebt::PortraitLanded { .. }))
+    );
+    names.wait_for_player(0x44, NameCallback::Portrait);
+    names.free_store_callbacks();
+    assert!(
+        !names
+            .apply_event(&player(0x44, "Late"), &objects)
+            .unwrap()
+            .iter()
+            .any(|d| matches!(d, NameDebt::PortraitLanded { .. }))
+    );
 }

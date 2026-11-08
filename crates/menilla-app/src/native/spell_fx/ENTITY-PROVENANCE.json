@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "904bc6406008f0fb69bd55ec4f85021882e5a9e1",
+  "engine_baseline": "d3990c54d01439a30851be36371e82b54335457c",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Actual render Entity incarnation through native FX, pending/visual missile endpoints, prior arrival, chains, trails, AuraNodes, scoped spell sounds and deferred missile-miss text.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717",
+    "crates/benilla-app/src/entities/live_display.rs": "434f941478fd6dd9c2b8c00ebebd79c2356305b64665fcde96953193830f2fbe",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/entities/missile.rs": "e637496e5ada7f24b17e6c9bb84318072fbcafa512664e4aeaf70b4e6d06877b",
+    "crates/benilla-app/src/entities/chain_beam.rs": "3573000b74814ecf409d63c8c4fa7a654b04673a433170f48c7362c3feb30232",
+    "crates/benilla-app/src/weapon_trail.rs": "d3434da22a46fa8ba7e2cb2f794acf11cedae5b065c55cea8f3672da5eb18d4c",
+    "crates/benilla-app/src/combat_text/mod.rs": "f34073848d9e866aae1efb9aafeb8e6fca72aa2a05096b6f7a39d57ffcb5c24b",
+    "crates/benilla-app/src/sound/spell.rs": "3ee21dc996a37a15a5a67f68c6454f08874963bf3850ecb59e2a335b9e00e0c7",
+    "crates/benilla-app/src/aura_visual.rs": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d",
+    "crates/benilla-app/src/entities/spell_fx/lifecycle.rs": "5f1e9746bbeb0a9738bdb3a57e5b420fda7d3ffb437038f9f6a0dd8a5eb73e06"
+  },
+  "adapted_files": [
+    "crates/menilla-world/src/effects/client.rs",
+    "crates/menilla-world/src/effects/client/routing.rs",
+    "crates/menilla-world/src/effects/client/chains.rs",
+    "crates/menilla-world/src/effects/client/dynamic.rs",
+    "crates/menilla-world/src/effects/client/render.rs",
+    "crates/menilla-world/src/effects/missile.rs",
+    "crates/menilla-world/src/presentation/actors/spell_frame.rs",
+    "crates/menilla-world/src/presentation/combat_text/mod.rs",
+    "crates/menilla-app/src/native/spell_fx.rs",
+    "crates/menilla-app/src/native/spell_fx/morph.rs",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs",
+    "crates/menilla-app/src/native/combat_text.rs",
+    "crates/menilla-app/src/client/spell_fx_body.rs",
+    "crates/menilla-app/src/client/spell_fx_input.rs",
+    "crates/menilla-app/src/client/combat_text_input.rs",
+    "crates/menilla-app/src/sound/spell_fx.rs",
+    "crates/menilla-world/src/effects/client/entity_tests.rs",
+    "crates/menilla-world/src/effects/client/tests.rs",
+    "crates/menilla-world/src/effects/client/gpu_tests.rs",
+    "crates/menilla-app/src/native/locomotion_tests/body.rs"
+  ],
+  "engine_api": {
+    "file": "myth-engine/crates/myth_core/src/handles.rs",
+    "contract": "NodeHandle.to_bits is scene-local opaque generation identity. It is neither globally unique across scenes nor stable across runs. Native world text pairs it with the actual SceneHandle."
+  },
+  "contracts": [
+    "Canonical Owner(guid,allocation) remains the unique logical session identity. Presentation RenderOwner additionally captures an actual Scene entity at the source FIFO RenderEntityBind position. Same GUID and allocation can therefore own an old fading entity and a new live entity simultaneously without aliasing.",
+    "Kit/GO/hop/morph/action inputs latch their render owner when the ordered presentation debt is consumed. Flight payloads, prior arrivals and chain targets never resolve an old owner by current Guid or allocation-only search. The unchanged missile movement arithmetic receives the flight ID to sample its captured actual target.",
+    "Net tear_down leaves NetEntity/ObjectStore and the actual entity transform alive during fade. Precise EntityRelease closes the linked model list and scoped kit loops, and cuts existing persistent chains before independent current Play messages. It preserves pending missile release queues, visual flights, prior/future arrivals, weapon props/trails, aura occupancy and prior-swap morph latches until actual entity destruction.",
+    "Aura occupancy is not forgotten on packet release, so unchanged old aura slots do not emit a new Begin. Native ticks the existing generic SpellBodyState/AuraNodes kernel once per actual entity and frame. A display body replacement keeps those nodes and clocks on the same entity; reactivation creates independent nodes.",
+    "Current active animation intents remain in canonical CombatPresentation. Captured old entity requests use its retained driver FIFO: prior arrival before transferred current requests/recompute, then aura recompute and normal/morph tail. Wound template refusal reads the actual retained ObjectStore entry and the authoritative session name record; proc-11 refusal comes from that entity current aura-rate verdict.",
+    "Source refresh_live_display excludes DespawnFade but processes genuine record rebuilds even when no M2 body is attached. The records RebuildFx/morph producer is filtered by actual entity retirement, never by body handle inequality, preserving the double-None pending-items branch.",
+    "Actual bodyless entity transforms remain valid missile/chain base endpoints under the source optional BoneAttach/RigPose query. ActorFrame.has_body keeps these real base frames separate from actual M2 model attachment admission; no model, bone or source tag is fabricated.",
+    "Scoped sounds sample positions from actual entity transforms and key their holds/channels by RenderOwner, so an old release cannot stop a same-allocation new entity sound. MissileMiss text uses retained actual entity ownership and the actual attachment or source bbox/base fallback. Ordinary and deferred actual text anchors include the SceneHandle and scene-local generation identity, preserving admitted old-world strings without aliasing new-scene nodes.",
+    "The body base-alpha sampler reads the captured actual entity committed NetEntity display/kind, not descriptor DISPLAYID. A canceled pending record swap cannot redirect an old fading entity to the newly requested row.",
+    "Death/loot direct commands carry source effect id/path and tag 0x13 with key u32::MAX, Hold class, persistent=true. They bypass the kit dispatcher. Unit Relive uses the existing Precast kernel clock (repeat Stand regardless of loop bit); corpse OneShot uses Impact (retain authored loop bit); neither enters State/Hold handover. Force-reap plays actual Decay when attached and authored, otherwise orphans the instance.",
+    "Every stamped field/packet command is queued before the first prepare. That prepare stably sorts Some(at) before None and records inline prefix indices afterward. Reap retains its original presentation debt stamp. Later channel/native suffix queues do not reorder a prepared frame. Unstamped loot dispatch follows prior arrival/current channel routing, before unstamped aura and morph."
+  ],
+  "validation": {
+    "rustfmt": "passed on owned Rust files",
+    "cpu_contracts": [
+      "effects::client::entity_tests::flight_after_release_and_same_allocation_reactivation_keeps_old_actual_entity",
+      "effects::client::entity_tests::release_does_not_rearm_old_aura_and_new_entity_has_independent_occupancy",
+      "effects::client::entity_tests::actual_bodyless_entity_bases_launch_and_steer_without_fabricated_m2_attachments",
+      "native::spell_fx::morph::tests::actual_retained_entity_keeps_prior_swap_and_bodyless_records_rebuild_consumes_once",
+      "client::spell_fx_body::tests::actual_same_allocation_entities_tick_independent_source_nodes_without_rearming_old_fade",
+      "sound::spell_fx::tests::exact_entity_release_never_stops_the_reactivated_same_allocation_sound",
+      "presentation::combat_text::tests::retained_old_world_strings_do_not_cap_reused_node_bits_in_the_next_scene",
+      "myth_core::handles::tests::removed_slot_reuse_cannot_alias_a_retained_generation_identity",
+      "effects::client::tests::direct_loot_clocks_repeat_unit_stand_keep_corpse_loop_bit_and_reap_real_decay"
+    ],
+    "installed_fixture": "Existing installed CEffect/CMissile GPU fixture now uses actual Scene entity handles and real parent/body relationships for its original Human M2 actors. No new asset, account or server fixture is created.",
+    "root_runs_required": [
+      "world CPU, native app CPU and existing installed FX/GPU gates",
+      "actual native lifecycle and source-order fixture after root hooks",
+      "native/Web compilation and final source hash audit"
+    ],
+    "installed_body_fixture": "The existing native locomotion/body Human fixture now binds its existing actual Scene entities through RenderEntityBind, uses prepare_bound/body_frames_bound and the exact entity material bridge, retaining all original freeze/tint/GPU assertions."
+  },
+  "limits": [
+    "This candidate metadata does not claim authenticated original-server acceptance, a measured whole-client FPS change or physical audio-device playback.",
+    "Legacy unbound Owner adapters remain for independent kernel fixtures and legacy numeric text API. Production native commands bind real Scene entities before rendering.",
+    "Canonical melee PendingImpacts and early LevelReceipt/blood actual-entity latching remain separate follow-up boundaries. Direct death/loot producer eligibility and marker collection belong to the independent death_loot module/provenance.",
+    "Prior stage-11 manifests and passed results are historical baseline evidence. This entity-incarnation adaptation requires the root final checks listed above."
+  ],
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
+}

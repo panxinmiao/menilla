@@ -48,7 +48,7 @@
     "crates/menilla-app/src/client/catalogs.rs": "d6323c58d98edf56c3760b38626857ffd781d2cd7fe5f0faeabb8cd29b7d7966",
     "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
     "crates/menilla-app/src/client/gameobject_integration_tests.rs": "6132d9ab0cf856d06ff0e0b7cd109a7566d8832226ac5b7a70d779006de47059",
-    "crates/menilla-app/src/client/gameobjects.rs": "7729b3eed311ccafb2222fe4c729cf8e48d0503bfac7f5455e75ff86388773cf",
+    "crates/menilla-app/src/client/gameobjects.rs": "0df70f39cd343087c7e8f61e3f244283414dc78b4ebfe31a30d9937338aa2e0d",
     "crates/menilla-app/src/client/gameobjects/action.rs": "4984d4f5912920da6b6320622ddd3d7c5574078f288cc44710dde984de1498af",
     "crates/menilla-app/src/client/gameobjects/lock.rs": "c6f1cecbaa6f590bcd21b078166157e70cc833afb4143f0f45842a66352cef1a",
     "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
@@ -74,15 +74,15 @@
     "crates/menilla-app/src/client/merchant/tests.rs": "ead246bbc03eea00407397e4143c44afee83a4087ffeb192398c73fdab48ffe9",
     "crates/menilla-app/src/client/merchant_host.rs": "c87e67bb1ee3b2cd7532f7bca6edf71547dadc73c53813549c934b5efa8c5cf4",
     "crates/menilla-app/src/client/merchant_integration_tests.rs": "e4cc8091b0303c747bd1a9fe43c3a8e28b7a77abef831b609f3c1d3477a739fa",
-    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
+    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
     "crates/menilla-app/src/client/npc_session.rs": "7148969b01a3b3f37400a6922bf586bb7ad15f04223d16cb0b34ca43f6c73444",
     "crates/menilla-app/src/client/npc_text.rs": "08f5a76436a67c470bcb1878b99af9f57ea678d0db1ef6eba12f02e05d01a060",
-    "crates/menilla-app/src/client/relation_host.rs": "ef8b3cb4eb8c494a24a9e0a75077350275a8537ab6bb0d72e4b323a0084fa460",
+    "crates/menilla-app/src/client/relation_host.rs": "ff21d8b634d82d2830b5592d9f123fcea355e60f9b66241f96fe90a614d0951c",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
     "crates/menilla-app/src/client/service_integration_tests.rs": "d74f8ef3d92b8276b2e2a52c4f3def19eaabed812e1b58b871203cef8d7285cf",
     "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20",
     "crates/menilla-app/src/client/spells/ladder.rs": "d6bb46ad2050dafc2cc4ed4fa7e660d8f86fe82d7f3d5b28db13a612487c390c",
-    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca"
+    "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680"
   },
   "owner_manifests": [
     "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
@@ -164,5 +164,16 @@
       "crates/menilla-app/src/client/combat_lane.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/gameobjects.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

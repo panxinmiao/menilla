@@ -1,8 +1,8 @@
 //! Pinned631 body CharProc/pin presentation over canonical units and one aura watcher.
 use super::{
+    NativeSession,
     auras::visual::{self, AuraNodes},
     host::SharedState,
-    NativeSession,
 };
 use benilla_formats::{CharProc, CreatureCatalog};
 use menilla_session::world::ObjectWorld;
@@ -46,14 +46,20 @@ impl UnitBody {
         }
     }
 }
-#[derive(Default)]
-pub(crate) struct SpellBodyState {
-    units: BTreeMap<Owner, UnitBody>,
+pub(crate) struct SpellBodyState<K: Ord = Owner> {
+    units: BTreeMap<K, UnitBody>,
 }
-impl SpellBodyState {
-    fn begin(
+impl<K: Ord> Default for SpellBodyState<K> {
+    fn default() -> Self {
+        Self {
+            units: BTreeMap::new(),
+        }
+    }
+}
+impl<K: Ord> SpellBodyState<K> {
+    pub(crate) fn begin(
         &mut self,
-        owner: Owner,
+        owner: K,
         spell: u32,
         procs: &[CharProc],
         animation: Option<u16>,
@@ -84,13 +90,33 @@ impl SpellBodyState {
             }
         }
     }
-    fn reap(&mut self, owner: Owner, spell: u32, now: f32) {
+    pub(crate) fn reap(&mut self, owner: K, spell: u32, now: f32) {
         if let Some(unit) = self.units.get_mut(&owner) {
             unit.spells.remove(&spell);
             unit.pins.retain(|(held, _)| *held != spell);
             visual::reap(&mut unit.nodes, spell, now);
         }
     }
+    pub(crate) fn retain(&mut self, mut live: impl FnMut(&K) -> bool) {
+        self.units.retain(|owner, _| live(owner));
+    }
+    pub(crate) fn frame_for(
+        &mut self,
+        key: K,
+        owner: Owner,
+        base: f32,
+        now: f32,
+    ) -> SpellBodyFrame {
+        self.units
+            .entry(key)
+            .or_insert_with(|| UnitBody::new(base, now))
+            .frame(owner, base, now)
+    }
+    pub(crate) fn clear(&mut self) {
+        self.units.clear();
+    }
+}
+impl SpellBodyState<Owner> {
     fn frames(
         &mut self,
         objects: &ObjectWorld,
@@ -126,9 +152,6 @@ impl SpellBodyState {
                     .frame(owner, base, now)
             })
             .collect()
-    }
-    pub(crate) fn clear(&mut self) {
-        self.units.clear();
     }
 }
 
@@ -203,6 +226,35 @@ mod tests {
             ty,
             params: [value, 0., 0., 0.],
         }
+    }
+    #[test]
+    fn actual_same_allocation_entities_tick_independent_source_nodes_without_rearming_old_fade() {
+        let mut scene = myth::prelude::Scene::new();
+        let old = OWNER.at_entity(scene.create_node());
+        let new = OWNER.at_entity(scene.create_node());
+        let mut state = SpellBodyState::default();
+        state.begin(
+            old,
+            118,
+            &[proc(14, 0.4), proc(1, 0x8cb9fd as f32), proc(11, 0.)],
+            Some(5),
+            1.,
+            0.,
+        );
+        let old_frame = state.frame_for(old, OWNER, 1., 0.5);
+        let new_frame = state.frame_for(new, OWNER, 1., 0.5);
+        assert!(old_frame.alpha < 1.);
+        assert_eq!(old_frame.tint, Some([0x8c, 0xb9, 0xfd]));
+        assert_eq!(old_frame.animation_rate, Some(0.));
+        assert_eq!(old_frame.animation_pin, Some(5));
+        assert_eq!(new_frame.alpha, 1.);
+        assert_eq!(new_frame.tint, None);
+        assert_eq!(new_frame.animation_rate, None);
+        // The old actual Entity survives packet release; ticking it keeps the
+        // existing ramp's source start instead of installing fresh nodes.
+        assert!((state.frame_for(old, OWNER, 1., 1.).alpha - 0.4).abs() < 0.0001);
+        state.retain(|owner| *owner == new);
+        assert_eq!(state.frame_for(new, OWNER, 1., 1.).alpha, 1.);
     }
     #[test]
     fn batched_procs_keep_alpha_tint_freeze_and_refresh_does_not_restart_the_fade() {

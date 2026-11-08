@@ -16,17 +16,17 @@
     "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
-    "crates/menilla-app/src/client/spell_fx_input.rs": "5fb43d2f29cc201f2d6dbd57cfb2edc54a67c81115bcbae3b93a2eb289155063",
-    "crates/menilla-app/src/native/spell_fx.rs": "690ae2af36c5d49027d07978e1e26d6524220029a61389c9abee1d0c8a1cdea8",
-    "crates/menilla-app/src/native/spell_fx_consequences.rs": "eddb2467e8258ae80362695381d10c7380be7644e88df32c5b61f4e211964c21",
-    "crates/menilla-world/src/effects/client.rs": "9535a5fcc1204eab02c2673621df2a9fecd332aab7a6fcb19e85f9829c9183d9",
-    "crates/menilla-world/src/effects/client/routing.rs": "acbb7598b8ad3ccd12d9fddbf48bae669d5b8616b8d72daedd552f504fd10649",
-    "crates/menilla-world/src/effects/client/chains.rs": "ec6bdece16a4793ff125b8c8df2bd5ee49f2fddbc391b06888b0a8fcd427e3e4",
-    "crates/menilla-world/src/effects/missile.rs": "81b6efa965bc6a815aac5bcf957694e04d356509fb174c30298cfeded38f74d3",
-    "crates/menilla-world/src/effects/client/arrival_tests.rs": "cd9f4d1509c2ff723d9c2af617fcc6964bd1e5bcac8200e61143396eb33a6b13",
-    "crates/menilla-world/src/effects/client/tests.rs": "daa860599ce1c532fb93d47439582f0b7137c9af9207a652b145ad603ab2f3e5",
-    "crates/menilla-world/src/effects/client/gpu_tests.rs": "c16dace0c3859a5c0c59ef42c602583984b491aa2ec9a8ed77bb1a2fdc48ee4b"
+    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
+    "crates/menilla-app/src/client/spell_fx_input.rs": "03d09c6fe0c5911b57350a95fe48a8a66bc37cc5e375efb1dcd17f5370961e33",
+    "crates/menilla-app/src/native/spell_fx.rs": "0b51c61963f211784fc9edff8ef1be234184f16c713050396306c16f1a622eef",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e578f7c1c5b6f68f0463a93df50a2fe02d88002909cf61e84a47775d763d7bcc",
+    "crates/menilla-world/src/effects/client.rs": "b6d86d7e81182acb33232f2dc5b7e27598ad5ac414226684c70bf63959d39ad6",
+    "crates/menilla-world/src/effects/client/routing.rs": "973971b2dd05a5f1ab9ecce2c8ef2a3e25f802badac1c8ea9b11d6ee6f78b1a6",
+    "crates/menilla-world/src/effects/client/chains.rs": "4cfd0cd8914480be30bc1abfd8d45046034ae9c8b7199a448773f679e1f864ba",
+    "crates/menilla-world/src/effects/missile.rs": "7b87de77492fcdcdffbbfaafda84c15e97caa1cb890889817eed85113e189e23",
+    "crates/menilla-world/src/effects/client/arrival_tests.rs": "6adc75f8247163e84c44e2116e5c921fb9b8e2d692727b2cb7c61993d9190a5f",
+    "crates/menilla-world/src/effects/client/tests.rs": "c6d439aba4872402c377f59dc964c3ee90b6364a6425c9e23d3cd8c61bf63e4c",
+    "crates/menilla-world/src/effects/client/gpu_tests.rs": "1159fd5fa4263cf869d5608cb9171790de54ee160b4addd32bbd2d1124b967ae"
   },
   "source_schedule": [
     {
@@ -136,5 +136,23 @@
       "crates/menilla-world/src/effects/missile.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/spell_fx_input.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/effects/client/arrival_tests.rs",
+      "crates/menilla-world/src/effects/client/chains.rs",
+      "crates/menilla-world/src/effects/client/gpu_tests.rs",
+      "crates/menilla-world/src/effects/client/routing.rs",
+      "crates/menilla-world/src/effects/client/tests.rs",
+      "crates/menilla-world/src/effects/missile.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -3,15 +3,15 @@ use super::*;
 #[derive(Clone)]
 pub(super) enum Aim {
     Unit {
-        owner: Owner,
+        owner: RenderOwner,
         miss: Option<u8>,
         reflect: u8,
         outcome: u32,
     },
     Ground {
         at: Vec3,
-        hits: Vec<Owner>,
-        misses: Vec<(Owner, u8)>,
+        hits: Vec<RenderOwner>,
+        misses: Vec<(RenderOwner, u8)>,
     },
 }
 #[derive(Clone)]
@@ -23,7 +23,7 @@ pub(super) struct Volley {
 }
 #[derive(Clone)]
 pub(super) struct Impact {
-    caster: Owner,
+    caster: RenderOwner,
     definition: Arc<SpellVisualDefinition>,
     aim: Aim,
     fitted_speed: f32,
@@ -34,18 +34,18 @@ pub(super) struct Impact {
 #[derive(Clone)]
 pub(super) enum Arrival {
     Unit {
-        owner: Owner,
+        owner: RenderOwner,
         definition: Arc<SpellVisualDefinition>,
         wound: bool,
     },
     Ground {
-        owner: Owner,
+        owner: RenderOwner,
         definition: Arc<SpellVisualDefinition>,
         position: Vec3,
     },
 }
 impl Arrival {
-    pub(super) fn owner(&self) -> Owner {
+    pub(super) fn owner(&self) -> RenderOwner {
         match self {
             Self::Unit { owner, .. } | Self::Ground { owner, .. } => *owner,
         }
@@ -185,7 +185,7 @@ impl ClientSpellEffects {
     pub(super) fn go(
         &mut self,
         go: Go,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         units: &[Unit],
         now: f64,
         effects: &super::super::EffectsRuntime,
@@ -252,7 +252,7 @@ impl ClientSpellEffects {
             go.source
         };
         let per_unit = go.target_mask & 0x802 != 0 && (!points || d.flags & 1 != 0);
-        let dead = |owner: Owner| {
+        let dead = |owner: RenderOwner| {
             units
                 .iter()
                 .find(|u| u.owner == owner)
@@ -317,7 +317,7 @@ impl ClientSpellEffects {
     }
     fn impact(
         &mut self,
-        target: Owner,
+        target: RenderOwner,
         d: Arc<SpellVisualDefinition>,
         wound: bool,
         now: f64,
@@ -374,7 +374,7 @@ impl ClientSpellEffects {
         &mut self,
         volley: Volley,
         from: Vec3,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         now: f64,
         effects: &super::super::EffectsRuntime,
     ) {
@@ -467,7 +467,7 @@ impl ClientSpellEffects {
         id: u64,
         aim: &Aim,
         remaining: f32,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
     ) {
         if let Aim::Unit { owner, outcome, .. } = aim {
             if outcome & (0x10 | 0x40) != 0 {
@@ -490,7 +490,7 @@ impl ClientSpellEffects {
     }
     pub(super) fn advance_flights(
         &mut self,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         units: &[Unit],
         now: f64,
         dt: f32,
@@ -533,30 +533,26 @@ impl ClientSpellEffects {
                 *target = None;
             }
         }
-        let actor_by_guid = |allocation| {
-            actors
-                .iter()
-                .find(|(owner, _)| owner.allocation == allocation)
-                .map(|(o, a)| (*o, a))
-        };
-        let base_position = |allocation| {
+        let base_position = |owner: RenderOwner| {
             units
                 .iter()
-                .find(|u| u.owner.allocation == allocation)
+                .find(|u| u.owner == owner)
                 .map(|u| menilla_assets::wow_to_myth(u.position_wow) - self.origin)
         };
-        let arrivals = self.flights.advance(
+        let inputs = &self.flight_inputs;
+        let arrivals = self.flights.advance_bound(
             dt,
             &|_| None,
-            &|guid| {
-                actor_by_guid(guid)
-                    .map(|(_, a)| [a.world.w_axis.x, a.world.w_axis.z])
-                    .or_else(|| base_position(guid).map(|p| [p.x, p.z]))
+            &|id, _| {
+                let owner = inputs.get(&id)?.1?;
+                actors
+                    .get(&owner)
+                    .map(|a| [a.world.w_axis.x, a.world.w_axis.z])
+                    .or_else(|| base_position(owner).map(|p| [p.x, p.z]))
             },
-            &|guid, tag| {
-                actor_by_guid(guid)
-                    .and_then(|(owner, _)| endpoint(actors, owner, tag))
-                    .or_else(|| base_position(guid))
+            &|id, _, tag| {
+                let owner = inputs.get(&id)?.1?;
+                endpoint(actors, owner, tag).or_else(|| base_position(owner))
             },
         );
         for id in self.flight_inputs.keys() {
@@ -719,7 +715,11 @@ impl ClientSpellEffects {
             .retain(|id, _| self.flights.get(id).is_some());
     }
 }
-fn endpoint(actors: &BTreeMap<Owner, ActorFrame>, owner: Owner, tag: Option<u16>) -> Option<Vec3> {
+fn endpoint(
+    actors: &BTreeMap<RenderOwner, ActorFrame>,
+    owner: RenderOwner,
+    tag: Option<u16>,
+) -> Option<Vec3> {
     let a = actors.get(&owner)?;
     Some(
         tag.and_then(|tag| a.attachments.get(&tag))

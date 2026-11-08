@@ -28,6 +28,7 @@ pub(super) struct SourceState {
     footsteps: Vec<CastAnimationEvent>,
     footplants: Vec<CastAnimationEvent>,
     model_shakes: Vec<CastAnimationEvent>,
+    model_markers: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
     event_scans: u64,
@@ -89,12 +90,24 @@ impl ActorPoseHandle {
             footsteps: vec![],
             footplants: vec![],
             model_shakes: vec![],
+            model_markers: vec![],
             missile: vec![],
             overlays: vec![],
             event_scans: 0,
             event_markers: 0,
         });
         Ok(())
+    }
+
+    /// Source attach seats the global-sequence age without running its later
+    /// driver phase. A fresh body has no active animation or marker crossing.
+    pub fn seed_source_driver_clock(&self, scene_now: f64, alive: bool) {
+        let mut state = self.state.lock().expect("actor pose state poisoned");
+        state.alive = alive;
+        if let Some(source) = &mut state.source_driver {
+            source.anchor.get_or_insert(scene_now);
+            source.time = 0.;
+        }
     }
 
     pub fn source_frame(
@@ -161,6 +174,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_model_markers(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.model_markers)
+    }
     pub(super) fn drain_footplants(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.footplants)
     }
@@ -256,6 +272,10 @@ impl PoseBehavior {
                         marker.instance = *instance;
                     }
                 }
+                // One independent source AnimSoundEvent reader. In particular
+                // $DTH is meaningful after death; accepted-attack/audio gates
+                // below must not swallow it or steal another reader's keys.
+                source.model_markers.extend(markers.iter().cloned());
                 source.sounds.extend(
                     markers
                         .iter()

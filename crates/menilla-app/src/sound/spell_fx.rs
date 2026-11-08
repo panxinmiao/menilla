@@ -2,7 +2,9 @@
 //! Source effect and packet identities are supplied by the caller, never inferred from audio.
 use super::{Bus, ViewerAudio, VoiceId};
 use anyhow::Result;
+#[cfg(test)]
 use menilla_world::effects::client::Owner;
+use menilla_world::effects::client::RenderOwner;
 use myth::prelude::Vec3;
 use std::{collections::BTreeMap, time::Duration};
 
@@ -12,7 +14,7 @@ const AREA_STOP_FADE: Duration = Duration::from_secs(3);
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum SpellSoundInput {
     Play {
-        owner: Owner,
+        owner: RenderOwner,
         spell_id: u32,
         kit_sound: u32,
         cast_hold: bool,
@@ -20,7 +22,7 @@ pub(crate) enum SpellSoundInput {
         position: Option<Vec3>,
     },
     Replay {
-        owner: Owner,
+        owner: RenderOwner,
         spell_id: u32,
         kit_sound: u32,
         cast_hold: bool,
@@ -32,30 +34,30 @@ pub(crate) enum SpellSoundInput {
         kit_sound: u32,
     },
     StopHold {
-        owner: Owner,
+        owner: RenderOwner,
         spell_id: Option<u32>,
     },
     StopKit {
-        owner: Owner,
+        owner: RenderOwner,
         kit_sound: u32,
     },
     StopArea {
-        owner: Owner,
+        owner: RenderOwner,
     },
     Rebuilt {
-        owner: Owner,
+        owner: RenderOwner,
         at: u64,
     },
     Release {
-        owner: Owner,
+        owner: RenderOwner,
         at: u64,
     },
     MoveOwner {
-        owner: Owner,
+        owner: RenderOwner,
         pos: Vec3,
     },
     Despawn {
-        owner: Owner,
+        owner: RenderOwner,
     },
     MissileStart {
         missile: u64,
@@ -81,7 +83,7 @@ struct Hold {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
-    Unit(Owner),
+    Unit(RenderOwner),
     Missile(u64),
 }
 struct Channel {
@@ -94,8 +96,8 @@ struct Channel {
 /// One unit may sound multiple spells; every channel of a kit stops together.
 #[derive(Default)]
 pub(crate) struct SpellSoundState {
-    holds: BTreeMap<Owner, Vec<Hold>>,
-    played_now: Vec<(Owner, u32)>,
+    holds: BTreeMap<RenderOwner, Vec<Hold>>,
+    played_now: Vec<(RenderOwner, u32)>,
     channels: Vec<Channel>,
 }
 impl SpellSoundState {
@@ -104,13 +106,13 @@ impl SpellSoundState {
         self.played_now.clear();
     }
 
-    fn rang(&mut self, owner: Owner, hold: Hold) {
+    fn rang(&mut self, owner: RenderOwner, hold: Hold) {
         let holds = self.holds.entry(owner).or_default();
         holds.retain(|old| old.kit != hold.kit);
         holds.push(hold);
     }
 
-    fn take(&mut self, owner: Owner, mut gone: impl FnMut(&Hold) -> bool) -> Vec<u32> {
+    fn take(&mut self, owner: RenderOwner, mut gone: impl FnMut(&Hold) -> bool) -> Vec<u32> {
         let Some(holds) = self.holds.get_mut(&owner) else {
             return Vec::new();
         };
@@ -128,7 +130,7 @@ impl SpellSoundState {
         kits
     }
 
-    fn stop_hold(&mut self, owner: Owner, spell: Option<u32>) -> Vec<u32> {
+    fn stop_hold(&mut self, owner: RenderOwner, spell: Option<u32>) -> Vec<u32> {
         self.take(owner, |hold| {
             spell.map_or(hold.cast_hold, |spell| spell == hold.spell)
         })
@@ -291,7 +293,7 @@ impl ViewerAudio {
         Ok(())
     }
 
-    fn stop_spell_kit(&mut self, state: &mut SpellSoundState, owner: Owner, kit: u32) {
+    fn stop_spell_kit(&mut self, state: &mut SpellSoundState, owner: RenderOwner, kit: u32) {
         state.channels.retain(|channel| {
             if channel.source == Source::Unit(owner) && channel.kit == kit {
                 self.engine.stop_voice_fade(channel.voice, KIT_STOP_FADE);
@@ -343,10 +345,11 @@ impl ViewerAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
-    const UNIT: Owner = Owner {
+    const UNIT: RenderOwner = (Owner {
         guid: 7,
         allocation: 1,
-    };
+    })
+    .unbound();
     fn hold(spell: u32, kit: u32, cast_hold: bool, at: u64) -> Hold {
         Hold {
             spell,
@@ -374,12 +377,24 @@ mod tests {
     }
 
     #[test]
+    fn exact_entity_release_never_stops_the_reactivated_same_allocation_sound() {
+        let mut scene = myth::prelude::Scene::new();
+        let old = UNIT.logical().at_entity(scene.create_node());
+        let new = UNIT.logical().at_entity(scene.create_node());
+        let mut state = SpellSoundState::default();
+        state.rang(old, hold(133, 20, true, 1));
+        state.rang(new, hold(133, 21, true, 1));
+        assert_eq!(state.take(old, |_| true), [20]);
+        assert_eq!(state.stop_hold(new, Some(133)), [21]);
+    }
+    #[test]
     fn display_release_takes_only_older_loops_and_a_reused_guid_does_not_share_sound_ownership() {
         let mut state = SpellSoundState::default();
-        let replacement = Owner {
+        let replacement = (Owner {
             allocation: 2,
-            ..UNIT
-        };
+            ..UNIT.logical()
+        })
+        .unbound();
         state.rang(UNIT, hold(1459, 10, false, 1));
         state.rang(UNIT, hold(133, 20, true, 3));
         state.rang(replacement, hold(5143, 30, true, 1));

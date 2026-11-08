@@ -1,9 +1,9 @@
 //! Adapted from pinned631. Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::query_cache::QueryCache;
-use benilla_protocol::{messages::ObjectType, ObjectFields, SessionEvent};
+use benilla_protocol::{ObjectFields, SessionEvent, messages::ObjectType};
 use crossbeam_channel::Sender;
 use log::debug;
-use menilla_session::{world::ObjectWorld, ClientCommand};
+use menilla_session::{ClientCommand, world::ObjectWorld};
 pub(crate) mod action;
 pub(crate) mod lock;
 pub(crate) mod npc;
@@ -525,6 +525,16 @@ pub(crate) fn cursor(
     c: &super::ClientCatalogs,
     guid: u64,
 ) -> Option<GoCursor> {
+    cursor_at_distance(s, c, guid, None)
+}
+/// The native hover has already settled the actual entity transforms. Other
+/// press/host callers retain their canonical-pose range through `cursor`.
+pub(crate) fn cursor_at_distance(
+    s: &super::host::SharedState,
+    c: &super::ClientCatalogs,
+    guid: u64,
+    actual_dist_sq: Option<f32>,
+) -> Option<GoCursor> {
     if !pick_policy(s, c, guid)?.1 {
         return None;
     }
@@ -588,13 +598,16 @@ pub(crate) fn cursor(
         _ => None,
     };
     let range = opener.and_then(|id| opener_range(s, c, id));
-    let distance = me
-        .pose()?
-        .position
-        .into_iter()
-        .zip(go.pose()?.position)
-        .map(|(a, b)| (a - b) * (a - b))
-        .sum::<f32>();
+    let distance = actual_dist_sq.or_else(|| {
+        Some(
+            me.pose()?
+                .position
+                .into_iter()
+                .zip(go.pose()?.position)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f32>(),
+        )
+    })?;
     Some(GoCursor {
         stem,
         unable: stem != "PickLock"

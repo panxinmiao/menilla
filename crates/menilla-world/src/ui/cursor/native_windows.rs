@@ -5,17 +5,17 @@
 use super::CursorKind;
 use std::{cell::Cell, collections::BTreeMap, io, marker::PhantomData, rc::Rc};
 use windows_sys::Win32::{
-    Foundation::{GetLastError, SetLastError, HWND, LPARAM, LRESULT, WPARAM},
+    Foundation::{GetLastError, HWND, LPARAM, LRESULT, SetLastError, WPARAM},
     Graphics::Gdi::{
-        CreateBitmap, CreateDIBSection, DeleteObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-        DIB_RGB_COLORS,
+        BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CreateBitmap, CreateDIBSection, DIB_RGB_COLORS,
+        DeleteObject,
     },
     System::Threading::GetCurrentThreadId,
     UI::WindowsAndMessaging::{
-        CallWindowProcW, CreateIconIndirect, DefWindowProcW, DestroyCursor, GetCursor, GetPropW,
-        GetWindowLongPtrW, GetWindowThreadProcessId, LoadCursorW, RemovePropW, SetCursor, SetPropW,
-        SetWindowLongPtrW, GWLP_WNDPROC, HCURSOR, HTCLIENT, ICONINFO, IDC_ARROW, WM_NCDESTROY,
-        WM_SETCURSOR, WNDPROC,
+        CallWindowProcW, CreateIconIndirect, DefWindowProcW, DestroyCursor, GWLP_WNDPROC,
+        GetCursor, GetPropW, GetWindowLongPtrW, GetWindowThreadProcessId, HCURSOR, HTCLIENT,
+        ICONINFO, IDC_ARROW, LoadCursorW, RemovePropW, SetCursor, SetPropW, SetWindowLongPtrW,
+        WM_NCDESTROY, WM_SETCURSOR, WNDPROC,
     },
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -137,6 +137,7 @@ struct HookState {
 pub(super) struct NativeCursors {
     state: Box<HookState>,
     images: BTreeMap<CursorKind, CursorImage>,
+    dynamic: Option<CursorImage>,
     _thread_local: PhantomData<Rc<()>>,
 }
 impl NativeCursors {
@@ -199,6 +200,7 @@ impl NativeCursors {
         Ok(Self {
             state,
             images,
+            dynamic: None,
             _thread_local: PhantomData,
         })
     }
@@ -222,6 +224,33 @@ impl NativeCursors {
 
     pub fn suspend(&self) {
         self.state.enabled.set(false);
+    }
+
+    /// The full stock UI has more modes than the legacy viewer's enum. Keep a
+    /// single owned dynamic image; select the replacement before dropping the
+    /// prior image so Windows never observes a destroyed selected cursor.
+    pub fn select_pixels(&mut self, size: [usize; 2], rgba: &[u8]) -> io::Result<()> {
+        if self.state.hwnd.get().is_null() {
+            return Err(io::Error::other("cursor window was destroyed"));
+        }
+        let image = CursorImage::new(size, rgba)?;
+        self.state.selected.set(image.0);
+        self.state.enabled.set(true);
+        unsafe { SetCursor(image.0) };
+        self.dynamic = Some(image);
+        Ok(())
+    }
+
+    pub fn resume_pixels(&self) {
+        if self.state.hwnd.get().is_null() {
+            return;
+        }
+        if let Some(image) = &self.dynamic {
+            self.state.selected.set(image.0);
+            if !self.state.enabled.replace(true) {
+                unsafe { SetCursor(image.0) };
+            }
+        }
     }
 }
 impl Drop for NativeCursors {
@@ -264,7 +293,12 @@ impl Drop for NativeCursors {
                 }
             }
             let current = GetCursor();
-            if self.images.values().any(|image| image.0 == current) {
+            if self.images.values().any(|image| image.0 == current)
+                || self
+                    .dynamic
+                    .as_ref()
+                    .is_some_and(|image| image.0 == current)
+            {
                 SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
             }
         }
@@ -351,7 +385,7 @@ mod tests {
     #[test]
     fn win32_cursor_resource_has_source_size_hotspot_and_owned_cleanup() {
         use windows_sys::Win32::{
-            Graphics::Gdi::{GetObjectW, BITMAP},
+            Graphics::Gdi::{BITMAP, GetObjectW},
             UI::WindowsAndMessaging::GetIconInfo,
         };
         let rgba = vec![255; 32 * 32 * 4];
@@ -386,8 +420,8 @@ mod tests {
     #[ignore = "creates its own hidden Win32 window and briefly sets/restores the calling thread cursor"]
     fn hidden_window_cursor_hook_survives_winit_reset_and_detaches_on_both_drop_orders() {
         use windows_sys::{
-            core::w,
             Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, SendMessageW},
+            core::w,
         };
         struct HiddenWindow(HWND);
         impl HiddenWindow {
@@ -427,7 +461,7 @@ mod tests {
         let window = HiddenWindow::new();
         let original_proc = unsafe { GetWindowLongPtrW(window.0, GWLP_WNDPROC) };
         let pixels = [(CursorKind::Point, [32, 32], vec![255; 32 * 32 * 4])];
-        let native = NativeCursors::attach(window.0, &pixels).unwrap();
+        let mut native = NativeCursors::attach(window.0, &pixels).unwrap();
         assert_eq!(
             unsafe { GetPropW(window.0, PROPERTY) },
             (&*native.state as *const HookState).cast_mut().cast()
@@ -448,7 +482,34 @@ mod tests {
             );
             assert_eq!(GetCursor(), expected);
         }
+        native
+            .select_pixels([32, 32], &vec![128; 32 * 32 * 4])
+            .unwrap();
+        let first_dynamic = native.dynamic.as_ref().unwrap().0;
+        assert_eq!(unsafe { GetCursor() }, first_dynamic);
+        native
+            .select_pixels([32, 32], &vec![64; 32 * 32 * 4])
+            .unwrap();
+        let final_dynamic = native.dynamic.as_ref().unwrap().0;
+        assert_ne!(
+            first_dynamic, final_dynamic,
+            "replacement is created before the selected old cursor is destroyed"
+        );
+        unsafe {
+            SetCursor(LoadCursorW(std::ptr::null_mut(), IDC_ARROW));
+            SendMessageW(window.0, WM_SETCURSOR, window.0 as usize, HTCLIENT as isize);
+            assert_eq!(
+                GetCursor(),
+                final_dynamic,
+                "the real window hook restores the current full stock mode"
+            );
+        }
         drop(native);
+        assert_ne!(
+            unsafe { GetCursor() },
+            final_dynamic,
+            "drop unselects its dynamic image before DestroyCursor"
+        );
         assert!(unsafe { GetPropW(window.0, PROPERTY) }.is_null());
         assert_eq!(
             unsafe { GetWindowLongPtrW(window.0, GWLP_WNDPROC) },

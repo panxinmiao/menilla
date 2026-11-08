@@ -7,12 +7,12 @@
 use std::collections::HashMap;
 
 use benilla_formats::CreatureCatalog;
-use benilla_protocol::{field, messages::ObjectType, ObjectFields};
+use benilla_protocol::{ObjectFields, field, messages::ObjectType};
 use crossbeam_channel::Sender;
-use menilla_session::{world::ObjectNotice, world::ObjectWorld, ClientCommand};
+use menilla_session::{ClientCommand, world::ObjectNotice, world::ObjectWorld};
 
 use super::{
-    names::{name_update, NameCache, NameDebt},
+    names::{NameCache, NameDebt, name_update},
     query_cache::Ask,
 };
 
@@ -25,6 +25,9 @@ pub(crate) struct NamesWatch {
 }
 
 impl NamesWatch {
+    pub(crate) fn held_record(&self, guid: u64) -> Option<u32> {
+        self.held.get(&guid).copied().flatten()
+    }
     /// Whole-world object teardown; ordinary out-of-range release keeps rows.
     pub(crate) fn clear(&mut self) {
         self.held.clear();

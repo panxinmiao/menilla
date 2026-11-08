@@ -11,7 +11,7 @@
     "crates/benilla-app/src/entities/dest_fx.rs": "401613bf53865c593fd199012f42b88e6c68ab9b60bfda156482d49974a4c9b7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/sound/spell_fx.rs": "d5564a8206fcf8ec6c864d48fbb5a0766bd9f3ecbb8a6ca4e811a7c0992ff104"
+    "crates/menilla-app/src/sound/spell_fx.rs": "d320c2624a8009d2e315a3c45c93beb3c47f6dcd23ab3220a3112e472a5655a5"
   },
   "contracts": {
     "clock": "Caller supplies the original ordered packet stamp; no audio/gameplay clock is created. begin_frame clears only source per-frame owner/kit deduplication.",
@@ -32,5 +32,13 @@
       "crates/menilla-app/src/sound/spell_fx.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/sound/spell_fx.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

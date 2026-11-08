@@ -1,14 +1,16 @@
 //! Behavioral source reader/writer phase proofs, using the actual visual flight.
 use super::*;
 use menilla_assets::spell_visual::{AnimationIntent as I, CharProcDefinition};
-const CASTER: Owner = Owner {
+const CASTER: RenderOwner = (Owner {
     guid: 1,
     allocation: 11,
-};
-const VICTIM: Owner = Owner {
+})
+.unbound();
+const VICTIM: RenderOwner = (Owner {
     guid: 2,
     allocation: 22,
-};
+})
+.unbound();
 fn definition() -> Arc<SpellVisualDefinition> {
     Arc::new(SpellVisualDefinition {
         spell_id: 133,
@@ -81,7 +83,7 @@ fn units() -> Vec<Unit> {
         })
         .collect()
 }
-fn actors() -> BTreeMap<Owner, ActorFrame> {
+fn actors() -> BTreeMap<RenderOwner, ActorFrame> {
     let mut scene = Scene::new();
     [CASTER, VICTIM]
         .into_iter()
@@ -94,6 +96,7 @@ fn actors() -> BTreeMap<Owner, ActorFrame> {
             (
                 owner,
                 ActorFrame {
+                    has_body: true,
                     root: scene.create_node(),
                     world: Mat4::from_translation(at),
                     parent: None,
@@ -143,9 +146,11 @@ fn actual_arrival_hands_all_presentation_to_next_prepare_then_models_to_cut_tail
     r.advance_flights(&actors(), &units(), 1., 1., &effects);
     assert!(r.flights.is_empty());
     let actual = r.take_consequences();
-    assert!(actual
-        .iter()
-        .any(|e| matches!(e, Consequence::MissileStop { .. })));
+    assert!(
+        actual
+            .iter()
+            .any(|e| matches!(e, Consequence::MissileStop { .. }))
+    );
     assert!(actual.iter().all(|e| matches!(
         e,
         Consequence::MissileMove { .. } | Consequence::MissileStop { .. }
@@ -183,9 +188,11 @@ fn actual_arrival_hands_all_presentation_to_next_prepare_then_models_to_cut_tail
             .count(),
         2
     );
-    assert!(edges
-        .iter()
-        .any(|e| matches!(e, Consequence::Shake { group: 80, .. })));
+    assert!(
+        edges
+            .iter()
+            .any(|e| matches!(e, Consequence::Shake { group: 80, .. }))
+    );
     assert_eq!(r.trails.stats()["arms"], 1);
     assert_eq!(r.chains.plays.len(), 1);
     r.chains.reap(VICTIM, None);
@@ -228,7 +235,7 @@ fn arrival_owner_release_cut_and_guid_reuse_cancel_but_departed_caster_spares_li
         match mode {
             0 => r.clear(),
             1 => r.queue(Command::Release(VICTIM)),
-            2 => live[1].owner.allocation += 1,
+            2 => live[1].owner.owner.allocation += 1,
             3 => r.queue(Command::ReleaseGuid {
                 guid: VICTIM.guid,
                 allocation: Some(VICTIM.allocation),
@@ -260,9 +267,11 @@ fn actual_ground_arrival_defers_sound_shake_and_hit_in_fifo_without_wound() {
     r.take_consequences();
     r.advance_flights(&actors(), &units(), 1., 1., &effects);
     let actual = r.take_consequences();
-    assert!(actual
-        .iter()
-        .any(|e| matches!(e, Consequence::MissileStop { .. })));
+    assert!(
+        actual
+            .iter()
+            .any(|e| matches!(e, Consequence::MissileStop { .. }))
+    );
     assert!(actual.iter().all(|e| matches!(
         e,
         Consequence::MissileMove { .. } | Consequence::MissileStop { .. }
@@ -328,10 +337,11 @@ fn instant_hit_stays_in_this_frame_and_retains_go_packet_place() {
     let g = go(Arc::new(d));
     r.queue(Command::Go(g.clone()));
     r.prepare_at(&units(), 1.);
-    assert!(r
-        .take_consequences()
-        .iter()
-        .any(|e| matches!(e, Consequence::Wound(VICTIM))));
+    assert!(
+        r.take_consequences()
+            .iter()
+            .any(|e| matches!(e, Consequence::Wound(VICTIM)))
+    );
     r.go(
         g,
         &actors(),
@@ -342,10 +352,11 @@ fn instant_hit_stays_in_this_frame_and_retains_go_packet_place() {
     );
     assert!(r.arrivals.is_empty() && r.arrival_tail.is_empty());
     assert_eq!(r.instances.len(), 1);
-    assert!(r
-        .take_consequences()
-        .iter()
-        .any(|e| matches!(e, Consequence::KitSound { at: Some(10), .. })));
+    assert!(
+        r.take_consequences()
+            .iter()
+            .any(|e| matches!(e, Consequence::KitSound { at: Some(10), .. }))
+    );
 }
 
 #[test]
@@ -547,12 +558,16 @@ fn reflection_and_miss_stay_on_actual_tick_even_when_live_caster_body_is_pending
     frames.remove(&CASTER);
     r.advance_flights(&frames, &units(), 1., 1., &effects);
     let actual = r.take_consequences();
-    assert!(actual
-        .iter()
-        .any(|e| matches!(e, Consequence::MissileStop { .. })));
-    assert!(actual
-        .iter()
-        .any(|e| matches!(e, Consequence::Miss { code: 11, .. })));
+    assert!(
+        actual
+            .iter()
+            .any(|e| matches!(e, Consequence::MissileStop { .. }))
+    );
+    assert!(
+        actual
+            .iter()
+            .any(|e| matches!(e, Consequence::Miss { code: 11, .. }))
+    );
     assert!(
         !r.flights.is_empty(),
         "reflection retains its actual missile identity and base endpoint without a model root"
@@ -592,10 +607,11 @@ fn ground_subject_cancel_preserves_its_independent_live_hit_and_late_release_cle
     r.take_consequences();
     r.queue(Command::Release(CASTER));
     r.prepare_at(&units(), 2.);
-    assert!(r
-        .take_consequences()
-        .iter()
-        .all(|e| !matches!(e, Consequence::ArrivalSoundAt { .. })));
+    assert!(
+        r.take_consequences()
+            .iter()
+            .all(|e| !matches!(e, Consequence::ArrivalSoundAt { .. }))
+    );
     assert!(matches!(
         r.arrival_tail.as_slice(),
         [routing::Arrival::Unit { owner: VICTIM, .. }]

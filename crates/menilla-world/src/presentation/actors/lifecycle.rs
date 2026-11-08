@@ -1,0 +1,664 @@
+//! Pinned net::objects::tear_down and model_fade::DespawnFade on real scene nodes.
+//! No descriptor table or logical object allocation is owned here.
+use super::*;
+use crate::{WorldView, runtime::source_creature_animation::CreatureFrame};
+use anyhow::{Context, Result, ensure};
+use menilla_assets::source_creature_animation::{MovementState, Wielded};
+
+#[derive(Clone, Copy, Debug)]
+pub struct ActorEntity {
+    pub entity: NodeHandle,
+    pub kind: EntityKind,
+    pub owner: Option<crate::effects::client::Owner>,
+    pub body: Option<NodeHandle>,
+    pub retiring: bool,
+}
+
+/// Source movement component output for an already existing retiring Entity.
+/// The component owner supplies its actual kernel result, never a replacement
+/// trajectory or a copy of the canonical ObjectWorld registry.
+pub struct RetiredActorFrame {
+    pub entity: NodeHandle,
+    pub position_wow: [f32; 3],
+    pub rotation: Quat,
+    pub movement: MovementState,
+    pub walk_speed: f32,
+    pub facing: Option<ActorFacingFrame>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DriverFacts {
+    pub guid: u64,
+    pub movement: MovementState,
+    pub walk_speed: f32,
+    pub dead: bool,
+    pub engaged: bool,
+    pub looting: bool,
+    pub wielded: Wielded,
+    pub cast_hold: Option<u16>,
+}
+impl DriverFacts {
+    pub(super) fn refresh_descriptor(
+        &mut self,
+        input: ActorInput<'_>,
+        items: &BTreeMap<u32, VirtualItem>,
+    ) {
+        self.dead = input.fields.unit_is_dead();
+        self.movement.stand_state = input.fields.unit_stand_state();
+        self.movement.stealthed = input.fields.unit_is_stealthed();
+        let item = |slot: u8| {
+            if input.kind == EntityKind::Player {
+                input
+                    .fields
+                    .player_visible_item_entry([15, 16, 17][usize::from(slot)])
+                    .and_then(|entry| items.get(&entry))
+                    .copied()
+                    .unwrap_or_default()
+            } else {
+                source::virtual_item(input.fields, slot)
+            }
+        };
+        self.wielded = Wielded {
+            main: item(0).class.zip(item(0).subclass),
+            off: item(1).class.zip(item(1).subclass),
+            ranged: item(2).class.zip(item(2).subclass),
+            disarmed: input.fields.unit_flags() & 0x200000 != 0,
+        };
+    }
+}
+pub(super) struct RetiredActor {
+    pub actor: ActorState,
+    fade: Option<crate::runtime::wow_material_animation::DespawnInputs>,
+    started: Option<f64>,
+}
+
+/// Ephemeral driver messages for one actual Entity. The previous missile
+/// reader precedes this frame's packet requests even when the handoff itself
+/// was received first. These queues own no object or animation clock.
+#[derive(Default)]
+pub(super) struct EntityIntents {
+    prior: Vec<EntityIntent>,
+    combat: Vec<ActorCombatFrame>,
+    tail: Vec<EntityIntent>,
+    pub(super) aura: Option<(Option<u16>, Option<f32>, Option<u16>)>,
+}
+enum EntityIntent {
+    Kit(menilla_assets::spell_visual::AnimationIntent),
+    Request(menilla_assets::source_creature_animation::Request),
+}
+impl EntityIntents {
+    fn flush(
+        &mut self,
+        driver: &mut crate::runtime::source_creature_animation::SourceCreatureAnimation,
+    ) {
+        // Set the current pin/rate before wound dispatch, but preserve the
+        // source ordering of stage-2 recomputes instead of clearing a prior
+        // arrival's request with an absent current recompute.
+        let rate_node = self.aura.as_ref().map(|(_, rate, _)| rate.is_some());
+        let aura_recompute = self.aura.take().and_then(|(pin, rate, recompute)| {
+            driver.set_aura_state(pin, rate, None);
+            recompute
+        });
+        let queue_request =
+            |driver: &mut crate::runtime::source_creature_animation::SourceCreatureAnimation,
+             mut request| {
+                if let (
+                    Some(rate_node),
+                    menilla_assets::source_creature_animation::Request::Wound(wound),
+                ) = (rate_node, &mut request)
+                {
+                    wound.proc11_rate_node = rate_node;
+                }
+                driver.queue_request(request);
+            };
+        let queue =
+            |driver: &mut crate::runtime::source_creature_animation::SourceCreatureAnimation,
+             intent| match intent {
+                EntityIntent::Kit(intent) => driver.queue_kit_intent(intent),
+                EntityIntent::Request(request) => queue_request(driver, request),
+            };
+        for intent in self.prior.drain(..) {
+            queue(driver, intent);
+        }
+        for frame in self.combat.drain(..) {
+            for request in frame.requests {
+                queue_request(driver, request);
+            }
+            if let Some(anim) = frame.aura_recompute {
+                driver.queue_kit_intent(menilla_assets::spell_visual::AnimationIntent::Recompute(
+                    anim,
+                ));
+            }
+        }
+        if let Some(anim) = aura_recompute {
+            driver.queue_kit_intent(menilla_assets::spell_visual::AnimationIntent::Recompute(
+                anim,
+            ));
+        }
+        for intent in self.tail.drain(..) {
+            queue(driver, intent);
+        }
+    }
+}
+
+impl ActorState {
+    pub(super) fn unpublished(
+        entity: NodeHandle,
+        body_seat: NodeHandle,
+        input: ActorInput<'_>,
+    ) -> Self {
+        Self {
+            entity,
+            body_seat,
+            owner: None,
+            publish_ready: false,
+            kind: input.kind,
+            display: Some(source::display(input)),
+            display_seeded: false,
+            records: None,
+            pending_display: false,
+            pending_display_row: None,
+            pending_attach: false,
+            model_key: None,
+            root: None,
+            status: ActorStatus::NoDisplay,
+            scale: ScaleEase::new(source::scale(input)),
+            driver: None,
+            pose: None,
+            decoded: None,
+            locomotion: locomotion::Locomotion::new(input.orientation),
+            lod: Default::default(),
+            last_frame: None,
+            retired_store: None,
+            entity_intents: Default::default(),
+        }
+    }
+}
+impl WorldView {
+    pub fn client_actor_scene_handle(&self) -> myth::assets::SceneHandle {
+        self.scene_handle
+    }
+    /// Source Landing::New creates an actual entity before its notify bridge.
+    /// It has no M2 until CreateHook/ReactivatedEnd, exactly like the old API.
+    pub fn begin_client_actor_entity(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        owner: crate::effects::client::Owner,
+    ) -> Result<NodeHandle> {
+        if let Some(actor) = self.client_actors.actors.get(&input.guid) {
+            let entity = actor.entity;
+            self.client_actors
+                .actors
+                .get_mut(&input.guid)
+                .unwrap()
+                .owner = Some(owner);
+            return Ok(entity);
+        }
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        let entity = scene.create_node_with_name("source-net-entity");
+        scene.push_root_node(entity);
+        let body_seat = scene.create_node_with_name("source-unit-display-facing");
+        scene.attach(body_seat, entity);
+        scene
+            .edit_node(entity)
+            .set_position_vec(menilla_assets::wow_to_myth(input.position_wow) - self.origin)
+            .set_rotation(super::world::actor_rotation(input))
+            .set_scale(source::scale(input));
+        let mut actor = ActorState::unpublished(entity, body_seat, input);
+        actor.owner = Some(owner);
+        self.client_actors.entity_index.insert(entity, input.guid);
+        self.client_actors.actors.insert(input.guid, actor);
+        Ok(entity)
+    }
+    pub fn client_actor_entity(&self, guid: u64) -> Option<NodeHandle> {
+        self.client_actors.actors.get(&guid).map(|a| a.entity)
+    }
+    /// Native source NetEntity metadata at Landing::New. The original Kept
+    /// row is authoritative here; a later raw DISPLAYID is a different word.
+    pub fn seed_client_actor_display(&mut self, guid: u64, display: Option<u32>) {
+        if let Some(actor) = self
+            .client_actors
+            .actors
+            .get_mut(&guid)
+            .filter(|a| !a.publish_ready && !a.display_seeded)
+        {
+            actor.display = display;
+            actor.display_seeded = true;
+        }
+    }
+    /// Derived HeldDisplay snapshot supplied by the unique NamesWatch owner
+    /// after the new actual entity is bound, before its later slot-3 watch.
+    pub fn seed_client_actor_display_records(&mut self, guid: u64, records: Option<u32>) {
+        if let Some(actor) = self
+            .client_actors
+            .actors
+            .get_mut(&guid)
+            .filter(|a| !a.publish_ready)
+        {
+            actor.records = records;
+        }
+    }
+    pub fn client_actor_committed_displays(
+        &self,
+    ) -> Vec<(crate::effects::client::Owner, Option<u32>)> {
+        self.client_actors
+            .actors
+            .values()
+            .filter(|a| matches!(a.kind, EntityKind::Unit | EntityKind::Player))
+            .filter_map(|a| a.owner.map(|o| (o, a.display)))
+            .collect()
+    }
+    pub fn client_actor_live_entity(&self, guid: u64) -> Option<ActorEntity> {
+        let a = self.client_actors.actors.get(&guid)?;
+        Some(ActorEntity {
+            entity: a.entity,
+            kind: a.kind,
+            owner: a.owner,
+            body: a.root,
+            retiring: false,
+        })
+    }
+    pub fn client_actor_entity_for_owner(
+        &self,
+        owner: crate::effects::client::Owner,
+    ) -> Option<NodeHandle> {
+        let actor = self.client_actors.actors.get(&owner.guid)?;
+        actor
+            .owner
+            .filter(|o| o.guid == owner.guid && o.allocation == owner.allocation)?;
+        Some(actor.entity)
+    }
+    pub fn client_actor_root_for_owner(
+        &self,
+        owner: crate::effects::client::Owner,
+    ) -> Option<NodeHandle> {
+        let actor = self.client_actors.actors.get(&owner.guid)?;
+        actor
+            .owner
+            .filter(|bound| bound.guid == owner.guid && bound.allocation == owner.allocation)?;
+        actor.root
+    }
+    pub fn client_actor_entities(&self) -> Vec<ActorEntity> {
+        self.client_actors
+            .actors
+            .values()
+            .map(|a| ActorEntity {
+                entity: a.entity,
+                kind: a.kind,
+                owner: a.owner,
+                body: a.root,
+                retiring: false,
+            })
+            .chain(self.client_actors.retired.values().map(|r| ActorEntity {
+                entity: r.actor.entity,
+                kind: r.actor.kind,
+                owner: r.actor.owner,
+                body: r.actor.root,
+                retiring: true,
+            }))
+            .collect()
+    }
+    pub(super) fn actor_entity(&self, entity: NodeHandle) -> Option<&ActorState> {
+        if let Some(retired) = self.client_actors.retired.get(&entity) {
+            return Some(&retired.actor);
+        }
+        self.client_actors
+            .entity_index
+            .get(&entity)
+            .and_then(|g| self.client_actors.actors.get(g))
+    }
+    pub(super) fn actor_entity_mut(&mut self, entity: NodeHandle) -> Option<&mut ActorState> {
+        if let Some(guid) = self.client_actors.entity_index.get(&entity) {
+            return self.client_actors.actors.get_mut(guid);
+        }
+        self.client_actors
+            .retired
+            .get_mut(&entity)
+            .map(|r| &mut r.actor)
+    }
+    pub fn client_actor_entity_world(
+        &self,
+        engine: &Engine,
+        entity: NodeHandle,
+    ) -> Option<Affine3A> {
+        self.actor_entity(entity)?;
+        crate::runtime::source_visibility::live_world(
+            engine.scene_manager.get_scene(self.scene_handle)?,
+            entity,
+        )
+    }
+    pub fn client_actor_entity_facing(&self, entity: NodeHandle) -> Option<ActorFacingFrame> {
+        self.actor_entity(entity)?.lod.facts
+    }
+    pub fn client_actor_retired_store(&self, entity: NodeHandle) -> Option<&ObjectFields> {
+        self.actor_entity(entity)?.retired_store.as_deref()
+    }
+    /// The original source Entity keeps a read-only ObjectStore while Kept
+    /// owns its logical copy. This data never answers a GUID/token lookup.
+    pub fn bind_retiring_actor_store(
+        &mut self,
+        engine: &mut Engine,
+        entity: NodeHandle,
+        fields: std::sync::Arc<ObjectFields>,
+        position_wow: [f32; 3],
+        orientation: f32,
+        movement: MovementState,
+        walk_speed: f32,
+    ) -> Result<()> {
+        let items = &self.client_actors.items;
+        let Some(guid) = self.client_actors.entity_index.get(&entity).copied() else {
+            return Ok(());
+        };
+        let Some(actor) = self.client_actors.actors.get_mut(&guid) else {
+            return Ok(());
+        };
+        let input = ActorInput {
+            guid,
+            kind: actor.kind,
+            fields: &fields,
+            position_wow,
+            orientation,
+        };
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("retiring actor scene removed")?;
+        scene
+            .edit_node(entity)
+            .set_position_vec(menilla_assets::wow_to_myth(position_wow) - self.origin)
+            .set_rotation(super::world::actor_rotation(input));
+        let mut facts = actor.last_frame.unwrap_or(DriverFacts {
+            guid,
+            movement,
+            walk_speed,
+            dead: false,
+            engaged: false,
+            looting: false,
+            wielded: Wielded::default(),
+            cast_hold: None,
+        });
+        facts.movement = movement;
+        facts.walk_speed = walk_speed;
+        facts.refresh_descriptor(input, items);
+        actor.last_frame = Some(facts);
+        actor.retired_store = Some(fields);
+        Ok(())
+    }
+    /// Logical unindexing ends picking/packet addressing immediately; move the
+    /// existing actor, driver and M2 into its real entity's teardown lifetime.
+    pub fn retire_client_actor(&mut self, _engine: &mut Engine, guid: u64) -> bool {
+        self.client_actors.errors.remove(&guid);
+        let Some(mut actor) = self.client_actors.actors.remove(&guid) else {
+            return false;
+        };
+        self.client_actors.entity_index.remove(&actor.entity);
+        actor.pending_display = false; // refresh_live_display excludes DespawnFade.
+        actor.pending_display_row = None;
+        actor.pending_attach = false;
+        if actor.kind == EntityKind::GameObject {
+            self.note_go_collision_change(guid, "remove");
+        }
+        self.client_actors.retired.insert(
+            actor.entity,
+            RetiredActor {
+                actor,
+                fade: None,
+                started: None,
+            },
+        );
+        true
+    }
+    /// Fade arming reads the existing published parts, not a guessed alpha.
+    /// The one material writer samples the source smoothstep; actual removal
+    /// releases descendant poses, effects, cards and material registries once.
+    pub fn update_retired_client_actors(&mut self, engine: &mut Engine) -> Result<()> {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("retired actor scene removed")?;
+        self.client_actors.retired.retain(|&entity, retired| {
+            if scene.node(entity).is_none() {
+                return false;
+            }
+            if retired.started.is_none() {
+                retired.fade = retired.actor.root.and_then(|root| {
+                    crate::runtime::wow_material_animation::arm_despawn(scene, root, self.seconds)
+                });
+                if retired.fade.is_none() {
+                    scene.remove_node(entity);
+                    return false;
+                }
+                retired.started = Some(self.seconds);
+            }
+            if self.seconds - retired.started.unwrap() >= 2. {
+                scene.remove_node(entity);
+                return false;
+            }
+            true
+        });
+        // Arm every newly retiring lease before taking the one frame snapshot.
+        // Constant leases remain disabled; their existing room writer consumes
+        // an absolute authored-alpha × source-ramp result rather than feeding
+        // its last uniform back into the next frame.
+        let constant_alphas = if self.client_actors.retired.is_empty() {
+            Default::default()
+        } else {
+            menilla_assets::source_despawn_constant_alphas(scene, self.seconds)
+        };
+        for retired in self.client_actors.retired.values() {
+            if let Some(root) = retired.actor.root {
+                let fade = retired.fade.as_ref().unwrap();
+                self.rooms.set_actor_despawn_alpha(
+                    root,
+                    fade.model_alpha(self.seconds),
+                    &fade.nodes,
+                    &constant_alphas,
+                );
+            }
+        }
+        Ok(())
+    }
+    /// Current-reader intents target their actual source Entity. The real
+    /// retiring driver consumes them after the prior missile reader.
+    pub fn queue_client_actor_entity_intent(
+        &mut self,
+        entity: NodeHandle,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        actor.entity_intents.tail.push(EntityIntent::Kit(intent));
+        true
+    }
+    /// Preserve FIFO within the prior missile reader without prepending each
+    /// individual intent in reverse order to the current-reader requests.
+    pub fn queue_client_actor_entity_prior_intent(
+        &mut self,
+        entity: NodeHandle,
+        intent: menilla_assets::spell_visual::AnimationIntent,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        actor.entity_intents.prior.push(EntityIntent::Kit(intent));
+        true
+    }
+    pub fn queue_client_actor_entity_request(
+        &mut self,
+        entity: NodeHandle,
+        request: menilla_assets::source_creature_animation::Request,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        actor
+            .entity_intents
+            .tail
+            .push(EntityIntent::Request(request));
+        true
+    }
+    pub fn queue_client_actor_entity_prior_request(
+        &mut self,
+        entity: NodeHandle,
+        request: menilla_assets::source_creature_animation::Request,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        actor
+            .entity_intents
+            .prior
+            .push(EntityIntent::Request(request));
+        true
+    }
+    pub fn queue_client_actor_entity_combat(
+        &mut self,
+        entity: NodeHandle,
+        frame: ActorCombatFrame,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        if let Some(facts) = &mut actor.last_frame {
+            facts.cast_hold = frame.cast_hold;
+        }
+        actor.entity_intents.combat.push(frame);
+        true
+    }
+    /// Original Entity components sampled immediately before logical unindex.
+    /// These may have changed since the preceding actual driver pass.
+    pub fn set_client_actor_entity_retiring_facts(
+        &mut self,
+        entity: NodeHandle,
+        engaged: bool,
+        looting: bool,
+    ) {
+        if let Some(facts) = self
+            .actor_entity_mut(entity)
+            .and_then(|actor| actor.last_frame.as_mut())
+        {
+            facts.engaged = engaged;
+            facts.looting = looting;
+        }
+    }
+    /// Before the single Engine update. Source old Entity drivers continue;
+    /// motion frames come only from their transferred source components.
+    pub fn animate_retired_client_actors(
+        &mut self,
+        engine: &mut Engine,
+        dt: f32,
+        frames: &[RetiredActorFrame],
+    ) -> Result<()> {
+        ensure!(dt.is_finite() && dt >= 0., "invalid retired actor delta");
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("retired actor scene removed")?;
+        for retired in self.client_actors.retired.values_mut() {
+            let actor = &mut retired.actor;
+            let Some(mut facts) = actor.last_frame else {
+                continue;
+            };
+            if let Some(frame) = frames.iter().find(|f| f.entity == actor.entity) {
+                scene
+                    .edit_node(actor.entity)
+                    .set_position_vec(menilla_assets::wow_to_myth(frame.position_wow) - self.origin)
+                    .set_rotation(frame.rotation);
+                facts.movement = frame.movement;
+                facts.walk_speed = frame.walk_speed;
+                if let (Some(facing), Some(fields)) = (frame.facing, actor.retired_store.as_deref())
+                {
+                    actor.lod.facts = Some(facing);
+                    let (yaw, _, _) = frame.rotation.to_euler(EulerRot::YXZ);
+                    let input = ActorInput {
+                        guid: facts.guid,
+                        kind: actor.kind,
+                        fields,
+                        position_wow: frame.position_wow,
+                        orientation: yaw,
+                    };
+                    let report = actor.locomotion.update(input, facing, facts.movement, dt);
+                    facts.movement.flags = report.animation_flags;
+                    if let Some(step) = report.facing_step.filter(|_| {
+                        facts.movement.flags
+                            & menilla_assets::source_creature_animation::move_flags::ANY_MOVE
+                            == 0
+                            && !facts.engaged
+                            && facts.cast_hold.is_none()
+                    }) {
+                        facts.movement.flags |= if step > 0. {
+                            menilla_assets::source_creature_animation::move_flags::TURN_LEFT
+                        } else {
+                            menilla_assets::source_creature_animation::move_flags::TURN_RIGHT
+                        };
+                    }
+                    scene
+                        .edit_node(actor.body_seat)
+                        .set_rotation(if facing.has_spline {
+                            Quat::IDENTITY
+                        } else {
+                            frame.rotation.conjugate()
+                                * super::locomotion::rotation(
+                                    &report,
+                                    facts.movement.flags,
+                                    facing.pitch,
+                                )
+                        });
+                    if let Some(pose) = &actor.pose {
+                        pose.set_source_body_twist(
+                            report.yaw_gap,
+                            fields.unit_mount_display_id() != 0,
+                        );
+                    }
+                }
+                actor.last_frame = Some(facts);
+            }
+            let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
+                continue;
+            };
+            actor.entity_intents.flush(driver);
+            driver.set_source_time(self.seconds as f32);
+            let update = driver.sync(
+                scene,
+                CreatureFrame {
+                    entity: facts.guid,
+                    movement: facts.movement,
+                    model_scale: actor.scale.sample(),
+                    walk_speed: facts.walk_speed,
+                    dead: facts.dead,
+                    engaged: facts.engaged,
+                    looting: facts.looting,
+                    wielded: facts.wielded,
+                    cast_hold: facts.cast_hold,
+                    melee_tick: None,
+                    melee_request: false,
+                    cast_request: None,
+                    dt,
+                },
+                &mut self.client_actors.rng,
+            )?;
+            pose.source_frame(&update, dt, self.seconds, !facts.dead, false, None);
+        }
+        Ok(())
+    }
+}

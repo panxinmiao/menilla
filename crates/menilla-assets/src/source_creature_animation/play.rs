@@ -3,14 +3,14 @@
 
 use std::time::Duration;
 
+use super::backend::AnimationPlayer;
 use super::backend::AnimationTransitions;
 use super::backend::RepeatAnimation;
-use super::backend::AnimationPlayer;
 use super::{ModelAnimations, ModelClip as AnimClip};
 use benilla_formats::AnimDataCatalog;
 
-use super::select::{self, jump_land_pick, Mode, Special};
-use super::{find_resolved, AnimDriver};
+use super::select::{self, Mode, Special, jump_land_pick};
+use super::{AnimDriver, find_resolved};
 
 /// The base-animation lock, the reference's `[unit+0xd58] & 0xc0000`: while it is held,
 /// `CGUnit::PlayAnimation 0x5fe2f0` returns at once (`0x5fe3a1 jne 0x5fec29`), so a stun's
@@ -89,8 +89,6 @@ pub(crate) fn play_clip(
     lock.took(c.anim_id);
     true
 }
-
-
 
 fn arm(
     tr: &mut AnimationTransitions,

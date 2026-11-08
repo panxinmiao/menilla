@@ -20,16 +20,16 @@
   "adapted_sha256_lf": {
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
-    "crates/menilla-assets/src/model_runtime.rs": "526fb5cc19319b5faa139576e2ad9de60dfae6e9f9e9c8ce94127e376e48859d",
-    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
+    "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
+    "crates/menilla-world/src/presentation/actors.rs": "b576e6be184680b17598ab5c797b34669535480c75c6b2942ef6dbccccb307ba",
     "crates/menilla-world/src/presentation/actors/source.rs": "cd71bb16ae73772ba4ae0fb71e8df278ff91f66e22c81a2b34cc051c59f2904c",
-    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
+    "crates/menilla-world/src/presentation/actors/world.rs": "2c27983753d845941c4b9e60952e7413474249590a99d5d4dec6096877a820dd",
     "crates/menilla-world/src/presentation/actors/collision.rs": "dafe139959a455abfbbddda53157f33c2bba8a115e0a7e501360bad1acce2f1e",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
-    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "f4f3e2ffde0a8cf24be1959be3f8fcc56a33e81b5c62a1b189e7baa32eb90c82",
-    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d",
-    "crates/menilla-world/src/lib.rs": "101d59a07768c607499dd93c9c1fb5cebc8631b92aec4ad7fa9328671c9a8f3d",
-    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "092a82096a979e59d5824366c0091109f59ff755bd9cc56f2dc270b7c7ea1b58",
+    "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "263035e565478c20ef3d8d8f23dd01720e71c61dd1595c9d7983a89a28f0062c",
+    "crates/menilla-world/src/interior.rs": "fdb9d833b08a13b6c2996ee591d4afaadd57fce9ed6f547cb817bfe5cbf93681",
+    "crates/menilla-world/src/lib.rs": "3a60fc0d70ec617912c674a879e3dfaa6b2700b85e70fe0a02a14d97e8b237b2",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "d0881fb8deb89b00a974e674470733631ce9d18f77589d45dcca29644721af47",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
   },
   "ownership": "ObjectWorld owns descriptors, simulation, transport and spline clocks. This adapter borrows those facts at each source synchronous notice.",
@@ -141,5 +141,19 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/model_runtime.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/gpu_tests.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -2,20 +2,21 @@
 //! The scene borrow ends with this OS record; no raw engine pointer or cached
 //! hover is substituted for the source press-time trace.
 use super::{
-    host::SharedState, relations, selection, selection_click, spell_facts::ActualFacts,
-    spells::targeting::UnitBindFacts, ClientCatalogs, ClientHost,
+    ClientCatalogs, ClientHost, host::SharedState, relations, selection, selection_click,
+    spell_facts::ActualFacts, spells::targeting::UnitBindFacts,
 };
 use benilla_protocol::EntityKind;
 use benilla_ui::script::*;
 use menilla_session::world::ObjectBody;
 use menilla_world::{
+    WorldView,
     presentation::actors::picking::{ClientPickFacts, ClientPicking, ClientProjection},
     runtime::source_picking::{PickKey, PickKind, PickOutcome, PickRay},
-    WorldView,
 };
 use myth::prelude::Engine;
 pub(crate) use selection_click::ClickContext;
 use std::rc::Rc;
+pub(crate) mod pointer;
 
 impl selection::TabProjection for ClientProjection {
     fn viewport(&self) -> Option<[f32; 2]> {

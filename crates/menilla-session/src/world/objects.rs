@@ -1,7 +1,7 @@
 //! Descriptor/lifetime portion of source net/objects/update.rs. The live and
 //! released tables are canonical; a render entity is not the object's identity.
 use benilla_protocol::messages::ObjectType;
-use benilla_protocol::{guid, EntityKind, NotifyBlock, ObjectFields, SessionEvent};
+use benilla_protocol::{EntityKind, NotifyBlock, ObjectFields, SessionEvent, guid};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -11,6 +11,9 @@ pub enum ObjectBody {
     /// alongside the current authoritative pose; no render transform is guessed.
     World {
         kind: EntityKind,
+        /// Source NetEntity's committed display, distinct from the raw
+        /// descriptor and original create; Kept preserves this value.
+        display_id: Option<u32>,
         position: [f32; 3],
         orientation: f32,
         create: Box<SessionEvent>,
@@ -128,6 +131,7 @@ pub struct ObjectWorld {
     pub(super) motion_origin: std::time::Instant,
     pub(super) move_tick: Option<f64>,
     pub(super) motion_effects: Vec<super::motion::MotionEffect>,
+    deactivated_motion: Vec<super::motion::MotionHandoff>,
 }
 impl Default for ObjectWorld {
     fn default() -> Self {
@@ -145,6 +149,7 @@ impl Default for ObjectWorld {
             motion_origin: std::time::Instant::now(),
             move_tick: None,
             motion_effects: Vec::new(),
+            deactivated_motion: Vec::new(),
         }
     }
 }
@@ -178,6 +183,7 @@ impl ObjectWorld {
         self.active_player = None;
         self.mover = None;
         self.motion_effects.clear();
+        self.deactivated_motion.clear();
         objects
             .into_iter()
             .map(|(_, g)| ObjectNotice::Destroyed(g))
@@ -188,6 +194,40 @@ impl ObjectWorld {
     }
     pub fn released(&self, guid: u64) -> Option<&ObjectRecord> {
         self.released.get(&guid)
+    }
+    /// The actual visuals rung commits source NetEntity metadata only. It
+    /// never rewrites the descriptor, original wire create or another lifetime.
+    pub fn commit_source_display(
+        &mut self,
+        guid: u64,
+        allocation: u64,
+        display: Option<u32>,
+    ) -> bool {
+        let Some(record) = self
+            .live
+            .get_mut(&guid)
+            .filter(|r| r.allocation == allocation)
+        else {
+            return false;
+        };
+        let ObjectBody::World {
+            kind: EntityKind::Unit | EntityKind::Player,
+            display_id,
+            ..
+        } = &mut record.body
+        else {
+            return false;
+        };
+        if *display_id == display {
+            return false;
+        }
+        *display_id = display;
+        true
+    }
+    /// Ephemeral source component handoffs, drained by the actual backend at
+    /// this notify place. They are not another held/released object registry.
+    pub fn take_deactivated_motion(&mut self) -> Vec<super::motion::MotionHandoff> {
+        std::mem::take(&mut self.deactivated_motion)
     }
     pub fn objects(&self) -> impl Iterator<Item = (u64, &ObjectRecord)> {
         self.live.iter().map(|(&g, r)| (g, r))
@@ -295,6 +335,10 @@ impl ObjectWorld {
         }
         before_deactivate(self, guid);
         let mut r = self.live.remove(&guid).unwrap();
+        if let Some(handoff) = super::motion::MotionHandoff::take(guid, &mut r, self.motion_origin)
+        {
+            self.deactivated_motion.push(handoff);
+        }
         r.motion.release();
         self.reuse
             .entry(type_id(r.fields.created_as()))
@@ -413,6 +457,7 @@ impl ObjectWorld {
             SessionEvent::ObjectCreate {
                 guid,
                 kind,
+                display_id,
                 position,
                 orientation,
                 fields,
@@ -422,6 +467,7 @@ impl ObjectWorld {
                 fields,
                 ObjectBody::World {
                     kind: *kind,
+                    display_id: *display_id,
                     position: *position,
                     orientation: *orientation,
                     create: Box::new(event.clone()),
@@ -522,7 +568,12 @@ impl ObjectWorld {
                     self.live.get_mut(guid).unwrap().release_pending = true;
                 } else if self.live.contains_key(guid) {
                     before_deactivate(self, *guid);
-                    self.live.remove(guid);
+                    let mut record = self.live.remove(guid).unwrap();
+                    if let Some(handoff) =
+                        super::motion::MotionHandoff::take(*guid, &mut record, self.motion_origin)
+                    {
+                        self.deactivated_motion.push(handoff);
+                    }
                     if self.mover == Some(*guid) {
                         self.mover = None;
                     }
@@ -651,6 +702,67 @@ fn type_id(ty: Option<ObjectType>) -> u8 {
         Some(ObjectType::GameObject) => 5,
         Some(ObjectType::DynamicObject) => 6,
         Some(ObjectType::Corpse) => 7,
+    }
+}
+
+#[cfg(test)]
+mod visual_display_tests {
+    use super::*;
+    #[test]
+    fn kept_preserves_only_the_committed_net_display_without_rewriting_wire_or_raw_fields() {
+        let mut world = ObjectWorld::default();
+        let create = SessionEvent::ObjectCreate {
+            guid: 7,
+            kind: EntityKind::Unit,
+            display_id: Some(10),
+            position: [0.; 3],
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[(2, 9), (22, 100), (131, 10)])
+                .into_created(ObjectType::Unit),
+        };
+        world.apply(&create);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        let allocation = world.object(7).unwrap().allocation;
+        assert!(!world.commit_source_display(7, allocation + 1, Some(99)));
+        assert!(world.commit_source_display(7, allocation, Some(11)));
+        world.apply(&SessionEvent::ObjectValues {
+            guid: 7,
+            fields: ObjectFields::from_pairs(&[(131, 12)]),
+        });
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        world.apply(&SessionEvent::ObjectsRemoved(vec![7]));
+        let kept = world.released(7).unwrap();
+        assert_eq!(kept.fields.unit_displayid(), Some(12));
+        assert!(
+            matches!(&kept.body,ObjectBody::World {display_id:Some(11),create,..}
+            if matches!(create.as_ref(),SessionEvent::ObjectCreate {display_id:Some(10),..})),
+            "only NetEntity metadata commits; the last descriptor and original wire create retain their own values"
+        );
+        world.apply(&SessionEvent::ObjectsNear(vec![7]));
+        assert_eq!(world.object(7).unwrap().allocation, allocation);
+        assert!(matches!(
+            world.object(7).unwrap().body,
+            ObjectBody::World {
+                display_id: Some(11),
+                ..
+            }
+        ));
+        world.apply(&SessionEvent::ObjectDestroyed(7));
+        world.apply(&create);
+        assert!(!world.commit_source_display(7, allocation, Some(99)));
+        assert!(matches!(
+            world.object(7).unwrap().body,
+            ObjectBody::World {
+                display_id: Some(10),
+                ..
+            }
+        ));
     }
 }
 
@@ -808,15 +920,17 @@ mod lifecycle_observer_tests {
             assert!(objects.object(guid).is_some());
             seen.push(guid);
         };
-        assert!(world
-            .apply_at_observed(
-                &SessionEvent::ObjectDestroyed(8),
-                std::time::Instant::now(),
-                None,
-                &mut observe
-            )
-            .unwrap()
-            .is_empty());
+        assert!(
+            world
+                .apply_at_observed(
+                    &SessionEvent::ObjectDestroyed(8),
+                    std::time::Instant::now(),
+                    None,
+                    &mut observe
+                )
+                .unwrap()
+                .is_empty()
+        );
         assert!(world.object(8).is_some());
         assert_eq!(
             world.unhold_observed(8, &mut observe),
@@ -833,15 +947,17 @@ mod lifecycle_observer_tests {
                 .unwrap(),
             [ObjectNotice::Destroyed(8)]
         );
-        assert!(world
-            .apply_at_observed(
-                &SessionEvent::ObjectDestroyed(8),
-                std::time::Instant::now(),
-                None,
-                &mut observe
-            )
-            .unwrap()
-            .is_empty());
+        assert!(
+            world
+                .apply_at_observed(
+                    &SessionEvent::ObjectDestroyed(8),
+                    std::time::Instant::now(),
+                    None,
+                    &mut observe
+                )
+                .unwrap()
+                .is_empty()
+        );
         assert_eq!(seen, [8]);
 
         create(&mut world, 9, None);
@@ -984,9 +1100,11 @@ mod notify_identity_tests {
         world.apply(&SessionEvent::ObjectUpdateEnd);
         create(&mut world, 8, 1);
         let notices = world.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
-        assert!(!notices
-            .iter()
-            .any(|n| matches!(n, ObjectNotice::CreateHook(_))));
+        assert!(
+            !notices
+                .iter()
+                .any(|n| matches!(n, ObjectNotice::CreateHook(_)))
+        );
         let anchor = notices.iter().find_map(|n| match n {
             ObjectNotice::FieldVisit {
                 index: 10, notify, ..

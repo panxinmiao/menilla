@@ -1,13 +1,15 @@
 //! Actual source spell debts -> native model/particle/flight owner.
 use crate::client::{
-    spell_fx_input::{KitStage, PresentationDebt},
     NativeSession,
+    spell_fx_input::{KitStage, PresentationDebt},
 };
 use anyhow::Result;
 use menilla_assets::spell_visual::{self, SpellVisualDefinition, SpellVisualStage as Stage};
 use menilla_world::{
-    effects::client::{Class, ClientSpellEffects, Command, Consequence, Go, Owner, Unit},
     WorldView,
+    effects::client::{
+        Class, ClientSpellEffects, Command, Consequence, Go, Owner, RenderOwner, Unit,
+    },
 };
 use myth::prelude::Engine;
 use std::{
@@ -23,10 +25,62 @@ pub(super) struct SpellFxBindings {
     consequences: Vec<Consequence>,
     prepared_units: Option<Vec<Unit>>,
     morph: morph::MorphLatch,
+    entities: BTreeMap<(u64, u64), myth::prelude::NodeHandle>,
+    rebuilds: Vec<(RenderOwner, u64)>,
+    retiring: BTreeMap<RenderOwner, Retiring>,
+    retiring_frames: Vec<(
+        RenderOwner,
+        menilla_world::presentation::actors::ActorCombatFrame,
+    )>,
+    body: crate::client::SpellBodyState<RenderOwner>,
+}
+struct Retiring {
+    channel: u32,
+    hold_spell: Option<u32>,
+    hold: Option<u16>,
 }
 impl SpellFxBindings {
     pub(super) fn queue(&mut self, command: Command) {
+        let command = match command {
+            Command::Kit {
+                owner,
+                spell,
+                kit,
+                persistent,
+                class,
+                follow_root,
+                at,
+            } => {
+                let Some(owner) = owner
+                    .entity
+                    .map(|_| owner)
+                    .or_else(|| self.bound(owner.logical()))
+                else {
+                    self.errors.insert(format!(
+                        "missing render entity {}:{}",
+                        owner.guid, owner.allocation
+                    ));
+                    return;
+                };
+                Command::Kit {
+                    owner,
+                    spell,
+                    kit,
+                    persistent,
+                    class,
+                    follow_root,
+                    at,
+                }
+            }
+            other => other,
+        };
         self.runtime.queue(command);
+    }
+    fn bound(&self, owner: Owner) -> Option<RenderOwner> {
+        self.entities
+            .get(&(owner.guid, owner.allocation))
+            .copied()
+            .map(|entity| owner.at_entity(entity))
     }
     fn configure_chain(
         &mut self,
@@ -88,22 +142,99 @@ impl SpellFxBindings {
         self.consequences.clear();
         self.prepared_units = None;
         self.morph.clear();
+        self.entities.clear();
+        self.rebuilds.clear();
+        self.retiring.clear();
+        self.retiring_frames.clear();
+        self.body.clear();
     }
     pub(super) fn action(&mut self, debt: &PresentationDebt, session: &NativeSession) -> bool {
+        let logical = match debt {
+            PresentationDebt::MorphArm {
+                unit, allocation, ..
+            }
+            | PresentationDebt::Kit {
+                unit, allocation, ..
+            }
+            | PresentationDebt::Reap {
+                unit, allocation, ..
+            }
+            | PresentationDebt::AuraFxEdge {
+                unit, allocation, ..
+            }
+            | PresentationDebt::StopHold {
+                unit, allocation, ..
+            }
+            | PresentationDebt::ChannelCut {
+                unit, allocation, ..
+            }
+            | PresentationDebt::RebuildFx {
+                unit, allocation, ..
+            }
+            | PresentationDebt::RetiringCombat {
+                unit, allocation, ..
+            } => Some(Owner {
+                guid: *unit,
+                allocation: *allocation,
+            }),
+            _ => None,
+        };
+        let bound = logical.and_then(|owner| self.bound(owner));
+        if logical.is_some() && bound.is_none() {
+            return true;
+        }
         match debt {
+            PresentationDebt::RenderEntityBind {
+                unit,
+                allocation,
+                entity,
+            } => {
+                self.entities.insert((*unit, *allocation), *entity);
+                true
+            }
+            PresentationDebt::RenderEntityRelease {
+                unit,
+                allocation,
+                entity,
+                at,
+            } => {
+                let owner = Owner {
+                    guid: *unit,
+                    allocation: *allocation,
+                }
+                .at_entity(*entity);
+                self.runtime.queue(Command::EntityRelease {
+                    owner,
+                    at: Some(*at),
+                });
+                true
+            }
+            PresentationDebt::RetiringCombat {
+                frame,
+                channel,
+                hold_spell,
+                ..
+            } => {
+                let owner = bound.expect("resolved render entity");
+                self.retiring.insert(
+                    owner,
+                    Retiring {
+                        channel: *channel,
+                        hold_spell: *hold_spell,
+                        hold: frame.cast_hold,
+                    },
+                );
+                self.retiring_frames.push((owner, frame.clone()));
+                true
+            }
             PresentationDebt::MorphArm {
                 unit,
                 allocation,
                 spell_id,
                 ..
             } => {
-                self.morph.arm(
-                    Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
-                    *spell_id,
-                );
+                self.morph
+                    .arm(bound.expect("resolved render entity"), *spell_id);
                 true
             }
             PresentationDebt::Kit {
@@ -137,10 +268,7 @@ impl SpellFxBindings {
                     .and_then(|s| s.catalog.get(*spell_id))
                     .is_some_and(|s| s.effect_apply_aura.contains(&26));
                 self.runtime.queue(Command::Kit {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
+                    owner: bound.expect("resolved render entity"),
                     spell: *spell_id,
                     kit,
                     persistent: *persistent,
@@ -155,16 +283,15 @@ impl SpellFxBindings {
                 allocation,
                 spell_id,
                 force,
+                at,
                 ..
             } => {
                 self.runtime.queue(Command::Reap {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
+                    owner: bound.expect("resolved render entity"),
                     spell: *spell_id,
                     force: *force,
                     class: Class::Hold,
+                    at: Some(*at),
                 });
                 true
             }
@@ -174,10 +301,7 @@ impl SpellFxBindings {
                 at,
             } => {
                 self.runtime.queue(Command::AuraStamp {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
+                    owner: bound.expect("resolved render entity"),
                     at: *at,
                 });
                 true
@@ -190,10 +314,7 @@ impl SpellFxBindings {
                 ..
             } => {
                 self.runtime.queue(Command::StopSound {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
+                    owner: bound.expect("resolved render entity"),
                     spell: *spell_id,
                     at: Some(*at),
                 });
@@ -206,10 +327,7 @@ impl SpellFxBindings {
                 reap_spell,
             } => {
                 self.runtime.queue(Command::ChannelCut {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
+                    owner: bound.expect("resolved render entity"),
                     stop_spell: *stop_spell,
                     reap_spell: *reap_spell,
                 });
@@ -220,12 +338,22 @@ impl SpellFxBindings {
                 allocation,
                 at,
             } => {
-                self.morph.release(*unit, *allocation);
-                self.runtime.queue(Command::ReleaseGuid {
-                    guid: *unit,
-                    allocation: *allocation,
-                    at: Some(*at),
-                });
+                let owners: Vec<_> = self
+                    .entities
+                    .iter()
+                    .filter(|((guid, serial), _)| {
+                        *guid == *unit && allocation.is_none_or(|a| a == *serial)
+                    })
+                    .map(|(&(guid, allocation), &entity)| {
+                        Owner { guid, allocation }.at_entity(entity)
+                    })
+                    .collect();
+                for owner in owners {
+                    self.runtime.queue(Command::EntityRelease {
+                        owner,
+                        at: Some(*at),
+                    });
+                }
                 true
             }
             PresentationDebt::RebuildFx {
@@ -233,17 +361,8 @@ impl SpellFxBindings {
                 allocation,
                 at,
             } => {
-                self.morph.swapped(Owner {
-                    guid: *unit,
-                    allocation: *allocation,
-                });
-                self.runtime.queue(Command::Rebuild {
-                    owner: Owner {
-                        guid: *unit,
-                        allocation: *allocation,
-                    },
-                    at: Some(*at),
-                });
+                self.rebuilds
+                    .push((bound.expect("resolved render entity"), *at));
                 true
             }
             PresentationDebt::SpellGoFx(receipt) => {
@@ -261,11 +380,13 @@ impl SpellFxBindings {
                 else {
                     return false;
                 };
+                let entities = self.entities.clone();
                 let owner = |guid: u64| {
-                    receipt
-                        .owners
-                        .get(&guid)
-                        .map(|&allocation| Owner { guid, allocation })
+                    receipt.owners.get(&guid).and_then(|&allocation| {
+                        entities
+                            .get(&(guid, allocation))
+                            .map(|&entity| Owner { guid, allocation }.at_entity(entity))
+                    })
                 };
                 let Some(d) = self.definition(session, *spell_id, receipt.unit_caster) else {
                     return false;
@@ -314,11 +435,13 @@ impl SpellFxBindings {
                 else {
                     return false;
                 };
+                let entities = self.entities.clone();
                 let owner = |guid| {
-                    receipt
-                        .owners
-                        .get(&guid)
-                        .map(|&allocation| Owner { guid, allocation })
+                    receipt.owners.get(&guid).and_then(|&allocation| {
+                        entities
+                            .get(&(guid, allocation))
+                            .map(|&entity| Owner { guid, allocation }.at_entity(entity))
+                    })
                 };
                 if let Some(caster) = owner(*caster) {
                     self.runtime.queue(Command::ChainHops {
@@ -331,50 +454,106 @@ impl SpellFxBindings {
             _ => false,
         }
     }
-    fn units(&mut self, session: &NativeSession) -> Vec<Unit> {
-        let raw: Vec<_> = session
-            .objects()
-            .objects()
-            .filter(|(_, r)| r.is_unit())
-            .map(|(guid, r)| {
-                (
-                    Owner {
-                        guid,
-                        allocation: r.allocation,
-                    },
-                    r.fields.is_dead_or_ghost(),
-                    r.pose().map_or([0.; 3], |p| p.position),
-                    r.fields
-                        .unit_auras()
-                        .map(|a| a.spell_id)
-                        .collect::<Vec<_>>(),
-                    r.fields.unit_channel_spell(),
-                    r.fields.unit_channel_object(),
-                )
+    fn units_bound(&mut self, world: &WorldView, session: &NativeSession) -> Vec<Unit> {
+        let objects = session.objects();
+        let raw: Vec<_> = world
+            .client_actor_entities()
+            .into_iter()
+            .filter_map(|actor| {
+                let logical = actor.owner?;
+                let fields = if actor.retiring {
+                    world.client_actor_retired_store(actor.entity)?
+                } else {
+                    &objects
+                        .object(logical.guid)
+                        .filter(|r| r.allocation == logical.allocation && r.is_unit())?
+                        .fields
+                };
+                // A render Entity can outlive its Guid/UnitToken. Its retained source
+                // ObjectStore remains the authoritative field sampler during fade.
+                Some((
+                    logical.at_entity(actor.entity),
+                    fields.is_dead_or_ghost(),
+                    fields.unit_auras().map(|a| a.spell_id).collect::<Vec<_>>(),
+                    fields.unit_channel_spell(),
+                    fields.unit_channel_object(),
+                ))
             })
             .collect();
-        let owners: BTreeMap<_, _> = raw.iter().map(|r| (r.0.guid, r.0)).collect();
+        let owners: BTreeMap<_, _> = world
+            .client_actor_entities()
+            .into_iter()
+            .filter(|a| !a.retiring)
+            .filter_map(|a| Some((a.owner?.guid, a.owner?.at_entity(a.entity))))
+            .collect();
+        drop(objects);
         raw.into_iter()
-            .map(
-                |(owner, dead, position_wow, auras, channel, channel_object)| Unit {
-                    owner,
-                    dead,
-                    position_wow,
-                    auras: auras
-                        .into_iter()
-                        .filter_map(|id| self.definition(session, id, None))
-                        .collect(),
-                    channel,
-                    channel_visual: (channel != 0)
-                        .then(|| self.definition(session, channel, None))
-                        .flatten(),
-                    channel_object: channel_object.and_then(|g| owners.get(&g).copied()),
-                },
-            )
+            .map(|(owner, dead, auras, channel, channel_object)| Unit {
+                owner,
+                dead,
+                // Replaced by the actual entity transform immediately before FX routing.
+                position_wow: [0.; 3],
+                auras: auras
+                    .into_iter()
+                    .filter_map(|id| self.definition(session, id, None))
+                    .collect(),
+                channel,
+                channel_visual: (channel != 0)
+                    .then(|| self.definition(session, channel, None))
+                    .flatten(),
+                channel_object: channel_object.and_then(|g| owners.get(&g).copied()),
+            })
             .collect()
     }
-    pub(super) fn prepare(&mut self, session: &NativeSession, now: f32) -> Vec<Consequence> {
-        let units = self.units(session);
+    pub(super) fn prepare_bound(
+        &mut self,
+        world: &mut WorldView,
+        session: &NativeSession,
+        now: f32,
+    ) -> Vec<Consequence> {
+        let units = self.units_bound(world, session);
+        let alive: BTreeSet<_> = world
+            .client_actor_entities()
+            .into_iter()
+            .map(|a| a.entity)
+            .collect();
+        self.entities.retain(|_, entity| alive.contains(entity));
+        self.retiring
+            .retain(|owner, _| owner.entity.is_some_and(|entity| alive.contains(&entity)));
+        for (owner, mut frame) in std::mem::take(&mut self.retiring_frames) {
+            if let Some(entity) = owner.entity {
+                let no_wound = session.spell_fx_no_wound_anim(
+                    world
+                        .client_actor_retired_store(entity)
+                        .and_then(|f| f.object_entry()),
+                );
+                for request in &mut frame.requests {
+                    if let menilla_assets::source_creature_animation::Request::Wound(wound) =
+                        request
+                    {
+                        wound.no_wound_anim = no_wound;
+                    }
+                }
+                world.queue_client_actor_entity_combat(entity, frame);
+            }
+        }
+        for (owner, at) in std::mem::take(&mut self.rebuilds) {
+            // refresh_live_display processes record rebuilds even when no body
+            // is attached yet; only DespawnFade excludes the actual entity.
+            if world
+                .client_actor_entities()
+                .iter()
+                .any(|actor| Some(actor.entity) == owner.entity && !actor.retiring)
+            {
+                self.morph.swapped(owner);
+                self.runtime.queue(Command::Rebuild {
+                    owner,
+                    at: Some(at),
+                });
+            }
+        }
+        self.poll_retiring_channels(world, session, &units);
+
         let owners: BTreeSet<_> = units.iter().map(|unit| unit.owner).collect();
         for replay in self.morph.advance(&owners) {
             // Consumed even if the visual/impact row is unavailable.
@@ -399,21 +578,121 @@ impl SpellFxBindings {
                     spell,
                     procs,
                     animation,
-                } => session.spell_body_begin(*owner, *spell, procs, *animation, now),
-                Consequence::AuraBodyReap { owner, spell } => {
-                    session.spell_body_reap(*owner, *spell, now)
+                } => {
+                    let base = Self::base_alpha(world, session, *owner);
+                    self.body
+                        .begin(*owner, *spell, procs, *animation, base, now);
                 }
-                Consequence::BodyRelease(owner) => session.spell_body_release(*owner),
+                Consequence::AuraBodyReap { owner, spell } => self.body.reap(*owner, *spell, now),
+                Consequence::BodyRelease(owner) => self.body.retain(|key| key != owner),
                 Consequence::Animation { .. }
                 | Consequence::PriorAnimation { .. }
                 | Consequence::Wound(_)
                 | Consequence::Defense { .. } => {
-                    session.spell_fx_consequence(effect);
+                    apply_animation(world, session, effect);
                 }
                 _ => self.consequences.push(effect.clone()),
             }
         }
         effects
+    }
+    fn base_alpha(world: &WorldView, _session: &NativeSession, owner: RenderOwner) -> f32 {
+        owner
+            .entity
+            .map_or(1., |entity| world.client_spell_entity_base_alpha(entity))
+    }
+    /// Exactly one AuraNodes tick; callers reuse these frames for metadata replay.
+    pub(super) fn body_frames_bound(
+        &mut self,
+        world: &WorldView,
+        session: &NativeSession,
+        now: f32,
+    ) -> Vec<(
+        myth::prelude::NodeHandle,
+        menilla_world::presentation::actors::SpellBodyFrame,
+    )> {
+        let entities = world.client_actor_entities();
+        let alive: BTreeSet<_> = entities
+            .iter()
+            .filter_map(|a| Some(a.owner?.at_entity(a.entity)))
+            .collect();
+        self.body.retain(|owner| alive.contains(owner));
+        entities
+            .into_iter()
+            .filter_map(|actor| {
+                let owner = actor.owner?.at_entity(actor.entity);
+                let base = Self::base_alpha(world, session, owner);
+                Some((
+                    actor.entity,
+                    self.body.frame_for(owner, owner.logical(), base, now),
+                ))
+            })
+            .collect()
+    }
+    fn poll_retiring_channels(
+        &mut self,
+        world: &mut WorldView,
+        session: &NativeSession,
+        units: &[Unit],
+    ) {
+        for unit in units {
+            let Some(old) = self.retiring.get_mut(&unit.owner) else {
+                continue;
+            };
+            let prev = old.channel;
+            if unit.channel == prev
+                || session.catalogs.spells.is_none()
+                || session.catalogs.spell_visuals.is_none()
+            {
+                continue;
+            }
+            old.channel = unit.channel;
+            if unit.channel != 0 {
+                self.runtime.queue(Command::ChannelCut {
+                    owner: unit.owner,
+                    stop_spell: None,
+                    reap_spell: (prev != 0).then_some(prev),
+                });
+                if let Some(kit) = unit
+                    .channel_visual
+                    .as_ref()
+                    .and_then(|d| d.kit(Stage::Channel))
+                {
+                    if let Some(animation) = kit.animation_id.filter(|id| *id > 0) {
+                        old.hold = Some(animation);
+                        old.hold_spell = Some(unit.channel);
+                    }
+                    self.runtime.queue(Command::Kit {
+                        owner: unit.owner,
+                        spell: unit.channel,
+                        kit: kit.clone(),
+                        persistent: true,
+                        class: Class::Hold,
+                        follow_root: unit.channel_visual.as_ref().is_some_and(|d| d.root_aura),
+                        at: None,
+                    });
+                }
+            } else {
+                if old.hold_spell == Some(prev) {
+                    old.hold_spell = None;
+                    old.hold = None;
+                }
+                self.runtime.queue(Command::ChannelCut {
+                    owner: unit.owner,
+                    stop_spell: Some(prev),
+                    reap_spell: Some(prev),
+                });
+            }
+            if let Some(entity) = unit.owner.entity {
+                world.queue_client_actor_entity_combat(
+                    entity,
+                    menilla_world::presentation::actors::ActorCombatFrame {
+                        cast_hold: old.hold,
+                        ..Default::default()
+                    },
+                );
+            }
+        }
     }
     pub(super) fn before_display_rebuild(
         &mut self,
@@ -423,13 +702,12 @@ impl SpellFxBindings {
         let objects = session.objects();
         for &(guid, serial) in rebuilds {
             if let Some(record) = objects.object(guid).filter(|record| record.is_unit()) {
-                self.runtime.before_display_rebuild(
-                    Owner {
-                        guid,
-                        allocation: record.allocation,
-                    },
-                    serial,
-                );
+                if let Some(owner) = self.bound(Owner {
+                    guid,
+                    allocation: record.allocation,
+                }) {
+                    self.runtime.before_display_rebuild(owner, serial);
+                }
             }
         }
     }
@@ -450,10 +728,10 @@ impl SpellFxBindings {
                     return None;
                 };
                 Some((
-                    Owner {
+                    self.bound(Owner {
                         guid,
                         allocation: r.allocation,
-                    },
+                    })?,
                     r.pose().map_or(*position, |p| p.position),
                     r.fields.dynamicobject_position().map_or(0., |(_, f)| f),
                     r.fields.dynamicobject_radius().unwrap_or(0.),
@@ -484,7 +762,7 @@ impl SpellFxBindings {
         let units = self
             .prepared_units
             .take()
-            .unwrap_or_else(|| self.units(session));
+            .unwrap_or_else(|| self.units_bound(world, session));
         let known: Vec<_> = session
             .spell_fx_known()
             .into_iter()
@@ -512,8 +790,76 @@ impl SpellFxBindings {
         serde_json::json!({"runtime":self.runtime.diagnostics(),"definition_errors":self.errors,"morph":self.morph.diagnostics()})
     }
     #[cfg(test)]
+    pub(super) fn authored_effect_drawn(
+        &self,
+        owner: RenderOwner,
+        spell: u32,
+        stage: Stage,
+    ) -> bool {
+        self.runtime.authored_effect_drawn(owner, spell, stage)
+    }
+    #[cfg(test)]
     pub(super) fn morph_drawn(&self, owner: Owner, spell: u32) -> bool {
-        self.runtime
-            .authored_effect_drawn(owner, spell, Stage::Impact)
+        self.bound(owner).is_some_and(|owner| {
+            self.runtime
+                .authored_effect_drawn(owner, spell, Stage::Impact)
+        })
+    }
+}
+
+/// Dispatch an FX intent to the captured render entity. Canonical combat owns
+/// the current live driver; a fading incarnation has its own retained driver.
+pub(super) fn apply_animation(
+    world: &mut WorldView,
+    session: &NativeSession,
+    effect: &Consequence,
+) -> bool {
+    use menilla_assets::spell_visual::AnimationIntent as I;
+    let (owner, intent) = match effect {
+        Consequence::Animation { owner, intent }
+        | Consequence::PriorAnimation { owner, intent } => (*owner, *intent),
+        Consequence::Wound(owner) => (*owner, I::Wound),
+        Consequence::Defense {
+            owner,
+            victim_state,
+        } => (
+            *owner,
+            I::Play(match victim_state {
+                2 => 30,
+                5 => 24,
+                _ => return false,
+            }),
+        ),
+        _ => return false,
+    };
+    let Some(entity) = owner.entity else {
+        return false;
+    };
+    if world.client_actor_entity_for_owner(owner.logical()) == Some(entity) {
+        session.spell_fx_consequence(effect)
+    } else {
+        if intent == I::Wound {
+            use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
+            let no_wound_anim = session.spell_fx_no_wound_anim(
+                world
+                    .client_actor_retired_store(entity)
+                    .and_then(|f| f.object_entry()),
+            );
+            let request = Request::Wound(WoundRequest {
+                edge: WoundEdge::Spell,
+                no_wound_anim,
+                proc11_rate_node: false,
+            });
+            return if matches!(effect, Consequence::PriorAnimation { .. }) {
+                world.queue_client_actor_entity_prior_request(entity, request)
+            } else {
+                world.queue_client_actor_entity_request(entity, request)
+            };
+        }
+        if matches!(effect, Consequence::PriorAnimation { .. }) {
+            world.queue_client_actor_entity_prior_intent(entity, intent)
+        } else {
+            world.queue_client_actor_entity_intent(entity, intent)
+        }
     }
 }

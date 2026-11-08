@@ -1,0 +1,312 @@
+//! Pinned631 world cursor/highlight facts from the same canonical press picker.
+//! This reads existing relation/loot/GO policies; it never elects a target or
+//! changes an object's fields to manufacture an interaction affordance.
+use super::*;
+use crate::client::gameobjects::npc::{self, ServiceArm};
+use menilla_world::{
+    effects::client::Owner,
+    ui::{StockUi, world_hover::UnitHover},
+};
+
+#[derive(Clone, Debug)]
+pub(crate) struct Facts {
+    pub stem: String,
+    pub hovered: Option<Owner>,
+    pub selected: Option<Owner>,
+    pub targeting: bool,
+}
+impl Default for Facts {
+    fn default() -> Self {
+        Self {
+            stem: "Point".into(),
+            hovered: None,
+            selected: None,
+            targeting: false,
+        }
+    }
+}
+fn identity(s: &SharedState, guid: u64) -> Option<Owner> {
+    Some(Owner {
+        guid,
+        allocation: s.objects.object(guid)?.allocation,
+    })
+}
+fn loot_stem(auto_loot: bool, shift: bool, unable: bool) -> String {
+    let stem = if auto_loot != shift {
+        "LootAll"
+    } else {
+        "Pickup"
+    };
+    stemmed(stem, unable)
+}
+fn stemmed(stem: &str, unable: bool) -> String {
+    if unable && stem != "Point" {
+        format!("Unable{stem}")
+    } else {
+        stem.into()
+    }
+}
+fn unit_cursor(
+    s: &SharedState,
+    c: &ClientCatalogs,
+    guid: u64,
+    shift: bool,
+    dist_sq: f32,
+) -> Option<String> {
+    let object = s.objects.object(guid)?;
+    let me = s.objects.object(s.objects.active_player()?)?;
+    let held = s.loot_latch.0;
+    let auto = s.cvars.flag("AutoInteract").unwrap_or(false)
+        && me.fields.unit_health().unwrap_or(0) > 0
+        && !s.objects.control_lost
+        && s.objects
+            .mover()
+            .is_none_or(|mover| Some(mover) == s.objects.active_player());
+    let auto_loot = s.cvars.flag("autoLootDefault").unwrap_or(false);
+    if matches!(
+        object.body,
+        ObjectBody::World {
+            kind: EntityKind::Corpse,
+            ..
+        }
+    ) {
+        if object.fields.corpse_lootable() {
+            return Some(loot_stem(
+                auto_loot,
+                shift,
+                !(held == Some(guid) || held.is_none() && (auto || dist_sq <= 25.)),
+            ));
+        }
+        return (object.fields.corpse_pvp_insignia()
+            && s.action_state.learned.skin_player_corpse.is_some())
+        .then(|| stemmed("Skin", dist_sq > 25.));
+    }
+    let reach =
+        (me.fields.unit_combat_reach() + object.fields.unit_combat_reach() + 1.333_33).max(5.);
+    if object.fields.unit_is_dead() {
+        if object.fields.unit_lootable() {
+            return Some(loot_stem(
+                auto_loot,
+                shift,
+                !(held == Some(guid) || held.is_none() && (auto || dist_sq <= reach * reach)),
+            ));
+        }
+        return (object.fields.unit_flags() & 0x0400_0000 != 0
+            && s.action_state.learned.skinning.is_some())
+        .then(|| stemmed("Skin", dist_sq > reach * reach));
+    }
+    let relations = s.relations(c);
+    let (a, b) = relations.me().zip(relations.unit(guid))?;
+    if relations.get().can_interact(&a, &b) {
+        let stem = match npc::service_arm(
+            object.fields.unit_npc_flags(),
+            s.quest_statuses.status(guid),
+        )? {
+            ServiceArm::Vendor => "Pickup",
+            ServiceArm::FlightMaster => "Taxi",
+            ServiceArm::Trainer => "Trainer",
+            ServiceArm::Innkeeper => "Interact",
+            ServiceArm::Banker | ServiceArm::Auctioneer => "Buy",
+            _ => "Speak",
+        };
+        return Some(stemmed(stem, dist_sq > 30.864));
+    }
+    if relations.get().can_attack(&a, &b)
+        && !me.fields.is_dead_or_ghost()
+        && me.fields.unit_mount_display_id() == 0
+        && me.fields.unit_flags() & 0x20000 == 0
+        && !s.objects.control_lost
+    {
+        return Some(stemmed("Attack", dist_sq > 109.2025));
+    }
+    None
+}
+fn winner(s: &SharedState, c: &ClientCatalogs, pick: PickOutcome) -> Option<u64> {
+    // Source ObjectPicker publishes only eligible GO targets; a standing word
+    // forks before ordinary mouseover eligibility. The press picker remains
+    // broader and must keep the same physical refused hits for click routing.
+    let go = pick
+        .object
+        .filter(|go| {
+            let PickKey::Object(guid) = go.key else {
+                return false;
+            };
+            s.spell_state.targeting.active()
+                || super::super::gameobjects::pick_policy(s, c, guid).is_some_and(|p| p.0)
+        })
+        .filter(|go| pick.unit.is_none_or(|unit| go.distance < unit.distance));
+    if let Some(go) = go {
+        let PickKey::Object(guid) = go.key else {
+            return None;
+        };
+        return Some(guid);
+    }
+    let unit = pick.unit.filter(|u| !u.refused)?;
+    let PickKey::Unit(guid) = unit.key else {
+        return None;
+    };
+    let object = s.objects.object(guid)?;
+    if matches!(unit.kind, PickKind::Corpse { .. })
+        && object.fields.corpse_is_bones()
+        && !object.fields.corpse_lootable()
+    {
+        return None;
+    }
+    Some(guid)
+}
+fn read(host: &ClientHost, hovered: Option<u64>, shift: bool, dist_sq: Option<f32>) -> Facts {
+    let s = host.shared.borrow();
+    let selected = s
+        .selection
+        .lit
+        .and_then(|o| identity(&s, o.guid).filter(|live| live.allocation == o.allocation));
+    let stem = hovered
+        .and_then(|guid| {
+            let object = s.objects.object(guid)?;
+            let distance = dist_sq?;
+            if matches!(
+                object.body,
+                ObjectBody::World {
+                    kind: EntityKind::GameObject,
+                    ..
+                }
+            ) {
+                super::super::gameobjects::cursor_at_distance(
+                    &s,
+                    &host.catalogs,
+                    guid,
+                    Some(distance),
+                )
+                .map(|go| stemmed(go.stem, go.unable))
+            } else {
+                unit_cursor(&s, &host.catalogs, guid, shift, distance)
+            }
+        })
+        .unwrap_or_else(|| "Point".into());
+    Facts {
+        stem,
+        hovered: hovered.and_then(|g| identity(&s, g)),
+        selected,
+        targeting: s.spell_state.targeting.shown(),
+    }
+}
+
+/// One real world trace after the scene's pose settlement. Hover publication
+/// precedes stock callbacks; the final cursor/selection reads their results.
+pub(crate) fn pick_at(
+    engine: &Engine,
+    world: &WorldView,
+    host: &ClientHost,
+    cache: &mut ClientPicking,
+    pixel: [f32; 2],
+) -> anyhow::Result<Option<PickOutcome>> {
+    let Some(ray) = world
+        .client_camera_projection(engine, engine.size())
+        .and_then(|projection| projection.ray(pixel))
+    else {
+        return Ok(None);
+    };
+    let s = host.shared.borrow();
+    world
+        .client_pick_ray(engine, cache, ray, super::pick_guids(&s), |guid| {
+            super::facts(&s, &host.catalogs, guid)
+        })
+        .map(Some)
+}
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn frame(
+    ui: &mut StockUi<ClientHost>,
+    engine: &Engine,
+    world: Option<&WorldView>,
+    cache: &mut ClientPicking,
+    position: Option<[f32; 2]>,
+    looking: bool,
+    covered: bool,
+    shift: bool,
+) -> anyhow::Result<Facts> {
+    let over_ui = position.is_some_and(|p| ui.hit_test_pixel(p));
+    let pick = if !looking && !covered && !over_ui {
+        world
+            .zip(position)
+            .map(|(world, pixel)| pick_at(engine, world, &ui.host, cache, pixel))
+            .transpose()?
+            .flatten()
+    } else {
+        None
+    };
+    // A real stock nameplate's current hover is the source plate picker. A
+    // retired plate's leave has already cleared this VM-owned GUID.
+    let hovered = if !looking && !covered {
+        ui.hovered_nameplate()
+    } else {
+        None
+    }
+    .or_else(|| pick.and_then(|p| winner(&ui.host.shared.borrow(), &ui.host.catalogs, p)));
+    let dist_sq = world.zip(hovered).and_then(|(world, guid)| {
+        let scene = engine
+            .scene_manager
+            .get_scene(world.client_actor_scene_handle())?;
+        let active = ui.host.shared.borrow().objects.active_player()?;
+        let me = menilla_world::runtime::source_visibility::live_world(
+            scene,
+            world.client_actor_entity(active)?,
+        )?;
+        let target = menilla_world::runtime::source_visibility::live_world(
+            scene,
+            world.client_actor_entity(guid)?,
+        )?;
+        Some(me.translation.distance_squared(target.translation))
+    });
+    let hover = read(&ui.host, hovered, shift, dist_sq).hovered;
+    ui.host.shared.borrow_mut().hover_guid = hover.map(|o| o.guid);
+    let unit = {
+        let s = ui.host.shared.borrow();
+        hover.and_then(|owner| {
+            s.objects
+                .object(owner.guid)
+                .filter(|r| r.is_unit())
+                .map(|record| UnitHover {
+                    unit: crate::client::world::live_state(
+                        &s.objects,
+                        owner.guid,
+                        &ui.host.catalogs,
+                        &s.names,
+                        None,
+                        false,
+                    ),
+                    target: record.fields.unit_target().unwrap_or(0),
+                })
+        })
+    };
+    if unit.is_some() {
+        ui.sync_world_hover(unit);
+    } else if let Some(owner) = hover {
+        let (corpse, floating) = {
+            let s = ui.host.shared.borrow();
+            let record = s
+                .objects
+                .object(owner.guid)
+                .expect("hover was just validated");
+            (
+                matches!(
+                    record.body,
+                    ObjectBody::World {
+                        kind: EntityKind::Corpse,
+                        ..
+                    }
+                ),
+                record.fields.gameobject_type_id() == 5
+                    && s.gameobjects
+                        .of(&record.fields)
+                        .is_some_and(|t| t.floating_tooltip),
+            )
+        };
+        ui.sync_world_object_hover(owner.guid, corpse, floating);
+    } else {
+        ui.sync_world_hover(None);
+    }
+    Ok(read(&ui.host, hovered, shift, dist_sq))
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) mod tests;

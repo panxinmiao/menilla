@@ -6,8 +6,8 @@ use benilla_protocol::{ObjectFields, SessionEvent};
 pub(crate) use cast::{AttackCast, CastRead, PrecastFacts, UnboundCast};
 use crossbeam_channel::Sender;
 use menilla_session::{
-    world::{ObjectNotice, ObjectWorld},
     ClientCommand,
+    world::{ObjectNotice, ObjectWorld},
 };
 use std::collections::HashMap;
 
@@ -38,7 +38,8 @@ impl PetAttackLatch {
 }
 
 /// GUID keys stand for the actual ObjectWorld lifetime; Allocated/Destroyed
-/// clear the corresponding words, while released/reactivated objects keep them.
+/// clear the corresponding words. A release leaves the original real Entity
+/// engaged while a reactivation creates a fresh Entity without that component.
 #[derive(Default)]
 pub(crate) struct AttackState {
     attacks: HashMap<u64, Engaged>,
@@ -54,7 +55,10 @@ impl AttackState {
         self.attacks.contains_key(&unit)
     }
     pub(crate) fn notice(&mut self, notice: &ObjectNotice) {
-        if let ObjectNotice::Allocated(unit) | ObjectNotice::Destroyed(unit) = notice {
+        if let ObjectNotice::Allocated(unit)
+        | ObjectNotice::Reactivated(unit)
+        | ObjectNotice::Destroyed(unit) = notice
+        {
             self.died(*unit);
         }
     }
@@ -319,7 +323,7 @@ impl AttackSeam<'_> {
             StartTarget::Refused => {
                 return self
                     .stop_head()
-                    .map_or(StartHead::Returned, StartHead::Stop)
+                    .map_or(StartHead::Returned, StartHead::Stop);
             }
             StartTarget::Attackable => {}
         }

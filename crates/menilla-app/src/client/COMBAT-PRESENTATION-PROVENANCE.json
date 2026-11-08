@@ -17,11 +17,11 @@
     "crates/benilla-app/src/creature_anim/edits.rs": "6182d4e4b29a4ab96629ea7c1567e904d8b3618646fef433dd7e46894f7854a5"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
-    "crates/menilla-world/src/presentation/actors.rs": "cd320622b387caab13754579d175f3d93ea62430f95e4142cb4a3ff967094e56",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
-    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f",
-    "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f"
+    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
+    "crates/menilla-world/src/presentation/actors.rs": "b576e6be184680b17598ab5c797b34669535480c75c6b2942ef6dbccccb307ba",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "2ec937a63886c2749ec144219f83eff606dd0a450f7ec81b4a69065c8e617990",
+    "crates/menilla-world/src/presentation/actors/world.rs": "2c27983753d845941c4b9e60952e7413474249590a99d5d4dec6096877a820dd",
+    "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122"
   },
   "interface": {
     "precast_resolves": "Borrow actual ObjectWorld kind plus actions::Spells and SpellVisualCatalog; accept only a live unit and an effective authored VisualStages row, including exact Attributes&2 ranged fallback. A positive precast animation is not required for the logical source precast word.",
@@ -102,5 +102,17 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/source_creature_animation.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

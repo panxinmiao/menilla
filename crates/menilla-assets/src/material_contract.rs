@@ -6,10 +6,10 @@
 //!
 //! This is the static, unfaded, single-stage coverage contract, not a replacement
 //! for the source lighting, stage chain or animated fade-twin implementation.
+use crate::DecodedModel;
 use benilla_formats::{ModelBlend, RenderSubmesh};
 use serde::Serialize;
 use std::{borrow::Cow, collections::BTreeMap};
-use crate::DecodedModel;
 
 /// Source Blend_AlphaKey hard cutoff. Equality survives the test.
 pub const VANILLA_ALPHA_KEY_REF: f32 = 224.0 / 255.0;

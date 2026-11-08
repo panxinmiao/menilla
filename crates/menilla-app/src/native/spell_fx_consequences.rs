@@ -2,15 +2,17 @@
 use crate::{
     client::NativeSession,
     sound::{
-        spell_fx::{SpellSoundInput as S, SpellSoundState},
         ViewerAudio,
+        spell_fx::{SpellSoundInput as S, SpellSoundState},
     },
 };
 use anyhow::Result;
+#[cfg(test)]
+use menilla_world::effects::client::Owner;
 use menilla_world::{
-    effects::client::{Consequence as C, KitSoundProducer, Owner},
-    runtime::source_camera_shake::CameraShakes,
     WorldView,
+    effects::client::{Consequence as C, KitSoundProducer, RenderOwner},
+    runtime::source_camera_shake::CameraShakes,
 };
 use myth::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -18,8 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct SpellConsequences {
     sound: SpellSoundState,
     shakes: CameraShakes,
-    owners: BTreeSet<Owner>,
-    area_owners: BTreeSet<Owner>,
+    owners: BTreeSet<RenderOwner>,
+    area_owners: BTreeSet<RenderOwner>,
     unbound: Vec<String>,
     failures: Vec<String>,
     scene_models: BTreeMap<NodeHandle, String>,
@@ -70,45 +72,36 @@ impl SpellConsequences {
         dt: f32,
     ) -> Result<()> {
         self.sound.begin_frame();
-        let origin = menilla_assets::wow_to_myth(world.origin_wow());
         let objects = session.objects();
-        let position = |owner: Owner| {
-            objects
-                .object(owner.guid)
-                .filter(|r| r.allocation == owner.allocation)?
-                .pose()
-                .map(|p| menilla_assets::wow_to_myth(p.position) - origin)
-        };
-        let areas: BTreeSet<_> = objects
-            .objects()
-            .filter(|(_, r)| {
+        let entities = world.client_actor_entities();
+        let positions: BTreeMap<_, _> = entities
+            .iter()
+            .filter_map(|actor| {
+                let owner = actor.owner?.at_entity(actor.entity);
+                let transform = world.client_actor_entity_world(engine, actor.entity)?;
+                Some((owner, myth::prelude::Vec3::from(transform.translation)))
+            })
+            .collect();
+        let position = |owner: RenderOwner| positions.get(&owner).copied();
+        let areas: BTreeSet<_> = entities
+            .iter()
+            .filter(|a| !a.retiring)
+            .filter_map(|a| {
+                let owner = a.owner?;
+                let record = objects
+                    .object(owner.guid)
+                    .filter(|r| r.allocation == owner.allocation)?;
                 matches!(
-                    &r.body,
+                    &record.body,
                     menilla_session::world::ObjectBody::World {
                         kind: benilla_protocol::EntityKind::DynamicObject,
                         ..
                     }
                 )
-            })
-            .map(|(guid, r)| Owner {
-                guid,
-                allocation: r.allocation,
+                .then_some(owner.at_entity(a.entity))
             })
             .collect();
-        let live: BTreeSet<_> = objects
-            .objects()
-            .filter(|(guid, r)| {
-                r.is_unit()
-                    || areas.contains(&Owner {
-                        guid: *guid,
-                        allocation: r.allocation,
-                    })
-            })
-            .map(|(guid, r)| Owner {
-                guid,
-                allocation: r.allocation,
-            })
-            .collect();
+        let live: BTreeSet<_> = positions.keys().copied().collect();
         let mut sounds = Vec::new();
         for owner in self
             .owners
@@ -389,7 +382,7 @@ impl SpellConsequences {
                     target,
                     spell,
                     code,
-                } => combat_text.miss(session, *caster, *target, *spell, *code),
+                } => combat_text.miss_bound(world, session, *caster, *target, *spell, *code),
             }
             // The one canonical presentation owner validates allocation and queues
             // the real driver's animation rung. It never changes health or aura data.
@@ -408,7 +401,7 @@ impl SpellConsequences {
             .map_or(0., |p| p.orientation);
         drop(objects);
         for effect in animations {
-            session.spell_fx_consequence(&effect);
+            super::spell_fx::apply_animation(world, session, &effect);
         }
         if let Err(error) = audio.spell_sounds(&mut self.sound, ordered_sounds(sounds)) {
             let message = format!("{error:#}");
@@ -479,10 +472,11 @@ mod tests {
     use super::*;
     #[test]
     fn prior_arrival_sound_precedes_current_packet_cut_and_morph_despite_fresh_stamp() {
-        let owner = Owner {
+        let owner = (Owner {
             guid: 7,
             allocation: 8,
-        };
+        })
+        .unbound();
         let play = |spell_id, at| S::Play {
             owner,
             spell_id,
@@ -534,10 +528,11 @@ mod tests {
         );
         let data = benilla_formats::wow_data().expect("installed WoW Data");
         let mut audio = ViewerAudio::open(&data).unwrap();
-        let owner = Owner {
+        let owner = (Owner {
             guid: 7,
             allocation: 8,
-        };
+        })
+        .unbound();
         let mut state = SpellSoundState::default();
         state.begin_frame();
         let kit = 3136; // actual Arcane Missiles loop, also used by the source fixture.
@@ -583,10 +578,11 @@ mod tests {
         assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
         let mut audio =
             ViewerAudio::open(&benilla_formats::wow_data().expect("installed WoW Data")).unwrap();
-        let owner = Owner {
+        let owner = (Owner {
             guid: 7,
             allocation: 8,
-        };
+        })
+        .unbound();
         let kit = 3136;
         let play = |spell_id, at| S::Play {
             owner,
@@ -617,7 +613,11 @@ mod tests {
                 ]),
             )
             .unwrap();
-        assert_eq!(state.diagnostics()["same_frame_plays"], 1, "the next-frame arrival rings again, then current same-kit packet/morph are deduplicated");
+        assert_eq!(
+            state.diagnostics()["same_frame_plays"],
+            1,
+            "the next-frame arrival rings again, then current same-kit packet/morph are deduplicated"
+        );
         assert_eq!(state.diagnostics()["held_loops"], 1);
         audio
             .spell_sounds(
@@ -644,10 +644,11 @@ mod tests {
         assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
         let mut audio =
             ViewerAudio::open(&benilla_formats::wow_data().expect("installed WoW Data")).unwrap();
-        let owner = Owner {
+        let owner = (Owner {
             guid: 7,
             allocation: 8,
-        };
+        })
+        .unbound();
         let play = |spell_id, kit_sound, cast_hold, at| S::Play {
             owner,
             spell_id,
@@ -689,10 +690,16 @@ mod tests {
             audio
                 .spell_sounds(&mut state, ordered_sounds(sounds))
                 .unwrap();
-            assert_eq!(state.diagnostics()["same_frame_plays"], 2,
-                "prior arrival owns the shared impact kit; the later same-kit GO and aura deduplicate");
-            assert_eq!(state.diagnostics()["held_loops"], if replacement { 2 } else { 1 },
-                "clear stops the prior arrival's named loop before aura rings; replacement stops the old cast hold before the new channel rings");
+            assert_eq!(
+                state.diagnostics()["same_frame_plays"],
+                2,
+                "prior arrival owns the shared impact kit; the later same-kit GO and aura deduplicate"
+            );
+            assert_eq!(
+                state.diagnostics()["held_loops"],
+                if replacement { 2 } else { 1 },
+                "clear stops the prior arrival's named loop before aura rings; replacement stops the old cast hold before the new channel rings"
+            );
             audio.clear_spell_sounds(&mut state);
         }
     }

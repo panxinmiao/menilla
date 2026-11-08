@@ -18,9 +18,9 @@
     "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/attack.rs": "4d6184071f8b3e244f1ee450428072bf261c3583ada12eb52f3a674c8e6b928e",
+    "crates/menilla-app/src/client/attack.rs": "c5fda87b70e67344e3240c757d878aae4619f840babf766762202940475059e9",
     "crates/menilla-app/src/client/attack/cast.rs": "d9b93db6d4bce4a4a363831524e6026e52f0687b45922b197cad21d6ceab73a8",
-    "crates/menilla-app/src/client/attack/tests.rs": "46e332f5098d5bfff0ccb48ed635961a3c9a4895b9f4df0faeb80308d1c1e68e"
+    "crates/menilla-app/src/client/attack/tests.rs": "7051df925ad198fde7cf2c264d15c5fc00386f551c1002150d61955d7abf9e80"
   },
   "interface": {
     "AttackState": "Default; event(&SessionEvent,&ObjectWorld,emit)->bool for actual AttackStart/Stop; attack_target/engaged(guid); notice(Allocated/Destroyed) clears a real lifetime, released/reactivated retain; died(guid), reset(); pet_guid(rawPetSpellsGUID) clears PetAttackLatch only on GUID change.",
@@ -61,5 +61,14 @@
       "Native selection seam now borrows actual SpellState through spells::AttackCast. UnboundCast remains an explicit missing-capability fixture/interface, not the installed selection implementation."
     ],
     "validation": "Existing small GPU input/pick test also ran in the app gate; no new combat-pixel/OS-input/live-server/full-client acceptance."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/attack.rs",
+      "crates/menilla-app/src/client/attack/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -48,6 +48,7 @@ pub(super) struct Gpu {
     glue_group: Option<wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
     player_group: Option<wgpu::BindGroup>,
+    portrait_groups: Vec<Option<wgpu::BindGroup>>,
     vertices: Option<wgpu::Buffer>,
     vertex_capacity: u64,
     shader: wgpu::ShaderModule,
@@ -75,7 +76,10 @@ pub struct RenderData {
     target_portrait_dirty: bool,
     player_portrait: Option<wgpu::TextureView>,
     player_portrait_dirty: bool,
+    portrait_views: Vec<Option<wgpu::TextureView>>,
+    portrait_dirty: Vec<bool>,
     pub draws: Vec<Draw>,
+    pointer_draw: Option<usize>,
     pub minimap_draws: Vec<Draw>,
     size: (u32, u32),
     submitted: u64,
@@ -93,6 +97,7 @@ impl RenderData {
         self.minimap_mask = minimap_mask;
         self.font_uploads.append(&mut font_uploads);
         self.draws.clear();
+        self.pointer_draw = None;
         self.draws.extend(
             draws
                 .iter()
@@ -109,6 +114,18 @@ impl RenderData {
                 rgba: texture.rgba.clone(),
             });
         }
+    }
+    pub fn set_unit_portrait(&mut self, slot: usize, view: Option<wgpu::TextureView>) {
+        assert!(slot < super::portraits::SLOTS.len());
+        self.portrait_views
+            .resize_with(super::portraits::SLOTS.len(), || None);
+        self.portrait_dirty
+            .resize(super::portraits::SLOTS.len(), false);
+        self.portrait_views[slot] = view;
+        self.portrait_dirty[slot] = true;
+    }
+    pub fn has_unit_portrait(&self, slot: usize) -> bool {
+        self.portrait_views.get(slot).is_some_and(Option::is_some)
     }
     pub fn set_player_portrait(&mut self, view: wgpu::TextureView) {
         self.player_portrait = Some(view);
@@ -152,6 +169,20 @@ pub struct WowUiNode<'a> {
     format: wgpu::TextureFormat,
 }
 impl RenderData {
+    /// Replace this output owner's one source cursor quad even when the
+    /// ordinary FrameXML draw list was reused. A normal publish resets the
+    /// index together with that list; overlays never accumulate across frames.
+    pub fn set_pointer_draw(&mut self, draw: Option<Draw>) {
+        if let Some(index) = self.pointer_draw.take() {
+            if index < self.draws.len() {
+                self.draws.remove(index);
+            }
+        }
+        if let Some(draw) = draw {
+            self.pointer_draw = Some(self.draws.len());
+            self.draws.push(draw);
+        }
+    }
     pub fn wire<'a>(
         &'a mut self,
         graph: &mut RenderGraph<'a>,
@@ -257,6 +288,42 @@ pub fn presentation_sample_is_gamma(format: wgpu::TextureFormat) -> bool {
 mod layered_background_tests {
     use super::*;
     #[test]
+    fn one_cursor_quad_replaces_itself_on_reused_frames_and_resets_with_source_publish() {
+        let quad = |texture| Draw {
+            corners: [[0.; 2]; 4],
+            uv: super::super::FULL_UV,
+            colors: [[1.; 4]; 4],
+            texture,
+            blend: benilla_ui::script::BlendMode::Blend,
+            circular: false,
+            desaturated: false,
+            clip: [0., 0., 64., 64.],
+            circle_rect: None,
+        };
+        let mut render = RenderData::default();
+        render.publish_frame(&[quad(1)], &[], &[], None, vec![]);
+        for texture in [10, 11, 10, 11] {
+            render.set_pointer_draw(Some(quad(texture)));
+            assert_eq!(render.draws.len(), 2);
+            assert_eq!(render.draws[0].texture, 1);
+            assert_eq!(render.draws[1].texture, texture);
+        }
+        render.set_pointer_draw(None);
+        assert_eq!(render.draws.len(), 1);
+        render.set_pointer_draw(Some(quad(10)));
+        render.publish_frame(&[quad(2), quad(3)], &[], &[], None, vec![]);
+        render.set_pointer_draw(Some(quad(11)));
+        assert_eq!(
+            render.draws.iter().map(|d| d.texture).collect::<Vec<_>>(),
+            [2, 3, 11]
+        );
+        render.set_pointer_draw(None);
+        assert_eq!(
+            render.draws.iter().map(|d| d.texture).collect::<Vec<_>>(),
+            [2, 3]
+        );
+    }
+    #[test]
     fn a_layered_backdrop_is_sampleable_and_preserves_the_present_target_format() {
         for format in [
             wgpu::TextureFormat::Bgra8UnormSrgb,
@@ -305,6 +372,17 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             .iter()
             .any(|d| d.texture == super::FONT_ATLAS_TEXTURE);
         gpu.publish_font_cells(ctx, &mut self.pass.font_uploads, needs_font);
+        gpu.portrait_groups
+            .resize_with(self.pass.portrait_views.len(), || None);
+        for (index, view) in self.pass.portrait_views.iter().enumerate() {
+            if self.pass.portrait_dirty[index]
+                || (view.is_some() && gpu.portrait_groups[index].is_none())
+            {
+                gpu.portrait_groups[index] =
+                    view.as_ref().map(|view| map_group(ctx.device, gpu, view));
+                self.pass.portrait_dirty[index] = false;
+            }
+        }
         gpu.model_gpu.truncate(self.pass.models.len());
         gpu.external_model_groups = self
             .pass
@@ -753,6 +831,11 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         continue;
                     };
                     group
+                } else if let Some(slot) = super::portraits::texture_slot(d.texture) {
+                    let Some(group) = gpu.portrait_groups.get(slot).and_then(Option::as_ref) else {
+                        continue;
+                    };
+                    group
                 } else if d.texture == super::TARGET_PORTRAIT_TEXTURE {
                     let Some(group) = gpu.target_group.as_ref() else {
                         continue;
@@ -902,6 +985,7 @@ impl Gpu {
             glue_group: None,
             target_group: None,
             player_group: None,
+            portrait_groups: Vec::new(),
             vertices: None,
             vertex_capacity: 0,
             shader,

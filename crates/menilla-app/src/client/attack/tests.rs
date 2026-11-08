@@ -1,5 +1,5 @@
 use super::*;
-use benilla_protocol::{messages::ObjectType, EntityKind};
+use benilla_protocol::{EntityKind, messages::ObjectType};
 const ME: u64 = 7;
 const THEM: u64 = 8;
 fn create(guid: u64, extra: &[(u16, u32)]) -> SessionEvent {
@@ -136,6 +136,18 @@ fn fresh_lifetime_and_death_clear_but_release_and_same_pet_resend_keep_source_wo
     state.notice(&ObjectNotice::Released(ME));
     assert!(state.engaged(ME));
     assert!(state.stop_word.of(ME));
+    state.notice(&ObjectNotice::Reactivated(ME));
+    assert!(!state.engaged(ME));
+    assert!(!state.stop_word.of(ME));
+    state.event(
+        &SessionEvent::AttackStart {
+            attacker: ME,
+            victim: THEM,
+        },
+        &objects,
+        |_| {},
+    );
+    state.stop_word.set(ME);
     state.notice(&ObjectNotice::Allocated(ME));
     assert!(!state.engaged(ME));
     assert!(!state.stop_word.of(ME));
@@ -240,7 +252,9 @@ fn known_start_stands_before_swing_and_stop_in_flight_reopens_the_already_attack
     ));
     assert_eq!(
         casts.calls,
-        ["ranged", "busy", "repeat", "busy", "repeat", "busy", "repeat"]
+        [
+            "ranged", "busy", "repeat", "busy", "repeat", "busy", "repeat"
+        ]
     );
     assert_eq!(debts[0], AttackDebt::StandState { unit: ME, state: 0 });
     assert_eq!(state.attack_target(ME), Some(THEM));

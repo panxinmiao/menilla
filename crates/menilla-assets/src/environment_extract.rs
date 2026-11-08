@@ -9,12 +9,13 @@ use crate::environment_data::{
     TerrainGeometry, Triangle, WmoEnvironmentGroup, WmoEnvironmentModel, WmoGroupNav, WmoPlacement,
 };
 
-use benilla_formats::{
-    accumulate_wmo_group_camera_only_collision, accumulate_wmo_group_collision, parse_wmo_lights,
-    wmo_group_doodad_refs, wmo_group_footprint_tris, wmo_group_header, wmo_group_light_refs,
-    wmo_group_liquid_mesh, wmo_root_id, ChunkMesh, LiquidMesh, WmoRoot, NO_GROUP_LIQUID,
-};
 use crate::coords::placement_rotation;
+use benilla_formats::{
+    ChunkMesh, LiquidMesh, NO_GROUP_LIQUID, WmoRoot, accumulate_wmo_group_camera_only_collision,
+    accumulate_wmo_group_collision, parse_wmo_lights, wmo_group_doodad_refs,
+    wmo_group_footprint_tris, wmo_group_header, wmo_group_light_refs, wmo_group_liquid_mesh,
+    wmo_root_id,
+};
 use std::collections::HashMap;
 
 /// MODF IDs occupy u32; the WDT's single global placement uses a separate namespace.

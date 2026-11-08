@@ -22,10 +22,11 @@ pub(super) fn attach(
     nodes: &[NodeHandle],
     admission: Option<InstanceAdmission>,
 ) -> Result<usize> {
-    let body_owned = scene.behavior_instances().any(|behavior| {
-        behavior.metadata().id == format!("wow-actor-pose-{owner:?}")
-            || behavior.metadata().id == format!("source-doodad-{owner:?}")
-    });
+    let actor_id = format!("wow-actor-pose-{owner:?}");
+    let doodad_id = format!("source-doodad-{owner:?}");
+    let body_owned = scene
+        .behavior_instances()
+        .any(|behavior| behavior.metadata().id == actor_id || behavior.metadata().id == doodad_id);
     let mut joints = Vec::new();
     for &descriptor in nodes {
         let Some(name) = scene
@@ -135,9 +136,10 @@ pub(super) fn attach(
 }
 
 pub(super) fn installed_camera(scene: &Scene, owner: NodeHandle) -> Option<CameraFrame> {
+    let id = format!("wow-palette-facing-{owner:?}");
     scene
         .behavior_instances()
-        .find(|b| b.metadata().id == format!("wow-palette-facing-{owner:?}"))
+        .find(|b| b.metadata().id == id)
         .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Face>())
         .map(|face| face.camera)
 }

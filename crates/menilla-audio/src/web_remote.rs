@@ -414,6 +414,11 @@ impl Remote {
     pub(super) fn is_playing(&self, id: VoiceId) -> bool {
         self.voices.get(&id).is_some_and(|v| !v.stopping)
     }
+    pub(super) fn voice_active(&self, id: VoiceId) -> bool {
+        // update removes exactly the worker's Ended/Rejected receipt. A stop
+        // request alone cannot impersonate completion of the real fade.
+        self.voices.contains_key(&id)
+    }
     pub(super) fn voice_failure_watch(&self, id: VoiceId) -> Option<VoiceFailureWatch> {
         self.voices.get(&id)?.failure.clone()
     }

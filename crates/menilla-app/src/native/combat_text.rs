@@ -1,14 +1,14 @@
 //! Native consumers of the source WORLDTEXTSTRING emitters and shared UI atlas.
 use crate::client::{
-    combat_fx_input::MeleeReceipt, combat_text_input::CombatTextReceipt, NativeSession,
+    NativeSession, combat_fx_input::MeleeReceipt, combat_text_input::CombatTextReceipt,
 };
 use anyhow::Result;
 use menilla_assets::source_attachments::{Endpoint, SourceEndpoints};
 use menilla_world::{
-    effects::client::Owner,
-    presentation::combat_text::{CombatText, Spawn},
-    ui::{StockUi, UiHost},
     WorldView,
+    effects::client::{Owner, RenderOwner},
+    presentation::combat_text::{Anchor, CombatText, DamageSource, Spawn},
+    ui::{StockUi, UiHost},
 };
 use myth::prelude::*;
 use std::collections::BTreeMap;
@@ -17,6 +17,7 @@ use std::collections::BTreeMap;
 pub(super) struct CombatTextBindings {
     text: CombatText,
     pending: Vec<CombatTextReceipt>,
+    bound_pending: Vec<(CombatTextReceipt, RenderOwner)>,
     endpoints: BTreeMap<String, SourceEndpoints>,
     unavailable: u64,
 }
@@ -30,6 +31,7 @@ impl CombatTextBindings {
     /// admitted strings keep their absolute snapshots, birth times and font.
     pub(super) fn clear_scene(&mut self) {
         self.pending.clear();
+        self.bound_pending.clear();
         self.endpoints.clear();
         self.unavailable = 0;
     }
@@ -59,6 +61,61 @@ impl CombatTextBindings {
         self.pending
             .extend(session.missile_floating_text(caster, target, spell, code));
     }
+    pub(super) fn miss_bound(
+        &mut self,
+        world: &WorldView,
+        session: &NativeSession,
+        caster: RenderOwner,
+        target: RenderOwner,
+        spell: u32,
+        code: u8,
+    ) {
+        let (Some(caster_entity), Some(target_entity)) = (caster.entity, target.entity) else {
+            return;
+        };
+        let entities = world.client_actor_entities();
+        if !entities.iter().any(|a| a.entity == caster_entity)
+            || !entities.iter().any(|a| a.entity == target_entity)
+        {
+            return;
+        }
+        let objects = session.objects();
+        let self_guid = objects.self_guid();
+        let self_entity = self_guid.and_then(|g| world.client_actor_entity(g));
+        let source = if self_entity == Some(caster_entity) {
+            Some(DamageSource::Player)
+        } else {
+            let fields = world.client_actor_retired_store(caster_entity).or_else(|| {
+                objects
+                    .object(caster.guid)
+                    .filter(|r| {
+                        r.allocation == caster.allocation
+                            && world.client_actor_entity_for_owner(caster.logical())
+                                == Some(caster_entity)
+                    })
+                    .map(|r| &r.fields)
+            });
+            fields
+                .filter(|f| {
+                    self_guid.is_some_and(|g| {
+                        f.unit_summoned_by() == Some(g) || f.unit_created_by() == Some(g)
+                    })
+                })
+                .map(|_| DamageSource::Pet)
+        };
+        drop(objects);
+        if let Some(receipt) = source.and_then(|source| {
+            session.missile_entity_floating_text(
+                target.logical(),
+                source,
+                self_entity == Some(target_entity),
+                spell,
+                code,
+            )
+        }) {
+            self.bound_pending.push((receipt, target));
+        }
+    }
     /// After the one pose/transform settlement and both source impact readers;
     /// before prepare_combat_text and the single UI prepare_render call.
     pub(super) fn frame(
@@ -69,6 +126,7 @@ impl CombatTextBindings {
     ) -> Result<()> {
         let Some(ui) = session.world_ui.as_ref() else {
             self.pending.clear();
+            self.bound_pending.clear();
             self.text.finish_batch();
             return Ok(());
         };
@@ -111,9 +169,57 @@ impl CombatTextBindings {
                     continue;
                 }
             };
+            let Some(entity) = world.client_actor_entity_for_owner(receipt.target) else {
+                self.unavailable += 1;
+                continue;
+            };
+            let anchor = Anchor::Entity {
+                scene: world.client_actor_scene_handle(),
+                node: entity.to_bits(),
+            };
             self.text.spawn_from_ui(
                 Spawn {
-                    anchor: receipt.target.allocation,
+                    anchor,
+                    overhead: overhead + origin,
+                    text: receipt.text,
+                    category: receipt.category,
+                    color: receipt.color,
+                },
+                &ui.script,
+            );
+        }
+        for (receipt, owner) in std::mem::take(&mut self.bound_pending) {
+            let Some(entity) = owner.entity else { continue };
+            let Some(transform) = world.client_actor_entity_world(engine, entity) else {
+                self.unavailable += 1;
+                continue;
+            };
+            let overhead = match world.client_spell_entity_frame(
+                engine,
+                entity,
+                &mut self.endpoints,
+                Endpoint::NamePoint { mounted: false },
+                &BTreeMap::new(),
+            ) {
+                Ok(Some(frame)) => frame.attachment.w_axis.truncate(),
+                Ok(None) => {
+                    let (scale, _, feet) = Mat4::from(transform).to_scale_rotation_translation();
+                    feet + Vec3::Y
+                        * (scale.y * world.client_spell_entity_name_height(entity) * 1.25)
+                }
+                Err(error) => {
+                    self.unavailable += 1;
+                    first_error.get_or_insert(error);
+                    continue;
+                }
+            };
+            let anchor = Anchor::Entity {
+                scene: world.client_actor_scene_handle(),
+                node: entity.to_bits(),
+            };
+            self.text.spawn_from_ui(
+                Spawn {
+                    anchor,
                     overhead: overhead + origin,
                     text: receipt.text,
                     category: receipt.category,
@@ -153,7 +259,7 @@ mod tests {
         let mut text = CombatTextBindings::default();
         text.bind_source_font(Some("Fonts\\Login.ttf".into()));
         text.text.spawn(Spawn {
-            anchor: 1,
+            anchor: 1.into(),
             overhead: Vec3::new(-8900., 90., 130.),
             text: TextBody::Literal("53".into()),
             category: 0,

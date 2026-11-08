@@ -7,7 +7,7 @@ use benilla_ui::script::{CursorPayload, UiScript};
 #[cfg(test)]
 mod tests;
 
-fn payload_icon(script: &UiScript, covered: bool) -> Option<String> {
+pub(super) fn payload_icon(script: &UiScript, covered: bool) -> Option<String> {
     if covered {
         return None;
     }
@@ -42,6 +42,10 @@ fn decode_payload(chain: &Chain, path: &str) -> Result<Vec<u8>, Box<dyn Error>> 
     if w == 0 || h == 0 || mip.rgba.len() != (w as usize) * (h as usize) * 4 {
         return Err("invalid payload cursor dimensions".into());
     }
+    Ok(opaque_payload(w, h, &mip.rgba))
+}
+
+pub(super) fn opaque_payload(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     let mut out = vec![0u8; 32 * 32 * 4];
     for oy in 0..32u32 {
         for ox in 0..32u32 {
@@ -56,7 +60,7 @@ fn decode_payload(chain: &Chain, path: &str) -> Result<Vec<u8>, Box<dyn Error>> 
                 for x in x0..x1 {
                     let i = ((y * w + x) * 4) as usize;
                     for (c, s) in sum.iter_mut().enumerate() {
-                        *s += u32::from(mip.rgba[i + c]);
+                        *s += u32::from(rgba[i + c]);
                     }
                     n += 1;
                 }
@@ -68,7 +72,7 @@ fn decode_payload(chain: &Chain, path: &str) -> Result<Vec<u8>, Box<dyn Error>> 
             out[at + 3] = 255;
         }
     }
-    Ok(out)
+    out
 }
 
 impl CursorPictures {

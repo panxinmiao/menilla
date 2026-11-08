@@ -9,7 +9,7 @@ use menilla_world::effects::client::{Class, Command};
 fn level_command(receipt: &LevelReceipt, visuals: Option<&SpellVisualCatalog>) -> Option<Command> {
     let (effect_id, path) = visuals?.hardcoded_effect("HARDCODED Unit Level Up")?;
     Some(Command::Kit {
-        owner: receipt.owner,
+        owner: receipt.owner.unbound(),
         spell: 0,
         persistent: false,
         class: Class::Hold,
@@ -71,7 +71,7 @@ mod tests {
         else {
             panic!("named hardcoded row");
         };
-        assert_eq!(owner, receipt.owner);
+        assert_eq!(owner.logical(), receipt.owner);
         assert_eq!(
             (spell, persistent, class, follow_root, at),
             (0, false, Class::Hold, false, Some(123))

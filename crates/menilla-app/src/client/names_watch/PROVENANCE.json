@@ -11,9 +11,9 @@
     "crates/benilla-formats/src/creatures.rs": "a9268ff31358291e2609d9852cada6937ede10a3e5c7e88c36b23159f0dfaae3"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/names_watch.rs": "f615e8d07c1e2e57668cdcec9a4e8248f4c055fe4ad75d25fbddd7412099ffc4",
+    "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
     "crates/menilla-app/src/client/names_watch/tests.rs": "f93792a8b881dd2429575522b317901ac090b0450ecb4fbfa9915635a75b5838",
-    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db",
+    "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d",
     "crates/menilla-app/src/client/names_integration_tests.rs": "030136284aa1d20d091051fd36233124d1a558ff36de81ff48693b480eef5edc"
   },
   "source_addresses": [
@@ -81,5 +81,14 @@
       "crates/menilla-app/src/client/names_watch/tests.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/names_watch.rs",
+      "crates/menilla-session/src/world/objects.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

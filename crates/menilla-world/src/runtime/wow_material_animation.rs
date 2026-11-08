@@ -6,7 +6,7 @@
 //! Keep the registry while its root is alive, and drop it after root removal;
 //! alternatively `detach` restores the original handles before releasing them.
 
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use benilla_formats::RenderSubmesh;
 use menilla_assets::{
     material_animation::{HostFrame, MaterialAnimation, ModelAnimationKind},
@@ -52,6 +52,7 @@ struct MaterialInputs {
     aura: Option<(f32, Vec3)>,
     visibility_inputs: BTreeMap<usize, bool>,
     equipment_visibility: BTreeMap<usize, bool>,
+    despawn: Option<DespawnFrame>,
 }
 impl Default for MaterialInputs {
     fn default() -> Self {
@@ -62,8 +63,86 @@ impl Default for MaterialInputs {
             aura: None,
             visibility_inputs: BTreeMap::new(),
             equipment_visibility: BTreeMap::new(),
+            despawn: None,
         }
     }
+}
+
+#[derive(Clone)]
+struct DespawnFrame {
+    started: f64,
+    from: BTreeMap<usize, f32>,
+}
+/// Pinned model_fade::teardown_fade_alpha: startAlpha scales the smoothstep
+/// input, rather than scaling its output or using the appear ramp's cubic.
+pub fn teardown_fade_alpha(start_alpha: f32, fraction: f32) -> f32 {
+    menilla_assets::source_teardown_fade_alpha(start_alpha, fraction)
+}
+pub struct DespawnInputs {
+    started: f64,
+    pub(crate) nodes: std::collections::BTreeSet<NodeHandle>,
+}
+impl DespawnInputs {
+    /// Root ModelAlpha is the separate source parent multiplier for effects.
+    pub fn model_alpha(&self, now: f64) -> f32 {
+        teardown_fade_alpha(1., ((now - self.started) / 2.) as f32)
+    }
+}
+/// Arm only actual already published FadeMaterials parts at/under this body.
+/// Missing or sub-0.01 parts invent no fade; None means immediate source unlink.
+pub fn arm_despawn(scene: &mut Scene, root: NodeHandle, now: f64) -> Option<DespawnInputs> {
+    let mut pending = vec![root];
+    let mut descendants = std::collections::BTreeSet::new();
+    while let Some(node) = pending.pop() {
+        if !descendants.insert(node) {
+            continue;
+        }
+        if let Some(node) = scene.node(node) {
+            pending.extend_from_slice(node.children());
+        }
+    }
+    let mut nodes = menilla_assets::arm_source_despawn_nodes(scene, &descendants, now);
+    for behavior in scene.behavior_instances() {
+        let Some(live) = (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()
+        else {
+            continue;
+        };
+        if !descendants.contains(&live.root) {
+            continue;
+        }
+        let bound = live.bound.lock().expect("material instance poisoned");
+        let Some(store) = bound.store.upgrade() else {
+            continue;
+        };
+        let mut from = BTreeMap::new();
+        for batch in &bound.batches {
+            let Some(mesh) = scene.mesh(batch.node) else {
+                continue;
+            };
+            let Some(material) = store.get(mesh.material) else {
+                continue;
+            };
+            let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+                continue;
+            };
+            let alpha = surface.instance().w;
+            if alpha >= 0.01 {
+                from.insert(batch.batch, alpha);
+                nodes.insert(batch.node);
+            }
+        }
+        drop(bound);
+        if !from.is_empty() {
+            live.inputs
+                .lock()
+                .expect("material frame inputs poisoned")
+                .despawn = Some(DespawnFrame { started: now, from });
+        }
+    }
+    (!nodes.is_empty()).then_some(DespawnInputs {
+        started: now,
+        nodes,
+    })
 }
 
 #[derive(Clone)]
@@ -261,27 +340,37 @@ pub fn set_highlight(scene: &Scene, root: NodeHandle, highlight: Vec3) -> bool {
 /// ambient from its shared header. Walk attachments as well as the body, and
 /// publish after the world writers that replace the other per-instance bits.
 pub fn set_source_highlight(scene: &Scene, root: NodeHandle, on: bool) -> bool {
+    set_source_highlights(scene, &[(root, on)])
+}
+
+/// Batch the source reasons through the existing per-instance owners once.
+/// Call after room/material publication, which may replace the source tag.
+pub fn set_source_highlights(scene: &Scene, roots: &[(NodeHandle, bool)]) -> bool {
     const HIGHLIGHT_BIT: u32 = 1 << 31;
-    let mut pending = vec![root];
-    let mut descendants = std::collections::BTreeSet::new();
-    while let Some(node) = pending.pop() {
-        if !descendants.insert(node) {
+    let mut pending = roots.to_vec();
+    let mut descendants = std::collections::BTreeMap::new();
+    while let Some((node, on)) = pending.pop() {
+        // Selection and hover are independent reasons. A wanted descendant
+        // wins over an old ancestor's clear regardless of traversal order.
+        if descendants.get(&node) == Some(&true) || (!on && descendants.get(&node) == Some(&false))
+        {
             continue;
         }
+        descendants.insert(node, on);
         if let Some(view) = scene.node(node) {
-            pending.extend_from_slice(view.children());
+            pending.extend(view.children().iter().copied().map(|child| (child, on)));
         }
     }
-    let mut handled = false;
+    let mut handled = menilla_assets::set_source_highlight_nodes(scene, &descendants);
     // One registry walk, rather than a whole-registry lookup for every bone.
     for behavior in scene.behavior_instances() {
         let Some(live) = (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()
         else {
             continue;
         };
-        if !descendants.contains(&live.root) {
+        let Some(&on) = descendants.get(&live.root) else {
             continue;
-        }
+        };
         let bound = live.bound.lock().expect("material instance poisoned");
         let Some(store) = bound.store.upgrade() else {
             continue;
@@ -737,6 +826,7 @@ impl LiveMaterials {
         let fade = inputs.camera_fade * aura.map_or(1.0, |(alpha, _)| alpha);
         let visible = scene.node(self.root).is_some_and(|node| node.visible)
             && aura.is_none_or(|(alpha, _)| alpha > 0.);
+        let despawn = inputs.despawn.as_ref();
         let equipment: Vec<_> = self
             .equipment
             .iter()
@@ -764,7 +854,15 @@ impl LiveMaterials {
                     scene_seconds: self.clock.1.then_some(now),
                 },
                 highlight,
-                fade: fade * inputs.batch_camera_fade.get(&batch).copied().unwrap_or(1.),
+                fade: despawn
+                    .and_then(|d| {
+                        d.from.get(&batch).map(|&from| {
+                            teardown_fade_alpha(from, ((self.clock.now() - d.started) / 2.) as f32)
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        fade * inputs.batch_camera_fade.get(&batch).copied().unwrap_or(1.)
+                    }),
                 instance_tint: aura.map_or(Vec3::ONE, |(_, rgb)| rgb),
                 quantize_alpha: aura.is_some(),
                 visible: visible
@@ -1177,6 +1275,123 @@ mod tests {
     use benilla_formats::{AlphaAnim, AlphaSeq, KeyAnim};
     use myth::resources::{Geometry, Mesh};
 
+    #[test]
+    fn source_despawn_arms_actual_published_parts_and_owns_the_existing_material_writer() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let source = RenderSubmesh::default();
+        let original =
+            assets
+                .materials
+                .add(Material::new_custom(WowSurfaceMaterial::from_contract(
+                    &ModelMaterialContract::from_mesh(&source, Default::default()),
+                )));
+        let root = scene.create_node();
+        let mesh = node(&mut scene, &assets, original);
+        scene.attach(mesh, root);
+        let clock = SceneClock::default();
+        install(
+            &mut scene,
+            &assets,
+            root,
+            &menilla_assets::DecodedModel {
+                source_rig: None,
+                source_info: None,
+                meshes: vec![source],
+                textures: Default::default(),
+                bones: vec![],
+                clips: vec![],
+                metadata: serde_json::json!({}),
+            },
+            &clock,
+            ModelAnimationKind::Unit,
+        )
+        .unwrap();
+        set_camera_fade(&scene, root, 0.5);
+        scene.update(&Input::default(), 0.);
+        let instance_alpha = |scene: &Scene| {
+            assets
+                .materials
+                .get(scene.mesh(mesh).unwrap().material)
+                .unwrap()
+                .as_custom::<WowSurfaceMaterial>()
+                .unwrap()
+                .instance()
+                .w
+        };
+        assert_eq!(instance_alpha(&scene), 0.5);
+        let armed = arm_despawn(&mut scene, root, 0.).unwrap();
+        assert!(armed.nodes.contains(&mesh));
+        scene.update(&Input::default(), 0.);
+        assert_eq!(
+            instance_alpha(&scene),
+            0.5,
+            "smoothstep(startAlpha=0.5) is already 0.5"
+        );
+        clock.advance(1.);
+        scene.update(&Input::default(), 0.);
+        assert_eq!(
+            instance_alpha(&scene),
+            0.15625,
+            "source smoothstep((1-0.5)*0.5), not a linear fade"
+        );
+        assert_eq!(
+            armed.model_alpha(1.),
+            0.5,
+            "the parent ModelAlpha is a separate source multiplier"
+        );
+        let material = assets
+            .materials
+            .get(scene.mesh(mesh).unwrap().material)
+            .unwrap();
+        assert_eq!(material.settings().alpha_mode, AlphaMode::Blend);
+        clock.advance(1.);
+        scene.update(&Input::default(), 0.);
+        assert_eq!(instance_alpha(&scene), 0.);
+        assert!(!scene.node(mesh).unwrap().visible);
+        scene.remove_node(root);
+        assert_eq!(
+            scene.behavior_instances().len(),
+            0,
+            "real root destruction drops the material owner"
+        );
+    }
+    #[test]
+    fn source_despawn_skips_sub_threshold_parts_instead_of_inventing_a_fade_owner() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let source = RenderSubmesh::default();
+        let original =
+            assets
+                .materials
+                .add(Material::new_custom(WowSurfaceMaterial::from_contract(
+                    &ModelMaterialContract::from_mesh(&source, Default::default()),
+                )));
+        let root = scene.create_node();
+        let mesh = node(&mut scene, &assets, original);
+        scene.attach(mesh, root);
+        install(
+            &mut scene,
+            &assets,
+            root,
+            &menilla_assets::DecodedModel {
+                source_rig: None,
+                source_info: None,
+                meshes: vec![source],
+                textures: Default::default(),
+                bones: vec![],
+                clips: vec![],
+                metadata: serde_json::json!({}),
+            },
+            &SceneClock::default(),
+            ModelAnimationKind::Unit,
+        )
+        .unwrap();
+        set_camera_fade(&scene, root, 0.009);
+        scene.update(&Input::default(), 0.);
+        assert!(arm_despawn(&mut scene, root, 0.).is_none());
+    }
+
     fn animated_source() -> Arc<RenderSubmesh> {
         Arc::new(RenderSubmesh {
             emissive: true,
@@ -1320,11 +1535,13 @@ mod tests {
         assert_eq!(surface.instance().w, 0.5);
         assert_eq!(surface.source_tag(), (5 << 6) | (1 << 30));
         scene.remove_node(root);
-        assert!(inputs
-            .handles
-            .iter()
-            .flat_map(|(_, _, pair)| *pair)
-            .all(|h| assets.materials.get(h).is_none()));
+        assert!(
+            inputs
+                .handles
+                .iter()
+                .flat_map(|(_, _, pair)| *pair)
+                .all(|h| assets.materials.get(h).is_none())
+        );
         // Retaining the cached input does not retain materials or panic after despawn.
         inputs.publish(SourceLightingFrame {
             enabled: false,
@@ -1566,9 +1783,11 @@ mod tests {
         let a_handles = [a.batches[0].steady, a.batches[0].fading];
         scene.remove_node(first);
         drop(a);
-        assert!(a_handles
-            .iter()
-            .all(|&handle| assets.materials.get(handle).is_none()));
+        assert!(
+            a_handles
+                .iter()
+                .all(|&handle| assets.materials.get(handle).is_none())
+        );
         assert!(assets.materials.get(original).is_some());
         b.detach(&mut scene);
         assert_eq!(scene.mesh(second).unwrap().material, original);

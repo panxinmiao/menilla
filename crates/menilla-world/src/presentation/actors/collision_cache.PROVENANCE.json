@@ -21,9 +21,9 @@
     "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e",
     "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
     "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
-    "crates/menilla-app/src/client/world/motion.rs": "a34f591135e326518e97e70184b2faeda5ba9cf0e02236750b06706e9ffff475",
+    "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
-    "crates/menilla-world/src/interior.rs": "d8887134ee8569db3bca879d7c76cf64ceee7faec1fb5d67035298ae27e9f74d"
+    "crates/menilla-world/src/interior.rs": "fdb9d833b08a13b6c2996ee591d4afaadd57fce9ed6f547cb817bfe5cbf93681"
   },
   "contracts": {
     "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
@@ -78,5 +78,14 @@
       "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion.rs",
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

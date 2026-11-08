@@ -1,14 +1,14 @@
 //! Native synchronous SetSelection host. Canonical borrows end at every Lua point.
 use super::{
+    ClientCatalogs, ClientHost, HostAction,
     attack::{self, AttackDebt, StartHead, StartTarget, StopTail},
     host::{self, SharedState},
     relations::LiveRelations,
     selection::{
-        self,
+        self, ObjectRef, OwedSend, OwedWire, SelectAudience, SelectCommit, SelectDebt,
+        SelectionSeam,
         host::{SelectionVm, Signalled},
-        ObjectRef, OwedSend, OwedWire, SelectAudience, SelectCommit, SelectDebt, SelectionSeam,
     },
-    ClientCatalogs, ClientHost, HostAction,
 };
 use super::{spell_facts::ActualFacts, spells};
 use benilla_ui::script::{
@@ -439,18 +439,21 @@ impl ClientHost {
         s.spell_state.take_effects_since(mark);
     }
     pub(super) fn token_guid(&self, token: &str) -> Option<u64> {
-        let shared = self.shared.borrow();
-        let UnitTokenParse::Unit { base, hops } = benilla_ui::script::parse_unit_token(token)
-        else {
-            return None;
-        };
-        benilla_ui::script::resolve_unit_in(
-            &Globals(&shared),
-            &super::world::Tokens(&shared.objects),
-            base,
-            hops,
-        )
+        resolve_token(&self.shared.borrow(), token)
     }
+}
+
+/// Canonical synchronous token lookup, shared by VM calls and presentation reads.
+pub(super) fn resolve_token(shared: &SharedState, token: &str) -> Option<u64> {
+    let UnitTokenParse::Unit { base, hops } = benilla_ui::script::parse_unit_token(token) else {
+        return None;
+    };
+    benilla_ui::script::resolve_unit_in(
+        &Globals(shared),
+        &super::world::Tokens(&shared.objects),
+        base,
+        hops,
+    )
 }
 
 struct Globals<'a>(&'a SharedState);

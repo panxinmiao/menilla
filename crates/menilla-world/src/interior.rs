@@ -4,6 +4,7 @@ use super::effects::EffectPolicy;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
 use menilla_assets::{
+    InstanceAdmission, PublishedModel,
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
     environment_extract,
     material_animation::{MaterialAnimation, ModelAnimationKind},
@@ -13,15 +14,14 @@ use menilla_assets::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
     },
     source_light_gpu::SourceLightPublisher,
-    source_prop_light::{interior_light_up, PropLight},
+    source_prop_light::{PropLight, interior_light_up},
     source_wmo_portal::{
+        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
         body::{BodyVisibilityFrame, UnitRoomClaim},
         visibility::{ExteriorGate, PieceLane, VisibilityFrame},
-        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
     },
     source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
     surface_material::WowSurfaceMaterial,
-    InstanceAdmission, PublishedModel,
 };
 use myth::{
     assets::AssetServer,
@@ -79,6 +79,8 @@ struct PartGate {
     shade_byte: u8,
     body_alpha: Option<f32>,
     body_tint: Option<[u8; 3]>,
+    despawn: bool,
+    despawn_constant: Option<f32>,
 }
 impl Default for PartGate {
     fn default() -> Self {
@@ -92,6 +94,8 @@ impl Default for PartGate {
             shade_byte: 0,
             body_alpha: None,
             body_tint: None,
+            despawn: false,
+            despawn_constant: None,
         }
     }
 }
@@ -148,6 +152,9 @@ struct ModelBinding {
     source_pose: bool,
     body_alpha: Option<f32>,
     body_tint: Option<[u8; 3]>,
+    despawn_alpha: Option<f32>,
+    despawn_nodes: std::collections::BTreeSet<NodeHandle>,
+    despawn_constant_alphas: BTreeMap<NodeHandle, f32>,
     body: Option<UnitRoomClaim>,
     light: EntityLightState,
     ground: GroundShade,
@@ -176,6 +183,7 @@ pub struct WorldRooms {
     forgotten: BTreeSet<PlacementId>,
     models: BTreeMap<String, u32>,
     bindings: Vec<ModelBinding>,
+    binding_indices: BTreeMap<NodeHandle, usize>,
     terrain: Vec<TerrainBinding>,
     point_lights: Vec<WorldPointLight>,
     wmo_lights: Vec<source_world_lights::PlacedPointLight>,
@@ -189,6 +197,18 @@ pub struct WorldRooms {
     visibility_force_full: bool,
 }
 impl WorldRooms {
+    fn binding(&self, root: NodeHandle) -> Option<&ModelBinding> {
+        let index = *self.binding_indices.get(&root)?;
+        self.bindings
+            .get(index)
+            .filter(|binding| binding.root == root)
+    }
+    fn binding_mut(&mut self, root: NodeHandle) -> Option<&mut ModelBinding> {
+        let index = *self.binding_indices.get(&root)?;
+        self.bindings
+            .get_mut(index)
+            .filter(|binding| binding.root == root)
+    }
     pub(crate) fn publish_prepared_body_hulls(
         &mut self,
         hulls: Arc<Vec<[Vec3; 3]>>,
@@ -203,6 +223,13 @@ impl WorldRooms {
     }
     pub fn source(&self) -> &RegionEnvironment {
         self.shared_raw.as_deref().unwrap_or(&self.raw)
+    }
+    /// Share the existing source snapshot with an environment worker. A later
+    /// residency mutation uses own_source to detach; publication indices stay.
+    pub(crate) fn source_snapshot(&mut self) -> Arc<RegionEnvironment> {
+        self.shared_raw
+            .get_or_insert_with(|| Arc::new(std::mem::take(&mut self.raw)))
+            .clone()
     }
     /// Host-decoded immutable geometry uses the same query kernel without a
     /// second copy of its terrain and room payload. Residency edits detach it.
@@ -378,7 +405,7 @@ impl WorldRooms {
         placement: Option<PlacementId>,
         groups: Option<&[u16]>,
     ) -> Result<usize> {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        if let Some(binding) = self.binding_mut(root) {
             if placement.is_some() {
                 binding.placement = placement;
             }
@@ -418,6 +445,7 @@ impl WorldRooms {
             .cloned();
         let (source_radius, source_center) =
             source_world_lights::m2_fade(&model.authored_bounds, 1.);
+        let index = self.bindings.len();
         self.bindings.push(ModelBinding {
             root,
             model: model.clone(),
@@ -442,6 +470,9 @@ impl WorldRooms {
             source_pose: false,
             body_alpha: None,
             body_tint: None,
+            despawn_alpha: None,
+            despawn_nodes: Default::default(),
+            despawn_constant_alphas: Default::default(),
             body: None,
             light: EntityLightState::default(),
             ground: GroundShade::default(),
@@ -450,6 +481,7 @@ impl WorldRooms {
             admission: None,
             writer_memo: PartWriterMemo::default(),
         });
+        self.binding_indices.insert(root, index);
         Ok(count)
     }
     /// A source re-dress changes parts, never this unit's room/light/fade owner.
@@ -462,9 +494,7 @@ impl WorldRooms {
     ) -> Result<()> {
         let (constant_materials, parts) = model_parts(scene, assets, root, model);
         let binding = self
-            .bindings
-            .iter_mut()
-            .find(|binding| binding.root == root)
+            .binding_mut(root)
             .context("redress room owner missing")?;
         let gates = parts
             .iter()
@@ -499,14 +529,14 @@ impl WorldRooms {
         Ok(())
     }
     pub fn set_material_admission(&mut self, root: NodeHandle, admission: InstanceAdmission) {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        if let Some(binding) = self.binding_mut(root) {
             binding.admission = Some(admission);
             binding.writer_memo.invalidate();
         }
     }
     /// The caller identifies a real WorldUnit; animation or a filename never infers this role.
     pub fn set_entity(&mut self, root: NodeHandle) {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        if let Some(binding) = self.binding_mut(root) {
             binding.entity = true;
             binding.writer_memo.invalidate();
         }
@@ -514,15 +544,12 @@ impl WorldRooms {
     /// The raw source pose behavior owns these bones. Its Myth mixer keeps
     /// only clocks/crossings; draw admission must never re-enable a second pose.
     pub(crate) fn claim_source_pose(&mut self, root: NodeHandle) {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        if let Some(binding) = self.binding_mut(root) {
             binding.source_pose = true;
         }
     }
     pub(crate) fn actor_pose_admission(&self, root: NodeHandle) -> Option<InstanceAdmission> {
-        self.bindings
-            .iter()
-            .find(|b| b.root == root)
-            .and_then(|b| b.admission.clone())
+        self.binding(root).and_then(|b| b.admission.clone())
     }
     pub(crate) fn set_actor_body_visual(
         &mut self,
@@ -530,9 +557,41 @@ impl WorldRooms {
         alpha: Option<f32>,
         tint: Option<[u8; 3]>,
     ) {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        if let Some(binding) = self.binding_mut(root) {
             binding.body_alpha = alpha;
             binding.body_tint = tint;
+        }
+    }
+    pub(crate) fn set_actor_despawn_alpha(
+        &mut self,
+        root: NodeHandle,
+        alpha: f32,
+        nodes: &std::collections::BTreeSet<NodeHandle>,
+        constant_alphas: &BTreeMap<NodeHandle, f32>,
+    ) {
+        for binding in &mut self.bindings {
+            let root_model = binding.root == root;
+            if !root_model && !binding.parts.iter().any(|part| nodes.contains(&part.node)) {
+                continue;
+            }
+            if root_model {
+                // ModelAlpha belongs to the source object root. A held/child
+                // model gets its own per-part ramp, not a second parent factor.
+                binding.despawn_alpha = Some(alpha);
+            }
+            binding.despawn_nodes = binding
+                .parts
+                .iter()
+                .filter_map(|part| nodes.contains(&part.node).then_some(part.node))
+                .collect();
+            binding.despawn_constant_alphas = binding
+                .despawn_nodes
+                .iter()
+                .filter_map(|node| constant_alphas.get(node).map(|&alpha| (*node, alpha)))
+                .collect();
+            // Constant lease output changes without changing geometry/common
+            // visibility, so it cannot reuse a preceding frame's alpha write.
+            binding.writer_memo.invalidate();
         }
     }
     pub(crate) fn publication_profile(&self) -> Option<ModelPublicationProfile> {
@@ -642,9 +701,10 @@ impl WorldRooms {
         refs.iter().any(|r| visible(usize::from(r.group)))
     }
     pub fn bind_doodad(&mut self, root: NodeHandle, placement: PlacementId, source_index: usize) {
-        if let Some(binding) = self.bindings.iter_mut().find(|b| b.root == root) {
+        let prop_light = self.prop_lights.get(&(placement, source_index)).cloned();
+        if let Some(binding) = self.binding_mut(root) {
             binding.prop = Some((placement, source_index));
-            binding.prop_light = self.prop_lights.get(&(placement, source_index)).cloned();
+            binding.prop_light = prop_light;
             binding.prop_frame = None;
             binding.writer_memo.invalidate();
         }
@@ -697,23 +757,17 @@ impl WorldRooms {
         &self.point_lights
     }
     pub fn body_claim(&self, root: NodeHandle) -> Option<UnitRoomClaim> {
-        self.bindings
-            .iter()
-            .find(|b| b.root == root)
-            .and_then(|b| b.body)
+        self.binding(root).and_then(|b| b.body)
     }
     pub fn entity_light(
         &self,
         root: NodeHandle,
     ) -> Option<menilla_assets::source_entity_light::EntityLightOutput> {
-        self.bindings
-            .iter()
-            .find(|b| b.root == root)
-            .and_then(|b| b.light.output())
+        self.binding(root).and_then(|b| b.light.output())
     }
     pub fn stats(&self) -> serde_json::Value {
-        serde_json::json!({"placements":self.raw.wmo_placements.len(),"source_models":self.raw.wmo_models.len(),
-            "terrain_chunks":self.raw.terrain.len(),"model_bindings":self.bindings.len(),
+        serde_json::json!({"placements":self.source().wmo_placements.len(),"source_models":self.source().wmo_models.len(),
+            "terrain_chunks":self.source().terrain.len(),"model_bindings":self.bindings.len(),
             "terrain_nodes":self.terrain.iter().map(|t|t.nodes.len()).sum::<usize>(),
             "camera_room":self.frame.as_ref().and_then(|f|f.claim).map(|c|[c.room.instance.0,u64::from(c.room.group)]),
             "visible_groups":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.visible).filter(|v|**v).count()),
@@ -761,6 +815,7 @@ impl WorldRooms {
         let exterior = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
         let mut placed = Vec::new();
+        let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
         for binding in &mut self.bindings {
             let mut phase = profiling.then(Instant::now);
             if profiling {
@@ -952,6 +1007,8 @@ impl WorldRooms {
                 shade_byte: binding.ground.byte(),
                 body_alpha: binding.body_alpha,
                 body_tint: binding.body_tint,
+                despawn: binding.despawn_alpha.is_some(),
+                despawn_constant: None,
             };
             if let Some(t) = phase {
                 profile.times[0] += t.elapsed();
@@ -1020,6 +1077,8 @@ impl WorldRooms {
                     *gate = PartGate {
                         visible,
                         fog: verdict.interior_fog.unwrap_or(common.fog),
+                        despawn: binding.despawn_nodes.contains(&part.node),
+                        despawn_constant: binding.despawn_constant_alphas.get(&part.node).copied(),
                         ..common
                     };
                     if let Some(assets) = &binding.early_assets {
@@ -1090,12 +1149,11 @@ impl WorldRooms {
                             r.room().map_or(
                                 menilla_assets::source_liquid::LiquidClaim::Outdoors,
                                 |room| {
-                                    let flooded = self
-                                        .raw
+                                    let flooded = source
                                         .wmo_placements
                                         .iter()
                                         .find(|p| p.id == room.instance)
-                                        .and_then(|p| self.raw.wmo_models.get(p.model as usize))
+                                        .and_then(|p| source.wmo_models.get(p.model as usize))
                                         .and_then(|m| m.groups.get(usize::from(room.group)))
                                         .and_then(Option::as_ref)
                                         .map(|g| g.nav.group_liquid)
@@ -1130,12 +1188,13 @@ impl WorldRooms {
                 far_side_of_water: far_side,
             };
             binding.policy.alpha *= binding.body_alpha.unwrap_or(1.);
+            binding.policy.alpha *= binding.despawn_alpha.unwrap_or(1.);
             if let Some(t) = phase {
                 profile.times[3] += t.elapsed();
             }
         }
         let phase = profiling.then(Instant::now);
-        self.bindings.retain(|b| scene.node(b.root).is_some());
+        retain_bindings(&mut self.bindings, &mut self.binding_indices, scene);
         self.terrain.retain_mut(|t| {
             t.nodes.retain(|part| scene.node(part.node).is_some());
             !t.nodes.is_empty()
@@ -1155,6 +1214,29 @@ impl WorldRooms {
         Ok(())
     }
 }
+
+/// Compact the source-ordered Vec only on actual root loss, then rebuild the
+/// side lookup against its new positions. No light/gate state is reconstructed.
+fn retain_bindings(
+    bindings: &mut Vec<ModelBinding>,
+    indices: &mut BTreeMap<NodeHandle, usize>,
+    scene: &Scene,
+) {
+    let before = bindings.len();
+    bindings.retain(|binding| scene.node(binding.root).is_some());
+    if bindings.len() != before {
+        indices.clear();
+        indices.extend(
+            bindings
+                .iter()
+                .enumerate()
+                .map(|(index, binding)| (binding.root, index)),
+        );
+    }
+}
+
+#[cfg(test)]
+mod binding_index_tests;
 
 fn constant_leaf_current(part: &Part, scene: &Scene) -> bool {
     let (Some(published), Some(constant)) = (part.last_published, part.constant.as_ref()) else {
@@ -1371,13 +1453,23 @@ fn publish_part(
         return false;
     };
     let mut instance = surface.instance();
-    let alpha = constant
-        .as_ref()
-        .map_or(instance.w, |original| original.alpha)
-        * gate.alpha;
-    instance.w = gate.body_alpha.map_or(alpha, |body| {
-        menilla_assets::source_auras::quantized_alpha(alpha * body)
-    });
+    let alpha = if let Some(alpha) = gate.despawn_constant {
+        alpha
+    } else if gate.despawn {
+        instance.w
+    } else {
+        constant
+            .as_ref()
+            .map_or(instance.w, |original| original.alpha)
+            * gate.alpha
+    };
+    instance.w = if gate.despawn {
+        alpha
+    } else {
+        gate.body_alpha.map_or(alpha, |body| {
+            menilla_assets::source_auras::quantized_alpha(alpha * body)
+        })
+    };
     // Animated materials have just published this frame's own RGB. Static
     // materials instead restore their captured base so repeated publication or
     // removing a tint never compounds it or erases a non-white original.
@@ -1399,7 +1491,8 @@ fn publish_part(
     let contract = ModelMaterialContract::from_mesh(
         source,
         MaterialContext {
-            fade_variant: alpha < 1. || gate.body_alpha.is_some_and(|body| body < 1.),
+            fade_variant: alpha < 1.
+                || (!gate.despawn && gate.body_alpha.is_some_and(|body| body < 1.)),
             ..Default::default()
         },
     );
@@ -1436,6 +1529,7 @@ fn publish_part(
 #[cfg(test)]
 mod body_colour_tests {
     use super::*;
+    use myth::resources::Input;
     use myth::resources::{Geometry, Material, Mesh};
 
     fn fixture(
@@ -1546,5 +1640,128 @@ mod body_colour_tests {
         ));
         assert_eq!(surface.instance().truncate(), released);
         assert_eq!(surface.tint(), Vec4::new(0.3, 0.7, 0.9, 1.));
+    }
+
+    #[test]
+    fn actual_material_lease_and_room_writer_share_one_absolute_despawn_alpha() {
+        use benilla_formats::{AlphaAnim, AlphaSeq, ScalarAnim};
+        for authored in [None, Some(0.), Some(0.5)] {
+            let assets = AssetServer::new();
+            let mut scene = Scene::new();
+            let camera = scene.add_camera(Camera::new_perspective(45., 1., 0.1));
+            let source = RenderSubmesh {
+                positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                normals: vec![[0., 0., 1.]; 3],
+                uvs: vec![[0., 0.]; 3],
+                indices: vec![0, 1, 2],
+                alpha_anim: authored.and_then(|alpha| {
+                    AlphaAnim::new(vec![AlphaSeq {
+                        color: Some(ScalarAnim {
+                            period: 2.,
+                            step: false,
+                            wrap: false,
+                            gseq: true,
+                            keys: vec![(0., alpha), (2., alpha)],
+                        }),
+                        weight: None,
+                    }])
+                }),
+                ..Default::default()
+            };
+            let decoded = menilla_assets::DecodedModel {
+                meshes: vec![source],
+                textures: Default::default(),
+                bones: vec![],
+                clips: vec![],
+                source_info: None,
+                source_rig: None,
+                metadata: serde_json::json!({}),
+            };
+            let model = menilla_assets::publish_decoded_model(&assets, &decoded, None).unwrap();
+            let prefab = assets.prefabs.get(model.handle).unwrap();
+            let root = scene.instantiate(prefab.as_ref());
+            let clock = menilla_assets::SharedSceneClock::default();
+            clock.set(10.);
+            model
+                .attach_runtime_with_deferred_pipeline(
+                    &mut scene,
+                    &assets,
+                    root,
+                    camera,
+                    clock.clone(),
+                    ModelAnimationKind::Unit,
+                    InstanceAdmission::default(),
+                )
+                .unwrap();
+            let mut rooms = WorldRooms::default();
+            rooms
+                .bind_model(&mut scene, &assets, root, &model, None, None)
+                .unwrap();
+            let live_gate = PartGate {
+                body_alpha: Some(0.4),
+                body_tint: Some([128, 64, 255]),
+                ..Default::default()
+            };
+            rooms.bindings[0].gate.0.write()[0] = live_gate;
+            scene.update(&Input::default(), 0.);
+            let publish_constant = |scene: &mut Scene, rooms: &mut WorldRooms, gate| {
+                let part = &mut rooms.bindings[0].parts[0];
+                if part.constant.is_some() {
+                    assert!(publish_part(
+                        scene,
+                        &assets,
+                        part.node,
+                        part.material,
+                        &part.source,
+                        part.constant.as_mut(),
+                        gate
+                    ));
+                }
+            };
+            publish_constant(&mut scene, &mut rooms, live_gate);
+            let part = &rooms.bindings[0].parts[0];
+            let node = part.node;
+            let material = assets.materials.get(part.material).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+            let initial =
+                menilla_assets::source_auras::quantized_alpha(authored.unwrap_or(1.) * 0.4);
+            assert_eq!(surface.instance().w, initial);
+            let armed = crate::runtime::wow_material_animation::arm_despawn(&mut scene, root, 10.)
+                .expect("zero authored alpha still has the source 1/63 tag and real FadeMaterials");
+            assert!(armed.nodes.contains(&node));
+            let expected = menilla_assets::source_auras::quantized_alpha(
+                menilla_assets::source_teardown_fade_alpha(initial, 0.5) * authored.unwrap_or(1.),
+            );
+            clock.set(11.);
+            for _ in 0..2 {
+                let constants = menilla_assets::source_despawn_constant_alphas(&scene, 11.);
+                rooms.set_actor_despawn_alpha(
+                    root,
+                    armed.model_alpha(11.),
+                    &armed.nodes,
+                    &constants,
+                );
+                let gate = PartGate {
+                    // These old live factors must not multiply a new ramp.
+                    alpha: 0.7,
+                    despawn: true,
+                    despawn_constant: constants.get(&node).copied(),
+                    ..live_gate
+                };
+                rooms.bindings[0].gate.0.write()[0] = gate;
+                scene.update(&Input::default(), 0.);
+                publish_constant(&mut scene, &mut rooms, gate);
+                assert_eq!(
+                    surface.instance().w,
+                    expected,
+                    "same clock; no previous output, body or placement-alpha multiplication"
+                );
+                assert_eq!(
+                    surface.instance().truncate(),
+                    Vec3::new(128. / 255., 64. / 255., 1.)
+                );
+                assert_eq!(scene.node(node).unwrap().visible, authored != Some(0.));
+            }
+        }
     }
 }

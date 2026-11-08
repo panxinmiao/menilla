@@ -6,7 +6,7 @@ use super::super::dynamic_object::{DynamicObjects, Owners};
 use super::*;
 #[derive(Clone)]
 pub struct DynamicFrame {
-    pub owner: Owner,
+    pub owner: RenderOwner,
     pub position: Vec3,
     pub facing: f32,
     pub radius: f32,
@@ -16,29 +16,29 @@ pub struct DynamicFrame {
 pub enum DynamicEdge {
     WarmModel(String),
     AreaBegin {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         binding: EffectBinding,
         placement: Mat4,
     },
-    AreaEnd(Owner),
+    AreaEnd(RenderOwner),
     AreaMove {
-        owner: Owner,
+        owner: RenderOwner,
         placement: Mat4,
     },
     SoundBegin {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
         position: Vec3,
     },
     /// Source AUBlizzardObject destruction fades the area loop over three seconds.
     SoundMove {
-        owner: Owner,
+        owner: RenderOwner,
         position: Vec3,
     },
     SoundEnd {
-        owner: Owner,
+        owner: RenderOwner,
         fade_seconds: f32,
     },
     Shard {
@@ -49,10 +49,10 @@ pub enum DynamicEdge {
 }
 #[derive(Default)]
 pub struct DynamicBindings {
-    owners: Owners<Owner>,
-    emitters: DynamicObjects<Owner, (u32, EffectBinding)>,
-    sounds: BTreeSet<Owner>,
-    areas: BTreeSet<Owner>,
+    owners: Owners<RenderOwner>,
+    emitters: DynamicObjects<RenderOwner, (u32, EffectBinding)>,
+    sounds: BTreeSet<RenderOwner>,
+    areas: BTreeSet<RenderOwner>,
 }
 impl DynamicBindings {
     pub fn clear(&mut self) {
@@ -177,7 +177,7 @@ impl DynamicBindings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn facts(owner: Owner) -> DynamicFrame {
+    fn facts(owner: RenderOwner) -> DynamicFrame {
         DynamicFrame {
             owner,
             position: Vec3::Y,
@@ -212,10 +212,11 @@ mod tests {
     }
     #[test]
     fn initialize_snapshots_quality_radius_and_never_restarts_a_recurring_anchor() {
-        let owner = Owner {
+        let owner = (Owner {
             guid: 1,
             allocation: 2,
-        };
+        })
+        .unbound();
         let mut r = DynamicBindings::default();
         let mut f = facts(owner);
         let first = r.frame(&[f.clone()], Some(0), 1.);
@@ -255,12 +256,14 @@ mod tests {
             DynamicEdge::AreaBegin { .. } | DynamicEdge::SoundBegin { .. }
         )));
         let end = r.frame(&[], Some(2), 1.);
-        assert!(end
-            .iter()
-            .any(|e| matches!(e,DynamicEdge::AreaEnd(o) if *o==owner)));
-        assert!(end
-            .iter()
-            .any(|e| matches!(e,DynamicEdge::SoundEnd{owner:o,fade_seconds:3.} if *o==owner)));
+        assert!(
+            end.iter()
+                .any(|e| matches!(e,DynamicEdge::AreaEnd(o) if *o==owner))
+        );
+        assert!(
+            end.iter()
+                .any(|e| matches!(e,DynamicEdge::SoundEnd{owner:o,fade_seconds:3.} if *o==owner))
+        );
         assert!(
             end.iter().all(|e| !matches!(e, DynamicEdge::Shard { .. })),
             "destruction stops births; prior shard entities keep their own clock"
@@ -269,10 +272,13 @@ mod tests {
     #[test]
     fn guid_reuse_is_a_new_initialize_and_a_missing_visual_never_gains_fake_geometry() {
         let mut r = DynamicBindings::default();
-        let mut f = facts(Owner {
-            guid: 1,
-            allocation: 2,
-        });
+        let mut f = facts(
+            (Owner {
+                guid: 1,
+                allocation: 2,
+            })
+            .unbound(),
+        );
         f.definition = None;
         assert!(r.frame(&[f.clone()], None, 1.).is_empty());
         f.definition = facts(f.owner).definition;
@@ -280,11 +286,12 @@ mod tests {
             r.frame(&[f.clone()], None, 1.).is_empty(),
             "Added<ObjectStore> does not rerun a missing DBC lookup on every frame"
         );
-        f.owner.allocation = 3;
+        f.owner.owner.allocation = 3;
         let out = r.frame(&[f], None, 0.);
-        assert!(out
-            .iter()
-            .any(|e| matches!(e,DynamicEdge::AreaBegin{owner,..} if owner.allocation==3)));
+        assert!(
+            out.iter()
+                .any(|e| matches!(e,DynamicEdge::AreaBegin{owner,..} if owner.allocation==3))
+        );
     }
 }
 

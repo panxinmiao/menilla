@@ -1,7 +1,7 @@
 //! Pinned631 creature_anim/lod.rs: park pose work, preserving animation clocks.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::ActorFacingFrame;
-use crate::{runtime::source_visibility::live_world, WorldView};
+use crate::{WorldView, runtime::source_visibility::live_world};
 use anyhow::{Context, Result};
 use menilla_assets::source_wmo_portal::Frustum;
 use myth::prelude::*;
@@ -69,7 +69,12 @@ impl WorldView {
         };
         let frustum = Frustum::from_clip_from_world(&vp);
         let flags = switches();
-        for actor in self.client_actors.actors.values_mut() {
+        for actor in self.client_actors.actors.values_mut().chain(
+            self.client_actors
+                .retired
+                .values_mut()
+                .map(|r| &mut r.actor),
+        ) {
             let (Some(root), Some(facts)) = (actor.root, actor.lod.facts) else {
                 continue;
             };

@@ -24,6 +24,7 @@ mod combat_presentation;
 pub(crate) mod combat_text_input;
 mod combat_watch;
 pub mod cvars;
+pub(crate) mod death_loot;
 mod game_time;
 #[cfg(test)]
 mod gameobject_integration_tests;
@@ -58,6 +59,7 @@ mod names_watch;
 mod npc_session;
 mod npc_text;
 pub mod policy;
+pub(crate) mod portraits;
 mod query_cache;
 mod quest_giver;
 mod quest_giver_host;
@@ -83,6 +85,7 @@ mod selection_host;
 mod service_integration_tests;
 mod spell_facts;
 mod spell_fx_body;
+pub(crate) use spell_fx_body::SpellBodyState;
 pub(crate) mod spell_fx_input;
 mod spell_fx_receipts;
 mod spell_host;
@@ -93,24 +96,24 @@ pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::Chain;
 use benilla_protocol::{Character, SessionEnd, SessionEvent};
 use benilla_ui::script::{GlueNotice, GlueSignal, NoticeState, UiScript};
 use menilla_session::{
-    io::{spawn_net, NetHandles},
+    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
+    io::{NetHandles, spawn_net},
     pin::EnvPin,
     realm::RunModeRealm,
     world::{InboundHold, ObjectNotice, ObjectWorld},
-    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
 };
-use menilla_world::ui::{source_text, StockUi};
+use menilla_world::ui::{StockUi, source_text};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -127,9 +130,9 @@ pub use reputations::ReputationDebt;
 pub use selection_click::ClickBoundary;
 pub use selection_host::SelectionBoundary;
 use state::StateStore;
-pub use world::motion::control;
 pub use world::motion::BodyMotionWorld;
-pub use world::WorldHost;
+pub use world::motion::control;
+pub use world::{RetiringDriverFacts, WorldHost};
 
 /// The caller chooses the real source screen. Startup movie presentation remains
 /// a separate application capability; this session bootstrap never fabricates it.
@@ -783,6 +786,14 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         self.interface_covered = true;
+        self.discard_portrait_updates();
+        // Source LeaveWorldUI's cinematic sweep tail always calls the device
+        // show, after old-world listeners and before the new object packets.
+        // Keep it in their pointer FIFO: a new-world Lua hide later this frame
+        // must remain last even when the backend replaces its world in place.
+        if let Some(ui) = &self.world_ui {
+            ui.script.queue_pointer_call(true);
+        }
         // A carried ship needs the timetable/retained-deck owner. Keep this
         // unsupported transfer explicit; never turn its local coordinates into
         // invented world coordinates or acknowledge an absent deck.
@@ -834,6 +845,7 @@ impl NativeSession {
     }
 
     fn end_world(&mut self, output: &mut SessionFrame) {
+        self.discard_portrait_updates();
         self.worldports.clear();
         self.transfer = None;
         self.controller().borrow_mut().reset();
@@ -1239,6 +1251,7 @@ impl NativeSession {
                 .world_ui
                 .as_ref()
                 .map(|ui| ui.script.unknown_object_text());
+            let mut retiring_facts = Vec::new();
             let notices = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1248,6 +1261,8 @@ impl NativeSession {
                     commands,
                     selection,
                     casting_items,
+                    attack,
+                    loot_latch,
                     ..
                 } = &mut *shared;
                 let releases = &mut self.selection_releases;
@@ -1257,6 +1272,13 @@ impl NativeSession {
                     std::time::Instant::now(),
                     bindings.motion_world(),
                     &mut |objects, guid| {
+                        retiring_facts.push((
+                            guid,
+                            RetiringDriverFacts {
+                                engaged: attack.engaged(guid),
+                                looting: loot::kneels(objects, loot_latch, guid),
+                            },
+                        ));
                         if let Some(n) = inventory::net::deactivate(objects, casting_items, guid) {
                             items.push((group::stamp(), relation_host::PacketNotice::Inventory(n)));
                         }
@@ -1281,6 +1303,14 @@ impl NativeSession {
                     },
                 )
             };
+            let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
+            for handoff in departing_motion {
+                let driver = retiring_facts
+                    .iter()
+                    .find(|(guid, _)| *guid == handoff.guid)
+                    .map(|(_, facts)| *facts);
+                bindings.deactivating_motion(handoff, driver);
+            }
             if notices
                 .as_ref()
                 .is_some_and(|notes| notes.iter().any(|n| matches!(n, ObjectNotice::Released(_))))
@@ -1779,6 +1809,9 @@ impl NativeSession {
                     }
                 } else {
                     bindings.object_notice(notice, self.world_ui.as_mut());
+                    if let ObjectNotice::Reactivated(guid) = notice {
+                        bindings.object_display_records(*guid, self.names_watch.held_record(*guid));
+                    }
                 }
             }
             output.object_notices.extend(notices.iter().cloned());
@@ -2052,6 +2085,7 @@ impl NativeSession {
                 }
             }
         }
+        self.flush_idle_portrait_updates(bindings, &mut output);
         // Source game_time::tick_game_time follows net ingress in WorldStage::Net,
         // before movement callbacks and the actual interface OnUpdate walk.
         ClientHost::new(self.shared.clone(), self.catalogs.clone())
@@ -2062,8 +2096,19 @@ impl NativeSession {
                 ui_frame.elapsed.as_millis() as u32,
             );
         }
-        self.shared.borrow_mut().objects.advance_motion(
-            std::time::Instant::now(),
+        let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
+        for handoff in departing_motion {
+            bindings.deactivating_motion(handoff, None);
+        }
+        let motion_now = std::time::Instant::now();
+        let motion_frame = self
+            .shared
+            .borrow_mut()
+            .objects
+            .begin_motion_frame(motion_now);
+        bindings.retired_motion_frame(&self.shared.borrow().objects, motion_now, real_delta);
+        self.shared.borrow_mut().objects.finish_motion_frame(
+            motion_frame,
             real_delta,
             bindings.motion_world(),
         );

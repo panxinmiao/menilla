@@ -19,10 +19,10 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/combat_fx_input.rs": "539ef93d3fc8932e92413ce6ac3bdca89c9b618b72ae30f8b6ff93929a551e21",
-    "crates/menilla-app/src/native/combat_fx.rs": "42bd35d131256ae6250a09d04194307863446692c169cb859235725a1ec89240",
-    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
+    "crates/menilla-app/src/native/combat_fx.rs": "f06e1e878b2a8c7e5cfc69d1adae1616620d119f083a4047a84d0c26386cc7c6",
+    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
     "crates/menilla-world/src/effects/blood.rs": "46d5900c68cce4d61d3854a746258b1e8f0b1be89dbac1a0f8d29c5aa3c08b17",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb"
+    "crates/menilla-world/src/presentation/actors/combat.rs": "2ec937a63886c2749ec144219f83eff606dd0a450f7ec81b4a69065c8e617990"
   },
   "contracts": [
     "Receive captures attacker and victim canonical allocation identities. A held swing keeps its original victim identity across hidden/unheld/destroy/reuse; same GUID with a new allocation cannot inherit the old victim flinch or blood slot.",
@@ -82,5 +82,15 @@
       "crates/menilla-app/src/client/combat_presentation.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/native/combat_fx.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -2,7 +2,7 @@
 //! aura producers are not fabricated. Wounds consume explicit impact facts.
 use super::*;
 use play::{holds_own_clip, oneshot_finished, play_clip, roll_loop, roll_oneshot};
-use select::{route_mounted, route_oneshot, OneShotRoute, DEATH};
+use select::{DEATH, OneShotRoute, route_mounted, route_oneshot};
 use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
@@ -90,6 +90,9 @@ pub fn run_ground_frame(
     // head/end pose; a witnessed death rolls variation, with no replay-budget roll.
     if f.dead {
         if drv.gait != Some(DEATH) {
+            // Pinned driver.rs 0x5fc920: streamed-dead/no clip settles now;
+            // a witnessed death waits the actual selected variation's span.
+            drv.death_end = Some(drv.frame_time);
             if let Some(c) = find_resolved(anims, DEATH, catalog)
                 .or_else(|| find_resolved(anims, STAND, catalog))
             {
@@ -104,11 +107,21 @@ pub fn run_ground_frame(
                 } else if first {
                     active.seek_to(c.duration);
                 }
+                if !first {
+                    drv.death_end = Some(drv.frame_time + c.duration);
+                }
+            }
+            if let Some(wound) = drv.wound.take_if(|wound| !wound.masked) {
+                player.stop(wound.node);
             }
             drv.mode = Mode::Gait;
             drv.gait = Some(DEATH);
             drv.gait_pinned = false;
             drv.deferred = None;
+        }
+        if drv.death_end.is_some_and(|end| drv.frame_time >= end) {
+            drv.death_end = None;
+            drv.death_stamp = Some(drv.frame_time);
         }
         return Ok(None);
     }

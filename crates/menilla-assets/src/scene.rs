@@ -3,13 +3,13 @@
 use crate::{environment_data::RegionEnvironment, environment_extract};
 use anyhow::{Context, Result};
 use benilla_formats::{
-    accumulate_wmo_group_camera_collision, accumulate_wmo_group_collision, adt_to_tile_mesh,
-    parse_wmo_root, Chain, ChunkMesh, CollisionMesh, Doodad, WmoInstance,
+    Chain, ChunkMesh, CollisionMesh, Doodad, WmoInstance, accumulate_wmo_group_camera_collision,
+    accumulate_wmo_group_collision, adt_to_tile_mesh, parse_wmo_root,
 };
 use std::{collections::BTreeMap, ops::Range};
 
-mod rooms;
 pub mod movement;
+mod rooms;
 mod wmo;
 pub use rooms::RoomPlacement;
 pub use wmo::{PreparedWmo, PreparedWmoGroup};

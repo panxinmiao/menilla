@@ -2,10 +2,10 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
 use crate::{
-    runtime::{actor_pose::CastAnimationEvent, source_creature_animation::CreatureFrame},
     WorldView,
+    runtime::{actor_pose::CastAnimationEvent, source_creature_animation::CreatureFrame},
 };
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use menilla_assets::source_creature_animation::{Request, Wielded};
 
 #[derive(Clone, Debug, Default)]
@@ -86,23 +86,28 @@ impl WorldView {
                     };
                 }
                 if !facts.has_spline {
-                    if let Some(root) = actor.root {
+                    if actor.root.is_some() {
+                        let root = actor.body_seat;
                         engine
                             .scene_manager
                             .get_scene_mut(self.scene_handle)
                             .context("client facing scene removed")?
                             .edit_node(root)
-                            .set_rotation(super::locomotion::rotation(
-                                &report,
-                                frame.movement.flags,
-                                facts.pitch,
-                            ));
+                            .set_rotation(
+                                super::world::actor_rotation(input).conjugate()
+                                    * super::locomotion::rotation(
+                                        &report,
+                                        frame.movement.flags,
+                                        facts.pitch,
+                                    ),
+                            );
                     }
                 }
                 Ok::<_, anyhow::Error>(report)
             })
             .transpose()?;
         let driver = actor.driver.as_mut().unwrap();
+        driver.set_source_time(self.seconds as f32);
         let pose = actor.pose.as_ref().unwrap();
         let requested = !combat.requests.is_empty();
         for request in combat.requests {
@@ -121,6 +126,22 @@ impl WorldView {
                 super::source::virtual_item(input.fields, slot)
             }
         };
+        let facts = super::lifecycle::DriverFacts {
+            guid: input.guid,
+            movement: frame.movement,
+            walk_speed: frame.walk_speed,
+            dead: input.fields.unit_is_dead(),
+            engaged: combat.engaged,
+            looting: combat.looting,
+            wielded: Wielded {
+                main: item(0).class.zip(item(0).subclass),
+                off: item(1).class.zip(item(1).subclass),
+                ranged: item(2).class.zip(item(2).subclass),
+                disarmed: input.fields.unit_flags() & 0x200000 != 0,
+            },
+            cast_hold: combat.cast_hold,
+        };
+        actor.last_frame = Some(facts);
         let update = driver.sync(
             engine
                 .scene_manager
@@ -176,6 +197,22 @@ impl WorldView {
             .get(&guid)
             .and_then(|a| a.pose.as_ref())
             .map_or_else(Vec::new, |pose| pose.drain_cast_events())
+    }
+    /// Independent all-model marker lane, sampled once by the same actual
+    /// source scanner. Death markers are not gated by the audio-alive lane.
+    pub fn drain_client_actor_entity_model_markers(
+        &self,
+        entity: NodeHandle,
+    ) -> Vec<CastAnimationEvent> {
+        self.actor_entity(entity)
+            .and_then(|actor| actor.pose.as_ref())
+            .map_or_else(Vec::new, |pose| pose.drain_model_markers())
+    }
+    pub fn take_client_actor_entity_death_stamp(&mut self, entity: NodeHandle) -> Option<f32> {
+        self.actor_entity_mut(entity)?
+            .driver
+            .as_mut()?
+            .take_death_stamp()
     }
     pub fn client_actor_animation_diagnostics(&self, guid: u64) -> Option<serde_json::Value> {
         let actor = self.client_actors.actors.get(&guid)?;

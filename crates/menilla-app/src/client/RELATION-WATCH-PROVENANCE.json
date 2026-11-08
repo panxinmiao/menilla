@@ -12,7 +12,7 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/relation_watch.rs": "a101e3abfa8aa1c09cb5c04af49f2005d1d6e476b764dcdd9f8e1b043ef760e5",
-    "crates/menilla-session/src/world/objects.rs": "20b91bf1f4cc80548449eb358f2bb84689e6d027d6d016cfe74b1107dfaf42db"
+    "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d"
   },
   "interface": {
     "ObjectRecord.allocation": "Monotonically unique within one ObjectWorld, incremented only by its true Allocated branch. Ordinary release, reactivation, near/relist and an already-live create retain it; begin, clear and world_load preserve the counter. Destruction and FIFO retirement cannot lend an old allocation identity to a new record.",
@@ -41,5 +41,13 @@
     "Colour/nameplate rendering and tooltip reflow are explicit host debts where no actual owner is bound; emitting their notice does not claim those presentation systems completed.",
     "NotifyContext first_changed_visit intentionally accepts whole-dword ranges only. A future partial-byte watcher must retain the source byte mask rather than treating any bit in the dword as its own edge.",
     "Canonical ObjectWorld base descriptor/movement/lifecycle extraction retains its existing WORLD-PROVENANCE.json and MOTION-PROVENANCE.json scope; this file documents only the additional notify-visit and allocation-identity contract."
-  ]
+  ],
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-session/src/world/objects.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
 }

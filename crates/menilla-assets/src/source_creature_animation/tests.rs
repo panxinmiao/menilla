@@ -1,5 +1,5 @@
 use super::*;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 fn clip(id: u16, node: usize, upper: bool) -> ModelClip {
     ModelClip {
         anim_id: id,
@@ -39,6 +39,181 @@ fn frame<'a>(movement: MovementState, requests: &'a [Request]) -> Frame<'a> {
         requests,
         dt: 0.016,
     }
+}
+
+#[test]
+fn death_stamp_uses_the_selected_variation_duration_and_explicit_source_time() {
+    let mut animations = model(false);
+    let mut other = clip(1, 20, false);
+    other.duration = 3.;
+    other.frequency = 32768;
+    animations.clips.push(other);
+    let (mut driver, mut transitions, mut player, mut rng) = (
+        AnimDriver::default(),
+        AnimationTransitions::default(),
+        AnimationPlayer::default(),
+        AnimRng::default(),
+    );
+    driver.set_source_time(100.);
+    run_ground_frame(
+        frame(Default::default(), &[]),
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    assert!(driver.take_death_stamp().is_none());
+    let mut dead = frame(Default::default(), &[]);
+    dead.dead = true;
+    driver.set_source_time(200.25);
+    run_ground_frame(
+        dead,
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    let armed = transitions.get_main_animation().unwrap();
+    let duration = animations
+        .clips
+        .iter()
+        .find(|c| c.node == armed)
+        .unwrap()
+        .duration;
+    assert!([1., 3.].contains(&duration));
+    assert!(driver.take_death_stamp().is_none());
+    // A backend's early finished flag or a huge capped delta is not the source
+    // deadline. Only the caller's actual Time.elapsed_secs() crosses it.
+    player.active.get_mut(&armed).unwrap().finished = true;
+    driver.set_source_time(200.5);
+    let mut dead = frame(Default::default(), &[]);
+    dead.dead = true;
+    dead.dt = 100.;
+    run_ground_frame(
+        dead,
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    assert!(driver.take_death_stamp().is_none());
+    let end = 200.25 + duration;
+    driver.set_source_time(end);
+    let mut dead = frame(Default::default(), &[]);
+    dead.dead = true;
+    run_ground_frame(
+        dead,
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    assert_eq!(driver.take_death_stamp(), Some(end));
+    assert!(
+        driver.take_death_stamp().is_none(),
+        "one source stamp edge per armed Death pass"
+    );
+}
+
+#[test]
+fn streamed_dead_and_missing_clip_stamp_now_but_witnessed_loop_still_waits_its_span() {
+    for animations in [
+        model(false),
+        ModelAnimations {
+            clips: vec![],
+            playable_animation_lookup: vec![],
+        },
+    ] {
+        let (mut driver, mut transitions, mut player, mut rng) = (
+            AnimDriver::default(),
+            AnimationTransitions::default(),
+            AnimationPlayer::default(),
+            AnimRng::default(),
+        );
+        driver.set_source_time(500.);
+        let mut dead = frame(Default::default(), &[]);
+        dead.dead = true;
+        run_ground_frame(
+            dead,
+            &mut driver,
+            &mut transitions,
+            &mut player,
+            &animations,
+            None,
+            &mut rng,
+        )
+        .unwrap();
+        assert_eq!(driver.take_death_stamp(), Some(500.));
+    }
+    let mut animations = model(false);
+    animations
+        .clips
+        .iter_mut()
+        .find(|c| c.anim_id == 1)
+        .unwrap()
+        .looping = true;
+    let (mut driver, mut transitions, mut player, mut rng) = (
+        AnimDriver::default(),
+        AnimationTransitions::default(),
+        AnimationPlayer::default(),
+        AnimRng::default(),
+    );
+    driver.set_source_time(10.);
+    run_ground_frame(
+        frame(Default::default(), &[]),
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    let mut dead = frame(Default::default(), &[]);
+    dead.dead = true;
+    run_ground_frame(
+        dead,
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    assert!(driver.take_death_stamp().is_none());
+    let armed = transitions.get_main_animation().unwrap();
+    assert!(!player.active[&armed].is_finished());
+    driver.set_source_time(11.);
+    let mut dead = frame(Default::default(), &[]);
+    dead.dead = true;
+    run_ground_frame(
+        dead,
+        &mut driver,
+        &mut transitions,
+        &mut player,
+        &animations,
+        None,
+        &mut rng,
+    )
+    .unwrap();
+    assert_eq!(
+        driver.take_death_stamp(),
+        Some(11.),
+        "source deadline settles even a looping selected Death"
+    );
 }
 
 #[test]
@@ -112,9 +287,11 @@ fn matches_318_independently_executed_pinned_source_cases() {
             }
             "replay" => {
                 let mut rng = AnimRng::default();
-                json!((0..10)
-                    .map(|_| rng.replay_count((n("lo") as u32, n("hi") as u32)))
-                    .collect::<Vec<_>>())
+                json!(
+                    (0..10)
+                        .map(|_| rng.replay_count((n("lo") as u32, n("hi") as u32)))
+                        .collect::<Vec<_>>()
+                )
             }
             other => panic!("unknown case {other}"),
         };

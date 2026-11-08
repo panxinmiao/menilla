@@ -3,16 +3,16 @@
 //! server damage simulation or a whole-map rendering acceptance test.
 use super::*;
 use menilla_assets::{
+    SharedSceneClock,
     appearance::client::{self, ClientAppearanceRequest},
     material_animation::ModelAnimationKind,
     source_attachments::{Endpoint, SourceEndpoints},
     spell_visual::SourceSpellCatalog,
-    SharedSceneClock,
 };
 use myth::{
     renderer::{
-        graph::core::{GraphBlackboard, HookStage},
         RenderPath,
+        graph::core::{GraphBlackboard, HookStage},
     },
     resources::AntiAliasingMode,
 };
@@ -21,10 +21,10 @@ const SIZE: u32 = 192;
 
 fn actors(
     engine: &Engine,
-    roots: &[(Owner, NodeHandle)],
+    roots: &[(RenderOwner, NodeHandle)],
     endpoints: &SourceEndpoints,
     defs: &[Arc<SpellVisualDefinition>],
-) -> BTreeMap<Owner, ActorFrame> {
+) -> BTreeMap<RenderOwner, ActorFrame> {
     let scene = engine.scene_manager.active_scene().unwrap();
     let mut tags: BTreeSet<_> = defs
         .iter()
@@ -62,6 +62,7 @@ fn actors(
             (
                 owner,
                 ActorFrame {
+                    has_body: true,
                     root,
                     world,
                     parent: ParentFrame::from_scene(scene, root, 1.),
@@ -105,7 +106,7 @@ fn render(
     effects: &mut super::super::EffectsRuntime,
     runtime: &mut ClientSpellEffects,
     chain: Arc<Chain>,
-    actors: &BTreeMap<Owner, ActorFrame>,
+    actors: &BTreeMap<RenderOwner, ActorFrame>,
     units: &[Unit],
     now: f64,
     dt: f32,
@@ -119,7 +120,7 @@ fn render_with_routing(
     effects: &mut super::super::EffectsRuntime,
     runtime: &mut ClientSpellEffects,
     chain: Arc<Chain>,
-    actors: &BTreeMap<Owner, ActorFrame>,
+    actors: &BTreeMap<RenderOwner, ActorFrame>,
     units: &[Unit],
     now: f64,
     dt: f32,
@@ -205,15 +206,18 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
     let fire = catalog.resolve(133, None).unwrap();
     let armor = catalog.resolve(168, None).unwrap();
     assert!(fire.speed > 0. && fire.missile_path.is_some());
-    assert!(fire
-        .kit(Stage::Precast)
-        .is_some_and(|k| !k.effects.is_empty()));
+    assert!(
+        fire.kit(Stage::Precast)
+            .is_some_and(|k| !k.effects.is_empty())
+    );
     // Frost Armor's actual visual may be a cast-only flash: occupancy never
     // invents a permanent armor model. Pick an authored state for that lane.
     let shield = catalog.resolve(17, None).unwrap();
-    assert!(shield
-        .kit(Stage::State)
-        .is_some_and(|k| !k.effects.is_empty()));
+    assert!(
+        shield
+            .kit(Stage::State)
+            .is_some_and(|k| !k.effects.is_empty())
+    );
     let lightning = catalog.resolve(421, None).unwrap();
     let drain = catalog.resolve(689, None).unwrap();
     let blizzard = catalog.resolve(10, None).unwrap();
@@ -308,14 +312,18 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         .set_position(3., 2.2, 7.)
         .look_at(Vec3::new(1.5, 1., 0.));
     scene.active_camera = Some(camera);
-    let owner = Owner {
+    let owner = (Owner {
         guid: 1,
         allocation: 10,
-    };
-    let target = Owner {
+    })
+    .at_entity(scene.create_node());
+    let target = (Owner {
         guid: 2,
         allocation: 11,
-    };
+    })
+    .at_entity(scene.create_node());
+    scene.push_root_node(owner.entity.unwrap());
+    scene.push_root_node(target.entity.unwrap());
     let mut roots = Vec::new();
     for (who, x) in [(owner, 0.), (target, 3.)] {
         let root = scene.instantiate(
@@ -326,7 +334,9 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
                 .unwrap()
                 .as_ref(),
         );
-        scene.edit_node(root).set_position(x, 0., 0.);
+        let entity = who.entity.unwrap();
+        scene.attach(root, entity);
+        scene.edit_node(entity).set_position(x, 0., 0.);
         published
             .attach_runtime(
                 scene,
@@ -491,6 +501,7 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         spell: 133,
         force: false,
         class: Class::Hold,
+        at: None,
     });
     runtime.queue(Command::StopSound {
         owner,
@@ -556,9 +567,11 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         if !runtime.arrivals.is_empty() {
             assert!(!pending_arrival);
             arrival_tick = Some(tick);
-            assert!(events
-                .iter()
-                .any(|e| matches!(e, Consequence::MissileStop { .. })));
+            assert!(
+                events
+                    .iter()
+                    .any(|e| matches!(e, Consequence::MissileStop { .. }))
+            );
             assert!(
                 !runtime.instances.iter().any(|i| i.stage == Stage::Impact),
                 "physical arrival only hands off a message, before any authored impact attachment"
@@ -592,7 +605,11 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         saw_impact,
         "actual flight arrival emits its next-frame impact without a damage timer"
     );
-    assert_eq!(impact_tick, arrival_tick.map(|tick| tick + 1), "the real installed missile hands its entire impact presentation to exactly the next reader pass");
+    assert_eq!(
+        impact_tick,
+        arrival_tick.map(|tick| tick + 1),
+        "the real installed missile hands its entire impact presentation to exactly the next reader pass"
+    );
     assert!(
         saw_missile_draw && saw_impact_draw,
         "actual authored missile/impact each contributed their own draw group"
@@ -785,6 +802,7 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         spell: 689,
         force: true,
         class: Class::Hold,
+        at: None,
     });
     render(
         &mut engine,
@@ -852,10 +870,17 @@ fn installed_generic_spell_host_draws_authored_precast_aura_missile_and_impact()
         "actual source blood AddEffect has its own visible GPU contribution: {blood_delta}"
     );
     runtime.clear();
-    let dynamic_owner = Owner {
+    let dynamic_owner = (Owner {
         guid: 3,
         allocation: 12,
-    };
+    })
+    .at_entity(
+        engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .create_node(),
+    );
     runtime.set_dynamic_frames(
         vec![dynamic::DynamicFrame {
             owner: dynamic_owner,

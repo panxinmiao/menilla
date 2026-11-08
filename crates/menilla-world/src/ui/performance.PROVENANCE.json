@@ -7,8 +7,8 @@
     "crates/benilla-app/src/ui_script/extract/mod.rs": "2eb16fe35380858a382ada78348eeea59271d3ec0c7efa0841aa7e77e9b253be"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
-    "crates/menilla-world/src/ui/draw.rs": "d72f338a40de8bbbdadbda0b7cabc14366602d194f2bafb7c1f3938946c02836",
+    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
+    "crates/menilla-world/src/ui/draw.rs": "61e8896c8675df01e2ef22444feb03ee46868acc9f01ba3b4c4e2a8b5c5dc0ac",
     "crates/menilla-world/src/ui/timings.rs": "992da92514497ba9c2f6e68ef472c6d7c1b6f355601d897222fbd6f6683c2932"
   },
   "measurement": {
@@ -30,5 +30,14 @@
       "crates/menilla-world/src/ui/timings.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/draw.rs",
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -3,7 +3,7 @@
 use anyhow::Result;
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_ui::script::BlendMode;
-use menilla_assets::ui::{Draw, RenderData, TexturePixels, FULL_UV};
+use menilla_assets::ui::{Draw, FULL_UV, RenderData, TexturePixels};
 
 pub(super) struct Cover {
     pub active: bool,
@@ -16,6 +16,7 @@ pub(super) struct Cover {
     fill: Option<usize>,
     pub render: RenderData,
     textures: Vec<TexturePixels>,
+    pointer_textures: std::collections::HashMap<String, usize>,
 }
 
 impl Cover {
@@ -36,6 +37,7 @@ impl Cover {
                 height: 1,
                 rgba: vec![0, 0, 0, 255],
             }],
+            pointer_textures: Default::default(),
         };
         cover.border = cover
             .texture(chain, r"Interface\Glues\LoadingBar\Loading-BarBorder.blp")
@@ -44,6 +46,18 @@ impl Cover {
             .texture(chain, r"Interface\Glues\LoadingBar\Loading-BarFill.blp")
             .ok();
         cover
+    }
+    pub fn append_pointer(
+        &mut self,
+        pictures: &menilla_world::ui::cursor::stock::StockCursor,
+        size: (u32, u32),
+    ) {
+        pictures.append_cover(
+            &mut self.textures,
+            &mut self.pointer_textures,
+            &mut self.render,
+            size,
+        );
     }
     fn texture(&mut self, chain: &Chain, path: &str) -> Result<usize> {
         let decoded = benilla_blp::decode(&chain.read(path)?)?;

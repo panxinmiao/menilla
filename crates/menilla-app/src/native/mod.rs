@@ -3,27 +3,28 @@ mod camera;
 mod combat_fx;
 mod combat_text;
 mod cover;
+mod death_loot;
 mod objects;
+mod pointer;
+mod portraits;
 mod quest_markers;
 mod spell_fx;
 mod spell_fx_consequences;
 mod unit_fx;
 
 use crate::{
+    AppExit, BuildId,
     client::{
-        glue_scene::GlueSceneRenderer, ClientState, Environment, NativeSession,
-        NativeSessionOptions, PolicyExit,
+        ClientState, Environment, NativeSession, NativeSessionOptions, PolicyExit,
+        glue_scene::GlueSceneRenderer,
     },
     sound::ViewerAudio,
-    AppExit, BuildId,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_protocol::SessionEvent;
 use clap::Parser;
-use menilla_world::{
-    presentation::SourceGammaPresentation, ui::ClipboardRequest, ViewOptions, WorldView,
-};
+use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::ClipboardRequest};
 use myth::{assets::SceneHandle, prelude::*, renderer::graph::core::HookStage};
 use std::{
     any::Any,
@@ -221,6 +222,12 @@ struct Client {
     empty_scene: SceneHandle,
     gamma: SourceGammaPresentation,
     world: Option<WorldView>,
+    loading: Option<menilla_world::loading::ClientWorldLoad>,
+    last_load: Option<menilla_world::loading::LoadProgress>,
+    retiring_motions: objects::RetiringMotions,
+    portraits: portraits::Portraits,
+    pointer: pointer::PointerHost,
+    death_loot: death_loot::DeathLoot,
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
@@ -233,7 +240,6 @@ struct Client {
     fx_waiting_for_world: bool,
     cursor: Option<[f32; 2]>,
     item_asks: std::collections::HashSet<u32>,
-    destination: Option<(u32, [f32; 3], f32)>,
     data: PathBuf,
     exit: bool,
     frames: u64,
@@ -284,16 +290,23 @@ impl Client {
         let cover = cover::Cover::new(&session.chain());
         let profile = crate::profiling::FrameProfile::default();
         profile.configure_renderer(&mut engine.renderer);
+        let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
         Ok(Self {
             session,
             glue,
-            audio: ViewerAudio::from_chain(chain)?,
+            audio: ViewerAudio::from_chain_at(chain, &options.data()?)?,
             cover,
             maps,
             screens,
             empty_scene,
             gamma: Default::default(),
             world: None,
+            loading: None,
+            last_load: None,
+            retiring_motions: Default::default(),
+            portraits: Default::default(),
+            pointer,
+            death_loot: Default::default(),
             motion: None,
             camera: Default::default(),
             picking: Default::default(),
@@ -305,7 +318,6 @@ impl Client {
             fx_waiting_for_world: false,
             cursor: None,
             item_asks: Default::default(),
-            destination: None,
             data: options.data()?,
             exit: false,
             frames: 0,
@@ -386,6 +398,10 @@ impl Client {
         self.profile.record("frame_interval", real_delta);
         self.virtual_elapsed += Duration::from_secs_f32(dt);
         self.virtual_delta = dt;
+        self.portraits.deliver_pending(&mut self.session);
+        if let Some(ui) = self.session.active_ui_mut() {
+            self.pointer.seat_ui(ui);
+        }
         if let Some(world) = &mut self.world {
             world.begin_client_actor_frame();
             // Packet-place creation/redress captures this same process clock.
@@ -457,6 +473,7 @@ impl Client {
         };
         self.was_focused = focused;
         let session_started = Instant::now();
+        let loading = self.loading.is_some();
         let frame = self.session.pump_with_ui_frame(
             ui_frame.elapsed,
             dt,
@@ -465,6 +482,13 @@ impl Client {
             &mut objects::Presentation {
                 engine,
                 world: &mut self.world,
+                world_load: &mut self.loading,
+                data: &self.data,
+                maps: &self.maps,
+                virtual_seconds: self.virtual_elapsed.as_secs_f64(),
+                retiring: &mut self.retiring_motions,
+                portraits: &mut self.portraits,
+                death_loot: &mut self.death_loot,
                 motion: self.motion.as_ref(),
                 errors: &mut self.errors,
                 controller,
@@ -474,7 +498,7 @@ impl Client {
                 },
                 mouse,
                 empty_scene: self.empty_scene,
-                loading: false,
+                loading,
             },
         )?;
         self.profile
@@ -514,10 +538,16 @@ impl Client {
         self.unbound_reputations += frame.unbound_reputations.len();
         self.unbound_group += frame.unbound_group.len();
         self.unbound_departures += frame.unbound_departures;
+        // Drain Glue requests after observing the scripts' settled CVars,
+        // including Credits' EnableMusic startup gate.
+        if let Some(ui) = self.session.active_ui_mut() {
+            self.audio.sync_source_cvars(&ui.script, focused);
+        }
         for action in frame.actions {
-            use crate::client::{control::ControlEffect, HostAction};
+            use crate::client::{HostAction, control::ControlEffect};
             match action {
                 HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
+                HostAction::Glue(request) if self.audio.glue_request(&request) => {}
                 HostAction::SoundCue(cue) => {
                     self.audio
                         .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
@@ -593,7 +623,10 @@ impl Client {
                 SessionEvent::Disconnected { .. }
                 | SessionEvent::LoggedOut
                 | SessionEvent::CharacterLoginFailed { .. } => {
-                    self.destination = None;
+                    self.loading = None;
+                    self.retiring_motions.clear();
+                    self.portraits.clear();
+                    self.death_loot.clear();
                     self.motion = None;
                     self.camera = Default::default();
                     self.item_asks.clear();
@@ -628,72 +661,56 @@ impl Client {
             if destination.transport_entry.is_some() {
                 bail!("cross-map transport needs its retained source timetable/deck owner");
             }
+            // The precise WorldHost cut already created the actual scene, so
+            // subsequent packet-place creates/binds did not wait for a snapshot.
+            anyhow::ensure!(
+                self.world.is_some(),
+                "world source start failed: {}",
+                self.errors
+                    .last()
+                    .map(String::as_str)
+                    .unwrap_or("no actual world")
+            );
             self.camera
                 .rig
                 .seat_source_angles(destination.orientation, None);
-            self.destination = Some((
-                destination.map_id,
-                destination.position,
-                destination.orientation,
-            ));
             self.cover.snapped = true;
+            self.spell_fx.rebind_bank();
+            self.fx_waiting_for_world = false;
+            self.profile = Default::default();
+            self.last_load = None;
+            self.motion = None;
+            self.camera.world_loaded();
         }
-        if self.session.state == ClientState::InWorld && self.cover.presented >= 2 {
-            if let Some((map, position, _orientation)) = self.destination.take() {
-                self.clear_quest_markers(engine);
-                if let Some(world) = self.world.take() {
-                    world.unload(engine);
-                }
-                let directory = self
-                    .maps
-                    .directory(map)
-                    .context("server map absent from Map.dbc")?;
-                let mut world = WorldView::load_client_at(
-                    engine,
-                    ViewOptions {
-                        data: self.data.clone(),
-                        map: directory.into(),
-                        anchor_wow: position,
-                        ..Default::default()
-                    },
-                    self.virtual_elapsed.as_secs_f64(),
-                )?;
-                {
-                    let objects = self.session.objects();
-                    let mut listed: Vec<_> = objects.objects().collect();
-                    listed.sort_by_key(|(_, object)| object.listed);
-                    for (guid, object) in listed {
-                        objects::publish(
-                            &mut world,
-                            engine,
-                            guid,
-                            object,
-                            menilla_world::presentation::actors::ActorChange::Create,
-                        )?;
-                    }
-                }
-                // CPU-decoded FX stay reusable; their old scene's texture-bank
-                // indices and Node caches must not cross to this new world.
-                // Preserve all receipts that followed the logical cut.
-                self.spell_fx.rebind_bank();
-                self.world = Some(world);
-                self.fx_waiting_for_world = false;
-                self.profile = Default::default();
-                self.motion = None;
-                self.camera.world_loaded();
+        if let (Some(loading), Some(world)) = (&mut self.loading, &mut self.world) {
+            let started = Instant::now();
+            let complete = loading.tick(engine, world)?;
+            self.last_load = Some(loading.progress());
+            self.profile
+                .record("world_load_publication", started.elapsed());
+            if complete {
+                self.loading = None;
             }
         }
+        self.death_loot
+            .prepare(self.world.as_ref(), &self.session, &mut self.spell_fx);
         if let Some(world) = &mut self.world {
             let actors_started = Instant::now();
-            if !self.fx_waiting_for_world && self.destination.is_none() {
-                let _body_effects = self
-                    .spell_fx
-                    .prepare(&self.session, self.virtual_elapsed.as_secs_f32());
+            if !self.fx_waiting_for_world {
+                let _body_effects = self.spell_fx.prepare_bound(
+                    world,
+                    &self.session,
+                    self.virtual_elapsed.as_secs_f32(),
+                );
             }
-            let body_frames = self
-                .session
-                .spell_body_frames(self.virtual_elapsed.as_secs_f32());
-            world.apply_client_spell_body_frames(&body_frames);
+            let body_frames = self.spell_fx.body_frames_bound(
+                world,
+                &self.session,
+                self.virtual_elapsed.as_secs_f32(),
+            );
+            for (entity, body) in &body_frames {
+                world.apply_client_spell_entity_body_frame(*entity, body);
+            }
             let objects = self.session.objects();
             if let Some(body) = objects
                 .mover()
@@ -716,9 +733,18 @@ impl Client {
                 .into_iter()
                 .filter_map(|g| self.session.actor_combat_frame(g).map(|frame| (g, frame)))
                 .collect();
-            for body in &body_frames {
-                let combat = combat_frames.entry(body.owner.guid).or_default();
-                body.apply_combat(combat);
+            for (entity, body) in &body_frames {
+                if world.client_actor_entity_for_owner(body.owner) == Some(*entity) {
+                    let combat = combat_frames.entry(body.owner.guid).or_default();
+                    body.apply_combat(combat);
+                } else {
+                    world.set_client_actor_entity_aura(
+                        *entity,
+                        body.animation_pin,
+                        body.animation_rate,
+                        body.recompute,
+                    );
+                }
             }
             let objects = self.session.objects();
             let mut actors: Vec<_> = objects.objects().collect();
@@ -748,33 +774,50 @@ impl Client {
                 }
             }
             drop(objects);
+            world.animate_retired_client_actors(engine, dt, self.retiring_motions.frames())?;
+            self.death_loot.after_drivers(world);
             // Source fire_weapon_trails reads the old driver's actual start
             // before EntityVisualsSet closes that body's WTOBJECTs.
             let rebuilds = world.client_actor_display_rebuilds();
+            let attachments = world.client_actor_pending_attachments();
             self.spell_fx
                 .before_display_rebuild(&rebuilds, &self.session);
             let objects = self.session.objects();
-            let inputs: Vec<_> = rebuilds
+            let visual_guids: std::collections::BTreeSet<_> = rebuilds
                 .iter()
-                .filter_map(|&(guid, _)| {
+                .map(|&(guid, _)| guid)
+                .chain(attachments.iter().copied())
+                .collect();
+            let inputs: Vec<_> = visual_guids
+                .iter()
+                .filter_map(|&guid| {
                     objects
                         .object(guid)
                         .and_then(|object| objects::input(guid, object))
                 })
                 .collect();
             world.finish_client_actor_frame(engine, &inputs)?;
-            if !rebuilds.is_empty() {
+            for guid in &attachments {
+                if let Some(object) = objects.object(*guid) {
+                    self.portraits.body_ready(*guid, object, world);
+                }
+            }
+            if !visual_guids.is_empty() {
                 // Rebind the same elected body alpha/tint onto newborn roots;
                 // this metadata projection advances no pose, clock or node book.
-                world.apply_client_spell_body_frames(&body_frames);
+                for (entity, body) in &body_frames {
+                    world.apply_client_spell_entity_body_frame(*entity, body);
+                }
             }
             drop(objects);
+            self.session.commit_actor_displays(world);
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
-            if self
-                .motion
-                .as_ref()
-                .is_none_or(|motion| motion.revision() != revision)
+            if self.loading.is_none()
+                && self
+                    .motion
+                    .as_ref()
+                    .is_none_or(|motion| motion.revision() != revision)
             {
                 let collision_started = Instant::now();
                 let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
@@ -863,6 +906,16 @@ impl Client {
                 objects::load_facts(world),
                 &self.session.io.commands,
             );
+            if self.cover.active {
+                let facts = world.client_load_facts();
+                let [ready, total, ..] = facts.counters;
+                if total > 0 {
+                    self.cover.displayed = self
+                        .cover
+                        .displayed
+                        .max((ready as f32 / total as f32).clamp(0., 1.));
+                }
+            }
             let (eye, rotation) = world.camera_pose();
             self.audio.set_listener(eye.to_array(), rotation.to_array());
             let player_pose = {
@@ -907,6 +960,10 @@ impl Client {
                 self.audio.music_request(request)?;
             }
         }
+        self.audio.glue_frame(
+            self.session.state == ClientState::InWorld,
+            self.cover.active,
+        );
         self.audio.update(dt);
         self.profile
             .record("client_update", update_started.elapsed());
@@ -919,9 +976,18 @@ impl Client {
         }
         let render_started = Instant::now();
         if let Some(world) = &mut self.world {
+            for actor in world.client_actor_entities() {
+                for event in world.drain_client_actor_entity_model_markers(actor.entity) {
+                    if let Some(owner) = actor.owner {
+                        self.death_loot
+                            .marker(owner.at_entity(actor.entity), &event);
+                    }
+                }
+            }
             let guids: Vec<_> = self.session.objects().objects().map(|(g, _)| g).collect();
             for guid in guids {
                 for event in world.drain_client_actor_combat_events(guid) {
+                    self.portraits.source_marker(guid, event.ident);
                     self.session.actor_combat_marker(guid, &event);
                 }
             }
@@ -944,7 +1010,7 @@ impl Client {
             self.cover.prepare(engine.size(), widescreen);
         }
         let mut composed = false;
-        let fx_resident = !self.fx_waiting_for_world && self.destination.is_none();
+        let fx_resident = !self.fx_waiting_for_world;
         if let Some(world) = self.world.as_mut().filter(|_| fx_resident) {
             let prepare_started = Instant::now();
             world.begin_client_spell_frame();
@@ -987,6 +1053,30 @@ impl Client {
             self.combat_text.frame(engine, world, &self.session)?;
             world.finish_client_spell_frame();
         }
+        let looking = self.session.controller().borrow().is_looking();
+        self.pointer.frame(
+            engine,
+            self.world.as_ref(),
+            self.session.active_ui_mut(),
+            &mut self.picking,
+            self.cursor,
+            looking,
+            self.cover.active,
+            self.was_focused,
+        )?;
+        if self.cover.active {
+            self.pointer.append_cover(&mut self.cover, engine.size());
+        }
+        if let Some(world) = &self.world {
+            let context = menilla_world::presentation::preview::PreviewContext {
+                world_live: true,
+                zone_glow: world.zone_glow(),
+                ..Default::default()
+            }
+            .with_cvars(|key| self.session.cvar(key));
+            self.portraits
+                .sync(engine, world, &mut self.session, context)?;
+        }
         let text_projection = self.world.as_ref().and_then(|world| {
             world
                 .client_camera_projection(engine, engine.size())
@@ -999,6 +1089,7 @@ impl Client {
                 }
                 let started = Instant::now();
                 ui.prepare_render(engine);
+                self.pointer.append_ui(ui);
                 self.profile.record("ui_prepare", started.elapsed());
                 for (name, duration) in ui.frame_timings() {
                     self.profile.record(name, duration);
@@ -1013,7 +1104,11 @@ impl Client {
         }
         let cover = &mut self.cover;
         let ui = self.session.active_ui_mut();
-        if let Some(world) = &mut self.world {
+        if let Some(world) = self
+            .world
+            .as_mut()
+            .filter(|w| w.initial_load_progress().is_none())
+        {
             if let Some((composer, gamma)) = world.compose(engine) {
                 composed = true;
                 composer
@@ -1071,6 +1166,9 @@ impl Client {
         if self.session.state == ClientState::InWorld {
             self.session.record_world_frame();
         }
+        if let Some(world) = &self.world {
+            self.portraits.finish_frame(&self.session, world);
+        }
         self.profile
             .record("client_render", render_started.elapsed());
         self.profile
@@ -1082,6 +1180,10 @@ impl Client {
     }
     fn audit(&self) -> serde_json::Value {
         serde_json::json!({"frames":self.frames,"state":format!("{:?}",self.session.state),"cover":self.cover.active,
+            "cover_progress":self.cover.displayed,"world_load":self.loading.as_ref().map(|l|l.progress()).or(self.last_load),
+            "glue_music":self.audio.glue_diagnostics(),
+            "pointer":self.pointer.diagnostics(),
+            "death_loot":self.death_loot.diagnostics(),
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
             "spell_fx":self.spell_fx.diagnostics(),
@@ -1162,6 +1264,13 @@ impl AppHandler for NativeClient {
         let Some(client) = &mut self.client else {
             return false;
         };
+        if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) {
+            self.cursor = None;
+            client.cursor = None;
+        }
+        if let Some(ui) = client.session.active_ui_mut() {
+            client.pointer.seat_ui(ui);
+        }
         if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
             if !self.cursor_grabbed {
                 self.cursor = Some(*position);
@@ -1249,10 +1358,8 @@ impl AppHandler for NativeClient {
                     self.fail(anyhow::anyhow!("capture source look cursor: {error}"));
                     return;
                 }
-                native(window).set_cursor_visible(false);
             } else {
                 let _ = native(window).set_cursor_grab(CursorGrabMode::None);
-                native(window).set_cursor_visible(true);
                 if focused {
                     if let Some(position) = self.cursor_stash.take() {
                         let _ = native(window).set_cursor_position(position);
@@ -1318,11 +1425,14 @@ impl AppHandler for NativeClient {
             }
         }
     }
-    fn render(&mut self, engine: &mut Engine, _window: &dyn Window) {
+    fn render(&mut self, engine: &mut Engine, window: &dyn Window) {
         if let Some(c) = &mut self.client {
+            c.pointer.window(window);
             if let Err(e) = c.render(engine) {
                 self.fail(e);
+                return;
             }
+            c.pointer.window(window);
         }
     }
     fn should_exit(&self) -> bool {

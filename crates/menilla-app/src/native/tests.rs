@@ -3,12 +3,15 @@ use crate::client::tests::{character, transport};
 use benilla_ui::script::{GlueNotice, GlueSignal};
 use menilla_session::{CharRequest, ParkRequest};
 
+#[path = "tests/loading.rs"]
+mod loading_probe;
 #[path = "tests/morph.rs"]
 mod morph_probe;
 #[path = "tests/combat_text.rs"]
 mod world_text_probe;
 
 fn step(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) {
+    let started = Instant::now();
     *elapsed += Duration::from_secs_f64(1. / 30.);
     let previous = client.session.ui_frame();
     let ui_origin = previous.at - previous.elapsed;
@@ -27,6 +30,12 @@ fn step(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) {
         .unwrap();
     engine.update(1. / 30.);
     client.render(engine).unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "native fixture exceeded its 5 s frame budget: {:.1} ms; {}",
+        started.elapsed().as_secs_f64() * 1000.,
+        client.audit()
+    );
     assert!(client.errors.is_empty(), "{:?}", client.errors);
     if let Some(ui) = client.session.active_ui_mut() {
         assert!(ui.errors.is_empty(), "{:?}", ui.errors);
@@ -231,14 +240,16 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     for _ in 0..30 {
         step(&mut client, &mut engine, &mut elapsed);
     }
-    assert!(client
-        .session
-        .glue
-        .as_ref()
-        .unwrap()
-        .script
-        .glue_create_look()
-        .is_some());
+    assert!(
+        client
+            .session
+            .glue
+            .as_ref()
+            .unwrap()
+            .script
+            .glue_create_look()
+            .is_some()
+    );
     capture(&client, &mut engine, "create");
     client
         .session
@@ -285,10 +296,12 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .unwrap();
     }
     step(&mut client, &mut engine, &mut elapsed);
-    assert!(harness
-        .park
-        .try_iter()
-        .any(|r| matches!(r, ParkRequest::Char(CharRequest::Enter(0x42)))));
+    assert!(
+        harness
+            .park
+            .try_iter()
+            .any(|r| matches!(r, ParkRequest::Char(CharRequest::Enter(0x42))))
+    );
     harness
         .events
         .send(SessionEvent::Connected {
@@ -304,6 +317,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     assert!(client.session.world_ui.is_none());
     assert_eq!(client.cover.presented, 1);
     capture(&client, &mut engine, "cover");
+    let empty_cover = engine.renderer.readback_pixels().unwrap();
     let position = [-8949.95, -132.49, 83.53];
     harness
         .events
@@ -348,15 +362,26 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         client.session.world_ui.is_none(),
         "the second cover submission still precedes blocking UI work"
     );
-    for _ in 0..6 {
-        step(&mut client, &mut engine, &mut elapsed);
-    }
+    loading_probe::until(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "loading",
+        Some(&harness),
+        Some(&empty_cover),
+        |client| client.world.is_some() && client.loading.is_none() && !client.cover.active,
+    );
     assert!(client.world.is_some());
     assert!(client.session.arrived());
     assert!(
         !client.cover.active,
         "actual world readiness released the cover"
     );
+    // Dismissal follows the third cover submission. Present the actual world
+    // before taking its pixels; the just-submitted image still is the cover.
+    for _ in 0..2 {
+        step(&mut client, &mut engine, &mut elapsed);
+    }
     {
         let ui = client.session.world_ui.as_ref().unwrap();
         let chat = ui.script.eval::<String>(r#"
@@ -388,6 +413,8 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     capture_self_unlit_control(&mut client, &mut engine);
     world_text_probe::verify(&mut client, &mut engine, &harness, &mut elapsed, &create);
     morph_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
+    pointer::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);
+    death_loot::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);
     // The stock Lua input reaches the same body which publishes to rendering
     // and the wire. It must advance against the installed map's real collision.
     harness.commands.try_iter().for_each(drop);
@@ -404,11 +431,13 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", true))
             .unwrap();
     }
-    assert!(client
-        .session
-        .controller()
-        .borrow()
-        .held(benilla_ui::script::HeldInput::MoveForward));
+    assert!(
+        client
+            .session
+            .controller()
+            .borrow()
+            .held(benilla_ui::script::HeldInput::MoveForward)
+    );
     for _ in 0..10 {
         step(&mut client, &mut engine, &mut elapsed);
     }
@@ -418,11 +447,13 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", false))
             .unwrap();
     }
-    assert!(!client
-        .session
-        .controller()
-        .borrow()
-        .held(benilla_ui::script::HeldInput::MoveForward));
+    assert!(
+        !client
+            .session
+            .controller()
+            .borrow()
+            .held(benilla_ui::script::HeldInput::MoveForward)
+    );
     step(&mut client, &mut engine, &mut elapsed);
     let after = client
         .session
@@ -562,20 +593,32 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     assert!((port_camera["pitch_degrees"].as_f64().unwrap() - 20.).abs() < 0.0001);
     assert_eq!(port_camera["target_distance"].as_f64(), Some(12.));
     let mut ack = false;
-    for _ in 0..8 {
-        step(&mut client, &mut engine, &mut elapsed);
-        ack |= harness
-            .commands
-            .try_iter()
-            .any(|c| matches!(c, menilla_session::ClientCommand::WorldportAck));
-        if ack {
-            break;
-        }
-    }
+    loading_probe::until(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "worldport-loading",
+        None,
+        None,
+        |_client| {
+            ack |= harness
+                .commands
+                .try_iter()
+                .any(|c| matches!(c, menilla_session::ClientCommand::WorldportAck));
+            ack
+        },
+    );
     assert!(
         ack,
-        "real map readiness must acknowledge without waiting for the new self-create"
+        "source residency/backstop must acknowledge without waiting for the new self-create"
     );
+    // The pinned source permits the reload-ceiling ACK before residency. ACK
+    // does not dismiss the cover or turn an unfinished demand into ready data.
+    if client.loading.is_some() {
+        assert!(client.cover.active);
+        assert!(!client.world.as_ref().unwrap().client_presentable());
+    }
+    capture(&client, &mut engine, "worldport-ack");
     assert!(client.session.objects().object(0x42).is_none());
     let ui = client.session.world_ui.as_ref().unwrap();
     assert_eq!(
@@ -589,13 +632,23 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
             .unwrap(),
         1
     );
-    assert!(ui
-        .script
-        .eval::<bool>("return transfer_old_player")
-        .unwrap());
+    assert!(
+        ui.script
+            .eval::<bool>("return transfer_old_player")
+            .unwrap()
+    );
     harness.events.send(create).unwrap();
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
-    for _ in 0..8 {
+    loading_probe::until(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "worldport-after-ack-loading",
+        None,
+        None,
+        |client| client.session.arrived() && !client.cover.active,
+    );
+    for _ in 0..2 {
         step(&mut client, &mut engine, &mut elapsed);
     }
     assert!(client.session.arrived());

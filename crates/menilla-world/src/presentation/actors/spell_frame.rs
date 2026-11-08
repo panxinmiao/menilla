@@ -1,11 +1,12 @@
 //! Read-only native spell spatial facts from the actual actor pose and room owner.
-use crate::{effects::host::ParentFrame, runtime::actor_pose::MissileReleaseFrame, WorldView};
+use crate::{WorldView, effects::host::ParentFrame, runtime::actor_pose::MissileReleaseFrame};
 use anyhow::{Context, Result};
 use menilla_assets::source_attachments::{Endpoint, SourceEndpoints};
 use myth::prelude::*;
 use std::collections::BTreeMap;
 
 pub struct SpellActorFrame {
+    pub entity: NodeHandle,
     pub root: NodeHandle,
     pub world: Mat4,
     pub attachment: Mat4,
@@ -30,6 +31,29 @@ impl WorldView {
         let Some(actor) = self.client_actors.actors.get(&guid) else {
             return Ok(None);
         };
+        self.spell_entity_frame(engine, actor, endpoints, request, policies)
+    }
+    pub fn client_spell_entity_frame(
+        &self,
+        engine: &Engine,
+        entity: NodeHandle,
+        endpoints: &mut BTreeMap<String, SourceEndpoints>,
+        request: Endpoint,
+        policies: &BTreeMap<NodeHandle, crate::effects::EffectPolicy>,
+    ) -> Result<Option<SpellActorFrame>> {
+        let Some(actor) = self.actor_entity(entity) else {
+            return Ok(None);
+        };
+        self.spell_entity_frame(engine, actor, endpoints, request, policies)
+    }
+    fn spell_entity_frame(
+        &self,
+        engine: &Engine,
+        actor: &super::ActorState,
+        endpoints: &mut BTreeMap<String, SourceEndpoints>,
+        request: Endpoint,
+        policies: &BTreeMap<NodeHandle, crate::effects::EffectPolicy>,
+    ) -> Result<Option<SpellActorFrame>> {
         let (Some(root), Some(model)) = (actor.root, actor.decoded.as_ref()) else {
             return Ok(None);
         };
@@ -66,6 +90,7 @@ impl WorldView {
             |pose| pose.missile_release_frame(),
         );
         Ok(Some(SpellActorFrame {
+            entity: actor.entity,
             root,
             world: Mat4::from(world),
             attachment: attachment.matrix,
@@ -90,7 +115,15 @@ impl WorldView {
         engine: &Engine,
         guid: u64,
     ) -> Option<MissileReleaseFrame> {
-        let actor = self.client_actors.actors.get(&guid)?;
+        let entity = self.client_actor_entity(guid)?;
+        self.take_client_spell_entity_release(engine, entity)
+    }
+    pub fn take_client_spell_entity_release(
+        &self,
+        engine: &Engine,
+        entity: NodeHandle,
+    ) -> Option<MissileReleaseFrame> {
+        let actor = self.actor_entity(entity)?;
         let root = actor.root?;
         let (mut frame, events) = actor.pose.as_ref()?.missile_release_sample();
         let scene = engine.scene_manager.get_scene(self.scene_handle)?;
@@ -118,11 +151,11 @@ impl WorldView {
         &self,
         engine: &Engine,
         units: &[crate::effects::client::Unit],
-        needed: &std::collections::BTreeSet<crate::effects::client::Owner>,
+        needed: &std::collections::BTreeSet<crate::effects::client::RenderOwner>,
         cache: &mut BTreeMap<NodeHandle, crate::runtime::source_equipment::EquipmentHandle>,
         lights: &BTreeMap<NodeHandle, menilla_assets::source_entity_light::EntityLightOutput>,
         scene_ambient: [f32; 3],
-    ) -> Vec<crate::effects::weapon_trail::UnitFrame<crate::effects::client::Owner>> {
+    ) -> Vec<crate::effects::weapon_trail::UnitFrame<crate::effects::client::RenderOwner>> {
         let Some(scene) = engine.scene_manager.get_scene(self.scene_handle) else {
             return Vec::new();
         };
@@ -130,7 +163,8 @@ impl WorldView {
         units
             .iter()
             .filter_map(|unit| {
-                let actor = self.client_actors.actors.get(&unit.owner.guid)?;
+                let entity = unit.owner.entity?;
+                let actor = self.actor_entity(entity)?;
                 let (root, driver) = (actor.root?, actor.driver.as_ref()?);
                 let props = if needed.contains(&unit.owner) {
                     if !cache.contains_key(&root) {
@@ -157,5 +191,39 @@ impl WorldView {
                 })
             })
             .collect()
+    }
+}
+
+impl WorldView {
+    pub fn client_spell_entity_name_height(&self, entity: NodeHandle) -> f32 {
+        self.actor_entity(entity)
+            .and_then(|a| a.decoded.as_ref())
+            .and_then(|m| m.source_info.as_ref()?.bounds.as_ref())
+            .map_or(0., |b| (b.bbox_max[2] - b.bbox_min[2]).max(0.))
+    }
+}
+
+impl WorldView {
+    /// The source aura base reads committed NetEntity display records; raw
+    /// descriptor DISPLAYID may name a canceled or same-record update.
+    pub fn client_spell_entity_base_alpha(&self, entity: NodeHandle) -> f32 {
+        let Some(actor) = self.actor_entity(entity) else {
+            return 1.;
+        };
+        if !matches!(
+            actor.kind,
+            benilla_protocol::EntityKind::Unit | benilla_protocol::EntityKind::Player
+        ) {
+            return 1.;
+        }
+        self.client_actors
+            .catalogs
+            .as_ref()
+            .and_then(|c| {
+                actor
+                    .display
+                    .and_then(|display| c.creatures.display_base_alpha(display))
+            })
+            .unwrap_or(1.)
     }
 }

@@ -4,22 +4,22 @@ use super::super::chain::{ChainBinding, ChainPlay, ChainRuntime};
 use super::*;
 use benilla_formats::{ChainEffect, ChainProc};
 struct Waiting {
-    owner: Owner,
+    owner: RenderOwner,
     spell: u32,
     proc: ChainProc,
     effect: ChainEffect,
-    targets: Vec<Owner>,
+    targets: Vec<RenderOwner>,
     born: f64,
 }
 #[derive(Default)]
 pub(super) struct Chains {
-    pub runtime: ChainRuntime<Owner>,
+    pub runtime: ChainRuntime<RenderOwner>,
     records: BTreeMap<u32, ChainEffect>,
     pub tags: BTreeMap<u32, u16>,
-    pub hops: BTreeMap<Owner, Vec<Owner>>,
-    pub plays: Vec<(Owner, u32, ChainProc, f64)>,
+    pub hops: BTreeMap<RenderOwner, Vec<RenderOwner>>,
+    pub plays: Vec<(RenderOwner, u32, ChainProc, f64)>,
     waiting: Vec<Waiting>,
-    participants: BTreeSet<Owner>,
+    participants: BTreeSet<RenderOwner>,
     pub(super) serial: Option<u64>,
 }
 impl Chains {
@@ -31,14 +31,14 @@ impl Chains {
         self.participants.clear();
         self.serial = None;
     }
-    pub fn owners(&self) -> impl Iterator<Item = Owner> + '_ {
+    pub fn owners(&self) -> impl Iterator<Item = RenderOwner> + '_ {
         self.participants
             .iter()
             .copied()
             .chain(self.hops.keys().copied())
             .chain(self.hops.values().flatten().copied())
     }
-    pub fn reap(&mut self, owner: Owner, spell: Option<u32>) {
+    pub fn reap(&mut self, owner: RenderOwner, spell: Option<u32>) {
         for id in self
             .tags
             .keys()
@@ -52,7 +52,7 @@ impl Chains {
         // Source spawn_chain_beams consumes the whole cut lane before reading
         // this frame's Play messages, including a previous missile's arrival.
     }
-    pub fn release(&mut self, owner: Owner) {
+    pub fn release(&mut self, owner: RenderOwner) {
         self.reap(owner, None);
         self.hops.remove(&owner);
         self.waiting.retain(|w| w.owner != owner);
@@ -79,7 +79,7 @@ impl ClientSpellEffects {
     }
     pub(super) fn chain_frame(
         &mut self,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         units: &[Unit],
         now: f64,
         effects: &super::super::EffectsRuntime,
@@ -193,7 +193,7 @@ mod tests {
             texture: "Textures\\Beam.blp".into(),
         }
     }
-    fn unit(owner: Owner) -> Unit {
+    fn unit(owner: RenderOwner) -> Unit {
         Unit {
             owner,
             dead: false,
@@ -206,14 +206,16 @@ mod tests {
     }
     #[test]
     fn chain_dispatch_consumes_hops_even_when_the_actual_row_is_unavailable() {
-        let owner = Owner {
+        let owner = (Owner {
             guid: 1,
             allocation: 2,
-        };
-        let target = Owner {
+        })
+        .unbound();
+        let target = (Owner {
             guid: 3,
             allocation: 4,
-        };
+        })
+        .unbound();
         let mut r = ClientSpellEffects::default();
         let effects = super::super::super::EffectsRuntime::default();
         let proc = ChainProc {
@@ -253,14 +255,16 @@ mod tests {
     }
     #[test]
     fn actual_channel_object_fallback_and_reap_keep_cast_beams_independent() {
-        let owner = Owner {
+        let owner = (Owner {
             guid: 1,
             allocation: 2,
-        };
-        let target = Owner {
+        })
+        .unbound();
+        let target = (Owner {
             guid: 3,
             allocation: 4,
-        };
+        })
+        .unbound();
         let mut r = ClientSpellEffects::default();
         let effects = super::super::super::EffectsRuntime::default();
         let proc = ChainProc {

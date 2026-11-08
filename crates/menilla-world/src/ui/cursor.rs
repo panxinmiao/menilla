@@ -3,6 +3,7 @@ mod capture;
 #[cfg(windows)]
 mod native_windows;
 mod payload;
+pub mod stock;
 pub use crate::runtime::source_input::CursorKind;
 use benilla_formats::Chain;
 pub use capture::{CaptureState, CursorCapture};

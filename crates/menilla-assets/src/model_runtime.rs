@@ -1,13 +1,13 @@
 //! Source instance clocks and channels run after Myth's normal animation, before facing.
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{GlobalSeqBone, GlobalSeqChannel};
 use glam::{Mat3, Quat, Vec3};
 use myth::{
@@ -19,10 +19,10 @@ use myth::{
 
 use crate::{
     material_animation::{
-        playing_sequence, HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind,
-        PlayingClip,
+        HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind, PlayingClip,
+        playing_sequence,
     },
-    model::{apply_sample_with_pipeline, PublishedModel},
+    model::{PublishedModel, apply_sample_with_pipeline},
     surface_material::WowSurfaceMaterial,
 };
 
@@ -423,6 +423,7 @@ impl PublishedModel {
                 batches,
                 admission,
                 publish_pipeline,
+                despawn: None,
             },
         )?;
         crate::billboard::attach_with_admission(scene, root, camera, pose_admission)?;
@@ -444,6 +445,146 @@ struct InstanceMaterials {
     batches: Vec<BoundMaterial>,
     admission: Option<InstanceAdmission>,
     publish_pipeline: bool,
+    despawn: Option<DespawnMaterials>,
+}
+struct DespawnMaterials {
+    started: f64,
+    from: BTreeMap<NodeHandle, f32>,
+    // Constant deferred leases stay disabled: their existing room publisher is
+    // the final writer, including the room/body tint channels.
+    room_owned: bool,
+}
+
+/// Pinned model_fade::teardown_fade_alpha. The captured tag scales the
+/// smoothstep input, rather than multiplying a completed opaque ramp.
+pub fn source_teardown_fade_alpha(start_alpha: f32, fraction: f32) -> f32 {
+    let t = ((1. - fraction) * start_alpha).clamp(0., 1.);
+    (3. - 2. * t) * t * t
+}
+
+/// Arm the real per-instance material leases belonging to this actual entity.
+/// `instance.w` is the renderer's source MeshTag-alpha projection, separate
+/// from texture/vertex coverage. Decode its source six-bit tag before capture;
+/// in particular an authored zero tag encodes 1/63, while visibility hides it.
+pub fn arm_source_despawn_nodes(
+    scene: &mut Scene,
+    descendants: &BTreeSet<NodeHandle>,
+    now: f64,
+) -> BTreeSet<NodeHandle> {
+    let mut leases = Vec::new();
+    let mut nodes = BTreeSet::new();
+    for behavior in scene.behavior_instances() {
+        let Some(live) =
+            (behavior.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()
+        else {
+            continue;
+        };
+        if !descendants.contains(&live.root) {
+            continue;
+        }
+        let mut from = BTreeMap::new();
+        for batch in &live.batches {
+            let Some(mesh) = scene.mesh(batch.node) else {
+                continue;
+            };
+            let Some(material) = live.assets.materials.get(mesh.material) else {
+                continue;
+            };
+            let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+                continue;
+            };
+            let alpha = crate::source_auras::quantized_alpha(surface.instance().w);
+            if alpha >= 0.01 {
+                from.insert(batch.node, alpha);
+                nodes.insert(batch.node);
+            }
+        }
+        if !from.is_empty() {
+            leases.push((
+                behavior.metadata().id.clone(),
+                DespawnMaterials {
+                    started: now,
+                    from,
+                    room_owned: !live.publish_pipeline
+                        && !live.host.has_rig
+                        && !live.batches.iter().any(|batch| batch.animation.animated()),
+                },
+            ));
+        }
+    }
+    for (id, fade) in leases {
+        if let Some(live) = scene.behavior_mut::<InstanceMaterials>(&id) {
+            live.despawn = Some(fade);
+        }
+    }
+    nodes
+}
+
+/// This frame's absolute source alpha for disabled constant leases. The room
+/// publisher reads this output snapshot, never the preceding uniform as a new
+/// base. The fade state and authored factor stay in their original lease.
+pub fn source_despawn_constant_alphas(scene: &Scene, now: f64) -> BTreeMap<NodeHandle, f32> {
+    let mut alphas = BTreeMap::new();
+    for behavior in scene.behavior_instances() {
+        let Some(live) =
+            (behavior.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()
+        else {
+            continue;
+        };
+        let Some(fade) = live.despawn.as_ref().filter(|fade| fade.room_owned) else {
+            continue;
+        };
+        for batch in &live.batches {
+            if let Some(&from) = fade.from.get(&batch.node) {
+                alphas.insert(
+                    batch.node,
+                    crate::source_auras::quantized_alpha(
+                        source_teardown_fade_alpha(from, ((now - fade.started) / 2.) as f32)
+                            * batch.animation.current().alpha,
+                    ),
+                );
+            }
+        }
+    }
+    alphas
+}
+/// The real per-instance material lease owns highlight mutations as well as
+/// animated material clocks. Disabled constant leases remain eligible. The
+/// caller supplies only actual descendant nodes, never prefab/shared handles.
+pub fn set_source_highlight_nodes(
+    scene: &Scene,
+    nodes: &std::collections::BTreeMap<NodeHandle, bool>,
+) -> bool {
+    let mut handled = false;
+    for behavior in scene.behavior_instances() {
+        let Some(live) =
+            (behavior.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()
+        else {
+            continue;
+        };
+        let Some(&on) = nodes.get(&live.root) else {
+            continue;
+        };
+        for batch in &live.batches {
+            let Some(material) = live.assets.materials.get(batch.own) else {
+                continue;
+            };
+            let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+                continue;
+            };
+            if surface.source_lighting_bindings().is_none() {
+                continue;
+            }
+            let tag = surface.source_tag();
+            surface.set_source_tag(if on {
+                tag | 0x8000_0000
+            } else {
+                tag & !0x8000_0000
+            });
+            handled = true;
+        }
+    }
+    handled
 }
 impl Drop for InstanceMaterials {
     fn drop(&mut self) {
@@ -490,12 +631,22 @@ impl SceneLogic for InstanceMaterials {
             let admitted = admission
                 .as_ref()
                 .is_none_or(|states| states.get(&batch.node).copied().unwrap_or(true));
-            let visible = sample_and_publish_material(
+            let fade = self.despawn.as_ref().and_then(|fade| {
+                (!fade.room_owned)
+                    .then(|| {
+                        fade.from.get(&batch.node).map(|&from| {
+                            source_teardown_fade_alpha(from, ((seconds - fade.started) / 2.) as f32)
+                        })
+                    })
+                    .flatten()
+            });
+            let visible = sample_and_publish_material_with_fade(
                 &mut batch.animation,
                 seconds,
                 frame,
                 batch.original_visible,
                 admitted,
+                fade,
                 |sample| {
                     if let Some(material) = self.assets.materials.get(own) {
                         if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
@@ -524,6 +675,7 @@ impl SceneLogic for InstanceMaterials {
     }
 }
 
+#[cfg(test)]
 fn sample_and_publish_material(
     animation: &mut MaterialAnimation,
     seconds: f64,
@@ -532,12 +684,37 @@ fn sample_and_publish_material(
     admitted: bool,
     publish: impl FnOnce(MaterialSample),
 ) -> bool {
+    sample_and_publish_material_with_fade(
+        animation,
+        seconds,
+        frame,
+        original_visible,
+        admitted,
+        None,
+        publish,
+    )
+}
+
+fn sample_and_publish_material_with_fade(
+    animation: &mut MaterialAnimation,
+    seconds: f64,
+    frame: HostFrame,
+    original_visible: bool,
+    admitted: bool,
+    fade: Option<f32>,
+    publish: impl FnOnce(MaterialSample),
+) -> bool {
     let alpha = animation
         .alpha
         .as_mut()
         .map_or(1., |a| a.sample(seconds, frame));
-    let visible = original_visible && alpha > 0. && admitted;
-    let sample = animation.sample(seconds, frame, visible, false);
+    let visible = original_visible && alpha * fade.unwrap_or(1.) > 0. && admitted;
+    let mut sample = animation.sample(seconds, frame, visible, false);
+    if let Some(fade) = fade {
+        // Keep MatAnim.current authored. Source apply_render_fade folds it into
+        // this frame's tag, even though the captured start tag also contained it.
+        sample.alpha = crate::source_auras::quantized_alpha(sample.alpha * fade);
+    }
     if admitted {
         publish(sample);
     }

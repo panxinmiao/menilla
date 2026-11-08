@@ -14,7 +14,7 @@
     "crates/menilla-world/src/ui/files.rs": "1ddf3058a8d77af05e7925fd6164087065e2873a7d43fb18c073affa54e0f22c",
     "crates/menilla-world/src/ui/files/tests.rs": "e4ecb0dc12ebeb204a8b9d65affb3ac970819df5593b7e950f49773745c567c1",
     "crates/menilla-world/src/ui/files/fixture.rs": "761d7251f794e3b07e20388f3c9f77330640722d171ba8cefecafd26d97b5681",
-    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e"
+    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d"
   },
   "adaptation": [
     "The winning GlueXML.toc or FrameXML.toc archive determines the native Data directory; its parent is the install base. Archive paths are made absolute without canonicalizing directory aliases, preserving a selected Data junction or symlink and its own base documents. The unchanged source LooseIndex owns base-before-Data order, case handling, moved-aside directories and loose-MPQ opens. No global WOW_DATA discovery or alternative installation is consulted.",
@@ -33,5 +33,13 @@
       "crates/menilla-world/src/ui/mod.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -2,17 +2,17 @@
 //! Natural $AHn selects a sound column, not a different visual model.
 use super::spell_fx::SpellFxBindings;
 use crate::client::{
+    NativeSession,
     combat_fx_input::{MeleeReceipt, ViolenceLevel},
     spell_fx_input::PresentationDebt,
-    NativeSession,
 };
 use menilla_assets::spell_visual::{EffectBinding, KitDefinition, SpellVisualStage as Stage};
 use menilla_world::{
+    WorldView,
     effects::{
-        blood::{resolve_with_catalog, BloodRequest},
+        blood::{BloodRequest, resolve_with_catalog},
         client::{Class, Command},
     },
-    WorldView,
 };
 use myth::prelude::Engine;
 
@@ -130,7 +130,7 @@ impl CombatFxBindings {
             // A direct AddEffect slot, never a fabricated spell/kit. A new spurt
             // replaces the same (record,tag) slot through the shared CEffect law.
             fx.queue(Command::Kit {
-                owner: input.victim,
+                owner: input.victim.unbound(),
                 spell: 0,
                 persistent: false,
                 class: Class::Hold,

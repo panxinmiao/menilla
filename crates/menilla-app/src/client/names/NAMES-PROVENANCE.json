@@ -19,8 +19,8 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/query_cache.rs": "f68047d508d096e34c94302bda67ff38bec8ebf2aa42c85054fe0a4c1c2eaa1c",
-    "crates/menilla-app/src/client/names.rs": "f44b6d24f5715ea6a5a5f98ac0b7c77419be33484cc6c9a78a53543112d90d77",
-    "crates/menilla-app/src/client/names/tests.rs": "00b0f84c190f3cd6c1c39a8e52787d2c7e2b263f39f8854bcc621a4d735974e8",
+    "crates/menilla-app/src/client/names.rs": "035466c95ec23dcdfbc1b00ec7705feb4c15b46f497b123dc1a6a36c06c5f00b",
+    "crates/menilla-app/src/client/names/tests.rs": "18c42130fde9c985e4c104af36785ba8c98343b73be77a876f5363034b47d7f1",
     "crates/menilla-app/src/client/names/live.rs": "af34f1edc5b19f055bcc5dbc659f0af1f554e9be5164973a8ef97b75f463f49f",
     "crates/menilla-app/src/client/names/creature_type.rs": "cbb7169c7005d1f3dea69a1f7b67eb7778bbbf9e1a2a4de8d9789e471b956041"
   },
@@ -69,5 +69,14 @@
       "hosted live PlayerNameQuery/UnitRecordQuery reads cache landing and canonical release without a frame snapshot"
     ]
   },
-  "composition_provenance": "../NAMES-INTEGRATION-PROVENANCE.json"
+  "composition_provenance": "../NAMES-INTEGRATION-PROVENANCE.json",
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/names.rs",
+      "crates/menilla-app/src/client/names/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
 }

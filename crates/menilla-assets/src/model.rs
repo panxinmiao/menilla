@@ -1,5 +1,5 @@
 //! M2/WMO loading keeps benilla's parsers and material state; only publication uses Myth.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, ModelAnimation, RenderSubmesh, Skeleton};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 use myth::{
@@ -49,6 +49,8 @@ pub struct ModelSourceInfo {
     pub batch_groups: Vec<Option<u16>>,
     pub bounds: Option<benilla_formats::M2Bounds>,
     pub markers: Vec<benilla_formats::EventMarker>,
+    #[serde(default)]
+    pub portrait: Option<crate::portrait::Anchors>,
     /// M2 GlobalModelFlags & 3: source pitch/pitch+roll dispatch.
     pub terrain_tilt: u8,
     /// Unit/display data is supplied once beside the decoded source model.
@@ -60,6 +62,7 @@ impl ModelSourceInfo {
     pub fn from_m2(bytes: &[u8]) -> Result<Self> {
         Ok(Self {
             bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
+            portrait: Some(crate::portrait::Anchors::read(bytes)?),
             markers: benilla_formats::parse_m2_event_markers(bytes)?,
             terrain_tilt: (u32::from_le_bytes(
                 bytes
@@ -839,9 +842,11 @@ pub fn decode_model(
     )?;
     decoded.metadata["menilla_idle_animation"] = serde_json::json!(idle);
     decoded.metadata["source"] = serde_json::json!(path);
-    decoded.metadata["source_archive"] = serde_json::json!(chain
-        .find_file_archive(path)
-        .map(|p| p.display().to_string()));
+    decoded.metadata["source_archive"] = serde_json::json!(
+        chain
+            .find_file_archive(path)
+            .map(|p| p.display().to_string())
+    );
     decoded.source_info = Some(Arc::new(source));
     let resolved = benilla_formats::m2_file_name(path);
     if let Some(resolved) = resolved {

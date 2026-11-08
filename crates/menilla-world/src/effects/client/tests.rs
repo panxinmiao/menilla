@@ -19,10 +19,11 @@ fn kit(path: &str, effect: u32, tag: u16) -> KitDefinition {
 fn same_slot_replacement_retires_old_pool_but_other_record_same_path_coexists() {
     let mut r = ClientSpellEffects::default();
     let effects = super::super::EffectsRuntime::default();
-    let owner = Owner {
+    let owner = (Owner {
         guid: 1,
         allocation: 2,
-    };
+    })
+    .unbound();
     r.play(
         owner,
         10,
@@ -64,10 +65,11 @@ fn same_slot_replacement_retires_old_pool_but_other_record_same_path_coexists() 
 fn go_reap_spares_aura_and_state_channel_but_cancels_pending_precast_without_model_resurrection() {
     let mut r = ClientSpellEffects::default();
     let effects = super::super::EffectsRuntime::default();
-    let owner = Owner {
+    let owner = (Owner {
         guid: 1,
         allocation: 2,
-    };
+    })
+    .unbound();
     r.play(
         owner,
         10,
@@ -116,15 +118,17 @@ fn clock_model() -> kernel::Model {
 }
 #[test]
 fn hidden_parent_parks_pools_but_never_parks_model_clock_or_oneshot_expiry() {
-    let owner = Owner {
+    let owner = (Owner {
         guid: 7,
         allocation: 8,
-    };
+    })
+    .unbound();
     let mut scene = Scene::new();
     let root = scene.create_node();
     let actors = BTreeMap::from([(
         owner,
         ActorFrame {
+            has_body: true,
             root,
             world: Mat4::IDENTITY,
             parent: Some(ParentFrame {
@@ -186,15 +190,17 @@ fn hidden_parent_parks_pools_but_never_parks_model_clock_or_oneshot_expiry() {
 #[test]
 fn hidden_owner_pool_parks_until_reaped_then_drains_without_the_dead_alpha_link() {
     use benilla_formats as bf;
-    let owner = Owner {
+    let owner = (Owner {
         guid: 7,
         allocation: 8,
-    };
+    })
+    .unbound();
     let mut scene = Scene::new();
     let root = scene.create_node();
     let mut actors = BTreeMap::from([(
         owner,
         ActorFrame {
+            has_body: true,
             root,
             world: Mat4::IDENTITY,
             parent: Some(ParentFrame {
@@ -363,10 +369,11 @@ fn physical_bank_rebind_keeps_post_cut_commands_and_rebases_from_original_local_
     r.decoded.insert(key("Textures\\Beam.blp"), ready);
     assert_eq!(r.texture_ids[&key("Textures\\Beam.blp")], 2);
     r.queue(Command::Kit {
-        owner: Owner {
+        owner: (Owner {
             guid: 1,
             allocation: 2,
-        },
+        })
+        .unbound(),
         spell: 10,
         kit: kit("Spells\\AfterCut.mdx", 3, 15),
         persistent: false,
@@ -401,10 +408,11 @@ fn physical_bank_rebind_keeps_post_cut_commands_and_rebases_from_original_local_
 }
 #[test]
 fn instant_hit_animation_is_prepared_before_the_driver_and_not_reemitted_by_render() {
-    let target = Owner {
+    let target = (Owner {
         guid: 2,
         allocation: 3,
-    };
+    })
+    .unbound();
     let mut d = SpellVisualDefinition::default();
     d.spell_id = 10;
     d.speed = 0.;
@@ -461,10 +469,11 @@ fn instant_hit_animation_is_prepared_before_the_driver_and_not_reemitted_by_rend
 
 #[test]
 fn morph_replay_animation_follows_aura_election_and_trail_arms_once_before_the_driver() {
-    let owner = Owner {
+    let owner = (Owner {
         guid: 1,
         allocation: 2,
-    };
+    })
+    .unbound();
     let mut state = kit("unused", 1, 15);
     state.effects.clear();
     state.stage = Stage::State;
@@ -514,10 +523,11 @@ fn morph_replay_animation_follows_aura_election_and_trail_arms_once_before_the_d
 
 #[test]
 fn ordinary_cast_arms_only_the_first_source_trail_before_its_own_animation_edge() {
-    let owner = Owner {
+    let owner = (Owner {
         guid: 1,
         allocation: 2,
-    };
+    })
+    .unbound();
     let units = [Unit {
         owner,
         dead: false,
@@ -584,4 +594,105 @@ fn ordinary_cast_arms_only_the_first_source_trail_before_its_own_animation_edge(
         "source trail_proc chooses the first valid slot, not a later overwrite"
     );
     assert_eq!(runtime.trails.stats()["arms"], 1);
+}
+
+#[test]
+fn direct_loot_clocks_repeat_unit_stand_keep_corpse_loop_bit_and_reap_real_decay() {
+    fn clip(id: u16, slot: usize, looping: bool) -> benilla_formats::ModelAnimation {
+        benilla_formats::ModelAnimation {
+            anim_id: id,
+            seq_index: slot,
+            start_ms: 0,
+            end_ms: 1000,
+            duration: 1.,
+            looping,
+            move_speed: 0.,
+            blend_time: 0.,
+            bounds_center: [0.; 3],
+            bounds_radius: 0.,
+            bounds_min: [0.; 3],
+            bounds_max: [1.; 3],
+            frequency: 1,
+            min_replay: 0,
+            max_replay: 0,
+            bones: vec![],
+            events: vec![],
+        }
+    }
+    let mut scene = Scene::new();
+    let logical = Owner {
+        guid: 1,
+        allocation: 2,
+    };
+    let unit = logical.at_entity(scene.create_node());
+    let corpse = logical.at_entity(scene.create_node());
+    let mut runtime = ClientSpellEffects::default();
+    let effects = super::super::EffectsRuntime::default();
+    let path = "Spells\\Clock.mdx";
+    for (owner, is_unit) in [(unit, true), (corpse, false)] {
+        runtime.resolve_loot(
+            Command::LootSparkle {
+                owner,
+                effect: 11,
+                path: path.into(),
+                unit: is_unit,
+                at: None,
+            },
+            0.,
+            &effects,
+        );
+    }
+    assert!(
+        runtime.take_consequences().is_empty(),
+        "direct AddEffect does not invent kit sound/animation/shake/procs"
+    );
+    let mut model = clock_model();
+    model.animations = vec![clip(0, 0, false), clip(158, 1, true), clip(159, 2, false)];
+    for (index, time) in [(0, 0.25), (1, 1.)] {
+        let instance = &mut runtime.instances[index];
+        assert_eq!(
+            (
+                instance.spell,
+                instance.persistent,
+                instance.class,
+                instance.binding.attachment
+            ),
+            (u32::MAX, true, Class::Hold, 0x13)
+        );
+        let source = kernel::InstanceSource {
+            object_clock: None,
+            age: 1.25,
+            duration: 1.,
+            decay_age: None,
+            stage: instance.stage,
+            hold_birth: false,
+        };
+        let (sample, clock) = model.clock(&source);
+        assert_eq!(sample.unwrap().anim_id, 0, "loot never hands over to Hold");
+        assert!((clock - time).abs() < 0.0001);
+        instance.attached = true;
+    }
+    runtime.models.insert(key(path), Arc::new(model));
+    runtime.resolve_loot(
+        Command::LootReap {
+            owner: unit,
+            at: None,
+        },
+        1.25,
+        &effects,
+    );
+    assert_eq!(runtime.instances[0].decay, Some(0.));
+    assert!(!runtime.instances[0].retiring);
+    assert_eq!(
+        runtime.instances[1].decay, None,
+        "same allocation's other actual entity is independent"
+    );
+    runtime.rebuild_models(corpse, false, 1.25, &effects);
+    assert!(
+        runtime
+            .instances
+            .iter()
+            .all(|instance| instance.owner != Some(corpse)),
+        "display records rebuild drops loot; its dedicated producer must hang it again"
+    );
 }

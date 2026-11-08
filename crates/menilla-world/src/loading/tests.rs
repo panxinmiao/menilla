@@ -1,0 +1,482 @@
+//! Opt-in original-data tests. No socket, account, generated source art or MPQ writes.
+use super::*;
+use myth::resources::texture::TextureSource;
+use std::collections::HashMap;
+
+fn data() -> std::path::PathBuf {
+    std::env::var_os("MYTH_WOW_DATA")
+        .map(std::path::PathBuf::from)
+        .or_else(benilla_formats::wow_data)
+        .expect("set MYTH_WOW_DATA to installed read-only Data")
+}
+fn options() -> ViewOptions {
+    ViewOptions {
+        data: data(),
+        ..Default::default()
+    }
+}
+const CLOCK: f64 = 123.25;
+fn finish(job: &mut ClientWorldLoad, view: &mut WorldView, engine: &mut Engine) {
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !job.tick(engine, view).expect("real source load tick") {
+        assert!(
+            Instant::now() < deadline,
+            "source job did not settle: {:?}",
+            job.progress()
+        );
+        // No extra world/animation tick: both routes attach at the same source
+        // clock. Native pump/cover responsiveness has its own actual Client test.
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
+    let mut pixels = Vec::new();
+    for _ in 0..3 {
+        view.compose(engine)
+            .expect("real final source world composition")
+            .0
+            .render();
+        pixels = engine.renderer.readback_pixels().unwrap();
+    }
+    pixels
+}
+fn settle_view(view: &mut WorldView, engine: &mut Engine) {
+    // A fixed source eye overlooking the actual human starting tile, independent
+    // of how many host frames the worker happened to need.
+    let mut eye = view.options.anchor_wow;
+    eye[2] += 18.;
+    view.set_client_camera(engine, eye, Quat::from_euler(EulerRot::YXZ, 0., -0.35, 0.))
+        .unwrap();
+    view.update(engine, 0.).unwrap();
+    engine.update(0.);
+    view.prepare_render(engine).unwrap();
+    assert_eq!(view.seconds, CLOCK);
+    assert_eq!(view.scene_clock.get(), CLOCK);
+}
+
+#[derive(Debug, PartialEq)]
+struct GeometryPayload {
+    attributes: Vec<(String, String, u64, u32, u64, String, Option<Arc<Vec<u8>>>)>,
+    indices: Option<(String, u32, Option<Arc<Vec<u8>>>)>,
+}
+#[derive(Debug, PartialEq)]
+struct ImagePayload {
+    shape: [u32; 4],
+    format: String,
+    dimension: String,
+    bytes: Vec<u8>,
+}
+#[derive(Debug, PartialEq)]
+struct TexturePayload {
+    image: usize,
+    view: String,
+    sampler: String,
+    color: String,
+    mips: bool,
+}
+#[derive(Debug, PartialEq)]
+struct MaterialPayload {
+    shader: String,
+    settings: String,
+    pipeline: String,
+    uniforms: Vec<u8>,
+    textures: Vec<usize>,
+}
+#[derive(Debug, PartialEq)]
+struct Payload {
+    nodes: Vec<(String, [u32; 16], bool, usize, usize)>,
+    geometries: Vec<GeometryPayload>,
+    materials: Vec<MaterialPayload>,
+    textures: Vec<TexturePayload>,
+    images: Vec<ImagePayload>,
+}
+/// Actual published CPU geometry, uniforms, sampler state and complete image
+/// bytes, deduplicated by handle only within this one scene. No backend IDs or
+/// hashes stand in for content equality between the two publication routes.
+fn payload(view: &WorldView, engine: &Engine) -> Payload {
+    let mut out = Payload {
+        nodes: Vec::new(),
+        geometries: Vec::new(),
+        materials: Vec::new(),
+        textures: Vec::new(),
+        images: Vec::new(),
+    };
+    let mut geometries = HashMap::new();
+    let mut materials = HashMap::new();
+    let mut textures = HashMap::new();
+    let mut images = HashMap::new();
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let mut roots = Vec::new();
+    for (tile, t) in &view.tiles {
+        roots.push((format!("terrain/{}/{}", tile.0, tile.1), t.root));
+    }
+    for (id, p) in &view.placements {
+        roots.push((format!("placement/{}/{}", id.0, id.1), p.root));
+    }
+    let mut pending = roots;
+    while let Some((path, node)) = pending.pop() {
+        let n = scene.node(node).unwrap();
+        for (index, &child) in n.children().iter().enumerate().rev() {
+            pending.push((format!("{path}/{index}"), child));
+        }
+        let Some(mesh) = scene.mesh(node) else {
+            continue;
+        };
+        let geometry = *geometries.entry(mesh.geometry).or_insert_with(|| {
+            let geometry = engine.assets.geometries.get(mesh.geometry).unwrap();
+            let mut attributes = geometry
+                .attributes()
+                .iter()
+                .map(|(name, a)| {
+                    (
+                        name.clone(),
+                        format!("{:?}", a.format),
+                        a.offset,
+                        a.count,
+                        a.stride,
+                        format!("{:?}", a.step_mode),
+                        a.data.clone(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            attributes.sort_by(|a, b| a.0.cmp(&b.0));
+            let indices = geometry
+                .index_attribute()
+                .map(|i| (format!("{:?}", i.format), i.count, i.data.clone()));
+            let slot = out.geometries.len();
+            out.geometries.push(GeometryPayload {
+                attributes,
+                indices,
+            });
+            slot
+        });
+        let material = *materials.entry(mesh.material).or_insert_with(|| {
+            let material = engine.assets.materials.get(mesh.material).unwrap();
+            let mut uniforms = Vec::new();
+            material.with_uniform_bytes(&mut |b| uniforms.extend_from_slice(b));
+            let mut sources = Vec::new();
+            material.visit_textures(&mut |source| sources.push(*source));
+            let refs = sources
+                .into_iter()
+                .map(|source| {
+                    let TextureSource::Asset(handle) = source else {
+                        panic!("resident world asset uses an unexpected GPU attachment");
+                    };
+                    *textures.entry(handle).or_insert_with(|| {
+                        let texture = engine.assets.textures.get(handle).unwrap();
+                        let image = *images.entry(texture.image).or_insert_with(|| {
+                            let image = engine.assets.images.get(texture.image).unwrap();
+                            let slot = out.images.len();
+                            out.images.push(ImagePayload {
+                                shape: [
+                                    image.width,
+                                    image.height,
+                                    image.depth,
+                                    image.mip_level_count,
+                                ],
+                                format: format!("{:?}", image.format()),
+                                dimension: format!("{:?}", image.dimension()),
+                                bytes: image
+                                    .with_data(|b| b.to_vec())
+                                    .expect("original resident CPU image bytes"),
+                            });
+                            slot
+                        });
+                        let slot = out.textures.len();
+                        out.textures.push(TexturePayload {
+                            image,
+                            view: format!("{:?}", texture.view_dimension),
+                            sampler: format!("{:?}", texture.sampler),
+                            color: format!("{:?}", texture.color_space),
+                            mips: texture.generate_mipmaps,
+                        });
+                        slot
+                    })
+                })
+                .collect();
+            let m = material.as_renderable();
+            let slot = out.materials.len();
+            out.materials.push(MaterialPayload {
+                shader: m.shader_name().into(),
+                settings: format!("{:?}", m.settings()),
+                pipeline: format!("{:?}", m.pipeline_overrides()),
+                uniforms,
+                textures: refs,
+            });
+            slot
+        });
+        out.nodes.push((
+            path,
+            Mat4::from(scene.world_transform(node).unwrap())
+                .to_cols_array()
+                .map(f32::to_bits),
+            n.visible,
+            geometry,
+            material,
+        ));
+    }
+    out
+}
+fn changed(a: &[u8], b: &[u8]) -> usize {
+    a.chunks_exact(4)
+        .zip(b.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count()
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual source assets"]
+fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene() {
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
+    let mut synchronous = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    let sync_publication_profile = synchronous.placement_profile();
+    settle_view(&mut synchronous, &mut engine);
+    let sync_payload = payload(&synchronous, &engine);
+    assert!(!sync_payload.nodes.is_empty() && !sync_payload.images.is_empty());
+    let sync_pixels = render(&mut synchronous, &mut engine);
+    let sync_control = render(&mut synchronous, &mut engine);
+    assert_eq!(
+        changed(&sync_pixels, &sync_control),
+        0,
+        "sync render/render control must be exact"
+    );
+    assert!(
+        sync_pixels
+            .chunks_exact(4)
+            .filter(|p| *p != &sync_pixels[..4])
+            .count()
+            > 24,
+        "actual source frame must be nonempty"
+    );
+    synchronous.unload(&mut engine);
+
+    // Wait for an actual resource-bearing message, then cancel while the
+    // bounded worker may be preparing/sending its next model. No scene or file
+    // mutation can be performed by that detached CPU owner.
+    let (canceled, old_job) =
+        WorldView::begin_client_load_at(&mut engine, options(), CLOCK).unwrap();
+    let old_scene = canceled.scene_handle;
+    let cancellation = old_job.cancel.clone();
+    loop {
+        let message = old_job
+            .receiver
+            .recv_timeout(Duration::from_secs(180))
+            .expect("real canceled job resource")
+            .unwrap();
+        if matches!(message, Prepared::Terrain { .. } | Prepared::Model { .. }) {
+            drop(message);
+            break;
+        }
+    }
+    let drop_started = Instant::now();
+    drop(old_job);
+    let drop_ms = drop_started.elapsed().as_secs_f64() * 1000.;
+    assert!(
+        drop_ms < 1000.,
+        "cancel must not join source decoding: {drop_ms}ms"
+    );
+    assert!(cancellation.load(Ordering::Relaxed));
+    canceled.unload(&mut engine);
+    assert!(engine.scene_manager.get_scene(old_scene).is_none());
+
+    let (mut asynchronous, mut job) =
+        WorldView::begin_client_load_at(&mut engine, options(), CLOCK).unwrap();
+    let active = asynchronous.scene_handle;
+    finish(&mut job, &mut asynchronous, &mut engine);
+    eprintln!(
+        "WORLD_PLACEMENT_PROFILE {}",
+        serde_json::json!({
+            "synchronous":sync_publication_profile,"asynchronous":asynchronous.placement_profile()
+        })
+    );
+    let progress = job.progress();
+    drop(job);
+    let wait = Instant::now();
+    while Arc::strong_count(&cancellation) > 1 {
+        assert!(
+            wait.elapsed() < Duration::from_secs(30),
+            "canceled source worker did not leave its bounded send/decode"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(engine.scene_manager.active_handle(), Some(active));
+    assert!(engine.scene_manager.get_scene(old_scene).is_none());
+    asynchronous.client_collision_geometry(&engine).unwrap();
+    settle_view(&mut asynchronous, &mut engine);
+    let async_payload = payload(&asynchronous, &engine);
+    // Compare content before the GPU experiment, with a compact diagnostic;
+    // never print image bytes or the full original-data payload on failure.
+    let changed_nodes = sync_payload
+        .nodes
+        .iter()
+        .zip(&async_payload.nodes)
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        sync_payload.nodes.len() == async_payload.nodes.len() && changed_nodes == 0,
+        "actual node payload differs: sync={} async={} changed={changed_nodes}",
+        sync_payload.nodes.len(),
+        async_payload.nodes.len()
+    );
+    assert!(
+        sync_payload.geometries == async_payload.geometries,
+        "actual geometry attribute/index bytes differ"
+    );
+    assert!(
+        sync_payload.materials == async_payload.materials,
+        "actual material settings/uniform bytes differ"
+    );
+    assert!(
+        sync_payload.textures == async_payload.textures,
+        "actual texture view/sampler/color/mip state differs"
+    );
+    assert!(
+        sync_payload.images == async_payload.images,
+        "actual complete source image bytes differ"
+    );
+    let async_pixels = render(&mut asynchronous, &mut engine);
+    let async_control = render(&mut asynchronous, &mut engine);
+    assert_eq!(
+        changed(&async_pixels, &async_control),
+        0,
+        "async render/render control must be exact"
+    );
+    eprintln!(
+        "[world-loading-parity] {}",
+        serde_json::json!({"source_clock":CLOCK,"sync_control_changed":changed(&sync_pixels,&sync_control),"async_control_changed":changed(&async_pixels,&async_control),"route_changed":changed(&sync_pixels,&async_pixels),"meshes":sync_payload.nodes.len(),"geometries":sync_payload.geometries.len(),"materials":sync_payload.materials.len(),"images":sync_payload.images.len(),"cancel_drop_ms":drop_ms,"load":progress})
+    );
+    assert_eq!(
+        changed(&sync_pixels, &async_pixels),
+        0,
+        "fixed-clock source sync/async output must be byte exact"
+    );
+    assert_eq!(asynchronous.seconds, CLOCK);
+    assert!(asynchronous.client_load_facts().presentable);
+    asynchronous.unload(&mut engine);
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual failed Chain read"]
+fn installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_world_cover() {
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(32, 32, None)).unwrap();
+    let (mut view, mut job) =
+        WorldView::begin_client_load_at(&mut engine, options(), CLOCK).unwrap();
+    // A channels-only forwarder inserts one actual failed Chain read before
+    // the worker's original Finish. The host still drives the normal tick:
+    // placement begin / each MODD / finish and the 4ms budget are not bypassed.
+    let path = r"World\Generic\PassiveDoodads\MenillaMissingOptionalFixture\Absent.mdx";
+    let identity = (false, u32::MAX - 7);
+    let (sender, receiver) = mpsc::sync_channel(2);
+    let original = std::mem::replace(&mut job.receiver, receiver);
+    let assets = engine.assets.clone();
+    let lights = view.lights.bindings();
+    let origin = view.origin;
+    let at = view.options.anchor_wow;
+    let tile = benilla_formats::world_to_tile(at[0], at[1]);
+    let data = view.options.data.clone();
+    let cancel = job.cancel.clone();
+    let forwarder = std::thread::spawn(move || -> Result<()> {
+        for message in original {
+            match message? {
+                Prepared::Plan(total) => sender.send(Ok(Prepared::Plan(total + 1)))?,
+                Prepared::Finish(cache) => {
+                    let mut chain = Chain::open(&data)?;
+                    // prepare_model's real missing-MPQ path sends FailedModel;
+                    // no synthetic success/failure flag stands in for the read.
+                    prepare_model(
+                        &sender,
+                        &cancel,
+                        &mut chain,
+                        &assets,
+                        &lights,
+                        origin,
+                        path,
+                        &mut BTreeSet::new(),
+                        &mut BTreeMap::new(),
+                    )?;
+                    sender.send(Ok(Prepared::Placement {
+                        tile: Some(tile),
+                        placement: Placement {
+                            wmo: false,
+                            id: identity.1,
+                            path: path.into(),
+                            at,
+                            rotation: [0.; 3],
+                            scale: 1.,
+                            doodad_set: 0,
+                            name_set: 0,
+                        },
+                    }))?;
+                    sender.send(Ok(Prepared::Finish(cache)))?;
+                    return Ok(());
+                }
+                message => sender.send(Ok(message))?,
+            }
+        }
+        anyhow::bail!("source FIFO ended without its original Finish")
+    });
+    finish(&mut job, &mut view, &mut engine);
+    assert_eq!(job.progress.ready, job.progress.total);
+    forwarder.join().expect("source fault forwarder").unwrap();
+    drop(job);
+    let mut chain = Chain::open(&view.options.data).unwrap();
+    view.client_collision_geometry(&engine).unwrap();
+    assert!(view.failed_placements.contains(&identity));
+    assert!(
+        view.model_failures
+            .get(&path.to_ascii_lowercase())
+            .is_some_and(|error| error.contains("Absent")),
+        "the actual missing Chain/M2 path must remain in the settled diagnostic"
+    );
+    assert!(
+        !view.stats.load_errors.is_empty(),
+        "the missing optional source retains its diagnostic"
+    );
+    let facts = view.client_load_facts();
+    assert!(facts.presentable && facts.focus_resident);
+    assert!(
+        view.client_presentable(),
+        "settled failure is not an outstanding world cover dependency"
+    );
+    let display = benilla_formats::CharCreateCatalog::load(&mut chain)
+        .unwrap()
+        .body_display(1, 0)
+        .unwrap();
+    let fields = benilla_protocol::ObjectFields::from_pairs(&[
+        (2, 0x19),
+        (4, 1f32.to_bits()),
+        (36, 0x0101),
+        (131, display),
+        (132, display),
+        (260, u32::MAX - 17),
+    ])
+    .into_created(benilla_protocol::messages::ObjectType::Player);
+    let status = view
+        .observe_client_actor(
+            &mut engine,
+            crate::presentation::actors::ActorInput {
+                guid: 0x42,
+                kind: benilla_protocol::EntityKind::Player,
+                fields: &fields,
+                position_wow: view.options.anchor_wow,
+                orientation: 0.,
+            },
+            crate::presentation::actors::ActorChange::Create,
+        )
+        .unwrap();
+    assert!(
+        matches!(status,crate::presentation::actors::ActorStatus::PendingItems(ref items) if items.contains(&(u32::MAX-17))),
+        "actual unresolved equipped item must remain real actor debt"
+    );
+    assert!(
+        view.client_presentable() && view.client_load_facts().presentable,
+        "an unrelated actor's real item query is not source terrain/cover readiness"
+    );
+    eprintln!(
+        "[world-loading-failure-settled] {}",
+        serde_json::json!({"failed_placements":view.failed_placements.len(),"diagnostics":view.stats.load_errors.len(),"world_presentable":view.client_presentable(),"actor_pending":true,"clock":view.seconds})
+    );
+    view.unload(&mut engine);
+}

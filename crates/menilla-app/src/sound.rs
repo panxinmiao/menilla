@@ -9,6 +9,7 @@ use menilla_audio::{
 use std::{collections::HashMap, path::Path, sync::Arc, time::Duration};
 
 pub mod ambience;
+mod glue;
 pub(crate) mod spell_fx;
 #[cfg(target_arch = "wasm32")]
 pub use menilla_world::sound::browser;
@@ -30,16 +31,29 @@ pub struct ViewerAudio {
     listener: myth::prelude::Vec3,
     volumes: HashMap<VoiceId, f32>,
     applied_gains: Option<menilla_world::sound::host::SoundGains>,
+    source_config: menilla_world::sound::host::SourceSoundConfig,
+    glue: glue::GlueMusic,
 }
 
 impl ViewerAudio {
     pub fn open(data: &Path) -> Result<Self> {
-        Self::from_chain(Chain::open(data)?)
+        Self::from_chain_source(Chain::open(data)?, glue::GlueStreamSource::for_data(data))
     }
 
-    pub fn from_chain(mut chain: Chain) -> Result<Self> {
+    pub fn from_chain(chain: Chain) -> Result<Self> {
+        Self::from_chain_source(chain, glue::GlueStreamSource::install())
+    }
+    /// Bind loose sound opens to an explicit --data installation as well.
+    pub fn from_chain_at(chain: Chain, data: &Path) -> Result<Self> {
+        Self::from_chain_source(chain, glue::GlueStreamSource::for_data(data))
+    }
+    fn from_chain_source(
+        mut chain: Chain,
+        source: stream_source::SharedStreamSource,
+    ) -> Result<Self> {
         let catalog = benilla_formats::load_sound_kit_catalog(&mut chain)?;
         let chain = Arc::new(chain);
+        let glue = glue::GlueMusic::new(chain.clone(), source)?;
         let config = AudioConfig::default();
         let engine = if std::env::var("WOW_NOSOUND").as_deref() == Ok("1") {
             AudioEngine::silent(config)
@@ -59,6 +73,8 @@ impl ViewerAudio {
             listener: myth::prelude::Vec3::ZERO,
             volumes: HashMap::new(),
             applied_gains: None,
+            source_config: Default::default(),
+            glue,
         })
     }
 
@@ -198,6 +214,7 @@ impl ViewerAudio {
     /// the source fallback. Source CVars still share the same output policy.
     pub fn sync_source_cvars(&mut self, script: &benilla_ui::script::UiScript, focused: bool) {
         let config = menilla_world::sound::host::SourceSoundConfig::read(script);
+        self.source_config = config;
         let gains = config.gains(Default::default(), focused);
         if self.applied_gains == Some(gains) {
             return;
@@ -219,6 +236,20 @@ impl ViewerAudio {
         self.reap();
     }
 
+    /// Consume the stock GlueXML verbs separately from world PlayMusic.
+    pub fn glue_request(&mut self, request: &benilla_ui::script::GlueRequest) -> bool {
+        self.glue
+            .request(&mut self.engine, request, self.source_config.music_enabled)
+    }
+    /// Called for every native frame, including the loading cover and world.
+    pub fn glue_frame(&mut self, in_world: bool, world_hold: bool) {
+        self.glue.update(&mut self.engine, in_world, world_hold);
+    }
+    pub fn glue_diagnostics(&self) -> serde_json::Value {
+        serde_json::json!({"music":self.glue.evidence(&self.engine),"source_cvars":self.source_config,
+            "gains":self.applied_gains,"audio":self.engine.status(),"stats":self.engine.stats()})
+    }
+
     fn reap(&mut self) {
         self.active
             .retain(|(voice, _, _)| self.engine.is_playing(*voice));
@@ -231,6 +262,7 @@ impl ViewerAudio {
         self.engine.stop_all();
         self.active.clear();
         self.music = None;
+        self.glue.clear();
     }
 
     pub fn status(&self) -> AudioStatus {

@@ -29,7 +29,7 @@
     "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/gameobjects.rs": "7729b3eed311ccafb2222fe4c729cf8e48d0503bfac7f5455e75ff86388773cf",
+    "crates/menilla-app/src/client/gameobjects.rs": "0df70f39cd343087c7e8f61e3f244283414dc78b4ebfe31a30d9937338aa2e0d",
     "crates/menilla-app/src/client/gameobjects/action.rs": "4984d4f5912920da6b6320622ddd3d7c5574078f288cc44710dde984de1498af",
     "crates/menilla-app/src/client/gameobjects/lock.rs": "c6f1cecbaa6f590bcd21b078166157e70cc833afb4143f0f45842a66352cef1a",
     "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
@@ -40,7 +40,7 @@
     "crates/menilla-app/src/client/interaction_host.rs": "2d5d95fcbf060b4540a7497f496f3b9665bbab6ea3eb26dd94d67920f48b704b",
     "crates/menilla-app/src/client/loot/interaction.rs": "31964f8c06f1c718995dfd7b104fe85ba99ac22d19b6566506eb50838a6cbdfd",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
-    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
+    "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/gameobject_integration_tests.rs": "6132d9ab0cf856d06ff0e0b7cd109a7566d8832226ac5b7a70d779006de47059",
     "crates/menilla-app/src/client/loot_host.rs": "94c2705897329486831f6a4c51a3a291b704d9ee55b128cc94809fea793d5354"
   },
@@ -105,5 +105,14 @@
       "crates/menilla-app/src/client/gameobjects/npc.rs"
     ],
     "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/gameobjects.rs",
+      "crates/menilla-app/src/client/world_input.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

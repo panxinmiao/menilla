@@ -9,9 +9,33 @@ use benilla_protocol::SessionEvent;
 use menilla_session::world::ObjectNotice;
 use menilla_world::ui::StockUi;
 
+#[derive(Clone, Copy)]
+pub struct RetiringDriverFacts {
+    pub engaged: bool,
+    pub looting: bool,
+}
+
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    /// Actual component handoff before rendering the matching deactivate
+    /// notice. Default hosts have no surviving scene Entity and drop it.
+    fn deactivating_motion(
+        &mut self,
+        _handoff: menilla_session::world::motion::MotionHandoff,
+        _driver: Option<RetiringDriverFacts>,
+    ) {
+    }
+    /// After all indexed paths and their final facing targets have sampled,
+    /// before ground/remote extrapolation. Unindexed real fading entities use
+    /// the same kernels and timestamp without seeing next-rung target poses.
+    fn retired_motion_frame(
+        &mut self,
+        _objects: &menilla_session::world::ObjectWorld,
+        _now: std::time::Instant,
+        _delta: std::time::Duration,
+    ) {
+    }
     fn caster_outdoors(&self, _objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
         None
     }
@@ -68,6 +92,9 @@ pub trait WorldHost {
     /// SelfArrival has committed its control/mover restore when this runs; the
     /// preceding notices have not. No later notice runs ahead of this callback.
     fn object_notice(&mut self, _notice: &ObjectNotice, _ui: Option<&mut StockUi<ClientHost>>) {}
+    /// The unique source HeldDisplay owner's retained word, copied only at
+    /// Reactivated's new Entity before its later slot-3 display comparison.
+    fn object_display_records(&mut self, _guid: u64, _records: Option<u32>) {}
     /// Arrival's book/forms/macros/action/ghost/control legs before the cascade.
     fn before_arrival(&mut self, _guid: u64, _ui: &mut StockUi<ClientHost>) -> bool {
         false

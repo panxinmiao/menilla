@@ -20,7 +20,7 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0",
-    "crates/menilla-app/src/client/world/motion.rs": "a34f591135e326518e97e70184b2faeda5ba9cf0e02236750b06706e9ffff475"
+    "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a"
   },
   "ownership_and_order": [
     "ObjectWorld is the canonical raw-WoW current pose. MoverState.pos is physical-step scratch re-seeded from that pose; WireState keeps sent history only. The same canonical pose feeds descriptors, actors, camera and outbound movement.",
@@ -76,5 +76,13 @@
       "crates/menilla-app/src/client/world/motion.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

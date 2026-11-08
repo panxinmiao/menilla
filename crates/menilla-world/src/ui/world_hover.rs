@@ -34,6 +34,19 @@ pub fn publish_unit(script: &mut UiScript, guid: u64, unit: Option<UnitState>) {
 }
 
 impl WorldHover {
+    /// A held non-unit GUID must not transiently publish None each frame.
+    fn sync_object(&mut self, script: &mut UiScript, guid: u64, corpse: bool, floating: bool) {
+        if std::mem::take(&mut self.published) {
+            script.set_unit("mouseover", None);
+        }
+        if script.publish_world_mouseover(Some(guid)) {
+            if corpse {
+                script.world_tooltip_corpse(guid);
+            } else {
+                script.world_tooltip_object(guid, floating);
+            }
+        }
+    }
     /// Keep the VM's last publish authoritative: a stock hover leave also clears it.
     pub fn sync(&mut self, script: &mut UiScript, hover: Option<UnitHover>) {
         let Some(UnitHover { unit, target }) = hover else {
@@ -58,6 +71,11 @@ impl WorldHover {
 }
 
 impl<H: super::UiHost> super::StockUi<H> {
+    pub fn sync_world_object_hover(&mut self, guid: u64, corpse: bool, floating: bool) {
+        self.script.hosted(&mut self.host, |script| {
+            self.world_hover.sync_object(script, guid, corpse, floating)
+        });
+    }
     pub fn publish_world_unit(&mut self, guid: u64, unit: Option<UnitState>) {
         self.script
             .hosted(&mut self.host, |script| publish_unit(script, guid, unit));
@@ -96,6 +114,38 @@ mod tests {
             level: 10,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn held_nonunit_guid_does_not_cycle_null_or_keep_the_previous_unit_token() {
+        let (mut script, mut hover) = (script(), WorldHover::default());
+        hover.sync(
+            &mut script,
+            Some(UnitHover {
+                unit: unit(),
+                target: 0,
+            }),
+        );
+        assert_eq!(script.eval::<u32>("return events").unwrap(), 1);
+        hover.sync_object(&mut script, 200, false, false);
+        assert_eq!(script.world_mouseover(), Some(200));
+        assert!(script.unit_view("mouseover").is_none());
+        assert!(
+            !script.publish_world_mouseover(Some(200)),
+            "held GO GUID remains the VM's last publish"
+        );
+        hover.sync_object(&mut script, 200, false, false);
+        assert!(!script.publish_world_mouseover(Some(200)));
+        hover.sync_object(&mut script, 201, true, false);
+        assert_eq!(script.world_mouseover(), Some(201));
+        assert_eq!(
+            script.eval::<u32>("return events").unwrap(),
+            1,
+            "nonunit arms never invent UPDATE_MOUSEOVER_UNIT"
+        );
+        hover.sync(&mut script, None);
+        assert_eq!(script.world_mouseover(), None);
+        assert!(script.unit_view("mouseover").is_none());
     }
 
     #[test]
@@ -166,9 +216,11 @@ mod tests {
         hover.sync(&mut script, None);
         assert_eq!(script.world_mouseover(), None);
         assert!(script.unit_view("mouseover").is_none());
-        assert!(script
-            .eval::<bool>("return UnitExists('mouseover') == nil and events == 1")
-            .unwrap());
+        assert!(
+            script
+                .eval::<bool>("return UnitExists('mouseover') == nil and events == 1")
+                .unwrap()
+        );
         state.health = 20;
         publish_unit(&mut script, state.guid, Some(state));
         assert_eq!(

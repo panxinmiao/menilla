@@ -1,0 +1,123 @@
+{
+  "source_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "workspace_baseline": "904bc6406008f0fb69bd55ec4f85021882e5a9e1",
+  "engine_baseline": "d3990c54d01439a30851be36371e82b54335457c",
+  "license": "MIT OR Apache-2.0",
+  "purpose": "Native 14-slot unit portrait ownership and actual source model bakes; no generated portrait or guessed fallback art",
+  "source_files": [
+    {
+      "path": "crates/benilla-app/src/portrait/mod.rs",
+      "sha256": "5b784b34235d518f70528a0bcddd26ed89424ff670566ca4cbc8cc46fd9039d2"
+    },
+    {
+      "path": "crates/benilla-app/src/portrait/drain.rs",
+      "sha256": "f1530a720514c49cccb959848a77ddbb14850b4ed89821e042e8fb4e05cf5dfe"
+    },
+    {
+      "path": "crates/benilla-app/src/portrait/framing.rs",
+      "sha256": "e61a8856f20966d8f5d96dbb52c17e8dfc03f5e0dd1544d465d0b96fec2f2a7c"
+    },
+    {
+      "path": "crates/benilla-app/src/portrait/light.rs",
+      "sha256": "06f5d10c236151114e550efd25307e45240fa6e5f8a22e3fb3f3ee29cebc71e3"
+    },
+    {
+      "path": "crates/benilla-app/src/portrait/booth.rs",
+      "sha256": "8bf754c17827ee1eaf3926a325e175cc3e7093ad765c737c501cc2889f6a466f"
+    },
+    {
+      "path": "crates/benilla-app/src/portrait/unheld_tests.rs",
+      "sha256": "dd2215ef5d3c3f0811065ed5fb9a21294ad197461ab220410743d18e4a9f341e"
+    },
+    {
+      "path": "crates/benilla-ui/src/script/region.rs",
+      "sha256": "5109865aa21c89211d2c1acaeb57cc4ee00c8a0dda59f478b1284a934555cee8"
+    }
+  ],
+  "new_adapter_files": [
+    {
+      "path": "crates/menilla-assets/src/portrait.rs",
+      "sha256": "f625369603dd45303341d4c0046d6ab773095cc1006d186c4b600b475a353f71"
+    },
+    {
+      "path": "crates/menilla-assets/src/ui/portraits.rs",
+      "sha256": "72f9bd3dce060bef2d37bda6f37668ac78dd68504da4858de815994389defedb"
+    },
+    {
+      "path": "crates/menilla-world/src/ui/portraits.rs",
+      "sha256": "7a5fa481badc86a0de5083040616cac276e7e3bdd888b23cb1d9a46f7aefa23c"
+    },
+    {
+      "path": "crates/menilla-world/src/presentation/actors/portraits.rs",
+      "sha256": "aee7e2f0bb7c1049507916aea733a256e3623a9591f5e6a52ce884617af0fe89"
+    },
+    {
+      "path": "crates/menilla-world/src/presentation/portrait_gpu_tests.rs",
+      "sha256": "7bc4de7b8492eb9015e84322aa042a37d6fece8dba89551fe86da07e2ce47a37"
+    },
+    {
+      "path": "crates/menilla-app/src/client/portraits.rs",
+      "sha256": "f1f5724e176da18ee21b2ce1112a771b705cd1e24d2365abf0429a3d61bae7e4"
+    },
+    {
+      "path": "crates/menilla-app/src/native/portraits.rs",
+      "sha256": "1997bfe1f661244bf2f905708b680bc8244ab57c9bcb630cfd7df9fda23e8d4c"
+    },
+    {
+      "path": "crates/menilla-app/src/native/portraits/producer.rs",
+      "sha256": "7249de205f28ffebb0f8f43c808b81e2af869ee5744609d3939dc708b6feaedd"
+    }
+  ],
+  "shared_integration_files": [
+    "crates/menilla-assets/src/model.rs",
+    "crates/menilla-assets/src/ui/gpu.rs",
+    "crates/menilla-world/src/presentation/preview.rs",
+    "crates/menilla-world/src/ui/draw.rs",
+    "crates/menilla-world/src/ui/frame_filter_tests.rs",
+    "crates/menilla-app/src/client/names.rs",
+    "crates/menilla-app/src/client/names/tests.rs",
+    "crates/menilla-app/src/native/objects.rs",
+    "crates/menilla-app/src/native/mod.rs"
+  ],
+  "contracts": [
+    "All 14 source SLOTS retain independent texture ids. targettarget, partypet and loot bake only when the actual source UI extract draws them; no extra VM extract is introduced.",
+    "Native source_portrait explicitly uses 256 by 256; the existing ActorPreview empty/load viewer profile remains unchanged. Authored cameraLookup[0] and exact source camera-less head framing are CPU-decoded beside the original M2 bytes.",
+    "Actual DecodedModel body atlas, selected geosets, helm/shoulder/held equipment geometry and raw Stand t=0 source rig are reused in a private scene/light publication. Studio ambient/diffuse/sun/dial and source gamma background are retained. Round stills arm no particle pool.",
+    "Source bakes settle over four successful submissions then park. GUID handover cap8 keeps insertion order on rebake; display cache files first settled image only. Cached GPU views retain their original target; a later bake allocates a distinct target.",
+    "Held loading models stay empty unless the same canonical allocation keeps its previous still or source clean bake cache applies. Unheld player/pet stand-ins are original TemporaryPortrait BLP paths from canonical name/group records only.",
+    "Portrait marks deduplicate head-first. Canonical ObjectNotice places drive worn/enchant/durability observations, actual body publication drives create/morph and late worn settlement. Name cache found callbacks and group PortraitMark feed the same owner. Source M2 SHL/SHR is handed from the existing real marker drain.",
+    "World render drains ready marks after script work into next-frame notices. Each GUID emits UNIT_PORTRAIT_UPDATE before UNIT_MODEL_CHANGED, through current canonical token fanout. Logout/disconnect clear caches; worldport frees name callbacks and retains bake caches."
+  ],
+  "validation": {
+    "cpu_cases": [
+      "all14 reserved texture domains",
+      "13 ordinary SetPortraitTexture tokens through actual Lua/layout/extract (loot uses its dedicated source setter)",
+      "source authored/fallback camera arithmetic",
+      "name found/refused/freed callbacks through real NameCache handler",
+      "ObjectWorld actual worn/item durability notify places",
+      "head-first duplicate marks/readiness drain and freed callback state",
+      "GUID cache capacity and insertion order on rebake"
+    ],
+    "gpu_fixture": "installed_source_portrait_bakes_original_dressed_faces_and_parks_zero_clock: real original human male/female mage outfit M2/BLP, independent 256-square nonempty faces, private zero clocks, exact retained pixel bytes and no repeated draw after settlement. Ignored until read-only installed MPQs/headless GPU are explicitly supplied by parent.",
+    "not_claimed": [
+      "Original-server user acceptance",
+      "Cursor/highlight (other owners)",
+      "Existing world ItemGlows/enchant independent geometry is not yet implemented and therefore cannot be mirrored by a portrait; round particles are correctly absent by source policy",
+      "Guild emblem/designer appearance owners beyond the existing published dressed model"
+    ]
+  },
+  "render_entity_lifetime": {
+    "source": "631 portrait/drain.rs Seen.bodies keyed Entity; Removed<Guid> forgets old entity; Added<VisualAttached> marks the new actual entity at an unchanged display.",
+    "contract": "Native Seen body keys and Booth.unit/Look include actual SceneHandle+NodeHandle. Held-loading can directly preserve only the exact same entity booth; a ready same-look reactivation must rebake. Clean GUID/display fallback caches retain their original source behavior and cap.",
+    "validation": {
+      "cpu_trace": "native::portraits::producer::tests::same_pump_release_reactivation_same_allocation_requires_new_actual_entity_bake",
+      "scope": "Real canonical ObjectsRemoved/ObjectsNear notice paths preserve allocation in one presentation interval, with two actual Scene handles. Exercises production Seen body-record and Booth admission helpers, without claiming GPU rebake pixels."
+    }
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
+}

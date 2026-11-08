@@ -26,6 +26,7 @@ pub mod world_hover;
 use source_config::{SourceUiConfig, UiScreen};
 mod draw;
 pub mod files;
+mod portraits;
 pub use draw::character_preview_rect;
 pub mod gpu;
 mod input;
@@ -43,8 +44,8 @@ use menilla_assets::ui::{
 };
 pub use timings::UiFrameWork;
 pub type ViewerUi = StockUi<ViewerHost>;
-pub use menilla_assets::ui::{Draw, TexturePixels};
 pub use menilla_assets::DecodedTexture;
+pub use menilla_assets::ui::{Draw, TexturePixels};
 /// External verbs use the original synchronous call seam. The viewer records
 /// unavailable session requests instead of injecting Lua stubs or gameplay rules.
 #[derive(Default)]
@@ -141,8 +142,11 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     model_cache: HashMap<String, Option<Arc<source_models::Model>>>,
     pane_scenes: HashMap<benilla_ui::widget::FrameHandle, pane_scene::PaneScene>,
     model_requests: Vec<source_models::Request>,
+    portrait_requests: Vec<String>,
+    portrait_sources: HashMap<String, portraits::PortraitSource>,
     pub draws: Vec<Draw>,
     world_text: Vec<Draw>,
+    host_pointer: Option<Draw>,
     pub pointer_regions: Vec<egui::Rect>,
     input: input::InputFeed,
     pub player_portrait_ready: bool,
@@ -544,8 +548,11 @@ impl<H: UiHost> StockUi<H> {
             model_cache: HashMap::from([(benilla_ui::widget::model_key(COOLDOWN), Some(model))]),
             pane_scenes: HashMap::new(),
             model_requests: vec![],
+            portrait_requests: Vec::new(),
+            portrait_sources: HashMap::new(),
             draws: vec![],
             world_text: vec![],
+            host_pointer: None,
             pointer_regions: vec![],
             input: Default::default(),
             player_portrait_ready: false,

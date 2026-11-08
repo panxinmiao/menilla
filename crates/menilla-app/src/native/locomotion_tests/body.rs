@@ -38,9 +38,24 @@ fn step(
 ) -> Vec<SpellBodyFrame> {
     *now += f64::from(dt);
     view.set_client_clock(*now).unwrap();
-    fx.prepare(session, *now as f32); // the sole occupied-slot election and real AuraBodyBegin/Reap
-    let bodies = session.spell_body_frames(*now as f32);
-    view.apply_client_spell_body_frames(&bodies);
+    fx.prepare_bound(view, session, *now as f32); // one actual-entity aura election
+    let bound_bodies = fx.body_frames_bound(view, session, *now as f32);
+    for (entity, body) in &bound_bodies {
+        view.apply_client_spell_entity_body_frame(*entity, body);
+        if view.client_actor_entity_for_owner(body.owner) != Some(*entity) {
+            view.set_client_actor_entity_aura(
+                *entity,
+                body.animation_pin,
+                body.animation_rate,
+                body.recompute,
+            );
+        }
+    }
+    let bodies: Vec<_> = bound_bodies
+        .into_iter()
+        .filter(|(entity, body)| view.client_actor_entity_for_owner(body.owner) == Some(*entity))
+        .map(|(_, body)| body)
+        .collect();
     let guids = session
         .objects()
         .objects()
@@ -158,6 +173,41 @@ pub(super) fn verify(
     let session = NativeSession::with_io(NativeSessionOptions::new(data, (512, 512)), io).unwrap();
     session.adopt_spell_body_fixture_objects(objects); // consume, do not clone the canonical world
     let mut fx = SpellFxBindings::default();
+    // This fixture reuses the existing real Human WorldView bodies. Bind their
+    // canonical allocations to those actual entities through the production
+    // debt consumer, before any aura/flight preparation; never manufacture keys.
+    {
+        let objects = session.objects();
+        for (guid, record) in objects.objects().filter(|(_, r)| r.is_unit()) {
+            let pose = record.pose().unwrap();
+            let owner = menilla_world::effects::client::Owner {
+                guid,
+                allocation: record.allocation,
+            };
+            let entity = view
+                .begin_client_actor_entity(
+                    engine,
+                    ActorInput {
+                        guid,
+                        kind: EntityKind::Player,
+                        fields: &record.fields,
+                        position_wow: pose.position,
+                        orientation: pose.orientation,
+                    },
+                    owner,
+                )
+                .unwrap();
+            assert!(fx.action(
+                &crate::client::spell_fx_input::PresentationDebt::RenderEntityBind {
+                    unit: guid,
+                    allocation: record.allocation,
+                    entity
+                },
+                &session
+            ));
+        }
+    }
+
     let ghost = 8326;
     let ghost_def = session.spell_fx_definition(ghost, None).unwrap();
     let ghost_procs = ghost_def
@@ -233,11 +283,13 @@ pub(super) fn verify(
     assert!(ghost_frame.alpha < 0.99 && ghost_frame.author_alpha);
     let tinted = view.client_actor_material_diagnostics(engine, guid);
     check_tint(&tinted, ghost_frame.tint);
-    assert!(tinted["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|p| p["instance"][3].as_f64().unwrap() < 0.99));
+    assert!(
+        tinted["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["instance"][3].as_f64().unwrap() < 0.99)
+    );
     let ghost_pixels = capture(view, engine, &session, guid);
     assert!(
         changed(&opaque, &ghost_pixels) > 24,
@@ -263,11 +315,13 @@ pub(super) fn verify(
     }
     let material = view.client_actor_material_diagnostics(engine, guid);
     check_tint(&material, None);
-    assert!(material["parts"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|p| p["instance"][3].as_f64().unwrap() > 0.99));
+    assert!(
+        material["parts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["instance"][3].as_f64().unwrap() > 0.99)
+    );
     let restored_pixels = capture(view, engine, &session, guid);
     assert!(
         changed(&ghost_pixels, &restored_pixels) > 24,

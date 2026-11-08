@@ -1,13 +1,36 @@
 //! Render publication at the source object's synchronous notify place.
-use crate::client::{control, ClientHost, WorldHost};
+use crate::client::{ClientHost, WorldHost, control};
 use anyhow::Result;
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord};
 use menilla_world::{
+    WorldView,
     presentation::actors::{ActorChange, ActorInput},
     ui::StockUi,
-    WorldView,
 };
 use myth::prelude::Engine;
+#[path = "objects/retiring.rs"]
+mod retiring;
+pub(super) use retiring::RetiringMotions;
+
+fn close_source_effects(
+    notice: &ObjectNotice,
+    actor: menilla_world::presentation::actors::ActorEntity,
+    mut emit: impl FnMut(menilla_world::effects::client::Owner, myth::prelude::NodeHandle),
+) {
+    // tear_down: a unit's ReleaseEffects runs on release; other objects run
+    // it only through their destructor. Neither operation removes the model.
+    let cut = matches!(notice, ObjectNotice::Destroyed(_))
+        || matches!(notice, ObjectNotice::Released(_))
+            && matches!(
+                actor.kind,
+                benilla_protocol::EntityKind::Unit | benilla_protocol::EntityKind::Player
+            );
+    if cut {
+        if let Some(owner) = actor.owner {
+            emit(owner, actor.entity);
+        }
+    }
+}
 
 pub(super) fn load_facts(world: &WorldView) -> control::WorldLoadFacts {
     let facts = world.client_load_facts();
@@ -29,8 +52,74 @@ pub(super) struct Presentation<'a> {
     pub mouse: control::MouseHandoff,
     pub empty_scene: myth::assets::SceneHandle,
     pub loading: bool,
+    pub portraits: &'a mut super::portraits::Portraits,
+    pub death_loot: &'a mut super::death_loot::DeathLoot,
+    pub retiring: &'a mut RetiringMotions,
+    pub data: &'a std::path::Path,
+    pub maps: &'a benilla_formats::MapCatalog,
+    pub world_load: &'a mut Option<menilla_world::loading::ClientWorldLoad>,
+    pub virtual_seconds: f64,
 }
 impl WorldHost for Presentation<'_> {
+    fn deactivating_motion(
+        &mut self,
+        handoff: menilla_session::world::motion::MotionHandoff,
+        driver: Option<crate::client::RetiringDriverFacts>,
+    ) {
+        if let Some(world) = self.world.as_mut() {
+            if let Err(error) =
+                self.retiring
+                    .capture(self.engine, world, handoff, self.motion, driver)
+            {
+                self.errors
+                    .push(format!("retiring source component: {error:#}"));
+            }
+        }
+    }
+    fn retired_motion_frame(
+        &mut self,
+        objects: &menilla_session::world::ObjectWorld,
+        now: std::time::Instant,
+        delta: std::time::Duration,
+    ) {
+        if let Some(world) = self.world.as_ref() {
+            self.retiring
+                .frame(self.engine, world, objects, now, delta, self.motion);
+        } else {
+            self.retiring.clear();
+        }
+    }
+    fn name_debt(
+        &mut self,
+        debt: crate::client::NameDebt,
+        _: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        if let crate::client::NameDebt::PortraitLanded { guid } = debt {
+            self.portraits.name_landed(guid);
+            true
+        } else {
+            false
+        }
+    }
+    fn group_debt(
+        &mut self,
+        debt: crate::client::GroupDebt,
+        _: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        if let crate::client::GroupEffect::Field(crate::client::GroupFieldNotice::PortraitMark {
+            guid,
+        }) = debt.effect
+        {
+            self.portraits.mark(guid);
+            true
+        } else {
+            false
+        }
+    }
+    fn before_world_leave(&mut self, _: &mut StockUi<ClientHost>) -> bool {
+        self.portraits.free_store_callbacks();
+        false
+    }
     fn caster_outdoors(&self, objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
         let guid = objects.active_player()?;
         if objects.mover() != Some(guid) {
@@ -38,12 +127,45 @@ impl WorldHost for Presentation<'_> {
         }
         self.motion?.caster_outdoors(guid, objects.object(guid)?)
     }
-    fn world_loaded(&mut self, _: &control::WorldDestination) {
+    fn world_loaded(&mut self, destination: &control::WorldDestination) {
         self.loading = true;
+        // The map cut is the source creation point: later notifications in
+        // this pump must bind to real entities in the destination scene.
+        self.world_load.take();
+        self.retiring.clear();
+        self.death_loot.clear();
+        self.portraits.free_store_callbacks();
         if let Some(world) = self.world.take() {
             world.unload(self.engine);
         }
         self.engine.scene_manager.set_active(self.empty_scene);
+        let result = self
+            .maps
+            .directory(destination.map_id)
+            .ok_or_else(|| anyhow::anyhow!("unknown destination map {}", destination.map_id))
+            .and_then(|directory| {
+                WorldView::begin_client_load_at(
+                    self.engine,
+                    menilla_world::ViewOptions {
+                        data: self.data.to_path_buf(),
+                        map: directory.to_owned(),
+                        anchor_wow: destination.position,
+                        ..Default::default()
+                    },
+                    self.virtual_seconds,
+                )
+            });
+        match result {
+            Ok((mut world, load)) => {
+                world.begin_client_actor_frame();
+                *self.world = Some(world);
+                *self.world_load = Some(load);
+            }
+            Err(error) => {
+                self.engine.scene_manager.set_active(self.empty_scene);
+                self.errors.push(format!("destination scene: {error:#}"));
+            }
+        }
     }
     fn control_frame(
         &mut self,
@@ -73,6 +195,13 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        if matches!(
+            event,
+            benilla_protocol::SessionEvent::LoggedOut
+                | benilla_protocol::SessionEvent::Disconnected { .. }
+        ) {
+            self.portraits.clear();
+        }
         let benilla_protocol::SessionEvent::ItemTemplate { entry, info } = event else {
             return;
         };
@@ -95,6 +224,8 @@ impl WorldHost for Presentation<'_> {
         for (guid, object) in waiting {
             if let Err(error) = publish(world, self.engine, guid, object, ActorChange::Refresh) {
                 self.errors.push(format!("item presentation: {error:#}"));
+            } else {
+                self.portraits.body_ready(guid, object, world);
             }
         }
     }
@@ -104,15 +235,60 @@ impl WorldHost for Presentation<'_> {
             .map(|motion| motion as &dyn menilla_session::world::motion::MotionWorld)
     }
     fn object_notice(&mut self, notice: &ObjectNotice, ui: Option<&mut StockUi<ClientHost>>) {
+        if let Some(ui) = ui.as_ref() {
+            self.portraits.observe_object(notice, &ui.host.objects());
+        }
         if let Some(motion) = self.motion {
             motion.observe(notice);
         }
         let Some(world) = self.world.as_mut() else {
             return;
         };
+        if !matches!(
+            notice,
+            ObjectNotice::Allocated(_) | ObjectNotice::Reactivated(_)
+        ) {
+            if let Some(ui) = ui.as_ref() {
+                self.death_loot.notice(world, notice, &ui.host.objects());
+            }
+        }
         let (guid, change) = match *notice {
             ObjectNotice::Released(guid) | ObjectNotice::Destroyed(guid) => {
-                world.remove_client_actor(self.engine, guid);
+                if let (Some(actor), Some(ui)) = (world.client_actor_live_entity(guid), ui) {
+                    close_source_effects(notice, actor, |owner, entity| {
+                        ui.host.spell_fx_release_entity(owner, entity)
+                    });
+                }
+                world.retire_client_actor(self.engine, guid);
+                return;
+            }
+            ObjectNotice::Allocated(guid) | ObjectNotice::Reactivated(guid) => {
+                if let Some(ui) = ui {
+                    // End the canonical read before appending the mutable
+                    // presentation FIFO bind to that same unique session.
+                    let created = {
+                        let objects = ui.host.objects();
+                        objects.object(guid).and_then(|object| {
+                            let input = input(guid, object)?;
+                            let owner = menilla_world::effects::client::Owner {
+                                guid,
+                                allocation: object.allocation,
+                            };
+                            let result = world.begin_client_actor_entity(self.engine, input, owner);
+                            if result.is_ok() {
+                                world.seed_client_actor_display(guid, display(object));
+                            }
+                            Some((owner, result))
+                        })
+                    };
+                    if let Some((owner, result)) = created {
+                        match result {
+                            Ok(entity) => ui.host.spell_fx_bind_entity(owner, entity),
+                            Err(error) => self.errors.push(format!("object entity: {error:#}")),
+                        }
+                    }
+                    self.death_loot.notice(world, notice, &ui.host.objects());
+                }
                 return;
             }
             ObjectNotice::CreateHook(guid) => (guid, ActorChange::Create),
@@ -133,8 +309,59 @@ impl WorldHost for Presentation<'_> {
         if let Some(object) = objects.object(guid) {
             if let Err(error) = publish(world, self.engine, guid, object, change) {
                 self.errors.push(format!("object presentation: {error:#}"));
+            } else {
+                self.portraits.body_ready(guid, object, world);
             }
         }
+    }
+    fn object_display_records(&mut self, guid: u64, records: Option<u32>) {
+        if let Some(world) = self.world.as_mut() {
+            world.seed_client_actor_display_records(guid, records);
+        }
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use menilla_world::{effects::client::Owner, presentation::actors::ActorEntity};
+    use myth::prelude::Scene;
+
+    #[test]
+    fn source_teardown_closes_units_on_release_but_nonunits_only_when_freed() {
+        let mut scene = Scene::new();
+        let logical = Owner {
+            guid: 7,
+            allocation: 11,
+        };
+        let old = scene.create_node();
+        let new = scene.create_node();
+        let mut cuts = Vec::new();
+        let mut actor = ActorEntity {
+            entity: old,
+            kind: benilla_protocol::EntityKind::GameObject,
+            owner: Some(logical),
+            body: None,
+            retiring: false,
+        };
+        close_source_effects(&ObjectNotice::Released(7), actor, |o, e| cuts.push((o, e)));
+        assert!(
+            cuts.is_empty(),
+            "a regular game-object release keeps its effect list during the real model fade"
+        );
+        close_source_effects(&ObjectNotice::Destroyed(7), actor, |o, e| cuts.push((o, e)));
+        actor.entity = new;
+        actor.kind = benilla_protocol::EntityKind::Unit;
+        close_source_effects(&ObjectNotice::Released(7), actor, |o, e| cuts.push((o, e)));
+        assert_eq!(
+            cuts,
+            [(logical, old), (logical, new)],
+            "cuts name the actual entity at their own source notice"
+        );
+        assert!(
+            scene.node(old).is_some() && scene.node(new).is_some(),
+            "effect-list closure does not destroy either retained model owner"
+        );
     }
 }
 pub(super) fn publish(
@@ -145,9 +372,25 @@ pub(super) fn publish(
     change: ActorChange,
 ) -> Result<()> {
     if let Some(input) = input(guid, object) {
+        world.begin_client_actor_entity(
+            engine,
+            input,
+            menilla_world::effects::client::Owner {
+                guid,
+                allocation: object.allocation,
+            },
+        )?;
+        world.seed_client_actor_display(guid, display(object));
         world.observe_client_actor(engine, input, change)?;
     }
     Ok(())
+}
+
+fn display(object: &ObjectRecord) -> Option<u32> {
+    match &object.body {
+        ObjectBody::World { display_id, .. } => *display_id,
+        _ => None,
+    }
 }
 
 pub(super) fn input(guid: u64, object: &ObjectRecord) -> Option<ActorInput<'_>> {

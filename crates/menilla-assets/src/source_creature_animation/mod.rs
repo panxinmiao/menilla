@@ -19,8 +19,10 @@ use benilla_formats::AnimDataCatalog;
 pub use driver::{Frame, Request, run_ground_frame};
 pub use driver_helpers::oneshot_is_live;
 use driver_helpers::*;
-pub use model::{ModelAnimations, ModelClip, PreparedAnimations, ResolvedAnim, find_resolved,
-    publish_animation_selection_metadata};
+pub use model::{
+    ModelAnimations, ModelClip, PreparedAnimations, ResolvedAnim, find_resolved,
+    publish_animation_selection_metadata,
+};
 pub use rng::AnimRng;
 use select::{Mode, STAND};
 pub use select::{MovementState, move_flags};
@@ -103,6 +105,11 @@ pub struct AnimDriver {
     jump_arc: bool,
     state_kit_pin: Option<u16>,
     state_recompute: Option<u16>,
+    /// The host's existing source Time.elapsed_secs(), never a local dt sum.
+    frame_time: f32,
+    /// Source +0xcb4 is stamped after this Death pass's selected duration.
+    death_end: Option<f32>,
+    death_stamp: Option<f32>,
 }
 impl Default for AnimDriver {
     fn default() -> Self {
@@ -125,10 +132,20 @@ impl Default for AnimDriver {
             jump_arc: false,
             state_kit_pin: None,
             state_recompute: None,
+            frame_time: 0.,
+            death_end: None,
+            death_stamp: None,
         }
     }
 }
 impl AnimDriver {
+    pub fn set_source_time(&mut self, now: f32) {
+        self.frame_time = now;
+    }
+    /// One real driver edge; the loot reader consumes it at its next prepare.
+    pub fn take_death_stamp(&mut self) -> Option<f32> {
+        self.death_stamp.take()
+    }
     /// Actual state-slot head and the last add-edge Stage-2 recompute. This is
     /// source ObjectStore/StateKitPins input, not a new animation request.
     pub fn set_aura_state(&mut self, pin: Option<u16>, recompute: Option<u16>) {

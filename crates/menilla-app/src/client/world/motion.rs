@@ -6,11 +6,11 @@ pub mod wire;
 use super::super::ClientCatalogs;
 use menilla_assets::source_wmo_portal::SourceGroundQuery;
 use menilla_movement::{
-    liquid_world::LiquidSubject, mover, BodyGeometry, BodyWorld, Capsule, Vec3,
+    BodyGeometry, BodyWorld, Capsule, Vec3, liquid_world::LiquidSubject, mover,
 };
 use menilla_session::world::{
-    motion::{move_flags as f, GroundRequest, MotionStep, MotionWorld},
     ObjectNotice, ObjectRecord,
+    motion::{GroundRequest, MotionStep, MotionWorld, move_flags as f},
 };
 use std::{
     cell::RefCell,
@@ -44,6 +44,30 @@ pub struct BodyMotionWorld {
     grounded: RefCell<HashMap<u64, GroundMemo>>,
 }
 impl BodyMotionWorld {
+    /// Source per-Entity query caches leave the GUID index with their real
+    /// model. Geometry/BVH stay shared; a reactivated same GUID gets fresh cells.
+    pub(crate) fn detached_queries(&self, guid: u64) -> Self {
+        let mut queries = self.fresh_queries();
+        if let Some(subject) = self.subjects.borrow_mut().remove(&guid) {
+            queries.subjects.get_mut().insert(guid, subject);
+        }
+        if let Some(ground) = self.grounded.borrow_mut().remove(&guid) {
+            queries.grounded.get_mut().insert(guid, ground);
+        }
+        queries
+    }
+    pub(crate) fn fresh_queries(&self) -> Self {
+        Self {
+            geometry: self.geometry.clone(),
+            body: self.body.clone(),
+            ground: self.ground.clone(),
+            catalogs: self.catalogs.clone(),
+            capsule: Capsule::player(),
+            revision: self.revision,
+            subjects: RefCell::default(),
+            grounded: RefCell::default(),
+        }
+    }
     pub fn new(
         geometry: Arc<BodyGeometry>,
         ground: Arc<SourceGroundQuery>,

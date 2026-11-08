@@ -1,6 +1,6 @@
 //! Read-only native spell visual facts from the unique session/DBC owners.
-pub(crate) use super::combat_presentation::{KitStage, PresentationDebt};
 use super::NativeSession;
+pub(crate) use super::combat_presentation::{KitStage, PresentationDebt};
 use anyhow::{Context, Result};
 use menilla_assets::spell_visual::SpellVisualDefinition;
 impl NativeSession {
@@ -46,9 +46,52 @@ impl NativeSession {
     }
 }
 
+impl super::ClientHost {
+    pub(crate) fn spell_fx_release_entity(
+        &self,
+        owner: menilla_world::effects::client::Owner,
+        entity: myth::prelude::NodeHandle,
+    ) {
+        self.shared
+            .borrow_mut()
+            .combat_presentation
+            .queue_fx_notice(PresentationDebt::RenderEntityRelease {
+                unit: owner.guid,
+                allocation: owner.allocation,
+                entity,
+                at: super::group::stamp(),
+            });
+    }
+    pub(crate) fn spell_fx_bind_entity(
+        &self,
+        owner: menilla_world::effects::client::Owner,
+        entity: myth::prelude::NodeHandle,
+    ) {
+        self.shared
+            .borrow_mut()
+            .combat_presentation
+            .queue_fx_notice(PresentationDebt::RenderEntityBind {
+                unit: owner.guid,
+                allocation: owner.allocation,
+                entity,
+            });
+    }
+}
+
 impl NativeSession {
     pub(crate) fn spell_fx_stamp(&self) -> u64 {
         super::group::stamp()
+    }
+    pub(crate) fn spell_fx_no_wound_anim(&self, entry: Option<u32>) -> bool {
+        entry
+            .and_then(|entry| {
+                self.shared
+                    .borrow()
+                    .names
+                    .creature_record(entry)
+                    .map(|r| r.type_flags & 8 != 0)
+            })
+            .unwrap_or(false)
     }
     pub(crate) fn spell_fx_consequence(
         &self,
@@ -81,9 +124,9 @@ impl NativeSession {
             ..
         } = &mut *s;
         if matches!(effect, C::PriorAnimation { .. }) {
-            combat_presentation.fx_prior_request(objects, owner, intent)
+            combat_presentation.fx_prior_request(objects, owner.logical(), intent)
         } else {
-            combat_presentation.fx_request(objects, owner, intent)
+            combat_presentation.fx_request(objects, owner.logical(), intent)
         }
     }
 }

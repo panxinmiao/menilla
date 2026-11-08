@@ -10,6 +10,8 @@ pub mod effects;
 pub mod environment;
 mod inspection;
 mod interior;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod loading;
 pub mod presentation;
 pub mod runtime;
 pub mod sound;
@@ -18,23 +20,26 @@ pub mod ui;
 
 pub use camera::FlyInput;
 pub use interior::ModelPublicationProfile;
+#[cfg(not(target_arch = "wasm32"))]
+pub use loading::ClientWorldLoad;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
-    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
-};
-use menilla_assets::{
+    LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{sample_model_lighting, LightingSampleInput, ModelLightHeader, WmoCrossfade},
+    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
     myth_to_wow,
     source_light_gpu::SourceLightPublisher,
-    wow_to_myth, LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
+    wow_to_myth,
+};
+use menilla_assets::{
+    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
 };
 use myth::{animation::LoopMode, prelude::*};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -99,6 +104,16 @@ struct PlacedObject {
     colliders: Vec<(NodeHandle, String)>,
 }
 
+/// The same WMO root and source-ordered MODD children while they publish.
+struct PlacementBuild {
+    identity: (bool, u32),
+    root: NodeHandle,
+    placement_id: PlacementId,
+    model_keys: Vec<String>,
+    colliders: Vec<(NodeHandle, String)>,
+    children: std::collections::VecDeque<(usize, benilla_formats::WmoDoodad)>,
+}
+
 struct TileResident {
     root: NodeHandle,
     _terrain: PublishedTerrainTile,
@@ -110,6 +125,7 @@ struct TileResident {
 /// A complete standalone world view. Keep this owner while its scene is live:
 /// resource publications release only after their scene nodes leave residency.
 pub struct WorldView {
+    placement_profile: Option<BTreeMap<&'static str, (u64, f64, f64)>>,
     scene_handle: myth::assets::SceneHandle,
     client_mode: bool,
     client_focus_wow: Option<[f32; 3]>,
@@ -125,8 +141,12 @@ pub struct WorldView {
     chain: Chain,
     map_tiles: Option<MapTiles>,
     tiles: BTreeMap<(u32, u32), TileResident>,
+    failed_tiles: BTreeSet<(u32, u32)>,
+    failed_placements: BTreeSet<(bool, u32)>,
     placements: BTreeMap<(bool, u32), PlacedObject>,
     models: BTreeMap<String, ModelEntry>,
+    /// Failed asynchronous source assets remain failed, like source load handles.
+    model_failures: BTreeMap<String, String>,
     wmo_sources: BTreeMap<String, std::sync::Arc<menilla_assets::scene::PreparedWmo>>,
     layer_cache: LayerCache,
     camera: camera::ViewCamera,
@@ -150,6 +170,9 @@ pub struct WorldView {
     wall_seconds: f64,
     last_light: Option<menilla_assets::model_lighting::ResolvedModelLighting>,
     update_phase_times: [Duration; 5],
+    /// Actual initial terrain/placement work, independent of presentation time.
+    #[cfg(not(target_arch = "wasm32"))]
+    initial_load: Option<loading::LoadProgress>,
 }
 
 impl WorldView {
@@ -163,11 +186,11 @@ impl WorldView {
         }
     }
     pub fn load(engine: &mut Engine, options: ViewOptions) -> Result<Self> {
-        Self::load_kind(engine, options, false, None)
+        Self::load_kind(engine, options, false, None, false)
     }
     /// Source world without an inspected/demo actor. The session supplies every actor.
     pub fn load_client(engine: &mut Engine, options: ViewOptions) -> Result<Self> {
-        Self::load_client_kind(engine, options, None)
+        Self::load_client_kind(engine, options, None, false)
     }
     /// The client's virtual clock is global across map loads. Set it before any
     /// source placement/material/body host captures its attachment time.
@@ -180,15 +203,16 @@ impl WorldView {
             virtual_seconds.is_finite() && virtual_seconds >= 0.,
             "invalid client virtual clock"
         );
-        Self::load_client_kind(engine, options, Some(virtual_seconds))
+        Self::load_client_kind(engine, options, Some(virtual_seconds), false)
     }
     fn load_client_kind(
         engine: &mut Engine,
         options: ViewOptions,
         virtual_seconds: Option<f64>,
+        deferred: bool,
     ) -> Result<Self> {
         let previous = engine.scene_manager.active_handle();
-        let loaded = Self::load_kind(engine, options, true, virtual_seconds);
+        let loaded = Self::load_kind(engine, options, true, virtual_seconds, deferred);
         if loaded.is_err() {
             if let Some(failed) = engine
                 .scene_manager
@@ -208,6 +232,7 @@ impl WorldView {
         options: ViewOptions,
         client_mode: bool,
         virtual_seconds: Option<f64>,
+        deferred: bool,
     ) -> Result<Self> {
         let load_started = web_time::Instant::now();
         eprintln!("menilla load: opening source");
@@ -268,6 +293,9 @@ impl WorldView {
         let scene_clock = SharedSceneClock::default();
         scene_clock.set(initial_seconds);
         let mut view = Self {
+            placement_profile: std::env::var("MENILLA_PROFILE_PLACEMENT")
+                .is_ok_and(|v| v == "1")
+                .then(BTreeMap::new),
             scene_handle,
             client_mode,
             client_focus_wow: client_mode.then_some(options.anchor_wow),
@@ -286,8 +314,11 @@ impl WorldView {
             chain,
             map_tiles,
             tiles: BTreeMap::new(),
+            failed_tiles: BTreeSet::new(),
+            failed_placements: BTreeSet::new(),
             placements: BTreeMap::new(),
             models: BTreeMap::new(),
+            model_failures: BTreeMap::new(),
             wmo_sources: BTreeMap::new(),
             layer_cache: LayerCache::default(),
             camera,
@@ -311,7 +342,21 @@ impl WorldView {
             wall_seconds: 0.,
             last_light: None,
             update_phase_times: [Duration::ZERO; 5],
+            #[cfg(not(target_arch = "wasm32"))]
+            initial_load: deferred.then(loading::LoadProgress::default),
         };
+
+        // The window host prepares source resources on its worker and publishes
+        // placements under the source's 4 ms spawn budget. The actual scene is
+        // already live for packet-place actor identities and their one driver.
+        #[cfg(not(target_arch = "wasm32"))]
+        if deferred {
+            view.effects.set_source_origin(view.origin);
+            view.effects.set_ground(view.rooms.ground_callback());
+            view.set_client_camera(engine, view.options.anchor_wow, Quat::IDENTITY)?;
+            view.publish_light(engine, 0.)?;
+            return Ok(view);
+        }
 
         let mut ground = view.options.anchor_wow[2];
         if let Some(global) = global {
@@ -393,6 +438,9 @@ impl WorldView {
             "menilla load: first source frame ready {:.2}s",
             load_started.elapsed().as_secs_f32()
         );
+        if view.placement_profile.is_some() {
+            eprintln!("WORLD_PLACEMENT_PROFILE {}", view.placement_profile());
+        }
         view.refresh_stats();
         if client_mode {
             let collision = view.client_collision_geometry(engine)?;
@@ -550,12 +598,17 @@ impl WorldView {
             self.seconds += f64::from(dt.max(0.));
         }
         self.scene_clock.set(self.seconds);
+        self.update_retired_client_actors(engine)?;
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.weather.tick(self.wall_seconds);
         }
         let focus = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
         let tile = benilla_formats::world_to_tile(focus[0], focus[1]);
-        if tile != self.last_tile {
+        #[cfg(not(target_arch = "wasm32"))]
+        let streaming = self.initial_load.is_none();
+        #[cfg(target_arch = "wasm32")]
+        let streaming = true;
+        if streaming && tile != self.last_tile {
             if self.map_tiles.is_some() {
                 self.stream(engine, focus)?;
             }
@@ -573,6 +626,22 @@ impl WorldView {
             ("policies_lights", self.update_phase_times[3]),
             ("atmosphere", self.update_phase_times[4]),
         ]
+    }
+    /// Opt-in cold-publication CPU probes; never a source clock or work gate.
+    pub fn placement_profile(&self) -> serde_json::Value {
+        json!(self.placement_profile)
+    }
+    fn placement_phase(&self) -> Option<Instant> {
+        self.placement_profile.as_ref().map(|_| Instant::now())
+    }
+    fn placement_elapsed(&mut self, name: &'static str, started: Option<Instant>) {
+        if let (Some(profile), Some(started)) = (&mut self.placement_profile, started) {
+            let ms = started.elapsed().as_secs_f64() * 1000.;
+            let entry = profile.entry(name).or_default();
+            entry.0 += 1;
+            entry.1 += ms;
+            entry.2 = entry.2.max(ms);
+        }
     }
     /// MENILLA_PROFILE=1 only. Per-binding probes add measurement overhead;
     /// they do not change the publication gates or any material sampling law.
@@ -696,6 +765,7 @@ impl WorldView {
             "actor_body_claim":format!("{:?}",self.rooms.body_claim(self.actor)),"actor_light":format!("{:?}",self.rooms.entity_light(self.actor)),
             "camera_room":self.rooms.verdict().map(|v|json!({"claim":v.claim.map(|c|json!({"placement":c.room.instance.0,"group":c.room.group,"exterior_visible":c.exterior_visible})),"liquid":format!("{:?}",v.liquid.submersion),"liquid_depth":v.liquid.depth,"eye_z":v.liquid.eye_z,"visible_groups":v.placements.iter().map(|p|p.visible.iter().filter(|v|**v).count()).sum::<usize>(),"total_groups":v.placements.iter().map(|p|p.visible.len()).sum::<usize>()})),
             "load_errors":self.stats.load_errors});
+        audit["placement_publication_profile"] = self.placement_profile();
         audit["scene_work"] = scene.map_or(Value::Null, |s|json!({
             "nodes":s.nodes.len(),"skins":s.skins.len(),"skeletons":s.skeleton_pool.len(),
             "mixers":s.animation_mixers.len(),
@@ -812,6 +882,9 @@ impl WorldView {
         path: &str,
     ) -> Result<std::sync::Arc<menilla_assets::scene::PreparedWmo>> {
         let key = path.to_ascii_lowercase();
+        if let Some(error) = self.model_failures.get(&key) {
+            anyhow::bail!("{error}");
+        }
         if let Some(prepared) = self.wmo_sources.get(&key) {
             return Ok(prepared.clone());
         }
@@ -831,6 +904,9 @@ impl WorldView {
         skins: &[Option<String>],
         placed_doodad: bool,
     ) -> Result<PrefabHandle> {
+        if let Some(error) = self.model_failures.get(key) {
+            anyhow::bail!("{error}");
+        }
         if !self.models.contains_key(key) {
             let model = if path.to_ascii_lowercase().ends_with(".wmo") {
                 let prepared = self.prepared_wmo(path)?;
@@ -954,7 +1030,7 @@ impl WorldView {
         location: (u32, u32),
         initial: bool,
     ) -> Result<Option<f32>> {
-        if self.tiles.contains_key(&location) {
+        if self.tiles.contains_key(&location) || self.failed_tiles.contains(&location) {
             return Ok(None);
         }
         let tile = benilla_formats::load_tile_mesh(
@@ -1050,6 +1126,29 @@ impl WorldView {
         doodad_set: u16,
         name_set: u16,
     ) -> Result<()> {
+        let Some(mut build) = self.begin_placement(
+            engine, wmo, id, path, at, rotation, scale, doodad_set, name_set,
+        )?
+        else {
+            return Ok(());
+        };
+        while !self.advance_placement(engine, &mut build)? {}
+        self.finish_placement(build);
+        Ok(())
+    }
+
+    fn begin_placement(
+        &mut self,
+        engine: &mut Engine,
+        wmo: bool,
+        id: u32,
+        path: &str,
+        at: [f32; 3],
+        rotation: [f32; 3],
+        scale: f32,
+        doodad_set: u16,
+        name_set: u16,
+    ) -> Result<Option<PlacementBuild>> {
         let identity = (wmo, id);
         let placement_id = if self.map_tiles.is_none() {
             menilla_assets::environment_extract::GLOBAL_PLACEMENT
@@ -1058,7 +1157,7 @@ impl WorldView {
         };
         if let Some(existing) = self.placements.get_mut(&identity) {
             existing.holders += 1;
-            return Ok(());
+            return Ok(None);
         }
         // Complete fallible root-table reads before making a visible instance;
         // a bad WMO must not strand an unowned scene root on an error path.
@@ -1140,103 +1239,128 @@ impl WorldView {
                 None,
             )?;
         }
-        let mut colliders = if wmo {
+        let colliders = if wmo {
             Vec::new()
         } else {
             vec![(root, path.to_owned())]
         };
-        let mut model_keys = vec![key];
-        if wmo {
-            for (doodad_index, doodad) in selected {
-                let key = doodad.model.to_ascii_lowercase();
-                let handle = match self.model(engine, &doodad.model, &key, &[], true) {
-                    Ok(handle) => handle,
-                    Err(error) => {
-                        self.record_error(format!("MODD {}: {error:#}", doodad.model));
-                        continue;
-                    }
-                };
-                let Some(prefab) = engine.assets.prefabs.get(handle) else {
-                    self.record_error(format!(
-                        "MODD {}: prefab publication was removed",
-                        doodad.model
-                    ));
-                    continue;
-                };
-                let scene = engine
-                    .scene_manager
-                    .active_scene_mut()
-                    .context("viewer scene is no longer active")?;
-                let child = scene.instantiate(prefab.as_ref());
-                scene.attach(child, root);
-                if let Err(error) = self.attach_runtime(
-                    scene,
-                    &engine.assets,
-                    child,
-                    &key,
-                    ModelAnimationKind::PlacedDoodad,
-                ) {
-                    self.record_error(format!("MODD {} runtime: {error:#}", doodad.model));
-                    continue;
-                }
-                scene
-                    .edit_node(child)
-                    .set_position_vec(wow_to_myth(doodad.position))
-                    .set_rotation(coords::wow_rotation(doodad.orientation))
-                    .set_scale(doodad.scale);
-                if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
-                    self.models[&key]
-                        .model
-                        .clips
-                        .iter()
-                        .find(|c| c.sequence == sequence)
-                }) {
-                    if let Some(mixer) = scene.animation_mixers.get_mut(child) {
-                        mixer.action(&clip.name).map(|action| {
-                            action
-                                .set_loop_mode(if clip.looping {
-                                    LoopMode::Loop
-                                } else {
-                                    LoopMode::Once
-                                })
-                                .play()
-                        });
-                    }
-                }
-                let groups = self
-                    .rooms
-                    .source()
-                    .wmo_placements
-                    .iter()
-                    .find(|p| p.id == placement_id)
-                    .and_then(|p| self.rooms.source().wmo_models.get(p.model as usize))
-                    .and_then(|m| m.doodad_groups.get(doodad_index))
-                    .cloned()
-                    .unwrap_or_default();
-                self.rooms.bind_model(
-                    scene,
-                    &engine.assets,
-                    child,
-                    &self.models[&key].model,
-                    Some(placement_id),
-                    Some(&groups),
-                )?;
-                self.rooms
-                    .bind_wmo_doodad(child, placement_id, doodad_index);
-                colliders.push((child, doodad.model.clone()));
-                model_keys.push(key);
+        let model_keys = vec![key];
+        Ok(Some(PlacementBuild {
+            identity,
+            root,
+            placement_id,
+            model_keys,
+            colliders,
+            children: selected.into(),
+        }))
+    }
+
+    fn advance_placement(
+        &mut self,
+        engine: &mut Engine,
+        build: &mut PlacementBuild,
+    ) -> Result<bool> {
+        let Some((doodad_index, doodad)) = build.children.pop_front() else {
+            return Ok(true);
+        };
+        let root = build.root;
+        let placement_id = build.placement_id;
+        let key = doodad.model.to_ascii_lowercase();
+        let phase = self.placement_phase();
+        let handle = match self.model(engine, &doodad.model, &key, &[], true) {
+            Ok(handle) => handle,
+            Err(error) => {
+                self.record_error(format!("MODD {}: {error:#}", doodad.model));
+                return Ok(build.children.is_empty());
+            }
+        };
+        self.placement_elapsed("modd_model", phase);
+        let Some(prefab) = engine.assets.prefabs.get(handle) else {
+            self.record_error(format!(
+                "MODD {}: prefab publication was removed",
+                doodad.model
+            ));
+            return Ok(build.children.is_empty());
+        };
+        let phase = self.placement_phase();
+        let scene = engine
+            .scene_manager
+            .active_scene_mut()
+            .context("viewer scene is no longer active")?;
+        let child = scene.instantiate(prefab.as_ref());
+        scene.attach(child, root);
+        self.placement_elapsed("modd_instantiate", phase);
+        if let Err(error) = self.attach_runtime(
+            scene,
+            &engine.assets,
+            child,
+            &key,
+            ModelAnimationKind::PlacedDoodad,
+        ) {
+            self.record_error(format!("MODD {} runtime: {error:#}", doodad.model));
+            return Ok(build.children.is_empty());
+        }
+        let phase = self.placement_phase();
+        scene
+            .edit_node(child)
+            .set_position_vec(wow_to_myth(doodad.position))
+            .set_rotation(coords::wow_rotation(doodad.orientation))
+            .set_scale(doodad.scale);
+        if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
+            self.models[&key]
+                .model
+                .clips
+                .iter()
+                .find(|c| c.sequence == sequence)
+        }) {
+            if let Some(mixer) = scene.animation_mixers.get_mut(child) {
+                mixer.action(&clip.name).map(|action| {
+                    action
+                        .set_loop_mode(if clip.looping {
+                            LoopMode::Loop
+                        } else {
+                            LoopMode::Once
+                        })
+                        .play()
+                });
             }
         }
+        let groups = self
+            .rooms
+            .source()
+            .wmo_placements
+            .iter()
+            .find(|p| p.id == placement_id)
+            .and_then(|p| self.rooms.source().wmo_models.get(p.model as usize))
+            .and_then(|m| m.doodad_groups.get(doodad_index))
+            .cloned()
+            .unwrap_or_default();
+        self.rooms.bind_model(
+            scene,
+            &engine.assets,
+            child,
+            &self.models[&key].model,
+            Some(placement_id),
+            Some(&groups),
+        )?;
+        self.rooms
+            .bind_wmo_doodad(child, placement_id, doodad_index);
+        build.colliders.push((child, doodad.model.clone()));
+        build.model_keys.push(key);
+        self.placement_elapsed("modd_finish", phase);
+        Ok(build.children.is_empty())
+    }
+
+    fn finish_placement(&mut self, build: PlacementBuild) {
         self.placements.insert(
-            identity,
+            build.identity,
             PlacedObject {
-                root,
-                model_keys,
+                root: build.root,
+                model_keys: build.model_keys,
                 holders: 1,
-                colliders,
+                colliders: build.colliders,
             },
         );
-        Ok(())
     }
 
     fn stream(&mut self, engine: &mut Engine, eye: [f32; 3]) -> Result<()> {
@@ -1338,6 +1462,7 @@ impl WorldView {
         kind: ModelAnimationKind,
     ) -> Result<()> {
         let admission = menilla_assets::InstanceAdmission::default();
+        let phase = self.placement_phase();
         // Room publication selects the final pipeline after placement fade.
         let result = self.models[key]
             .model
@@ -1354,6 +1479,8 @@ impl WorldView {
             scene.remove_node(root);
         }
         result?;
+        self.placement_elapsed("model_runtime", phase);
+        let phase = self.placement_phase();
         let model = &self.models[key].model;
         self.effects.attach(
             scene,
@@ -1367,9 +1494,13 @@ impl WorldView {
                 OwnerKind::Doodad
             },
         )?;
+        self.placement_elapsed("model_effects", phase);
+        let phase = self.placement_phase();
+        let model = &self.models[key].model;
         self.rooms
             .bind_model(scene, assets, root, model, None, None)?;
         self.rooms.set_material_admission(root, admission);
+        self.placement_elapsed("model_rooms", phase);
         Ok(())
     }
 

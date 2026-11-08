@@ -1,10 +1,10 @@
 //! Installed-source animation evidence, isolated from accounts and sockets.
-use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields, SessionEvent};
-use menilla_assets::source_creature_animation::{move_flags as f, MovementState};
+use benilla_protocol::{EntityKind, ObjectFields, SessionEvent, messages::ObjectType};
+use menilla_assets::source_creature_animation::{MovementState, move_flags as f};
 use menilla_session::world::ObjectWorld;
 use menilla_world::{
-    presentation::actors::{ActorChange, ActorFacingFrame, ActorInput, ActorMotionFrame},
     ViewOptions, WorldView,
+    presentation::actors::{ActorChange, ActorFacingFrame, ActorInput, ActorMotionFrame},
 };
 use myth::prelude::*;
 use serde_json::json;
@@ -256,13 +256,19 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
                     ["display_facing"]["body_yaw"]
                     .as_f64()
                     .unwrap() as f32;
-                engine
-                    .scene_manager
-                    .active_scene_mut()
+                let scene = engine.scene_manager.active_scene_mut().unwrap();
+                let display_seat = scene
+                    .node(roots[1])
                     .unwrap()
-                    .edit_node(roots[1])
-                    .set_rotation(Quat::from_rotation_y(yaw))
-                    .set_visible(false);
+                    .parent()
+                    .expect("real source body display seat");
+                // Native's display facing belongs to the actual body's seat,
+                // which the next ordinary pose projection resets. M2 local
+                // TRS remains authored and cannot carry a stale control yaw.
+                scene
+                    .edit_node(display_seat)
+                    .set_rotation(Quat::from_rotation_y(yaw));
+                scene.edit_node(roots[1]).set_visible(false);
             }
             view.update_at(&mut engine, 0.1, now).unwrap();
             let before = view
@@ -358,10 +364,13 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
             for (_, _, roots, _) in &pairs {
                 let scene = engine.scene_manager.active_scene_mut().unwrap();
                 scene.edit_node(roots[0]).set_visible(false);
-                scene
-                    .edit_node(roots[1])
-                    .set_visible(true)
-                    .set_rotation(Quat::IDENTITY);
+                scene.edit_node(roots[1]).set_visible(true);
+                let display_seat = scene
+                    .node(roots[1])
+                    .unwrap()
+                    .parent()
+                    .expect("real source body display seat");
+                scene.edit_node(display_seat).set_rotation(Quat::IDENTITY);
             }
             let baseline = render(&mut engine, true);
             save(&format!("{name}-raw-heading-control"), &baseline);
@@ -549,16 +558,19 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
         awake["frames"].as_u64().unwrap(),
         audible["frames"].as_u64().unwrap() + 1
     );
+    std::fs::write(out.join("lod-gpu.json"),serde_json::to_vec_pretty(&json!({
+        "scope":"actual Human rig/room publication/Engine animation phase; controlled source MORE_AUDIBLE fact, no server or OS input",
+        "initial":initial,"parked":parked,"quiet":quiet,"audible":audible,
+        "embodied":embodied,"awake":awake,"frozen_foot":frozen.to_cols_array(),
+        "awake_foot":bone_matrix(&engine,pairs[0].2[0],pairs[0].3[2]).to_cols_array(),
+        "never_parked_foot":bone_matrix(&engine,pairs[0].2[1],pairs[0].3[2]).to_cols_array(),
+        "never_parked_driver":view.client_actor_animation_diagnostics(pairs[0].1[1]).unwrap()
+    })).unwrap()).unwrap();
     assert!(
         bone_matrix(&engine, pairs[0].2[0], pairs[0].3[2])
             .abs_diff_eq(bone_matrix(&engine, pairs[0].2[1], pairs[0].3[2]), 0.0001),
         "waking source rig samples the same absolute-clock foot matrix as its never-parked twin"
     );
-    std::fs::write(out.join("lod-gpu.json"),serde_json::to_vec_pretty(&json!({
-        "scope":"actual Human rig/room publication/Engine animation phase; controlled source MORE_AUDIBLE fact, no server or OS input",
-        "initial":initial,"parked":parked,"quiet":quiet,"audible":audible,
-        "embodied":embodied,"awake":awake,"frozen_foot":frozen.to_cols_array()
-    })).unwrap()).unwrap();
     body::verify(
         &mut view,
         &mut engine,

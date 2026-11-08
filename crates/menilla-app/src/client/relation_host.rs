@@ -1,13 +1,14 @@
 //! Ordered field-notice delivery through the actual stock VM and source host.
 use super::{
-    relation_watch::RelationNotice, HostAction, NameDebt, NativeSession, SessionFrame, WorldHost,
+    HostAction, NameDebt, NativeSession, SessionFrame, WorldHost, relation_watch::RelationNotice,
 };
 use benilla_ui::script::{
-    origin::{self, Origin},
     ScriptValue,
+    origin::{self, Origin},
 };
 
 pub(super) enum FieldNotice {
+    Portrait(u64),
     Name(NameDebt),
     Relation(RelationNotice),
     Vital(super::combat_watch::VitalNotice),
@@ -38,6 +39,10 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::Portrait(guid) => {
+                self.deliver_portrait_updates(&[guid]);
+                return;
+            }
             FieldNotice::QuestLog(n) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.quest_log_field_here(s, n));

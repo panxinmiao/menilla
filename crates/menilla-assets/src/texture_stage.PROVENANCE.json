@@ -11,7 +11,7 @@
     "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-assets/src/model.rs": "574ede9e06d99f58a4ed959fd9e3ca30b97b4d4ce0a2e0e6447b195ed2796e24",
+    "crates/menilla-assets/src/model.rs": "e627583ed44f4ad2235b915eca74d56a947b45cb757db3ff90c3e542c23145f9",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/surface_material.rs": "ce7af1d4ef17e554348aba91c69a69f4e0fbca45df87e06de5f3ee41afc5f010",
     "crates/menilla-assets/src/material_animation.rs": "c8b34a70ef0784a8f61674cf00641ddb1373b789509a627a3b7a46fb4c86750c",
@@ -20,7 +20,7 @@
     "crates/menilla-assets/src/ui/source_models.rs": "b7e3fbc8f79d5bf2d0a259c3f495b14e13b67c545ed05e58de66b9d2c8d05381",
     "crates/menilla-assets/src/ui/source_models_gpu.rs": "07c3c8796ccc0777d99a5c579760f2df6dcfca9acd9a93171eb6e15a34df60ef",
     "crates/menilla-assets/src/ui/source_models.wgsl": "47aba68578575f2d715f3a2faa9df7157e99a8eaa726e2d1c76fd76a7d79b406",
-    "crates/menilla-world/src/runtime/wow_material_animation.rs": "2e4d3388fb1ccf4f066c6265cfe55cfdcc3c7413e10da0c762267399763c5574"
+    "crates/menilla-world/src/runtime/wow_material_animation.rs": "6526de6582bc9bfb21b009879fafc862544e8a454974f59d71fb5a27cfd41f3a"
   },
   "behavior": [
     "Publish authored uvs2 as Myth uv1 in the existing immutable interleaved stream; absent UV1 remains zero in the shader, never aliases UV0.",
@@ -44,5 +44,14 @@
   "related_adaptations": [
     "lighting.PROVENANCE.json"
   ],
-  "native_client_boundary": "The native Glue adapter makes ModelSourceInfo::from_m2 public. The decoder and texture-stage algorithms are unchanged; its adapted file hash is refreshed without changing the original mechanism revision."
+  "native_client_boundary": "The native Glue adapter makes ModelSourceInfo::from_m2 public. The decoder and texture-stage algorithms are unchanged; its adapted file hash is refreshed without changing the original mechanism revision.",
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/model.rs",
+      "crates/menilla-world/src/runtime/wow_material_animation.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
 }

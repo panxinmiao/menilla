@@ -9,7 +9,9 @@ mod collision;
 pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
 mod combat;
+mod lifecycle;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
+pub use lifecycle::{ActorEntity, RetiredActorFrame};
 mod locomotion;
 mod lod;
 pub use locomotion::{ActorFacingFrame, ActorFacingReport};
@@ -21,10 +23,12 @@ pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
 pub use spell_body::SpellBodyFrame;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
+mod portraits;
 mod source;
 #[cfg(test)]
 mod tests;
 mod world;
+pub use portraits::ActorPortrait;
 
 #[derive(Clone, Copy)]
 pub struct ActorInput<'a> {
@@ -95,10 +99,19 @@ impl ScaleEase {
     }
 }
 pub(crate) struct ActorState {
+    /// A real scene node with the source NetEntity's lifetime. Body replacement
+    /// changes only its M2 child; Kept reactivation creates a different node.
+    entity: NodeHandle,
+    body_seat: NodeHandle,
+    owner: Option<crate::effects::client::Owner>,
+    publish_ready: bool,
     kind: EntityKind,
-    display: u32,
+    display: Option<u32>,
+    display_seeded: bool,
     records: Option<u32>,
     pending_display: bool,
+    pending_display_row: Option<u32>,
+    pending_attach: bool,
     pub(crate) model_key: Option<String>,
     pub(crate) root: Option<NodeHandle>,
     status: ActorStatus,
@@ -108,9 +121,14 @@ pub(crate) struct ActorState {
     decoded: Option<std::sync::Arc<menilla_assets::DecodedModel>>,
     locomotion: locomotion::Locomotion,
     lod: lod::RigLod,
+    last_frame: Option<lifecycle::DriverFacts>,
+    retired_store: Option<std::sync::Arc<ObjectFields>>,
+    entity_intents: lifecycle::EntityIntents,
 }
 pub(crate) struct ClientActors {
     pub(crate) actors: BTreeMap<u64, ActorState>,
+    entity_index: BTreeMap<NodeHandle, u64>,
+    retired: BTreeMap<NodeHandle, lifecycle::RetiredActor>,
     catalogs: Option<source::Catalogs>,
     items: BTreeMap<u32, VirtualItem>,
     decoded_cache: BTreeMap<String, std::sync::Arc<menilla_assets::DecodedModel>>,
@@ -122,6 +140,8 @@ impl Default for ClientActors {
     fn default() -> Self {
         Self {
             actors: BTreeMap::new(),
+            entity_index: BTreeMap::new(),
+            retired: BTreeMap::new(),
             catalogs: None,
             items: BTreeMap::new(),
             decoded_cache: BTreeMap::new(),

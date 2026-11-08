@@ -337,6 +337,11 @@ fn music_stream_survives_world_pause_and_explicit_fade_is_not_reset() {
     let failure = engine.voice_failure_watch(voice).unwrap();
     assert!(energy(&stream_capture(&mut engine, 2400)) > 1.0);
     engine.stop_voice_fade(voice, Duration::from_millis(200));
+    assert!(!engine.is_playing(voice), "logical playback has stopped");
+    assert!(
+        engine.voice_active(voice),
+        "the authored backend fade still owns its voice"
+    );
     let initial = stream_capture(&mut engine, 2400);
     assert!(
         energy(&initial) > 0.001,
@@ -352,6 +357,10 @@ fn music_stream_survives_world_pause_and_explicit_fade_is_not_reset() {
         "idempotent repeated stop cannot extend the fade"
     );
     assert_eq!(engine.stats().stopped, 1);
+    assert!(
+        !engine.voice_active(voice),
+        "actual mixed fade completion releases the owner"
+    );
     assert!(energy(&stream_capture(&mut engine, 2400)) < 1e-6);
     assert!(
         !failure.failed(),

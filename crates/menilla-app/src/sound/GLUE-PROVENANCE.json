@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "904bc6406008f0fb69bd55ec4f85021882e5a9e1",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native stock GlueXML music verbs and their actual streaming owner; existing neutral AudioEngine and bounded OpenWorker, no second CVar store.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/glue.rs": "efe47d353b79f67af3cb118f3e66d6e91107c860d28b8c16d51c82c1d1cc8416",
+    "crates/benilla-app/src/sound/mod.rs": "395a52e6c216b214de7ccfa2cf8585d9d4f5a10449cd9d2f1ff2e77d493af250",
+    "crates/benilla-app/src/ui_script/glue_mgr.rs": "15661ab2dd5baed5cadeb4eceeba71ba45269ab66ddc1ef154688cd9ee308372",
+    "crates/benilla-ui/src/script/glue_core.rs": "cc2ffd35322d7486c4769af52cd44eb78811b4606f75f477fbdb299049fc35e2",
+    "crates/benilla-formats/src/loose.rs": "c14870b529e64532a575cc2d1f01ae5059829c3628100b86ec2ffb91bc6af5ed"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/sound.rs": "676a197ab5b653fbf1fcf6a5082cfef3a7036afb244d2bb9e32fb42f0254af29",
+    "crates/menilla-app/src/sound/glue.rs": "6951539f5ca2890e97b644bc3b4c2fc43c0cd0fb43ca96469657cac5ceac92e7",
+    "crates/menilla-app/src/sound/glue_tests.rs": "1484d7eb846c38007a2fc69e3b5932106c665fe9bdd790ed4eca4584c5a8c919",
+    "crates/menilla-audio/src/lib.rs": "a63189c5fad4ffbdf3fb9ab264a7ed55d180ea2e043e25e1d9a6e445aa3b1afe",
+    "crates/menilla-audio/src/web_remote.rs": "88c3d247c38257cc91a3799eefb1f2563b96e34d1cb348e53ea797b31af5a1a8",
+    "crates/menilla-audio/src/tests.rs": "aa7cd19f364dc58fc88a262522d6b4524f1a4877ecefbc3d0ab946d301304e8b"
+  },
+  "contracts": [
+    "HostAction::Glue carries PlayGlueMusic/StopGlueMusic/PlayCreditsMusic from the original Lua queue; world PlayMusic remains an independent slot.",
+    "Same remembered theme while live or opening is retained across login, character selection and creation. Empty name restarts remembered music only when no unfaded theme/open is live. Theme is nonlooping; actual EOF does not invent an automatic replay.",
+    "PlayGlueMusic first stops credits over 1s; switching themes stops the previous voice over 3s and starts the new theme at Music bus gain times 0.8. StopGlueMusic uses 1s and preserves the remembered path.",
+    "PlayCreditsMusic fades theme over 3s, stops prior credits over 1s, and starts city index 0 only if EnableMusic is true. Actual voice EOF advances modulo the seven source paths; an open failure stops the playlist.",
+    "World entry and loading do not end the theme. Only the observed cover falling edge while InWorld arms its 3s stop; logout cover dismissal does not stop a newly restarted theme. Slider feed does not overwrite a running stop fade.",
+    "SourceSoundConfig and existing master/Music bus gains remain authoritative for EnableMusic, MasterSoundEffects, sliders and unfocused-window output mute. Requests and muted streams do not write persistent user CVars. Credits start reads music_enabled rather than inferring it from a zero slider/master gain.",
+    "Every source sound open uses loose index before MPQ. An existing loose entry whose open fails does not fall through. Explicit --data can bind the same loose root via ViewerAudio::from_chain_at.",
+    "The existing one-request/result OpenWorker bounds archive/header work off the native render loop. Theme and credits carry independent globally unique request identities; stop/handoff/switch invalidates stale completions and cannot resurrect stopped music. Physical audio-device behavior is not inferred from silent mixer evidence.",
+    "Glue retains its theme handle throughout the real Stopping fade, like source watch_glue_music dropping only at PlaybackState::Stopped. AudioEngine::voice_active is a bounded backend observation: Native queries actual handle state, Web retains until actual finished/rejected receipt. Existing is_playing logical admission semantics and every other caller are unchanged; no new playback clock or guessed fade duration is added."
+  ],
+  "native_hooks": [
+    "Before dispatching HostAction::Glue, synchronize active UI sound CVars after source callbacks.",
+    "Consume recognized HostAction::Glue via audio.glue_request(&request).",
+    "Every frame after CVar sync and before audio.update, call audio.glue_frame(session.state == ClientState::InWorld, cover.active).",
+    "Expose audio.glue_diagnostics in the existing native diagnostics and use from_chain_at(chain, &options.data()?) for an explicit install root."
+  ],
+  "validation": {
+    "root_runs_required": [
+      "sound::glue::tests CPU state/actual silent mixer lifecycle suite",
+      "WOW_NOSOUND=1 installed_stock_glue_verbs_open_actual_theme_preserve_owner_and_handoff_without_cvar_writes",
+      "Existing native Glue/cover/world/logout fixture with actual stock music actions and owner diagnostics",
+      "Native/Web compile and final hashes after native hook integration",
+      "menilla_audio::tests::music_stream_survives_world_pause_and_explicit_fade_is_not_reset: actual silent PCM is still emitted while voice_active remains true after logical stop, then real mixed fade completion releases the owner"
+    ]
+  },
+  "limits": [
+    "No physical device or original-server audio acceptance is claimed. WOW_NOSOUND=1 remains the mandatory installed validation policy.",
+    "This change does not wire unrelated world zone-music/ambience ownership or cinematic audio, nor claim complete native audio parity.",
+    "Theme and credits remain source separate voices. Async open admits on the actual completion frame; no guessed playback duration or synthetic old voice is used."
+  ],
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/sound.rs",
+      "crates/menilla-app/src/sound/glue.rs",
+      "crates/menilla-app/src/sound/glue_tests.rs",
+      "crates/menilla-audio/src/lib.rs",
+      "crates/menilla-audio/src/tests.rs",
+      "crates/menilla-audio/src/web_remote.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
+}

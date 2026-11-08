@@ -1,6 +1,6 @@
 //! A canonical unit's body CharProc result, separate from effect model lifetimes.
-use crate::effects::client::Owner;
 use crate::WorldView;
+use crate::effects::client::Owner;
 
 #[derive(Clone, Copy, Debug)]
 pub struct SpellBodyFrame {
@@ -29,6 +29,40 @@ impl SpellBodyFrame {
 }
 
 impl WorldView {
+    /// Exact source Entity metadata, including its old fading incarnation.
+    /// The existing PartGate writer remains the sole material publisher.
+    pub fn apply_client_spell_entity_body_frame(
+        &mut self,
+        entity: myth::prelude::NodeHandle,
+        frame: &SpellBodyFrame,
+    ) {
+        let Some(root) = self.actor_entity(entity).and_then(|actor| actor.root) else {
+            return;
+        };
+        self.rooms.set_actor_body_visual(
+            root,
+            frame.author_alpha.then_some(frame.alpha),
+            frame.tint,
+        );
+    }
+    /// Save one source head-pin/rate verdict for the actual retired driver.
+    /// No driver tick or aura lifetime is created by this bridge.
+    pub fn set_client_actor_entity_aura(
+        &mut self,
+        entity: myth::prelude::NodeHandle,
+        pin: Option<u16>,
+        rate: Option<f32>,
+        recompute: Option<u16>,
+    ) -> bool {
+        let Some(actor) = self.actor_entity_mut(entity) else {
+            return false;
+        };
+        if actor.driver.is_none() {
+            return false;
+        }
+        actor.entity_intents.aura = Some((pin, rate, recompute));
+        true
+    }
     /// Before the ordinary world publication/one engine animation step. The
     /// standing PartGate writer composes this with source batch alpha/light.
     pub fn apply_client_spell_body_frames(&mut self, frames: &[SpellBodyFrame]) {

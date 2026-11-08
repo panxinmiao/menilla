@@ -9,17 +9,17 @@
 //! Transitions retain the pinned Bevy
 //! greedy weight semantics, including redistribution on interrupted fades.
 pub mod offworld;
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{
-    parse_m2_animations, parse_m2_global_sequence_bones, parse_m2_skeleton, GlobalSeqBone,
-    ModelAnimation, Skeleton,
+    GlobalSeqBone, ModelAnimation, Skeleton, parse_m2_animations, parse_m2_global_sequence_bones,
+    parse_m2_skeleton,
 };
 use myth::{
     prelude::*,
     resources::Input,
     scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase},
 };
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -497,6 +497,16 @@ impl ActorPoseHandle {
             .source_driver
             .as_mut()
             .map_or_else(Vec::new, |source| source.drain_model_shakes())
+    }
+    /// Complete actual base/overlay markers, including dead-body $DTH. This
+    /// reader is independent of audio, footstep, shake and missile ownership.
+    pub fn drain_model_markers(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_model_markers())
     }
     /// Independent actual $xL*/$xR* crossings; never consumes FSD or shake events.
     pub fn drain_footplant_events(&self) -> Vec<CastAnimationEvent> {

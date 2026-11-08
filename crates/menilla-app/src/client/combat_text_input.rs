@@ -1,13 +1,13 @@
 //! Pinned631 combat_log/text and combat_text emitters, over canonical records.
 //! These are confirmed presentation receipts, never damage state or timers.
-use super::{actions::Spells, combat_fx_input::MeleeReceipt, cvars::Cvars, NativeSession};
-use benilla_protocol::{messages::PeriodicTick, SessionEvent};
+use super::{NativeSession, actions::Spells, combat_fx_input::MeleeReceipt, cvars::Cvars};
+use benilla_protocol::{SessionEvent, messages::PeriodicTick};
 use menilla_session::world::ObjectWorld;
 use menilla_world::{
     effects::client::Owner,
     presentation::combat_text::{
-        law::{damage_color, melee_styled, melee_text, miss_word, spell_text},
         DamageSource, DamageTextGates, TextBody,
+        law::{damage_color, melee_styled, melee_text, miss_word, spell_text},
     },
 };
 
@@ -288,6 +288,31 @@ impl NativeSession {
             gates(&s.cvars),
         )
     }
+    /// Source missile miss readers already captured actual Entity ownership.
+    /// Their class is sampled from that Entity's retained ObjectStore, without
+    /// doing a new GuidIndex lookup against a reactivated logical object.
+    pub(crate) fn missile_entity_floating_text(
+        &self,
+        target: Owner,
+        source: DamageSource,
+        target_is_self: bool,
+        spell: u32,
+        code: u8,
+    ) -> Option<CombatTextReceipt> {
+        if target_is_self {
+            return None;
+        }
+        let display = feedback_spell(self.catalogs.spells.as_ref(), spell)?;
+        let s = self.shared.borrow();
+        let color = damage_color(gates(&s.cvars), source, melee_styled(Some(display)))?;
+        let (key, category) = miss_word(code)?;
+        Some(CombatTextReceipt {
+            target,
+            text: TextBody::Word(key),
+            category,
+            color,
+        })
+    }
     /// Only actual canonical facts. Missing body models use the source feet
     /// fallback; no future frame is allowed to resolve an old allocation.
     pub(crate) fn floating_text_target(&self, owner: Owner) -> Option<[f32; 3]> {
@@ -304,10 +329,10 @@ impl NativeSession {
 mod tests {
     use super::*;
     use benilla_protocol::{
+        EntityKind, ObjectFields,
         messages::{
             DamageShield, PeriodicAuraLog, SpellDamageLog, SpellGoMiss, SpellLogMiss, XpGain,
         },
-        EntityKind, ObjectFields,
     };
 
     fn create(objects: &mut ObjectWorld, guid: u64, owner: u64) {

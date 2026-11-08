@@ -1,7 +1,10 @@
 //! The source movement clock, remote relays and server splines. ObjectBody owns
 //! position/yaw; movement state never keeps a second mutable position mirror.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+mod component;
+mod detached;
 mod flags;
+pub use detached::{DetachedFrame, DetachedMotion, MotionHandoff};
 mod relay;
 mod remote;
 mod spline;
@@ -26,6 +29,12 @@ pub struct ObjectPose {
     pub orientation: f32,
     pub pitch: f32,
     pub bank: f32,
+}
+/// One frame's derived live traversal and its existing movement timestamp.
+/// Consumed once after path sampling; it stores no object state or pose.
+pub struct MotionFrame {
+    ids: Vec<(u64, u64)>,
+    now_ms: f64,
 }
 /// `creature_anim::select::unify` over the actual mover/path and descriptors.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -208,46 +217,10 @@ impl ObjectMotion {
 }
 impl ObjectRecord {
     pub fn animation_motion(&self) -> AnimationMotion {
-        let m = &self.motion;
-        let flying = m.spline.as_ref().is_some_and(|s| !s.grounded);
-        if let Some(controlled) = m.controlled {
-            return AnimationMotion {
-                flying,
-                ..controlled
-            };
-        }
-        let swim = if m.derived_swimming {
-            move_flags::SWIMMING
-        } else {
-            0
-        };
-        let (speed, vertical_speed, flags) = match m.remote.as_ref().filter(|_| m.spline.is_none())
-        {
-            Some(r) => (r.speed, r.vertical_velocity, r.flags | m.modes | swim),
-            None => {
-                let speed = m.spline.as_ref().map(Spline::speed).filter(|s| *s > 0.1);
-                (
-                    speed.unwrap_or(0.),
-                    0.,
-                    m.modes
-                        | swim
-                        | if speed.is_some() {
-                            move_flags::FORWARD
-                        } else {
-                            0
-                        },
-                )
-            }
-        };
-        AnimationMotion {
-            speed,
-            vertical_speed,
-            flags,
-            stand_state: self.fields.unit_stand_state(),
-            stealthed: self.fields.unit_is_stealthed(),
-            flying,
-            walk_speed: m.speeds.map_or(2.5, |s| s.walk),
-        }
+        self.motion.animation_motion(
+            self.fields.unit_stand_state(),
+            self.fields.unit_is_stealthed(),
+        )
     }
     pub fn pose(&self) -> Option<ObjectPose> {
         match self.body {
@@ -682,60 +655,13 @@ impl ObjectWorld {
     }
     fn apply_relay(&mut self, guid: u64, ev: &RelayMove, now_ms: f64) {
         let r = self.live.get_mut(&guid).unwrap();
-        r.motion.rider = ev.transport.as_ref().map(TransportRider::from);
-        let rm = r.motion.remote.as_mut().unwrap();
-        let feather = ev.flags & move_flags::SAFE_FALL != 0;
-        let falling = ev.flags & move_flags::FALLING != 0;
-        let packet = if falling {
-            FallHeight::airborne(
-                ev.position,
-                ev.transport.as_ref(),
-                ev.jump,
-                ev.fall_time,
-                feather,
-            )
-        } else {
-            FallHeight {
-                world_z: ev.position[2],
-                aboard: ev.transport.as_ref().map(|t| (t.guid, t.pos.z)),
-            }
-        };
-        let (start, descent) = remote::fall_arc_step(
-            rm.flags & move_flags::FALLING != 0,
-            falling,
-            rm.fall_start,
-            packet,
-        );
-        rm.fall_start = start;
+        let mut pose = r.pose().unwrap();
+        let descent = component::apply_relay(&mut r.motion, &mut pose, ev, now_ms);
+        r.write_pose(pose);
         if let Some(descent) = descent {
             self.motion_effects
                 .push(MotionEffect::HardLanding { guid, descent });
         }
-        let (vertical, xy) = remote::jump_seed(ev.jump, ev.fall_time, feather);
-        rm.flags = move_flags::merge_server_authored(rm.flags, ev.flags);
-        match ev.verb {
-            benilla_protocol::RelayVerb::Root(true) => {
-                rm.flags = (rm.flags | move_flags::ROOT) & ROOT_APPLY_WIPE
-            }
-            benilla_protocol::RelayVerb::Root(false) => rm.flags &= !move_flags::ROOT,
-            _ => {}
-        }
-        rm.pitch = ev.pitch;
-        rm.vertical_velocity = vertical;
-        rm.jump_xy_vel = xy;
-        rm.last_apply_ms = now_ms;
-        rm.last_apply_pos = ev.position;
-        let pitch = if rm.flags & move_flags::SWIMMING != 0 && rm.flags & 3 != 0 {
-            ev.pitch
-        } else {
-            0.
-        };
-        r.write_pose(ObjectPose {
-            position: ev.position,
-            orientation: ev.orientation,
-            pitch,
-            bank: 0.,
-        });
     }
     fn catch_up(&mut self, guid: u64, late_ms: f64, world: Option<&dyn MotionWorld>) {
         let r = self.live.get_mut(&guid).unwrap();
@@ -896,67 +822,25 @@ impl ObjectWorld {
         delta: Duration,
         world: Option<&dyn MotionWorld>,
     ) {
+        let frame = self.begin_motion_frame(now);
+        self.finish_motion_frame(frame, delta, world);
+    }
+    /// The source path rung precedes ground and remote extrapolation for both
+    /// indexed objects and already unindexed, still-real fading entities.
+    pub fn begin_motion_frame(&mut self, now: Instant) -> MotionFrame {
         let now_ms = self.motion_ms(now);
         let mut ids: Vec<_> = self.live.iter().map(|(&g, r)| (r.listed, g)).collect();
         ids.sort_unstable();
         let mut targets = Vec::new();
         for &(_, guid) in &ids {
             let r = self.live.get_mut(&guid).unwrap();
-            r.motion.facing_step = None;
             let Some(mut pose) = r.pose() else { continue };
-            let Some(s) = r.motion.spline.take() else {
-                continue;
-            };
-            let (position, tangent, pitch) = s.sample(now);
-            let done = now.saturating_duration_since(s.start) >= s.duration;
-            if let Some(deck) = s.deck {
-                if let Some(rider) = r.motion.rider.as_mut().filter(|r| r.transport_guid == deck) {
-                    rider.local_pos = position;
-                    if let Some(f) = tangent {
-                        rider.local_orientation = f;
-                    }
-                    if done {
-                        match s.final_facing {
-                            MonsterMoveFacing::Target(g) => targets.push((guid, g, position, true)),
-                            other => {
-                                if let Some(f) = resolve_facing(other, position, |_| None) {
-                                    rider.local_orientation = f;
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                pose.position = position;
-                if let Some(f) = tangent {
-                    pose.orientation = f;
-                    (pose.pitch, pose.bank) = if !s.grounded {
-                        s.flight_attitude(now)
-                    } else if r.motion.flags() & move_flags::SWIMMING != 0 {
-                        (pitch, 0.)
-                    } else {
-                        (0., 0.)
-                    };
-                }
-                if done {
-                    match s.final_facing {
-                        MonsterMoveFacing::Target(g) => targets.push((guid, g, position, false)),
-                        other => {
-                            if let Some(f) = resolve_facing(other, position, |_| None) {
-                                pose.orientation = f;
-                            }
-                        }
-                    }
-                }
-                r.write_pose(pose);
+            if let Some((target, at, deck)) =
+                component::sample_spline(&mut r.motion, &mut pose, now)
+            {
+                targets.push((guid, target, at, deck));
             }
-            if done {
-                if let Some(rm) = &mut r.motion.remote {
-                    rm.flags &= !PATH_END_STOP;
-                }
-            } else {
-                r.motion.spline = Some(s);
-            }
+            r.write_pose(pose);
         }
         for (guid, target, at, deck) in targets {
             let f = resolve_facing(MonsterMoveFacing::Target(target), at, |g| {
@@ -978,59 +862,34 @@ impl ObjectWorld {
                 }
             }
         }
+        MotionFrame { ids, now_ms }
+    }
+    pub fn finish_motion_frame(
+        &mut self,
+        frame: MotionFrame,
+        delta: Duration,
+        world: Option<&dyn MotionWorld>,
+    ) {
+        let MotionFrame { ids, now_ms } = frame;
         // A source ground owner retains its own seat/cache/room facts; it is
         // called only for units whose Z belongs to the source ground derivation.
         if let Some(world) = world {
             let own = self.active_mover();
             for &(_, guid) in &ids {
                 let r = self.live.get_mut(&guid).unwrap();
-                let Some(mut p) = r.pose() else { continue };
-                let m = &mut r.motion;
-                let kind = match r.body {
-                    ObjectBody::World { kind, .. } => kind,
-                    _ => continue,
-                };
-                let self_moving = m
-                    .remote
-                    .as_ref()
-                    .is_some_and(|m| m.flags & move_flags::INTEGRATED != 0);
-                let derived = own != Some(guid)
-                    && !(self_moving && m.spline.is_none())
-                    && match kind {
-                        EntityKind::Unit => true,
-                        EntityKind::Player => m.spline.is_some() || m.ground_derived,
-                        _ => false,
-                    };
-                if !derived {
+                let Some(mut pose) = r.pose() else { continue };
+                let Some(facts) = component::GroundFacts::from_record(r) else {
                     continue;
-                }
-                let display =
-                    |v: Option<i32>| v.and_then(|d| u32::try_from(d).ok()).filter(|d| *d != 0);
-                let request = GroundRequest {
+                };
+                component::derive_ground(
                     guid,
-                    position: p.position,
-                    flags: m.flags(),
-                    spline: m.spline.as_ref().map(|s| (s.id, s.start)),
-                    unit_flags: r.fields.unit_flags(),
-                    native_display: display(r.fields.unit_native_displayid()),
-                    rendered_display: display(r.fields.unit_displayid()),
-                    scale: m.scale(),
-                };
-                if let Some(swimming) = world.swimming(&request, m.derived_swimming) {
-                    m.derived_swimming = swimming;
-                }
-                if m.flags() & move_flags::SWIMMING != 0
-                    || m.spline
-                        .as_ref()
-                        .is_some_and(|s| !s.grounded || s.deck.is_some())
-                {
-                    continue;
-                }
-                if let Some(z) = world.ground(&request) {
-                    p.position[2] = z;
-                    m.ground_derived = true;
-                    r.write_pose(p);
-                }
+                    facts,
+                    own == Some(guid),
+                    &mut r.motion,
+                    &mut pose,
+                    world,
+                );
+                r.write_pose(pose);
             }
         }
         let own = self.active_mover();
@@ -1038,28 +897,17 @@ impl ObjectWorld {
             if own == Some(guid) || self.live[&guid].motion.spline.is_some() {
                 continue;
             }
-            loop {
-                let ev = self
-                    .live
-                    .get_mut(&guid)
-                    .and_then(|r| r.motion.remote.as_mut())
-                    .and_then(|m| {
-                        m.pending
-                            .front()
-                            .is_some_and(|e| e.fire_ms <= now_ms)
-                            .then(|| m.pending.pop_front().unwrap())
-                    });
-                let Some(ev) = ev else { break };
-                self.apply_relay(guid, &ev.mv, now_ms);
-                self.live
-                    .get_mut(&guid)
-                    .unwrap()
-                    .motion
-                    .remote
-                    .as_mut()
-                    .unwrap()
-                    .fired_at_ms = Some(ev.fire_ms);
-            }
+            let record = self.live.get_mut(&guid).unwrap();
+            let Some(mut pose) = record.pose() else {
+                continue;
+            };
+            self.motion_effects.extend(component::fire_due(
+                guid,
+                &mut record.motion,
+                &mut pose,
+                now_ms,
+            ));
+            record.write_pose(pose);
         }
         self.move_tick = Some(now_ms);
         for &(_, guid) in &ids {
@@ -1070,62 +918,18 @@ impl ObjectWorld {
             if r.motion.spline.is_some() {
                 continue;
             }
-            let Some(pose) = r.pose() else { continue };
-            let m = &mut r.motion;
-            let Some(rm) = &mut m.remote else { continue };
-            let dt = rm.fired_at_ms.take().map_or(delta, |fire| {
-                Duration::from_secs_f64(((now_ms - fire) / 1000.).clamp(0., delta.as_secs_f64()))
-            });
-            let speeds = m.speeds.unwrap_or_default();
-            let (mut p, vertical, speed) = reckon(
-                guid,
-                pose,
-                rm,
-                speeds,
-                rm.flags | m.modes,
-                m.rider.is_some(),
-                dt,
-                world,
-            );
-            if let Some(ev) = rm.pending.front() {
-                let remaining = ((ev.fire_ms - now_ms) / 1000.) as f32;
-                if remaining > 0. && ev.mv.reconciles() {
-                    p.orientation = remote::facing_lerp(
-                        p.orientation,
-                        ev.mv.orientation,
-                        dt.as_secs_f32(),
-                        remaining,
-                    );
-                    let (predicted, ..) = rm.advance(pose, speeds, dt.as_secs_f32() + remaining);
-                    p.position = remote::reconcile_lerp(
-                        p.position,
-                        predicted,
-                        ev.mv.position,
-                        ev.mv.flags & move_flags::SWIMMING != 0,
-                        dt.as_secs_f32(),
-                        remaining,
-                    );
-                }
-            }
-            // remote::extrapolate_remote_units 0x607ed0 shuffle latch: only
-            // this actual integration/reconcile increment counts. A packet
-            // snap before this step must not become a guessed turn animation.
-            let still = rm.flags
-                & (move_flags::ANY_MOVE
-                    | move_flags::TURN_LEFT
-                    | move_flags::TURN_RIGHT
-                    | move_flags::FALLING
-                    | move_flags::SWIMMING)
-                == 0;
-            let step = remote::wrap_pi(p.orientation - pose.orientation);
-            m.facing_step = (still && step.abs() > 1e-5).then_some(step);
-            rm.vertical_velocity = vertical;
-            rm.speed = speed;
-            r.write_pose(p);
+            let Some(mut pose) = r.pose() else { continue };
+            component::extrapolate(guid, &mut r.motion, &mut pose, now_ms, delta, world);
+            r.write_pose(pose);
         }
         // Full timetable/moving-deck collision publication is an external owner.
         // Its real pose may be published before this call with set_transport_pose.
         self.compose_riders();
+    }
+    /// The retired real Entity's deck composes only from an armed actual
+    /// transport, exactly like the ordinary frame ladder's rider pass.
+    pub fn retained_rider_world_pose(&self, rider: TransportRider) -> Option<ObjectPose> {
+        self.deck_pose(rider, true)
     }
     pub fn compose_riders(&mut self) {
         let poses: Vec<_> = self
@@ -1237,17 +1041,9 @@ fn heading_between(from: [f32; 3], to: [f32; 3]) -> f32 {
     let dx = to[0] - from[0];
     let dy = f64::from(to[1]) - f64::from(from[1]);
     if dx.abs() < TINY {
-        if dy < 0. {
-            1.5 * PI
-        } else {
-            0.5 * PI
-        }
+        if dy < 0. { 1.5 * PI } else { 0.5 * PI }
     } else if dy.abs() < f64::from(TINY) {
-        if to[0] < from[0] {
-            PI
-        } else {
-            0.
-        }
+        if to[0] < from[0] { PI } else { 0. }
     } else {
         dy.atan2(f64::from(dx)) as f32
     }

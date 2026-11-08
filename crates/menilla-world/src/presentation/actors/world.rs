@@ -1,10 +1,10 @@
 use super::*;
 use crate::runtime::{
     actor_pose::{ActorPoseSource, CameraFrame},
-    source_creature_animation::{CreatureFrame, SourceCreatureAnimation},
+    source_creature_animation::SourceCreatureAnimation,
 };
 use crate::{ModelEntry, WorldView};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use menilla_assets::{
     material_animation::ModelAnimationKind,
     source_creature_animation::{MovementState, Wielded},
@@ -40,21 +40,61 @@ impl WorldView {
         let initial_records = matches!(input.kind, EntityKind::Unit | EntityKind::Player)
             .then(|| catalogs.creatures.records_row(requested_display))
             .flatten();
-        let mut actor = previous.unwrap_or_else(|| ActorState {
-            kind: input.kind,
-            display: initial_records.unwrap_or(requested_display),
-            records: initial_records,
-            pending_display: false,
-            model_key: None,
-            root: None,
-            status: ActorStatus::NoDisplay,
-            scale: ScaleEase::new(source::scale(input)),
-            driver: None,
-            pose: None,
-            decoded: None,
-            locomotion: super::locomotion::Locomotion::new(input.orientation),
-            lod: Default::default(),
-        });
+        let mut actor = if let Some(actor) = previous {
+            actor
+        } else {
+            let scene = engine
+                .scene_manager
+                .get_scene_mut(self.scene_handle)
+                .context("client scene removed")?;
+            let entity = scene.create_node_with_name("source-net-entity");
+            scene.push_root_node(entity);
+            let body_seat = scene.create_node_with_name("source-unit-display-facing");
+            scene.attach(body_seat, entity);
+            ActorState {
+                entity,
+                body_seat,
+                owner: None,
+                publish_ready: matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd),
+                kind: input.kind,
+                display: Some(initial_records.unwrap_or(requested_display)),
+                display_seeded: false,
+                records: initial_records,
+                pending_display: false,
+                pending_display_row: None,
+                pending_attach: false,
+                model_key: None,
+                root: None,
+                status: ActorStatus::NoDisplay,
+                scale: ScaleEase::new(source::scale(input)),
+                driver: None,
+                pose: None,
+                decoded: None,
+                locomotion: super::locomotion::Locomotion::new(input.orientation),
+                lod: Default::default(),
+                last_frame: None,
+                retired_store: None,
+                entity_intents: Default::default(),
+            }
+        };
+        if matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd) {
+            if !actor.publish_ready {
+                if matches!(change, ActorChange::Create) || !actor.display_seeded {
+                    actor.records = initial_records;
+                }
+                if !actor.display_seeded {
+                    actor.display = Some(initial_records.unwrap_or(requested_display));
+                }
+            }
+            actor.publish_ready = true;
+        }
+        if !actor.publish_ready {
+            self.client_actors.actors.insert(input.guid, actor);
+            return Ok(ActorStatus::NoDisplay);
+        }
+        if let Some(facts) = &mut actor.last_frame {
+            facts.refresh_descriptor(input, &self.client_actors.items);
+        }
         if matches!(input.kind, EntityKind::Unit | EntityKind::Player) && source::rebuild(change) {
             let now = source::display(input);
             if actor
@@ -62,13 +102,16 @@ impl WorldView {
                 .is_some_and(|held| catalogs.creatures.display_records_differ(now, held))
             {
                 actor.records = catalogs.creatures.records_row(now);
-                actor.display = actor.records.unwrap_or(now);
+                actor.pending_display_row = Some(actor.records.unwrap_or(now));
                 actor.pending_display = true;
             }
         }
         // Native's visuals phase follows the old body's driver. A synchronous
         // viewer caller has no split phase and completes the rebuild here.
         if actor.pending_display && !self.client_actors.defer_displays {
+            if let Some(row) = actor.pending_display_row.take() {
+                actor.display = Some(row);
+            }
             if let Some(root) = actor.root.take() {
                 if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
                     scene.remove_node(root);
@@ -92,7 +135,7 @@ impl WorldView {
             catalogs,
             &self.client_actors.items,
             input,
-            actor.display,
+            actor.pending_display_row.or(actor.display).unwrap_or(0),
             &mut self.client_actors.decoded_cache,
         );
         let result = desired.and_then(|desired| {
@@ -112,22 +155,30 @@ impl WorldView {
                         actor.decoded = None;
                         actor.status = ActorStatus::NoDisplay;
                         actor.pending_display = false;
+                        actor.pending_attach = false;
                     }
                 }
                 source::Desired::Pending(entries) => {
-                    actor.status = ActorStatus::PendingItems(entries)
+                    actor.status = ActorStatus::PendingItems(entries);
+                    actor.pending_attach = actor.root.is_none();
                 }
                 source::Desired::Model { key, decoded } => {
-                    if !actor.pending_display || !self.client_actors.defer_displays {
+                    if self.client_actors.defer_displays && actor.root.is_none() {
+                        // attach_entity_visuals follows the driver's source
+                        // rung, including a body whose item reply just landed.
+                        actor.pending_attach = true;
+                    } else if !actor.pending_display || !self.client_actors.defer_displays {
                         if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
                             self.install_client_model(engine, input, &mut actor, key, decoded)?;
                         }
                         actor.status = ActorStatus::Ready(actor.root.unwrap());
                         actor.pending_display = false;
+                        actor.pending_attach = false;
                     }
                 }
             }
-            if let Some(root) = actor.root {
+            {
+                let root = actor.entity;
                 let scene = engine
                     .scene_manager
                     .get_scene_mut(self.scene_handle)
@@ -150,6 +201,9 @@ impl WorldView {
                     .insert(input.guid, format!("{error:#}"));
             }
         }
+        self.client_actors
+            .entity_index
+            .insert(actor.entity, input.guid);
         self.client_actors.actors.insert(input.guid, actor);
         result
     }
@@ -174,6 +228,15 @@ impl WorldView {
             })
             .collect()
     }
+    /// Initial and late-ready bodies need the visuals rung, without inventing
+    /// a DisplaySwapped/RebuildFx edge for a body that never existed.
+    pub fn client_actor_pending_attachments(&self) -> Vec<u64> {
+        self.client_actors
+            .actors
+            .iter()
+            .filter_map(|(&guid, actor)| actor.pending_attach.then_some(guid))
+            .collect()
+    }
     /// End the old body after its one driver pass. Missing items leave no old
     /// root to accept effects; a later callback builds only in this same phase.
     pub fn finish_client_actor_frame(
@@ -187,7 +250,7 @@ impl WorldView {
                 .client_actors
                 .actors
                 .get(&input.guid)
-                .is_some_and(|actor| actor.pending_display)
+                .is_some_and(|actor| actor.pending_display || actor.pending_attach)
             {
                 self.observe_client_actor(engine, *input, ActorChange::Refresh)?;
             }
@@ -251,6 +314,12 @@ impl WorldView {
             .get_scene_mut(self.scene_handle)
             .context("client scene removed")?;
         let root = scene.instantiate(prefab.as_ref());
+        scene.attach(root, actor.body_seat);
+        scene
+            .edit_node(root)
+            .set_position_vec(Vec3::ZERO)
+            .set_rotation(Quat::IDENTITY)
+            .set_scale(1.);
         let mut driver = None;
         let mut pose = None;
         let installed = (|| {
@@ -272,7 +341,7 @@ impl WorldView {
                     .as_ref()
                     .filter(|r| !r.skeleton.bones.is_empty())
                 {
-                    let mut animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
+                    let animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
                     let source = ActorPoseSource::from_prepared_rig(
                         &self.models[&key].model.path,
                         &decoded.metadata,
@@ -294,37 +363,10 @@ impl WorldView {
                         root,
                         self.rooms.actor_pose_admission(root),
                     )?;
-                    let update = animation.sync(
-                        scene,
-                        CreatureFrame {
-                            entity: input.guid,
-                            movement: MovementState {
-                                stand_state: input.fields.unit_stand_state(),
-                                stealthed: input.fields.unit_is_stealthed(),
-                                ..Default::default()
-                            },
-                            model_scale: actor.scale.sample(),
-                            walk_speed: 0.,
-                            dead: input.fields.unit_is_dead(),
-                            engaged: false,
-                            looting: false,
-                            wielded: Wielded::default(),
-                            cast_hold: None,
-                            melee_tick: None,
-                            melee_request: false,
-                            cast_request: None,
-                            dt: 0.,
-                        },
-                        &mut self.client_actors.rng,
-                    )?;
-                    handle.source_frame(
-                        &update,
-                        0.,
-                        self.seconds,
-                        !input.fields.unit_is_dead(),
-                        false,
-                        None,
-                    );
+                    // Source arm_sequence_clock only inserts default player,
+                    // transitions and driver here. The first real driver pass
+                    // is next frame; dt=0 is still a pass (death/RNG/edges).
+                    handle.seed_source_driver_clock(self.seconds, !input.fields.unit_is_dead());
                     driver = Some(animation);
                     pose = Some(handle);
                 }
@@ -400,6 +442,20 @@ impl WorldView {
         actor.driver = driver;
         actor.pose = pose;
         actor.decoded = Some(decoded);
+        if actor.driver.is_some() {
+            let mut facts = super::lifecycle::DriverFacts {
+                guid: input.guid,
+                movement: MovementState::default(),
+                walk_speed: 0.,
+                dead: input.fields.unit_is_dead(),
+                engaged: false,
+                looting: false,
+                wielded: Wielded::default(),
+                cast_hold: None,
+            };
+            facts.refresh_descriptor(input, &self.client_actors.items);
+            actor.last_frame = Some(facts);
+        }
         if input.kind == EntityKind::GameObject {
             self.note_go_collision_change(input.guid, "create");
         }
@@ -435,9 +491,7 @@ impl WorldView {
         let Some(actor) = self.client_actors.actors.get(&guid) else {
             return Ok(false);
         };
-        let Some(root) = actor.root else {
-            return Ok(false);
-        };
+        let root = actor.entity;
         let scene = engine
             .scene_manager
             .get_scene_mut(self.scene_handle)
@@ -450,6 +504,9 @@ impl WorldView {
             .edit_node(root)
             .set_position_vec(position)
             .set_rotation(rotation);
+        scene
+            .edit_node(actor.body_seat)
+            .set_rotation(Quat::IDENTITY);
         if changed && actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "move");
         }
@@ -495,10 +552,9 @@ impl WorldView {
         let Some(actor) = self.client_actors.actors.remove(&guid) else {
             return false;
         };
-        if let Some(root) = actor.root {
-            if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
-                scene.remove_node(root);
-            }
+        self.client_actors.entity_index.remove(&actor.entity);
+        if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
+            scene.remove_node(actor.entity);
         }
         if actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "remove");
@@ -636,35 +692,55 @@ impl WorldView {
         Ok(())
     }
     pub fn client_presentable(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.initial_load.is_some() {
+            return false;
+        }
         self.client_mode
             && self.collision_ready_revision == Some(self.collision_revision)
             && self.rooms.prepared().is_some()
-            && self
-                .wmo_sources
-                .values()
-                .all(|wmo| wmo.missing_groups.is_empty())
-            && self.stats.load_errors.is_empty()
-            && self.client_actors.pending() == 0
-            && self.client_actors.errors.is_empty()
+        // Source terrain readiness excludes unrelated actor/item handles and
+        // settled asset failures; those retain their independent diagnostics.
     }
     pub fn client_load_facts(&self) -> ClientWorldLoadFacts {
         let focus = self.last_tile;
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(load) = self.initial_load {
+            return ClientWorldLoadFacts {
+                focus_tile: Some((focus.0 as i32, focus.1 as i32)),
+                focus_resident: self.tiles.contains_key(&focus)
+                    || self.failed_tiles.contains(&focus),
+                presentable: false,
+                counters: [
+                    load.ready,
+                    load.total,
+                    1,
+                    0,
+                    load.total.saturating_sub(load.ready),
+                    0,
+                ],
+            };
+        }
         let (ready, total, resident) = if let Some(map) = &self.map_tiles {
             let at = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
             let wanted = map.existing_in_radius(at[0], at[1], self.options.tile_radius);
             (
                 wanted
                     .iter()
-                    .filter(|tile| self.tiles.contains_key(tile))
+                    .filter(|tile| {
+                        self.tiles.contains_key(tile) || self.failed_tiles.contains(tile)
+                    })
                     .count(),
                 wanted.len(),
-                self.tiles.contains_key(&focus),
+                self.tiles.contains_key(&focus) || self.failed_tiles.contains(&focus),
             )
         } else {
             (
-                usize::from(!self.placements.is_empty()),
+                usize::from(
+                    !self.placements.is_empty() || self.failed_placements.contains(&(true, 0)),
+                ),
                 1,
-                !self.placements.is_empty(),
+                !self.placements.is_empty() || self.failed_placements.contains(&(true, 0)),
             )
         };
         // This loader has no asynchronous merge, placement or graphics task lanes.
@@ -730,7 +806,8 @@ impl WorldView {
         let mut changed = Vec::new();
         if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
             for (&guid, actor) in &mut self.client_actors.actors {
-                if let Some(root) = actor.root {
+                if actor.root.is_some() {
+                    let root = actor.entity;
                     let scale = actor.scale.advance(dt);
                     if actor.kind == EntityKind::GameObject
                         && scene
@@ -742,13 +819,21 @@ impl WorldView {
                     scene.edit_node(root).set_scale(scale);
                 }
             }
+            for retired in self.client_actors.retired.values_mut() {
+                let actor = &mut retired.actor;
+                if actor.root.is_some() {
+                    scene
+                        .edit_node(actor.entity)
+                        .set_scale(actor.scale.advance(dt));
+                }
+            }
         }
         for guid in changed {
             self.note_go_collision_change(guid, "scale");
         }
     }
 }
-fn actor_rotation(input: ActorInput<'_>) -> Quat {
+pub(super) fn actor_rotation(input: ActorInput<'_>) -> Quat {
     if input.kind == EntityKind::GameObject {
         if let Some(rotation) = input.fields.gameobject_rotation() {
             if rotation.iter().all(|v| v.is_finite())

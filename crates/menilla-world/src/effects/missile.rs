@@ -216,6 +216,23 @@ impl<P> Runtime<P> {
         actor_position: &dyn Fn(u64) -> Option<[f32; 2]>,
         endpoint: &dyn Fn(u64, Option<u16>) -> Option<Vec3>,
     ) -> Vec<Arrival<P>> {
+        self.advance_bound(
+            dt,
+            core,
+            &|_, actor| actor_position(actor),
+            &|_, actor, tag| endpoint(actor, tag),
+        )
+    }
+    /// The presentation owner can be an actual render entity rather than a
+    /// logical actor number. The flight ID resolves its latched owner without
+    /// aliasing another incarnation that shares the legacy target number.
+    pub fn advance_bound(
+        &mut self,
+        dt: f32,
+        core: &dyn Fn(u64) -> Option<CoreFrame>,
+        actor_position: &dyn Fn(u64, u64) -> Option<[f32; 2]>,
+        endpoint: &dyn Fn(u64, u64, Option<u16>) -> Option<Vec3>,
+    ) -> Vec<Arrival<P>> {
         let dt = if dt.is_finite() { dt.max(0.) } else { 0. };
         let mut remove = Vec::new();
         let mut arrivals = Vec::new();
@@ -237,7 +254,11 @@ impl<P> Runtime<P> {
                     false // a render clock never elects Core arrival
                 }
                 Clock::Visual { hold_first_frame } => {
-                    if let Some(position) = frame.source.target_actor.and_then(actor_position) {
+                    if let Some(position) = frame
+                        .source
+                        .target_actor
+                        .and_then(|actor| actor_position(id, actor))
+                    {
                         frame.target_position = position;
                     }
                     let flight_dt = if std::mem::take(hold_first_frame) {
@@ -255,7 +276,7 @@ impl<P> Runtime<P> {
             if let Some(point) = frame
                 .source
                 .target_actor
-                .and_then(|actor| endpoint(actor, frame.source.target_tag))
+                .and_then(|actor| endpoint(id, actor, frame.source.target_tag))
             {
                 frame.source.last_target = point;
             }
@@ -318,9 +339,11 @@ mod tests {
         };
         runtime.start_core(1, source(), sample, Some(42));
         for _ in 0..4 {
-            assert!(runtime
-                .advance(1., &|_| Some(sample), &|_| None, &|_, _| None)
-                .is_empty());
+            assert!(
+                runtime
+                    .advance(1., &|_| Some(sample), &|_| None, &|_, _| None)
+                    .is_empty()
+            );
         }
         let frame = runtime.get(&1).unwrap();
         assert_eq!(frame.remaining, 0.5);
@@ -333,9 +356,11 @@ mod tests {
                 .count(),
             1
         );
-        assert!(!events
-            .iter()
-            .any(|e| matches!(e, SoundEvent::Stop { .. } | SoundEvent::Impact { .. })));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, SoundEvent::Stop { .. } | SoundEvent::Impact { .. }))
+        );
         runtime.advance(0., &|_| None, &|_| None, &|_, _| None);
         assert_eq!(runtime.take_sounds(), [SoundEvent::Stop { id: 1 }]);
     }
@@ -352,13 +377,17 @@ mod tests {
             Some(9),
             Some(44),
         );
-        assert!(runtime
-            .advance(0.5, &|_| None, &|_| None, &|_, _| None)
-            .is_empty());
+        assert!(
+            runtime
+                .advance(0.5, &|_| None, &|_| None, &|_, _| None)
+                .is_empty()
+        );
         assert_eq!(runtime.get(&2).unwrap().remaining, 1.);
-        assert!(runtime
-            .advance(0.5, &|_| None, &|_| Some([4., -8.]), &|_, _| None)
-            .is_empty());
+        assert!(
+            runtime
+                .advance(0.5, &|_| None, &|_| Some([4., -8.]), &|_, _| None)
+                .is_empty()
+        );
         let arrivals = runtime.advance(0.5, &|_| None, &|_| Some([4., -8.]), &|_, _| {
             Some(Vec3::new(4., 3., -8.))
         });
@@ -369,9 +398,11 @@ mod tests {
             runtime.get(&2).unwrap().transform.w_axis.truncate(),
             Vec3::new(4., 3., -8.)
         );
-        assert!(runtime
-            .advance(0.5, &|_| None, &|_| None, &|_, _| None)
-            .is_empty());
+        assert!(
+            runtime
+                .advance(0.5, &|_| None, &|_| None, &|_, _| None)
+                .is_empty()
+        );
         let events = runtime.take_sounds();
         assert_eq!(
             events

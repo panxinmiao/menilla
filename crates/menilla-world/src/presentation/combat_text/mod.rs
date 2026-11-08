@@ -7,13 +7,13 @@ pub mod law;
 pub(crate) mod smart_rect;
 
 use benilla_ui::script::{JustifyH, JustifyV, Outline, UiScript};
-use law::{argb, claimed_box_px, fade_alpha, scale_value, shadow_offset_px, text_px, CATEGORIES};
-pub use law::{damage_color, melee_styled, DamageSource, DamageTextGates};
+use law::{CATEGORIES, argb, claimed_box_px, fade_alpha, scale_value, shadow_offset_px, text_px};
+pub use law::{DamageSource, DamageTextGates, damage_color, melee_styled};
 use menilla_assets::ui::source_text::{
     self, FontSpec, Justify, Rect, TextSeat, UiFontAtlas, UiQuad,
 };
 use myth::math::{Mat4, Vec2, Vec3};
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -22,9 +22,24 @@ pub enum TextBody {
     Word(&'static str),
 }
 
+/// Source entity identity used by the per-entity slot cap and creation order.
+/// Old admitted strings may outlive their original WorldView on a world cut.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Anchor {
+    Legacy(u64),
+    Entity {
+        scene: myth::assets::SceneHandle,
+        node: u64,
+    },
+}
+impl From<u64> for Anchor {
+    fn from(value: u64) -> Self {
+        Self::Legacy(value)
+    }
+}
 /// A result supplied by the host; no combat, projectile or skill timer lives here.
 pub struct Spawn {
-    pub anchor: u64,
+    pub anchor: Anchor,
     pub overhead: Vec3,
     pub text: TextBody,
     pub category: u8,
@@ -32,7 +47,7 @@ pub struct Spawn {
 }
 
 struct WorldText {
-    anchor: u64,
+    anchor: Anchor,
     pos: Vec3,
     born: f64,
     text: String,
@@ -156,7 +171,7 @@ impl CombatText {
         };
         if let Some((category, text)) = law::spell_text(damage, 0, 0, 0, critical) {
             self.spawn(Spawn {
-                anchor,
+                anchor: anchor.into(),
                 overhead,
                 text,
                 category,
@@ -374,6 +389,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn retained_old_world_strings_do_not_cap_reused_node_bits_in_the_next_scene() {
+        use myth::prelude::*;
+        let mut engine = Engine::new(RendererInitConfig::default(), RendererSettings::default());
+        let old_scene = engine.scene_manager.create_scene();
+        let old = engine
+            .scene_manager
+            .get_scene_mut(old_scene)
+            .unwrap()
+            .create_node();
+        let new_scene = engine.scene_manager.create_scene();
+        let new = engine
+            .scene_manager
+            .get_scene_mut(new_scene)
+            .unwrap()
+            .create_node();
+        assert_eq!(
+            old.to_bits(),
+            new.to_bits(),
+            "each Scene owns its own node storage"
+        );
+        let mut text = CombatText::default();
+        for (scene, node) in [(old_scene, old), (new_scene, new)] {
+            for _ in 0..MAX_PER_UNIT {
+                text.spawn(Spawn {
+                    anchor: Anchor::Entity {
+                        scene,
+                        node: node.to_bits(),
+                    },
+                    overhead: Vec3::ZERO,
+                    text: TextBody::Literal("1".into()),
+                    category: 0,
+                    color: None,
+                });
+            }
+        }
+        assert_eq!(text.texts.len(), usize::from(MAX_PER_UNIT) * 2);
+        assert_eq!(text.capped, 0);
+    }
+    #[test]
     fn login_font_receipt_is_bound_before_login_tick_and_survives_later_vm_assignments() {
         let script = UiScript::new().unwrap();
         script
@@ -424,7 +478,7 @@ mod tests {
         let mut text = CombatText::default();
         text.bind_source_font(None);
         let spawn = |body| Spawn {
-            anchor: 7,
+            anchor: 7.into(),
             overhead: Vec3::Y,
             text: body,
             category: 3,

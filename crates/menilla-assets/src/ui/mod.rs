@@ -3,6 +3,7 @@
 pub use crate::DecodedTexture;
 use benilla_ui::script::BlendMode;
 pub mod gpu;
+pub mod portraits;
 pub use gpu::RenderData;
 mod pose;
 pub mod source_models;

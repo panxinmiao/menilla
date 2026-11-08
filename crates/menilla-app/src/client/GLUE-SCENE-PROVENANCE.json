@@ -16,10 +16,10 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/glue_scene.rs": "c9633ad585c1b1aa568e73c227162ff4369eb1fa25a2d8621a5c7012b5eae134",
-    "crates/menilla-assets/src/ui/mod.rs": "7afa41541e3db1024714f2ed2b07a2e1d047a04e804b18664239a2296c84c8d9",
-    "crates/menilla-assets/src/ui/gpu.rs": "2c898f5f60d7e410e9f4e3ce53599b2f4446f2e1cbcf6b4ad7ca2471d68d9dff",
-    "crates/menilla-world/src/ui/draw.rs": "d72f338a40de8bbbdadbda0b7cabc14366602d194f2bafb7c1f3938946c02836",
-    "crates/menilla-world/src/ui/gpu.rs": "bfa434991005bf33ab49be45f3f8b8d67368d6c46cf4803ce9d70b0717fe6fa6",
+    "crates/menilla-assets/src/ui/mod.rs": "340423ea50e5038c77306e0ab93c7b0b2806d018edc7e991873eaacb01a6cbf5",
+    "crates/menilla-assets/src/ui/gpu.rs": "5150119a8160a2ecf997befac6d0eab5cc9e65444ed088100509a28c7e8493a6",
+    "crates/menilla-world/src/ui/draw.rs": "61e8896c8675df01e2ef22444feb03ee46868acc9f01ba3b4c4e2a8b5c5dc0ac",
+    "crates/menilla-world/src/ui/gpu.rs": "432a2bc72525060cfa4aa1bd78207e59d55e2a94652472ed88c78490e073cc58",
     "crates/menilla-world/src/runtime/actor_pose/offworld.rs": "7431e47ba9a80e0b4d40f02aba172c4538e4db056b2a50d535799cb7a7732226",
     "crates/benilla-formats/src/models/records.rs": "05915ff5f957a080647afb7cc056e844a614b70fce0a559e50add07939a18151"
   },
@@ -84,5 +84,16 @@
       "crates/menilla-world/src/ui/draw.rs"
     ],
     "note": "Current P10 adapter digests; historical test counts retain their original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/ui/gpu.rs",
+      "crates/menilla-assets/src/ui/mod.rs",
+      "crates/menilla-world/src/ui/draw.rs",
+      "crates/menilla-world/src/ui/gpu.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

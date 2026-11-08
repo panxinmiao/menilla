@@ -13,13 +13,13 @@
     "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_text_input.rs": "03c109c1f8dfa1ec6ffd0c41ac04d1576a348ce183010665b6542220bb20da54",
-    "crates/menilla-app/src/native/combat_text.rs": "941468b50124a45d2272db2867cb6cdda3fd598faf016762a1a4f3f8f8f7865e",
-    "crates/menilla-app/src/native/tests.rs": "0d0d2e3d4d2e8c72ea8716fb456cd3f3fed8258f79cc347e1136c939bed57153",
+    "crates/menilla-app/src/client/combat_text_input.rs": "a4c0f5283f407cd2ea8a29c1279d3048190e192fcd51d368fa1dc376ceaf0d62",
+    "crates/menilla-app/src/native/combat_text.rs": "451e93e0133dbbec31fde989e657d3f4c687659db65bd65296bd87d311fb59fa",
+    "crates/menilla-app/src/native/tests.rs": "d046d8756bd9e377417e6359422c66efed6e7c199582a890719be33adf7e7a75",
     "crates/menilla-app/src/native/tests/combat_text.rs": "bad49406c1923d305dbc4545300c08b586cd2c2d34e723034ef9d7b05170d4a7",
-    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
-    "crates/menilla-world/src/presentation/combat_text/mod.rs": "f69984b375635842ef0336919fe27311e71a60f4bd23391cde7b5f04816c0087",
-    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96"
+    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
+    "crates/menilla-world/src/presentation/combat_text/mod.rs": "e14c63d10e9ab56457fe359de310e61faaf7734d61762c2d5ef10598fed796ca",
+    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8"
   },
   "contracts": {
     "producers": "SpellDamageLog, damage-only periodic ticks, DamageShield reversed roles, nonextended SpellLogMiss, speed-zero SpellGo inline misses/reflect outcomes, XP exception, real swing impact displayed verdict, real missile arrival. Heal/energize/leech/exploration do not acquire invented floating numbers.",
@@ -56,5 +56,18 @@
       "crates/menilla-app/src/native/tests.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_text_input.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/combat_text.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-world/src/presentation/combat_text/mod.rs",
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

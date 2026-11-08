@@ -1,25 +1,24 @@
 //! Independent source-light model views, extracted from frozen source_preview,
 //! unit_portrait and character_preview without WowPackage or gameplay state.
 use crate::environment::ffx::{
-    self,
+    self, FfxExit, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
     graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
-    FfxExit, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
 };
 use anyhow::Result;
 use menilla_assets::{
+    PublishedModel, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{pack_model_core_rows, prop_probe_coeffs, ModelLightHeader},
+    model_lighting::{ModelLightHeader, pack_model_core_rows, prop_probe_coeffs},
     source_light_gpu::SourceLightPublisher,
     surface_material::WowSurfaceMaterial,
-    PublishedModel, SharedSceneClock,
 };
 use myth::{
     prelude::*,
     renderer::{
+        Renderer,
         graph::core::{GraphBlackboard, HookStage, RdgAttemptOutcome},
         renderer::FrameTime,
         view::ViewInstance,
-        Renderer,
     },
     resources::{AntiAliasingMode, Input},
 };
@@ -100,11 +99,23 @@ pub struct ActorPreview {
     authored_camera: bool,
     portrait_output: Option<PortraitOutputStamp>,
     portrait_reuses: u64,
+    source_portrait: bool,
+    portrait_settling: u32,
 }
 impl ActorPreview {
     /// A stable output target, also before the first streamed model is ready.
     pub fn empty(engine: &Engine, kind: PreviewKind) -> Result<Self> {
-        let (w, h) = if kind == PreviewKind::UnitPortrait {
+        Self::empty_sized(engine, kind, false)
+    }
+    /// Native source booths use 631's 256-square stills. Existing viewer/model
+    /// preview targets retain their independent dimensions and framing profile.
+    pub fn source_portrait(engine: &Engine) -> Result<Self> {
+        Self::empty_sized(engine, PreviewKind::UnitPortrait, true)
+    }
+    fn empty_sized(engine: &Engine, kind: PreviewKind, source_portrait: bool) -> Result<Self> {
+        let (w, h) = if source_portrait {
+            (256, 256)
+        } else if kind == PreviewKind::UnitPortrait {
             (128, 128)
         } else {
             (832, 640)
@@ -165,6 +176,8 @@ impl ActorPreview {
             authored_camera: false,
             portrait_output: None,
             portrait_reuses: 0,
+            source_portrait,
+            portrait_settling: 0,
         })
     }
     /// Reuse the actual published actor, textures and per-view light domain.
@@ -194,7 +207,21 @@ impl ActorPreview {
         let Some(prefab) = engine.assets.prefabs.get(model.handle) else {
             return Ok(false);
         };
-        let (mut camera, camera_world, authored) = framing(model, portrait, self.kind);
+        let (mut camera, camera_world, authored) = if self.source_portrait {
+            let anchors = decoded
+                .as_ref()
+                .and_then(|d| d.source_info.as_ref())
+                .and_then(|i| i.portrait.as_ref())
+                .ok_or_else(|| anyhow::anyhow!("source portrait framing not resident"))?;
+            let (fov, near, world) = anchors.frame();
+            (
+                Camera::new_perspective(fov.to_degrees(), 1., near),
+                world,
+                anchors.camera.is_some(),
+            )
+        } else {
+            framing(model, portrait, self.kind)
+        };
         camera.set_aa_mode(AntiAliasingMode::fxaa());
         camera.update_view_projection(&camera_world);
         let root = self.scene.instantiate(prefab.as_ref());
@@ -255,6 +282,7 @@ impl ActorPreview {
         }
         self.model = Some(model.clone());
         self.portrait_output = None;
+        self.portrait_settling = if self.source_portrait { 4 } else { 0 };
         self.framing_dirty = self.kind == PreviewKind::CharacterPane && decoded.is_some();
         self.decoded = decoded;
         self.material_clock = clock;
@@ -277,6 +305,9 @@ impl ActorPreview {
     }
     pub fn set_context(&mut self, context: PreviewContext) {
         self.context = context;
+    }
+    pub fn settled(&self) -> bool {
+        self.ready() && self.portrait_settling == 0 && self.portrait_output.is_some()
     }
     pub fn ready(&self) -> bool {
         self.root.is_some() && self.frame > 0
@@ -311,7 +342,10 @@ impl ActorPreview {
             dither: false,
         });
         let portrait_output = self.portrait_output_stamp(engine, facing, frame);
-        if portrait_output.is_some() && portrait_output == self.portrait_output {
+        if self.portrait_settling == 0
+            && portrait_output.is_some()
+            && portrait_output == self.portrait_output
+        {
             self.portrait_reuses += 1;
             return Ok(());
         }
@@ -432,6 +466,7 @@ impl ActorPreview {
             && portrait_output == self.portrait_output_stamp(engine, facing, frame)
         {
             self.portrait_output = portrait_output;
+            self.portrait_settling = self.portrait_settling.saturating_sub(1);
         }
         Ok(())
     }
@@ -675,3 +710,7 @@ pub fn frame_preview_points(points: &[Vec3]) -> Option<Affine3A> {
         Mat4::look_at_rh(target - Vec3::Z * distance, target, Vec3::Y).inverse(),
     ))
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "portrait_gpu_tests.rs"]
+mod portrait_gpu_tests;

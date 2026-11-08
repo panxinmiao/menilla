@@ -22,6 +22,7 @@ impl<H: UiHost> StockUi<H> {
             self.draws.extend_from_slice(&self.world_text);
         }
         self.model_requests.clear();
+        self.portrait_requests.clear();
         self.minimap_draws.clear();
         self.pointer_regions.clear();
         self.character_rect = None;
@@ -150,13 +151,10 @@ impl<H: UiHost> StockUi<H> {
                 ..
             } => {
                 let texture = if let Some(unit) = portrait_unit {
-                    if unit == "target" {
-                        (self.render.has_target_portrait() && self.target_portrait_ready)
-                            .then_some(TARGET_PORTRAIT_TEXTURE)
-                    } else {
-                        (self.render.has_player_portrait() && self.player_portrait_ready)
-                            .then_some(PLAYER_PORTRAIT_TEXTURE)
+                    if !self.portrait_requests.contains(&unit) {
+                        self.portrait_requests.push(unit.clone());
                     }
+                    self.portrait_texture(&unit, wrap)
                 } else {
                     path.as_ref()
                         .and_then(|p| {

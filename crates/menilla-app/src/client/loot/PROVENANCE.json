@@ -33,17 +33,17 @@
     "crates/menilla-app/src/client/loot/live.rs": "c99d9a7247e299718932c1d88cf268293edc9e93188e62dedc335679dba5e2a0",
     "crates/menilla-app/src/client/loot/push.rs": "5232bd9bf2b447c251ec6338f38ca753b36c345852f7deace12ab90079847465",
     "crates/menilla-app/src/client/loot/tests.rs": "613bb7f69cdd4dfd351078299d41e3e11fbd071c6cd049361ea3590af77f06be",
-    "crates/menilla-app/src/client/selection_host.rs": "aba485cf98e4086efb1fdf538994a39e8be6f6cbc6d1926d414d3f0bcd39a280",
+    "crates/menilla-app/src/client/selection_host.rs": "ae2b127d302805068982ba266152f4a658626756a780ffc20efcd63cbb25f73d",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
-    "crates/menilla-app/src/client/world_input.rs": "19d3351c586719f6fc715168b8841dffdf5ca7fd9894eb9481c4a27e4a3cdcca",
+    "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/aura_host.rs": "2aaebfab1657b1d1858bd3779693af246d63e9165913a844a394a1818da9a39a",
-    "crates/menilla-app/src/client/combat_presentation.rs": "72138257be6baf8cdaf77863d3d1cc9d3c824ef03a80b1ba36eb65ed80e1807a",
-    "crates/menilla-assets/src/source_creature_animation/driver.rs": "cfa914850d9aca55a8e9747d44d20ff0487b2080fb2fc4fc0eae546ecb476bc8",
-    "crates/menilla-assets/src/source_creature_animation/tests.rs": "c6160958a087de9a1c2d549cbd468130a3f20355d7081df304b26eb4ab6076af",
+    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
+    "crates/menilla-assets/src/source_creature_animation/driver.rs": "59a6a023ab278643f16983512c35f459625938dba293d5bef3314ba7815fc7d0",
+    "crates/menilla-assets/src/source_creature_animation/tests.rs": "76135bff3c65fcb16a0cdbc46792050b9dc441bbf9a3b821f8e2a8deb6fa0364",
     "crates/menilla-assets/src/source_creature_animation/wound_contract.rs": "3efe7010aafcbd46d3a562eb02a87549cfc92d135b51b16c6fe026c801807482",
-    "crates/menilla-world/src/runtime/source_creature_animation.rs": "46423eae89e92df68cb528d99d5eb9a2f125f4d7a384d5312bd283cd2f80878f",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "9aaf3dea9096019268cd9201b725903633110bb400c9f36e528df249c73c8aeb",
-    "crates/menilla-world/src/presentation/actors/world.rs": "36be6f9cf3093ce1c39a911e7af9ceb124aeb82ead98b175d2338c7647dc069f"
+    "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "2ec937a63886c2749ec144219f83eff606dd0a450f7ec81b4a69065c8e617990",
+    "crates/menilla-world/src/presentation/actors/world.rs": "2c27983753d845941c4b9e60952e7413474249590a99d5d4dec6096877a820dd"
   },
   "contracts": [
     "ObjectWorld exclusively owns descriptors, poses, object allocations and mover state. The right-click consumes its press ObjectRef and latched attack-fork; release performs no replacement pick. Allocation reuse declines the stale record. Actual canonical centres and combat reaches, not pick distances, decide CanLootNow.",
@@ -115,5 +115,20 @@
       "crates/menilla-world/src/presentation/actors/world.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/selection_host.rs",
+      "crates/menilla-app/src/client/world_input.rs",
+      "crates/menilla-assets/src/source_creature_animation/driver.rs",
+      "crates/menilla-assets/src/source_creature_animation/tests.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/runtime/source_creature_animation.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

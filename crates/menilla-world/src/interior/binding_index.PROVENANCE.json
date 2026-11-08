@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "904bc6406008f0fb69bd55ec4f85021882e5a9e1",
+  "scope": "Myth adapter lookup for actual model publication roots; source classification, lighting, clocks, gates and Vec publication order unchanged.",
+  "mechanism": [
+    "WorldRooms owns one NodeHandle generation key to Vec index side table. Registration appends to the existing Vec once; repeated bind/admission/doodad/body/pose lookups address that same binding through the side table.",
+    "Redress keeps its existing binding and source publication position. Actual root removal compacts the Vec in original order and rebuilds indices only when its size changes. No sampler, shader, light state or gate state is rebuilt.",
+    "Scene node generations remain part of the key. A stale root handle cannot address a new node that reuses its storage slot."
+  ],
+  "validation": {
+    "rustfmt": "passed",
+    "cpu_contract": "interior::binding_index_tests::root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_state",
+    "root_runs_required": [
+      "world CPU and existing installed visibility/GPU parity fixture",
+      "actual native cold-load timing before any performance benefit claim"
+    ]
+  },
+  "performance_evidence": {
+    "status": "structural_diagnosis_only",
+    "old_path": "Each MODD root incurred four growing bindings Vec searches during material registration, placement/group enrichment and doodad binding. The side lookup removes these repeated linear root searches.",
+    "no_measured_speedup_claim": true
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  }
+}

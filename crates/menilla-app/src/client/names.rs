@@ -19,12 +19,12 @@ use std::collections::HashMap;
 use crossbeam_channel::Sender;
 use log::debug;
 
+use benilla_protocol::SessionEvent;
 use benilla_protocol::guid;
 use benilla_protocol::messages::ObjectFields;
-use benilla_protocol::SessionEvent;
 
 use super::query_cache::{Ask, QueryCache};
-use menilla_session::{world::ObjectWorld, ClientCommand};
+use menilla_session::{ClientCommand, world::ObjectWorld};
 
 pub(crate) mod creature_type;
 pub(crate) mod live;
@@ -84,6 +84,8 @@ pub(crate) struct NameCache {
 pub(crate) enum NameCallback {
     /// The corpse plate's owner (`0x52af77` with `CGTooltip::OnCorpseOwnerName` `0x52afe0`).
     CorpsePlate,
+    /// An unheld portrait registered 0x51a100; only a found answer marks it.
+    Portrait,
     /// `UnitName` on a guid it holds no unit for, once the party pet record misses too
     /// (`0x5171d7`-`0x5171f5`), with `0x517290`: on a found name, `NotifyUnitNameUpdate`
     /// (`0x491a00`) over the guid, held or not.
@@ -451,6 +453,7 @@ impl NameCache {
 /// owner remains an explicit unbound debt rather than a completed callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NameDebt {
+    PortraitLanded { guid: u64 },
     BattlefieldAnswered { guid: u64 },
     DialogsAnswered { guid: u64 },
     TradeAnswered { guid: u64 },
@@ -568,6 +571,9 @@ impl NameCache {
                 for callback in callbacks.into_iter().filter(|_| found) {
                     match callback {
                         NameCallback::CorpsePlate => debt.push(NameDebt::CorpsePlate),
+                        NameCallback::Portrait => {
+                            debt.push(NameDebt::PortraitLanded { guid: *guid })
+                        }
                         NameCallback::UnitName if holds(objects, *guid) => {
                             debt.extend(name_update(*guid));
                         }

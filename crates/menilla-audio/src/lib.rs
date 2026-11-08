@@ -831,6 +831,19 @@ impl AudioEngine {
             .is_some_and(|v| !v.stopping && v.handle.state() != PlaybackState::Stopped)
     }
 
+    /// Whether the real backend voice still exists, including an authored stop
+    /// fade. A source owner holding its handle through Stopping must not use
+    /// is_playing, which deliberately reports logical playback admission.
+    pub fn voice_active(&self, id: VoiceId) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(remote) = self.remote.as_ref() {
+            return remote.voice_active(id);
+        }
+        self.voices
+            .get(&id)
+            .is_some_and(|v| v.handle.state() != PlaybackState::Stopped)
+    }
+
     /// Subscribe while a stream handle is live. The watch survives removal of
     /// that voice, and unrelated voices cannot evict its failure receipt.
     pub fn voice_failure_watch(&self, id: VoiceId) -> Option<VoiceFailureWatch> {

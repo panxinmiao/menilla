@@ -47,14 +47,14 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "7a5d29d074fce2bd0e91eaf089a2493ce29ef2228be4f685a9368bb53e2d144c",
-    "crates/menilla-app/src/native/cover.rs": "1059e1c455a69410a6f83dc09b3dc835ec5abd9506d7c8e6e2414c90c30b2dc0",
-    "crates/menilla-app/src/native/objects.rs": "32f33440aa504380c0e9c583bdfc614cab3a3a25c2fef45b415be07e25e7d7eb",
+    "crates/menilla-app/src/native/mod.rs": "fcb16cf481017dc3b601d4d9f85c9f5893fda5046039774c33a9a6b4f6944686",
+    "crates/menilla-app/src/native/cover.rs": "4bd90153acf83221525961527b8d4b8119038a92434e0e759b59bb6cafe2c783",
+    "crates/menilla-app/src/native/objects.rs": "9869b34b5bbb4bcecdd5aae4743b8ce176e24a676e6c2de4c8863f6e4eb330ae",
     "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/tests.rs": "0d0d2e3d4d2e8c72ea8716fb456cd3f3fed8258f79cc347e1136c939bed57153",
+    "crates/menilla-app/src/native/tests.rs": "d046d8756bd9e377417e6359422c66efed6e7c199582a890719be33adf7e7a75",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
-    "crates/menilla-world/src/ui/mod.rs": "26f3c35f4e13c7ab2d3ee62725deef490a40466045157305a8888ed1d110464e",
-    "crates/menilla-app/src/client/mod.rs": "ef79ecf1ec44e41296b6e83e8b3fac8a8362da98a8aba2193bb88ca7bca3fb96",
+    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
+    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
     "crates/menilla-app/src/client/tests.rs": "96e6fddbd047fbfd4bcfb39c47ecb974fcd03ac02a305e807882d85db7efba73",
     "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
@@ -205,5 +205,18 @@
       "crates/menilla-app/src/native/tests.rs"
     ],
     "note": "Current P11 digests; historical acceptance retains its original scope."
+  },
+  "p12_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P12-LIFECYCLE-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/cover.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/objects.rs",
+      "crates/menilla-app/src/native/tests.rs",
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Current composition digests; earlier acceptance scopes are unchanged."
   }
 }

@@ -20,11 +20,11 @@ mod terrain;
 pub mod visibility;
 use column_grid::ColumnGrid;
 pub use frustum::{Aabb, Frustum};
-pub use runtime::{GroundHit, SourceGroundQuery};
 pub use runtime::{AudioEnvironmentFrame, UnitSurface, WmoInteriorKeys};
 pub use runtime::{CameraQuery, CameraVerdict, InteriorClaim, PlacementPvs, PreparedEnvironment};
+pub use runtime::{GroundHit, SourceGroundQuery};
 use seed::dominant_axes;
-pub use seed::{down_ray_seeds, down_ray_seeds_scored, floor_z_at, DownRaySeeds};
+pub use seed::{DownRaySeeds, down_ray_seeds, down_ray_seeds_scored, floor_z_at};
 
 fn wow_to_render(p: [f32; 3]) -> Vec3 {
     Vec3::new(-p[1], p[2], -p[0])

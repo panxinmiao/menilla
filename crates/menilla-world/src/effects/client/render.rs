@@ -30,7 +30,7 @@ mod routing_tests;
 impl ClientSpellEffects {
     pub(super) fn draw(
         &mut self,
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         now: f64,
         dt: f32,
         routing: Option<&kernel::routing::RoutingFrame<'_>>,
@@ -53,6 +53,9 @@ impl ClientSpellEffects {
             }
             let mut structural_visible = true;
             if let Some(actor) = actor {
+                if !actor.has_body {
+                    continue;
+                }
                 let Some(parent) = actor.parent else { continue };
                 inst.alpha = parent.alpha;
                 structural_visible =
@@ -331,6 +334,20 @@ impl crate::WorldView {
         dt: f32,
     ) -> Result<()> {
         use menilla_assets::source_attachments::Endpoint;
+        // Absolute fallback positions also belong to the captured actual Entity,
+        // including a retained body whose canonical UnitToken has been removed.
+        let sampled_units: Vec<_> = units
+            .iter()
+            .filter_map(|unit| {
+                let entity = unit.owner.entity?;
+                let transform = self.client_actor_entity_world(engine, entity)?;
+                let mut unit = unit.clone();
+                unit.position_wow =
+                    menilla_assets::myth_to_wow(Vec3::from(transform.translation) + self.origin);
+                Some(unit)
+            })
+            .collect();
+        let units = sampled_units.as_slice();
         runtime.origin = self.origin;
         let mut tags = runtime.requested_tags();
         for u in units {
@@ -343,14 +360,45 @@ impl crate::WorldView {
         let policies: BTreeMap<_, _> = self.rooms.effect_policies().into_iter().collect();
         let wanted = runtime.requested_owners(units);
         for unit in units.iter().filter(|u| wanted.contains(&u.owner)) {
-            let Some(base) = self.client_spell_actor_frame(
+            let Some(entity) = unit.owner.entity else {
+                continue;
+            };
+            let Some(base) = self.client_spell_entity_frame(
                 engine,
-                unit.owner.guid,
+                entity,
                 &mut runtime.endpoints,
                 Endpoint::Base,
                 &policies,
             )?
             else {
+                let Some(world) = self
+                    .client_actor_entity_world(engine, entity)
+                    .map(Mat4::from)
+                else {
+                    continue;
+                };
+                let point = world.w_axis.truncate();
+                // 631 AttachPosQuery requires only GlobalTransform. This base
+                // can steer a missile/chain while an actual M2 is pending; it
+                // is never advertised as a model attachment for effect draws.
+                actors.insert(
+                    unit.owner,
+                    ActorFrame {
+                        has_body: false,
+                        root: entity,
+                        world,
+                        parent: None,
+                        attachments: Default::default(),
+                        launch: point,
+                        chain_caster: point,
+                        chain_targets: tags.iter().map(|&tag| (tag, point)).collect(),
+                        release: crate::runtime::actor_pose::MissileReleaseFrame {
+                            owner: Some(entity),
+                            ..Default::default()
+                        },
+                        defense_spans: [None; 2],
+                    },
+                );
                 continue;
             };
             let mut attachments = BTreeMap::new();
@@ -358,9 +406,9 @@ impl crate::WorldView {
                 if *tag == benilla_formats::WORLD_EFFECT_TAG {
                     continue;
                 }
-                if let Some(a) = self.client_spell_actor_frame(
+                if let Some(a) = self.client_spell_entity_frame(
                     engine,
-                    unit.owner.guid,
+                    entity,
                     &mut runtime.endpoints,
                     Endpoint::Spell(*tag),
                     &policies,
@@ -369,9 +417,9 @@ impl crate::WorldView {
                 }
             }
             let launch = self
-                .client_spell_actor_frame(
+                .client_spell_entity_frame(
                     engine,
-                    unit.owner.guid,
+                    entity,
                     &mut runtime.endpoints,
                     Endpoint::MissileLaunch,
                     &policies,
@@ -380,9 +428,9 @@ impl crate::WorldView {
                     f.attachment.w_axis.truncate()
                 });
             let chain_caster = self
-                .client_spell_actor_frame(
+                .client_spell_entity_frame(
                     engine,
-                    unit.owner.guid,
+                    entity,
                     &mut runtime.endpoints,
                     Endpoint::ChainCaster,
                     &policies,
@@ -392,9 +440,9 @@ impl crate::WorldView {
                 });
             let mut chain_targets = BTreeMap::new();
             for &tag in &tags {
-                if let Some(f) = self.client_spell_actor_frame(
+                if let Some(f) = self.client_spell_entity_frame(
                     engine,
-                    unit.owner.guid,
+                    entity,
                     &mut runtime.endpoints,
                     Endpoint::ChainTarget(Some(tag)),
                     &policies,
@@ -403,12 +451,13 @@ impl crate::WorldView {
                 }
             }
             let mut release = self
-                .take_client_spell_release(engine, unit.owner.guid)
+                .take_client_spell_entity_release(engine, entity)
                 .unwrap_or(base.release);
             release.fallback = Some(launch);
             actors.insert(
                 unit.owner,
                 ActorFrame {
+                    has_body: true,
                     root: base.root,
                     world: base.world,
                     parent: base.parent,

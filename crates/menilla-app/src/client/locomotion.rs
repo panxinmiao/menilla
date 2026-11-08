@@ -2,6 +2,16 @@
 use super::NativeSession;
 use menilla_world::presentation::actors::ActorFacingFrame;
 impl NativeSession {
+    /// Reflect the actual visual phase into the existing canonical source
+    /// NetEntity word, so its subsequent Kept snapshot preserves that row.
+    pub(crate) fn commit_actor_displays(&self, world: &menilla_world::WorldView) {
+        let mut shared = self.shared.borrow_mut();
+        for (owner, display) in world.client_actor_committed_displays() {
+            shared
+                .objects
+                .commit_source_display(owner.guid, owner.allocation, display);
+        }
+    }
     pub(crate) fn actor_facing_frame(&self, guid: u64) -> Option<ActorFacingFrame> {
         let shared = self.shared.borrow();
         let record = shared.objects.object(guid)?;

@@ -2,8 +2,9 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 //! Commands carry actual source identities/DBC rows. No gameplay clock or damage is owned here.
 use super::{
+    FxFrame, FxTexture,
     host::{EffectHost, ParentFrame},
-    kernel, lighting, pose, FxFrame, FxTexture,
+    kernel, lighting, pose,
 };
 use anyhow::Result;
 use benilla_formats::Chain;
@@ -14,7 +15,7 @@ use menilla_assets::spell_visual::{
 use myth::prelude::*;
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::{mpsc, Arc},
+    sync::{Arc, mpsc},
 };
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod arrival_tests;
@@ -22,6 +23,8 @@ mod arrival_tests;
 mod chains;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dynamic;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod entity_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
 #[cfg(not(target_arch = "wasm32"))]
@@ -38,6 +41,39 @@ pub struct Owner {
     pub guid: u64,
     pub allocation: u64,
 }
+/// An actual render incarnation. Logical object allocations may own several
+/// render entities during fade/reactivation; the Scene handle keeps them distinct.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct RenderOwner {
+    pub owner: Owner,
+    pub entity: Option<NodeHandle>,
+}
+impl Owner {
+    pub const fn at_entity(self, entity: NodeHandle) -> RenderOwner {
+        RenderOwner {
+            owner: self,
+            entity: Some(entity),
+        }
+    }
+    /// Unbound adapter for independent presentation kernels without a Scene.
+    pub const fn unbound(self) -> RenderOwner {
+        RenderOwner {
+            owner: self,
+            entity: None,
+        }
+    }
+}
+impl RenderOwner {
+    pub const fn logical(self) -> Owner {
+        self.owner
+    }
+}
+impl std::ops::Deref for RenderOwner {
+    type Target = Owner;
+    fn deref(&self) -> &Owner {
+        &self.owner
+    }
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Class {
     Hold,
@@ -52,15 +88,17 @@ pub struct DrawGroup {
 }
 #[derive(Clone)]
 pub struct Unit {
-    pub owner: Owner,
+    pub owner: RenderOwner,
     pub dead: bool,
     pub position_wow: [f32; 3],
     pub auras: Vec<Arc<SpellVisualDefinition>>,
     pub channel: u32,
-    pub channel_object: Option<Owner>,
+    pub channel_object: Option<RenderOwner>,
     pub channel_visual: Option<Arc<SpellVisualDefinition>>,
 }
 pub struct ActorFrame {
+    /// False for a real source Entity base whose M2 is not attached yet.
+    pub has_body: bool,
     pub root: NodeHandle,
     pub world: Mat4,
     pub parent: Option<ParentFrame>,
@@ -74,21 +112,21 @@ pub struct ActorFrame {
 #[derive(Clone)]
 pub struct Go {
     pub at: Option<u64>,
-    pub caster: Option<Owner>,
+    pub caster: Option<RenderOwner>,
     pub definition: Arc<SpellVisualDefinition>,
     pub harmful: bool,
     pub target_mask: u32,
     pub source: Option<[f32; 3]>,
     pub dest: Option<[f32; 3]>,
-    pub hits: Vec<Owner>,
-    pub misses: Vec<(Owner, u8, u8)>,
+    pub hits: Vec<RenderOwner>,
+    pub misses: Vec<(RenderOwner, u8, u8)>,
     pub ammo_path: Option<String>,
     pub ammo_present: bool,
 }
 #[derive(Clone)]
 pub enum Command {
     Kit {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: KitDefinition,
         persistent: bool,
@@ -99,34 +137,53 @@ pub enum Command {
     /// DisplaySwapped's next-frame tail, after every packet/cut. Its early
     /// channels run on the actual pre-visuals driver, not a replacement driver.
     MorphReplay {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: KitDefinition,
     },
     Reap {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         force: bool,
         class: Class,
+        at: Option<u64>,
     },
-    Release(Owner),
+    /// Direct source AddEffect; no kit animation, sound, shake or CharProc.
+    LootSparkle {
+        owner: RenderOwner,
+        effect: u32,
+        path: String,
+        unit: bool,
+        at: Option<u64>,
+    },
+    LootReap {
+        owner: RenderOwner,
+        at: Option<u64>,
+    },
+    Release(RenderOwner),
+    /// Packet release closes this entity's current links. The actual entity
+    /// can still receive a future missile/arrival until its fade is destroyed.
+    EntityRelease {
+        owner: RenderOwner,
+        at: Option<u64>,
+    },
     ReleaseGuid {
         guid: u64,
         allocation: Option<u64>,
         at: Option<u64>,
     },
     Rebuild {
-        owner: Owner,
+        owner: RenderOwner,
         at: Option<u64>,
     },
     StopSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: Option<u32>,
         at: Option<u64>,
     },
     /// Source channel-poll cuts have at=None and follow prior Impact events.
     ChannelCut {
-        owner: Owner,
+        owner: RenderOwner,
         stop_spell: Option<u32>,
         reap_spell: Option<u32>,
     },
@@ -138,12 +195,12 @@ pub enum Command {
         placement: Mat4,
     },
     AuraStamp {
-        owner: Owner,
+        owner: RenderOwner,
         at: u64,
     },
     ChainHops {
-        caster: Owner,
-        targets: Vec<Owner>,
+        caster: RenderOwner,
+        targets: Vec<RenderOwner>,
     },
 }
 #[derive(Clone, Debug)]
@@ -157,7 +214,7 @@ pub enum KitSoundProducer {
 pub enum Consequence {
     /// The previous visuals tick's CastEvent is routed before current packets.
     ArrivalSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
     },
@@ -166,12 +223,12 @@ pub enum Consequence {
         kit: u32,
     },
     PriorAnimation {
-        owner: Owner,
+        owner: RenderOwner,
         intent: menilla_assets::spell_visual::AnimationIntent,
     },
     KitSound {
         producer: KitSoundProducer,
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
         hold: bool,
@@ -180,37 +237,37 @@ pub enum Consequence {
     /// Creature animation produces this before the current visuals rebuild's
     /// sound release/replay; its missing packet stamp is assigned fresh.
     MorphSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
     },
     RebuiltSound {
-        owner: Owner,
+        owner: RenderOwner,
         at: Option<u64>,
     },
     ReplaySound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
         hold: bool,
         at: Option<u64>,
     },
     ReleaseSound {
-        owner: Owner,
+        owner: RenderOwner,
         at: Option<u64>,
     },
     StopKitSound {
-        owner: Owner,
+        owner: RenderOwner,
         kit: u32,
         at: Option<u64>,
     },
     StopSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: Option<u32>,
         at: Option<u64>,
     },
     ChannelStopSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: Option<u32>,
     },
     ModelSoundEvent {
@@ -221,16 +278,16 @@ pub enum Consequence {
     },
     ModelOwners(Vec<u64>),
     AreaSound {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: u32,
         position: Vec3,
     },
     AreaSoundMove {
-        owner: Owner,
+        owner: RenderOwner,
         position: Vec3,
     },
-    AreaSoundStop(Owner),
+    AreaSoundStop(RenderOwner),
     SoundAt {
         position: Vec3,
         kit: u32,
@@ -248,38 +305,38 @@ pub enum Consequence {
         id: u64,
     },
     Defense {
-        owner: Owner,
+        owner: RenderOwner,
         victim_state: u32,
     },
     Shake {
-        owner: Option<Owner>,
+        owner: Option<RenderOwner>,
         position: Option<Vec3>,
         group: u32,
     },
     Animation {
-        owner: Owner,
+        owner: RenderOwner,
         intent: menilla_assets::spell_visual::AnimationIntent,
     },
-    Wound(Owner),
+    Wound(RenderOwner),
     Miss {
-        caster: Owner,
-        target: Owner,
+        caster: RenderOwner,
+        target: RenderOwner,
         spell: u32,
         code: u8,
     },
     AuraBodyBegin {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         procs: Vec<benilla_formats::CharProc>,
         animation: Option<u16>,
     },
     AuraBodyReap {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
     },
-    BodyRelease(Owner),
+    BodyRelease(RenderOwner),
     UnboundCharProc {
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kind: i32,
     },
@@ -355,7 +412,7 @@ impl Loader {
 #[cfg(not(target_arch = "wasm32"))]
 struct Instance {
     serial: u64,
-    owner: Option<Owner>,
+    owner: Option<RenderOwner>,
     body_root: Option<NodeHandle>,
     spell: u32,
     binding: EffectBinding,
@@ -404,32 +461,32 @@ pub struct ClientSpellEffects {
     decoded: BTreeMap<String, Prepared>,
     bank_dirty: bool,
     chains: chains::Chains,
-    trails: super::weapon_trail::WeaponTrailRuntime<Owner>,
-    trail_frames: Vec<super::weapon_trail::UnitFrame<Owner>>,
+    trails: super::weapon_trail::WeaponTrailRuntime<RenderOwner>,
+    trail_frames: Vec<super::weapon_trail::UnitFrame<RenderOwner>>,
     equipment: BTreeMap<NodeHandle, crate::runtime::source_equipment::EquipmentHandle>,
     trail_serial: Option<u64>,
     dynamic: dynamic::DynamicBindings,
     dynamic_frames: Vec<dynamic::DynamicFrame>,
     dynamic_level: Option<i32>,
-    dynamic_models: BTreeMap<Owner, u64>,
+    dynamic_models: BTreeMap<RenderOwner, u64>,
     failed: BTreeSet<String>,
     pending: Vec<Command>,
     instances: Vec<Instance>,
     pub(crate) endpoints: BTreeMap<String, menilla_assets::source_attachments::SourceEndpoints>,
-    auras: super::aura_state::AuraState<Owner>,
-    aura_edges: Vec<super::aura_state::AuraEvent<Owner>>,
-    aura_stamps: BTreeMap<Owner, u64>,
+    auras: super::aura_state::AuraState<RenderOwner>,
+    aura_edges: Vec<super::aura_state::AuraEvent<RenderOwner>>,
+    aura_stamps: BTreeMap<RenderOwner, u64>,
     prepared: bool,
     inline_prepared: BTreeSet<usize>,
     arrivals: Vec<routing::Arrival>,
     arrival_tail: Vec<routing::Arrival>,
-    aura_sounds: BTreeMap<(Owner, u32), u32>,
-    release: BTreeMap<Owner, super::release::ReleaseQueue<routing::Volley>>,
+    aura_sounds: BTreeMap<(RenderOwner, u32), u32>,
+    release: BTreeMap<RenderOwner, super::release::ReleaseQueue<routing::Volley>>,
     flights: super::missile::Runtime<routing::Impact>,
     flight_models: BTreeMap<u64, u64>,
     flight_serial: u64,
-    flight_inputs: BTreeMap<u64, (Owner, Option<Owner>)>,
-    reactions: BTreeMap<u64, (Owner, f32, u32)>,
+    flight_inputs: BTreeMap<u64, (RenderOwner, Option<RenderOwner>)>,
+    reactions: BTreeMap<u64, (RenderOwner, f32, u32)>,
     consequences: Vec<Consequence>,
     births: u64,
     drawn: usize,
@@ -446,7 +503,7 @@ fn key(path: &str) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 impl ClientSpellEffects {
     pub fn queue(&mut self, command: Command) {
-        let released = |owner: Owner| match &command {
+        let released = |owner: RenderOwner| match &command {
             Command::Release(o) => owner == *o,
             Command::ReleaseGuid {
                 guid, allocation, ..
@@ -506,14 +563,14 @@ impl ClientSpellEffects {
     pub fn take_consequences(&mut self) -> Vec<Consequence> {
         std::mem::take(&mut self.consequences)
     }
-    pub fn before_display_rebuild(&mut self, owner: Owner, actual_start: Option<u64>) {
+    pub fn before_display_rebuild(&mut self, owner: RenderOwner, actual_start: Option<u64>) {
         self.trails.before_body_rebuild(owner, actual_start);
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"models":self.models.len(),"pending_models":self.requested.len()-self.models.len()-self.texture_ids.len()-self.failed.len(),"instances":self.instances.len(),"draw_groups":self.drawn,"particle_births":self.births,"flights":self.flight_models.len(),"arrival_messages":self.arrivals.len(),"arrival_model_tail":self.arrival_tail.len(),"failed_models":self.failed})
     }
     /// Derived draw evidence from the actual authored instance, not a command receipt.
-    pub fn authored_effect_drawn(&self, owner: Owner, spell: u32, stage: Stage) -> bool {
+    pub fn authored_effect_drawn(&self, owner: RenderOwner, spell: u32, stage: Stage) -> bool {
         self.instances.iter().any(|instance| {
             instance.owner == Some(owner)
                 && instance.spell == spell
@@ -587,7 +644,7 @@ impl ClientSpellEffects {
     }
     fn play(
         &mut self,
-        owner: Owner,
+        owner: RenderOwner,
         spell: u32,
         kit: KitDefinition,
         persistent: bool,
@@ -673,7 +730,7 @@ impl ClientSpellEffects {
     }
     fn spawn(
         &mut self,
-        owner: Option<Owner>,
+        owner: Option<RenderOwner>,
         spell: u32,
         binding: EffectBinding,
         persistent: bool,
@@ -716,7 +773,7 @@ impl ClientSpellEffects {
         });
         serial
     }
-    fn reap(&mut self, owner: Owner, spell: u32, class: Class, force: bool) {
+    fn reap(&mut self, owner: RenderOwner, spell: u32, class: Class, force: bool) {
         for inst in &mut self.instances {
             if inst.owner != Some(owner)
                 || inst.spell != spell
@@ -741,9 +798,64 @@ impl ClientSpellEffects {
             }
         }
     }
+    fn resolve_loot(&mut self, command: Command, now: f64, effects: &super::EffectsRuntime) {
+        const LOOT_KEY: u32 = u32::MAX;
+        match command {
+            Command::LootSparkle {
+                owner,
+                effect,
+                path,
+                unit,
+                ..
+            } => {
+                // Source FxStage::Relive repeats Stand regardless of its loop
+                // bit; Precast is the existing kernel spelling of that clock.
+                // Corpse OneShot retains the authored loop bit. Neither State
+                // nor Hold handover participates in this direct AddEffect.
+                let stage = if unit { Stage::Precast } else { Stage::Impact };
+                let binding = EffectBinding {
+                    stage,
+                    attachment: 0x13,
+                    effect_id: effect,
+                    path,
+                };
+                let host = EffectHost::new(Some(owner), effect, 0x13);
+                for old in &mut self.instances {
+                    if host.replaces(
+                        &EffectHost::new(old.owner, old.binding.effect_id, old.binding.attachment),
+                        old.decay.is_some(),
+                        old.retiring,
+                    ) {
+                        old.retire();
+                    }
+                }
+                self.spawn(
+                    Some(owner),
+                    LOOT_KEY,
+                    binding,
+                    true,
+                    Class::Hold,
+                    false,
+                    now,
+                    effects,
+                    None,
+                );
+            }
+            Command::LootReap { owner, .. } => self.reap(owner, LOOT_KEY, Class::Hold, true),
+            _ => unreachable!("only direct source loot commands enter this lane"),
+        }
+    }
+    fn release_entity(&mut self, owner: RenderOwner, at: Option<u64>) {
+        self.consequences
+            .push(Consequence::ReleaseSound { owner, at });
+        self.instances.retain(|i| i.owner != Some(owner));
+        // The net stage removed Guid, not the Entity's pending missile queue,
+        // trail owner or AuraNodes. Persistent chain cuts precede new plays.
+        self.chains.reap(owner, None);
+    }
     fn rebuild_models(
         &mut self,
-        owner: Owner,
+        owner: RenderOwner,
         heal: bool,
         now: f64,
         effects: &super::EffectsRuntime,
@@ -779,7 +891,7 @@ impl ClientSpellEffects {
             );
         }
     }
-    pub fn requested_owners(&self, units: &[Unit]) -> BTreeSet<Owner> {
+    pub fn requested_owners(&self, units: &[Unit]) -> BTreeSet<RenderOwner> {
         let mut owners: BTreeSet<_> = self.instances.iter().filter_map(|i| i.owner).collect();
         owners.extend(
             self.arrivals
@@ -804,7 +916,10 @@ impl ClientSpellEffects {
                 Command::Kit { owner, .. }
                 | Command::MorphReplay { owner, .. }
                 | Command::Reap { owner, .. }
+                | Command::LootSparkle { owner, .. }
+                | Command::LootReap { owner, .. }
                 | Command::Release(owner)
+                | Command::EntityRelease { owner, .. }
                 | Command::Rebuild { owner, .. }
                 | Command::StopSound { owner, .. } => {
                     owners.insert(*owner);
@@ -826,7 +941,7 @@ impl ClientSpellEffects {
         }
         owners
     }
-    pub fn needs_trail_points(&self, owner: Owner) -> bool {
+    pub fn needs_trail_points(&self, owner: RenderOwner) -> bool {
         self.trails.needs_points(&owner)
             || self.pending.iter().any(|c| match c {
                 Command::Kit { owner: o, kit, .. } | Command::MorphReplay { owner: o, kit, .. } => {
@@ -865,6 +980,9 @@ impl ClientSpellEffects {
                 Command::Kit { kit, .. } | Command::MorphReplay { kit, .. } => {
                     tags.extend(kit.effects.iter().map(|e| e.attachment))
                 }
+                Command::LootSparkle { .. } => {
+                    tags.insert(0x13);
+                }
                 Command::Go(go) => {
                     tags.extend(go.definition.bindings.iter().map(|e| e.attachment));
                     if let Some(t) = go.definition.missile_attach {
@@ -897,6 +1015,10 @@ impl ClientSpellEffects {
         if self.prepared {
             return;
         }
+        self.pending.sort_by_key(|command| {
+            let at = command_at(command);
+            (at.is_none(), at)
+        });
         self.prepared = true;
         self.prepare_arrivals(units, now);
         for (index, command) in self.pending.iter().enumerate() {
@@ -914,6 +1036,7 @@ impl ClientSpellEffects {
                 Command::AuraStamp { owner, at } => {
                     self.aura_stamps.entry(*owner).or_insert(*at);
                 }
+                Command::EntityRelease { .. } => {}
                 Command::Release(owner) => {
                     self.auras.forget_where(|o| o == owner);
                     self.consequences.push(Consequence::BodyRelease(*owner));
@@ -934,10 +1057,13 @@ impl ClientSpellEffects {
                         o.guid == *guid && allocation.is_none_or(|a| a == o.allocation)
                     });
                     if let Some(allocation) = allocation {
-                        old.insert(Owner {
-                            guid: *guid,
-                            allocation: *allocation,
-                        });
+                        old.insert(
+                            (Owner {
+                                guid: *guid,
+                                allocation: *allocation,
+                            })
+                            .unbound(),
+                        );
                     }
                     for owner in old {
                         self.consequences.push(Consequence::BodyRelease(owner));
@@ -1042,7 +1168,7 @@ impl ClientSpellEffects {
         chain: Arc<Chain>,
         effects: &mut super::EffectsRuntime,
         units: &[Unit],
-        actors: &BTreeMap<Owner, ActorFrame>,
+        actors: &BTreeMap<RenderOwner, ActorFrame>,
         now: f64,
         dt: f32,
         routing: Option<&kernel::routing::RoutingFrame<'_>>,
@@ -1077,7 +1203,7 @@ impl ClientSpellEffects {
                 (!explicit.contains(&owner)
                     && actors
                         .get(&owner)
-                        .is_some_and(|a| i.body_root.is_some_and(|r| r != a.root)))
+                        .is_some_and(|a| a.has_body && i.body_root.is_some_and(|r| r != a.root)))
                 .then_some(owner)
             })
             .collect();
@@ -1108,6 +1234,7 @@ impl ClientSpellEffects {
             }
         }
         let mut kit_tail = Vec::new();
+        let mut loot_tail = Vec::new();
         let mut morph_tail = Vec::new();
         for (index, command) in std::mem::take(&mut self.pending).into_iter().enumerate() {
             match command {
@@ -1162,12 +1289,24 @@ impl ClientSpellEffects {
                     spell,
                     force,
                     class,
+                    ..
                 } => {
                     self.reap(owner, spell, class, force);
                     if class == Class::Hold {
                         self.chains.reap(owner, Some(spell));
                     }
                 }
+                command @ (Command::LootSparkle { owner, at, .. }
+                | Command::LootReap { owner, at }) => {
+                    if live.contains(&owner) {
+                        if at.is_none() {
+                            loot_tail.push(command);
+                        } else {
+                            self.resolve_loot(command, now, effects);
+                        }
+                    }
+                }
+                Command::EntityRelease { owner, at } => self.release_entity(owner, at),
                 Command::Release(owner) => {
                     self.instances.retain(|i| i.owner != Some(owner));
                     self.release.remove(&owner);
@@ -1181,7 +1320,7 @@ impl ClientSpellEffects {
                 } => {
                     if let Some(allocation) = allocation {
                         self.consequences.push(Consequence::ReleaseSound {
-                            owner: Owner { guid, allocation },
+                            owner: (Owner { guid, allocation }).unbound(),
                             at,
                         });
                     }
@@ -1252,7 +1391,9 @@ impl ClientSpellEffects {
         }
         // Stable at=None FX producer order: old CastEvents, the current
         // channel poll, aura watcher, then morph. Every packet cut ran first.
-        self.resolve_unstamped_before_morph(kit_tail, aura_tail, units, &rebuilds, now, effects);
+        self.resolve_unstamped_with_loot(
+            kit_tail, loot_tail, aura_tail, units, &rebuilds, now, effects,
+        );
         for (owner, spell, mut kit) in morph_tail {
             if let Some(sound) = kit.sound.take() {
                 self.consequences.push(Consequence::MorphSound {
@@ -1359,9 +1500,29 @@ impl ClientSpellEffects {
     fn resolve_unstamped_before_morph(
         &mut self,
         kit_tail: Vec<Command>,
-        aura_tail: Vec<super::aura_state::AuraEvent<Owner>>,
+        aura_tail: Vec<super::aura_state::AuraEvent<RenderOwner>>,
         units: &[Unit],
-        rebuilds: &BTreeMap<Owner, Option<u64>>,
+        rebuilds: &BTreeMap<RenderOwner, Option<u64>>,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        self.resolve_unstamped_with_loot(
+            kit_tail,
+            Vec::new(),
+            aura_tail,
+            units,
+            rebuilds,
+            now,
+            effects,
+        );
+    }
+    fn resolve_unstamped_with_loot(
+        &mut self,
+        kit_tail: Vec<Command>,
+        loot_tail: Vec<Command>,
+        aura_tail: Vec<super::aura_state::AuraEvent<RenderOwner>>,
+        units: &[Unit],
+        rebuilds: &BTreeMap<RenderOwner, Option<u64>>,
         now: f64,
         effects: &super::EffectsRuntime,
     ) {
@@ -1406,15 +1567,18 @@ impl ClientSpellEffects {
                 _ => unreachable!("only channel cuts and unstamped kits enter the source tail"),
             }
         }
+        for command in loot_tail {
+            self.resolve_loot(command, now, effects);
+        }
         for event in aura_tail {
             self.resolve_aura_edge(event, units, rebuilds, now, effects);
         }
     }
     fn resolve_aura_edge(
         &mut self,
-        event: super::aura_state::AuraEvent<Owner>,
+        event: super::aura_state::AuraEvent<RenderOwner>,
         units: &[Unit],
-        rebuilds: &BTreeMap<Owner, Option<u64>>,
+        rebuilds: &BTreeMap<RenderOwner, Option<u64>>,
         now: f64,
         effects: &super::EffectsRuntime,
     ) {
@@ -1478,7 +1642,22 @@ impl ClientSpellEffects {
         }
     }
 }
-fn aura_facts(unit: &Unit) -> impl Iterator<Item = super::aura_state::AuraFact<Owner>> + '_ {
+fn command_at(command: &Command) -> Option<u64> {
+    match command {
+        Command::Kit { at, .. }
+        | Command::Reap { at, .. }
+        | Command::EntityRelease { at, .. }
+        | Command::ReleaseGuid { at, .. }
+        | Command::Rebuild { at, .. }
+        | Command::StopSound { at, .. }
+        | Command::LootSparkle { at, .. }
+        | Command::LootReap { at, .. } => *at,
+        Command::Go(go) => go.at,
+        Command::AuraStamp { at, .. } => Some(*at),
+        _ => None,
+    }
+}
+fn aura_facts(unit: &Unit) -> impl Iterator<Item = super::aura_state::AuraFact<RenderOwner>> + '_ {
     unit.auras.iter().map(|d| super::aura_state::AuraFact {
         key: super::aura_state::AuraKey {
             owner: unit.owner,

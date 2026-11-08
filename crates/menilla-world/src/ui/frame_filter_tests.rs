@@ -34,14 +34,17 @@ fn filtering_a_real_tooltip_keeps_its_text_and_plate_without_hiding_other_widget
     script.set_measured_text_unwrapped(&measured);
     script.resolve();
     let all = extract_frame_quads(&script, None);
-    assert!(all
-        .iter()
-        .any(|quad| script.quad_owner_name(quad.target).as_deref() == Some("OtherHud")));
+    assert!(
+        all.iter()
+            .any(|quad| script.quad_owner_name(quad.target).as_deref() == Some("OtherHud"))
+    );
     let tooltip = extract_frame_quads(&script, Some("OnlyTip"));
     assert!(!tooltip.is_empty());
-    assert!(tooltip
-        .iter()
-        .all(|quad| script.quad_owner_name(quad.target).as_deref() == Some("OnlyTip")));
+    assert!(
+        tooltip
+            .iter()
+            .all(|quad| script.quad_owner_name(quad.target).as_deref() == Some("OnlyTip"))
+    );
     assert!(tooltip.iter().any(
         |quad| matches!(&quad.content,QuadContent::Text{text,..} if text.as_deref()==Some("Actual item detail"))
     ));
@@ -50,4 +53,41 @@ fn filtering_a_real_tooltip_keeps_its_text_and_plate_without_hiding_other_widget
         "filtering must not mutate source visibility"
     );
     assert_eq!(extract_frame_quads(&script, None).len(), all.len());
+}
+
+#[test]
+fn portrait_regions_keep_the_exact_source_unit_tokens_through_layout_extract() {
+    let mut script = UiScript::new().unwrap();
+    script.set_screen_size(800., 600.);
+    for (index, token) in menilla_assets::ui::portraits::SLOTS.iter().enumerate() {
+        if *token == benilla_ui::script::LOOT_PORTRAIT_UNIT {
+            continue;
+        }
+        script.run(&format!(r#"local f=CreateFrame("Frame","PortraitSlot{index}");f:SetPoint("TOPLEFT",0,-{index});f:SetWidth(64);f:SetHeight(64);local t=f:CreateTexture(nil,"ARTWORK");t:SetAllPoints(f);SetPortraitTexture(t,"{token}")"#)).unwrap();
+    }
+    script.resolve();
+    let tokens: std::collections::HashSet<_> = extract_frame_quads(&script, None)
+        .into_iter()
+        .filter_map(|q| match q.content {
+            QuadContent::Texture {
+                portrait_unit: Some(token),
+                circular,
+                ..
+            } => {
+                assert!(circular);
+                Some(token)
+            }
+            _ => None,
+        })
+        .collect();
+    for token in menilla_assets::ui::portraits::SLOTS
+        .iter()
+        .filter(|&&t| t != benilla_ui::script::LOOT_PORTRAIT_UNIT)
+    {
+        assert!(
+            tokens.contains(*token),
+            "missing original portrait token {token}"
+        );
+    }
+    assert_eq!(tokens.len(), 13);
 }

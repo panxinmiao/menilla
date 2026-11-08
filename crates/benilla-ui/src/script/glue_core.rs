@@ -648,7 +648,15 @@ impl super::UiScript {
         self.model_mut().glue.notices = notices;
     }
 
-    /// The pointer calls the glue made since the last take, as shown or not, in order.
+    /// An engine-free backend seam for a source device call outside Lua, such
+    /// as LeaveWorldUI's unconditional show. Share the verbs' FIFO so a later
+    /// script call wins; do not dispatch an overridable global or rewrite the
+    /// glue verbs' separate last-call diagnostic.
+    pub fn queue_pointer_call(&self, shown: bool) {
+        self.model_mut().glue.pointer_calls.push(shown);
+    }
+
+    /// The pointer calls the glue or backend made since the last take, in order.
     pub fn take_glue_pointer_calls(&self) -> Vec<bool> {
         std::mem::take(&mut self.model_mut().glue.pointer_calls)
     }
@@ -1263,6 +1271,26 @@ mod tests {
     use super::*;
     use crate::script::UiScript;
 
+    #[test]
+    fn backend_leave_show_shares_lua_fifo_and_does_not_call_an_overridden_global() {
+        let s = UiScript::new_glue().unwrap();
+        let _ = s.take_glue_pointer_calls();
+        s.run("HideCursor()").unwrap();
+        s.queue_pointer_call(true);
+        s.run("HideCursor()").unwrap();
+        assert_eq!(s.take_glue_pointer_calls(), [false, true, false]);
+        assert!(
+            s.glue_cursor_hidden(),
+            "backend device call does not rewrite the last Lua verb diagnostic"
+        );
+        s.run("ShowCursor=function() error('addon ShowCursor must not run') end")
+            .unwrap();
+        s.queue_pointer_call(true);
+        assert_eq!(s.take_glue_pointer_calls(), [true]);
+        assert!(s.take_glue_pointer_calls().is_empty());
+        assert!(s.take_errors().is_empty());
+    }
+
     /// A host that answers each call with the signals it was given for that call's name, and
     /// records the calls in order.
     #[derive(Default)]
@@ -1398,13 +1426,15 @@ mod tests {
     #[test]
     fn is_connected_to_server_reads_the_hosts_flag() {
         let bare = UiScript::new_glue().unwrap();
-        assert!(bare
-            .eval::<bool>("return IsConnectedToServer() == nil")
-            .unwrap());
+        assert!(
+            bare.eval::<bool>("return IsConnectedToServer() == nil")
+                .unwrap()
+        );
         let (s, host) = seated(Vec::new());
-        assert!(s
-            .eval::<bool>("return IsConnectedToServer() == nil")
-            .unwrap());
+        assert!(
+            s.eval::<bool>("return IsConnectedToServer() == nil")
+                .unwrap()
+        );
         host.connected.set(true);
         assert_eq!(
             s.eval::<Option<i64>>("return IsConnectedToServer()")
@@ -1822,9 +1852,10 @@ mod tests {
             s.eval::<f64>("return GetMovieResolution()").unwrap(),
             1280.0
         );
-        assert!(s
-            .eval::<bool>("return table.getn({GetMovieResolution()}) == 1")
-            .unwrap());
+        assert!(
+            s.eval::<bool>("return table.getn({GetMovieResolution()}) == 1")
+                .unwrap()
+        );
 
         assert!(!s.glue_cursor_hidden());
         s.run("HideCursor()").unwrap();
@@ -1881,9 +1912,10 @@ mod tests {
             s.eval::<f64>("return GetBillingTimeRested()").unwrap(),
             4_000_000_001.0
         );
-        assert!(s
-            .eval::<bool>("return table.getn({GetBillingPlan()}) == 3")
-            .unwrap());
+        assert!(
+            s.eval::<bool>("return table.getn({GetBillingPlan()}) == 3")
+                .unwrap()
+        );
     }
 
     /// `SetMovieSubtitles` stores "1" or "0" in `movieSubtitle` from its flag argument, default 1
@@ -1914,9 +1946,10 @@ mod tests {
                 .unwrap(),
             "last"
         );
-        assert!(s
-            .eval::<bool>("return SurveyNotificationDone() == nil")
-            .unwrap());
+        assert!(
+            s.eval::<bool>("return SurveyNotificationDone() == nil")
+                .unwrap()
+        );
         assert!(s.take_errors().is_empty());
     }
 

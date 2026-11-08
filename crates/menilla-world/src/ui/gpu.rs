@@ -1,8 +1,13 @@
 //! Viewer host publication into the shared Menilla UI renderer.
 use super::{StockUi, UiHost};
-pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
+pub use menilla_assets::ui::gpu::{RenderData, WowUiNode, source_models};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
+    /// The native cursor is an output-owned overlay, appended only after the
+    /// actual wire-time source publication. None explicitly clears its owner.
+    pub fn set_host_pointer_draw(&mut self, draw: Option<super::Draw>) {
+        self.host_pointer = draw;
+    }
     /// The source ModelFFX scene paints at its own ARTWORK callback in the
     /// original draw list, below its children and later strata.
     pub fn set_glue_scene_view(&mut self, view: Option<wgpu::TextureView>) {
@@ -46,5 +51,6 @@ impl<H: UiHost> StockUi<H> {
             mask,
             uploads,
         );
+        self.render.set_pointer_draw(self.host_pointer.clone());
     }
 }
