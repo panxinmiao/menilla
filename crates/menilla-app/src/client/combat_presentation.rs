@@ -6,7 +6,10 @@ use benilla_protocol::{SessionEvent, messages::AttackerState};
 use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectWorld};
 use menilla_world::{
-    presentation::actors::ActorCombatFrame, runtime::actor_pose::CastAnimationEvent,
+    WorldView,
+    effects::client::{Owner, RenderOwner},
+    presentation::actors::ActorCombatFrame,
+    runtime::actor_pose::CastAnimationEvent,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -50,6 +53,14 @@ pub(crate) enum PresentationDebt {
     CombatTextFont {
         font: Option<String>,
     },
+    /// The source KitPush producer precedes CastEvents, independently of the
+    /// packet stamp used by its final model resolver.
+    KitPush {
+        unit: u64,
+        allocation: u64,
+        kit_id: u32,
+        at: u64,
+    },
     Kit {
         unit: u64,
         allocation: u64,
@@ -89,15 +100,16 @@ pub(crate) enum PresentationDebt {
         swing: AttackerState,
         text_only: bool,
         natural: Option<u8>,
-        attacker_allocation: Option<u64>,
-        victim_allocation: Option<u64>,
+        attacker: Option<RenderOwner>,
+        victim: Option<RenderOwner>,
+        pos: Option<[f32; 3]>,
     },
     Defense {
-        victim: u64,
+        victim: RenderOwner,
         victim_state: u32,
     },
     SwingSlowdown {
-        attacker: u64,
+        attacker: RenderOwner,
     },
     /// Original targets/misses/ammo/location are retained for the actual FX
     /// owner; this module never launches a projectile or impact on a timer.
@@ -143,8 +155,8 @@ struct UnitPresentation {
     prior_recompute: Option<u16>,
 }
 struct PendingSwing {
-    allocation: u64,
-    victim_allocation: Option<u64>,
+    attacker: RenderOwner,
+    victim: Option<RenderOwner>,
     serial: u64,
     swing: AttackerState,
     defended: bool,
@@ -152,10 +164,18 @@ struct PendingSwing {
 #[derive(Default)]
 pub(crate) struct CombatPresentation {
     units: BTreeMap<u64, UnitPresentation>,
-    pending: BTreeMap<u64, PendingSwing>,
+    pending: BTreeMap<RenderOwner, PendingSwing>,
+    // Backend references from the actual RenderEntityBind receipt, not another
+    // network object table. Unindexing removes only this live lookup.
+    entities: BTreeMap<Owner, myth::prelude::NodeHandle>,
+    feedback: Vec<super::combat::UnitCombat>,
     serial: u64,
     debts: VecDeque<PresentationDebt>,
 }
+
+#[cfg(test)]
+#[path = "combat_presentation/entity_melee_tests.rs"]
+mod entity_melee_tests;
 fn stages(
     spells: Option<&Spells>,
     visuals: Option<&SpellVisualCatalog>,
@@ -236,6 +256,8 @@ impl CombatPresentation {
     pub(crate) fn clear(&mut self) {
         self.units.clear();
         self.pending.clear();
+        self.entities.clear();
+        self.feedback.clear();
         self.debts.clear();
     }
     /// Worldport retires old presentation ownership at this exact FIFO place.
@@ -244,6 +266,7 @@ impl CombatPresentation {
     pub(crate) fn world_cut(&mut self) {
         self.units.clear();
         self.pending.clear();
+        self.entities.clear();
         self.debts.push_back(PresentationDebt::WorldFxCut {
             at: super::group::stamp(),
         });
@@ -252,7 +275,9 @@ impl CombatPresentation {
         match notice {
             ObjectNotice::Allocated(guid) => {
                 self.units.remove(guid);
-                self.pending.remove(guid);
+                self.entities.retain(|owner, _| owner.guid != *guid);
+                self.pending
+                    .retain(|owner, _| owner.entity.is_some() || owner.guid != *guid);
             }
             ObjectNotice::Released(guid) | ObjectNotice::Destroyed(guid) => {
                 if let Some(mut state) = self.units.remove(guid) {
@@ -266,12 +291,25 @@ impl CombatPresentation {
                         frame: ActorCombatFrame {
                             cast_hold: state.hold.map(|h| h.anim_id),
                             requests,
+                            swing_id: {
+                                let owner = Owner {
+                                    guid: *guid,
+                                    allocation: state.allocation,
+                                };
+                                let bound = self
+                                    .entities
+                                    .get(&owner)
+                                    .map_or(owner.unbound(), |&entity| owner.at_entity(entity));
+                                self.pending.get(&bound).map(|pending| pending.serial)
+                            },
                             aura_recompute: state.recompute.or(state.prior_recompute),
                             ..Default::default()
                         },
                     });
                 }
-                self.pending.remove(guid);
+                self.entities.retain(|owner, _| owner.guid != *guid);
+                self.pending
+                    .retain(|owner, _| owner.entity.is_some() || owner.guid != *guid);
             }
             _ => {}
         }
@@ -331,7 +369,105 @@ impl CombatPresentation {
         true
     }
     pub(crate) fn queue_fx_notice(&mut self, debt: PresentationDebt) {
+        if let PresentationDebt::RenderEntityBind {
+            unit,
+            allocation,
+            entity,
+        } = &debt
+        {
+            self.entities.insert(
+                Owner {
+                    guid: *unit,
+                    allocation: *allocation,
+                },
+                *entity,
+            );
+        }
         self.debts.push_back(debt);
+    }
+    fn owner(&self, objects: &ObjectWorld, guid: u64) -> Option<RenderOwner> {
+        let record = objects.object(guid).filter(|record| record.is_unit())?;
+        let owner = Owner {
+            guid,
+            allocation: record.allocation,
+        };
+        Some(
+            self.entities
+                .get(&owner)
+                .map_or(owner.unbound(), |&node| owner.at_entity(node)),
+        )
+    }
+    fn indexed(&self, objects: &ObjectWorld, owner: RenderOwner) -> bool {
+        self.owner(objects, owner.guid) == Some(owner)
+    }
+    pub(crate) fn take_melee_feedback(&mut self) -> Vec<super::combat::UnitCombat> {
+        std::mem::take(&mut self.feedback)
+    }
+    fn impact(
+        &mut self,
+        objects: &ObjectWorld,
+        pending: PendingSwing,
+        text_only: bool,
+        natural: Option<u8>,
+        pos: Option<[f32; 3]>,
+    ) {
+        // ImpactSinks::fire snapshots whether the actual victim still has Guid
+        // here; the queued chat feedback later resolves that guid's UI tokens.
+        if pending.swing.displayed() && pending.victim.is_some_and(|v| self.indexed(objects, v)) {
+            self.feedback
+                .extend(super::combat::melee_feedback(&pending.swing));
+        }
+        self.debts.push_back(PresentationDebt::MeleeImpact {
+            swing: pending.swing,
+            attacker: Some(pending.attacker),
+            victim: pending.victim,
+            text_only,
+            natural,
+            pos,
+        });
+    }
+    pub(crate) fn retain_melee_entities(&mut self, objects: &ObjectWorld, world: &WorldView) {
+        let alive: std::collections::BTreeSet<_> = world
+            .client_actor_entities()
+            .into_iter()
+            .map(|a| a.entity)
+            .collect();
+        self.retain_melee_nodes(objects, &alive);
+    }
+    fn retain_melee_nodes(
+        &mut self,
+        objects: &ObjectWorld,
+        alive: &std::collections::BTreeSet<myth::prelude::NodeHandle>,
+    ) {
+        self.pending.retain(|owner, _| {
+            owner.entity.map_or_else(
+                || {
+                    objects
+                        .object(owner.guid)
+                        .is_some_and(|r| r.allocation == owner.allocation)
+                },
+                |entity| alive.contains(&entity),
+            )
+        });
+        self.entities.retain(|_, entity| alive.contains(entity));
+    }
+    pub(crate) fn melee_request(
+        &mut self,
+        objects: &ObjectWorld,
+        owner: Owner,
+        request: Request,
+    ) -> bool {
+        if !objects
+            .object(owner.guid)
+            .is_some_and(|r| r.allocation == owner.allocation)
+        {
+            return false;
+        }
+        let Some(unit) = self.unit(objects, owner.guid) else {
+            return false;
+        };
+        unit.requests.push(request);
+        true
     }
     pub(crate) fn take_debts(&mut self) -> Vec<PresentationDebt> {
         self.debts.drain(..).collect()
@@ -534,7 +670,7 @@ impl CombatPresentation {
                 let mut swing = raw.clone();
                 let victim = objects.object(swing.victim).filter(|r| r.is_unit());
                 swing.mark_full_block(victim.is_some());
-                if let Some(attacker) = objects.object(swing.attacker).filter(|r| r.is_unit()) {
+                if let Some(attacker) = self.owner(objects, swing.attacker) {
                     self.serial += 1;
                     let serial = self.serial;
                     self.debts.push_back(PresentationDebt::Sheath {
@@ -542,20 +678,14 @@ impl CombatPresentation {
                         state: 1,
                     });
                     let pending = PendingSwing {
-                        allocation: attacker.allocation,
-                        victim_allocation: victim.map(|r| r.allocation),
+                        attacker,
+                        victim: self.owner(objects, swing.victim),
                         serial,
                         swing: swing.clone(),
                         defended: false,
                     };
-                    if let Some(old) = self.pending.insert(swing.attacker, pending) {
-                        self.debts.push_back(PresentationDebt::MeleeImpact {
-                            swing: old.swing,
-                            attacker_allocation: Some(old.allocation),
-                            victim_allocation: old.victim_allocation,
-                            text_only: true,
-                            natural: None,
-                        });
+                    if let Some(old) = self.pending.insert(attacker, pending) {
+                        self.impact(objects, old, true, None, None);
                     }
                     self.unit(objects, swing.attacker)
                         .unwrap()
@@ -564,25 +694,24 @@ impl CombatPresentation {
                             hit_info: swing.hit_info,
                         });
                 } else if victim.is_some_and(|r| !r.fields.unit_lootable()) {
+                    let victim = self.owner(objects, swing.victim);
+                    if swing.displayed() {
+                        self.feedback.extend(super::combat::melee_feedback(&swing));
+                    }
                     self.debts.push_back(PresentationDebt::MeleeImpact {
-                        attacker_allocation: None,
-                        victim_allocation: victim.map(|r| r.allocation),
+                        attacker: None,
+                        victim,
                         swing,
                         text_only: false,
                         natural: None,
+                        pos: None,
                     });
                 }
             }
             SessionEvent::AttackStop { attacker, .. } => {
-                if objects.object(*attacker).is_some() {
-                    if let Some(old) = self.pending.remove(attacker) {
-                        self.debts.push_back(PresentationDebt::MeleeImpact {
-                            swing: old.swing,
-                            attacker_allocation: Some(old.allocation),
-                            victim_allocation: old.victim_allocation,
-                            text_only: true,
-                            natural: None,
-                        });
+                if let Some(attacker) = self.owner(objects, *attacker) {
+                    if let Some(old) = self.pending.remove(&attacker) {
+                        self.impact(objects, old, true, None, None);
                     }
                 }
             }
@@ -664,14 +793,9 @@ impl CombatPresentation {
             }
         }
         let swing_id = self
-            .pending
-            .get(&guid)
-            .filter(|p| {
-                objects
-                    .object(guid)
-                    .is_some_and(|r| r.allocation == p.allocation)
-            })
-            .map(|p| p.serial);
+            .owner(objects, guid)
+            .and_then(|owner| self.pending.get(&owner))
+            .map(|pending| pending.serial);
         let state = self.unit(objects, guid)?;
         let no_wound_anim = objects
             .object(guid)
@@ -694,38 +818,47 @@ impl CombatPresentation {
             ..Default::default()
         })
     }
-    /// Call only on the actual actor event drain after Engine.update. $HIT
-    /// never consumes the pending swing; there is no missing-key timer fallback.
-    pub(crate) fn marker(
+    /// Actual source scanner phase, after every driver and before body rebuild.
+    pub(crate) fn marker_bound(
         &mut self,
         objects: &ObjectWorld,
-        names: &NameCache,
-        attacker: u64,
+        world: &WorldView,
+        attacker: RenderOwner,
         event: &CastAnimationEvent,
     ) {
-        self.tag(objects, names, attacker, &event.ident);
+        self.tag_bound(
+            objects,
+            Some(world),
+            attacker,
+            &event.ident,
+            event.world_point,
+        );
     }
-    fn tag(&mut self, objects: &ObjectWorld, names: &NameCache, attacker: u64, ident: &[u8; 4]) {
+    // Engine-free adapter retained by source packet/kernel tests.
+    #[cfg(test)]
+    fn tag(&mut self, objects: &ObjectWorld, _names: &NameCache, attacker: u64, ident: &[u8; 4]) {
+        if let Some(owner) = self.owner(objects, attacker) {
+            self.tag_bound(objects, None, owner, ident, None);
+        }
+    }
+    fn tag_bound(
+        &mut self,
+        objects: &ObjectWorld,
+        world: Option<&WorldView>,
+        attacker: RenderOwner,
+        ident: &[u8; 4],
+        pos: Option<[f32; 3]>,
+    ) {
         let Some(pending) = self.pending.get_mut(&attacker) else {
             return;
         };
-        if !objects
-            .object(attacker)
-            .is_some_and(|r| r.allocation == pending.allocation)
-        {
-            self.pending.remove(&attacker);
-            return;
-        }
         if ident == b"$CPP" {
             if !pending.defended {
                 pending.defended = true;
                 if matches!(pending.swing.victim_state, 2 | 3 | 5 | 8) {
-                    if objects
-                        .object(pending.swing.victim)
-                        .is_some_and(|r| Some(r.allocation) == pending.victim_allocation)
-                    {
+                    if let Some(victim) = pending.victim {
                         self.debts.push_back(PresentationDebt::Defense {
-                            victim: pending.swing.victim,
+                            victim,
                             victim_state: pending.swing.victim_state,
                         });
                     }
@@ -742,44 +875,19 @@ impl CombatPresentation {
             b"$CAH" => Some(None),
             _ => None,
         };
-        let Some(natural) = natural else {
-            return;
-        };
+        let Some(natural) = natural else { return };
         let pending = self.pending.remove(&attacker).unwrap();
-        let swing = pending.swing;
-        if matches!(swing.victim_state, 0 | 2 | 6) {
+        if matches!(pending.swing.victim_state, 0 | 2 | 6) {
             self.debts
                 .push_back(PresentationDebt::SwingSlowdown { attacker });
         }
-        let victim = objects
-            .object(swing.victim)
-            .filter(|r| r.is_unit() && Some(r.allocation) == pending.victim_allocation);
-        if victim.is_some_and(|r| r.fields.unit_lootable()) {
+        let victim = pending
+            .victim
+            .and_then(|owner| super::combat_fx_input::melee_fields(objects, world, owner));
+        if victim.is_some_and(|fields| fields.unit_lootable()) {
             return;
         }
-        if swing.hit_info & 0x2 != 0 {
-            if let Some(victim) = victim {
-                let no_wound_anim = victim
-                    .fields
-                    .object_entry()
-                    .and_then(|e| names.creature_record(e))
-                    .is_some_and(|r| r.type_flags & 8 != 0);
-                if let Some(state) = self.unit(objects, swing.victim) {
-                    state.requests.push(Request::Wound(WoundRequest {
-                        edge: WoundEdge::Melee(swing.hit_info),
-                        no_wound_anim,
-                        proc11_rate_node: false,
-                    }));
-                }
-            }
-        }
-        self.debts.push_back(PresentationDebt::MeleeImpact {
-            attacker_allocation: Some(pending.allocation),
-            victim_allocation: pending.victim_allocation,
-            swing,
-            text_only: false,
-            natural,
-        });
+        self.impact(objects, pending, false, natural, pos);
     }
 }
 
@@ -1396,9 +1504,9 @@ mod tests {
         assert!(matches!(
             p.take_debts().as_slice(),
             [PresentationDebt::Defense {
-                victim: VICTIM,
+                victim,
                 victim_state: 3
-            }]
+            }] if victim.guid == VICTIM
         ));
         p.tag(&o, &names, ATTACKER, b"$CAH");
         let impact = p.take_debts();
@@ -1423,15 +1531,20 @@ mod tests {
         p.take_debts();
         p.tag(&o, &names, ATTACKER, b"$AH3");
         assert!(matches!(
+            p.take_debts().as_slice(),
+            [PresentationDebt::MeleeImpact {
+                swing: AttackerState { hit_info: 2, .. },
+                natural: Some(3),
+                ..
+            }]
+        ));
+        assert!(
             p.frame(&o, VICTIM, false, None, None, &names)
                 .unwrap()
                 .requests
-                .as_slice(),
-            [Request::Wound(WoundRequest {
-                edge: WoundEdge::Melee(2),
-                ..
-            })]
-        ));
+                .is_empty(),
+            "the source impact reader applies Wound at the following driver phase, not in the scanner"
+        );
         assert_eq!(
             o.object(VICTIM).unwrap().fields.unit_health(),
             Some(100),
@@ -1532,16 +1645,12 @@ mod tests {
             assert_ne!(old, Some(o.object(VICTIM).unwrap().allocation));
             p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
             let debts = p.take_debts();
-            let [
-                PresentationDebt::MeleeImpact {
-                    victim_allocation, ..
-                },
-            ] = debts.as_slice()
-            else {
+            let [PresentationDebt::MeleeImpact { victim, .. }] = debts.as_slice() else {
                 panic!("actual one contact consequence: {debts:?}")
             };
             assert_eq!(
-                *victim_allocation, old,
+                victim.map(|v| v.allocation),
+                old,
                 "receipt cannot borrow a newly allocated victim"
             );
             assert!(

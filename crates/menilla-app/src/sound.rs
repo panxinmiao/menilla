@@ -13,6 +13,7 @@ mod glue;
 pub(crate) mod spell_fx;
 #[cfg(target_arch = "wasm32")]
 pub use menilla_world::sound::browser;
+pub(crate) mod body_events;
 mod model_events;
 pub use menilla_world::sound::music;
 pub use menilla_world::sound::stream_source;
@@ -26,6 +27,7 @@ pub struct ViewerAudio {
     remaining: HashMap<u32, Vec<u32>>,
     rng: u32,
     active: Vec<(VoiceId, String, u32)>,
+    source_lanes: HashMap<VoiceId, u8>,
     music: Option<VoiceId>,
     models: model_events::ModelSounds,
     listener: myth::prelude::Vec3,
@@ -68,6 +70,7 @@ impl ViewerAudio {
             remaining: HashMap::new(),
             rng: 0x16be_8aa9,
             active: Vec::new(),
+            source_lanes: HashMap::new(),
             music: None,
             models: Default::default(),
             listener: myth::prelude::Vec3::ZERO,
@@ -102,6 +105,17 @@ impl ViewerAudio {
         force_loop: bool,
         pool_lane: bool,
     ) -> Result<Option<VoiceId>> {
+        self.play_kit_source_lane(id, bus, position, force_loop, pool_lane, None)
+    }
+    fn play_kit_source_lane(
+        &mut self,
+        id: u32,
+        bus: Bus,
+        position: Option<[f32; 3]>,
+        force_loop: bool,
+        pool_lane: bool,
+        source_lane: Option<u8>,
+    ) -> Result<Option<VoiceId>> {
         self.reap();
         let Some(kit) = self.catalog.get(id) else {
             return Ok(None);
@@ -120,10 +134,22 @@ impl ViewerAudio {
         ) else {
             return Ok(None);
         };
-        if selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str())) {
+        if source_lane.is_none()
+            && selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str()))
+        {
             return Ok(None);
         }
         let path = selected.path.clone();
+        // Source play_kit_ext selects before its bus and duplicate admission
+        // gates, then decodes and draws variation volume/pitch only afterwards.
+        if let Some(lane) = source_lane {
+            if (lane == 9 && self.source_lanes.values().filter(|&&b| b == 9).count() >= 6)
+                || selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str()))
+                || (!pool_lane && self.active.iter().filter(|(_, _, kit)| *kit == id).count() >= 2)
+            {
+                return Ok(None);
+            }
+        }
         let clip = self.clip(&path)?;
         let parameters = selected.playback(
             self.engine
@@ -148,6 +174,9 @@ impl ViewerAudio {
         )?;
         self.volumes.insert(voice, volume);
         self.active.push((voice, path, id));
+        if let Some(lane) = source_lane {
+            self.source_lanes.insert(voice, lane);
+        }
         Ok(Some(voice))
     }
 
@@ -255,12 +284,15 @@ impl ViewerAudio {
             .retain(|(voice, _, _)| self.engine.is_playing(*voice));
         self.volumes
             .retain(|voice, _| self.engine.is_playing(*voice));
+        self.source_lanes
+            .retain(|voice, _| self.engine.is_playing(*voice));
     }
 
     pub fn stop_all(&mut self) {
         self.models.runtime.release_all();
         self.engine.stop_all();
         self.active.clear();
+        self.source_lanes.clear();
         self.music = None;
         self.glue.clear();
     }

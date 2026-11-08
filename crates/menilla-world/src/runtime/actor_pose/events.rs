@@ -3,7 +3,7 @@
 use benilla_formats::{ModelAnimation, Skeleton};
 #[cfg(any(test, feature = "test-support"))]
 use myth::animation::{
-    sample_animation_events, AnimationEvent, EventContext, EventInterval, LoopMode,
+    AnimationEvent, EventContext, EventInterval, LoopMode, sample_animation_events,
 };
 use myth::prelude::Vec3;
 
@@ -21,6 +21,9 @@ pub struct CastAnimationEvent {
     pub offset: [f32; 3],
     /// Authored model-space event point, for EventFrame's missing-bone fallback.
     pub source_point: [f32; 3],
+    /// Source EventFrame point captured before a display swap can replace the
+    /// firing body. Readers must not resolve it against a later body instance.
+    pub world_point: Option<[f32; 3]>,
     /// Actual current sequence and seconds left, not the event key timestamp.
     pub source_animation: Option<(u16, f32)>,
 }
@@ -131,6 +134,7 @@ impl CastEventState {
                 bone: source.bone,
                 offset: [-p.y, p.z, -p.x],
                 source_point: [-source.position[1], source.position[2], -source.position[0]],
+                world_point: None,
                 source_animation: Some((clip.anim_id, clip.duration - time)),
             });
             self.emitted += 1;

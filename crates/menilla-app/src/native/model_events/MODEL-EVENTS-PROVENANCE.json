@@ -1,0 +1,120 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "4df62e25",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "status": "validated_with_scoped_p13_gates",
+  "scope": "Independent source model SND/DSO/DSL/DSE, FSD foley/terrain, DTH thud, model camera shakes and actual hard-landing normal injury on live/retained Entity lifetimes.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+    "crates/benilla-app/src/sound/anim_events.rs": "a01f47b1143d5c4f5f9fd2c158b105c5b3d943927422a00d51ccd681f3bb56d0",
+    "crates/benilla-app/src/sound/footsteps.rs": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369",
+    "crates/benilla-app/src/sound/death_thud.rs": "a370c316177d8ebfaafd521cce64db8626ec3f590cb779c06d6b96f61d073d04",
+    "crates/benilla-app/src/sound/creature.rs": "3b4e6dde594fcc103c03893d9fd0b77dbea7db9b93aa73ed2e1d3868b932d831",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/camera_shake.rs": "1a2b0fb0b153fe36990c974a8b191c4d408c9184bffc48682698c6fd3c8a2f47",
+    "crates/benilla-app/src/entities/collision_height.rs": "9846126ef09d61661f7229b4fdf51efd904abed498ef17d6b4ec2b9255848be1",
+    "crates/benilla-formats/src/terrain.rs": "f7ed9c8839cb295df6da7c5e4a81081bebc414e64c462170b92de8351e62101d",
+    "crates/benilla-formats/src/death_thud.rs": "796d2f8f906d8e1c31543d20246a9c9f21369233cbca13800188266ee4e9f217",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/creature_anim/env_damage.rs": "cf26b3572493ec644346da1ca4a78153f8291d4d7213d4e245a39696a114cf62",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830",
+    "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/model_events.rs": "90a88c1d886d19df207c44b0cf6af7dc6b00718be9d86b3da985d530bb568026",
+    "crates/menilla-app/src/native/model_events.rs": "040faee6eb5aee08ec1c93ecfad0492c1324885dd182bc680133c7c5bca44cb6",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e88cfb3a92faf2cc8129f001de1092db53aba114e2084e0b17bc82e7a4543d05",
+    "crates/menilla-app/src/native/death_loot/installed_world.rs": "e74c056a87853792dc9337dfb489b3893c95db2d55c5937ef4b32442a9e2595d",
+    "crates/menilla-app/src/sound.rs": "a0646cd2a87c987236b266af574358e4a8e63f3d1033dc93e89d43b1523afc4a",
+    "crates/menilla-app/src/sound/model_events.rs": "71581b6f1a333c219947a5af776f345a6692764befa7ee5c8465cb5360450c65",
+    "crates/menilla-app/src/sound/body_events.rs": "14a90e74791f51528669c6c68f631113188d6714a8afbc87f6851e83e7109070",
+    "crates/menilla-world/src/presentation/actors.rs": "6a3bc7be2f012de25f1b2e5d2e4a3d24399ab209be0b4a7561df5f5dabc330f3",
+    "crates/menilla-world/src/presentation/actors/model_events.rs": "9838575597f96c2e8abfda93002c2557676549c50cee4dfea1e49caac99aee57",
+    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
+    "crates/menilla-world/src/interior/audio.rs": "274ea671fe6fff71b80c23ceb05dc7cdf7767cf3fc7bed7e791753700c626ff4",
+    "crates/menilla-world/src/sound/mod.rs": "70a668ae67649be6d8eddc654aaa136554c957c20d1440f5364387566601972e",
+    "crates/menilla-world/src/sound/body_events.rs": "5103dcb737ea259960557b18c19abdfdbcb2b27fec27b29aba7cbca4fea7feef",
+    "crates/menilla-world/src/sound/body_events/tests.rs": "a8c7db79b5c69a56e3313fbc982a76eacc605d3993124100ea5b53a14231134a",
+    "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
+    "crates/menilla-world/src/effects/client/arrival_tests.rs": "435a565e04cb46f472f820ab9126e5ae96825b8ddfc9b547e7af0aedde2de080",
+    "crates/menilla-app/src/native/hard_landing.rs": "f1758f5cd88ee71acb4d8823fb7d989cce6057e64b42d817ff6bb785df5d6edc",
+    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d",
+    "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1"
+  },
+  "contracts": [
+    "Source fire_anim_events scans the current source player seek after drive_animations and before EntityVisuals. The shared source scanner is moved by the lifecycle owner to the explicit pre-flush reader, with no second Engine.update, animation advance or new clock. Arm silence, base/overlay memory, parked/MORE_AUDIBLE rules and immutable source event world_point remain shared with melee/death readers.",
+    "Native ModelEvents.capture drains the old actual pose independent generic sound/FSD/shake lanes before physical display teardown. Present resolves the still-existing exact Entity and current NetEntity display/descriptor, never a canonical GUID rebound. A missing current M2 does not by itself suppress an event from the stable source Entity. Root map cuts clear pending event and landing books.",
+    "Unit SND/DSO one-shots and DSL/DSE registrations join the existing placed-model and CEffect batch before exactly one ModelSoundRuntime.sync. Existing placed-model owner names and world-cut release/fade semantics are retained. Source-driven actor mixer events are excluded from the other producer to prevent a second dispatch of the same key. Unit ownership includes Scene plus actual Entity, surviving display replacement until that actual Entity dies.",
+    "FSD alone sounds. Actual source foot-side keys feed independent shake/visual lanes and are not converted to FSD. Root hover, stealth and ghost gates run before foley. Player foley reads only the real private chest inventory GUID and already held Item.Material without asking; creature foley reads CreatureModelData material. Foley origin+2 precedes class and swim gates. Source footstep class zero is silence; splash falls back to dry only when its source slot is zero; depth greater than 0.75 times native collision height is silent.",
+    "The actual pre-visuals source body audio frame supplies the unit room/surface/water cache for a fired key. Claimed WMO floors do not retry ADT, and unknown body surface is never called outdoors. Cold tile admission retains only first source position, pred_tex and layer_effect_ids plus small source headers, reusing original ChunkMesh.ground_effect_at. Lookup uses original world_to_tile; unload removes that exact source tile. No second ADT decode, camera surface, movement cadence or projected collision floor is used.",
+    "DTH has no hover/stealth/ghost/distance gate in its selector: liquid depth strictly above 2 yd is silent; current display/model SizeClass outside0..4 is silent; terrain SoundID and DeathThudLookups choose exact land/water column with no zero-water fallback. Play is uncapped source bus0 at stable unit feet. Missing optional catalog resources suppress only their actual source handlers.",
+    "Source SFX admission uses the existing SoundKit weighted selection/RNG, then bus/NO_DUPLICATES/SAME_KIT_MAX2 gates before decode and variation volume/pitch. Footstep bus9 has six channels; foley/thud/landing remain source bus0. Existing UI helper semantics, P12 Glue streaming and AudioEngine is_playing/voice_active semantics are unchanged. Generic model one-shots use this same source gate; pooled loops keep their existing exempt path.",
+    "Model SHK applies only to actual GameObject/DynamicObject and uses authored group payload/event point. Foot-side and DTH use current root-unit display presets, not event payload; only foot-side has root state and strict50yd gates. Preset collection joins the same CameraShakes as spell kits, retaining one same-axis winning-record evaluator and existing source now. Model collection is disabled in the actual render CaptureMode, separate from session capture/persistence policy.",
+    "HardLanding receipts are produced by the root existing local/remote/retained arc owner. Vocal admission is strict descent>13 yd, current exact Entity display CreatureSoundData.injury[0], no random crit/class substitution and no sound on EnvironmentalDamageLog. Dust/predicted/server kit producers remain root-owned and independent.",
+    "Source route_cast_visuals consumes every KitPush before prior/current CastEvents. Dedicated Command::KitPush enforces DISCRETE Cast/OneShot/nonpersistent models, writes its animation into the shared prior FIFO before arrivals, and prepares sound/shake/chain/type8 and diagnostic proc legs once before the driver. The model-only tail strips those prepared legs: Some(at) retains original packet/cut sorting; None push_tail precedes arrival/channel/aura/morph/blood. Independent KitPushSound uses producer phase-1, after lifecycle metadata-2 and before original arrival0/Cast1/etc unchanged phases; original Some or fresh None source stamps still govern later sound cuts. Ordinary Kit producer/animation grouping is not changed.",
+    "WorldFxCut clears only pending model/landing/scene-owner books and calls the existing pooled registration release, preserving detached last-record fades. While no normal consequence frame runs under cover, exactly one empty ModelSoundRuntime.sync uses the same virtual_delta to advance that original pool; normal world frames keep their single merged sync."
+  ],
+  "native_hooks": [
+    "Construct ModelEvents::new(&mut chain,options.capture.is_some()) before moving chain into ViewerAudio; do not treat session environment.capture as render CaptureMode.",
+    "After all live/retired drivers and the shared actual scanner, before finish_client_actor_frame physical display flush: model_events.capture(engine,world).",
+    "Queue the root HardLandings.prepare returned Vec<Landing> once; no repeated polling or invented landing clock.",
+    "After world.prepare_render and spell_fx.frame, before existing SpellConsequences.frame: model_events.frame(engine,world,session,audio,spell_consequences). The consequence frame remains the sole model pool sync and shake evaluator.",
+    "During actual decoded tile admission call seed_client_sound_terrain(source,&chunks); on resident tile removal call forget_client_sound_terrain(source).",
+    "On world/session cut clear ModelEvents in the existing clear path; retain the existing SpellConsequences world_cut vs logout/clear behavior."
+  ],
+  "validation": {
+    "required": [
+      "Original source scanner oracle and new preflush lifecycle tests owned by lifecycle agent",
+      "Existing native retained human fixture: real UnitMove Forward selects Run, authored FSD reaches independent model reader; real retired Death DTH reaches old Entity and never same-allocation replacement",
+      "sound::body_events source DBC selector tests: three DTH gates, WMO silence, foley/class/swim/player gates, optional resource independence and exact hard-landing threshold",
+      "WOW_NOSOUND=1 original death-thud PCM/same-kit actual completion test and six actual bus9 channel test",
+      "Existing ModelSoundRuntime pool ownership tests, source_model_shakes gate/evaluator tests, Native/Web compile and affected full app/world regressions",
+      "Root must refresh final integrated file hashes and record actual evidence, no current pass claim",
+      "effects::client::arrival_tests::discrete_push_precedes_prior_arrival_in_driver_trail_and_unstamped_model_producers: real trail ribbon RGB, prefix intents/chain FIFO, actual same-slot instances through push/arrival/channel/aura, no duplicated prepared legs",
+      "WOW_NOSOUND=1 native::spell_fx_consequences::tests::installed_discrete_push_sound_wins_before_prior_arrival_and_keeps_its_real_cut_stamp: original looping kit owner and Some-vs-None packet cut behavior"
+    ]
+  },
+  "boundaries": [
+    "CSD/ESD/TRD emote/profession voices, FD/wing/stand-window vocals and CreatureSoundData bodyloop have separate source slots/hold owners; explicitly deferred and never substituted with literal SND playback.",
+    "Melee swing/contact/injury audio and unit vocal priority/packet sound lanes are independent of this module; current unbound boundaries remain explicit.",
+    "This node does not invent missing mount-child or GameObject animation/state producers. It consumes actual currently produced source events only; complete attached-child and GameObject dispatcher lifecycle parity remains separately tracked.",
+    "Original source footstep/thud SurfaceUnderfoot uses unit cached room facts. The adapter preserves the actual pre-visuals sampled body AudioEnvironmentFrame across a same-frame M2 teardown instead of querying an unrelated/new body or the camera; future stable-unit room ownership changes must retain this source boundary.",
+    "No physical speakers or original-account live-server acceptance is claimed. Installed sound tests must run WOW_NOSOUND=1 and read original assets without committing them.",
+    "The existing neutral AudioEngine global voice limit/spatial backend is retained. This node does not claim the source full SOFTWARE_CHANNELS12 weakest-voice stealing, EAX routing or every pump_channels acoustic law has been reproduced; source bus9/kit admission, actual decoder/mixer evidence and physical-speaker acceptance remain separate scopes."
+  ],
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/model_events.rs",
+      "crates/menilla-app/src/client/spell_fx_input.rs",
+      "crates/menilla-app/src/native/death_loot/installed_world.rs",
+      "crates/menilla-app/src/native/hard_landing.rs",
+      "crates/menilla-app/src/native/model_events.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-app/src/sound.rs",
+      "crates/menilla-app/src/sound/body_events.rs",
+      "crates/menilla-app/src/sound/model_events.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/effects/client/arrival_tests.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/interior/audio.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/model_events.rs",
+      "crates/menilla-world/src/sound/body_events.rs",
+      "crates/menilla-world/src/sound/body_events/tests.rs",
+      "crates/menilla-world/src/sound/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "retained_format_serialization_seam": {
+    "path": "crates/benilla-formats/src/terrain.rs",
+    "baseline_revision": "4df62e25bf65e199c8f8aea7465c9fb366f563e0",
+    "sha256_lf": "779e51016cd697e45911b7dece7f62a7cada2c7dbd1dbe7af0153805cd12a503",
+    "note": "The P13 baseline already carries serde/array64 Worker serialization. It is unchanged by P13; source terrain and ground-effect rules are pinned separately above."
+  }
+}

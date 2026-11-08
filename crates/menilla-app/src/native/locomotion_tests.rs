@@ -34,6 +34,15 @@ fn bone_matrix(engine: &Engine, root: NodeHandle, index: usize) -> Mat4 {
 fn angle(a: Quat, b: Quat) -> f32 {
     a.angle_between(b).abs()
 }
+fn scan_source_events(view: &WorldView, engine: &Engine) {
+    // This standalone host performs the same one read-only event phase as
+    // Native: after its drivers, before the world PostUpdate LOD election and
+    // the Engine pose/clock update. No scanner runs from a repeated render.
+    for actor in view.client_actor_entities() {
+        view.scan_client_actor_entity_events(engine, actor.entity)
+            .unwrap();
+    }
+}
 
 #[test]
 #[ignore = "requires installed read-only WoW MPQs and a headless GPU; no socket/account/OS input"]
@@ -270,6 +279,7 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
                     .set_rotation(Quat::from_rotation_y(yaw));
                 scene.edit_node(roots[1]).set_visible(false);
             }
+            scan_source_events(&view, &engine);
             view.update_at(&mut engine, 0.1, now).unwrap();
             let before = view
                 .client_actor_animation_diagnostics(pairs[0].1[0])
@@ -441,6 +451,7 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
                     .unwrap();
                 }
             }
+            scan_source_events(view, engine);
             view.update_at(engine, dt, *now).unwrap();
             engine.update(dt);
         };
@@ -519,7 +530,20 @@ fn installed_human_locomotion_rotates_feet_and_countertwists_head_on_the_same_cl
         frozen,
         "actual parked foot matrix remains unchanged while the action clock advances"
     );
-    for _ in 0..4 {
+    lod_step(&mut view, &mut engine, &mut now, true, 0.25);
+    let first_audible = view
+        .client_actor_animation_diagnostics(pairs[0].1[0])
+        .unwrap();
+    assert!(
+        first_audible["source_event_scans"].as_u64().unwrap()
+            > quiet["source_event_scans"].as_u64().unwrap(),
+        "this frame's MORE_AUDIBLE fact reaches the source scanner before the next PostUpdate LOD election"
+    );
+    assert_eq!(
+        first_audible["frames"], quiet["frames"],
+        "the current event flag does not wake or resample the parked pose"
+    );
+    for _ in 0..3 {
         lod_step(&mut view, &mut engine, &mut now, true, 0.25);
     }
     let audible = view

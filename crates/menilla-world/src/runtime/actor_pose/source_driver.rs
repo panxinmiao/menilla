@@ -29,6 +29,7 @@ pub(super) struct SourceState {
     footplants: Vec<CastAnimationEvent>,
     model_shakes: Vec<CastAnimationEvent>,
     model_markers: Vec<CastAnimationEvent>,
+    melee_markers: Vec<CastAnimationEvent>,
     missile: Vec<CastAnimationEvent>,
     overlays: Vec<(f32, f32)>,
     event_scans: u64,
@@ -91,6 +92,7 @@ impl ActorPoseHandle {
             footplants: vec![],
             model_shakes: vec![],
             model_markers: vec![],
+            melee_markers: vec![],
             missile: vec![],
             overlays: vec![],
             event_scans: 0,
@@ -163,7 +165,6 @@ impl ActorPoseHandle {
         if !alive {
             source.action = None;
             source.audio.clear();
-            source.footsteps.clear();
             source.missile.clear();
             state.yaw_gap = 0.;
         }
@@ -174,6 +175,9 @@ impl ActorPoseHandle {
 }
 
 impl SourceState {
+    pub(super) fn drain_melee_markers(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.melee_markers)
+    }
     pub(super) fn drain_model_markers(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.model_markers)
     }
@@ -246,87 +250,6 @@ impl PoseBehavior {
                 .animation_mixers
                 .get(self.root)
                 .context("source hero mixer absent")?;
-            if state.pose_parked && !state.more_audible {
-                for memory in &mut source.markers {
-                    memory.clear_source_track();
-                }
-            }
-            // Source fire_anim_events owns independent base/overlay memories.
-            // A newly accepted base shot must never be sampled on an older upper
-            // shot's clock. Wound blend tracks are intentionally absent here.
-            for track in &source.event_tracks {
-                let action = mixer
-                    .get_action(&track.action)
-                    .context("source live event action missing")?;
-                let mut markers = source.markers[usize::from(track.overlay)].sample_source_track(
-                    &track.clip,
-                    &track.action,
-                    action,
-                    !state.pose_parked || state.more_audible,
-                );
-                source.event_scans += u64::from(!state.pose_parked || state.more_audible);
-                source.event_markers += markers.len() as u64;
-                for marker in &mut markers {
-                    if let Some((_, attack, instance)) = source.identities.get(&track.action) {
-                        marker.attack_id = *attack;
-                        marker.instance = *instance;
-                    }
-                }
-                // One independent source AnimSoundEvent reader. In particular
-                // $DTH is meaningful after death; accepted-attack/audio gates
-                // below must not swallow it or steal another reader's keys.
-                source.model_markers.extend(markers.iter().cloned());
-                source.sounds.extend(
-                    markers
-                        .iter()
-                        .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
-                        .cloned(),
-                );
-                // Visual feet/death are independent; $DTH survives the
-                // attack/alive gate and is never fabricated from $FSD.
-                source.footplants.extend(
-                    markers
-                        .iter()
-                        .filter(|event| {
-                            crate::runtime::source_model_shakes::footfall_side(&event.ident)
-                                .is_some()
-                        })
-                        .cloned(),
-                );
-                source.model_shakes.extend(
-                    markers
-                        .iter()
-                        .filter(|event| {
-                            crate::runtime::source_model_shakes::is_shake_event(&event.ident)
-                        })
-                        .cloned(),
-                );
-                // Death/idle source sounds share the actual event crossing,
-                // while the accepted-attack queues retain their alive gate.
-                if state.alive {
-                    // fire_anim_events scans the actual base and overlay crossings;
-                    // $FSD owns its independent drain, without a second seek cursor.
-                    source.footsteps.extend(
-                        markers
-                            .iter()
-                            .filter(|event| event.ident == *b"$FSD")
-                            .cloned(),
-                    );
-                    source.audio.extend(
-                        markers
-                            .iter()
-                            .filter(|e| {
-                                e.attack_id != 0
-                                    || matches!(
-                                        &e.ident,
-                                        b"$CSS" | b"$AH0" | b"$AH1" | b"$AH2" | b"$AH3" | b"$CAH"
-                                    )
-                            })
-                            .cloned(),
-                    );
-                    source.missile.extend(markers);
-                }
-            }
             if let Some(action) = source
                 .action
                 .as_ref()
@@ -481,5 +404,117 @@ impl PoseBehavior {
         }
         state.source_driver = Some(source);
         true
+    }
+}
+
+impl ActorPoseHandle {
+    /// Source fire_anim_events phase: read the actual player after the one
+    /// driver pass and before EntityVisuals can replace its body. This never
+    /// advances a mixer, source clock, pose, or a second event cursor.
+    pub fn scan_source_events(&self, scene: &Scene, root: NodeHandle) -> Result<()> {
+        let mut state = self.state.lock().expect("actor pose state poisoned");
+        let Some(mut source) = state.source_driver.take() else {
+            return Ok(());
+        };
+        let result = (|| -> Result<()> {
+            let mixer = scene
+                .animation_mixers
+                .get(root)
+                .context("source event mixer absent")?;
+            if state.pose_parked && !state.more_audible {
+                for memory in &mut source.markers {
+                    memory.clear_source_track();
+                }
+            }
+            // Source fire_anim_events owns independent base/overlay memories.
+            // A newly accepted base shot must never be sampled on an older upper
+            // shot's clock. Wound blend tracks are intentionally absent here.
+            for track in &source.event_tracks {
+                let action = mixer
+                    .get_action(&track.action)
+                    .context("source live event action missing")?;
+                let mut markers = source.markers[usize::from(track.overlay)].sample_source_track(
+                    &track.clip,
+                    &track.action,
+                    action,
+                    !state.pose_parked || state.more_audible,
+                );
+                source.event_scans += u64::from(!state.pose_parked || state.more_audible);
+                source.event_markers += markers.len() as u64;
+                for marker in &mut markers {
+                    marker.world_point = menilla_assets::source_attachments::event_point(
+                        scene,
+                        root,
+                        marker.bone,
+                        marker.offset,
+                        marker.source_point,
+                    )
+                    .map(|point| point.to_array());
+                    if let Some((_, attack, instance)) = source.identities.get(&track.action) {
+                        marker.attack_id = *attack;
+                        marker.instance = *instance;
+                    }
+                }
+                // One independent source AnimSoundEvent reader. In particular
+                // $DTH is meaningful after death; accepted-attack/audio gates
+                // below must not swallow it or steal another reader's keys.
+                source.model_markers.extend(markers.iter().cloned());
+                source.melee_markers.extend(markers.iter().cloned());
+                source.sounds.extend(
+                    markers
+                        .iter()
+                        .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
+                        .cloned(),
+                );
+                // Visual feet/death are independent; $DTH survives the
+                // attack/alive gate and is never fabricated from $FSD.
+                source.footplants.extend(
+                    markers
+                        .iter()
+                        .filter(|event| {
+                            crate::runtime::source_model_shakes::footfall_side(&event.ident)
+                                .is_some()
+                        })
+                        .cloned(),
+                );
+                source.model_shakes.extend(
+                    markers
+                        .iter()
+                        .filter(|event| {
+                            crate::runtime::source_model_shakes::is_shake_event(&event.ident)
+                        })
+                        .cloned(),
+                );
+                // Source fire_anim_events has no alive filter. FSD is an
+                // independent reader; accepted attacks still keep their gate.
+                source.footsteps.extend(
+                    markers
+                        .iter()
+                        .filter(|event| event.ident == *b"$FSD")
+                        .cloned(),
+                );
+                if state.alive {
+                    source.audio.extend(
+                        markers
+                            .iter()
+                            .filter(|e| {
+                                e.attack_id != 0
+                                    || matches!(
+                                        &e.ident,
+                                        b"$CSS" | b"$AH0" | b"$AH1" | b"$AH2" | b"$AH3" | b"$CAH"
+                                    )
+                            })
+                            .cloned(),
+                    );
+                    source.missile.extend(markers);
+                }
+            }
+            Ok(())
+        })();
+        if let Err(error) = &result {
+            state.error = Some(format!("source event scan: {error:#}"));
+        }
+        state.source_driver = Some(source);
+        result
     }
 }

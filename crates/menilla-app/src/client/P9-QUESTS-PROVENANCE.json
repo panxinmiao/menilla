@@ -34,12 +34,12 @@
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/catalogs.rs": "d6323c58d98edf56c3760b38626857ffd781d2cd7fe5f0faeabb8cd29b7d7966",
-    "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
+    "crates/menilla-app/src/client/combat_lane.rs": "fda354a2ab496b3680bee5d3d30af0bc2dc12fc9d3473a73091ada36d1a22e1d",
     "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
     "crates/menilla-app/src/client/group_host.rs": "133bdfdc7fd612d61791edadfb511544f9e9c397324c732534ecb8d3b2d60f18",
-    "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
+    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
     "crates/menilla-app/src/client/merchant_host.rs": "c87e67bb1ee3b2cd7532f7bca6edf71547dadc73c53813549c934b5efa8c5cf4",
-    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
+    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
     "crates/menilla-app/src/client/npc_session.rs": "7148969b01a3b3f37400a6922bf586bb7ad15f04223d16cb0b34ca43f6c73444",
     "crates/menilla-app/src/client/quest_giver.rs": "a06036b238ffdda7b262fdd83d79a26731eb3e5e40afb5c31d35ed62af1aac64",
     "crates/menilla-app/src/client/quest_giver/lines.rs": "d5edf251e29eb826b2a4f85d11aec53fcc2ffa4176af747a118260067ce4b876",
@@ -62,12 +62,12 @@
     "crates/menilla-app/src/client/quest_markers/tests.rs": "3df03ea41128a4fc4e6ef37ca46ddaacf5c0080e0b4d2d09db80f5007e45028f",
     "crates/menilla-app/src/client/quest_query_host.rs": "35d1bc68c0cf72f5a8cedc41bf8597de9969df25ae81da6c4bf26340b4e9a794",
     "crates/menilla-app/src/client/quest_share.rs": "25fa0ed0d92a0544324efcc6ff7e8259974129e47b52af600cee45d44f1f5f88",
-    "crates/menilla-app/src/client/relation_host.rs": "ff21d8b634d82d2830b5592d9f123fcea355e60f9b66241f96fe90a614d0951c",
+    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
     "crates/menilla-app/src/client/reputation_host.rs": "4d7b5a987c28179f2d948864f6af6f7a9e7d64ce4cb9c578971d10166ff87b49",
     "crates/menilla-app/src/client/tests.rs": "96e6fddbd047fbfd4bcfb39c47ecb974fcd03ac02a305e807882d85db7efba73",
-    "crates/menilla-app/src/native/mod.rs": "fcb16cf481017dc3b601d4d9f85c9f5893fda5046039774c33a9a6b4f6944686",
+    "crates/menilla-app/src/native/mod.rs": "887521bf738cdf2ff593ad8a99f1abd9fb1d4483bc7f4641be72f054bc8493e0",
     "crates/menilla-app/src/native/quest_markers.rs": "946d5e3295f3df2af6e1617be8a6cb843e6ec80758fa5a6ab370c8365d4cfdc0",
-    "crates/menilla-world/src/presentation/actors.rs": "b576e6be184680b17598ab5c797b34669535480c75c6b2942ef6dbccccb307ba",
+    "crates/menilla-world/src/presentation/actors.rs": "6a3bc7be2f012de25f1b2e5d2e4a3d24399ab209be0b4a7561df5f5dabc330f3",
     "crates/menilla-world/src/presentation/actors/quest_markers.rs": "d90dfdce37cb3517f745561e32c5e9791fd13066bf02ea6cec778debf5d20448"
   },
   "p9_composition_delta": {
@@ -144,5 +144,18 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

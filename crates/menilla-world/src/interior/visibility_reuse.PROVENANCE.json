@@ -11,7 +11,7 @@
   "adapted_sha256_lf": {
     "crates/menilla-world/src/interior/visibility_reuse.rs": "3246c073b2e63d6ccb474915610158a45ff1c5da40a832d14a84f1b0fabb6dfd",
     "crates/menilla-world/src/interior/visibility_reuse/tests.rs": "1ca82b9fd85e2121d6e673f303764e316447d5d5c1b9be0b794f06f7b453c523",
-    "crates/menilla-world/src/interior.rs": "fdb9d833b08a13b6c2996ee591d4afaadd57fce9ed6f547cb817bfe5cbf93681",
+    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
     "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e"
   },
   "scope": "Source scene-still/row-still reuse of completed part-writer outputs in Myth WorldRooms.",
@@ -65,5 +65,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

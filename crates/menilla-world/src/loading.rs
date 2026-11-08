@@ -282,6 +282,7 @@ impl ClientWorldLoad {
                 terrain,
             } => {
                 view.rooms.add_tile(&source, &chunks);
+                view.seed_client_sound_terrain(&source, &chunks);
                 let prefab = engine
                     .assets
                     .prefabs

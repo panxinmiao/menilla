@@ -14,7 +14,7 @@
     "crates/benilla-formats/src/loose.rs": "c14870b529e64532a575cc2d1f01ae5059829c3628100b86ec2ffb91bc6af5ed"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/sound.rs": "676a197ab5b653fbf1fcf6a5082cfef3a7036afb244d2bb9e32fb42f0254af29",
+    "crates/menilla-app/src/sound.rs": "a0646cd2a87c987236b266af574358e4a8e63f3d1033dc93e89d43b1523afc4a",
     "crates/menilla-app/src/sound/glue.rs": "6951539f5ca2890e97b644bc3b4c2fc43c0cd0fb43ca96469657cac5ceac92e7",
     "crates/menilla-app/src/sound/glue_tests.rs": "1484d7eb846c38007a2fc69e3b5932106c665fe9bdd790ed4eca4584c5a8c919",
     "crates/menilla-audio/src/lib.rs": "a63189c5fad4ffbdf3fb9ab264a7ed55d180ea2e043e25e1d9a6e445aa3b1afe",
@@ -64,5 +64,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/sound.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

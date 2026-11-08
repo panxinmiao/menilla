@@ -3,22 +3,23 @@
 //! from ObjectWorld before every step and committed there exactly once.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
-    wire::{self, KnockAck, ModeAck, SpeedAck, WirePose, WireState},
     BodyMotionWorld,
+    wire::{self, KnockAck, ModeAck, SpeedAck, WirePose, WireState},
 };
 use benilla_protocol::{MoveMode, SessionEvent, TransportPose};
 use benilla_ui::script::{BindingInput, FiredInput, HeldInput};
 use crossbeam_channel::Sender;
 use menilla_movement::{
+    Vec3,
     mover::{self, MoverState},
-    swim, Vec3,
+    swim,
 };
 use menilla_session::{
-    world::{
-        motion::{move_flags as f, AnimationMotion, ObjectPose, TransportRider},
-        ObjectNotice, ObjectWorld,
-    },
     ClientCommand,
+    world::{
+        ObjectNotice, ObjectWorld,
+        motion::{AnimationMotion, ObjectPose, TransportRider, move_flags as f},
+    },
 };
 use std::time::Duration;
 mod look;
@@ -93,6 +94,8 @@ pub enum ControlEffect {
 #[derive(Default, Debug)]
 pub struct ControlOutput {
     pub effects: Vec<ControlEffect>,
+    /// Source body_pose's per-landing report, before its effect readers run.
+    pub hard_landings: Vec<(u64, f32)>,
     pub look: LookEdges,
     pub handled: bool,
     pub committed: bool,
@@ -1399,6 +1402,10 @@ impl SelfController {
             out.effects.push(ControlEffect::PrecastEnd);
         }
         out.committed = objects.commit_controlled(guid, pose, state);
+        if arc.landed {
+            out.hard_landings
+                .push((guid, self.mover.fall_start_y - self.mover.pos.y));
+        }
         out
     }
 }

@@ -45,17 +45,17 @@
     "crates/menilla-app/src/client/cast_fail.rs": "d6e585fb70c5c2cc4aba20f285b32a295986cccb42adc73795412909715bdf17",
     "crates/menilla-app/src/client/combat.rs": "6ce6a6c5d5c5d6ba7492b805f593ba17bee91c845959be32687dfa58a2049467",
     "crates/menilla-app/src/client/combat_host.rs": "8c779bcc34ab3993aa1e9e984f1613e21ecbb6251d44767c407a931795626f20",
-    "crates/menilla-app/src/client/combat_lane.rs": "1f3a245bc7434a2b7bcc973f4e31851b9cf96ea2655749b18e2e2aafd927e8aa",
+    "crates/menilla-app/src/client/combat_lane.rs": "fda354a2ab496b3680bee5d3d30af0bc2dc12fc9d3473a73091ada36d1a22e1d",
     "crates/menilla-app/src/client/combat_watch.rs": "cf697130f0e752da27f45d4d547847d00357919f1727c80f713b0a6c9876330d",
     "crates/menilla-app/src/client/game_time.rs": "398640298c40332bf3da75117b69cd28aab28e58e81216544e81259327bbc2b5",
     "crates/menilla-app/src/client/spell_facts.rs": "a0a7703aa798051c8e1c8f20308592d7b125462075784f8c4689e87e08a13edc",
     "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20",
     "crates/menilla-app/src/client/catalogs.rs": "d6323c58d98edf56c3760b38626857ffd781d2cd7fe5f0faeabb8cd29b7d7966",
-    "crates/menilla-app/src/client/host.rs": "ed723345eaaa53e0b410d278c11dbc87671576eae2e6ce04fa735de22e81bb02",
-    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
-    "crates/menilla-app/src/client/relation_host.rs": "ff21d8b634d82d2830b5592d9f123fcea355e60f9b66241f96fe90a614d0951c",
+    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
+    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
+    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
     "crates/menilla-app/src/client/world/mod.rs": "5ca78643020dcf748b6f627bee9ed346b8a29baf4526840b135e112cb9951a5b",
-    "crates/menilla-app/src/client/world/motion/control.rs": "da3d8d6e49e07f08d2c6d56bc4030504e394adbe4b8d0e58e0ae94f6167ad1e0"
+    "crates/menilla-app/src/client/world/motion/control.rs": "5b3117ccbbd36732e6325d47ea5b71f387c7d0f77e253e11f76f40795d7b4120"
   },
   "adapted_source_owners": {
     "crates/menilla-app/src/client/cast_fail.rs": [
@@ -243,5 +243,17 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_lane.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/world/motion/control.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

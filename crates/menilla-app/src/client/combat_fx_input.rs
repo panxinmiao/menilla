@@ -1,16 +1,17 @@
 //! Source melee-impact facts, captured allocation identity and live blood CVar.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{combat_presentation::PresentationDebt, cvars::CvarChanged, NativeSession};
+use super::{NativeSession, combat_presentation::PresentationDebt, cvars::CvarChanged};
 use benilla_protocol::messages::AttackerState;
-use menilla_world::effects::client::Owner;
+use menilla_world::{WorldView, effects::client::RenderOwner};
 
 #[derive(Clone, Debug)]
 pub(crate) struct MeleeReceipt {
     pub swing: AttackerState,
     pub text_only: bool,
     pub natural: Option<u8>,
-    pub attacker_allocation: Option<u64>,
-    pub victim_allocation: Option<u64>,
+    pub attacker: Option<RenderOwner>,
+    pub victim: Option<RenderOwner>,
+    pub pos: Option<[f32; 3]>,
 }
 impl MeleeReceipt {
     pub(crate) fn capture(debt: &PresentationDebt) -> Option<Self> {
@@ -18,8 +19,9 @@ impl MeleeReceipt {
             swing,
             text_only,
             natural,
-            attacker_allocation,
-            victim_allocation,
+            attacker,
+            victim,
+            pos,
         } = debt
         else {
             return None;
@@ -28,8 +30,9 @@ impl MeleeReceipt {
             swing: swing.clone(),
             text_only: *text_only,
             natural: *natural,
-            attacker_allocation: *attacker_allocation,
-            victim_allocation: *victim_allocation,
+            attacker: *attacker,
+            victim: *victim,
+            pos: *pos,
         })
     }
     pub(crate) fn bleeds(&self) -> bool {
@@ -40,10 +43,32 @@ impl MeleeReceipt {
     }
 }
 pub(crate) struct BloodInput {
-    pub victim: Owner,
-    pub attacker: Option<Owner>,
+    pub victim: RenderOwner,
+    pub attacker: Option<RenderOwner>,
     pub display: u32,
 }
+/// Borrow only the captured source Entity's own fields. A retained ObjectStore
+/// never aliases the canonical record that reuses its GUID/allocation.
+pub(crate) fn melee_fields<'a>(
+    objects: &'a menilla_session::world::ObjectWorld,
+    world: Option<&'a WorldView>,
+    owner: RenderOwner,
+) -> Option<&'a benilla_protocol::ObjectFields> {
+    if let Some(entity) = owner.entity {
+        let world = world?;
+        if let Some(fields) = world.client_actor_retired_store(entity) {
+            return Some(fields);
+        }
+        if world.client_actor_entity_for_owner(owner.logical()) != Some(entity) {
+            return None;
+        }
+    }
+    objects
+        .object(owner.guid)
+        .filter(|r| r.is_unit() && r.allocation == owner.allocation)
+        .map(|r| &r.fields)
+}
+
 fn violence(value: i32, locale: usize) -> usize {
     let cap = [2, 1, 2, 2, 2, 2, 2, 2][locale.min(7)];
     if (0..=cap).contains(&value) {
@@ -72,29 +97,38 @@ impl NativeSession {
     pub(crate) fn melee_violence_locale(&self) -> usize {
         self.chain.locale().index()
     }
-    pub(crate) fn melee_blood_input(&self, receipt: &MeleeReceipt) -> Option<BloodInput> {
+    pub(crate) fn melee_blood_input(
+        &self,
+        world: &WorldView,
+        receipt: &MeleeReceipt,
+    ) -> Option<BloodInput> {
         if !receipt.bleeds() {
             return None;
         }
         let s = self.shared.borrow();
-        let victim = s
-            .objects
-            .object(receipt.swing.victim)
-            .filter(|r| r.is_unit() && Some(r.allocation) == receipt.victim_allocation)?;
-        let display = u32::try_from(victim.fields.unit_displayid()?).ok()?;
-        let attacker = s
-            .objects
-            .object(receipt.swing.attacker)
-            .filter(|r| r.is_unit() && Some(r.allocation) == receipt.attacker_allocation)
-            .map(|r| Owner {
-                guid: receipt.swing.attacker,
-                allocation: r.allocation,
-            });
+        let victim = receipt.victim?;
+        melee_fields(&s.objects, Some(world), victim)?;
+        let display = victim
+            .entity
+            .and_then(|entity| world.client_actor_combat_entity_display(entity))
+            .or_else(|| {
+                victim
+                    .entity
+                    .is_none()
+                    .then(|| {
+                        s.objects
+                            .object(victim.guid)?
+                            .fields
+                            .unit_displayid()
+                            .and_then(|id| u32::try_from(id).ok())
+                    })
+                    .flatten()
+            })?;
+        let attacker = receipt
+            .attacker
+            .filter(|&owner| melee_fields(&s.objects, Some(world), owner).is_some());
         Some(BloodInput {
-            victim: Owner {
-                guid: receipt.swing.victim,
-                allocation: victim.allocation,
-            },
+            victim,
             attacker,
             display,
         })
@@ -138,8 +172,21 @@ mod tests {
             },
             text_only: false,
             natural: Some(3),
-            attacker_allocation: Some(1),
-            victim_allocation: Some(2),
+            attacker: Some(
+                menilla_world::effects::client::Owner {
+                    guid: 7,
+                    allocation: 1,
+                }
+                .unbound(),
+            ),
+            victim: Some(
+                menilla_world::effects::client::Owner {
+                    guid: 8,
+                    allocation: 2,
+                }
+                .unbound(),
+            ),
+            pos: None,
         };
         assert!(receipt.bleeds());
         for state in [0, 2, 3, 5, 6, 7, 8] {

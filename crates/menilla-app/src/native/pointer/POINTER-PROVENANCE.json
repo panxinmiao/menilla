@@ -39,7 +39,7 @@
     "crates/menilla-world/src/ui/cursor/payload.rs": "828b126268fcf24e6ce98cbc9abdbc749221ff6b4b722cb0ddcca0bb2d678473",
     "crates/menilla-world/src/ui/cursor/native_windows.rs": "f9cca01bd6f4c61555b8c5c4d2dab118effc46d35a7033f48a261fe1eef8340c",
     "crates/benilla-ui/src/script/glue_core.rs": "4a71cacaa5e04730a30dc95271bccdb583a086d979a97d040a4b92117d90aba8",
-    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
+    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
     "crates/menilla-world/src/ui/gpu.rs": "432a2bc72525060cfa4aa1bd78207e59d55e2a94652472ed88c78490e073cc58",
     "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d"
   },
@@ -124,5 +124,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

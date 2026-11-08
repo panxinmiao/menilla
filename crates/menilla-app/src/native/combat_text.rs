@@ -45,8 +45,49 @@ impl CombatTextBindings {
     pub(super) fn queue(&mut self, receipt: CombatTextReceipt) {
         self.pending.push(receipt);
     }
-    pub(super) fn melee(&mut self, session: &NativeSession, receipt: &MeleeReceipt) {
-        self.pending.extend(session.melee_floating_text(receipt));
+    pub(super) fn melee(
+        &mut self,
+        world: &WorldView,
+        session: &NativeSession,
+        receipt: &MeleeReceipt,
+    ) {
+        let (Some(attacker), Some(victim)) = (receipt.attacker, receipt.victim) else {
+            return;
+        };
+        if victim.entity.is_none() && attacker.entity.is_none() {
+            self.pending.extend(session.melee_floating_text(receipt));
+            return;
+        }
+        let objects = session.objects();
+        let Some(fields) =
+            crate::client::combat_fx_input::melee_fields(&objects, Some(world), attacker)
+        else {
+            return;
+        };
+        if crate::client::combat_fx_input::melee_fields(&objects, Some(world), victim).is_none() {
+            return;
+        }
+        let me = objects.self_guid();
+        let source = if me == Some(attacker.guid) {
+            Some(DamageSource::Player)
+        } else {
+            me.filter(|&guid| {
+                fields.unit_summoned_by() == Some(guid) || fields.unit_created_by() == Some(guid)
+            })
+            .map(|_| DamageSource::Pet)
+        };
+        let target_is_self = me == Some(victim.guid);
+        drop(objects);
+        if let Some(receipt) = source.and_then(|source| {
+            session.melee_entity_floating_text(
+                victim.logical(),
+                source,
+                target_is_self,
+                &receipt.swing,
+            )
+        }) {
+            self.bound_pending.push((receipt, victim));
+        }
     }
     /// A real missile arrival, never its packet receipt or a timer guessed by
     /// the UI. The ordinary float pass runs later in this same rendered frame.

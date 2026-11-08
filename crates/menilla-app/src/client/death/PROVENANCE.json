@@ -1,0 +1,85 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P13 original death dialog live getters, canonical packet stores, release/reclaim/resurrection/self-resurrection verbs, ordinary spirit-healer confirmation and area-spirit-healer wave owner. No client-authoritative death, resurrection, inventory use result or health mutation.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/death/mod.rs": "0f85340978bf89bfe49e3872884e8f7280f8f84084e6c9ff4fd1a1a68923952e",
+    "crates/benilla-app/src/death/net.rs": "5366edf851bde452f0520e20f0e75c143e5f83d0b675a00e2fddda09e6ef7fdc",
+    "crates/benilla-app/src/target/died.rs": "99a5505fc2fee22d8f071bc3ec8d918f6a712ed0b515fdaf7e5ac45d6f7d1f5a",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/ui_dialog_verbs.rs": "711d40586d69ee20f41336092b1b872bb4e3eaa287217d37a9b982185604656e",
+    "crates/benilla-app/src/script_calls.rs": "33f815e7cca338ca5f8e330b3e4a536d7d5f709490be6b958cf1a7fc676e70fc",
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/ui_items/mod.rs": "06b18af0365c710692ea838608c4cb4513a9f0758fc758e793eda78b50840787",
+    "crates/benilla-app/src/ui_items/drain.rs": "d0a5950b8eef71c27fc845b9232b0805857e6e88da0e1168ffa5eb7c473a77f2",
+    "crates/benilla-ui/src/script/death.rs": "bbbc3b342098e5ad8320f1c22b2b1c9f326a338b367fbe229ef215d93ba4f98d",
+    "crates/benilla-ui/src/script/dialog_verbs.rs": "5b14e68b72b2e3b8ec4b6df25e255e737a29aa48741be08268a6407e3d35508b",
+    "crates/benilla-protocol/src/world/writer/death.rs": "801ba35647774b17f32f4fb2e4de27b7636d585b3a331922d18a17c881d32fab",
+    "crates/benilla-protocol/src/messages/death.rs": "9fb7a68112481b5563e6735043fbf9f7031ce1e04926461af64102e4a95b5e2f"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/death/mod.rs": "e85583161bda694f2c3ac6d6313974fdfab0956a442b73f85f6fd541fabfe58f",
+    "crates/menilla-app/src/client/death/host.rs": "3dc939d96ec1d88cc306f683163e0045e3e2b0be25946b20d0ad058fcc02c2fa",
+    "crates/menilla-app/src/client/death/net.rs": "6dcdb5e440144f021fbcce9da6e03cc66a500ac7c3b68911ec94c768fdbae788",
+    "crates/menilla-app/src/client/death/watch.rs": "f6d8452095fb2e9f2c449f08b926961680e3a4c1c60168665b4ce26579cd9668",
+    "crates/menilla-app/src/client/death/tests.rs": "f48b9431a83e0fc0723ac7ef361d4da042c9ba9e11e746734f6449732cc2de23",
+    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
+    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
+    "crates/menilla-app/src/client/interaction_host.rs": "9fadc85d2693777f1130851dfff04f8aa9c49a7540e39108ded9adda0daee65d",
+    "crates/menilla-app/src/client/aura_host.rs": "c114978ca327ec13664ea63d5dc168c4719e70fe4a922805bc4f2416ab944f32",
+    "crates/menilla-app/src/client/casting_inventory/walk.rs": "0245559e15e84c613cdf2f3d301b80867aff15c2dcd27e96450ca36457c191d3"
+  },
+  "contracts": [
+    "DeathState is session UI/protocol state only. Canonical ObjectWorld descriptors/pose, the authoritative names and item-template stores, and the original Spell.dbc catalog remain their sole owners. No Actor or ObjectWorld shadow is introduced.",
+    "ReleaseTimer preserves Unset=0, Off=-1, and At(real frame elapsed+360 seconds). UI initialization zeroes only release time. Reclaim delay is packet real-clock arrival plus delay_ms/1000 and re-emits the in-range signal while the latch is set.",
+    "Own death arms the release timer ahead of selection listeners. PLAYER_DEAD/PLAYER_ALIVE reads the connected current player, PLAYER_DEAD listeners precede clear_cursor_payload, and only the source taxi-death branch automatically requests repop at this death stage. A health revive edge alone does not invent PLAYER_ALIVE.",
+    "Ghost-edge collection captures the canonical notify edge only. Its source field lane follows PLAYER_FLAGS_CHANGED, then runs ghost tutorial or area-healer clear/aura cancellation/PLAYER_UNGHOST, then corpse reset/out signal and the ghost query. Lua callbacks run between the exact source steps with no SharedState borrow retained.",
+    "CorpseQuery stores an answer only for a held ghost. The forty-yard inclusive corpse UI range uses raw isometric canonical positions and the pinned source display-map check. A connected-body miss does not clear the existing latch. Corpse GUID is latched from the actual ObjectCreate packet; sparse FLAGS changes and raw destroy follow the source latch rules.",
+    "ResurrectRequest stores the offer before the held-player gate. Empty wire names use the existing authoritative player-name cache and original DialogsAnswered callback lane; stale/replaced answers cannot affect another offer, a refusal forgets the matching waiting offer. Accept/decline takes the offer once and sends only the original response.",
+    "HasSoulstone first requires actual health<=0, then prefers PLAYER_SELF_RES_SPELL with the actual Spell.dbc name or UNKNOWN. Its item fallback reuses the canonical default0x47 inventory walker and read-only item templates, selecting on-use spells containing effect94. UseSoulstone deliberately has no health gate; the field leg sends SelfRes even through the protected item gate, while the carried item cancels casting and runs its listeners before the shared item-use/lock/requirements pipeline.",
+    "Spirit-healer confirmation requires a held ghost and actual unit within5.5556 yards; XP cost is trunc(next_level_xp*0.05). AcceptXPLoss rechecks current ghost/remembered-healer distance and preserves the remembered GUID. Area guides acquire last-listed assistable SPIRITGUIDE unit within20 yards and retain to22, rescan before accepting a wave and before time packets, and cancel an old pending wave through the existing shared AuraCancel kernel before querying a newly adopted healer.",
+    "No duplicate mode acknowledgements: MoveMode water-walk mirrors the source death flag and returns ownership to the existing controller. In-world polling is invoked once after the real native pointer pick, gated by InWorld AND no PendingEntryUiLoad AND actual world UI; a visual loading cover alone is not this source gate.",
+    "The unchanged menilla-session writer_loop maps the observed ClientCommand variants to original benilla-protocol WorldWriter death methods. Opt-in fixtures assert actual Lua-produced commands and exact source packet-body builders, not an additional serializer or a live server success.",
+    "The worldport stays InWorld: it retains the pending resurrect-name callback and area-spirit state. The actual next ghost/no-body scan or ghost edge settles the latter through its ordinary setter/cancel semantics. UI shutdown (logout and ReloadUI) frees death-name callbacks without forgetting the offer/reclaim timer. UI initialization zeroes only the release timer. The raw session-end handler clears DeathNet/Latches but preserves the separate AreaSpiritHealer through PLAYER_LOGOUT/saved-variable callbacks; SessionEnd::Clears alone resets that area resource. Actual ReloadUI command/cascade remains a separately owned central prerequisite when absent.",
+    "SpiritScan acquisition uses a read-only max_by_key over the canonical unique listed stamp: exactly the same final eligible unit as the source complete ordered walk, without allocating/sorting a per-frame unit vector. This is a local complexity improvement, not an FPS measurement."
+  ],
+  "validation": {
+    "format": "Owned rustfmt and git diff --check passed; no Cargo run by this agent",
+    "cpu": [
+      "client::death::tests::area_wave_setter_preserves_equal_deadline_and_signed_time_refusals"
+    ],
+    "installed": [
+      "client::death::tests::installed_death_dialogs_use_canonical_packets_timers_names_and_exact_reclaim_response_bodies",
+      "client::death::tests::installed_soulstone_item_and_spirit_healer_lanes_preserve_cancel_gate_and_ghost_notify_order"
+    ],
+    "fixture": "Reuses existing casting_integration_tests installed read-only MPQ/Spell.dbc/FrameXML and MemoryNet setup. Real packet parsers, canonical descriptor notifications, stock DEATH popup button and call host, actual commands and exact source builders for reclaim/accept/decline/healer and real effect94 soulstone CMSG_USE_ITEM body, unchanged health/item count, name replacement/refusal, ghost-step state observers, original ordinary-item lock/quest/cast branches, worldport/UI-init callback cuts, and actual control-loss/worldport/recreate proving unghost before HasFullControl rises. No GPU, private account, socket or live-server acceptance claimed."
+  },
+  "boundaries": [
+    "Original death chat-line / durability chat formatting has no migrated production shared formatter yet; DurabilityDamageDeath remains a typed CombatLog debt. This manifest does not claim those red/death lines rendered.",
+    "Other ui_dialog_verbs families (meeting stone, binder, battleground queues, summon, instance countdown, etc.) are outside this death owner.",
+    "Actual ReloadUI request/cascade lifecycle is not asserted by merely testing its UI-init release-zero seam.",
+    "No engine-independent upstream crate was modified."
+  ],
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/aura_host.rs",
+      "crates/menilla-app/src/client/casting_inventory/walk.rs",
+      "crates/menilla-app/src/client/death/host.rs",
+      "crates/menilla-app/src/client/death/mod.rs",
+      "crates/menilla-app/src/client/death/net.rs",
+      "crates/menilla-app/src/client/death/tests.rs",
+      "crates/menilla-app/src/client/death/watch.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/interaction_host.rs",
+      "crates/menilla-app/src/client/relation_host.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "status": "validated_with_scoped_p13_gates"
+}

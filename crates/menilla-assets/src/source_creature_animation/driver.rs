@@ -7,9 +7,19 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, Debug)]
 pub enum Request {
-    Swing { hit_info: u32 },
-    Emote { anim_id: u16, via_player: bool },
+    Swing {
+        hit_info: u32,
+    },
+    Emote {
+        anim_id: u16,
+        via_player: bool,
+    },
     Wound(WoundRequest),
+    Defense {
+        victim_state: u32,
+        no_wound_anim: bool,
+    },
+    SwingSlowdown,
 }
 
 pub struct Frame<'a> {
@@ -147,9 +157,28 @@ pub fn run_ground_frame(
                 anim_id,
                 via_player,
             } => Some((anim_id, via_player.then_some(anim_id))),
-            Request::Wound(_) => None,
+            Request::Wound(_) | Request::Defense { .. } | Request::SwingSlowdown => None,
         })
         .collect();
+    // Source pending_defense keeps the final message and plays it after every
+    // stamped swing/emote request. Only parry reads the template refusal flag.
+    let defense = f
+        .requests
+        .iter()
+        .filter_map(|request| match *request {
+            Request::Defense {
+                victim_state,
+                no_wound_anim,
+            } => Some((victim_state, no_wound_anim)),
+            _ => None,
+        })
+        .last()
+        .and_then(|(state, no_wound)| {
+            (state != 3 || !no_wound)
+                .then(|| select::defense_anim(state, wielded.and_then(Wielded::armed_main)))
+                .flatten()
+        });
+    requests.extend(defense.map(|id| (id, None)));
     {
         let w = wielded.copied().unwrap_or_default();
         for (id, _) in &mut requests {
@@ -160,6 +189,23 @@ pub fn run_ground_frame(
     let mut masked_played = false;
     let mut played_oneshot = None;
     include!("requests.inc");
+    // The miss/dodge/evade marker slows only a real currently playing swing,
+    // after this frame's request arms. Other one-shots never inherit the rate.
+    if f.requests
+        .iter()
+        .any(|r| matches!(r, Request::SwingSlowdown))
+    {
+        let node = match drv.overlay {
+            Some(overlay) if select::is_swing_id(overlay.id) => Some(overlay.node),
+            _ if matches!(drv.mode, Mode::Swing { id, .. } if select::is_swing_id(id)) => {
+                tr.get_main_animation()
+            }
+            _ => None,
+        };
+        if let Some(active) = node.and_then(|node| player.animation_mut(node)) {
+            active.set_speed(0.5);
+        }
+    }
     include!("watchdog.inc");
     // ── Stage-2 base recompute (`0x60f389`–`0x60f399`): a state kit's id that differs from
     // the one playing (`0x5fdb50`: key bone, else bone 0) runs `0x5fd9e0(unit, -1)`; it never

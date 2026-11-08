@@ -4,8 +4,8 @@
 mod source_oracle_tests;
 use super::CastAnimationEvent;
 use myth::animation::{
-    sample_animation_events, sample_frame_crossing_events, AnimationAction, AnimationEvent,
-    EventContext, EventInterval, LoopMode,
+    AnimationAction, AnimationEvent, EventContext, EventInterval, LoopMode,
+    sample_animation_events, sample_frame_crossing_events,
 };
 use myth::prelude::Vec3;
 use std::collections::BTreeMap;
@@ -164,6 +164,7 @@ impl NativeAttackEvents {
                         bone: event.bone,
                         offset: *offset,
                         source_point: [-event.position[1], event.position[2], -event.position[0]],
+                        world_point: None,
                         source_animation: clip
                             .source_animation
                             .map(|id| (id, action.clip().duration - cur)),
@@ -228,6 +229,7 @@ impl NativeAttackEvents {
                     bone: source.bone,
                     offset: *offset,
                     source_point: [-source.position[1], source.position[2], -source.position[0]],
+                    world_point: None,
                     source_animation: clip
                         .source_animation
                         .map(|id| (id, action.clip().duration - action.time)),
@@ -289,6 +291,7 @@ impl NativeAttackEvents {
                     bone: source.bone,
                     offset: *offset,
                     source_point: [-source.position[1], source.position[2], -source.position[0]],
+                    world_point: None,
                     source_animation: None,
                     #[cfg(any(test, feature = "test-support"))]
                     time: source.time,

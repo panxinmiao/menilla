@@ -36,7 +36,7 @@
     "crates/menilla-app/src/client/inventory.rs": "ef681bb833dd2b2f2c5eb6fb1e087ff6ccb4a64466fca70fa8f675ebf2bc818b",
     "crates/menilla-app/src/client/inventory_host.rs": "0877f4a604c064b0c6355b9ccdb0f8a2baf12eaf2476843e6f7086384813e6ae",
     "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
-    "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
+    "crates/menilla-app/src/client/casting_inventory/walk.rs": "0245559e15e84c613cdf2f3d301b80867aff15c2dcd27e96450ca36457c191d3",
     "crates/menilla-app/src/client/casting_inventory/refusal.rs": "790a1f41b0de13d78c613bba9588a58d09042256b35ab46feed60f7119ede3ab",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
     "crates/menilla-app/src/client/inventory/bags.rs": "43283512b0cc5fe0a2c0a998c9ac98fc65637abd101d6cbf272a2e4fb8ebc3a8",
@@ -103,5 +103,13 @@
       "crates/menilla-app/src/client/casting_inventory.rs"
     ],
     "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory/walk.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

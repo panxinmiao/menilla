@@ -23,14 +23,21 @@ pub(crate) struct RetiringMotions {
     components: BTreeMap<NodeHandle, Component>,
     frames: Vec<RetiredActorFrame>,
     unbound_motion_effects: u64,
+    hard_landings: Vec<(menilla_world::effects::client::RenderOwner, f32)>,
 }
 impl RetiringMotions {
     pub fn clear(&mut self) {
         self.components.clear();
         self.frames.clear();
+        self.hard_landings.clear();
     }
     pub fn frames(&self) -> &[RetiredActorFrame] {
         &self.frames
+    }
+    pub fn take_hard_landings(
+        &mut self,
+    ) -> Vec<(menilla_world::effects::client::RenderOwner, f32)> {
+        std::mem::take(&mut self.hard_landings)
     }
     pub fn capture(
         &mut self,
@@ -109,7 +116,23 @@ impl RetiringMotions {
                 &|guid| objects.object(guid)?.pose().map(|p| p.position),
                 &|rider| objects.retained_rider_world_pose(rider),
             );
-            self.unbound_motion_effects += sample.effects.len() as u64;
+            for effect in sample.effects {
+                if let menilla_session::world::motion::MotionEffect::HardLanding {
+                    descent, ..
+                } = effect
+                {
+                    if let Some(owner) = world
+                        .client_actor_entities()
+                        .into_iter()
+                        .find(|a| a.entity == entity)
+                        .and_then(|a| a.owner)
+                    {
+                        self.hard_landings.push((owner.at_entity(entity), descent));
+                    }
+                } else {
+                    self.unbound_motion_effects += 1;
+                }
+            }
             let (has_spline, remote_facing_step, pitch, turn_rate) =
                 component.motion.facing_inputs();
             let store = world.client_actor_retired_store(entity);

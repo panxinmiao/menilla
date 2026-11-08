@@ -10,8 +10,10 @@ pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
 mod combat;
 mod lifecycle;
+mod model_events;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub use lifecycle::{ActorEntity, RetiredActorFrame};
+pub use model_events::{ActorModelAudioEvents, ActorModelFrame};
 mod locomotion;
 mod lod;
 pub use locomotion::{ActorFacingFrame, ActorFacingReport};
@@ -126,6 +128,7 @@ pub(crate) struct ActorState {
     entity_intents: lifecycle::EntityIntents,
 }
 pub(crate) struct ClientActors {
+    sound_terrain: model_events::SoundTerrain,
     pub(crate) actors: BTreeMap<u64, ActorState>,
     entity_index: BTreeMap<NodeHandle, u64>,
     retired: BTreeMap<NodeHandle, lifecycle::RetiredActor>,
@@ -139,6 +142,7 @@ pub(crate) struct ClientActors {
 impl Default for ClientActors {
     fn default() -> Self {
         Self {
+            sound_terrain: Default::default(),
             actors: BTreeMap::new(),
             entity_index: BTreeMap::new(),
             retired: BTreeMap::new(),

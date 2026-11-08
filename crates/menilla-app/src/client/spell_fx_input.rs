@@ -47,6 +47,30 @@ impl NativeSession {
 }
 
 impl super::ClientHost {
+    pub(crate) fn spell_fx_environmental_kit(
+        &self,
+        owner: menilla_world::effects::client::Owner,
+        kit_id: u32,
+    ) {
+        if self
+            .catalogs
+            .spell_visuals
+            .as_ref()
+            .and_then(|v| v.kit(kit_id))
+            .is_none()
+        {
+            return;
+        }
+        self.shared
+            .borrow_mut()
+            .combat_presentation
+            .queue_fx_notice(PresentationDebt::KitPush {
+                unit: owner.guid,
+                allocation: owner.allocation,
+                kit_id,
+                at: super::group::stamp(),
+            });
+    }
     pub(crate) fn spell_fx_release_entity(
         &self,
         owner: menilla_world::effects::client::Owner,

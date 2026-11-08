@@ -36,6 +36,7 @@ use std::{
     time::Duration,
 };
 use web_time::Instant;
+mod audio;
 mod visibility_reuse;
 use visibility_reuse::{PartWriterMemo, SceneVisibilityMemo};
 

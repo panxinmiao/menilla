@@ -61,6 +61,41 @@ fn same_slot_replacement_retires_old_pool_but_other_record_same_path_coexists() 
     assert!(!r.instances[1].retiring);
     assert!(!r.instances[2].retiring);
 }
+
+#[test]
+fn melee_blood_direct_model_follows_morph_tail_without_inventing_other_kit_channels() {
+    let owner = Owner {
+        guid: 1,
+        allocation: 2,
+    }
+    .unbound();
+    let effects = super::super::EffectsRuntime::default();
+    let mut runtime = ClientSpellEffects::default();
+    let mut morph = kit("Spells\\SameRecord.mdx", 33, 25);
+    morph.stage = Stage::Impact;
+    let blood = morph.effects[0].clone();
+    runtime.queue(Command::MeleeBlood {
+        owner,
+        effect: blood.clone(),
+    });
+    assert!(runtime.requested_owners(&[]).contains(&owner));
+    assert!(runtime.requested_tags().contains(&25));
+    // This is the production post-aura resolver, after all packet cuts. Even
+    // though the native blood request was queued before prepare's morph pass,
+    // source producer order makes blood the final AddEffect slot replacement.
+    runtime.resolve_post_aura(vec![(owner, 99, morph)], vec![(owner, blood)], 7., &effects);
+    assert_eq!(runtime.instances.len(), 2);
+    assert!(runtime.instances[0].retiring);
+    assert_eq!(runtime.instances[0].spell, 99);
+    assert!(!runtime.instances[1].retiring);
+    assert_eq!(runtime.instances[1].spell, 0);
+    assert_eq!(runtime.instances[1].owner, Some(owner));
+    assert!(!runtime.instances[1].persistent);
+    assert!(
+        runtime.take_consequences().is_empty(),
+        "blood has no animation, sound, shake, chain or CharProc kit legs"
+    );
+}
 #[test]
 fn go_reap_spares_aura_and_state_channel_but_cancels_pending_precast_without_model_resurrection() {
     let mut r = ClientSpellEffects::default();

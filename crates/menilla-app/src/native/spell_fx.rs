@@ -42,6 +42,20 @@ struct Retiring {
 impl SpellFxBindings {
     pub(super) fn queue(&mut self, command: Command) {
         let command = match command {
+            Command::KitPush { owner, kit, at } => {
+                let Some(owner) = owner
+                    .entity
+                    .map(|_| owner)
+                    .or_else(|| self.bound(owner.logical()))
+                else {
+                    self.errors.insert(format!(
+                        "missing render entity {}:{}",
+                        owner.guid, owner.allocation
+                    ));
+                    return;
+                };
+                Command::KitPush { owner, kit, at }
+            }
             Command::Kit {
                 owner,
                 spell,
@@ -156,6 +170,9 @@ impl SpellFxBindings {
             | PresentationDebt::Kit {
                 unit, allocation, ..
             }
+            | PresentationDebt::KitPush {
+                unit, allocation, ..
+            }
             | PresentationDebt::Reap {
                 unit, allocation, ..
             }
@@ -184,6 +201,23 @@ impl SpellFxBindings {
             return true;
         }
         match debt {
+            PresentationDebt::KitPush { kit_id, at, .. } => {
+                let Some(kit) = session
+                    .catalogs
+                    .spell_visuals
+                    .as_ref()
+                    .and_then(|v| spell_visual::kit_borrowed(v, *kit_id, Stage::Cast))
+                else {
+                    return false;
+                };
+                self.configure_chain(session, 0, &kit);
+                self.runtime.queue(Command::KitPush {
+                    owner: bound.expect("resolved render entity"),
+                    kit,
+                    at: Some(*at),
+                });
+                true
+            }
             PresentationDebt::RenderEntityBind {
                 unit,
                 allocation,

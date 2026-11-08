@@ -24,7 +24,9 @@ pub(super) struct SpellConsequences {
     area_owners: BTreeSet<RenderOwner>,
     unbound: Vec<String>,
     failures: Vec<String>,
-    scene_models: BTreeMap<NodeHandle, String>,
+    model_events: Vec<menilla_world::sound::SourceSoundEvent>,
+    model_live: Vec<String>,
+    model_shakes: Vec<menilla_world::runtime::source_model_shakes::ModelShakeEvent>,
 }
 impl SpellConsequences {
     /// A map's object-manager cut is not OnExit(InWorld). Area loops close
@@ -55,10 +57,24 @@ impl SpellConsequences {
         self.clear_books();
     }
     fn clear_books(&mut self) {
-        self.scene_models.clear();
+        self.model_events.clear();
+        self.model_live.clear();
+        self.model_shakes.clear();
         self.shakes.clear();
         self.owners.clear();
         self.area_owners.clear();
+    }
+    /// One complete body/placed-model reader joins the existing CEffect pool
+    /// inputs before its single sync. Model and spell shakes share one evaluator.
+    pub(super) fn model_reader(
+        &mut self,
+        events: Vec<menilla_world::sound::SourceSoundEvent>,
+        live: Vec<String>,
+        shakes: Vec<menilla_world::runtime::source_model_shakes::ModelShakeEvent>,
+    ) {
+        self.model_events.extend(events);
+        self.model_live.extend(live);
+        self.model_shakes.extend(shakes);
     }
     pub(super) fn frame(
         &mut self,
@@ -123,27 +139,34 @@ impl SpellConsequences {
             }
         }
         let mut animations = Vec::new();
-        let mut model_events = Vec::new();
-        let mut model_live = Vec::new();
-        for marker in world.take_model_events() {
-            let owner = self
-                .scene_models
-                .entry(marker.root)
-                .or_insert_with(|| format!("viewer:{:?}", marker.root))
-                .clone();
-            model_events.push(menilla_world::sound::SourceSoundEvent {
-                owner,
-                ident: marker.event.ident,
-                kit: marker.event.data,
-                position: marker.world_position.to_array(),
-            });
+        let mut model_events = std::mem::take(&mut self.model_events);
+        let mut model_live = std::mem::take(&mut self.model_live);
+        let model_shakes = std::mem::take(&mut self.model_shakes);
+        if let Some(table) = session.catalogs.spell_shakes.as_ref() {
+            self.shakes.consume_model_events(
+                &model_shakes,
+                table,
+                world.camera_pose().0,
+                now as f32,
+            );
         }
-        self.scene_models
-            .retain(|root, _| world.model_sound_owner_alive(*root));
-        model_live.extend(self.scene_models.values().cloned());
 
         for effect in effects {
             match &effect {
+                C::KitPushSound { owner, kit, at } => queue_phase_sound(
+                    &mut sounds,
+                    S::Play {
+                        owner: *owner,
+                        spell_id: 0,
+                        kit_sound: *kit,
+                        cast_hold: false,
+                        at: at.unwrap_or_else(|| session.spell_fx_stamp()),
+                        position: position(*owner),
+                    },
+                    None,
+                    -1,
+                    session,
+                ),
                 C::ArrivalSound { owner, spell, kit } => queue_phase_sound(
                     &mut sounds,
                     S::Play {
@@ -425,7 +448,7 @@ impl SpellConsequences {
     }
 }
 
-fn kit_sound_phase(producer: &KitSoundProducer) -> u8 {
+fn kit_sound_phase(producer: &KitSoundProducer) -> i8 {
     match producer {
         KitSoundProducer::Cast => 1,
         KitSoundProducer::Go => 2,
@@ -433,19 +456,19 @@ fn kit_sound_phase(producer: &KitSoundProducer) -> u8 {
         KitSoundProducer::Aura => 4,
     }
 }
-fn queue_sound(out: &mut Vec<((u8, u64), S)>, input: S, at: Option<u64>, session: &NativeSession) {
+fn queue_sound(out: &mut Vec<((i8, u64), S)>, input: S, at: Option<u64>, session: &NativeSession) {
     let phase = if matches!(input, S::MoveOwner { .. } | S::Despawn { .. }) {
-        0
+        -2
     } else {
         1
     };
     queue_phase_sound(out, input, at, phase, session);
 }
 fn queue_phase_sound(
-    out: &mut Vec<((u8, u64), S)>,
+    out: &mut Vec<((i8, u64), S)>,
     input: S,
     at: Option<u64>,
-    phase: u8,
+    phase: i8,
     session: &NativeSession,
 ) {
     let source = at.unwrap_or_else(|| match input {
@@ -462,7 +485,7 @@ fn queue_phase_sound(
 /// Sound messages retain producer phase, independently of FX's at=None tail.
 /// Morph Play precedes the current display's Rebuilt/Replay even though its
 /// HoldLoops stamp is fresh and therefore survives that old packet cut.
-fn ordered_sounds(mut sounds: Vec<((u8, u64), S)>) -> impl Iterator<Item = S> {
+fn ordered_sounds(mut sounds: Vec<((i8, u64), S)>) -> impl Iterator<Item = S> {
     sounds.sort_by_key(|(order, _)| *order);
     sounds.into_iter().map(|(_, input)| input)
 }
@@ -470,6 +493,65 @@ fn ordered_sounds(mut sounds: Vec<((u8, u64), S)>) -> impl Iterator<Item = S> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires installed read-only MPQs and WOW_NOSOUND=1; real looping kit source ownership"]
+    fn installed_discrete_push_sound_wins_before_prior_arrival_and_keeps_its_real_cut_stamp() {
+        assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+        let mut audio =
+            ViewerAudio::open(&benilla_formats::wow_data().expect("installed data")).unwrap();
+        let owner = Owner {
+            guid: 7,
+            allocation: 8,
+        }
+        .unbound();
+        let play = |spell_id, at| S::Play {
+            owner,
+            spell_id,
+            kit_sound: 3136,
+            cast_hold: false,
+            at,
+            position: None,
+        };
+        for push_stamp in [10, 100] {
+            let mut state = SpellSoundState::default();
+            state.begin_frame();
+            audio
+                .spell_sounds(
+                    &mut state,
+                    ordered_sounds(vec![
+                        ((0, 101), play(133, 101)),              // actual prior impact's producer
+                        ((1, 20), S::Release { owner, at: 20 }), // current packet cut
+                        ((-1, push_stamp), play(0, push_stamp)),
+                    ]),
+                )
+                .unwrap();
+            assert_eq!(
+                state.diagnostics()["same_frame_plays"],
+                1,
+                "KitPush owns same-kit dedup ahead of arrival"
+            );
+            assert_eq!(
+                state.diagnostics()["held_loops"],
+                if push_stamp == 10 { 0 } else { 1 },
+                "packet push has its old original stamp; predicted push has a fresh None stamp that survives that cut"
+            );
+            audio
+                .spell_sounds(
+                    &mut state,
+                    [S::StopHold {
+                        owner,
+                        spell_id: Some(0),
+                    }],
+                )
+                .unwrap();
+            assert_eq!(
+                state.diagnostics()["held_loops"],
+                0,
+                "actual held loop is the push's spell0, never the later arrival's133"
+            );
+            audio.clear_spell_sounds(&mut state);
+        }
+    }
     #[test]
     fn prior_arrival_sound_precedes_current_packet_cut_and_morph_despite_fresh_stamp() {
         let owner = (Owner {

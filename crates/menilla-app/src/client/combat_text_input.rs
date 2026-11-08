@@ -249,8 +249,8 @@ impl NativeSession {
         let s = self.shared.borrow();
         let attacker = owner(&s.objects, r.swing.attacker)?;
         let target = owner(&s.objects, r.swing.victim)?;
-        if Some(attacker.allocation) != r.attacker_allocation
-            || Some(target.allocation) != r.victim_allocation
+        if Some(attacker) != r.attacker.map(|owner| owner.logical())
+            || Some(target) != r.victim.map(|owner| owner.logical())
         {
             return None;
         }
@@ -264,6 +264,26 @@ impl NativeSession {
                 true,
             ),
         )
+    }
+    pub(crate) fn melee_entity_floating_text(
+        &self,
+        target: Owner,
+        source: DamageSource,
+        target_is_self: bool,
+        swing: &benilla_protocol::messages::AttackerState,
+    ) -> Option<CombatTextReceipt> {
+        if target_is_self || !swing.displayed() {
+            return None;
+        }
+        let s = self.shared.borrow();
+        let (category, text) = melee_text(swing.hit_info, swing.victim_state, swing.damage)?;
+        let color = damage_color(gates(&s.cvars), source, true)?;
+        Some(CombatTextReceipt {
+            target,
+            text,
+            category,
+            color,
+        })
     }
     pub(crate) fn missile_floating_text(
         &self,

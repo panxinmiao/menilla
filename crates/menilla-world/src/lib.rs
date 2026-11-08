@@ -1045,6 +1045,7 @@ impl WorldView {
             self.options.map, location.0, location.1
         );
         self.rooms.add_tile(&source, &tile.chunks);
+        self.seed_client_sound_terrain(&source, &tile.chunks);
         let terrain = menilla_assets::publish_terrain_tile_cached(
             &mut self.chain,
             &tile.chunks,
@@ -1394,6 +1395,7 @@ impl WorldView {
         for key in removed {
             let tile = self.tiles.remove(&key).expect("resident tile");
             self.rooms.remove_tile(&tile.source);
+            self.forget_client_sound_terrain(&tile.source);
             scene.remove_node(tile.root);
             for object in tile.objects {
                 if let Some(placement) = self.placements.get_mut(&object) {

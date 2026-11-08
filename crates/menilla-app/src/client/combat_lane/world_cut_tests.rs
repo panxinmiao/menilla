@@ -1,7 +1,7 @@
 //! Real world-load producer and canonical identity regressions; no renderer/socket.
 use super::*;
 use crate::client::{combat_presentation::PresentationDebt as D, *};
-use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
+use benilla_protocol::{EntityKind, ObjectFields, messages::ObjectType};
 use menilla_session::world::ObjectWorld;
 use menilla_world::{effects::client::Owner, presentation::combat_text::TextBody};
 
@@ -24,18 +24,81 @@ fn create(objects: &mut ObjectWorld, guid: u64) {
 }
 
 #[test]
-fn ui_melee_feedback_cannot_borrow_a_recreated_guid() {
+fn ui_melee_feedback_captures_actual_victim_guid_at_fire_instead_of_rechecking_a_recreated_slot() {
+    use benilla_protocol::messages::AttackerState;
     let mut objects = ObjectWorld::default();
     create(&mut objects, 7);
+    create(&mut objects, 8);
+    let mut scene = myth::prelude::Scene::new();
+    let mut presentation = combat_presentation::CombatPresentation::default();
+    for guid in [7, 8] {
+        let entity = scene.create_node();
+        scene.push_root_node(entity);
+        presentation.queue_fx_notice(D::RenderEntityBind {
+            unit: guid,
+            allocation: objects.object(guid).unwrap().allocation,
+            entity,
+        });
+    }
+    let swing = |damage| {
+        SessionEvent::AttackerState(AttackerState {
+            attacker: 8,
+            victim: 7,
+            damage,
+            hit_info: 2,
+            victim_state: 1,
+            school: 0,
+            blocked: 0,
+            absorb: 0,
+            resist: 0,
+            melee_spell_id: 0,
+        })
+    };
+    presentation.event(&swing(11), &objects);
+    presentation.event(&swing(22), &objects);
+    let before_unindex = presentation.take_melee_feedback();
+    assert_eq!(
+        before_unindex.iter().map(|f| f.amount).collect::<Vec<_>>(),
+        [11]
+    );
     let old = objects.object(7).unwrap().allocation;
-    assert!(current_melee_victim(&objects, 7, Some(old)));
-    assert!(!current_melee_victim(&objects, 7, None));
-    objects.apply(&SessionEvent::ObjectDestroyed(7));
+    for notice in objects.apply(&SessionEvent::ObjectDestroyed(7)).unwrap() {
+        presentation.notice(&notice);
+    }
     create(&mut objects, 7);
     let current = objects.object(7).unwrap().allocation;
     assert_ne!(old, current);
-    assert!(!current_melee_victim(&objects, 7, Some(old)));
-    assert!(current_melee_victim(&objects, 7, Some(current)));
+    let entity = scene.create_node();
+    scene.push_root_node(entity);
+    presentation.queue_fx_notice(D::RenderEntityBind {
+        unit: 7,
+        allocation: current,
+        entity,
+    });
+    presentation.event(&swing(33), &objects);
+    assert!(
+        presentation.take_melee_feedback().is_empty(),
+        "superseding the old victim record cannot give its no-Guid Entity a reactivated victim's Guid"
+    );
+    presentation.event(
+        &SessionEvent::AttackStop {
+            attacker: 8,
+            victim: 7,
+        },
+        &objects,
+    );
+    assert_eq!(
+        presentation
+            .take_melee_feedback()
+            .iter()
+            .map(|f| f.amount)
+            .collect::<Vec<_>>(),
+        [33]
+    );
+    assert_eq!(
+        before_unindex[0].guid, 7,
+        "already queued feedback keeps the original source receipt"
+    );
 }
 
 #[test]
@@ -119,8 +182,13 @@ fn installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo() {
             _ => None,
         })
         .collect::<Vec<_>>();
-    let [D::CombatText(before), D::LevelUpFx(before_level), D::WorldFxCut { .. }, D::CombatText(after), D::LevelUpFx(after_level)] =
-        debts.as_slice()
+    let [
+        D::CombatText(before),
+        D::LevelUpFx(before_level),
+        D::WorldFxCut { .. },
+        D::CombatText(after),
+        D::LevelUpFx(after_level),
+    ] = debts.as_slice()
     else {
         panic!("the actual cut must be in the same FIFO: {debts:?}");
     };

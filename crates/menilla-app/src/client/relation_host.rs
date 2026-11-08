@@ -8,6 +8,7 @@ use benilla_ui::script::{
 };
 
 pub(super) enum FieldNotice {
+    Death(super::death::Notice),
     Portrait(u64),
     Name(NameDebt),
     Relation(RelationNotice),
@@ -19,6 +20,7 @@ pub(super) enum FieldNotice {
     QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
+    Death(super::death::Notice),
     Field(FieldNotice),
     Reputation(super::reputation_host::ReputationNotice),
     Group(super::GroupDebt),
@@ -39,6 +41,10 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::Death(notice) => {
+                self.deliver_death_notice(notice);
+                return;
+            }
             FieldNotice::Portrait(guid) => {
                 self.deliver_portrait_updates(&[guid]);
                 return;

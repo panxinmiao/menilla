@@ -69,8 +69,15 @@ impl ViewerAudio {
 }
 impl Output for ViewerAudio {
     fn one_shot(&mut self, kit: u32, position: Vec3) -> Result<()> {
-        self.play_kit_lane(kit, Bus::Sfx, Some(position.to_array()), false, false)
-            .map(|_| ())
+        self.play_kit_source_lane(
+            kit,
+            Bus::Sfx,
+            Some(position.to_array()),
+            false,
+            false,
+            Some(0),
+        )
+        .map(|_| ())
     }
     fn cull(&mut self, listener: Vec3) {
         for emitter in self.models.emitters.values_mut() {

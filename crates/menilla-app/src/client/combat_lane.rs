@@ -1,7 +1,7 @@
 //! Combat/book/aura packet places in the existing shared notification lane.
 use super::{
-    actions, auras, combat, combat_watch, host::SharedState, relation_host::FieldNotice,
-    ClientHost, HostAction, NativeSession,
+    ClientHost, HostAction, NativeSession, actions, auras, combat, combat_watch, host::SharedState,
+    relation_host::FieldNotice,
 };
 use benilla_protocol::SessionEvent;
 use benilla_ui::script::{ScriptValue, UiScript};
@@ -12,15 +12,6 @@ use std::time::Instant;
 #[path = "combat_lane/world_cut_tests.rs"]
 mod world_cut_tests;
 
-fn current_melee_victim(
-    objects: &menilla_session::world::ObjectWorld,
-    guid: u64,
-    allocation: Option<u64>,
-) -> bool {
-    objects
-        .object(guid)
-        .is_some_and(|record| record.is_unit() && Some(record.allocation) == allocation)
-}
 pub(super) enum CombatNotice {
     ChestTarget {
         caster: u64,
@@ -30,6 +21,7 @@ pub(super) enum CombatNotice {
     Spell(super::spells::SpellEffect),
     Action(actions::ActionDebt),
     Feedback(SessionEvent),
+    MeleeFeedback(combat::UnitCombat),
     ItemAnswer(super::casting_inventory::InventoryLanded),
     ItemRecord {
         entry: u32,
@@ -167,6 +159,12 @@ impl NativeSession {
         }
         // Presentation has its own actual packet requests, never health authority.
         combat_presentation.event(event, objects);
+        self.combat_lane.extend(
+            combat_presentation
+                .take_melee_feedback()
+                .into_iter()
+                .map(|feedback| (super::group::stamp(), CombatNotice::MeleeFeedback(feedback))),
+        );
         let floating = super::combat_text_input::CombatTextReceipt::capture_packet(
             event,
             objects,
@@ -443,6 +441,9 @@ impl NativeSession {
                     ),
                 }
             }
+            CombatNotice::MeleeFeedback(feedback) => {
+                script.hosted(&mut ui.host, |s| combat::fire(s, feedback));
+            }
             CombatNotice::Feedback(event) => {
                 if let Some(feedback) = combat::spell_feedback(
                     &event,
@@ -482,19 +483,65 @@ impl NativeSession {
         frame.looting = super::loot::kneels(objects, loot_latch, guid);
         Some(frame)
     }
-    pub(crate) fn actor_combat_marker(
-        &self,
-        guid: u64,
+    /// The actual scanner/impact phase precedes EntityVisuals. It captures
+    /// old Entity endpoints even when the same allocation reactivates now.
+    pub(crate) fn actor_combat_entity_marker(
+        &mut self,
+        world: &menilla_world::WorldView,
+        owner: menilla_world::effects::client::RenderOwner,
         event: &menilla_world::runtime::actor_pose::CastAnimationEvent,
     ) {
+        let feedback = {
+            let mut s = self.shared.borrow_mut();
+            let SharedState {
+                objects,
+                combat_presentation,
+                ..
+            } = &mut *s;
+            combat_presentation.marker_bound(objects, world, owner, event);
+            combat_presentation.take_melee_feedback()
+        };
+        // ChatDrain already passed when the scanner fires. This queue is read
+        // by the following Net/ChatDrain, before any newly queued packet line.
+        self.combat_lane.extend(
+            feedback
+                .into_iter()
+                .map(|feedback| (super::group::stamp(), CombatNotice::MeleeFeedback(feedback))),
+        );
+    }
+    pub(crate) fn finish_actor_combat_markers(&self, world: &menilla_world::WorldView) {
         let mut s = self.shared.borrow_mut();
         let SharedState {
             objects,
-            names,
             combat_presentation,
             ..
         } = &mut *s;
-        combat_presentation.marker(objects, names, guid, event);
+        combat_presentation.retain_melee_entities(objects, world);
+    }
+    /// No incoming packet is required to drain last frame's marker feedback.
+    /// Invoke at the existing next-pump chat drain, before the driver phase.
+    pub(crate) fn flush_pending_melee_feedback(&mut self) {
+        let lane = std::mem::take(&mut self.combat_lane);
+        for (stamp, notice) in lane {
+            if let CombatNotice::MeleeFeedback(feedback) = notice {
+                self.deliver_combat_notice(CombatNotice::MeleeFeedback(feedback));
+            } else {
+                self.combat_lane.push((stamp, notice));
+            }
+        }
+    }
+    pub(crate) fn actor_melee_request(
+        &self,
+        owner: menilla_world::effects::client::Owner,
+        request: menilla_assets::source_creature_animation::Request,
+    ) -> bool {
+        let mut s = self.shared.borrow_mut();
+        let SharedState {
+            objects,
+            combat_presentation,
+            ..
+        } = &mut *s;
+        combat_presentation.melee_request(objects, owner, request)
     }
     pub(crate) fn collect_combat_presentation(&mut self) {
         use super::aura_host::AuraHostAction;
@@ -523,28 +570,6 @@ impl NativeSession {
         }
         let debts = self.shared.borrow_mut().combat_presentation.take_debts();
         for debt in debts {
-            if let super::combat_presentation::PresentationDebt::MeleeImpact {
-                swing,
-                text_only: false,
-                victim_allocation,
-                ..
-            } = &debt
-            {
-                if swing.displayed()
-                    && current_melee_victim(
-                        &self.shared.borrow().objects,
-                        swing.victim,
-                        *victim_allocation,
-                    )
-                {
-                    if let (Some(ui), Some(feedback)) =
-                        (&mut self.world_ui, combat::melee_feedback(swing))
-                    {
-                        ui.script
-                            .hosted(&mut ui.host, |s| combat::fire(s, feedback));
-                    }
-                }
-            }
             self.shared
                 .borrow_mut()
                 .actions
@@ -664,6 +689,7 @@ impl ClientHost {
                     )
                 };
                 if own {
+                    self.death_arm_release_here();
                     self.selection_call(script, &benilla_ui::script::ScriptCall::ClearTarget);
                 }
                 if own || latched {
@@ -688,8 +714,12 @@ impl ClientHost {
                         );
                     }
                     self.finish_casts(script);
+                    self.death_taxi_repop_here();
                 }
                 self.shared.borrow_mut().attack.died(guid);
+                if own {
+                    self.death_signal_here(script);
+                }
                 self.died_selection(script, guid);
             }
             N::Shapeshift => {

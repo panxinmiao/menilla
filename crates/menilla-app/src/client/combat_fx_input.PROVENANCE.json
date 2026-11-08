@@ -18,11 +18,11 @@
     "crates/benilla-app/src/cvars/callbacks.rs": "c2f70fd4c2525b89b52ba0c2fc262cbe4b2387ee2608ee8063bfe13cc31296db"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_fx_input.rs": "539ef93d3fc8932e92413ce6ac3bdca89c9b618b72ae30f8b6ff93929a551e21",
-    "crates/menilla-app/src/native/combat_fx.rs": "f06e1e878b2a8c7e5cfc69d1adae1616620d119f083a4047a84d0c26386cc7c6",
-    "crates/menilla-app/src/client/combat_presentation.rs": "b2d056bc8a22f2c36539725aaca5e36ad530e1a459147f68a434c96a0dfe0900",
+    "crates/menilla-app/src/client/combat_fx_input.rs": "345a879b4a14f8bb002ff02a6c5ab6a8e2af9601b58141ab30bbc5208d0af18a",
+    "crates/menilla-app/src/native/combat_fx.rs": "08032c91db05c18a97c0a091ad0c8ed3729f655cbcb785b893173754dd3d9f16",
+    "crates/menilla-app/src/client/combat_presentation.rs": "4cd1db77df52289b5dc6a3d7916528aa1d7d07b4260ce0a710c4369b36d8b9c9",
     "crates/menilla-world/src/effects/blood.rs": "46d5900c68cce4d61d3854a746258b1e8f0b1be89dbac1a0f8d29c5aa3c08b17",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "2ec937a63886c2749ec144219f83eff606dd0a450f7ec81b4a69065c8e617990"
+    "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10"
   },
   "contracts": [
     "Receive captures attacker and victim canonical allocation identities. A held swing keeps its original victim identity across hidden/unheld/destroy/reuse; same GUID with a new allocation cannot inherit the old victim flinch or blood slot.",
@@ -92,5 +92,16 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_fx_input.rs",
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/native/combat_fx.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

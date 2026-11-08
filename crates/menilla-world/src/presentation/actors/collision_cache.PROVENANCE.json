@@ -23,7 +23,7 @@
     "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
     "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
-    "crates/menilla-world/src/interior.rs": "fdb9d833b08a13b6c2996ee591d4afaadd57fce9ed6f547cb817bfe5cbf93681"
+    "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837"
   },
   "contracts": {
     "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
@@ -87,5 +87,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

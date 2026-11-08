@@ -415,6 +415,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     morph_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
     pointer::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);
     death_loot::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);
+    combat_fx::installed_world::verify(&mut client, &mut engine, &harness, &mut elapsed, step);
     // The stock Lua input reaches the same body which publishes to rendering
     // and the wire. It must advance against the installed map's real collision.
     harness.commands.try_iter().for_each(drop);

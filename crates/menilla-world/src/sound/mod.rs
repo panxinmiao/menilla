@@ -5,6 +5,7 @@
 //! separate source lanes. Pool state/order follows pinned benilla `03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3`
 //! `benilla-app/src/sound/{anim_events,emitter_pool}.rs`.
 pub mod bark;
+pub mod body_events;
 #[cfg(all(feature = "audio", target_arch = "wasm32"))]
 pub mod browser;
 pub mod combat;

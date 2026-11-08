@@ -210,3 +210,7 @@ mod trace {
     }
     pub fn line(_: &str, _: &str) {}
 }
+
+#[cfg(test)]
+#[path = "impact_contract.rs"]
+mod impact_contract;

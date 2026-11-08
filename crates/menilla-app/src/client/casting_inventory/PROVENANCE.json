@@ -14,7 +14,7 @@
     "crates/menilla-app/src/client/casting_inventory.rs": "56368378c39922ed77694bdc348728aed2bf5d6ee6bedbac904377269b87aeac",
     "crates/menilla-app/src/client/casting_inventory/equipment.rs": "2d36b71bb3a7d7890c26d2d7fd6eda6cf90d10fb9ea113a6ccf339526bf4619c",
     "crates/menilla-app/src/client/casting_inventory/tests.rs": "631c1ffc6b4708ff363b9e67c9821f91bb31d6cb4b0ab5d277678b305ebc160a",
-    "crates/menilla-app/src/client/casting_inventory/walk.rs": "1fc1eda60ad70b83198c338abc159a172f102212374a3f37fd6c6f633fd3cc1f",
+    "crates/menilla-app/src/client/casting_inventory/walk.rs": "0245559e15e84c613cdf2f3d301b80867aff15c2dcd27e96450ca36457c191d3",
     "crates/menilla-app/src/client/casting_inventory/refusal.rs": "790a1f41b0de13d78c613bba9588a58d09042256b35ab46feed60f7119ede3ab"
   },
   "contracts": [
@@ -59,5 +59,13 @@
       "crates/menilla-app/src/client/casting_inventory.rs"
     ],
     "note": "Current P9 digests; earlier test counts and acceptance scope remain historical."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/casting_inventory/walk.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

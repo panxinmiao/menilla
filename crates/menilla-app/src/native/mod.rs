@@ -4,6 +4,8 @@ mod combat_fx;
 mod combat_text;
 mod cover;
 mod death_loot;
+mod hard_landing;
+mod model_events;
 mod objects;
 mod pointer;
 mod portraits;
@@ -228,6 +230,8 @@ struct Client {
     portraits: portraits::Portraits,
     pointer: pointer::PointerHost,
     death_loot: death_loot::DeathLoot,
+    hard_landings: hard_landing::HardLandings,
+    model_events: model_events::ModelEvents,
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
@@ -291,6 +295,8 @@ impl Client {
         let profile = crate::profiling::FrameProfile::default();
         profile.configure_renderer(&mut engine.renderer);
         let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
+        let hard_landings = hard_landing::HardLandings::new(&mut chain);
+        let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
         Ok(Self {
             session,
             glue,
@@ -307,6 +313,8 @@ impl Client {
             portraits: Default::default(),
             pointer,
             death_loot: Default::default(),
+            hard_landings,
+            model_events,
             motion: None,
             camera: Default::default(),
             picking: Default::default(),
@@ -350,6 +358,8 @@ impl Client {
                 // This is the original object-manager cut in the same FIFO as
                 // starts and text receipts, not the later blocking scene load.
                 self.spell_fx.clear();
+                self.model_events.clear();
+                self.hard_landings.clear();
                 self.spell_consequences.world_cut(&mut self.audio);
                 self.session.clear_spell_body();
                 self.combat_fx.clear();
@@ -489,6 +499,7 @@ impl Client {
                 retiring: &mut self.retiring_motions,
                 portraits: &mut self.portraits,
                 death_loot: &mut self.death_loot,
+                hard_landings: &mut self.hard_landings,
                 motion: self.motion.as_ref(),
                 errors: &mut self.errors,
                 controller,
@@ -627,6 +638,8 @@ impl Client {
                     self.retiring_motions.clear();
                     self.portraits.clear();
                     self.death_loot.clear();
+                    self.hard_landings.clear();
+                    self.model_events.clear();
                     self.motion = None;
                     self.camera = Default::default();
                     self.item_asks.clear();
@@ -692,10 +705,17 @@ impl Client {
                 self.loading = None;
             }
         }
+        let landings = self
+            .hard_landings
+            .prepare(&self.session, &mut self.spell_fx);
+        self.model_events.queue_landings(landings);
         self.death_loot
             .prepare(self.world.as_ref(), &self.session, &mut self.spell_fx);
+        let actors_started = Instant::now();
+        let mut body_frames = Vec::new();
         if let Some(world) = &mut self.world {
-            let actors_started = Instant::now();
+            self.combat_fx
+                .prepare_driver(engine, world, &self.session, &mut self.spell_fx);
             if !self.fx_waiting_for_world {
                 let _body_effects = self.spell_fx.prepare_bound(
                     world,
@@ -703,7 +723,7 @@ impl Client {
                     self.virtual_elapsed.as_secs_f32(),
                 );
             }
-            let body_frames = self.spell_fx.body_frames_bound(
+            body_frames = self.spell_fx.body_frames_bound(
                 world,
                 &self.session,
                 self.virtual_elapsed.as_secs_f32(),
@@ -776,6 +796,46 @@ impl Client {
             drop(objects);
             world.animate_retired_client_actors(engine, dt, self.retiring_motions.frames())?;
             self.death_loot.after_drivers(world);
+            for actor in world.client_actor_entities() {
+                world.scan_client_actor_entity_events(engine, actor.entity)?;
+            }
+            for actor in world.client_actor_entities() {
+                if let Some(owner) = actor.owner {
+                    for event in world.drain_client_actor_entity_melee_markers(actor.entity) {
+                        self.session.actor_combat_entity_marker(
+                            world,
+                            owner.at_entity(actor.entity),
+                            &event,
+                        );
+                    }
+                }
+            }
+            self.session.finish_actor_combat_markers(world);
+            self.model_events.capture(engine, world);
+            // Independent readers observe this same old body before display
+            // replacement can destroy its pose and event queues.
+            for actor in world.client_actor_entities() {
+                for event in world.drain_client_actor_entity_model_markers(actor.entity) {
+                    if let Some(owner) = actor.owner {
+                        self.death_loot
+                            .marker(owner.at_entity(actor.entity), &event);
+                    }
+                }
+            }
+            let guids: Vec<_> = self.session.objects().objects().map(|(g, _)| g).collect();
+            for guid in guids {
+                for event in world.drain_client_actor_combat_events(guid) {
+                    self.portraits.source_marker(guid, event.ident);
+                }
+            }
+        }
+        self.session.collect_combat_presentation();
+        for debt in self.session.take_render_combat_actions() {
+            if !self.combat_action(&debt, true) {
+                self.unbound_actions += 1;
+            }
+        }
+        if let Some(world) = &mut self.world {
             // Source fire_weapon_trails reads the old driver's actual start
             // before EntityVisualsSet closes that body's WTOBJECTs.
             let rebuilds = world.client_actor_display_rebuilds();
@@ -975,29 +1035,6 @@ impl Client {
             self.profile.record("engine_update", started.elapsed());
         }
         let render_started = Instant::now();
-        if let Some(world) = &mut self.world {
-            for actor in world.client_actor_entities() {
-                for event in world.drain_client_actor_entity_model_markers(actor.entity) {
-                    if let Some(owner) = actor.owner {
-                        self.death_loot
-                            .marker(owner.at_entity(actor.entity), &event);
-                    }
-                }
-            }
-            let guids: Vec<_> = self.session.objects().objects().map(|(g, _)| g).collect();
-            for guid in guids {
-                for event in world.drain_client_actor_combat_events(guid) {
-                    self.portraits.source_marker(guid, event.ident);
-                    self.session.actor_combat_marker(guid, &event);
-                }
-            }
-        }
-        self.session.collect_combat_presentation();
-        for debt in self.session.take_render_combat_actions() {
-            if !self.combat_action(&debt, true) {
-                self.unbound_actions += 1;
-            }
-        }
         self.glue.render(engine)?;
         if let Some(ui) = &mut self.session.glue {
             ui.set_glue_scene_view(self.glue.texture_view());
@@ -1023,7 +1060,7 @@ impl Client {
             {
                 match boundary {
                     combat_fx::CombatFxBoundary::FloatingText(receipt) => {
-                        self.combat_text.melee(&self.session, &receipt);
+                        self.combat_text.melee(world, &self.session, &receipt);
                     }
                     combat_fx::CombatFxBoundary::MeleeSound(_) => {
                         self.unbound_melee_sound += 1;
@@ -1039,6 +1076,13 @@ impl Client {
                 self.virtual_delta,
                 self.virtual_elapsed.as_secs_f64(),
             )?;
+            self.model_events.frame(
+                engine,
+                world,
+                &self.session,
+                &mut self.audio,
+                &mut self.spell_consequences,
+            )?;
             self.spell_consequences.frame(
                 engine,
                 world,
@@ -1052,6 +1096,11 @@ impl Client {
             self.profile.record("spell_fx", fx_started.elapsed());
             self.combat_text.frame(engine, world, &self.session)?;
             world.finish_client_spell_frame();
+        } else {
+            // The source ambient pool continues its orphan fades while the
+            // map is covered. Exactly one pump uses the ordinary frame delta.
+            self.audio
+                .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
         }
         let looking = self.session.controller().borrow().is_looking();
         self.pointer.frame(
@@ -1064,6 +1113,7 @@ impl Client {
             self.cover.active,
             self.was_focused,
         )?;
+        self.session.death_after_pick();
         if self.cover.active {
             self.pointer.append_cover(&mut self.cover, engine.size());
         }
@@ -1184,6 +1234,8 @@ impl Client {
             "glue_music":self.audio.glue_diagnostics(),
             "pointer":self.pointer.diagnostics(),
             "death_loot":self.death_loot.diagnostics(),
+            "hard_landings":self.hard_landings.diagnostics(),
+            "model_events":self.model_events.diagnostics(),
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
             "spell_fx":self.spell_fx.diagnostics(),

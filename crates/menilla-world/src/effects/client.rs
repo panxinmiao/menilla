@@ -125,6 +125,13 @@ pub struct Go {
 }
 #[derive(Clone)]
 pub enum Command {
+    /// Source route_cast_visuals' KitPush reader, before every CastEvent.
+    /// All plays are DISCRETE; at=None still resolves models after packet cuts.
+    KitPush {
+        owner: RenderOwner,
+        kit: KitDefinition,
+        at: Option<u64>,
+    },
     Kit {
         owner: RenderOwner,
         spell: u32,
@@ -140,6 +147,12 @@ pub enum Command {
         owner: RenderOwner,
         spell: u32,
         kit: KitDefinition,
+    },
+    /// blood_spurts runs after the morph producer. This is one direct
+    /// AddEffect model slot, without kit animation/sound/shake/proc channels.
+    MeleeBlood {
+        owner: RenderOwner,
+        effect: EffectBinding,
     },
     Reap {
         owner: RenderOwner,
@@ -212,6 +225,11 @@ pub enum KitSoundProducer {
 }
 #[derive(Clone, Debug)]
 pub enum Consequence {
+    KitPushSound {
+        owner: RenderOwner,
+        kit: u32,
+        at: Option<u64>,
+    },
     /// The previous visuals tick's CastEvent is routed before current packets.
     ArrivalSound {
         owner: RenderOwner,
@@ -222,6 +240,7 @@ pub enum Consequence {
         position: Vec3,
         kit: u32,
     },
+    /// Source prefix: KitPush first, then previous visuals tick CastEvents.
     PriorAnimation {
         owner: RenderOwner,
         intent: menilla_assets::spell_visual::AnimationIntent,
@@ -642,6 +661,21 @@ impl ClientSpellEffects {
             }
         }
     }
+    fn play_push_models(
+        &mut self,
+        owner: RenderOwner,
+        kit: KitDefinition,
+        at: Option<u64>,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        let mut kit = discrete_kit(kit);
+        kit.sound = None;
+        kit.shake = None;
+        kit.animation_id = None;
+        kit.char_proc_slots = [None; benilla_formats::KIT_CHAR_PROCS];
+        self.play(owner, 0, kit, false, Class::Hold, false, now, effects, at);
+    }
     fn play(
         &mut self,
         owner: RenderOwner,
@@ -913,8 +947,10 @@ impl ClientSpellEffects {
         owners.extend(self.chains.owners());
         for c in &self.pending {
             match c {
-                Command::Kit { owner, .. }
+                Command::KitPush { owner, .. }
+                | Command::Kit { owner, .. }
                 | Command::MorphReplay { owner, .. }
+                | Command::MeleeBlood { owner, .. }
                 | Command::Reap { owner, .. }
                 | Command::LootSparkle { owner, .. }
                 | Command::LootReap { owner, .. }
@@ -944,7 +980,9 @@ impl ClientSpellEffects {
     pub fn needs_trail_points(&self, owner: RenderOwner) -> bool {
         self.trails.needs_points(&owner)
             || self.pending.iter().any(|c| match c {
-                Command::Kit { owner: o, kit, .. } | Command::MorphReplay { owner: o, kit, .. } => {
+                Command::KitPush { owner: o, kit, .. }
+                | Command::Kit { owner: o, kit, .. }
+                | Command::MorphReplay { owner: o, kit, .. } => {
                     *o == owner && kit.trail_proc().is_some()
                 }
                 Command::Go(g) => {
@@ -977,8 +1015,13 @@ impl ClientSpellEffects {
         }
         for command in &self.pending {
             match command {
-                Command::Kit { kit, .. } | Command::MorphReplay { kit, .. } => {
+                Command::KitPush { kit, .. }
+                | Command::Kit { kit, .. }
+                | Command::MorphReplay { kit, .. } => {
                     tags.extend(kit.effects.iter().map(|e| e.attachment))
+                }
+                Command::MeleeBlood { effect, .. } => {
+                    tags.insert(effect.attachment);
                 }
                 Command::LootSparkle { .. } => {
                     tags.insert(0x13);
@@ -1020,6 +1063,53 @@ impl ClientSpellEffects {
             (at.is_none(), at)
         });
         self.prepared = true;
+        // The source's entire KitPush reader precedes prior arrivals and the
+        // current Cast/GO/channel readers, independently of packet model stamps.
+        for command in &self.pending {
+            if let Command::KitPush { owner, kit, at } = command {
+                if !units.iter().any(|u| u.owner == *owner) {
+                    continue;
+                }
+                let kit = discrete_kit(kit.clone());
+                if let Some(intent) = kit.animation_intent() {
+                    self.consequences.push(Consequence::PriorAnimation {
+                        owner: *owner,
+                        intent,
+                    });
+                }
+                if let Some(sound) = kit.sound {
+                    self.consequences.push(Consequence::KitPushSound {
+                        owner: *owner,
+                        kit: sound,
+                        at: *at,
+                    });
+                }
+                if let Some(group) = kit.shake {
+                    self.consequences.push(Consequence::Shake {
+                        owner: Some(*owner),
+                        position: None,
+                        group,
+                    });
+                }
+                if let Some(proc) = kit.chain_proc() {
+                    self.chains.plays.push((*owner, 0, proc, now));
+                }
+                if let Some(trail) = kit.trail_proc() {
+                    self.trails.arm(*owner, trail);
+                }
+                for proc in kit.char_procs().filter(|p| {
+                    p.as_chain().is_none()
+                        && p.as_weapon_trail().is_none()
+                        && !matches!(p.ty, 1 | 11 | 14)
+                }) {
+                    self.consequences.push(Consequence::UnboundCharProc {
+                        owner: *owner,
+                        spell: 0,
+                        kind: proc.ty,
+                    });
+                }
+            }
+        }
         self.prepare_arrivals(units, now);
         for (index, command) in self.pending.iter().enumerate() {
             match command {
@@ -1234,10 +1324,21 @@ impl ClientSpellEffects {
             }
         }
         let mut kit_tail = Vec::new();
+        let mut push_tail = Vec::new();
         let mut loot_tail = Vec::new();
         let mut morph_tail = Vec::new();
+        let mut blood_tail = Vec::new();
         for (index, command) in std::mem::take(&mut self.pending).into_iter().enumerate() {
             match command {
+                Command::KitPush { owner, kit, at } => {
+                    if live.contains(&owner) {
+                        if at.is_none() {
+                            push_tail.push((owner, kit));
+                        } else {
+                            self.play_push_models(owner, kit, at, now, effects);
+                        }
+                    }
+                }
                 Command::Kit {
                     owner,
                     spell,
@@ -1282,6 +1383,11 @@ impl ClientSpellEffects {
                 } => {
                     if live.contains(&owner) {
                         morph_tail.push((owner, spell, kit));
+                    }
+                }
+                Command::MeleeBlood { owner, effect } => {
+                    if live.contains(&owner) {
+                        blood_tail.push((owner, effect));
                     }
                 }
                 Command::Reap {
@@ -1389,33 +1495,12 @@ impl ClientSpellEffects {
             }
             self.resolve_aura_edge(event, units, &rebuilds, now, effects);
         }
-        // Stable at=None FX producer order: old CastEvents, the current
+        // Stable at=None FX producer order: KitPush, old CastEvents, the
         // channel poll, aura watcher, then morph. Every packet cut ran first.
         self.resolve_unstamped_with_loot(
-            kit_tail, loot_tail, aura_tail, units, &rebuilds, now, effects,
+            push_tail, kit_tail, loot_tail, aura_tail, units, &rebuilds, now, effects,
         );
-        for (owner, spell, mut kit) in morph_tail {
-            if let Some(sound) = kit.sound.take() {
-                self.consequences.push(Consequence::MorphSound {
-                    owner,
-                    spell,
-                    kit: sound,
-                });
-            }
-            kit.animation_id = None;
-            kit.char_proc_slots = kit.char_proc_slots.map(|p| p.filter(|p| p.ty != 8));
-            self.play(
-                owner,
-                spell,
-                kit,
-                false,
-                Class::Hold,
-                false,
-                now,
-                effects,
-                None,
-            );
-        }
+        self.resolve_post_aura(morph_tail, blood_tail, now, effects);
         // Source rebuild replays channel's kind-2 sound without rearming its
         // animation hold, body nodes or one-shot casts.
         for (owner, at) in &rebuilds {
@@ -1507,6 +1592,7 @@ impl ClientSpellEffects {
         effects: &super::EffectsRuntime,
     ) {
         self.resolve_unstamped_with_loot(
+            Vec::new(),
             kit_tail,
             Vec::new(),
             aura_tail,
@@ -1516,8 +1602,62 @@ impl ClientSpellEffects {
             effects,
         );
     }
+    fn resolve_post_aura(
+        &mut self,
+        morph_tail: Vec<(RenderOwner, u32, KitDefinition)>,
+        blood_tail: Vec<(RenderOwner, EffectBinding)>,
+        now: f64,
+        effects: &super::EffectsRuntime,
+    ) {
+        for (owner, spell, mut kit) in morph_tail {
+            if let Some(sound) = kit.sound.take() {
+                self.consequences.push(Consequence::MorphSound {
+                    owner,
+                    spell,
+                    kit: sound,
+                });
+            }
+            kit.animation_id = None;
+            kit.char_proc_slots = kit.char_proc_slots.map(|p| p.filter(|p| p.ty != 8));
+            self.play(
+                owner,
+                spell,
+                kit,
+                false,
+                Class::Hold,
+                false,
+                now,
+                effects,
+                None,
+            );
+        }
+        // Source blood_spurts follows the morph producer, while the shared
+        // resolver applies every packet cut before any of these at=None plays.
+        for (owner, effect) in blood_tail {
+            self.play(
+                owner,
+                0,
+                KitDefinition {
+                    stage: Stage::Impact,
+                    id: 0,
+                    animation_id: None,
+                    sound: None,
+                    shake: None,
+                    effects: vec![effect],
+                    char_proc_slots: [None; benilla_formats::KIT_CHAR_PROCS],
+                },
+                false,
+                Class::Hold,
+                false,
+                now,
+                effects,
+                None,
+            );
+        }
+    }
     fn resolve_unstamped_with_loot(
         &mut self,
+        push_tail: Vec<(RenderOwner, KitDefinition)>,
         kit_tail: Vec<Command>,
         loot_tail: Vec<Command>,
         aura_tail: Vec<super::aura_state::AuraEvent<RenderOwner>>,
@@ -1526,6 +1666,9 @@ impl ClientSpellEffects {
         now: f64,
         effects: &super::EffectsRuntime,
     ) {
+        for (owner, kit) in push_tail {
+            self.play_push_models(owner, kit, None, now, effects);
+        }
         self.resolve_arrivals(now, effects);
         for command in kit_tail {
             match command {
@@ -1642,9 +1785,17 @@ impl ClientSpellEffects {
         }
     }
 }
+fn discrete_kit(mut kit: KitDefinition) -> KitDefinition {
+    kit.stage = Stage::Cast;
+    for binding in &mut kit.effects {
+        binding.stage = Stage::Cast;
+    }
+    kit
+}
 fn command_at(command: &Command) -> Option<u64> {
     match command {
-        Command::Kit { at, .. }
+        Command::KitPush { at, .. }
+        | Command::Kit { at, .. }
         | Command::Reap { at, .. }
         | Command::EntityRelease { at, .. }
         | Command::ReleaseGuid { at, .. }

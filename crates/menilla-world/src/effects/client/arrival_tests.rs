@@ -65,6 +65,150 @@ fn definition() -> Arc<SpellVisualDefinition> {
         ..Default::default()
     })
 }
+
+#[test]
+fn discrete_push_precedes_prior_arrival_in_driver_trail_and_unstamped_model_producers() {
+    let mut r = ClientSpellEffects::default();
+    let effects = super::super::EffectsRuntime::default();
+    let d = definition();
+    let mut push = d.kit(Stage::Impact).unwrap().clone();
+    push.stage = Stage::Precast; // the producer must enforce source DISCRETE.
+    push.animation_id = Some(17);
+    push.sound = Some(90);
+    push.char_proc_slots[0].as_mut().unwrap().params[0] = 0x0000ff as f32;
+    r.arrivals.push(routing::Arrival::Unit {
+        owner: VICTIM,
+        definition: d.clone(),
+        wound: true,
+    });
+    r.queue(Command::KitPush {
+        owner: VICTIM,
+        kit: push.clone(),
+        at: None,
+    });
+    r.prepare_at(&units(), 2.);
+    let prefix = r.take_consequences();
+    let animation: Vec<_> = prefix
+        .iter()
+        .filter_map(|c| match c {
+            Consequence::PriorAnimation { intent, .. } => Some(*intent),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        animation,
+        [I::Play(17), I::Wound, I::Play(16), I::Recompute(0)]
+    );
+    assert!(matches!(
+        prefix.iter().find(|c| matches!(
+            c,
+            Consequence::KitPushSound { .. } | Consequence::ArrivalSound { .. }
+        )),
+        Some(Consequence::KitPushSound { kit: 90, .. })
+    ));
+    assert_eq!(
+        r.chains.plays.iter().map(|p| p.1).collect::<Vec<_>>(),
+        [0, 133],
+        "source chain producers keep push before impact"
+    );
+    assert_eq!(r.trails.stats()["arms"], 2);
+    let mut scene = Scene::new();
+    let root = scene.create_node();
+    let blade = |serial, x| super::super::weapon_trail::UnitFrame {
+        owner: VICTIM,
+        animation_start_serial: serial,
+        visible: true,
+        ambient: [1.; 3],
+        props: vec![crate::runtime::source_equipment::EquippedProp {
+            root,
+            index: 0,
+            hand: 0,
+            display: 100,
+            bottom: Vec3::new(x, 0., 0.),
+            top: Vec3::new(x, 1., 0.),
+        }],
+    };
+    r.trails
+        .after_animation(0, [blade(0, 0.)], Vec3::Z, Vec3::ZERO);
+    r.trails
+        .after_animation(16, [blade(1, 1.)], Vec3::Z, Vec3::ZERO);
+    let ribbon = r
+        .trails
+        .after_animation(32, [blade(1, 2.)], Vec3::Z, Vec3::ZERO);
+    assert_eq!(
+        ribbon.batches[0].vertices[0].color[..3],
+        [1., 0., 0.],
+        "later arrival overwrote early push trail before the actual driver edge"
+    );
+    let mut channel = d.kit(Stage::Impact).unwrap().clone();
+    channel.stage = Stage::Channel;
+    channel.sound = None;
+    channel.animation_id = None;
+    channel.shake = None;
+    channel.char_proc_slots = [None; 4];
+    let mut aura = channel.clone();
+    aura.stage = Stage::State;
+    let aura = Arc::new(SpellVisualDefinition {
+        spell_id: 701,
+        kits: vec![aura],
+        ..Default::default()
+    });
+    let mut live = units();
+    live[1].auras.push(aura);
+    let edge = super::super::aura_state::AuraEvent::Begin(super::super::aura_state::AuraKey {
+        owner: VICTIM,
+        spell_id: 701,
+    });
+    r.resolve_unstamped_with_loot(
+        vec![(VICTIM, push)],
+        vec![Command::Kit {
+            owner: VICTIM,
+            spell: 300,
+            kit: channel,
+            persistent: true,
+            class: Class::Hold,
+            follow_root: false,
+            at: None,
+        }],
+        vec![],
+        vec![edge],
+        &live,
+        &BTreeMap::new(),
+        2.,
+        &effects,
+    );
+    assert_eq!(
+        r.instances.iter().map(|i| i.spell).collect::<Vec<_>>(),
+        [0, 133, 300, 701]
+    );
+    assert_eq!(r.instances[0].stage, Stage::Cast);
+    assert!(!r.instances[0].persistent && !r.instances[0].follow_root);
+    assert!(r.instances.iter().take(3).all(|i| i.retiring));
+    assert!(
+        !r.instances[3].retiring,
+        "same source slot finally belongs to the later aura producer"
+    );
+    assert_eq!(
+        r.trails.stats()["arms"],
+        2,
+        "model tail cannot rearm a consumed trail"
+    );
+    assert_eq!(
+        r.chains.plays.len(),
+        2,
+        "model tail cannot dispatch its chain twice"
+    );
+    assert!(
+        r.take_consequences().iter().all(|c| !matches!(
+            c,
+            Consequence::KitPushSound { .. }
+                | Consequence::PriorAnimation { .. }
+                | Consequence::Animation { .. }
+                | Consequence::Shake { .. }
+        )),
+        "every prepared push/arrival inline leg executes once"
+    );
+}
 fn units() -> Vec<Unit> {
     [CASTER, VICTIM]
         .into_iter()

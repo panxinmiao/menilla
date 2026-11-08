@@ -208,11 +208,43 @@ impl WorldView {
             .and_then(|actor| actor.pose.as_ref())
             .map_or_else(Vec::new, |pose| pose.drain_model_markers())
     }
+    pub fn drain_client_actor_entity_melee_markers(
+        &self,
+        entity: NodeHandle,
+    ) -> Vec<CastAnimationEvent> {
+        self.actor_entity(entity)
+            .and_then(|actor| actor.pose.as_ref())
+            .map_or_else(Vec::new, |pose| pose.drain_melee_markers())
+    }
+    /// Invoke once after all live/retiring driver passes, before display flush.
+    pub fn scan_client_actor_entity_events(
+        &self,
+        engine: &Engine,
+        entity: NodeHandle,
+    ) -> Result<()> {
+        let Some(actor) = self.actor_entity(entity) else {
+            return Ok(());
+        };
+        let (Some(root), Some(pose)) = (actor.root, actor.pose.as_ref()) else {
+            return Ok(());
+        };
+        let scene = engine
+            .scene_manager
+            .get_scene(self.scene_handle)
+            .context("source event scene removed")?;
+        pose.set_source_event_audible(actor.lod.facts.is_some_and(|facts| facts.more_audible));
+        pose.scan_source_events(scene, root)
+    }
     pub fn take_client_actor_entity_death_stamp(&mut self, entity: NodeHandle) -> Option<f32> {
         self.actor_entity_mut(entity)?
             .driver
             .as_mut()?
             .take_death_stamp()
+    }
+    /// Actual NetEntity display, independent of a raw later DISPLAYID word or
+    /// whether the current replaceable M2 body has finished loading.
+    pub fn client_actor_combat_entity_display(&self, entity: NodeHandle) -> Option<u32> {
+        self.actor_entity(entity)?.display
     }
     pub fn client_actor_animation_diagnostics(&self, guid: u64) -> Option<serde_json::Value> {
         let actor = self.client_actors.actors.get(&guid)?;

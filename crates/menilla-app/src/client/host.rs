@@ -2,12 +2,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use benilla_ui::script::{CallHost, CallTail, ScriptCall, UiScript};
-use menilla_world::ui::{nameplates::SourceHostState, UiHost};
+use menilla_world::ui::{UiHost, nameplates::SourceHostState};
 
 use super::{
+    ClientCatalogs,
     cvars::{CvarChanged, Cvars},
     realmlist::Realmlist,
-    ClientCatalogs,
 };
 
 /// Work that requires the application's actual engine/subsystem owner.
@@ -67,6 +67,7 @@ pub(super) struct SharedState {
     pub spell_state: super::spells::SpellState,
     pub auras: super::auras::Auras,
     pub game_time: super::game_time::GameTime,
+    pub death: super::death::DeathState,
     pub casting_items: super::casting_inventory::CastingInventory,
     pub gameobjects: super::gameobjects::GameObjectTemplates,
     pub quest_statuses: super::gameobjects::npc::QuestStatuses,
@@ -261,6 +262,12 @@ impl ClientHost {
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
         self.inventory_sync_locks(script);
+        if let ScriptCall::Death(action) = &call {
+            return Some(
+                self.death_call(script, *action)
+                    .unwrap_or_else(|| Box::new(|_| {})),
+            );
+        }
         if self.gossip_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
@@ -601,6 +608,7 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.gossip_read_live(ask)
+            || self.death_read_live(ask)
             || self.quest_giver_read_live(ask)
             || self.quest_log_read_live(ask)
             || self.merchant_read_live(ask)

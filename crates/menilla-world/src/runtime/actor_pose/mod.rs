@@ -508,6 +508,15 @@ impl ActorPoseHandle {
             .as_mut()
             .map_or_else(Vec::new, |source| source.drain_model_markers())
     }
+    /// Independent PendingImpacts reader of the same actual base/overlay scan.
+    pub fn drain_melee_markers(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_melee_markers())
+    }
     /// Independent actual $xL*/$xR* crossings; never consumes FSD or shake events.
     pub fn drain_footplant_events(&self) -> Vec<CastAnimationEvent> {
         self.state
@@ -619,6 +628,15 @@ impl ActorPoseHandle {
         let mut state = self.state.lock().expect("actor pose state poisoned");
         state.pose_parked = parked;
         state.more_audible = more_audible;
+    }
+    /// fire_anim_events queries the current template flag in Update, while
+    /// AnimParked remains the preceding PostUpdate election. Do not advance or
+    /// rewrite that election when the current template record lands.
+    pub fn set_source_event_audible(&self, more_audible: bool) {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .more_audible = more_audible;
     }
 
     /// Once per WorldView update. dt is the existing presentation dt (zero when

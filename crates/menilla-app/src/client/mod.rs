@@ -24,6 +24,7 @@ mod combat_presentation;
 pub(crate) mod combat_text_input;
 mod combat_watch;
 pub mod cvars;
+mod death;
 pub(crate) mod death_loot;
 mod game_time;
 #[cfg(test)]
@@ -53,6 +54,7 @@ mod merchant;
 mod merchant_host;
 #[cfg(test)]
 mod merchant_integration_tests;
+pub(crate) mod model_events;
 mod names;
 mod names_store;
 mod names_watch;
@@ -322,6 +324,7 @@ impl NativeSession {
             player_character: None,
             positions: Default::default(),
             logout: Default::default(),
+            death: Default::default(),
             controller: Default::default(),
             account_data: account_data.clone(),
             account_files: account_files.clone(),
@@ -602,6 +605,7 @@ impl NativeSession {
     }
 
     fn install_world(&mut self) -> Result<()> {
+        self.death_ui_init();
         let ui_clock = self.ui_clock.clone();
         if let Some(mut glue) = self.parked_glue.take() {
             self.shared.borrow_mut().sync_cvars(&mut glue.script);
@@ -786,11 +790,12 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         self.interface_covered = true;
+        self.death_world_load(destination.map_id);
         self.discard_portrait_updates();
         // Source LeaveWorldUI's cinematic sweep tail always calls the device
         // show, after old-world listeners and before the new object packets.
-        // Keep it in their pointer FIFO: a new-world Lua hide later this frame
-        // must remain last even when the backend replaces its world in place.
+        // Keep it in their pointer FIFO so later supported device calls retain
+        // their order when the backend replaces its world in place.
         if let Some(ui) = &self.world_ui {
             ui.script.queue_pointer_call(true);
         }
@@ -904,6 +909,7 @@ impl NativeSession {
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.shared.borrow_mut().names.free_store_callbacks();
+        self.death_free_store_callbacks();
         self.shared.borrow_mut().gameobjects.free_store_callbacks();
         self.shared.borrow_mut().quest_log.free_store_callbacks();
         self.shared.borrow_mut().quest_log.forget_folds();
@@ -913,6 +919,7 @@ impl NativeSession {
         // This is a character/session exit, including kept-link LoggedOut
         // (source net::session::disconnect), never a UI-only reload/worldport.
         self.shared.borrow_mut().casting_items.clear_session();
+        self.death_session_clear();
         self.shared.borrow_mut().spell_state.session_end();
         self.shared.borrow_mut().auras.tear_down(None);
         self.shared
@@ -962,6 +969,11 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
     ) {
+        if let NameDebt::DialogsAnswered { guid } = debt {
+            if self.death_name_answered(guid) {
+                return;
+            }
+        }
         if let (NameDebt::Signal { guid, signal }, Some(ui)) = (debt, &mut self.world_ui) {
             ui.script.hosted(&mut ui.host, |script| {
                 benilla_ui::script::origin::within(
@@ -1252,6 +1264,7 @@ impl NativeSession {
                 .as_ref()
                 .map(|ui| ui.script.unknown_object_text());
             let mut retiring_facts = Vec::new();
+            let death_handled = self.death_net_event(event);
             let notices = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1577,6 +1590,7 @@ impl NativeSession {
                 && !quest_giver_handled
                 && !inventory_handled
                 && !loot_handled
+                && !death_handled
                 && !saved_name
                 && !saved_go
                 && !saved_quest
@@ -1689,6 +1703,7 @@ impl NativeSession {
                             }),
                     );
                 }
+                let death_places = self.death_object_notice(notice);
                 {
                     let shared = self.shared.borrow();
                     let index = match notice {
@@ -1714,6 +1729,7 @@ impl NativeSession {
                             ((index, bridge), relation_host::FieldNotice::Relation(n)),
                         );
                     }
+                    combat_places.extend(death_places);
                     combat_places.sort_by_key(|(place, _)| *place);
                     self.name_lane
                         .extend(combat_places.into_iter().map(|(_, n)| (group::stamp(), n)));
@@ -1745,17 +1761,17 @@ impl NativeSession {
                     }
                     bindings.object_notice(notice, self.world_ui.as_mut());
                     let control_output = self.controller().borrow_mut().arrival(*guid);
-                    self.control_effects(control_output.effects);
                     self.shared.borrow_mut().merchant.owe_world_reset();
                     if let Some(ui) = &mut self.world_ui {
                         ui.script.seat_player_guid(*guid);
-                        ui.script.set_player_control(true);
                         let before = bindings.before_arrival(*guid, ui);
                         ui.script.host_out(|script| {
                             benilla_ui::script::origin::within(
                                 benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                                 || {
                                     ui.host.combat_arrival(script);
+                                    ui.host.death_arrival_ghost_here(script);
+                                    ui.host.control_effects_here(script, control_output.effects);
                                     script.open_world_enter();
                                     ui.host.selection_call(
                                         script,
@@ -1783,7 +1799,13 @@ impl NativeSession {
                         ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
                         ui.script.host_out(|s| ui.host.merchant_world_enter(s));
                         let after = bindings.after_world_enter_events(*guid, ui);
+                        ui.script.host_out(|s| ui.host.death_world_enter_here(s));
+                        ui.script.host_out(|s| {
+                            host::trigger_tutorial(s, &self.shared, tutorial::id::WELCOME);
+                            host::trigger_tutorial(s, &self.shared, tutorial::id::QUESTGIVERS);
+                        });
                         ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
+                        ui.script.host_out(|s| ui.host.death_signal_here(s));
                         let called_off = self.shared.borrow_mut().logout.set_world(true);
                         if let Some(signal) = called_off {
                             ui.script.hosted(&mut ui.host, |s| {
@@ -1802,10 +1824,13 @@ impl NativeSession {
                             output.unbound_arrivals.push(*guid);
                         }
                     } else {
+                        self.control_effects(control_output.effects);
                         self.shared.borrow_mut().quest_giver.world_enter();
                         ClientHost::new(self.shared.clone(), self.catalogs.clone())
                             .quest_log_world_enter_without_vm();
                         self.shared.borrow_mut().merchant.settle_world_reset();
+                        ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                            .death_world_enter_without_vm();
                     }
                 } else {
                     bindings.object_notice(notice, self.world_ui.as_mut());
@@ -2008,6 +2033,7 @@ impl NativeSession {
                                     });
                                 }
                             }
+                            N::Death(n) => self.deliver_death_notice(n),
                             N::LootEvent(event) => {
                                 if let Some(ui) = &mut self.world_ui {
                                     ui.script.host_out(|script| {
@@ -2209,6 +2235,7 @@ impl NativeSession {
             output.errors.extend(ui.script.errors());
         }
         ClientHost::new(self.shared.clone(), self.catalogs.clone()).quest_query_frame();
+        self.flush_pending_melee_feedback();
         if self.state == ClientState::InWorld {
             output.errors.extend(self.account_data.borrow_mut().tick(
                 std::time::Instant::now(),

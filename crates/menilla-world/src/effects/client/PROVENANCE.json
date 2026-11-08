@@ -32,11 +32,11 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-assets/src/spell_visual.rs": "1bee6bfbaf8a092cc3ae61453a823be4c1ffe93a0498098d8c88f90292e59a58",
-    "crates/menilla-world/src/effects/client.rs": "b6d86d7e81182acb33232f2dc5b7e27598ad5ac414226684c70bf63959d39ad6",
+    "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/render.rs": "ffe5988d1d3c8d1e42a2cb95bc9016d14c90733c3d0aa7944523b55758f6433d",
     "crates/menilla-world/src/effects/client/routing.rs": "973971b2dd05a5f1ab9ecce2c8ef2a3e25f802badac1c8ea9b11d6ee6f78b1a6",
     "crates/menilla-world/src/effects/client/chains.rs": "4cfd0cd8914480be30bc1abfd8d45046034ae9c8b7199a448773f679e1f864ba",
-    "crates/menilla-world/src/effects/client/tests.rs": "c6d439aba4872402c377f59dc964c3ee90b6364a6425c9e23d3cd8c61bf63e4c",
+    "crates/menilla-world/src/effects/client/tests.rs": "0e6266afdc6a9ca3a830838f488e799e5eb01c1cedb1f33bfa7dd79c69db21ad",
     "crates/menilla-world/src/effects/client/gpu_tests.rs": "1159fd5fa4263cf869d5608cb9171790de54ee160b4addd32bbd2d1124b967ae",
     "crates/menilla-world/src/effects/client/dynamic.rs": "e1966169725776258674925a4ae604da4364b0339dcdba252aefb54a39bcace5",
     "crates/menilla-world/src/effects/mod.rs": "9bf1ea6ffa64d346dbbca61d1e35dcfd20c87c5ea1f298c6e4493baf5709327b",
@@ -47,14 +47,14 @@
     "crates/menilla-world/src/effects/weapon_trail/mod.rs": "794c70a18dad239e46400385df4442049baba0406e0c2bdbe38e1726fb4136f1",
     "crates/menilla-world/src/presentation/actors/spell_frame.rs": "fd706649307e4cd73a037cac3a0b52c732eaa816ab9725396675c39a94946a25",
     "crates/menilla-app/src/client/spell_fx_receipts.rs": "6b8414961e2abc6694df3fa6dad5d9b42db916e46546723adca90de74331cc21",
-    "crates/menilla-app/src/client/spell_fx_input.rs": "03d09c6fe0c5911b57350a95fe48a8a66bc37cc5e375efb1dcd17f5370961e33",
-    "crates/menilla-app/src/native/spell_fx.rs": "0b51c61963f211784fc9edff8ef1be234184f16c713050396306c16f1a622eef",
-    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e578f7c1c5b6f68f0463a93df50a2fe02d88002909cf61e84a47775d763d7bcc",
+    "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1",
+    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e88cfb3a92faf2cc8129f001de1092db53aba114e2084e0b17bc82e7a4543d05",
     "crates/menilla-world/src/effects/client/model_events.rs": "dfef9f558120992967af77fc37f88aaf709ac8988d2b4679d98f10760f82eb3c",
     "crates/menilla-world/src/effects/kernel/model_events.rs": "73b5ecb972ad563b8874a8833da8a73b8f6f680f6689bbafac337af7972a9131",
     "crates/menilla-world/src/effects/kernel/mod.rs": "a753d08ac044169f3514efcdd9b3ff69b0860cae04d17356f0260c68a7903d0e",
     "crates/menilla-world/src/effects/dynamic_object.rs": "4ff54ced1ff078206921f6ffc6e8834a48b736880969181068f2f19f17c1bc2d",
-    "crates/menilla-app/src/sound/model_events.rs": "6c323d8d171ea2e08d7061f78d2ed8e00c3f458a1324e088a823676d99e3b9c5",
+    "crates/menilla-app/src/sound/model_events.rs": "71581b6f1a333c219947a5af776f345a6692764befa7ee5c8465cb5360450c65",
     "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
     "crates/menilla-app/src/client/names_watch/tests.rs": "f93792a8b881dd2429575522b317901ac090b0450ecb4fbfa9915635a75b5838"
   },
@@ -158,5 +158,18 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/spell_fx_input.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-app/src/sound/model_events.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/effects/client/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

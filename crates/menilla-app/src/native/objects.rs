@@ -54,6 +54,7 @@ pub(super) struct Presentation<'a> {
     pub loading: bool,
     pub portraits: &'a mut super::portraits::Portraits,
     pub death_loot: &'a mut super::death_loot::DeathLoot,
+    pub hard_landings: &'a mut super::hard_landing::HardLandings,
     pub retiring: &'a mut RetiringMotions,
     pub data: &'a std::path::Path,
     pub maps: &'a benilla_formats::MapCatalog,
@@ -85,6 +86,9 @@ impl WorldHost for Presentation<'_> {
         if let Some(world) = self.world.as_ref() {
             self.retiring
                 .frame(self.engine, world, objects, now, delta, self.motion);
+            for (owner, descent) in self.retiring.take_hard_landings() {
+                self.hard_landings.capture_entity(owner, descent);
+            }
         } else {
             self.retiring.clear();
         }
@@ -128,6 +132,7 @@ impl WorldHost for Presentation<'_> {
         self.motion?.caster_outdoors(guid, objects.object(guid)?)
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
+        self.hard_landings.clear();
         self.loading = true;
         // The map cut is the source creation point: later notifications in
         // this pump must bind to real entities in the destination scene.
@@ -178,7 +183,7 @@ impl WorldHost for Presentation<'_> {
             .and_then(|r| r.fields.player_farsight())
             .is_some_and(|g| g != 0);
         let load = self.world.as_ref().map(load_facts);
-        self.controller.borrow_mut().frame(
+        let out = self.controller.borrow_mut().frame(
             objects,
             if self.loading { None } else { self.motion },
             commands,
@@ -186,7 +191,27 @@ impl WorldHost for Presentation<'_> {
             self.mouse,
             far_sight,
             load,
-        )
+        );
+        if let Some(world) = self.world.as_ref() {
+            for &(guid, descent) in &out.hard_landings {
+                self.hard_landings.capture(world, guid, descent);
+            }
+        }
+        out
+    }
+    fn motion_effect(
+        &mut self,
+        effect: &menilla_session::world::motion::MotionEffect,
+        _: Option<&mut StockUi<ClientHost>>,
+    ) -> bool {
+        if let menilla_session::world::motion::MotionEffect::HardLanding { guid, descent } = *effect
+        {
+            return self
+                .world
+                .as_ref()
+                .is_some_and(|world| self.hard_landings.capture(world, guid, descent));
+        }
+        false
     }
     fn event(
         &mut self,
@@ -195,6 +220,12 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        if let (Some(world), Some(ui)) = (self.world.as_ref(), ui.as_ref()) {
+            let packet = { self.hard_landings.packet(world, &ui.host.objects(), event) };
+            if let Some((owner, kit)) = packet {
+                ui.host.spell_fx_environmental_kit(owner.logical(), kit);
+            }
+        }
         if matches!(
             event,
             benilla_protocol::SessionEvent::LoggedOut

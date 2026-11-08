@@ -25,24 +25,24 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/death_loot.rs": "4d2654285d75a3bc99cb196040118084cc48b7cb40847128357dcdbf47db36cc",
-    "crates/menilla-app/src/client/mod.rs": "11fdb1b1135e16f105564a470b872d7df60062dec20d7f6ce5bc2a0e14d028d8",
+    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
     "crates/menilla-app/src/native/death_loot.rs": "df3cad53034f6138d5c14ea46f658bda8cd03f6f92df0be5897d1eb6c60e5317",
     "crates/menilla-app/src/native/death_loot/tests.rs": "e569823af04f9b8bfd2d2a818d134280222c314464884900fd3a8dae6d14b230",
-    "crates/menilla-app/src/native/death_loot/installed_world.rs": "b82f15f594aa963e4fda72471943be7d8f280d9876138443ffc598b7fbe76ccd",
-    "crates/menilla-app/src/native/mod.rs": "fcb16cf481017dc3b601d4d9f85c9f5893fda5046039774c33a9a6b4f6944686",
-    "crates/menilla-app/src/native/objects.rs": "9869b34b5bbb4bcecdd5aae4743b8ce176e24a676e6c2de4c8863f6e4eb330ae",
-    "crates/menilla-app/src/native/spell_fx.rs": "0b51c61963f211784fc9edff8ef1be234184f16c713050396306c16f1a622eef",
-    "crates/menilla-assets/src/source_creature_animation/mod.rs": "983b34110418fc85084f98ee916fb1a3c4f2580dd99f5387fda60f7a45ec7554",
-    "crates/menilla-assets/src/source_creature_animation/driver.rs": "59a6a023ab278643f16983512c35f459625938dba293d5bef3314ba7815fc7d0",
+    "crates/menilla-app/src/native/death_loot/installed_world.rs": "e74c056a87853792dc9337dfb489b3893c95db2d55c5937ef4b32442a9e2595d",
+    "crates/menilla-app/src/native/mod.rs": "887521bf738cdf2ff593ad8a99f1abd9fb1d4483bc7f4641be72f054bc8493e0",
+    "crates/menilla-app/src/native/objects.rs": "1eba19d34fdf2aad2218211a31eb53ce19f7135aa60a0d68ed9a3ee7aac73d00",
+    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d",
+    "crates/menilla-assets/src/source_creature_animation/mod.rs": "20e7b37df27b09f169f50b0158ff9534b52c5f359c647788f0b9ddb089e3a72d",
+    "crates/menilla-assets/src/source_creature_animation/driver.rs": "9ee36f48217ccb666dff53652341f783a006d1ae5f31687d9b5486c5f56cc1ab",
     "crates/menilla-assets/src/source_creature_animation/tests.rs": "76135bff3c65fcb16a0cdbc46792050b9dc441bbf9a3b821f8e2a8deb6fa0364",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122",
-    "crates/menilla-world/src/runtime/actor_pose/mod.rs": "b7fedfe74974b5449ad7aee2ff5bfd1e0d22a1ca1ade3a1ae840e20dece7c9ee",
-    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "d0881fb8deb89b00a974e674470733631ce9d18f77589d45dcca29644721af47",
-    "crates/menilla-world/src/presentation/actors/combat.rs": "2ec937a63886c2749ec144219f83eff606dd0a450f7ec81b4a69065c8e617990",
+    "crates/menilla-world/src/runtime/actor_pose/mod.rs": "e20a54e3214efd4ff7046719a94ec42a6129483d287b314db9816ac3157d8f8d",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "848b903b6466109bdd50d9a07cd4c68a90d2eb1dd7bc3fdf16970566b1466dba",
+    "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
     "crates/menilla-world/src/presentation/actors/lifecycle.rs": "c89a885b52051a5772b31941820b1c029455b69cf871be919bc3bdd5a6caa692",
     "crates/menilla-world/src/presentation/actors/world.rs": "2c27983753d845941c4b9e60952e7413474249590a99d5d4dec6096877a820dd",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "263035e565478c20ef3d8d8f23dd01720e71c61dd1595c9d7983a89a28f0062c",
-    "crates/menilla-world/src/effects/client.rs": "b6d86d7e81182acb33232f2dc5b7e27598ad5ac414226684c70bf63959d39ad6",
+    "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/render.rs": "ffe5988d1d3c8d1e42a2cb95bc9016d14c90733c3d0aa7944523b55758f6433d"
   },
   "contracts": [
@@ -101,5 +101,23 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/native/death_loot/installed_world.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/objects.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-assets/src/source_creature_animation/driver.rs",
+      "crates/menilla-assets/src/source_creature_animation/mod.rs",
+      "crates/menilla-world/src/effects/client.rs",
+      "crates/menilla-world/src/presentation/actors/combat.rs",
+      "crates/menilla-world/src/runtime/actor_pose/mod.rs",
+      "crates/menilla-world/src/runtime/actor_pose/source_driver.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

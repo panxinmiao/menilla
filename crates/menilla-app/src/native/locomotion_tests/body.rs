@@ -104,6 +104,7 @@ fn step(
         .unwrap();
     }
     drop(objects);
+    scan_source_events(view, engine);
     view.update_at(engine, dt, *now).unwrap();
     engine.update(dt); // exactly one engine/pose update; no post-render repair tick
     fx.frame(engine, view, session, dt, *now).unwrap();

@@ -37,7 +37,7 @@
     "crates/menilla-app/src/client/gameobjects/store_codec.rs": "4439c15d5bae254e4318492ba91b3125777bfaba452907aeeba40e83cc39185b",
     "crates/menilla-app/src/client/gameobjects/strategy.rs": "b920415b1b251eb2b0307a9ce8b5e3f6e54ba77b064ba3637f54aa7de40d3d15",
     "crates/menilla-app/src/client/gameobjects/tests.rs": "9671f0e5803498bd84b5e1f4f56d7bbe27d78ddb0d7a62507fa74929ca2410d7",
-    "crates/menilla-app/src/client/interaction_host.rs": "2d5d95fcbf060b4540a7497f496f3b9665bbab6ea3eb26dd94d67920f48b704b",
+    "crates/menilla-app/src/client/interaction_host.rs": "9fadc85d2693777f1130851dfff04f8aa9c49a7540e39108ded9adda0daee65d",
     "crates/menilla-app/src/client/loot/interaction.rs": "31964f8c06f1c718995dfd7b104fe85ba99ac22d19b6566506eb50838a6cbdfd",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
     "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
@@ -114,5 +114,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p13_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/interaction_host.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

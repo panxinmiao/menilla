@@ -1,6 +1,7 @@
 //! Source GameObject sender and NPC service ladder at real input signal points.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
+    ClientHost,
     gameobjects::{
         self,
         action::{self, FillArg, GoAction, LockError},
@@ -10,7 +11,6 @@ use super::{
     host::{self, HostAction},
     selection::ObjectRef,
     spell_facts::ActualFacts,
-    ClientHost,
 };
 use benilla_ui::script::{ScriptValue, UiScript};
 use menilla_session::ClientCommand;
@@ -315,18 +315,8 @@ impl ClientHost {
                 guid: object.guid,
                 arm: "binder gated CONFIRM_BINDER",
             }),
-            ServiceAction::AskSpiritHealer => {
-                self.interaction_owed(InteractionBoundary::NpcService {
-                    guid: object.guid,
-                    arm: "spirit healer gated CONFIRM_XP_LOSS",
-                })
-            }
-            ServiceAction::AcquireSpiritGuide => {
-                self.interaction_owed(InteractionBoundary::NpcService {
-                    guid: object.guid,
-                    arm: "adopt spirit guide/proximity query",
-                })
-            }
+            ServiceAction::AskSpiritHealer => self.death_ask_healer_here(script, object.guid),
+            ServiceAction::AcquireSpiritGuide => self.death_click_guide_here(script, object.guid),
             ServiceAction::Silent(_) => {}
         }
         if let Some(guid) = me {

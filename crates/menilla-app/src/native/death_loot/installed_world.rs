@@ -31,7 +31,17 @@ pub(crate) fn verify(
         position,
         orientation: 0.,
         scale: 1.,
-        speeds: None,
+        // A relayed player's LIVING update carries its real movement speeds.
+        // None is not a stock default: the session correctly reckons zero
+        // speed without those six source values and therefore stays in Stand.
+        speeds: Some(benilla_protocol::MoveSpeeds {
+            walk: 2.5,
+            run: 7.,
+            run_back: 4.5,
+            swim: 4.722222,
+            swim_back: 2.5,
+            turn_rate: std::f32::consts::PI,
+        }),
         mover: None,
         transport_progress: None,
         transport: None,
@@ -78,6 +88,93 @@ pub(crate) fn verify(
         .unwrap();
     let old = actor.owner.unwrap().at_entity(actor.entity);
     assert!(!client.death_loot.kernel.stamped.contains(&old));
+    // Keep the oracle on the installed sequence records: foot-side keys are
+    // not audio FSD keys, and neither the adapter nor this fixture maps them.
+    let source = benilla_formats::Chain::open(&benilla_formats::wow_data().unwrap())
+        .unwrap()
+        .read("Character\\Human\\Male\\HumanMale.m2")
+        .unwrap();
+    let run_keys: Vec<_> = benilla_formats::parse_m2_animations(&source)
+        .into_iter()
+        .filter(|a| a.anim_id == 5)
+        .map(|a| (a.seq_index, a.duration, a.events))
+        .collect();
+    // Real relayed movement selects the installed human Run through the
+    // production driver. Its authored FSD reaches this independent reader;
+    // no fabricated cadence or marker is inserted into the audio adapter.
+    harness
+        .events
+        .send(SessionEvent::UnitMove {
+            guid: GUID,
+            position,
+            orientation: 0.,
+            flags: 1,
+            pitch: 0.,
+            time: 1000,
+            verb: benilla_protocol::RelayVerb::Pose,
+            fall_time: 0,
+            jump: None,
+            transport: None,
+        })
+        .unwrap();
+    for _ in 0..35 {
+        step(client, engine, elapsed);
+        if client
+            .model_events
+            .authored_marker_count(actor.entity, *b"$FSD")
+            > 0
+        {
+            break;
+        }
+    }
+    assert!(
+        client
+            .model_events
+            .authored_marker_count(actor.entity, *b"$FSD")
+            > 0,
+        "actual stock human run crossed FSD through the source driver and preflush reader; authored_run={run_keys:?}; motion={:?}; driver={}; model={:?}; reader={}",
+        client
+            .session
+            .objects()
+            .object(GUID)
+            .map(|o| (o.pose(), o.animation_motion())),
+        client
+            .world
+            .as_ref()
+            .unwrap()
+            .client_actor_animation_diagnostics(GUID)
+            .unwrap_or_default(),
+        client
+            .world
+            .as_ref()
+            .unwrap()
+            .client_actor_model_frame(engine, actor.entity),
+        client.model_events.diagnostics()
+    );
+    let stop = client
+        .session
+        .objects()
+        .object(GUID)
+        .unwrap()
+        .pose()
+        .unwrap()
+        .position;
+    harness
+        .events
+        .send(SessionEvent::UnitMove {
+            guid: GUID,
+            position: stop,
+            orientation: 0.,
+            flags: 0,
+            pitch: 0.,
+            time: 2200,
+            verb: benilla_protocol::RelayVerb::Pose,
+            fall_time: 0,
+            jump: None,
+            transport: None,
+        })
+        .unwrap();
+    step(client, engine, elapsed);
     harness
         .events
         .send(SessionEvent::ObjectValues {
@@ -147,6 +244,20 @@ pub(crate) fn verify(
     assert!(
         thud_seen,
         "actual retired human Death emitted $DTH on the independent complete marker reader"
+    );
+    assert!(
+        client
+            .model_events
+            .authored_marker_count(actor.entity, *b"$DTH")
+            > 0,
+        "the independent model sound/shake reader consumed the actual retired body's authored key"
+    );
+    assert_eq!(
+        client
+            .model_events
+            .authored_marker_count(returned.entity, *b"$DTH"),
+        0,
+        "the retained event never migrates to the reactivated same-allocation body"
     );
     let emitted_before = client.death_loot.commands;
     step(client, engine, elapsed);

@@ -83,6 +83,52 @@ fn frame(
 }
 
 #[test]
+fn physical_falls_report_one_landing_independently_of_the_dust_threshold() {
+    // The source body owner emits every landing, including a short drop. The
+    // audio/visual consumers independently decide whether the descent is hard.
+    for height in [1., 20.] {
+        let (mut c, mut w, tx, rx) = setup();
+        let mut pose = w.object(1).unwrap().pose().unwrap();
+        pose.position[2] = height;
+        assert!(w.relocate(1, pose));
+        let world = BodyMotionWorld::test_geometry(menilla_movement::BodyGeometry::flat_floor(64.));
+        let mut landings = Vec::new();
+        for i in 0..300 {
+            landings.extend(
+                frame(
+                    &mut c,
+                    &mut w,
+                    Some(&world),
+                    &tx,
+                    i as f32 * 0.016,
+                    Some(loaded()),
+                )
+                .hard_landings,
+            );
+        }
+        assert_eq!(landings.len(), 1, "one physical arc at {height} yd");
+        assert_eq!(landings[0].0, 1);
+        assert!(
+            (landings[0].1 - height).abs() < 0.05,
+            "descent comes from this arc's launch and final floor"
+        );
+        assert!(w.object(1).unwrap().pose().unwrap().position[2].abs() < 0.05);
+        assert_eq!(
+            rx.try_iter()
+                .filter(|c| matches!(
+                    c,
+                    ClientCommand::Move {
+                        kind: menilla_session::MoveKind::FallLand,
+                        ..
+                    }
+                ))
+                .count(),
+            1
+        );
+    }
+}
+
+#[test]
 fn worldport_ack_waits_for_matching_real_load_but_never_for_a_new_self_create() {
     let (mut c, mut w, tx, rx) = setup();
     c.active = true;
@@ -288,9 +334,10 @@ fn self_ride_and_its_ack_use_the_real_body_ray_floor_and_keep_one_canonical_pose
     frame(&mut c, &mut w, Some(&world), &tx, 0., Some(loaded()));
     assert!(c.server_riding);
     assert!((w.object(1).unwrap().pose().unwrap().position[2] - 7.5).abs() < 1e-4);
-    assert!(!rx
-        .try_iter()
-        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
+    assert!(
+        !rx.try_iter()
+            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
+    );
     c.walking = true; // a keybind toggle during the ride survives subsequent samples
     w.advance_motion(
         start + Duration::from_millis(500),
@@ -343,9 +390,10 @@ fn self_ride_keeps_wire_altitude_for_flight_swim_and_missing_ground() {
         frame(&mut c, &mut w, Some(&world), &tx, 0., Some(loaded()));
         assert_eq!(w.object(1).unwrap().pose().unwrap().position[2], 9.4);
         assert!(c.server_riding);
-        assert!(!rx
-            .try_iter()
-            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
+        assert!(
+            !rx.try_iter()
+                .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
+        );
     }
 }
 
@@ -378,9 +426,11 @@ fn teleport_aborts_the_current_ride_and_never_acknowledges_its_stale_endpoint() 
             .count(),
         1
     );
-    assert!(!commands
-        .iter()
-        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
+    assert!(
+        !commands
+            .iter()
+            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
+    );
     assert_eq!(w.object(1).unwrap().pose().unwrap().position, [30., 0., 4.]);
 
     // The abort latch can also arrive after the frame captured a live path. It
@@ -392,9 +442,10 @@ fn teleport_aborts_the_current_ride_and_never_acknowledges_its_stale_endpoint() 
     frame(&mut c, &mut w, None, &tx, 3., None);
     assert!(!c.server_riding);
     assert!(w.object(1).unwrap().motion.spline().is_none());
-    assert!(!rx
-        .try_iter()
-        .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. })));
+    assert!(
+        !rx.try_iter()
+            .any(|c| matches!(c, ClientCommand::MoveSplineDone { .. }))
+    );
 }
 
 #[test]

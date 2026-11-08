@@ -1,8 +1,8 @@
 //! Pinned631 raw descriptor inventory walker used by cast requirements.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use benilla_protocol::{
-    messages::{BAG_PLAYER_INVENTORY, SLOT_PACK_FIRST},
     ObjectFields,
+    messages::{BAG_PLAYER_INVENTORY, SLOT_PACK_FIRST},
 };
 use menilla_session::world::ObjectWorld;
 const EQUIPMENT_SLOTS: u8 = 19;
@@ -199,6 +199,25 @@ fn walk_inventory<T>(
         }
     }
     None
+}
+
+/// HasSoulstone's read-only carried walk, using the same default mask/order and
+/// whole-item gates as every other source inventory walker.
+pub(crate) fn collect_inventory(
+    store: &ObjectFields,
+    objects: &(impl ItemObjects + ?Sized),
+) -> Vec<(u8, u8, u64)> {
+    let mut slots = Vec::new();
+    walk_inventory::<()>(
+        store,
+        objects,
+        InventoryScope::DEFAULT,
+        |bag, slot, guid| {
+            slots.push((bag, slot, guid));
+            None
+        },
+    );
+    slots
 }
 
 /// How many of `entry` the player holds within `scope`, summing each copy's
