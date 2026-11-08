@@ -25,13 +25,13 @@
   "adapted_sha256_lf": {
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/lifecycle.rs": "5f7cad670458b058fb87fa941e1781836904516187b942e975f0e427d592dc8b",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
     "crates/menilla-world/src/presentation/actors/lod.rs": "f4e394a192f79c624bb61e23735d56c198d99cc5136f3fca680a438b8c99003e",
     "crates/menilla-world/src/presentation/actors/spell_body.rs": "5ce5ffa804cb9ec01e2ee2e31f93b16584b48b536b1d26970c02f2760f2790f2",
     "crates/menilla-world/src/presentation/actors/spell_frame.rs": "fd706649307e4cd73a037cac3a0b52c732eaa816ab9725396675c39a94946a25",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
-    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
+    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3",
     "crates/menilla-world/src/runtime/wow_material_animation.rs": "6526de6582bc9bfb21b009879fafc862544e8a454974f59d71fb5a27cfd41f3a",
     "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d",
     "crates/menilla-session/src/world/motion/mod.rs": "dded113e22ef094a52510e1ae79b4ca9d65ffa7aa08b4f3fb11c201a4f0dc4ca",
@@ -51,7 +51,7 @@
     "crates/menilla-app/src/client/names_watch.rs": "a81e818829e15aef827b79bbd9698393dab898d7dd8da4e16d3e0457cfad30ab",
     "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
     "crates/menilla-assets/src/model_runtime_admission_tests.rs": "2722715788c7de1f66dbc67f7f107505f5d907aec81a29b62d5efba69454706d",
-    "crates/menilla-assets/src/lib.rs": "110a775dffd2f5ef23a95c8b6adbc0172d2947d2292719420e28815748eb5cfa"
+    "crates/menilla-assets/src/lib.rs": "ac74991ac416479dcabe710c3fc5b3692a856a44d3a83bb7718e399911d7069b"
   },
   "source_contracts": [
     "net/objects/update.rs::Kept stores fields and persistent Body parameters; the original Entity retains its original ObjectStore and running movement components. Freeing Kept through destruction or type FIFO reuse does not address that old unindexed Entity.",
@@ -192,5 +192,15 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/lib.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

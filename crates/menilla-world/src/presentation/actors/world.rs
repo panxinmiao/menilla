@@ -889,7 +889,7 @@ impl WorldView {
             "placements":self.placements.len(),"actors":self.client_actors.actors.len(),
             "virtual_seconds":self.seconds,"external_virtual_clock":self.client_external_clock,
             "actor_sources":sources,
-            "actor_preparation":self.client_actor_preparation_stats(),
+            "actor_preparation":self.client_actor_preparation_stats(),"static_gx":self.static_world.stats(),
             "pending_actor_items":self.pending_client_items(),"collision_revision":self.collision_revision,
             "collision_ready":self.collision_ready_revision==Some(self.collision_revision),
             "errors":self.stats.load_errors,"actor_errors":self.client_actors.errors,"presentable":self.client_presentable()})

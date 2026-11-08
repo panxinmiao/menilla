@@ -23,7 +23,7 @@
     "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
     "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
-    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55"
+    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3"
   },
   "contracts": {
     "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
@@ -104,5 +104,13 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

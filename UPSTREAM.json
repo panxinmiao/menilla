@@ -7,7 +7,7 @@
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
   "engine_path": "../myth-engine",
-  "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
+  "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
   "engine_revision_scope": "Full-client migration worktree; accepted game consumers retain their existing provider and engine pins until separately validated.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",

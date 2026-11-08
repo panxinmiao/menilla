@@ -15,7 +15,7 @@
     "crates/benilla-world/src/ffx_glow.rs": "c4d560790a9e14319c78fee3646186cd072b7818493a5be43cd200a8c33f903d"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/glue_scene.rs": "c9633ad585c1b1aa568e73c227162ff4369eb1fa25a2d8621a5c7012b5eae134",
+    "crates/menilla-app/src/client/glue_scene.rs": "6fe53c197f99b991451c70655cbb96e30ec940a2f6154ae89d4579fe3ebc3be2",
     "crates/menilla-assets/src/ui/mod.rs": "340423ea50e5038c77306e0ab93c7b0b2806d018edc7e991873eaacb01a6cbf5",
     "crates/menilla-assets/src/ui/gpu.rs": "5150119a8160a2ecf997befac6d0eab5cc9e65444ed088100509a28c7e8493a6",
     "crates/menilla-world/src/ui/draw.rs": "61e8896c8675df01e2ef22444feb03ee46868acc9f01ba3b4c4e2a8b5c5dc0ac",
@@ -95,5 +95,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/glue_scene.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

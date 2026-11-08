@@ -43,7 +43,7 @@
     "crates/menilla-assets/src/source_creature_animation/wound_contract.rs": "3efe7010aafcbd46d3a562eb02a87549cfc92d135b51b16c6fe026c801807482",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59"
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709"
   },
   "contracts": [
     "ObjectWorld exclusively owns descriptors, poses, object allocations and mover state. The right-click consumes its press ObjectRef and latched attack-fork; release performs no replacement pick. Allocation reuse declines the stale record. Actual canonical centres and combat reaches, not pick distances, decide CanLootNow.",
@@ -158,5 +158,13 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

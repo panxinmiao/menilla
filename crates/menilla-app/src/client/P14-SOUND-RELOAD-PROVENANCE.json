@@ -36,7 +36,7 @@
     "crates/menilla-app/src/native/creature_audio.rs": "4d628c6e88c151c078ce468333c3fbc0339639b4af9dc4555688e3cfa687f814",
     "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
     "crates/menilla-app/src/native/melee_audio.rs": "e493f86e123181568c94e23f2f4dbb8ce7716bc30bed9d0217a2bb7180763e13",
-    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
     "crates/menilla-app/src/native/model_events.rs": "9f19e181c9e4c880f8904717e80bebb45cced31b9c33e5eb761a3420e054a7a1",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/packet_audio.rs": "1725a3cc27affe1a4661848659a23dbe75324d76f05f23cb84d8dd326d6a1eb9",
@@ -54,7 +54,7 @@
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/melee_audio.rs": "76440ccccdeeafebddc725f1819478e638e778659a0b85650c580ae9afdd9894",
     "crates/menilla-world/src/presentation/actors/model_events.rs": "26ec97fdfc3042062e746a334d3d524c2ab6f2e0cf609cda676ca06c1a3ed4a7",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709",
     "crates/menilla-world/src/runtime/actor_pose/mod.rs": "e4c32dccce648b1430aa9300c2f2143e2b8f30f4b7d86b6ff779c6bca180b889",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "3977f7fd56837453c6b3f544d85eaa2343c11400a802305ba5df7ec9ea64addc",
     "crates/menilla-world/src/runtime/camera.rs": "db47931cdf21a84a105997a745128981035793664e78f0764484ca59cbbd0ff3",
@@ -203,5 +203,14 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

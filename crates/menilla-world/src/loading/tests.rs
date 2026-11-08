@@ -372,6 +372,405 @@ fn changed(a: &[u8], b: &[u8]) -> usize {
         .count()
 }
 
+/// The retained lane replaces color commands, not scene/pick/light owners.
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual retained WMO colors"]
+fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
+    use crate::presentation::actors::ClientPicking;
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    view.static_world.set_enabled(false);
+    settle_view(&mut view, &mut engine);
+    // Picking still reads the ordinary prepared collision/model owners.
+    view.client_collision_geometry(&engine).unwrap();
+    let eligible = view.rooms.retained_wmos(
+        engine.scene_manager.get_scene(view.scene_handle).unwrap(),
+        &engine.assets,
+        view.origin,
+        &view.lights.bindings(),
+    );
+    let drawn_parts = eligible
+        .iter()
+        .flat_map(|r| &r.parts)
+        .filter(|p| p.state.drawn)
+        .count();
+    assert!(
+        drawn_parts > 0,
+        "the fixed source camera must admit actual eligible WMO parts: camera={:?} rooms={}",
+        view.camera_wow(),
+        view.rooms.stats()
+    );
+    let projection = view.client_camera_projection(&engine, (96, 96)).unwrap();
+    let rays = [[48., 48.], [24., 72.], [72., 72.]].map(|p| projection.ray(p).unwrap());
+    let pick = |view: &WorldView, engine: &Engine| {
+        let mut picking = ClientPicking::default();
+        rays.iter()
+            .map(|&ray| {
+                view.client_pick_ray(engine, &mut picking, ray, [], |_| None)
+                    .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let scene_handle = view.scene_handle;
+    let identities = |engine: &Engine| {
+        let scene = engine.scene_manager.get_scene(scene_handle).unwrap();
+        scene
+            .nodes
+            .iter()
+            .map(|(node, value)| {
+                (
+                    node,
+                    value.parent(),
+                    value.visible,
+                    scene
+                        .mesh(node)
+                        .map(|mesh| (mesh.geometry, mesh.material, mesh.visible)),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let submitted =
+        |engine: &Engine| {
+            assert!(engine.renderer.latest_rdg_diagnostics().is_some_and(|d|d.queue_submitted()),
+            "parity requires this frame to reach the GPU rather than reusing a previous readback");
+        };
+    let ordinary = render(&mut view, &mut engine);
+    submitted(&engine);
+    let ordinary_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    assert!(
+        ordinary == ordinary_control,
+        "ordinary render/render control must be exact"
+    );
+    let source_payload = payload(&view, &engine);
+    let source_identities = identities(&engine);
+    let source_pick = pick(&view, &engine);
+    assert!(
+        source_pick.iter().any(|p| p.world_distance.is_some()),
+        "authored world pick probes must hit live source geometry"
+    );
+    let source_body = view.client_prepared_body_world().unwrap();
+    let source_ground = view.client_ground_query().unwrap();
+    let source_cache = format!("{:?}", view.client_collision_stats());
+    let collision_revisions = (
+        view.client_collision_revision(),
+        view.client_static_collision_revision(),
+    );
+    let cache_unchanged = |view: &WorldView| {
+        assert!(Arc::ptr_eq(
+            &source_body,
+            &view.client_prepared_body_world().unwrap()
+        ));
+        assert!(Arc::ptr_eq(
+            &source_ground,
+            &view.client_ground_query().unwrap()
+        ));
+        assert_eq!(format!("{:?}", view.client_collision_stats()), source_cache);
+        assert_eq!(
+            (
+                view.client_collision_revision(),
+                view.client_static_collision_revision(),
+            ),
+            collision_revisions
+        );
+    };
+    let source_rooms = view.rooms.stats();
+    let source_environment = view.environment_publication_diagnostics(&engine).unwrap();
+    let light = view.lights.bindings();
+    let source_frame = light.frame.snapshot();
+    let source_probes = light.probes.snapshot();
+    let clocks = [view.seconds, view.wall_seconds, view.scene_clock.get()];
+    let before = view.static_world.stats();
+    let before_replacements = before["gpu"]["replacement_frames"].as_u64().unwrap();
+
+    view.static_world.set_enabled(true);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    let (retained, ready) = loop {
+        // Only render composition advances the source admission quiet counter.
+        // No world/engine simulation, source clocks or extra animation samples.
+        let pixels = render(&mut view, &mut engine);
+        submitted(&engine);
+        let stats = view.static_world.stats();
+        assert!(
+            stats["last_error"].is_null(),
+            "retained source preparation failed: {stats}"
+        );
+        if stats["gpu"]["replacement_frames"].as_u64().unwrap() > before_replacements
+            && stats["gpu"]["last_replaced_items"].as_u64().unwrap() > 0
+        {
+            break (pixels, stats);
+        }
+        assert!(
+            Instant::now() < deadline,
+            "retained WMO never encoded a real replacement: {stats}"
+        );
+    };
+    let retained_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    // A color match must include actual WMO contribution, not an empty/fallback
+    // scene. Hide only the admitted, drawn WMO mesh leaves; prefab roots alone
+    // do not own visibility in the ordinary renderer. Keep their owners alive.
+    let wmo_leaves: Vec<_> = {
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        eligible
+            .iter()
+            .flat_map(|region| &region.parts)
+            .filter(|part| part.state.drawn)
+            .map(|part| {
+                assert!(scene.mesh(part.node).is_some());
+                (part.node, scene.node(part.node).unwrap().visible)
+            })
+            .collect()
+    };
+    let set_wmo_visibility = |engine: &mut Engine, restore: bool| {
+        let scene = engine.scene_manager.get_scene_mut(scene_handle).unwrap();
+        for &(leaf, visible) in &wmo_leaves {
+            scene.edit_node(leaf).set_visible(restore && visible);
+        }
+    };
+    // Hidden inputs must suppress a warm cache, then become claimable again
+    // without new source/animation samples or changing original owners.
+    let active_before = view.static_world.stats()["gpu"]["replacement_frames"]
+        .as_u64()
+        .unwrap();
+    set_wmo_visibility(&mut engine, false);
+    let active_hidden = render(&mut view, &mut engine);
+    submitted(&engine);
+    let active_hidden_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    let active_hidden_stats = view.static_world.stats();
+    assert_eq!(active_hidden_stats["claimed_parts"].as_u64().unwrap(), 0);
+    assert_eq!(
+        active_hidden_stats["gpu"]["replacement_frames"]
+            .as_u64()
+            .unwrap(),
+        active_before
+    );
+    set_wmo_visibility(&mut engine, true);
+    let active_restored = render(&mut view, &mut engine);
+    submitted(&engine);
+    let active_restored_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    let active_restored_stats = view.static_world.stats();
+    assert!(
+        active_restored_stats["gpu"]["replacement_frames"]
+            .as_u64()
+            .unwrap()
+            > active_before,
+        "restored live WMO leaves must resume actual retained encoding: {active_restored_stats}"
+    );
+    let retained_payload = payload(&view, &engine);
+    assert!(
+        source_payload == retained_payload,
+        "retained changed ordinary source payload: {}",
+        source_payload.first_difference(&retained_payload)
+    );
+    assert!(
+        source_identities == identities(&engine),
+        "retained changed original node/mesh/material identity or visibility"
+    );
+    assert!(
+        source_pick == pick(&view, &engine),
+        "retained changed ordinary source picking/occlusion"
+    );
+    cache_unchanged(&view);
+    assert_eq!(source_rooms, view.rooms.stats());
+    assert_eq!(
+        source_environment,
+        view.environment_publication_diagnostics(&engine).unwrap()
+    );
+    assert!(
+        source_frame.same_snapshot(&light.frame.snapshot()),
+        "retained resampled or replaced source light rows"
+    );
+    assert!(
+        source_probes.same_snapshot(&light.probes.snapshot()),
+        "retained changed source probe seats/rows"
+    );
+
+    let replacements = view.static_world.stats()["gpu"]["replacement_frames"]
+        .as_u64()
+        .unwrap();
+    view.static_world.set_enabled(false);
+    let restored = render(&mut view, &mut engine);
+    submitted(&engine);
+    let restored_control = render(&mut view, &mut engine);
+    submitted(&engine);
+
+    // Keep the ordinary-path hide control independent of the active cache.
+    set_wmo_visibility(&mut engine, false);
+    let wmo_hidden = render(&mut view, &mut engine);
+    submitted(&engine);
+    let wmo_hidden_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    set_wmo_visibility(&mut engine, true);
+    let wmo_restored = render(&mut view, &mut engine);
+    submitted(&engine);
+    let wmo_restored_control = render(&mut view, &mut engine);
+    submitted(&engine);
+    assert_eq!(
+        view.static_world.stats()["gpu"]["replacement_frames"]
+            .as_u64()
+            .unwrap(),
+        replacements,
+        "disabled lane must leave every color draw on the ordinary path"
+    );
+    let restored_payload = payload(&view, &engine);
+    assert!(
+        source_payload == restored_payload,
+        "restoration changed ordinary source payload: {}",
+        source_payload.first_difference(&restored_payload)
+    );
+    assert!(
+        source_identities == identities(&engine),
+        "restoration changed original owners"
+    );
+    assert!(
+        source_pick == pick(&view, &engine),
+        "restoration changed source picking"
+    );
+    cache_unchanged(&view);
+    assert_eq!(source_rooms, view.rooms.stats());
+    assert_eq!(
+        source_environment,
+        view.environment_publication_diagnostics(&engine).unwrap()
+    );
+    assert!(source_frame.same_snapshot(&light.frame.snapshot()));
+    assert!(source_probes.same_snapshot(&light.probes.snapshot()));
+    assert_eq!(
+        [view.seconds, view.wall_seconds, view.scene_clock.get()],
+        clocks
+    );
+    assert_eq!(view.seconds, CLOCK);
+    assert_eq!(view.scene_clock.get(), CLOCK);
+    let evidence = serde_json::json!({"source_clock":CLOCK,"size":[96,96],"camera_wow":view.camera_wow(),
+        "eligible_regions":eligible.len(),"drawn_source_parts":drawn_parts,"retained":ready,
+        "ordinary_control_changed":changed(&ordinary,&ordinary_control),
+        "retained_control_changed":changed(&retained,&retained_control),
+        "restored_control_changed":changed(&restored,&restored_control),
+        "ordinary_retained_changed":changed(&ordinary,&retained),"restoration_changed":changed(&ordinary,&restored),
+        "wmo_hidden_leaves":wmo_leaves.len(),"wmo_hidden_changed":changed(&ordinary,&wmo_hidden),
+        "wmo_hidden_control_changed":changed(&wmo_hidden,&wmo_hidden_control),
+        "wmo_restoration_changed":changed(&ordinary,&wmo_restored),
+        "wmo_restoration_control_changed":changed(&wmo_restored,&wmo_restored_control),
+        "active_hidden_control_changed":changed(&active_hidden,&active_hidden_control),
+        "active_hidden_ordinary_changed":changed(&active_hidden,&wmo_hidden),
+        "active_restoration_changed":changed(&ordinary,&active_restored),
+        "active_restoration_control_changed":changed(&active_restored,&active_restored_control),
+        "active_hidden_claimed_parts":active_hidden_stats["claimed_parts"],
+        "active_replacements_before_hide":active_before,
+        "active_replacements_hidden":active_hidden_stats["gpu"]["replacement_frames"],
+        "active_replacements_restored":active_restored_stats["gpu"]["replacement_frames"],
+        "source_owners_unchanged":true,"collision_cache_unchanged":true,"pick_unchanged":true,"room_unchanged":true,"probe_snapshot_unchanged":true});
+    eprintln!("[retained-wmo-source-parity] {evidence}");
+    if ordinary != retained
+        || retained != retained_control
+        || ordinary != restored
+        || restored != restored_control
+        || wmo_hidden != wmo_hidden_control
+        || wmo_restored != ordinary
+        || wmo_restored != wmo_restored_control
+        || active_hidden != active_hidden_control
+        || active_hidden != wmo_hidden
+        || active_restored != ordinary
+        || active_restored != active_restored_control
+    {
+        let folder =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../out/p19-static-gx");
+        std::fs::create_dir_all(&folder).unwrap();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        for (name, pixels) in [
+            ("ordinary", &ordinary),
+            ("retained", &retained),
+            ("restored", &restored),
+            ("wmo-hidden", &wmo_hidden),
+            ("wmo-restored", &wmo_restored),
+            ("wmo-active-hidden", &active_hidden),
+            ("wmo-active-restored", &active_restored),
+        ] {
+            let mut ppm = b"P6\n96 96\n255\n".to_vec();
+            for pixel in pixels.chunks_exact(4) {
+                ppm.extend_from_slice(&pixel[..3]);
+            }
+            std::fs::write(folder.join(format!("wmo-{stamp}-{name}.ppm")), ppm).unwrap();
+        }
+        let first = ordinary
+            .chunks_exact(4)
+            .zip(retained.chunks_exact(4))
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .take(12)
+            .map(|(i, (a, b))| serde_json::json!({"x":i%96,"y":i/96,"ordinary":a,"retained":b}))
+            .collect::<Vec<_>>();
+        eprintln!(
+            "[retained-wmo-pixel-difference] {}",
+            serde_json::json!({"folder":folder,"first_pixels":first})
+        );
+    }
+    assert!(
+        [
+            &ordinary_control,
+            &retained,
+            &retained_control,
+            &restored,
+            &restored_control,
+            &wmo_hidden,
+            &wmo_hidden_control,
+            &wmo_restored,
+            &wmo_restored_control,
+            &active_hidden,
+            &active_hidden_control,
+            &active_restored,
+            &active_restored_control
+        ]
+        .iter()
+        .all(|pixels| pixels.len() == 96 * 96 * 4)
+            && ordinary.len() == 96 * 96 * 4,
+        "every control must be an actual full-sized GPU readback: {evidence}"
+    );
+    assert!(
+        active_hidden == active_hidden_control && active_hidden == wmo_hidden,
+        "active hidden cache must exactly match ordinary hidden WMO: {evidence}"
+    );
+    assert!(
+        active_restored == ordinary && active_restored == active_restored_control,
+        "active restored cache must exactly match original WMO: {evidence}"
+    );
+    assert!(
+        wmo_hidden == wmo_hidden_control,
+        "hidden WMO render/render control differs: {evidence}"
+    );
+    assert!(
+        changed(&ordinary, &wmo_hidden) > 0,
+        "admitted WMO leaves must contribute actual GPU pixels: {evidence}"
+    );
+    assert!(
+        wmo_restored == ordinary && wmo_restored == wmo_restored_control,
+        "restoring actual WMO leaves must exactly restore ordinary color: {evidence}"
+    );
+    assert!(
+        retained == retained_control,
+        "retained render/render control differs: {evidence}"
+    );
+    assert!(
+        restored == restored_control,
+        "restored render/render control differs: {evidence}"
+    );
+    assert!(
+        ordinary == retained,
+        "fixed-clock retained WMO differs from original color: {evidence}"
+    );
+    assert!(
+        ordinary == restored,
+        "disabling retained WMO did not restore ordinary color: {evidence}"
+    );
+    view.unload(&mut engine);
+}
+
 /// Reconstruct the pre-cell publisher from actual packed source chunks. This
 /// deliberately does not call the production cell builder. The old interleaved
 /// stream was sorted by attribute name: COLOR, NORMAL, POSITION, UV, UV1.

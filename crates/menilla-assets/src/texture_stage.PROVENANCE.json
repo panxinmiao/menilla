@@ -11,12 +11,12 @@
     "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-assets/src/model.rs": "e627583ed44f4ad2235b915eca74d56a947b45cb757db3ff90c3e542c23145f9",
+    "crates/menilla-assets/src/model.rs": "990f37f415a8638a51222e2d745d41e369542ec81545014edcb2d7c909070665",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/surface_material.rs": "ce7af1d4ef17e554348aba91c69a69f4e0fbca45df87e06de5f3ee41afc5f010",
     "crates/menilla-assets/src/material_animation.rs": "c8b34a70ef0784a8f61674cf00641ddb1373b789509a627a3b7a46fb4c86750c",
     "crates/menilla-assets/src/shaders/model_surface_source.wgsl": "43e4d43244a5eb7a20a41bb9259a0066b0b5bd8610a3f9d7a6a785c6beff7e42",
-    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "ee60c3459fedc71e46d6f544008cf7ce989fe7f6a315d430c3c09cfba42597e0",
+    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "3e5a8a211265d673eb5c1d478aa24f50c0c0b9d9d82d137a46dacc735c7c12fd",
     "crates/menilla-assets/src/ui/source_models.rs": "b7e3fbc8f79d5bf2d0a259c3f495b14e13b67c545ed05e58de66b9d2c8d05381",
     "crates/menilla-assets/src/ui/source_models_gpu.rs": "07c3c8796ccc0777d99a5c579760f2df6dcfca9acd9a93171eb6e15a34df60ef",
     "crates/menilla-assets/src/ui/source_models.wgsl": "47aba68578575f2d715f3a2faa9df7157e99a8eaa726e2d1c76fd76a7d79b406",
@@ -53,5 +53,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/model.rs",
+      "crates/menilla-assets/src/shaders/model_surface_backend.wgsl"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

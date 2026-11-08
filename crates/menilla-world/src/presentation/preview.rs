@@ -1,24 +1,25 @@
 //! Independent source-light model views, extracted from frozen source_preview,
 //! unit_portrait and character_preview without WowPackage or gameplay state.
 use crate::environment::ffx::{
-    self, FfxExit, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
+    self,
     graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
+    FfxExit, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
 };
 use anyhow::Result;
 use menilla_assets::{
-    PublishedModel, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{ModelLightHeader, pack_model_core_rows, prop_probe_coeffs},
+    model_lighting::{pack_model_core_rows, prop_probe_coeffs, ModelLightHeader},
     source_light_gpu::SourceLightPublisher,
     surface_material::WowSurfaceMaterial,
+    PublishedModel, SharedSceneClock,
 };
 use myth::{
     prelude::*,
     renderer::{
-        Renderer,
         graph::core::{GraphBlackboard, HookStage, RdgAttemptOutcome},
         renderer::FrameTime,
         view::ViewInstance,
+        Renderer,
     },
     resources::{AntiAliasingMode, Input},
 };
@@ -59,6 +60,27 @@ impl PreviewContext {
         .with_cvars(cvar)
     }
 }
+/// Last completed CPU scene update. Render preparation does not replace it.
+/// Callers compare update_serial before/after a frame to avoid counting a
+/// retained portrait's old sample as fresh work. Callback classes are sampled
+/// by Myth every 120 updates and exclude scheduler matrix refreshes.
+#[cfg(feature = "scene-profile")]
+pub fn scene_profile_snapshot(scene: &Scene, update_serial: u64) -> serde_json::Value {
+    use myth::scene::SceneUpdateTimings;
+    use serde_json::json;
+    let Some(sample) = scene.latest_scene_update_timings() else {
+        return json!({"scene_id":scene.id(),"update_serial":update_serial,"sections_ms":null,
+            "behavior_classes_sampled":false,"callback_classes":[]});
+    };
+    json!({"scene_id":scene.id(),"update_serial":update_serial,
+        "behavior_instances":sample.behavior_instances,
+        "sections_ms":SceneUpdateTimings::SECTION_NAMES.into_iter().zip(sample.elapsed_ns)
+            .map(|(name,ns)|(name,ns as f64 / 1_000_000.)).collect::<std::collections::BTreeMap<_,_>>(),
+        "behavior_classes_sampled":sample.behavior_classes_sampled,
+        "callback_classes":sample.behavior_classes.into_iter().filter(|c|c.calls!=0).map(|c|
+            json!({"name":c.name,"calls":c.calls,"milliseconds":c.elapsed_ns as f64 / 1_000_000.})).collect::<Vec<_>>()})
+}
+
 const PREVIEW_ASPECT: f32 = 832. / 640.;
 const BODY_ASPECT: f32 = 512. / 640.;
 pub const CHARACTER_U_MIN: f32 = (1. - BODY_ASPECT / PREVIEW_ASPECT) * 0.5;
@@ -101,6 +123,8 @@ pub struct ActorPreview {
     portrait_reuses: u64,
     source_portrait: bool,
     portrait_settling: u32,
+    #[cfg(feature = "scene-profile")]
+    scene_update_serial: u64,
 }
 impl ActorPreview {
     /// A stable output target, also before the first streamed model is ready.
@@ -178,6 +202,8 @@ impl ActorPreview {
             portrait_reuses: 0,
             source_portrait,
             portrait_settling: 0,
+            #[cfg(feature = "scene-profile")]
+            scene_update_serial: 0,
         })
     }
     /// Reuse the actual published actor, textures and per-view light domain.
@@ -321,6 +347,18 @@ impl ActorPreview {
                 ..Default::default()
             })
     }
+    #[cfg(feature = "scene-profile")]
+    pub fn scene_profile(&self) -> serde_json::Value {
+        let mut sample = scene_profile_snapshot(&self.scene, self.scene_update_serial);
+        sample["owner_kind"] = serde_json::json!(match self.kind {
+            PreviewKind::UnitPortrait => "unit_portrait",
+            PreviewKind::CharacterPane => "character_preview",
+        });
+        sample["rendered_frames"] = serde_json::json!(self.frame);
+        sample["portrait_reuses"] = serde_json::json!(self.portrait_reuses);
+        sample["settled"] = serde_json::json!(self.settled());
+        sample
+    }
     pub fn render(&mut self, engine: &Engine, facing: f32, dt: f32) -> Result<()> {
         let Some(root) = self.root else { return Ok(()) };
         // Unknown raw-viewer runtime adapters keep their ordinary update path.
@@ -366,6 +404,10 @@ impl ActorPreview {
                 .set_rotation(Quat::from_rotation_y(facing));
         }
         self.scene.update(&Input::default(), dt.clamp(0., 0.1));
+        #[cfg(feature = "scene-profile")]
+        {
+            self.scene_update_serial = self.scene_update_serial.wrapping_add(1);
+        }
         if self.framing_dirty {
             if let Some(world) = self
                 .decoded

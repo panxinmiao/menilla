@@ -15,6 +15,67 @@ fn summary(values: &[f64]) -> Value {
         "max":sorted.last()})
 }
 
+fn scene_diagnostics_requested() -> bool {
+    static REQUESTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *REQUESTED.get_or_init(|| std::env::var("MENILLA_SCENE_PROFILE").as_deref() == Ok("1"))
+}
+
+#[cfg(feature = "scene-profile")]
+fn private_scene_profiles(client: &Client) -> Vec<Value> {
+    let mut profiles = client.portraits.scene_profiles();
+    profiles.extend(client.glue.scene_profiles());
+    if let Some(ui) = client.session.world_ui.as_ref() {
+        let mut samples = ui.scene_profiles();
+        for sample in &mut samples {
+            sample["ui_domain"] = json!("world_ui");
+        }
+        profiles.extend(samples);
+    }
+    if let Some(ui) = client.session.glue.as_ref() {
+        let mut samples = ui.scene_profiles();
+        for sample in &mut samples {
+            sample["ui_domain"] = json!("glue_ui");
+        }
+        profiles.extend(samples);
+    }
+    profiles.sort_by_key(|sample| sample["scene_id"].as_u64());
+    profiles
+}
+
+#[cfg(feature = "scene-profile")]
+fn scene_profile_summary(frames: &[Value]) -> Value {
+    let mut sections = std::collections::BTreeMap::<String, Vec<f64>>::new();
+    let mut callbacks = Vec::new();
+    let mut updates = std::collections::BTreeMap::<String, usize>::new();
+    for frame in frames {
+        let profiles = &frame["scene_profile"];
+        for sample in std::iter::once(&profiles["main_world"])
+            .chain(profiles["private_scenes"].as_array().into_iter().flatten())
+        {
+            if sample["updated_this_frame"] != true {
+                continue;
+            }
+            let kind = sample["owner_kind"].as_str().unwrap_or("unknown");
+            *updates.entry(kind.to_owned()).or_default() += 1;
+            if let Some(values) = sample["sections_ms"].as_object() {
+                for (name, ms) in values {
+                    sections
+                        .entry(format!("{kind}/{name}"))
+                        .or_default()
+                        .push(ms.as_f64().unwrap());
+                }
+            }
+            if sample["behavior_classes_sampled"] == true {
+                callbacks.push(json!({"native_frame":frame["frame"],"scene_id":sample["scene_id"],
+                    "owner_kind":kind,"update_serial":sample["update_serial"],"classes":sample["callback_classes"]}));
+            }
+        }
+    }
+    json!({"sections_ms":sections.into_iter().map(|(key,values)|(key,summary(&values))).collect::<std::collections::BTreeMap<_,_>>(),
+        "observed_scene_updates":updates,"callback_samples":callbacks,
+        "scope":"Only changed private-scene update serials count as work; retained last-completed samples are not repeated. Callback class samples occur every120 actual Scene updates and exclude scheduler transform refreshes; scene section totals include callbacks."})
+}
+
 /// Keep the actual source clocks fixed while pumping the real native loop.
 /// Worker wall time and CPU submission time remain independently measured.
 fn frame(client: &mut Client, engine: &mut Engine, elapsed: Duration) -> Value {
@@ -29,6 +90,8 @@ fn frame_at(
     virtual_delta: f32,
 ) -> Value {
     let profile_before = client.profile.report();
+    #[cfg(feature = "scene-profile")]
+    let private_before = scene_diagnostics_requested().then(|| private_scene_profiles(client));
     let started = Instant::now();
     let previous = client.session.ui_frame();
     let ui_origin = previous.at - previous.elapsed;
@@ -85,14 +148,41 @@ fn frame_at(
     let gpu_sample: Option<Value> = None;
     let world = client.world.as_ref().unwrap();
     let facts = world.client_load_facts();
-    json!({"frame":client.frames,"native_update_ms":update_ms,"engine_update_ms":engine_ms,
+    #[allow(unused_mut)]
+    let mut result = json!({"frame":client.frames,"native_update_ms":update_ms,"engine_update_ms":engine_ms,
         "render_submit_ms":render_ms,"native_step_ms":frame_ms,"phases_ms":phases,"renderer":renderer,
         "last_completed_gpu_sample":gpu_sample,"residency":{"focus_tile":facts.focus_tile,
             "focus_resident":facts.focus_resident,"presentable":facts.presentable,"counters":facts.counters,
             "resident_tiles":world.stats().tiles,"terrain_chunks":world.stats().terrain_chunks,
             "models":world.stats().models,"placements":world.stats().doodads+world.stats().wmos,
             "generation":world.stream_load_generation(),"stream":world.stream_load_progress(),
-            "cover_active":client.cover.active,"controller_settling":client.session.controller().borrow().settling()}})
+            "cover_active":client.cover.active,"controller_settling":client.session.controller().borrow().settling()}});
+    #[cfg(feature = "scene-profile")]
+    if let Some(before) = private_before {
+        let mut main = engine
+            .scene_manager
+            .active_scene()
+            .map(|scene| {
+                menilla_world::presentation::preview::scene_profile_snapshot(scene, client.frames)
+            })
+            .unwrap_or(Value::Null);
+        if main.is_object() {
+            main["owner_kind"] = json!("main_world");
+            main["updated_this_frame"] = json!(true); // this helper performs exactly one Engine::update
+        }
+        let mut private = private_scene_profiles(client);
+        for sample in &mut private {
+            let old = before
+                .iter()
+                .find(|old| old["scene_id"] == sample["scene_id"]);
+            let updated = sample["update_serial"].as_u64().unwrap_or(0) > 0
+                && old.is_none_or(|old| old["update_serial"] != sample["update_serial"]);
+            sample["updated_this_frame"] = json!(updated);
+        }
+        result["scene_profile"] = json!({"main_world":main,"private_scenes":private,
+            "scope":"Main world's latest simulation sample is read after render, which does not replace it. Private scene samples are last-completed; updated_this_frame compares serials from before client update through completed render."});
+    }
+    result
 }
 
 fn run_until(
@@ -151,6 +241,8 @@ fn finish_frames(
                 .push(value.as_f64().unwrap());
         }
     }
+    #[cfg(feature = "scene-profile")]
+    let scene_summary = scene_diagnostics_requested().then(|| scene_profile_summary(&frames));
     let mut gpu_samples = std::collections::BTreeMap::new();
     for frame in &frames {
         let sample = &frame["last_completed_gpu_sample"];
@@ -162,13 +254,19 @@ fn finish_frames(
         .values()
         .filter_map(|sample| sample["encoder_total_ms"].as_f64())
         .collect::<Vec<_>>();
-    json!({"wall_elapsed_ms":started.elapsed().as_secs_f64()*1000.,"frames_presented":client.frames-initial_frame,
+    #[allow(unused_mut)]
+    let mut result = json!({"wall_elapsed_ms":started.elapsed().as_secs_f64()*1000.,"frames_presented":client.frames-initial_frame,
         "milliseconds":stats,"profile_phases_ms":phase_values.into_iter().map(|(name,values)|(name,summary(&values))).collect::<std::collections::BTreeMap<_,_>>(),
         "gpu_scope":"asynchronously completed renderer frames, deduplicated by renderer_frame; not attributed to the observing CPU frame",
         "gpu_encoder_ms":summary(&gpu_values),"gpu_samples":gpu_samples.into_values().collect::<Vec<_>>(),
         "not_presentable_frames":frames.iter().filter(|frame|frame["residency"]["presentable"]==false).count(),
         "covered_frames":frames.iter().filter(|frame|frame["residency"]["cover_active"]==true).count(),
-        "frames":frames,"world":client.world.as_ref().unwrap().client_progress()})
+        "frames":frames,"world":client.world.as_ref().unwrap().client_progress()});
+    #[cfg(feature = "scene-profile")]
+    if let Some(summary) = scene_summary {
+        result["scene_profile_summary"] = summary;
+    }
+    result
 }
 
 fn fixed_frames(
@@ -270,6 +368,10 @@ pub(super) fn verify_policy(
     else {
         return;
     };
+    assert!(
+        !scene_diagnostics_requested() || cfg!(feature = "scene-profile"),
+        "MENILLA_SCENE_PROFILE=1 requires --features scene-profile"
+    );
     let path = PathBuf::from(path);
     super::super::super::worldview::guard_output_path(&path, &client.data).unwrap();
     let scene = engine.scene_manager.active_handle();
@@ -320,6 +422,19 @@ pub(super) fn verify_policy(
             std::thread::sleep(Duration::from_millis(1));
         }
     }
+    // P19 companion only: observe one real sparse callback-class sample.
+    // Keep normal P18 input/60-frame segment unchanged and advance no source time.
+    #[cfg(feature = "scene-profile")]
+    let warm_scene_sample = scene_diagnostics_requested().then(|| {
+        for _ in 0..=120 {
+            let sampled = frame(client, engine, *elapsed);
+            warm_frames += 1;
+            if sampled["scene_profile"]["main_world"]["behavior_classes_sampled"] == true {
+                return sampled["scene_profile"].clone();
+            }
+        }
+        panic!("main Scene must produce its actual 120-update callback-class sample");
+    });
     let warm_elapsed_ms = warm_started.elapsed().as_secs_f64() * 1000.;
     let stationary = fixed_frames(client, engine, elapsed, 60, Duration::ZERO, 0.);
     let before_walk = client
@@ -467,7 +582,8 @@ pub(super) fn verify_policy(
             .position,
         original.position
     );
-    let report = json!({
+    #[allow(unused_mut)]
+    let mut report = json!({
         "scope":"same installed native MemoryNet fixture, source farclip 350, one steady segment, ordinary MOVEFORWARD input and one four-yard seam A-to-B-to-A; real canonical health ingress and actual WorldView/renderer; no OS-input, socket, cache-cold or unified FPS claim",
         "profile_enabled":client.profile.enabled(),"farclip":farclip,"source_before":source_before,
         "warmup":{"frames":warm_frames,"wall_elapsed_ms":warm_elapsed_ms},
@@ -481,6 +597,14 @@ pub(super) fn verify_policy(
         "approach":approach_measurement,"setup_a":setup_a,"a_to_b":a_to_b,"b_to_a":b_to_a,
         "seam_crossing_yards":(seam_a[1]-seam_b[1]).abs(),"gpu_nonuniform_pixels":nonuniform,
         "restore":restore,"profile":client.profile.report()});
+    #[cfg(feature = "scene-profile")]
+    if let Some(sample) = warm_scene_sample {
+        report["scene_profile_warmup_sample"] = sample;
+        report["scene_profile_contract"] = json!({"flag":"MENILLA_SCENE_PROFILE=1","feature":"scene-profile",
+            "source_time_advanced_by_extra_samples":false,"additional_warm_frames_upper_bound":121,
+            "private_scene_accounting":"Serial-based actual updates; an unchanged retained sample contributes no phase cost.",
+            "phase_relationship":"Scene section totals include callbacks. Callback-class records exclude scheduler matrix refreshes. Do not sum these overlapping measures or parent/child native phase intervals."});
+    }
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }

@@ -17,6 +17,8 @@ default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
 native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand"]
 rdg-profile = ["myth/rdg_bench_support"]
+# Opt-in CPU scene sections and sparse callback-class samples; no renderer semantics.
+scene-profile = ["myth/scene_bench_support", "menilla-world/scene-profile"]
 
 [dependencies]
 anyhow.workspace = true

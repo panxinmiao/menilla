@@ -87,12 +87,12 @@
     "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
     "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
-    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/combat.rs": "8ecb81b2cd0543bff1652bf42555648f1fe73206706f6a3ee85f78ee0166ed10",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709",
     "crates/menilla-world/src/runtime/source_creature_animation.rs": "71dc1447d1df1acfef1ceb07d451eb25ca18cca261d180ceb1e054a57fb74122"
   },
   "p7_loot_delta": {
@@ -283,5 +283,14 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

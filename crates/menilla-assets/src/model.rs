@@ -1,5 +1,5 @@
 //! M2/WMO loading keeps benilla's parsers and material state; only publication uses Myth.
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, ModelAnimation, RenderSubmesh, Skeleton};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 use myth::{
@@ -842,11 +842,9 @@ pub fn decode_model(
     )?;
     decoded.metadata["menilla_idle_animation"] = serde_json::json!(idle);
     decoded.metadata["source"] = serde_json::json!(path);
-    decoded.metadata["source_archive"] = serde_json::json!(
-        chain
-            .find_file_archive(path)
-            .map(|p| p.display().to_string())
-    );
+    decoded.metadata["source_archive"] = serde_json::json!(chain
+        .find_file_archive(path)
+        .map(|p| p.display().to_string()));
     decoded.source_info = Some(Arc::new(source));
     let resolved = benilla_formats::m2_file_name(path);
     if let Some(resolved) = resolved {
@@ -1316,6 +1314,9 @@ fn publish_texture(
     let image = assets.images.add(image);
     lease.image_ids.push(image);
     let mut texture = Texture::new_2d(Some(name), image);
+    // Retained world regions copy the exact resident texture/mips into their
+    // shared GPU array pool; they never re-decode or re-upload source pixels.
+    texture.copy_source = true;
     texture.color_space = ColorSpace::Linear;
     texture.generate_mipmaps = false;
     texture.sampler.address_mode_u = if wrap_x {

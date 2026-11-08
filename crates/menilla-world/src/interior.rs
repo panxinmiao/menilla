@@ -104,12 +104,96 @@ impl Default for PartGate {
 pub struct ModelVisibilityGate(Arc<RwLock<Vec<PartGate>>>);
 struct Part {
     node: NodeHandle,
+    geometry: myth::resources::GeometryHandle,
+    geometry_epoch: Option<(u32, u64)>,
+    geometry_bound: Option<myth::resources::geometry::BoundingBox>,
     material: MaterialHandle,
     source: Arc<RenderSubmesh>,
     group: Option<u16>,
     bound: Option<Aabb>,
     constant: Option<ConstantPart>,
     last_published: Option<PartGate>,
+}
+
+/// Actual WMO group leaves and the already-published source verdict. Their
+/// nodes, materials and pick/light owners remain on the ordinary scene path.
+#[derive(Clone)]
+pub(crate) struct RetainedWmoPart {
+    pub node: NodeHandle,
+    pub item: menilla_assets::static_gx::Item,
+    pub draw: myth::renderer::OpaqueDrawIdentity,
+}
+pub(crate) struct RetainedWmoSource {
+    pub root: NodeHandle,
+    pub parts: RetainedWmoParts,
+}
+/// Borrowed frame views preserve the source inspection API without cloning
+/// every hidden Item/geometry Arc into another per-frame Vec.
+pub(crate) struct RetainedWmoParts {
+    shared: Arc<[RetainedWmoPart]>,
+    states: Vec<menilla_assets::static_gx::ItemState>,
+}
+impl RetainedWmoParts {
+    pub fn len(&self) -> usize {
+        self.shared.len()
+    }
+    pub fn shared(&self) -> &Arc<[RetainedWmoPart]> {
+        &self.shared
+    }
+    pub fn state(&self, index: usize) -> menilla_assets::static_gx::ItemState {
+        self.states[index]
+    }
+    pub fn iter(&self) -> RetainedWmoPartIter<'_> {
+        RetainedWmoPartIter {
+            parts: self.shared.iter(),
+            states: self.states.iter(),
+        }
+    }
+}
+pub(crate) struct RetainedWmoPartView<'a> {
+    source: &'a RetainedWmoPart,
+    pub state: menilla_assets::static_gx::ItemState,
+}
+impl std::ops::Deref for RetainedWmoPartView<'_> {
+    type Target = RetainedWmoPart;
+    fn deref(&self) -> &Self::Target {
+        self.source
+    }
+}
+pub(crate) struct RetainedWmoPartIter<'a> {
+    parts: std::slice::Iter<'a, RetainedWmoPart>,
+    states: std::slice::Iter<'a, menilla_assets::static_gx::ItemState>,
+}
+impl<'a> Iterator for RetainedWmoPartIter<'a> {
+    type Item = RetainedWmoPartView<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        Some(RetainedWmoPartView {
+            source: self.parts.next()?,
+            state: *self.states.next()?,
+        })
+    }
+}
+impl<'a> IntoIterator for &'a RetainedWmoParts {
+    type Item = RetainedWmoPartView<'a>;
+    type IntoIter = RetainedWmoPartIter<'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+struct RetainedWmoCandidate {
+    source_index: usize,
+    bound: Option<myth::resources::geometry::BoundingBox>,
+}
+struct RetainedWmoCache {
+    transform: menilla_assets::static_gx::PlacementTransform,
+    candidates: Vec<RetainedWmoCandidate>,
+    parts: Arc<[RetainedWmoPart]>,
+    source_to_item: Vec<Option<usize>>,
+}
+struct RetainedWmoLive {
+    draw: myth::renderer::OpaqueDrawIdentity,
+    texture: Option<myth::resources::TextureHandle>,
+    order: u16,
 }
 #[derive(Clone, Copy)]
 struct ConstantPart {
@@ -163,6 +247,9 @@ struct ModelBinding {
     probe_registered: bool,
     admission: Option<InstanceAdmission>,
     writer_memo: PartWriterMemo,
+    // Immutable raw-source bake inputs outlive camera/PVS changes. This lock
+    // is once per WMO root, never once per hidden material.
+    retained: RwLock<Option<RetainedWmoCache>>,
 }
 struct TerrainBinding {
     nodes: Vec<TerrainPart>,
@@ -460,6 +547,8 @@ impl WorldRooms {
         groups: Option<&[u16]>,
     ) -> Result<usize> {
         if let Some(binding) = self.binding_mut(root) {
+            let changed = placement.is_some() && binding.placement != placement
+                || groups.is_some_and(|groups| binding.groups.as_deref() != Some(groups));
             if placement.is_some() {
                 binding.placement = placement;
             }
@@ -468,6 +557,9 @@ impl WorldRooms {
             }
             binding.prop_frame = None;
             binding.writer_memo.invalidate();
+            if changed {
+                *binding.retained.get_mut() = None;
+            }
             return Ok(0);
         }
         let (constant_materials, parts) = model_parts(scene, assets, root, model);
@@ -534,6 +626,7 @@ impl WorldRooms {
             probe_registered: false,
             admission: None,
             writer_memo: PartWriterMemo::default(),
+            retained: RwLock::new(None),
         });
         self.binding_indices.insert(root, index);
         Ok(count)
@@ -572,6 +665,7 @@ impl WorldRooms {
         binding.local_center = (model.bounds_min + model.bounds_max) * 0.5;
         binding.geometry_frame = None;
         binding.writer_memo.invalidate();
+        *binding.retained.get_mut() = None;
         if !constant_materials {
             let id = format!("menilla-room-publication-{root:?}");
             let publication = scene
@@ -809,6 +903,159 @@ impl WorldRooms {
 
     pub fn point_lights(&self) -> &[WorldPointLight] {
         &self.point_lights
+    }
+
+    /// This first retained lane admits only rigid authored WMO groups. M2,
+    /// MODD, animation, faders and unsupported material families keep their
+    /// existing implementation; no source classification is guessed from rig
+    /// elision. WMO skin sections are None, hence never shared_geometry in the
+    /// pinned assemble.rs predicate.
+    pub(crate) fn retained_wmos(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+        origin: Vec3,
+        lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+    ) -> Vec<RetainedWmoSource> {
+        use menilla_assets::static_gx::{ItemState, PlacementTransform};
+        let Some(camera_node) = scene.active_camera else {
+            return vec![];
+        };
+        let Some(camera_world) = scene.world_transform(camera_node) else {
+            return vec![];
+        };
+        let Some(camera) = scene.camera(camera_node) else {
+            return vec![];
+        };
+        let Some(clip) = camera.unjittered_view_projection_for_world(&camera_world) else {
+            return vec![];
+        };
+        let frustum = myth::scene::camera::Frustum::from_matrix(clip);
+        let source = self.source();
+        let mut result = Vec::new();
+        for binding in &self.bindings {
+            if binding.entity
+                || binding.prop.is_some()
+                || binding.model.has_rig
+                || !binding.model.clips.is_empty()
+            {
+                continue;
+            }
+            let Some(placement) = binding
+                .placement
+                .and_then(|id| source.wmo_placements.iter().find(|p| p.id == id))
+            else {
+                continue;
+            };
+            let t = placement.transform;
+            let transform = PlacementTransform {
+                translation: Vec3::from_array(t.translation).as_dvec3(),
+                rotation: Quat::from_array(t.rotation),
+                scale: Vec3::from_array(t.scale),
+            };
+            if !transform.valid() {
+                continue;
+            }
+            let expected = Affine3A::from_scale_rotation_translation(
+                transform.scale,
+                transform.rotation,
+                transform.translation.as_vec3() - origin,
+            );
+            if !scene
+                .world_transform(binding.root)
+                .is_some_and(|w| w.abs_diff_eq(expected, 1e-4))
+            {
+                continue;
+            }
+            let gates = binding.gate.0.read();
+            let mut saved = binding.retained.write();
+            let changed = saved.as_ref().is_none_or(|saved| {
+                saved.transform.translation != transform.translation
+                    || saved.transform.rotation != transform.rotation
+                    || saved.transform.scale != transform.scale
+            });
+            if changed {
+                *saved = Some(retained_wmo_build(
+                    binding, &gates, transform, scene, assets, expected, origin, lights,
+                ));
+            }
+            let cache = saved.as_mut().unwrap();
+            let mut states = vec![ItemState::default(); cache.parts.len()];
+            let mut rebuild = false;
+            for candidate in &cache.candidates {
+                let index = candidate.source_index;
+                let Some(gate) = gates.get(index) else {
+                    continue;
+                };
+                // PVS is authoritative and read every frame. Hidden WMO parts
+                // never acquire an AssetServer or material/uniform lock here.
+                if !gate.visible || gate.alpha != 1. {
+                    continue;
+                }
+                let part = &binding.parts[index];
+                let Some(mesh) = scene.mesh(part.node) else {
+                    continue;
+                };
+                if !mesh.visible || !scene.node(part.node).is_some_and(|node| node.visible) {
+                    continue;
+                }
+                let Some(world) = scene.world_transform(part.node) else {
+                    continue;
+                };
+                if !world.abs_diff_eq(expected, 1e-4) {
+                    continue;
+                }
+                if candidate.bound.is_some_and(|bound| {
+                    let bounds = bound.transform(&world);
+                    bounds.is_finite() && !frustum.intersects_aabb(&bounds)
+                }) {
+                    continue;
+                }
+                // Only candidates that could actually be claimed pay the full
+                // exact live material/source-owner/geometry contract check.
+                let Some(live) =
+                    retained_wmo_live(part, gate, scene, assets, expected, origin, lights)
+                else {
+                    continue;
+                };
+                let Some(item_index) = cache.source_to_item[index] else {
+                    rebuild = true;
+                    break;
+                };
+                let cached = &cache.parts[item_index];
+                if cached.draw != live.draw
+                    || cached.item.texture != live.texture
+                    || cached.item.wmo.is_none_or(|wmo| wmo.order != live.order)
+                {
+                    rebuild = true;
+                    break;
+                }
+                states[item_index] = ItemState {
+                    drawn: true,
+                    interior_fog: gate.fog,
+                    probe_slot: 0,
+                };
+            }
+            if rebuild {
+                // Rebuild immutable inputs only for a real visible signature
+                // change. StaticWorld observes the new Arc and keeps ordinary
+                // draws until the source quiet/age rebake window is satisfied.
+                *cache = retained_wmo_build(
+                    binding, &gates, transform, scene, assets, expected, origin, lights,
+                );
+                states = vec![ItemState::default(); cache.parts.len()];
+            }
+            if !cache.parts.is_empty() {
+                result.push(RetainedWmoSource {
+                    root: binding.root,
+                    parts: RetainedWmoParts {
+                        shared: cache.parts.clone(),
+                        states,
+                    },
+                });
+            }
+        }
+        result
     }
     pub fn body_claim(&self, root: NodeHandle) -> Option<UnitRoomClaim> {
         self.binding(root).and_then(|b| b.body)
@@ -1302,6 +1549,199 @@ fn constant_leaf_current(part: &Part, scene: &Scene) -> bool {
         .is_some_and(|node| node.visible == visible)
 }
 
+// Source-qualified geometry and bake laws are immutable between actual binding
+// edits. Camera/PVS/fog movement only changes the per-frame state vector.
+fn retained_wmo_build(
+    binding: &ModelBinding,
+    gates: &[PartGate],
+    transform: menilla_assets::static_gx::PlacementTransform,
+    scene: &Scene,
+    assets: &AssetServer,
+    expected: Affine3A,
+    origin: Vec3,
+    lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+) -> RetainedWmoCache {
+    use menilla_assets::static_gx::{FormAdmission, Item, Shade, WmoFacts};
+    let mut candidates = Vec::new();
+    let mut parts = Vec::new();
+    let mut source_to_item = vec![None; binding.parts.len()];
+    for (source_index, (part, gate)) in binding.parts.iter().zip(gates).enumerate() {
+        let sub = &part.source;
+        if sub.wmo_batch.is_none()
+            || sub.section.is_some()
+            || part.group.is_none()
+            || !FormAdmission::default().admits(sub, Shade::Lit, true)
+            || sub.positions.is_empty()
+            || sub.indices.len() < 3
+        {
+            continue;
+        }
+        // Capture the exact ordinary GPU-geometry bound, without rebuilding
+        // min/max through a source center/half-extents round trip. A changed
+        // geometry epoch cannot claim it: the live check below rejects it.
+        let bound = part.geometry_bound;
+        candidates.push(RetainedWmoCandidate {
+            source_index,
+            bound,
+        });
+        let Some(live) = retained_wmo_live(part, gate, scene, assets, expected, origin, lights)
+        else {
+            continue;
+        };
+        let item_index = parts.len();
+        source_to_item[source_index] = Some(item_index);
+        parts.push(RetainedWmoPart {
+            node: part.node,
+            item: Item {
+                id: item_index as u64,
+                geometry: sub.clone(),
+                transform,
+                texture: live.texture,
+                shade: Shade::Lit,
+                wmo: Some(WmoFacts {
+                    interior: sub.interior,
+                    class: sub.wmo_batch,
+                    window: sub.window,
+                    order: live.order,
+                    sidn: sub.sidn.unwrap_or([0; 3]),
+                }),
+                probe_slot: None,
+                selection: part.group,
+                cutout: sub.blend == benilla_formats::ModelBlend::AlphaTest,
+                two_sided: sub.two_sided,
+            },
+            draw: live.draw,
+        });
+    }
+    RetainedWmoCache {
+        transform,
+        candidates,
+        parts: parts.into(),
+        source_to_item,
+    }
+}
+
+fn retained_wmo_live(
+    part: &Part,
+    gate: &PartGate,
+    scene: &Scene,
+    assets: &AssetServer,
+    expected: Affine3A,
+    origin: Vec3,
+    lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+) -> Option<RetainedWmoLive> {
+    let sub = &part.source;
+    let Some(mesh) = scene.mesh(part.node) else {
+        return None;
+    };
+    if mesh.geometry != part.geometry {
+        return None;
+    }
+    let Some(material) = assets.materials.get(mesh.material) else {
+        return None;
+    };
+    let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+        return None;
+    };
+    let u = surface.uniforms();
+    let order = u.sun_scale.y;
+    if !order.is_finite() || order.fract() != 0. || !(0.0..=f32::from(u16::MAX)).contains(&order) {
+        return None;
+    }
+    let order = order as u16;
+    let contract = ModelMaterialContract::from_mesh(
+        sub,
+        MaterialContext {
+            batch_order: order,
+            ..Default::default()
+        },
+    );
+    let source = &contract.uniforms;
+    let settings = myth::resources::material::MaterialSettings {
+        alpha_mode: match contract.alpha_lane {
+            AlphaLane::Opaque => AlphaMode::Opaque,
+            AlphaLane::Mask => AlphaMode::Mask,
+            AlphaLane::Blend => AlphaMode::Blend,
+        },
+        blend_state: contract.blend.gpu_state(),
+        alpha_to_coverage: false,
+        depth_write: contract.depth_write,
+        depth_test: contract.depth_test,
+        side: if contract.two_sided {
+            myth::resources::Side::Double
+        } else {
+            myth::resources::Side::Front
+        },
+    };
+    // The bake consumes raw source state, so live overrides must
+    // keep ordinary rendering even when the material handle is unchanged.
+    if u.source_enabled == 0
+        || surface
+            .source_lighting_bindings()
+            .is_none_or(|owner| !Arc::ptr_eq(owner, lights))
+        || u.source_origin.truncate() != origin
+        || material.settings() != settings
+        || material.pipeline_overrides()
+            != (myth::resources::material::MaterialPipelineOverrides {
+                transparent_sort_bias: Some(contract.transparent_sort_bias),
+                ..Default::default()
+            })
+        || u.instance != Vec4::ONE
+        || u.highlight != Vec4::ZERO
+        || u.color != Vec4::ONE
+        || u.tint != Vec4::from_array(source.tint)
+        || u.uv_offset != Vec4::ZERO
+        || u.uv_affine != Vec4::ZERO
+        || u.stage1_uv_offset != Vec4::ZERO
+        || u.stage1_uv_affine != Vec4::ZERO
+        || surface.stage1_map().is_some()
+        || u.modes
+            != Vec4::new(
+                source.clutter_fade[2],
+                source.stage1[0],
+                source.stage1[1],
+                source.stage1[2],
+            )
+        || u.alpha_test != contract.alpha_reference.unwrap_or(0.)
+        || u.model_flags != Vec4::from_array(source.model_flags)
+        || u.sun_scale != Vec4::from_array(source.sun_scale)
+        || u.sidn != Vec4::from_array(source.sidn)
+        || u.clutter_fade != Vec4::from_array(source.clutter_fade)
+        || (u.source_tag & 0x8000_0000) != 0
+        || ((u.source_tag & 0x4000_0000) != 0) != gate.fog
+        || !matches!(settings.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask)
+        || !matches!(
+            sub.fog_policy,
+            benilla_formats::FogPolicy::Scene | benilla_formats::FogPolicy::Off
+        )
+    {
+        return None;
+    }
+    let Some((_, geometry_version, geometry_identity)) =
+        assets.geometries.get_entry_with_identity(mesh.geometry)
+    else {
+        return None;
+    };
+    let Some(world) = scene.world_transform(part.node) else {
+        return None;
+    };
+    if !world.abs_diff_eq(expected, 1e-4) {
+        return None;
+    }
+    if part.geometry_epoch != Some((geometry_version, geometry_identity)) {
+        return None; // Raw source must not claim a same-handle geometry replacement.
+    }
+    Some(RetainedWmoLive {
+        draw: myth::renderer::OpaqueDrawIdentity {
+            node: part.node,
+            geometry: mesh.geometry,
+            material: mesh.material,
+        },
+        texture: surface.map(),
+        order,
+    })
+}
+
 fn model_parts(
     scene: &Scene,
     assets: &AssetServer,
@@ -1366,8 +1806,16 @@ fn model_parts(
                     .map(|surface| surface.instance().truncate())
             }),
         });
+        let source_geometry = assets.geometries.get_entry_with_identity(mesh.geometry);
         parts.push(Part {
             node,
+            geometry: mesh.geometry,
+            geometry_epoch: source_geometry
+                .as_ref()
+                .map(|(_, version, identity)| (*version, *identity)),
+            geometry_bound: source_geometry
+                .as_ref()
+                .map(|(geometry, _, _)| geometry.bounding_box),
             material: mesh.material,
             source,
             group: model.batch_groups.get(index).copied().flatten(),

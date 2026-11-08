@@ -15,7 +15,7 @@
     "crates/menilla-assets/src/source_entity_light.rs": "77b670f624f035de2d14c597d96c01b7c3d3aadddf141020b1426ba9cfe6aac9",
     "crates/menilla-assets/src/shaders/model_lighting_source.wgsl": "c0827b6d511f65ead800b9ec97d1a154aa07cc9be2585bff334f22e670dc703f",
     "crates/menilla-assets/src/shaders/model_point_source.wgsl": "058098924ff5a92719bc064ca42d5ee80b2d69db83d00b443b623a02d61c20e7",
-    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "ee60c3459fedc71e46d6f544008cf7ce989fe7f6a315d430c3c09cfba42597e0",
+    "crates/menilla-assets/src/shaders/model_surface_backend.wgsl": "3e5a8a211265d673eb5c1d478aa24f50c0c0b9d9d82d137a46dacc735c7c12fd",
     "crates/menilla-assets/src/shaders/model_surface_source.wgsl": "43e4d43244a5eb7a20a41bb9259a0066b0b5bd8610a3f9d7a6a785c6beff7e42",
     "crates/menilla-assets/src/ui/source_models.wgsl": "47aba68578575f2d715f3a2faa9df7157e99a8eaa726e2d1c76fd76a7d79b406",
     "crates/menilla-assets/src/effects/mod.rs": "c3a4e7fa383ef5a0d9fd1a9e2fdc4fdb36358c1d098ee61cd408518025358038",
@@ -58,5 +58,13 @@
       "Actual geometry-child effect pipeline with counted point-light vertex layout",
       "File-pane UI shader module validation; this does not assert UI model pixel coverage"
     ]
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/shaders/model_surface_backend.wgsl"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

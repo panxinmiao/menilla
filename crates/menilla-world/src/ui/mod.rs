@@ -44,8 +44,8 @@ use menilla_assets::ui::{
 };
 pub use timings::UiFrameWork;
 pub type ViewerUi = StockUi<ViewerHost>;
-pub use menilla_assets::DecodedTexture;
 pub use menilla_assets::ui::{Draw, TexturePixels};
+pub use menilla_assets::DecodedTexture;
 /// External verbs use the original synchronous call seam. The viewer records
 /// unavailable session requests instead of injecting Lua stubs or gameplay rules.
 #[derive(Default)]
@@ -1073,6 +1073,21 @@ return names[1], cooldown:GetName()
         )
     }
 
+    /// Retained private pane samples; a serial change identifies actual work.
+    #[cfg(feature = "scene-profile")]
+    pub fn scene_profiles(&self) -> Vec<serde_json::Value> {
+        let mut samples: Vec<_> = self
+            .pane_scenes
+            .iter()
+            .map(|(handle, scene)| {
+                let mut sample = scene.scene_profile();
+                sample["pane_handle"] = serde_json::json!(format!("{handle:?}"));
+                sample
+            })
+            .collect();
+        samples.sort_by_key(|s| s["scene_id"].as_u64());
+        samples
+    }
     pub fn prepare_render(&mut self, engine: &myth::prelude::Engine) {
         self.rebuild();
         let panes = self.script.visible_model_panes();

@@ -83,10 +83,38 @@ $$ endif
     $$ endif
     $$ if SHADOW_PASS
     out.position = u_shadow_light.view_projection * world_pos;
-    $$ elif IN_TRANSPARENT_PASS is defined or UNJITTERED_DEPTH
-    out.position = u_render_state.unjittered_view_projection * world_pos;
     $$ else
-    out.position = u_render_state.view_projection * world_pos;
+    $$ if IN_TRANSPARENT_PASS is defined or UNJITTERED_DEPTH
+    let clip_from_view = u_render_state.unjittered_projection_matrix;
+    $$ else
+    let clip_from_view = u_render_state.projection_matrix;
+    $$ endif
+    $$ if WOW_SOURCE_LIGHTING is defined
+    if (u_material.model_flags.x > 0.5) {
+        // fixed631 wow_model.wgsl:535-571, WMO lane. The host rebases its
+        // scene, so reconstruct the source frame/camera origins separately;
+        // do not mix a ~9k-yard translation into the local vertex product.
+        var frame_from_local = model_world;
+        frame_from_local[3] = vec4<f32>(0.0, 0.0, 0.0, 1.0);
+        let frame_origin = model_world[3].xyz + u_material.source_origin.xyz;
+        let camera_absolute = u_render_state.camera_position + u_material.source_origin.xyz;
+        let p_cam = (frame_from_local * local_pos).xyz + (frame_origin - camera_absolute);
+        let view_rot = mat3x3<f32>(
+            u_render_state.view_matrix[0].xyz,
+            u_render_state.view_matrix[1].xyz,
+            u_render_state.view_matrix[2].xyz,
+        );
+        out.position = clip_from_view * vec4<f32>(view_rot * p_cam, 1.0);
+    } else {
+    $$ endif
+        $$ if IN_TRANSPARENT_PASS is defined or UNJITTERED_DEPTH
+        out.position = u_render_state.unjittered_view_projection * world_pos;
+        $$ else
+        out.position = u_render_state.view_projection * world_pos;
+        $$ endif
+    $$ if WOW_SOURCE_LIGHTING is defined
+    }
+    $$ endif
     $$ endif
     $$ if WOW_SOURCE_LIGHTING is defined
     // Pinned source's WMO draw-order bias, in reverse-Z clip space.

@@ -21,24 +21,25 @@ pub mod source_wmo_fog;
 pub mod source_wmo_portal;
 pub mod source_world_lights;
 pub use model_runtime::{
-    InstanceAdmission, SharedSceneClock, arm_source_despawn_nodes, set_source_highlight_nodes,
-    source_despawn_constant_alphas, source_teardown_fade_alpha,
+    arm_source_despawn_nodes, set_source_highlight_nodes, source_despawn_constant_alphas,
+    source_teardown_fade_alpha, InstanceAdmission, SharedSceneClock,
 };
 pub mod model_lighting;
 pub mod model_material;
 pub mod source_light_gpu;
 pub mod source_prop_light;
 pub mod source_terrain;
+pub mod static_gx;
 pub mod surface_material;
 mod terrain_data;
 pub mod terrain_packing;
 pub use model::{
-    CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel, UnitDisplayFacts,
     decode_model, load_character_model, load_doodad_model_with_lighting, load_model,
     load_model_with_lighting, load_model_with_skins, publish_appearance,
     publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
     publish_model, publish_model_scoped, publish_model_scoped_source, publish_prepared_wmo,
-    set_unit_display_metadata,
+    set_unit_display_metadata, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
+    UnitDisplayFacts,
 };
 pub use source_terrain::PublishedTerrainTile;
 pub use terrain_packing::LayerCache;
@@ -103,9 +104,9 @@ pub mod source_pick;
 pub mod decoded;
 pub mod wire;
 pub use decoded::{
+    decode_model_meshes, decode_model_meshes_with_diagnostic_tracks, set_model_source_rig,
     DecodedBone, DecodedBoneTrack, DecodedClip, DecodedModel, DecodedTexture, ModelRig,
-    NativeAppearance, PreparedRig, decode_model_meshes, decode_model_meshes_with_diagnostic_tracks,
-    set_model_source_rig,
+    NativeAppearance, PreparedRig,
 };
 
 pub mod appearance;

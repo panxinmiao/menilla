@@ -19,7 +19,7 @@
     "crates/menilla-app/src/client/account_data/bindings.rs": "64d31aab89b33c4c779e64f9531f41264014413aa99dc16871feb127e1a61fc6",
     "crates/menilla-app/src/client/account_data/binding_readers.rs": "0c2462abb018aeda4e40b6d0a6f608dbe4959b0b1568410ffdf3fbfd72ab5694",
     "crates/menilla-app/src/client/chat.rs": "ede493ffc9ebf7f2009aef5d211f26cbec506bac40f4aab3484c2fd6ee954bad",
-    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d"
+    "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c"
   },
   "behavior": [
     "Eight source scope bytes remain [account,character,account,character,account,character,character,character]. Preserve source config-cache/*.wtf, bindings/*.wtf plus legacy *.txt diff, macros/*.txt, layout/*.txt, chat/*.txt, and flat cache.md5 as eight consecutive 16-byte digests. Files stay outside the guarded read-only installation.",
@@ -98,5 +98,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

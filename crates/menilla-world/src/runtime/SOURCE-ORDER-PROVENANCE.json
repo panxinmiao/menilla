@@ -13,15 +13,15 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476",
-    "crates/menilla-assets/src/model.rs": "e627583ed44f4ad2235b915eca74d56a947b45cb757db3ff90c3e542c23145f9",
+    "crates/menilla-assets/src/model.rs": "990f37f415a8638a51222e2d745d41e369542ec81545014edcb2d7c909070665",
     "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/appearance/equipment.rs": "ec7081982611ca4101711fa5ef020603736e0dc1b747fa4094daebe4a649b47e",
-    "crates/menilla-world/src/runtime/source_order.rs": "a3270b0c6f56a30da523ce7a7c902ae13372bd96b0f07f5b91ad5cbfb9c1bf04",
+    "crates/menilla-world/src/runtime/source_order.rs": "b185e4ec2c36218e6ff8d7371ba5a455d933395dfcc2ff9c79e631ba2f2e878b",
     "crates/menilla-world/src/runtime/source_zfill.rs": "b8a624be969b1e63c658c5c69a02726f42be2d9fb8157e7f1c64373a0789658d",
     "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "14b7b5f7f0faec993173b59104ff0dff69f4f1fbdc82db56ca1ac4a3f24bdad9",
-    "crates/menilla-world/src/atmosphere.rs": "50b3b8a9b59241ea2626a182574112a8b1a025f73c585b0492b0dd2dab478cc6",
-    "crates/menilla-world/src/presentation/preview.rs": "fd6a51d55868b87cae2f64cd1618db6f371599087f4c334e78269eed4a35b9be",
+    "crates/menilla-world/src/atmosphere.rs": "035d6233365d34267f1ba2603f8c5ec31f7ca2af47dc27829f6c35d4bb3b1b31",
+    "crates/menilla-world/src/presentation/preview.rs": "8a087738f14f269ddc7821e4aac7de6482ffc11637675231b0950696210b66d6",
     "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af"
   },
   "behavior": [
@@ -93,5 +93,16 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-assets/src/model.rs",
+      "crates/menilla-world/src/atmosphere.rs",
+      "crates/menilla-world/src/presentation/preview.rs",
+      "crates/menilla-world/src/runtime/source_order.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

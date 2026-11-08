@@ -23,12 +23,12 @@
     "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/source.rs": "7fb05723d434d15dc8058acc97b01564d70dab100917af5a657c4bdd4927960c",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709",
     "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
-    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
-    "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
+    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3",
+    "crates/menilla-world/src/lib.rs": "c8f91d910927655dde9475b5299216dbc3f3fd4cad115068adaeef9784bd3e91",
     "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "3977f7fd56837453c6b3f544d85eaa2343c11400a802305ba5df7ec9ea64addc",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
   },
@@ -198,5 +198,15 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

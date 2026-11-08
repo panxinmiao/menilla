@@ -157,7 +157,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         std::env::set_var("WOW_NOSOUND", "1");
     }
     println!(
-        "menilla {} {} · native Myth client · shared source {}",
+        "menilla {} {} 路 native Myth client 路 shared source {}",
         build.version,
         build.short,
         &menilla_assets::upstream_revision()[..8]
@@ -208,7 +208,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         .set(options)
         .map_err(|_| anyhow::anyhow!("client already running"))?;
     App::new()
-        .with_title("menilla · Myth WoW client")
+        .with_title("menilla 路 Myth WoW client")
         .with_inner_size(size.0, size.1)
         .with_max_frame_delta(Duration::from_millis(250))
         .run::<NativeClient>()?;
@@ -1093,7 +1093,13 @@ impl Client {
         let standing = script
             .and_then(|s| s.glue_standing_guid())
             .and_then(|guid| self.session.manager.get().roster_character(guid).cloned());
+        let glue_update_started = Instant::now();
+        let glue_update_started = Instant::now();
         self.glue.update(engine, script, standing.as_ref(), dt)?;
+        self.profile
+            .record("glue_scene_update", glue_update_started.elapsed());
+        self.profile
+            .record("glue_scene_update", glue_update_started.elapsed());
         self.audio.source_world_hold(self.cover.active);
         if let Some(ui) = self.session.active_ui_mut() {
             self.audio.sync_source_cvars(&ui.script, focused);
@@ -1128,7 +1134,10 @@ impl Client {
             self.profile.record("engine_update", started.elapsed());
         }
         let render_started = Instant::now();
+        let glue_render_started = Instant::now();
         self.glue.render(engine)?;
+        self.profile
+            .record("glue_scene_render", glue_render_started.elapsed());
         if let Some(ui) = &mut self.session.glue {
             ui.set_glue_scene_view(self.glue.texture_view());
         }
@@ -1218,6 +1227,7 @@ impl Client {
             self.audio
                 .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
         }
+        let pointer_started = Instant::now();
         let looking = self.session.controller().borrow().is_looking();
         self.pointer.frame(
             engine,
@@ -1230,9 +1240,12 @@ impl Client {
             self.was_focused,
         )?;
         self.session.death_after_pick();
+        self.profile
+            .record("pointer_picking", pointer_started.elapsed());
         if self.cover.active {
             self.pointer.append_cover(&mut self.cover, engine.size());
         }
+        let portraits_started = Instant::now();
         if let Some(world) = &self.world {
             let context = menilla_world::presentation::preview::PreviewContext {
                 world_live: true,
@@ -1243,6 +1256,8 @@ impl Client {
             self.portraits
                 .sync(engine, world, &mut self.session, context)?;
         }
+        self.profile
+            .record("portraits", portraits_started.elapsed());
         let text_projection = self.world.as_ref().and_then(|world| {
             world
                 .client_camera_projection(engine, engine.size())
@@ -1275,7 +1290,12 @@ impl Client {
             .as_mut()
             .filter(|w| w.initial_load_progress().is_none())
         {
-            if let Some((composer, gamma)) = world.compose(engine) {
+            let compose_started = Instant::now();
+            let composition = world.compose(engine);
+            // Includes atmosphere preparation and source order before RDG render.
+            self.profile
+                .record("world_compose_pre_rdg", compose_started.elapsed());
+            if let Some((composer, gamma)) = composition {
                 composed = true;
                 composer
                     .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {

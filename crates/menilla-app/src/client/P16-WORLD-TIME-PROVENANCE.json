@@ -22,15 +22,15 @@
     "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
     "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
     "crates/menilla-app/src/client/world_time_tests.rs": "e4235782985416479096e96d3e466dfaf47bc4ae49f86c263c718d3e9591825a",
-    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/native/world_time.rs": "f27375cf94ba39215fb96723b3f6d8402608ba45ee9f64e3bd2cac62200c933e",
     "crates/menilla-app/src/native/zone_audio.rs": "eb107e9b2b633bc254df3e9f5d537d3983ecc4ae3091db8f73ac44ec2599c141",
     "crates/menilla-assets/src/environment/liquid_gpu.rs": "3d0bcad5ff909c14f9361aa06b3fbfd60f8e928ef5eb6684a98b53c509d16265",
-    "crates/menilla-world/src/atmosphere.rs": "50b3b8a9b59241ea2626a182574112a8b1a025f73c585b0492b0dd2dab478cc6",
+    "crates/menilla-world/src/atmosphere.rs": "035d6233365d34267f1ba2603f8c5ec31f7ca2af47dc27829f6c35d4bb3b1b31",
     "crates/menilla-world/src/environment/ffx/state.rs": "1b8fcbf83de52199d6c8b543158ca5db7534648d224da03821be7a2edba886a9",
     "crates/menilla-world/src/environment/sky/celestial.rs": "b47c293e99f05e7573f851781d8318e8508065fb5268e3a250b93e6791d8bc44",
-    "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
+    "crates/menilla-world/src/lib.rs": "c8f91d910927655dde9475b5299216dbc3f3fd4cad115068adaeef9784bd3e91",
     "crates/menilla-world/src/runtime/mod.rs": "948277f04f1b72a9df4374383605ce69120a4468d118aad69f70b59185d7e983",
     "crates/menilla-world/src/runtime/source_world_time.rs": "245731869220f1135912bee29d90bdbf884a180af127a55febb3a50983b7a2d7",
     "crates/menilla-world/src/sound/music_schedule.rs": "f968ef77df13504a4628ad05b57d1ee4e1a171229e20579dde8e1bb430a3156f"
@@ -140,5 +140,15 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/atmosphere.rs",
+      "crates/menilla-world/src/lib.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

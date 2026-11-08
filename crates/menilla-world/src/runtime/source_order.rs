@@ -85,7 +85,7 @@ impl SourceOrder {
             .sync(scene, assets, &batches, !self.no_depth_fill);
         // Flush late billboard/attachment transforms and new twins without
         // advancing simulation, source curves, material clocks or events.
-        scene.prepare_render();
+        scene.flush_render_state();
         let parents: HashMap<_, _> = entries
             .iter()
             .map(|(root, parent, _)| (*root, *parent))

@@ -43,6 +43,8 @@ pub(super) struct PaneScene {
     output_view: Tracked<wgpu::TextureView>,
     to_present: Blit,
     frame: u64,
+    #[cfg(feature = "scene-profile")]
+    scene_update_serial: u64,
 }
 impl PaneScene {
     pub fn load(
@@ -131,7 +133,19 @@ impl PaneScene {
             output_view,
             to_present: Default::default(),
             frame: 0,
+            #[cfg(feature = "scene-profile")]
+            scene_update_serial: 0,
         })
+    }
+    #[cfg(feature = "scene-profile")]
+    pub fn scene_profile(&self) -> serde_json::Value {
+        let mut sample = crate::presentation::preview::scene_profile_snapshot(
+            &self.scene,
+            self.scene_update_serial,
+        );
+        sample["owner_kind"] = serde_json::json!("ui_emitter_pane");
+        sample["rendered_frames"] = serde_json::json!(self.frame);
+        sample
     }
     pub fn matches(&self, path: &str) -> bool {
         benilla_ui::widget::model_key(&self.model.path) == benilla_ui::widget::model_key(path)
@@ -190,6 +204,10 @@ impl PaneScene {
             }
         }
         self.scene.update(&Input::default(), dt);
+        #[cfg(feature = "scene-profile")]
+        {
+            self.scene_update_serial = self.scene_update_serial.wrapping_add(1);
+        }
         let mut nodes = vec![self.root];
         while let Some(node) = nodes.pop() {
             if let Some(n) = self.scene.node(node) {

@@ -1,14 +1,14 @@
 //! Native 631 portrait booths: real source model stills, independent source
 //! light/pose, all 14 tokens, clean GUID/display cache handover and mark drain.
 use crate::client::{
-    NativeSession,
     portraits::{PortraitSubject, UnseenPortrait},
+    NativeSession,
 };
 use anyhow::Result;
 use menilla_assets::ui::portraits::SLOTS;
 use menilla_world::{
-    WorldView,
     presentation::preview::{ActorPreview, PreviewContext},
+    WorldView,
 };
 use myth::{
     assets::SceneHandle,
@@ -179,6 +179,19 @@ impl Default for Portraits {
     }
 }
 impl Portraits {
+    #[cfg(feature = "scene-profile")]
+    pub fn scene_profiles(&self) -> Vec<serde_json::Value> {
+        self.booths
+            .iter()
+            .enumerate()
+            .filter_map(|(index, booth)| {
+                let mut sample = booth.preview.as_ref()?.scene_profile();
+                sample["booth_index"] = serde_json::json!(index);
+                Some(sample)
+            })
+            .collect()
+    }
+
     pub fn mark(&mut self, guid: u64) {
         self.marks.mark(guid);
     }

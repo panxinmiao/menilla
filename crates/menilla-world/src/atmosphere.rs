@@ -750,11 +750,31 @@ impl Atmosphere {
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
+        self.compose_optional(effects, engine, None, None)
+    }
+
+    pub(crate) fn compose_retained<'a>(
+        &'a mut self,
+        effects: &'a mut EffectsRuntime,
+        engine: &'a mut Engine,
+        retained: &'a mut menilla_assets::static_gx::StaticGxPass,
+        cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+    ) -> Option<(FrameComposer<'a>, GammaGround)> {
+        self.compose_optional(effects, engine, Some(retained), cohort)
+    }
+
+    fn compose_optional<'a>(
+        &'a mut self,
+        effects: &'a mut EffectsRuntime,
+        engine: &'a mut Engine,
+        retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
+        cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+    ) -> Option<(FrameComposer<'a>, GammaGround)> {
         ffx::configure_source_view(engine);
         self.prepare(engine);
         let order = {
             let scene = engine.scene_manager.active_scene_mut()?;
-            scene.prepare_render();
+            scene.flush_render_state();
             let camera = scene.active_camera?;
             let world = scene.world_transform(camera)?;
             self.source_order.prepare(scene, &engine.assets, world)
@@ -768,6 +788,7 @@ impl Atmosphere {
         let ffx = &mut self.ffx;
         let frame = self.frame;
         let decode = self.decode.as_ref()?;
+        let assets = engine.assets.clone();
         let composer = engine
             .compose_frame()?
             .with_transparent_order(order)
@@ -801,6 +822,16 @@ impl Atmosphere {
                     Some(output),
                 )
             });
+        let composer = if let (Some(retained), Some(cohort)) = (retained, cohort) {
+            let ticket = cohort.id();
+            composer
+                .with_opaque_draw_replacement(cohort)
+                .add_custom_pass(HookStage::BeforeOpaque, move |graph, bb| {
+                    retained.wire(graph, bb, &assets, ticket)
+                })
+        } else {
+            composer
+        };
         Some((composer, gamma))
     }
 

@@ -17,10 +17,10 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
-    "crates/menilla-app/src/native/tests/streaming.rs": "deb7554f7ccd92942e7cca14bbadc1cb15e2ba7b81b610bbd1bac5b2f320147a",
+    "crates/menilla-app/src/native/tests/streaming.rs": "40a3ae7a0fc140bf0cd52fe5a56d3f6d0e5f24a99fcf5bc35b3630d7e499a139",
     "crates/menilla-assets/src/source_terrain.rs": "fe01090b785750c28fce2b6070faf1b5f31f3639f3dbb9225c4165b8c8976ecc",
-    "crates/menilla-world/src/loading/tests.rs": "e1e248aa90280771e2fb971a4b3a5ea8bf90d141a537ba4bb0d32dafc7eba74b",
-    "crates/menilla-world/src/runtime/source_order.rs": "a3270b0c6f56a30da523ce7a7c902ae13372bd96b0f07f5b91ad5cbfb9c1bf04",
+    "crates/menilla-world/src/loading/tests.rs": "c2aab313798b1cfcb24ef6ea95470ffcea81ae3152fff28ae7aff203cb1d349a",
+    "crates/menilla-world/src/runtime/source_order.rs": "b185e4ec2c36218e6ff8d7371ba5a455d933395dfcc2ff9c79e631ba2f2e878b",
     "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "14b7b5f7f0faec993173b59104ff0dff69f4f1fbdc82db56ca1ac4a3f24bdad9",
     "crates/menilla-world/src/runtime/source_visibility.rs": "53d448915c298a1df6f7ddafc447165126a6122721cb1bdf6a7c83f7b5180a6a",
     "crates/menilla-world/src/runtime/source_zfill.rs": "b8a624be969b1e63c658c5c69a02726f42be2d9fb8157e7f1c64373a0789658d"
@@ -110,5 +110,15 @@
     "Transparent admission uses actual live Blend or BlendMask materials. All root/attachment parent keys remain available; no new CPU frustum or hidden filter is introduced.",
     "Static GX retained buffers, fallback static merge, chunk/farclip window and keep band, per-tile stable task/priority and independent residency/cover remain unfinished.",
     "Original install remains read-only; synthetic MemoryNet/offscreen GPU tests do not establish live socket, OS-input or whole-world content acceptance."
-  ]
+  ],
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/tests/streaming.rs",
+      "crates/menilla-world/src/loading/tests.rs",
+      "crates/menilla-world/src/runtime/source_order.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  }
 }

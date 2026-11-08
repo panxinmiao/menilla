@@ -68,7 +68,7 @@
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
     "crates/menilla-app/src/native/locomotion_tests.rs": "5c5fec158e60c3f117e8984d04b8d769fc8bea017ec8fcb823accb315e4f79ce",
     "crates/menilla-app/src/native/locomotion_tests/body.rs": "60a47670403f1357cb93b28266328c0fb5ed59bdccffd0e218ba983369ca3781",
-    "crates/menilla-app/src/native/mod.rs": "fcb193428923ff58c87d30bb04e5f145eae9a7bdd060c0f53002c6063ab631d8",
+    "crates/menilla-app/src/native/mod.rs": "ed8c52f341928f322cd788807c5abe51c5724b98ce8efe7d9589652d1168acac",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
@@ -107,8 +107,8 @@
     "crates/menilla-world/src/effects/missile.rs": "7b87de77492fcdcdffbbfaafda84c15e97caa1cb890889817eed85113e189e23",
     "crates/menilla-world/src/effects/mod.rs": "5592339e50707a9ba76747c5e9c6beb45ec4756d332f2ab6c72d4bd149e646d0",
     "crates/menilla-world/src/effects/weapon_trail/mod.rs": "794c70a18dad239e46400385df4442049baba0406e0c2bdbe38e1726fb4136f1",
-    "crates/menilla-world/src/interior.rs": "7a8a4251e311b5456c374f5fbbfcc43f53ef620a1fe9d7910d4bc53e5c6bdf55",
-    "crates/menilla-world/src/lib.rs": "478ca25488e3c0c6a88e37ed1ce0f0b16fac679b7c622997503f970b8828f73c",
+    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3",
+    "crates/menilla-world/src/lib.rs": "c8f91d910927655dde9475b5299216dbc3f3fd4cad115068adaeef9784bd3e91",
     "crates/menilla-world/src/presentation/actors.rs": "c5a6927d89261f79bd70aed5a39947b841f1d72a27f31ac4748c0ab69228512f",
     "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
     "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
@@ -121,7 +121,7 @@
     "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
     "crates/menilla-world/src/presentation/actors/spell_body.rs": "5ce5ffa804cb9ec01e2ee2e31f93b16584b48b536b1d26970c02f2760f2790f2",
     "crates/menilla-world/src/presentation/actors/spell_frame.rs": "fd706649307e4cd73a037cac3a0b52c732eaa816ab9725396675c39a94946a25",
-    "crates/menilla-world/src/presentation/actors/world.rs": "4236e74867ceb441c16b32ff27899ef6e04eb58d0e863aac414d27c22a762b59",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a87b0a9c145aaf44e1b3bbcbca218885e737cf870b73549699a86d4247ca9709",
     "crates/menilla-world/src/presentation/combat_text/mod.rs": "e14c63d10e9ab56457fe359de310e61faaf7734d61762c2d5ef10598fed796ca",
     "crates/menilla-world/src/runtime/actor_pose/mod.rs": "e4c32dccce648b1430aa9300c2f2143e2b8f30f4b7d86b6ff779c6bca180b889",
     "crates/menilla-world/src/runtime/actor_pose/native_events.rs": "b9ee0a226127c28d3a2cd531d7aefb81dc5386af84a69fc86040f2d54bc206d5",
@@ -129,7 +129,7 @@
     "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
     "crates/menilla-world/src/runtime/source_body_facing.rs": "a269747a6878cbc2f154f6422be6b11a025b98562dea33d3e0dd31c8e2606eab",
     "crates/menilla-world/src/ui/draw.rs": "61e8896c8675df01e2ef22444feb03ee46868acc9f01ba3b4c4e2a8b5c5dc0ac",
-    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
+    "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c",
     "crates/menilla-world/src/ui/timings.rs": "992da92514497ba9c2f6e68ef472c6d7c1b6f355601d897222fbd6f6683c2932"
   },
   "full_client_complete": false,
@@ -406,5 +406,17 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; historical acceptance and mechanism pins remain historical."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/interior.rs",
+      "crates/menilla-world/src/lib.rs",
+      "crates/menilla-world/src/presentation/actors/world.rs",
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

@@ -7,7 +7,7 @@
     "crates/benilla-app/src/ui_script/extract/mod.rs": "2eb16fe35380858a382ada78348eeea59271d3ec0c7efa0841aa7e77e9b253be"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-world/src/ui/mod.rs": "d2799829d35d6709e64753e10768b1a9900dc0ec756a7d63df33b0a594c1336d",
+    "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c",
     "crates/menilla-world/src/ui/draw.rs": "61e8896c8675df01e2ef22444feb03ee46868acc9f01ba3b4c4e2a8b5c5dc0ac",
     "crates/menilla-world/src/ui/timings.rs": "992da92514497ba9c2f6e68ef472c6d7c1b6f355601d897222fbd6f6683c2932"
   },
@@ -39,5 +39,13 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Current composition digests; earlier acceptance scopes are unchanged."
+  },
+  "p19_composition_delta": {
+    "manifest": "crates/menilla-world/src/runtime/P19-STATIC-GX-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/ui/mod.rs"
+    ],
+    "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
+    "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
   }
 }

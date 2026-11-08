@@ -92,6 +92,22 @@ impl GlueSceneRenderer {
             switches: FfxSwitches::default(),
         })
     }
+    #[cfg(feature = "scene-profile")]
+    pub fn scene_profiles(&self) -> Vec<serde_json::Value> {
+        self.stages
+            .iter()
+            .map(|(key, stage)| {
+                let mut sample = menilla_world::presentation::preview::scene_profile_snapshot(
+                    &stage.scene,
+                    stage.scene_update_serial,
+                );
+                sample["owner_kind"] = serde_json::json!("glue");
+                sample["current"] = serde_json::json!(self.current == Some(*key));
+                sample["visible"] = serde_json::json!(self.visible && self.current == Some(*key));
+                sample
+            })
+            .collect()
+    }
     pub fn resize(&mut self, size: (u32, u32)) {
         self.size = size;
     }
@@ -230,6 +246,10 @@ impl GlueSceneRenderer {
         stage.material_clock.advance(stage.last_step);
         stage.seat(yaw)?;
         stage.scene.update(&Input::default(), stage.last_step);
+        #[cfg(feature = "scene-profile")]
+        {
+            stage.scene_update_serial = stage.scene_update_serial.wrapping_add(1);
+        }
         if let Some(error) = stage.seat_error.lock().expect("glue seat result").take() {
             anyhow::bail!(error);
         }
@@ -326,6 +346,8 @@ struct Stage {
     material_clock: SceneClock,
     clock_ms: u64,
     last_step: f32,
+    #[cfg(feature = "scene-profile")]
+    scene_update_serial: u64,
     frame: u64,
     size: [u32; 2],
     ffx: SourceFfxGraph,
@@ -482,6 +504,8 @@ impl Stage {
             material_clock,
             clock_ms: 0,
             last_step: 0.,
+            #[cfg(feature = "scene-profile")]
+            scene_update_serial: 0,
             frame: 0,
             size,
             ffx: SourceFfxGraph::new(FfxExit::LinearDecoded, wgpu::TextureFormat::Rgba8UnormSrgb)?,

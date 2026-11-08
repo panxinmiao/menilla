@@ -15,6 +15,7 @@ pub mod loading;
 pub mod presentation;
 pub mod runtime;
 pub mod sound;
+mod static_world;
 #[cfg(feature = "ui")]
 pub mod ui;
 
@@ -167,6 +168,7 @@ pub struct WorldView {
     map_id: u32,
     stats: WorldStats,
     rooms: WorldRooms,
+    static_world: static_world::StaticWorld,
     effects: EffectsRuntime,
     atmosphere: Option<atmosphere::Atmosphere>,
     wall_seconds: f64,
@@ -341,6 +343,7 @@ impl WorldView {
             last_tile,
             light_catalog,
             lights: SourceLightPublisher::new(),
+            static_world: static_world::StaticWorld::default(),
             wmo_fog: WmoCrossfade::default(),
             map_id,
             rooms: WorldRooms::new(),
@@ -809,6 +812,7 @@ impl WorldView {
             |t| json!({"minute":t.minute,"minute_f":t.minute_f,"day":t.day,"live":t.live}),
         );
         audit["placement_publication_profile"] = self.placement_profile();
+        audit["static_gx"] = self.static_world.stats();
         audit["scene_work"] = scene.map_or(Value::Null, |s|json!({
             "nodes":s.nodes.len(),"skins":s.skins.len(),"skeletons":s.skeleton_pool.len(),
             "mixers":s.animation_mixers.len(),
@@ -1602,7 +1606,23 @@ impl WorldView {
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
     )> {
-        self.atmosphere.as_mut()?.compose(&mut self.effects, engine)
+        let cohort = {
+            let scene = engine.scene_manager.active_scene_mut()?;
+            scene.flush_render_state();
+            self.static_world.prepare(
+                scene,
+                &engine.assets,
+                &self.rooms,
+                self.origin,
+                self.lights.bindings(),
+            )
+        };
+        self.atmosphere.as_mut()?.compose_retained(
+            &mut self.effects,
+            engine,
+            &mut self.static_world.pass,
+            cohort,
+        )
     }
     pub fn take_model_events(&self) -> Vec<effects::ModelEffectEvent> {
         self.effects.take_events()
