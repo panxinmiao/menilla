@@ -17,9 +17,9 @@
     "crates/menilla-assets/src/model_runtime.rs": "76d7389f1f4ebc500c0bb09b8b95b4a1fe12858cdfb07b243f87b3f986c9ac4f",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/appearance/equipment.rs": "75bfa20ff8e0de7176e422f4bbe66c694d4567c59b0a8d5c1de6dfaa0d621aa9",
-    "crates/menilla-world/src/runtime/source_order.rs": "5f3ac767d76611ad6181b4b6cb4f4a128e67fdcb3885be4dffe132d70aaf19e9",
-    "crates/menilla-world/src/runtime/source_zfill.rs": "a19e10ebcd9f8499e69106700dae094a94c64c341de0ebc756d603ea9c999afd",
-    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "14b7b5f7f0faec993173b59104ff0dff69f4f1fbdc82db56ca1ac4a3f24bdad9",
+    "crates/menilla-world/src/runtime/source_order.rs": "b1d0c24429473711b7dbd446a7239f984458261c7435fccbd972dae4e38cd8de",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "3149a8269a235225d3f02e8c5ef8fec5bd74494726a4ca68d56787bcc6362bbb",
+    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "ef1130290d4ccb4cc6e5b6ba748c72c038e145e596d4e7885fed17303c3bbb27",
     "crates/menilla-world/src/atmosphere.rs": "5d561d3aa750c1b04eafa04b0cbf34e179d0f2f6684440953fe892b6f963af87",
     "crates/menilla-world/src/presentation/preview.rs": "8a087738f14f269ddc7821e4aac7de6482ffc11637675231b0950696210b66d6",
     "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af"
@@ -28,6 +28,7 @@
     "Use the unchanged benilla-formats BatchOrder/transparent_cmp, including signed planes, fill-copy priority, shader, squared batch/instance distance, fixed instance key, layer and opaque-tail keys. Preserve source band comparison and stable depth head-merge with ordinary accepted scene draws.",
     "Capture each instantiated batch leaf rather than its shared material. Generic Myth ordering matches generational node, geometry and material only after source acceptance. The cohort cannot admit dead, hidden or stale-identity draws; each rendering view owns its own cohort.",
     "Reject a same-view leaf whose actual mesh.visible or node.visible is false before opening its material, both for keys and depth-prime admission. This follows Myth's actual render extraction predicate and pinned order_m2_transparents over the view's accepted Transparent3d phase. Keep the complete parent/root metadata map, stale-twin cleanup and live material checks for accepted leaves; add no frustum, distance, alpha-threshold, comparator, culling or clock change.",
+    "Build parent keys once per nonempty Bindings, preserving hidden/opaque roots and last-binding-wins membership. In the same prepare, census only source leaf existence and physical mesh/node visibility before the later twin/key traversals; feed depth-prime admission by iterator without another Batch vector. The twin pass and render settlement do not change original leaf visibility, and both downstream stages retain their own guards and live material reads. Even an empty live census must retire prior twin nodes/materials. No cross-frame visibility, material, geometry or transform cache is introduced.",
     "Ordinary M2 batches use source band zero, replacing the former batch-index float bias. WMO batch biases and source sky bands retain their separate law.",
     "Retain compact prepared-appearance attachment ranges in PublishedModel so equipment retains its own instance ID while sharing its parent origin key. Move an attached batch authored centre with the same bind-mesh translation as its vertices.",
     "Under depth fill use the parent instance origin key and f32::MAX batch depth for authored depth writers. Preview views use each batch centre and create no depth copies. Like the pinned upstream adapter, centres are bind-pose points transformed by their batch frame, not independently resampled centre-bone poses. Myth native leaves retain full model-local skinned vertices, so no billboard pivot is subtracted unless the actual representation was rebased.",
@@ -108,5 +109,10 @@
   },
   "p20_composition_delta": {
     "engine_revision": "819c8504531550be2ea0805075b69a2a24945240"
+  },
+  "p21_same_view_scan_delta": {
+    "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+    "validation": "Existing GPU depth-prime fixture verifies all-hidden actual pixels, twin/private-material retirement and restored generational prime. Typed timing evidence and limitations are recorded by P21-PUBLICATION-PROVENANCE.json.",
+    "manifest": "crates/menilla-world/src/runtime/P21-PUBLICATION-PROVENANCE.json"
   }
 }

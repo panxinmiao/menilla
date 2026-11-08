@@ -1,0 +1,26 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e"
+  },
+  "source_contract": "terrain_stream/spawn/mod.rs:586-600 folds a static MODD probe once and retains the allocation result; lines 673-684 seat its owned reference on a PropProbeSlot lifecycle carrier. Stable frames consume the recorded slot rather than looking up a string-key holder again.",
+  "backend_change": "ModelBinding.static_probe_slot is Option<Option<u16>>: None means not attempted; Some(None) records the existing one-attempt allocation failure; Some(Some(slot)) is a non-owning alias of this binding's existing SourceLightPublisher holder. The first allocation, source fold, holder key, reference counting, failure fallback, shader/tag publication and root-loss removal are unchanged. No other classification, visibility, ramp, clock or material work is skipped.",
+  "lifetime_audit": [
+    "WorldView owns one private SourceLightPublisher constructed with the view, and lib.rs publish_light always passes that same domain to its WorldRooms. The installed collision/publication comparison also passes that view's own publisher.",
+    "The binding's menilla-model-{generational NodeHandle} key is created by bind_model. WorldRooms is its sole replace_static_probe/remove_probe caller. remove_probe runs only after the actual root no longer has a Scene world_transform, and retain_bindings removes that binding in the same publication pass.",
+    "Scene::world_transform returns the live node's stored matrix and is None only when that generational node is absent. There is no temporary transform-unavailable interval in which a removed holder could leave a live binding alias behind.",
+    "Environment rebuilds, camera/PVS changes and residency generation changes do not reset WorldView.lights or its holders; they must not allocate another static reference. Other holders sharing an equal probe cannot free it while this holder remains live. EntityLightState owns separate non-shared slots and releases only its own seat.",
+    "The only current clear_probes call is SourceRenderer::drop, on its independent publisher. Glue, UI panes and previews also own separate publishers. No current caller clears or replaces the WorldView publisher with live WorldRooms bindings.",
+    "This u16 alias never becomes a PropProbeSlot and is never released directly. A future API that clears/replaces the same WorldView publication domain or replaces its live binding key must invalidate these aliases in the same transaction; calling that API alone would violate this cache boundary."
+  ],
+  "validation": {
+    "selector": "interior::binding_index_tests::root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_state",
+    "extended_existing_behavior": [
+      "Two actual Scene bindings enter WorldRooms::publish_models with equal committed static prop folds and share one real publisher slot. Stable zero-time publication preserves the complete surface/gate/effect snapshot, probe generation and upload publication.",
+      "Deleting the first real root leaves the other reference and slot live; deleting the last root frees it. A new generational binding starts unattempted and may legitimately reuse the freed slot.",
+      "Exhausting the actual bounded probe table causes a distinct new fold to fail. After another slot is freed, that same live failed binding remains Some(None), retains exterior fallback and does not retry."
+    ]
+  }
+}

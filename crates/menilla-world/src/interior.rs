@@ -249,7 +249,12 @@ struct ModelBinding {
     light: EntityLightState,
     ground: GroundShade,
     policy: EffectPolicy,
-    probe_registered: bool,
+    // Non-owning alias of this binding's publisher holder. None is unattempted;
+    // Some(None) preserves a failed allocation without retrying. WorldRooms and
+    // its private WorldView publisher share one lifetime: clearing/replacing
+    // that publisher in a future host must also clear these aliases. Only the
+    // publisher's holder owns/releases the reference, never this copied u16.
+    static_probe_slot: Option<Option<u16>>,
     admission: Option<InstanceAdmission>,
     writer_memo: PartWriterMemo,
     // Immutable raw-source bake inputs outlive camera/PVS changes. This lock
@@ -628,7 +633,7 @@ impl WorldRooms {
             light: EntityLightState::default(),
             ground: GroundShade::default(),
             policy: EffectPolicy::default(),
-            probe_registered: false,
+            static_probe_slot: None,
             admission: None,
             writer_memo: PartWriterMemo::default(),
             retained: RwLock::new(None),
@@ -1268,17 +1273,14 @@ impl WorldRooms {
                         cached.world = Some(absolute);
                     }
                     committed = cached.light_up;
-                    if !binding.probe_registered {
-                        slot = lights.replace_static_probe(
+                    slot = *binding.static_probe_slot.get_or_insert_with(|| {
+                        lights.replace_static_probe(
                             &binding.probe_key,
                             menilla_assets::source_prop_light::fold_interior_probe(
                                 *ambient, *diffuse, at, lobes,
                             ),
-                        );
-                        binding.probe_registered = true;
-                    } else {
-                        slot = lights.probe_slot(&binding.probe_key);
-                    }
+                        )
+                    });
                     applied = Some(if let Some(s) = slot {
                         AppliedLaw::Bake(s)
                     } else {

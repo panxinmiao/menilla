@@ -76,6 +76,7 @@ impl SourceOrder {
         self.phase_times = [Duration::ZERO; 5];
         let mut probe = profile_order().then(Instant::now);
         let mut entries = Vec::<(NodeHandle, Option<NodeHandle>, Batch)>::new();
+        let mut parents = HashMap::new();
         let mut no_fill_roots = HashSet::new();
         for source in scene
             .behavior_instances()
@@ -89,24 +90,36 @@ impl SourceOrder {
                 .parent_key
                 .lock()
                 .expect("source sort parent poisoned");
-            entries.extend(source.batches.iter().copied().map(|mut b| {
+            // Preserve every nonempty model's key, including hidden/opaque
+            // parents. The prior per-batch map had this same membership and
+            // last-binding-wins rule, but repeatedly inserted the same root.
+            if !source.batches.is_empty() {
+                parents.insert(source.root, parent);
+            }
+            // Snapshot only the source leaf's physical admission here. The
+            // following twin sync and render settlement do not change these
+            // flags; material, geometry and world state remain live below.
+            entries.extend(source.batches.iter().copied().filter_map(|mut b| {
+                let mesh = scene.mesh(b.node)?;
+                if !mesh.visible || !scene.node(b.node)?.visible {
+                    return None;
+                }
                 b.primes_depth &= !no_fill;
-                (source.root, parent, b)
+                Some((source.root, parent, b))
             }));
         }
         record_phase(&mut probe, &mut self.phase_times[0]);
-        let batches: Vec<_> = entries.iter().map(|(_, _, b)| *b).collect();
-        self.primes
-            .sync(scene, assets, &batches, !self.no_depth_fill);
+        self.primes.sync(
+            scene,
+            assets,
+            entries.iter().map(|(_, _, b)| *b),
+            !self.no_depth_fill,
+        );
         record_phase(&mut probe, &mut self.phase_times[1]);
         // Flush late billboard/attachment transforms and new twins without
         // advancing simulation, source curves, material clocks or events.
         scene.flush_render_state();
         record_phase(&mut probe, &mut self.phase_times[2]);
-        let parents: HashMap<_, _> = entries
-            .iter()
-            .map(|(root, parent, _)| (*root, *parent))
-            .collect();
         let eye = Vec3::from(camera_world.translation);
         let view = camera_world.inverse();
         let squared = |p: Vec3| {

@@ -106,12 +106,12 @@ impl DepthPrimes {
         &mut self,
         scene: &mut Scene,
         assets: &AssetServer,
-        batches: &[menilla_assets::source_order_metadata::Batch],
+        batches: impl IntoIterator<Item = menilla_assets::source_order_metadata::Batch>,
         depth_fill: bool,
     ) {
         self.assets.get_or_insert_with(|| assets.clone());
         let active: std::collections::HashSet<_> = batches
-            .iter()
+            .into_iter()
             .filter_map(|batch| {
                 // The authored fill predicate is immutable; reject it before
                 // opening the current material. Still run stale-twin cleanup

@@ -360,6 +360,66 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         1,
         "an ordinary model retains its depth fill"
     );
+    // With the blue node already hidden, hiding the red mesh leaves no live
+    // source batches. An empty same-view census must still retire the old
+    // derived node/material, then admit a fresh prime when red is restored.
+    let hidden_twin = world.primes.twin(fixture.red).unwrap();
+    let hidden_material = fixture
+        .engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .mesh(hidden_twin)
+        .unwrap()
+        .material;
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .visible = false;
+    let hidden = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(world.last_order().is_empty());
+    assert!(
+        fixture
+            .engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(hidden_twin)
+            .is_none(),
+        "all-hidden retirement removes the physical depth twin"
+    );
+    assert!(
+        fixture
+            .engine
+            .assets
+            .materials
+            .get(hidden_material)
+            .is_none(),
+        "all-hidden retirement releases the private depth material"
+    );
+    assert!(
+        hidden[..3].iter().all(|channel| *channel < 5),
+        "hidden original leaves and their retired prime draw no colour: {hidden:?}"
+    );
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .mesh_mut(fixture.red)
+        .unwrap()
+        .visible = true;
+    let restored = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 1);
+    assert_ne!(world.primes.twin(fixture.red), Some(hidden_twin));
+    for channel in 0..4 {
+        assert!(restored[channel].abs_diff(reference[channel]) <= 2);
+    }
     let previous_twin = world.primes.twin(fixture.red).unwrap();
     let previous_material = fixture
         .engine

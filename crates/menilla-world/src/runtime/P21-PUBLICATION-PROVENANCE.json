@@ -1,0 +1,23 @@
+{
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "d6988cb87508b0edd71f9b7335b27600b4d03718",
+  "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+  "scope": "Retain non-owning one-attempt static probe result; census physical source leaves once within SourceOrder.prepare, build parent map per nonempty binding, stream batches to prime admission. No engine or shared upstream crate change.",
+  "contracts": [
+    "Probe alias never owns/releases a second reference; original holder key/reference count/root-loss cleanup remain. Allocation refusal does not retry; future publisher replacement must invalidate aliases.",
+    "Same-prepare census retains full parent membership, live material/identity/geometry/world checks, sort/comparator and empty-census stale twin cleanup; no cross-frame visible cache.",
+    "All source clocks, classification, GroundShade ramps, body PVS/fog, emitter admission, placement point lights, material callbacks and effect water routing continue each frame. No packet/Lua/event change."
+  ],
+  "adapted_rust_sha256_lf": {
+    "crates/menilla-world/src/interior.rs": "5a02dbe876cfcbb4adaf8114cd97299d3efed7f2fd631e2f0c2f46c5c76db0aa",
+    "crates/menilla-world/src/interior/binding_index_tests.rs": "13a1bd764aa26da07c50ef288e6ed832e616c4f5dfeb50dd9ed40143f1854ad9",
+    "crates/menilla-world/src/runtime/source_order.rs": "b1d0c24429473711b7dbd446a7239f984458261c7435fccbd972dae4e38cd8de",
+    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "ef1130290d4ccb4cc6e5b6ba748c72c038e145e596d4e7885fed17303c3bbb27",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "3149a8269a235225d3f02e8c5ef8fec5bd74494726a4ca68d56787bcc6362bbb"
+  },
+  "world_cpu_exclusions": "25 existing opt-in tests ignored; one Windows junction/mount-alias fixture filtered out. Installed GPU/publication/native paths were run explicitly; not a claim that the entire app suite or original-server workflow was rerun.",
+  "remaining": [
+    "Cold/streaming publication spikes; walking frame budget",
+    "Full scene/FX ordering and broader upstream gaps remain as documented by previous nodes"
+  ]
+}
