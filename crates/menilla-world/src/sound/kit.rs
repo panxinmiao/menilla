@@ -2,7 +2,7 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 //! Caller retains device, bus budgets, voice ownership and platform transport.
 use super::variation::{choose_variation, draw31};
-use benilla_formats::{SoundKit, sound_kit_flags};
+use benilla_formats::{sound_kit_flags, SoundKit};
 
 #[derive(Clone, Copy)]
 pub struct PlayRequest {
@@ -46,6 +46,17 @@ pub fn select(
     rng: &mut u32,
     request: PlayRequest,
 ) -> Option<SelectedKit> {
+    select_variant(kit, pool, rng, request, None)
+}
+
+/// The source's explicit variation path bypasses the depleting pool.
+pub fn select_variant(
+    kit: &SoundKit,
+    pool: &mut Vec<u32>,
+    rng: &mut u32,
+    request: PlayRequest,
+    variant: Option<usize>,
+) -> Option<SelectedKit> {
     if request.position.is_some_and(|p| {
         kit.distance_cutoff > 0.
             && !(kit.distance_cutoff * kit.distance_cutoff
@@ -60,7 +71,11 @@ pub fn select(
     if weights.is_empty() {
         return None;
     }
-    let index = choose_variation(pool, &weights, rng);
+    let index = match variant {
+        Some(i) if i < weights.len() => i,
+        Some(_) => return None,
+        None => choose_variation(pool, &weights, rng),
+    };
     Some(SelectedKit {
         path: kit.files[index].0.clone(),
         flags: kit.flags,
@@ -143,18 +158,16 @@ mod tests {
         let mut k = kit();
         k.files.push(("Sound\\B.wav".into(), 1));
         let (mut pool, mut rng) = (vec![], 42);
-        assert!(
-            select(
-                &k,
-                &mut pool,
-                &mut rng,
-                PlayRequest {
-                    position: Some([10., 0., 0.]),
-                    ..Default::default()
-                }
-            )
-            .is_none()
-        );
+        assert!(select(
+            &k,
+            &mut pool,
+            &mut rng,
+            PlayRequest {
+                position: Some([10., 0., 0.]),
+                ..Default::default()
+            }
+        )
+        .is_none());
         assert!(pool.is_empty());
         assert_eq!(rng, 42);
         let pick = select(&k, &mut pool, &mut rng, PlayRequest::default()).unwrap();

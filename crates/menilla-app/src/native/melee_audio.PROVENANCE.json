@@ -1,0 +1,46 @@
+{
+  "upstream": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "sources": [
+    "crates/benilla-app/src/sound/combat.rs",
+    "crates/benilla-app/src/creature_anim.rs",
+    "crates/benilla-app/src/sound/anim_events.rs",
+    "crates/benilla-app/src/ranged_flex.rs",
+    "crates/benilla-app/src/entities.rs",
+    "crates/benilla-app/src/sound/mod.rs"
+  ],
+  "bindings": [
+    "MeleeSwing records the original packet reader independently of accepted contact receipts",
+    "Present reads packet exertions, CSS markers, then contact receipts in original source order",
+    "P13 RenderOwner and immutable fired EventFrame points survive retained bodies and GUID reuse",
+    "actual retained/current ObjectFields and original held item cache supply class, subclass, material, disarm and self-only chest material",
+    "source attachment 1 miss position reads only that tag and falls back to the real Entity origin plus one yard, ATTACH_Z_BIAS[1]",
+    "source central SoundKits RNG and source bus gates remain in ViewerAudio, never in melee state",
+    "source creature object-sound suppression precedes chance draws; players bypass it and crushing injury bypasses it",
+    "natural zero columns replace generic contact without fallback; generic impact remains suppressed under parry/block",
+    "deflect and absorb stubs remain outside the contact gate at victim origin plus two yards"
+  ],
+  "retained_upstream_deviations": [
+    "positive damage without parry/block stands in for AFFECTS_VICTIM on injury vocals",
+    "generic weapon impact beneath defense clang and natural contact on whiffs remain untraced and silent"
+  ],
+  "remaining": [
+    "pinned631 ranged_flex only consumes body events to animate the held prop; its prop has no AnimDriver, DoodadAnimHost or FxAttached sound-event producer, so this node does not add or claim a ranged-prop sound consumer",
+    "body-authored ranged SND, DSO, DSL and DSE remain on the existing source model reader, and missile flight stays on the existing spell sound backend",
+    "installed native fixture and original PCM are separate from external-server gameplay and audible acceptance"
+  ],
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/combat.rs": "67f41b15b6943e2d728658b97292f73aa9379597a1f9848766092e8e9f4bb0be",
+    "crates/benilla-app/src/creature_anim.rs": "efb0e8373b5ac9ced691f93d1c3644b5bbb1443316efb1c8f11a39ae05734d90",
+    "crates/benilla-app/src/sound/anim_events.rs": "a01f47b1143d5c4f5f9fd2c158b105c5b3d943927422a00d51ccd681f3bb56d0",
+    "crates/benilla-app/src/ranged_flex.rs": "3abb1bd89e97d7948de4fe8c7ab66f68951f71181c60dc6c4ec40a91e9cf87cf",
+    "crates/benilla-app/src/entities.rs": "3a6f0c88bd0228195a1e2f769d51d5c6c615846dd3d37b66892e4230653c91d6",
+    "crates/benilla-app/src/sound/mod.rs": "395a52e6c216b214de7ccfa2cf8585d9d4f5a10449cd9d2f1ff2e77d493af250"
+  },
+  "status": "validated_with_scoped_p14_gates",
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  }
+}

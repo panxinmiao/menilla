@@ -24,15 +24,15 @@
     "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/model_events.rs": "90a88c1d886d19df207c44b0cf6af7dc6b00718be9d86b3da985d530bb568026",
-    "crates/menilla-app/src/native/model_events.rs": "040faee6eb5aee08ec1c93ecfad0492c1324885dd182bc680133c7c5bca44cb6",
-    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e88cfb3a92faf2cc8129f001de1092db53aba114e2084e0b17bc82e7a4543d05",
-    "crates/menilla-app/src/native/death_loot/installed_world.rs": "e74c056a87853792dc9337dfb489b3893c95db2d55c5937ef4b32442a9e2595d",
-    "crates/menilla-app/src/sound.rs": "a0646cd2a87c987236b266af574358e4a8e63f3d1033dc93e89d43b1523afc4a",
-    "crates/menilla-app/src/sound/model_events.rs": "71581b6f1a333c219947a5af776f345a6692764befa7ee5c8465cb5360450c65",
+    "crates/menilla-app/src/client/model_events.rs": "bfa0fb28303bb7b7157b499bb94c70f3db6388d1ce5bdaf4008e73824d1d02af",
+    "crates/menilla-app/src/native/model_events.rs": "9f19e181c9e4c880f8904717e80bebb45cced31b9c33e5eb761a3420e054a7a1",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
+    "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
+    "crates/menilla-app/src/sound.rs": "7cfbd3269ef2a59bc6368ea5337c8358734d6a5e74747950c247513666e2fbcd",
+    "crates/menilla-app/src/sound/model_events.rs": "201338dadbd7fdf82c81614213ea67fa021644aa41d987a953e075e3a6cc91b3",
     "crates/menilla-app/src/sound/body_events.rs": "14a90e74791f51528669c6c68f631113188d6714a8afbc87f6851e83e7109070",
-    "crates/menilla-world/src/presentation/actors.rs": "6a3bc7be2f012de25f1b2e5d2e4a3d24399ab209be0b4a7561df5f5dabc330f3",
-    "crates/menilla-world/src/presentation/actors/model_events.rs": "9838575597f96c2e8abfda93002c2557676549c50cee4dfea1e49caac99aee57",
+    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
+    "crates/menilla-world/src/presentation/actors/model_events.rs": "008d6b35d3f3989d540452c0b3fdb706f1ba11292379bb7298d1edffd9d9d2e7",
     "crates/menilla-world/src/interior.rs": "df8c3851acb17fc8d9306db1c199ac31815d11219e938dd1e70313dadca49837",
     "crates/menilla-world/src/interior/audio.rs": "274ea671fe6fff71b80c23ceb05dc7cdf7767cf3fc7bed7e791753700c626ff4",
     "crates/menilla-world/src/sound/mod.rs": "70a668ae67649be6d8eddc654aaa136554c957c20d1440f5364387566601972e",
@@ -41,7 +41,7 @@
     "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/arrival_tests.rs": "435a565e04cb46f472f820ab9126e5ae96825b8ddfc9b547e7af0aedde2de080",
     "crates/menilla-app/src/native/hard_landing.rs": "f1758f5cd88ee71acb4d8823fb7d989cce6057e64b42d817ff6bb785df5d6edc",
-    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d",
+    "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
     "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1"
   },
   "contracts": [
@@ -78,8 +78,8 @@
     ]
   },
   "boundaries": [
-    "CSD/ESD/TRD emote/profession voices, FD/wing/stand-window vocals and CreatureSoundData bodyloop have separate source slots/hold owners; explicitly deferred and never substituted with literal SND playback.",
-    "Melee swing/contact/injury audio and unit vocal priority/packet sound lanes are independent of this module; current unbound boundaries remain explicit.",
+    "CSD/ESD/TRD, FD/wing/stand-window vocals and CreatureSoundData bodyloop are adapted separately in ../creature_audio/CREATURE-AUDIO-PROVENANCE.json; its retained hold/social/mount boundaries remain explicit.",
+    "Melee swing/contact/injury audio and unit vocal priority/packet sound lanes are adapted by the separate P14 owners; this manifest does not inherit their validation.",
     "This node does not invent missing mount-child or GameObject animation/state producers. It consumes actual currently produced source events only; complete attached-child and GameObject dispatcher lifecycle parity remains separately tracked.",
     "Original source footstep/thud SurfaceUnderfoot uses unit cached room facts. The adapter preserves the actual pre-visuals sampled body AudioEnvironmentFrame across a same-frame M2 teardown instead of querying an unrelated/new body or the camera; future stable-unit room ownership changes must retain this source boundary.",
     "No physical speakers or original-account live-server acceptance is claimed. Installed sound tests must run WOW_NOSOUND=1 and read original assets without committing them.",
@@ -116,5 +116,21 @@
     "baseline_revision": "4df62e25bf65e199c8f8aea7465c9fb366f563e0",
     "sha256_lf": "779e51016cd697e45911b7dece7f62a7cada2c7dbd1dbe7af0153805cd12a503",
     "note": "The P13 baseline already carries serde/array64 Worker serialization. It is unchanged by P13; source terrain and ground-effect rules are pinned separately above."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/model_events.rs",
+      "crates/menilla-app/src/native/death_loot/installed_world.rs",
+      "crates/menilla-app/src/native/model_events.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs",
+      "crates/menilla-app/src/sound.rs",
+      "crates/menilla-app/src/sound/model_events.rs",
+      "crates/menilla-world/src/presentation/actors.rs",
+      "crates/menilla-world/src/presentation/actors/model_events.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
   }
 }

@@ -1,15 +1,15 @@
 //! Actual source spell debts -> native model/particle/flight owner.
 use crate::client::{
-    NativeSession,
     spell_fx_input::{KitStage, PresentationDebt},
+    NativeSession,
 };
 use anyhow::Result;
 use menilla_assets::spell_visual::{self, SpellVisualDefinition, SpellVisualStage as Stage};
 use menilla_world::{
-    WorldView,
     effects::client::{
         Class, ClientSpellEffects, Command, Consequence, Go, Owner, RenderOwner, Unit,
     },
+    WorldView,
 };
 use myth::prelude::Engine;
 use std::{
@@ -90,7 +90,7 @@ impl SpellFxBindings {
         };
         self.runtime.queue(command);
     }
-    fn bound(&self, owner: Owner) -> Option<RenderOwner> {
+    pub(super) fn bound(&self, owner: Owner) -> Option<RenderOwner> {
         self.entities
             .get(&(owner.guid, owner.allocation))
             .copied()

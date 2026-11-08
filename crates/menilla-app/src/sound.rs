@@ -15,6 +15,7 @@ pub(crate) mod spell_fx;
 pub use menilla_world::sound::browser;
 pub(crate) mod body_events;
 mod model_events;
+pub(crate) mod source_channels;
 pub use menilla_world::sound::music;
 pub use menilla_world::sound::stream_source;
 
@@ -28,6 +29,7 @@ pub struct ViewerAudio {
     rng: u32,
     active: Vec<(VoiceId, String, u32)>,
     source_lanes: HashMap<VoiceId, u8>,
+    source_channels: source_channels::SourceChannels,
     music: Option<VoiceId>,
     models: model_events::ModelSounds,
     listener: myth::prelude::Vec3,
@@ -56,7 +58,10 @@ impl ViewerAudio {
         let catalog = benilla_formats::load_sound_kit_catalog(&mut chain)?;
         let chain = Arc::new(chain);
         let glue = glue::GlueMusic::new(chain.clone(), source)?;
-        let config = AudioConfig::default();
+        let config = AudioConfig {
+            master_volume: 1.,
+            ..Default::default()
+        };
         let engine = if std::env::var("WOW_NOSOUND").as_deref() == Ok("1") {
             AudioEngine::silent(config)
         } else {
@@ -68,9 +73,10 @@ impl ViewerAudio {
             catalog,
             clips: HashMap::new(),
             remaining: HashMap::new(),
-            rng: 0x16be_8aa9,
+            rng: 0x9e37_79b9,
             active: Vec::new(),
             source_lanes: HashMap::new(),
+            source_channels: Default::default(),
             music: None,
             models: Default::default(),
             listener: myth::prelude::Vec3::ZERO,
@@ -90,7 +96,7 @@ impl ViewerAudio {
                     None => Ok(None),
                 }
             }
-            SoundRequest::File(path) => self.play_file(&path).map(Some),
+            SoundRequest::File(path) => self.source_play_file(&path),
         }
     }
 
@@ -116,68 +122,17 @@ impl ViewerAudio {
         pool_lane: bool,
         source_lane: Option<u8>,
     ) -> Result<Option<VoiceId>> {
-        self.reap();
-        let Some(kit) = self.catalog.get(id) else {
-            return Ok(None);
-        };
-        let Some(selected) = menilla_world::sound::kit::select(
-            kit,
-            self.remaining.entry(id).or_default(),
-            &mut self.rng,
-            menilla_world::sound::kit::PlayRequest {
-                position,
-                listener: self.listener.to_array(),
+        self.source_play_kit(
+            id,
+            position,
+            bus,
+            source_channels::SourcePlay {
+                bus: source_lane.unwrap_or(0),
                 force_loop,
                 dedupe_exempt: pool_lane,
                 ..Default::default()
             },
-        ) else {
-            return Ok(None);
-        };
-        if source_lane.is_none()
-            && selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str()))
-        {
-            return Ok(None);
-        }
-        let path = selected.path.clone();
-        // Source play_kit_ext selects before its bus and duplicate admission
-        // gates, then decodes and draws variation volume/pitch only afterwards.
-        if let Some(lane) = source_lane {
-            if (lane == 9 && self.source_lanes.values().filter(|&&b| b == 9).count() >= 6)
-                || selected.duplicate_blocked(self.active.iter().map(|(_, file, _)| file.as_str()))
-                || (!pool_lane && self.active.iter().filter(|(_, _, kit)| *kit == id).count() >= 2)
-            {
-                return Ok(None);
-            }
-        }
-        let clip = self.clip(&path)?;
-        let parameters = selected.playback(
-            self.engine
-                .clip_info(clip)
-                .context("decoded kit sample rate")?
-                .sample_rate,
-            &mut self.rng,
-        );
-        let volume = parameters.volume;
-        let voice = self.engine.play(
-            clip,
-            Playback {
-                bus,
-                volume,
-                position: parameters.position,
-                min_distance: parameters.min_distance,
-                max_distance: parameters.max_distance,
-                playback_rate: parameters.playback_rate,
-                looped: parameters.looped,
-                ..Default::default()
-            },
-        )?;
-        self.volumes.insert(voice, volume);
-        self.active.push((voice, path, id));
-        if let Some(lane) = source_lane {
-            self.source_lanes.insert(voice, lane);
-        }
-        Ok(Some(voice))
+        )
     }
 
     fn clip(&mut self, path: &str) -> Result<ClipId> {
@@ -198,21 +153,8 @@ impl ViewerAudio {
     }
 
     pub fn play_file(&mut self, path: &str) -> Result<VoiceId> {
-        self.reap();
-        // The original PlaySoundFile lane has two simultaneous channels.
-        if self.active.iter().filter(|(_, _, kit)| *kit == 0).count() >= 2 {
-            anyhow::bail!("PlaySoundFile lane is full");
-        }
-        let clip = self.clip(path)?;
-        let voice = self.engine.play(
-            clip,
-            Playback {
-                bus: Bus::Ui,
-                ..Default::default()
-            },
-        )?;
-        self.active.push((voice, path.to_string(), 0));
-        Ok(voice)
+        self.source_play_file(path)?
+            .context("PlaySoundFile channel refused")
     }
 
     pub fn music_request(&mut self, request: MusicRequest) -> Result<()> {
@@ -281,17 +223,21 @@ impl ViewerAudio {
 
     fn reap(&mut self) {
         self.active
-            .retain(|(voice, _, _)| self.engine.is_playing(*voice));
+            .retain(|(voice, _, _)| self.engine.voice_active(*voice));
         self.volumes
-            .retain(|voice, _| self.engine.is_playing(*voice));
+            .retain(|voice, _| self.engine.voice_active(*voice));
         self.source_lanes
-            .retain(|voice, _| self.engine.is_playing(*voice));
+            .retain(|voice, _| self.engine.voice_active(*voice));
+        self.source_channels
+            .channels
+            .retain(|voice, _| self.engine.voice_active(*voice));
     }
 
     pub fn stop_all(&mut self) {
         self.models.runtime.release_all();
         self.engine.stop_all();
         self.active.clear();
+        self.source_channels.channels.clear();
         self.source_lanes.clear();
         self.music = None;
         self.glue.clear();

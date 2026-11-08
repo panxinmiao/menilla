@@ -129,5 +129,21 @@
     },
     "runtime_boundary": "No engine, renderer, archive, DBC or gameplay dependency; Native CPAL=0.17.3 and Web Worker/AudioWorklet host retained. The consumer alias and existing WASM exports are unchanged.",
     "retired_crate": "Removed from Game workspace membership; old source retained until consumer validation succeeds."
+  },
+  "p14_incubation_delta": {
+    "baseline": "2456a453e8333ddff6939d0f9582bcc082f9fc0a",
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "capabilities": [
+      "Playback.spatial_attenuation defaults true, including older serialized playback records; false retains spatial panning and lets a host own distance gain once.",
+      "AudioEngine.set_position_immediate publishes a source-tracked position without changing the existing set_position glide. Native and Web pending/active voices share the API."
+    ],
+    "boundary": "Engine-neutral controls only; no WoW kit, latch, bus budget, distance law, archive, DBC or gameplay policy enters this incubating crate. Myth Engine core remains unchanged.",
+    "historical_hashes": "Relocation and consumer-cutover hashes above describe those original checkpoints, not current runtime equality.",
+    "adapted_sha256_lf": {
+      "crates/menilla-audio/src/lib.rs": "ab423db9acdf923fc7f5bfe7c9f178598d4e4f74469d80d15fe957d08ccfd5a8",
+      "crates/menilla-audio/src/tests.rs": "9e205cc57bb9b534d812080e37a3ad65f34947d0428cbdd132b30c910748bd68",
+      "crates/menilla-audio/src/web_remote.rs": "f26ef4484776b2fea07bd7c4b767d5befb6c792b3236e00797b5ae563dd7ea2b",
+      "crates/menilla-audio/src/web_worker.rs": "2bd771bbda6a682fc5f218bc990e1cb5961c5cac02b69f2354fdff29703267da"
+    }
   }
 }

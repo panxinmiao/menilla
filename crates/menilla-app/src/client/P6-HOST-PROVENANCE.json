@@ -51,11 +51,11 @@
     "crates/menilla-app/src/client/spell_facts.rs": "a0a7703aa798051c8e1c8f20308592d7b125462075784f8c4689e87e08a13edc",
     "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20",
     "crates/menilla-app/src/client/catalogs.rs": "d6323c58d98edf56c3760b38626857ffd781d2cd7fe5f0faeabb8cd29b7d7966",
-    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
-    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
-    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
-    "crates/menilla-app/src/client/world/mod.rs": "5ca78643020dcf748b6f627bee9ed346b8a29baf4526840b135e112cb9951a5b",
-    "crates/menilla-app/src/client/world/motion/control.rs": "5b3117ccbbd36732e6325d47ea5b71f387c7d0f77e253e11f76f40795d7b4120"
+    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
+    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
+    "crates/menilla-app/src/client/world/mod.rs": "c700ee6afb4adc26e7a53462178bce3b718f28b827ff594cb810b6c2c397ea8f",
+    "crates/menilla-app/src/client/world/motion/control.rs": "b897eb02674d4bec0daba969703a23452a6eac0edb874c41921200d955d8e060"
   },
   "adapted_source_owners": {
     "crates/menilla-app/src/client/cast_fail.rs": [
@@ -251,6 +251,18 @@
       "crates/menilla-app/src/client/host.rs",
       "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/world/motion/control.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs",
+      "crates/menilla-app/src/client/world/mod.rs",
       "crates/menilla-app/src/client/world/motion/control.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",

@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "2456a453e8333ddff6939d0f9582bcc082f9fc0a",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "status": "validated_with_scoped_p14_gates",
+  "scope": "Independent source CSD/ESD/TRD, fidget/wing/stand-window model vocals; exact Entity bark/alert/pet/death/dismount consumers; raw-health body loops. Shared SourceSoundOwner audio channels remain root-owned.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/creature.rs": "3b4e6dde594fcc103c03893d9fd0b77dbea7db9b93aa73ed2e1d3868b932d831",
+    "crates/benilla-app/src/sound/anim_events.rs": "a01f47b1143d5c4f5f9fd2c158b105c5b3d943927422a00d51ccd681f3bb56d0",
+    "crates/benilla-app/src/sound/emote.rs": "6b2093e67ec452bdf50e459ec3ebbba2c9457978824e95132a126d2df1009c91",
+    "crates/benilla-app/src/sound/net.rs": "e7b47f3a5496aaf2ec98def3ae0904d902f109a33bec9ff0cca064e821588045",
+    "crates/benilla-app/src/sound/mount.rs": "e47b312c2487d8d0ff955664061b5c42259f18ec70b87b77bc530200ac444048",
+    "crates/benilla-app/src/sound/sheathe.rs": "751d743e6b86cfca018b45eaaca94ea02074ad63b3b5502a9861a4ff53c305bd",
+    "crates/benilla-app/src/sound/vocal.rs": "2109f79e69bf7fa213cabb4f2e17d03130a8bf5498b020be7e25e2cfeb585db9",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+    "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
+    "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830"
+  },
+  "contracts": [
+    "One existing SourceCreatureAnimation scanner samples the actual base/upper source tracks once. A separate vocals queue copies only authored CSD/ESD/TRD/FD1..4/FDX/WNG/WGG, independent of attack/alive gates, combat/model/shake/footstep/missile readers. Capture occurs before physical display flush; Present matches the exact old Entity/logical allocation and reads its current actual NetEntity display. There is no GUID fallback, fabricated marker, second interval scanner or Engine.update.",
+    "CSD reads its literal SoundEntries payload, plays at current exact attachment17 or stable unit origin+2 yd, and uses the common EmoteVoice latch whose old channel stops only after a new channel opens. It never uses fired-key point or missile15/19 fallback. ESD requires current UNIT_NPC_EMOTESTATE and EmoteSpecProc2, using EventSoundID at the immutable fired point. TRD resolves actual cast-hold SpellVisual field14 without ranged visual fallback, using unit origin+1 yd.",
+    "FD1..4 use current CreatureSoundData fidget columns. Wing classes7/10 are unconditional with no object-sound mute. FDX skips the local player before the shared RNG draw; MulHi32(101,roll)<=40 precedes the one global 10-second window; admitted attempts stamp before zero kit or culling. The existing pinned source documented fidget/FDX origin position is preserved. No FD5..9, stun, jump-start or jump-end substitute is added.",
+    "Bark admission requires an actual row, then checks common ObjectSound, then strictly higher currently playing Voice state. It stops the old bark before reading a possibly zero replacement column. Aggro0, pet-order1, pet-attack2 and death4 retain their source priorities. AI alert0 is its separate class8 one-shot and exempts player objects from object-sound mute; AI hostile2 is bark0, other reaction values are ignored by ingress.",
+    "Pet dismiss uses CreatureModelData model-id resolution directly and raw packet position converted to the existing local render origin; no display fallback, unit slot or mute. Dismount uses the fixed SoundEntries catalog SpiritWolf (DONOTRENAME) lookup; mount attach and mount-to-mount remain silent.",
+    "Body loops reconcile actual live and retained Entities using raw health>0 and UNIT_DYNFLAG_DEAD clear. Missing raw health is zero. Desired source kit changes stop the old exact-owner kit; dead/missing entities remove it; failed/culled or naturally finished loops retry on the next existing frame, force-looping independent of the kit flag. Common output owns actual playing state and source movement; no duplicate BarkSlot or voice registry is introduced.",
+    "Text-emote selector implements EmoteSounds, active-player/party-only relation and visible display race/sex override. The native Social ignore owner is absent, so queued ignored=None is counted unbound and never guessed false. CSD and ESD are independent of this missing packet gate.",
+    "All output uses the existing shared SoundKits RNG, common source caps/duplicate admission, actual scene+Entity source slots and Kira lifecycle. Generic/body model emitter pool continues through the one existing SpellConsequences sync. now is supplied by root from native virtual_elapsed, the existing unified free/Present clock; no UiFrame clock substitution or new timer is introduced.",
+    "The actual RetiringCombat FIFO handoff calls retain_creature_hold for the original RenderOwner; TRD on that old Entity resolves only that retained actual spell and never a canonical current-GUID hold. The book reaps on actual Entity disappearance. Source world_hold drops pending transient model/vocal/packet/landing events through discard_held_events without resetting the global stand window or body-loop state and without altering existing generic model emitter registrations."
+  ],
+  "validation": {
+    "existing_fixture_extension": "native/death_loot/installed_world.rs uses installed HumanMale laugh selected from original Emotes tables, asserts its original clip contains CSD, queues a real existing source Request::Emote, and checks both independent captured CSD and creature consumer count before the unchanged retained-death assertions. This is an explicit source-request fixture, not SMSG_EMOTE producer acceptance.",
+    "behavior_test": "native::creature_audio::tests::stand_window_is_global_and_silent_attempts_stamp_after_roll_before_kit covers local/roll/cooldown order and inclusive MulHi32 boundary.",
+    "required": [
+      "Shared common source channel latch/audio tests, existing actual source scanner oracle, full affected native/world CPU regressions and the existing installed native retained-human fixture.",
+      "Root records resulting native/Web compile, CPU, installed-data, GPU and OS-input limits separately."
+    ]
+  },
+  "boundaries": [
+    "The current ClientActors does not create a mounted child entity. Selectors consume actual current root row as the pinned source fallback when no real MountChild is present; they do not invent mount body events or a mount-preferred row solely from the raw mount display field.",
+    "Received TextEmote remains unbound until the original social-ignore owner supplies a real answer. SMSG_EMOTE animation production is outside this sound node; no inferred animation is added.",
+    "VocalUISounds UI-error escalation needs the original DisplayError/message producer and race-entry table owner, not model CSD/creature slots. It remains explicitly separate. SheatheSoundLookups requires real arm swap messages and item material; it remains with melee/sheath owner, never inferred from SHL/SHR tags.",
+    "This node does not claim full game sound, mounted-child or live-server acceptance; missing original resources stay silence and are reported independently of source event coverage."
+  ],
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  }
+}

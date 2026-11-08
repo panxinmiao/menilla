@@ -528,6 +528,7 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         ),
         "source ticket verbs send synchronously in call order without coalescing"
     );
+    ui_reload::assert_installed_round_trip(&mut session, &harness, &mut elapsed);
     harness.events.send(SessionEvent::LoggedOut).unwrap();
     let logout = pump_clean(&mut session, &mut elapsed);
     assert_eq!(session.state, ClientState::CharSelect);

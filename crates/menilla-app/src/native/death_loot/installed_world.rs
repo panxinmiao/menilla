@@ -1,7 +1,7 @@
 //! Real native map/driver/loot-art evidence on a retained, released actor.
 use super::super::Client;
 use crate::client::tests::Harness;
-use benilla_protocol::{EntityKind, ObjectFields, SessionEvent, messages::ObjectType};
+use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields, SessionEvent};
 use menilla_assets::spell_visual::SpellVisualStage;
 use myth::prelude::Engine;
 use std::time::Duration;
@@ -175,6 +175,79 @@ pub(crate) fn verify(
         })
         .unwrap();
     step(client, engine, elapsed);
+    for _ in 0..60 {
+        if client
+            .session
+            .objects()
+            .object(GUID)
+            .unwrap()
+            .animation_motion()
+            .flags
+            & menilla_assets::source_creature_animation::move_flags::ANY_MOVE
+            == 0
+        {
+            break;
+        }
+        step(client, engine, elapsed);
+    }
+    assert_eq!(client.session.objects().object(GUID).unwrap().animation_motion().flags
+        & menilla_assets::source_creature_animation::move_flags::ANY_MOVE, 0,
+        "the received remote stop must reach the actual animation owner before the in-place laugh control");
+    // The original HumanMale laugh's authored CSD reaches the independent
+    // vocal lane through the same actual driver and preflush scan. This is a
+    // source request fixture, not a claim that SMSG_EMOTE has an animation owner.
+    let catalog = client.session.catalogs.emote_sounds.as_ref().unwrap();
+    let laugh = catalog
+        .text_id("laugh")
+        .and_then(|id| catalog.text_emote(id))
+        .and_then(|id| catalog.anim(id))
+        .unwrap();
+    assert!(
+        benilla_formats::parse_m2_animations(&source)
+            .iter()
+            .any(|clip| u32::from(clip.anim_id) == laugh
+                && clip.events.iter().any(|e| e.ident == *b"$CSD")),
+        "installed laugh must carry its own CSD; no synthetic marker"
+    );
+    // This is still a live actor: its canonical presentation request FIFO is
+    // consumed by the formal live driver. EntityIntents belongs to the retired
+    // driver and would accept this request without playing it on a live body.
+    assert!(client.session.actor_melee_request(
+        actor.owner.unwrap(),
+        menilla_assets::source_creature_animation::Request::Emote {
+            anim_id: laugh as u16,
+            via_player: false,
+        },
+    ));
+    let vocal_markers = client.model_events.diagnostics()["creature"]["model_markers"]
+        .as_u64()
+        .unwrap();
+    for _ in 0..120 {
+        step(client, engine, elapsed);
+        if client
+            .model_events
+            .authored_marker_count(actor.entity, *b"$CSD")
+            > 0
+        {
+            break;
+        }
+    }
+    assert!(
+        client
+            .model_events
+            .authored_marker_count(actor.entity, *b"$CSD")
+            > 0,
+        "actual installed laugh CSD reaches its independent captured audio reader: reader={} actual_driver={:?} source_laugh={laugh}",
+        client.model_events.diagnostics(),
+        client.world.as_ref().unwrap().client_actor_animation_diagnostics(GUID)
+    );
+    assert!(
+        client.model_events.diagnostics()["creature"]["model_markers"]
+            .as_u64()
+            .unwrap()
+            > vocal_markers,
+        "the vocal consumer reads that same authored event"
+    );
     harness
         .events
         .send(SessionEvent::ObjectValues {
@@ -214,15 +287,13 @@ pub(crate) fn verify(
         old.entity, new.entity,
         "render incarnations remain distinct"
     );
-    assert!(
-        client
-            .world
-            .as_ref()
-            .unwrap()
-            .client_actor_entities()
-            .iter()
-            .any(|a| a.entity == actor.entity && a.retiring)
-    );
+    assert!(client
+        .world
+        .as_ref()
+        .unwrap()
+        .client_actor_entities()
+        .iter()
+        .any(|a| a.entity == actor.entity && a.retiring));
     let mut thud_seen = false;
     for _ in 0..90 {
         if client.death_loot.kernel.thuds.contains(&old) {
@@ -295,11 +366,9 @@ pub(crate) fn verify(
         drawn,
         "actual authored Loot Art attached/drew through the native HDR effect host on the retained Entity"
     );
-    assert!(
-        !client
-            .spell_fx
-            .authored_effect_drawn(new, u32::MAX, SpellVisualStage::Precast)
-    );
+    assert!(!client
+        .spell_fx
+        .authored_effect_drawn(new, u32::MAX, SpellVisualStage::Precast));
     harness
         .events
         .send(SessionEvent::ObjectDestroyed(GUID))

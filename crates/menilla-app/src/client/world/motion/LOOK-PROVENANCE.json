@@ -17,15 +17,15 @@
     "crates/benilla-app/src/spell/targeting/cursor.rs": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "5b3117ccbbd36732e6325d47ea5b71f387c7d0f77e253e11f76f40795d7b4120",
+    "crates/menilla-app/src/client/world/motion/control.rs": "b897eb02674d4bec0daba969703a23452a6eac0edb874c41921200d955d8e060",
     "crates/menilla-app/src/client/world/motion/control/look.rs": "af4e1abb9f2dc4531e3d6642e4814da3d9610043118bb1427fd7ecdbfa51442d",
-    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
+    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
     "crates/menilla-app/src/client/world_input_tests.rs": "85fb08be321319656f57cf08a51ab9d2cd218a121523fb0706859eb4252abe2a",
-    "crates/menilla-app/src/native/camera.rs": "9da9b241daf14af1f4144ad0452389ee7a9ea195357d9c87d100eccdeacbf7b3",
-    "crates/menilla-app/src/native/mod.rs": "b2a7f1df6ae97d8e878449a553cae0eefd28dff720cc07059ba7e3241f7201ae",
-    "crates/menilla-world/src/runtime/camera.rs": "8c17a71909bd1058b08b4ecd35703b8165cb07be2f96f976bb63402865e2e317",
-    "crates/menilla-world/src/runtime/camera_follow.rs": "163434246c389aec084d39ce964101ca3ae9544c781e593680940cacbfe57050",
+    "crates/menilla-app/src/native/camera.rs": "77d672a3f4434b76a23228265ff62033b4645d1fbe40357afd4ff73e920c5506",
+    "crates/menilla-app/src/native/mod.rs": "545707f24f7a14d9551eb3202cadd2cd0db6b5e8ec00cf6511334219e213cec0",
+    "crates/menilla-world/src/runtime/camera.rs": "db47931cdf21a84a105997a745128981035793664e78f0764484ca59cbbd0ff3",
+    "crates/menilla-world/src/runtime/camera_follow.rs": "1b386cd8a11f112ba4f12088bb9869240ce5a0dc988e5be90b4b0c66e688f265",
     "crates/menilla-world/src/runtime/camera_source/dynamics.rs": "a99677a907428d5ce1dccdbec7fac88078336fc1d28152da3a315c9f20ea9e36"
   },
   "preserved": [
@@ -138,6 +138,19 @@
       "crates/menilla-app/src/client/host.rs",
       "crates/menilla-app/src/client/world/motion/control.rs",
       "crates/menilla-app/src/native/mod.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/world/motion/control.rs",
+      "crates/menilla-app/src/native/camera.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-world/src/runtime/camera.rs",
+      "crates/menilla-world/src/runtime/camera_follow.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

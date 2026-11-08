@@ -26,7 +26,7 @@
     "crates/menilla-app/src/client/quest_markers/tests.rs": "3df03ea41128a4fc4e6ef37ca46ddaacf5c0080e0b4d2d09db80f5007e45028f",
     "crates/menilla-app/src/client/gameobjects/npc.rs": "e0b8bd9ac3f165fb709561d75c3ffd22044369146a7908c3321dd6a78c919583",
     "crates/menilla-app/src/native/quest_markers.rs": "946d5e3295f3df2af6e1617be8a6cb843e6ec80758fa5a6ab370c8365d4cfdc0",
-    "crates/menilla-world/src/presentation/actors.rs": "6a3bc7be2f012de25f1b2e5d2e4a3d24399ab209be0b4a7561df5f5dabc330f3",
+    "crates/menilla-world/src/presentation/actors.rs": "8f8309fd441ff8a57f28c05f9df2c7d8aa1322d3c4599f01999a971904ba5784",
     "crates/menilla-world/src/presentation/actors/quest_markers.rs": "d90dfdce37cb3517f745561e32c5e9791fd13066bf02ea6cec778debf5d20448"
   },
   "contracts": [
@@ -91,6 +91,14 @@
   },
   "p13_composition_delta": {
     "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-world/src/presentation/actors.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
     "changed_adapters": [
       "crates/menilla-world/src/presentation/actors.rs"
     ],

@@ -19,7 +19,7 @@
     "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "5b3117ccbbd36732e6325d47ea5b71f387c7d0f77e253e11f76f40795d7b4120",
+    "crates/menilla-app/src/client/world/motion/control.rs": "b897eb02674d4bec0daba969703a23452a6eac0edb874c41921200d955d8e060",
     "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a"
   },
   "ownership_and_order": [
@@ -87,6 +87,14 @@
   },
   "p13_composition_delta": {
     "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/world/motion/control.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
     "changed_adapters": [
       "crates/menilla-app/src/client/world/motion/control.rs"
     ],

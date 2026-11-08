@@ -2,17 +2,17 @@
 use crate::{
     client::NativeSession,
     sound::{
-        ViewerAudio,
         spell_fx::{SpellSoundInput as S, SpellSoundState},
+        ViewerAudio,
     },
 };
 use anyhow::Result;
 #[cfg(test)]
 use menilla_world::effects::client::Owner;
 use menilla_world::{
-    WorldView,
     effects::client::{Consequence as C, KitSoundProducer, RenderOwner},
     runtime::source_camera_shake::CameraShakes,
+    WorldView,
 };
 use myth::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +29,9 @@ pub(super) struct SpellConsequences {
     model_shakes: Vec<menilla_world::runtime::source_model_shakes::ModelShakeEvent>,
 }
 impl SpellConsequences {
+    pub(super) fn clear_camera_shakes(&mut self) {
+        self.shakes.clear();
+    }
     /// A map's object-manager cut is not OnExit(InWorld). Area loops close
     /// through their three-second destructor fade before the generic source
     /// reaper removes the remaining channels.

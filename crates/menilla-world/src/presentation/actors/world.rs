@@ -4,7 +4,7 @@ use crate::runtime::{
     source_creature_animation::SourceCreatureAnimation,
 };
 use crate::{ModelEntry, WorldView};
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use menilla_assets::{
     material_animation::ModelAnimationKind,
     source_creature_animation::{MovementState, Wielded},
@@ -573,6 +573,21 @@ impl WorldView {
             actor.scale.to,
             swimming,
         )
+    }
+    /// The audio listener takes the standing preset at rendered SCALE_X;
+    /// camera framing separately reads the raw descriptor's target scale.
+    pub fn client_audio_head_height(&self, guid: u64) -> f32 {
+        self.client_actors
+            .actors
+            .get(&guid)
+            .and_then(|actor| {
+                crate::runtime::camera::model_pivot_height(
+                    actor.decoded.as_deref()?,
+                    actor.scale.sample(),
+                    false,
+                )
+            })
+            .unwrap_or(1.8)
     }
     pub fn client_actor_model(&self, guid: u64) -> Option<&menilla_assets::PublishedModel> {
         let actor = self.client_actors.actors.get(&guid)?;

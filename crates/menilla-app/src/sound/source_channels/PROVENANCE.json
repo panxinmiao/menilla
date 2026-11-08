@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "2456a453e8333ddff6939d0f9582bcc082f9fc0a",
+  "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+  "license": "MIT OR Apache-2.0",
+  "copyright": "Copyright (c) 2026 Sam",
+  "status": "validated_with_scoped_p14_gates",
+  "scope": "P14 shared source kit admission, actual scene/Entity channel ownership, priority-safe voice allocation, per-shot sample parameters and frame gain/position pump over the incubating Menilla audio backend.",
+  "source_capture": {
+    "method": "Read-only git show 63167449d89a65dfc4f62400cacb1bbf54d9f1ff:<source path>; SHA256 over that original blob with CRLF normalized to LF.",
+    "original_source_only": true,
+    "all_comparison_working_files_equal_original_lf": true,
+    "not_adapted_hashes": "The source_sha256_lf map contains original benilla-* files retrieved from the fixed Git object, never hashes of the menilla port. Existing pure-kernel and platform manifests retain their independent provenance."
+  },
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-app/src/sound/math.rs": "52341fa91aa2aead299aae5784c3a7831e70f6f8f99b85bc3f233018cab36c89",
+    "crates/benilla-app/src/sound/mod.rs": "395a52e6c216b214de7ccfa2cf8585d9d4f5a10449cd9d2f1ff2e77d493af250",
+    "crates/benilla-app/src/sound/mixer.rs": "a3956dcc958b5a38cdde4fd2d769f7a7df442fe01cb8864a87f7e2ce31d7f154",
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a",
+    "crates/benilla-app/src/sound/net.rs": "e7b47f3a5496aaf2ec98def3ae0904d902f109a33bec9ff0cca064e821588045",
+    "crates/benilla-formats/src/sound_entries.rs": "411455290632e4aa500beca01f142aa48d4e4159c7be38dac2029a9385d22bea"
+  },
+  "adapted_files": [
+    "crates/menilla-app/src/sound/source_channels.rs",
+    "crates/menilla-app/src/sound.rs",
+    "crates/menilla-app/src/sound/model_events.rs",
+    "crates/menilla-app/src/native/packet_audio.rs",
+    "crates/menilla-world/src/sound/kit.rs",
+    "crates/menilla-world/src/sound/variation.rs",
+    "crates/menilla-audio/src/lib.rs",
+    "crates/menilla-audio/src/web_remote.rs",
+    "crates/menilla-audio/src/web_worker.rs"
+  ],
+  "contracts": [
+    "play_kit_ext first rejects world_hold before resolving a kit, changing a depleting pool, drawing RNG, decoding or allocating. Native covered frames drop transient packet/model/melee/landing receipts, so uncover cannot replay an old event. Existing model emitter registrations and their detached last-record fades remain owned by the original single model pool sync.",
+    "The 13 source concurrency buses are separate from output volume categories: caps are [uncapped,1,2,2,1,1,2,2,1,6,4,1,2]. Bus0 is uncapped only within that bus, not exempt from the global software ceiling. Bus3 PlaySoundFile has2, bus5 exertion1, bus6 whoosh2, bus7 injury2, bus8 local injury1, bus9 footstep6 and bus10 contact4. Full bus refusal precedes duplicate and decode work; it neither steals nor queues.",
+    "Common gate order is positional strict DistanceCutoff admission, weighted/explicit variation selection, bus cap, same-file NO_DUPLICATES flag0x20, retained same-kit maximum2, decode, per-shot volume/pitch parameters, then the global voice decision. Invalid explicit variation and empty file lists remain silence. The emitter-pool dedupe exemption bypasses NO_DUPLICATES/same-kit2 only; it does not bypass source bus or global allocation.",
+    "Global software ceiling12 counts source channels plus actual active streaming voices. At a full ceiling the source book reaps completed channels, then compares the new effective category*variation*driverGain*attenuation amplitude against the quietest eligible one-shot. A replacement requires strictly greater amplitude. Loops, Greeting, Voice and ObjectSound latches are protected; None and EmoteVoice one-shots may be stolen. The victim receives the original 15ms de-click and is removed from allocation/latch books while its backend fade finishes.",
+    "This preserves the pinned631 explicit deviations: same-kit maximum2 instead of unbounded original FMOD copies, and strict quieter-one-shot stealing instead of the 1.12 priority256 rule that refused the thirteenth sound. These are inherited benilla source policies, not newly inferred reference behavior.",
+    "Variation uses one common ViewerAudio xorshift32 state seeded 0x9e3779b9, matching pinned SoundKits::new. Weighted depletion uses modulo total, refills exhausted weights, and chooses the first file without a draw for all-zero data; one-file kits consume no weighted pick word. Explicit variation bypasses depletion. Volume/pitch and class chance callers consume that same common source stream. This matches the pinned presentation generator and transforms, not the original clients time-reseeded engine PRNG sequence.",
+    "Per-shot VARY_VOLUME0x800 uses MulHi32(31,word) in0..30, (draw-15)*0.01+base, then the caller multiplier and source0..1 clamp, with NaN falling to zero. VARY_PITCH0x400 uses wrapping signed22050*(draw+0x55)/100 Hz divided by the decoded sample rate; high-rate files preserve the source frequency law rather than an invented nominal-rate ratio. Pitch draws follow volume draws after successful decode.",
+    "Positional selection is admitted strictly inside a positive cutoff: cutoff^2>d^2; equality is culled. Zero cutoff disables only that gate and preserves the actual3D point. Distance gain is the original inverse rolloff min/(min+4*(distance-min)) beyond MinDistance, multiplied by the final10percent linear near-field ramp. The app owns this curve exactly once; Playback.spatial_attenuation=false disables only backend distance gain while retaining spatial panning.",
+    "The one existing frame pump reaps completed handles, reaps only actually missing scene/Entity owners, follows source-tagged loops through immediate position publication, culls at positive cutoff equality, and updates changed effective gains with a15ms glide. Source-tagged one-shots retain the point at which they fired. Driver gain is clamped0..1 and stored; the pump composes it with per-shot gain, category and distance. SourceSoundOwner includes the real SceneHandle and NodeHandle, preventing equal node keys in different scenes or GUID reactivations from sharing a latch.",
+    "EmoteVoice replacement opens a new channel before stopping older emote channels on the same exact source; a refused, culled or failed open leaves the old voice alone. Creature bark priority is a caller policy over the actual shared Voice(state) channel, with no second channel registry. ObjectSound is the actual common latch queried by creature/melee gates.",
+    "Original zone.rs::server_sounds implementation takes both Sound2d and ObjectSound through play_kit_ext. A streamed object uses its actual captured Entity position and ObjectSound latch. An unknown GUID or unavailable source transform plays flat; an absent captured Entity has no latch. This follows the pinned executable implementation and its otherwise-flat comment despite sound/net.rs describing unstreamed objects as silent.",
+    "Native entry uses the common source listener/CVar snapshot and unity initial master for this ViewerAudio, then explicit source master/category gains. This is an app binding choice. The neutral audio crate keeps its existing AudioConfig default master0.65, voice budgets and existing consumer defaults. Playback.spatial_attenuation defaults true, including serde-deserializing old payloads without the field; callers that do not opt out retain backend attenuation. set_position_immediate is an additive Native/WASM API used by source tracking and does not alter ordinary interpolated set_position semantics.",
+    "WOW_NOSOUND uses the established Menilla silent mixer so CPU/native fixtures can observe actual accepted channels and original decoded PCM without a hardware device. That is a backend test/runtime adaptation: original benilla with SoundOutput.mixer=None returns false after admission and has no voice allocation. Silent acceptance is not hardware audibility evidence.",
+    "Server packet sample lookup/decode failures follow zone::server_sounds: warn and continue with later receipts rather than aborting the presentation frame; diagnostics distinguish opened channels from failures."
+  ],
+  "validation": {
+    "existing_tests": [
+      "sound::source_channels::tests::installed_world_hold_preserves_draws_and_the_exertion_bus_reopens_only_after_real_completion",
+      "sound::source_channels::tests::installed_global_ceiling_counts_streams_and_steals_only_a_quieter_unlatched_one_shot",
+      "sound::source_channels::tests::installed_emote_replacement_waits_for_success_and_stops_only_its_scene_incarnation",
+      "sound::source_channels::tests::installed_distance_pcm_follows_inverse_factor_four_and_the_final_ten_percent_ramp_once",
+      "Existing menilla-audio Native/WASM compatibility tests for optional attenuation, old serialized Playback defaults and immediate source position publication.",
+      "Existing native retained-human/model and added same-map retained-wolf source packet/actual AH fixture; real bus10 opened channel and original event point are distinct from selector-attempt observation."
+    ],
+    "acceptance_limits": "CPU/PCM/native original-resource tests, affected compile/format gates, GPU composition and real device/OS sound acceptance remain separate evidence. No pass is inferred from source hashes or from the presence of these fixtures."
+  },
+  "boundaries": [
+    "Original EAXDef/SoundSamplePreferences wet/dry sends, SoundProviderPreferences zone reverb projection, the native reverb DSP chain and complete EAX provider behavior are not implemented by this P14 common-channel node. Positional gain/pan parity is not reverb parity.",
+    "Complete original zone music/ambience/liquid/weather/transport/cinematic owner behavior, streaming start-side admission, server PlayMusic priority and transition/silence schedules remain separate owners. The common allocator counts already-active streams; that alone does not prove every stream producer obeys the12-voice admission ceiling before opening.",
+    "Existing Glue music and other extracted source kernels keep their own actual provenance and validated scope. This file does not upgrade them merely by citing the631 workspace pin.",
+    "The shared audio backend remains incubating outside the Myth Engine core workspace; its additive default-compatible controls are not a wholesale engine audio migration. Existing source defaults, source ownership and platform behavior must be validated per consumer.",
+    "This node does not claim original full FMOD DSP/doppler/output-limiter/device-resume parity, full sound family parity, live-server acceptance or hardware audibility."
+  ],
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  }
+}

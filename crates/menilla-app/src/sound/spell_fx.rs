@@ -180,7 +180,7 @@ impl ViewerAudio {
                 state.holds.remove(&owner);
                 state.channels.retain(|channel| {
                     if channel.source == Source::Unit(owner) {
-                        self.engine.stop_voice_fade(channel.voice, AREA_STOP_FADE);
+                        self.source_stop_voice(channel.voice, AREA_STOP_FADE);
                         false
                     } else {
                         true
@@ -296,7 +296,7 @@ impl ViewerAudio {
     fn stop_spell_kit(&mut self, state: &mut SpellSoundState, owner: RenderOwner, kit: u32) {
         state.channels.retain(|channel| {
             if channel.source == Source::Unit(owner) && channel.kit == kit {
-                self.engine.stop_voice_fade(channel.voice, KIT_STOP_FADE);
+                self.source_stop_voice(channel.voice, KIT_STOP_FADE);
                 false
             } else {
                 true
@@ -307,7 +307,7 @@ impl ViewerAudio {
     fn stop_spell_source(&mut self, state: &mut SpellSoundState, source: Source) {
         state.channels.retain(|channel| {
             if channel.source == source {
-                self.engine.stop_voice(channel.voice); // source force-stop's 15 ms de-click
+                self.source_stop_voice(channel.voice, Duration::from_millis(15)); // source force-stop's 15 ms de-click
                 false
             } else {
                 true
@@ -324,10 +324,10 @@ impl ViewerAudio {
                 kit.distance_cutoff > 0.
                     && pos.distance_squared(self.listener) >= kit.distance_cutoff.powi(2)
             }) {
-                self.engine.stop_voice(channel.voice);
+                self.source_stop_voice(channel.voice, Duration::from_millis(15));
                 return false;
             }
-            self.engine.set_position(channel.voice, pos.to_array());
+            self.source_set_position(channel.voice, pos.to_array());
             self.engine.is_playing(channel.voice)
         });
     }
@@ -335,7 +335,7 @@ impl ViewerAudio {
     /// World/socket teardown's source-channel reaper. One-shots already rung keep their lifetime.
     pub(crate) fn clear_spell_sounds(&mut self, state: &mut SpellSoundState) {
         for channel in state.channels.drain(..) {
-            self.engine.stop_voice(channel.voice);
+            self.source_stop_voice(channel.voice, Duration::from_millis(15));
         }
         state.holds.clear();
         state.played_now.clear();

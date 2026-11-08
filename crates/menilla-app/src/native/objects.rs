@@ -1,11 +1,11 @@
 //! Render publication at the source object's synchronous notify place.
-use crate::client::{ClientHost, WorldHost, control};
+use crate::client::{control, ClientHost, WorldHost};
 use anyhow::Result;
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord};
 use menilla_world::{
-    WorldView,
     presentation::actors::{ActorChange, ActorInput},
     ui::StockUi,
+    WorldView,
 };
 use myth::prelude::Engine;
 #[path = "objects/retiring.rs"]
@@ -55,6 +55,10 @@ pub(super) struct Presentation<'a> {
     pub portraits: &'a mut super::portraits::Portraits,
     pub death_loot: &'a mut super::death_loot::DeathLoot,
     pub hard_landings: &'a mut super::hard_landing::HardLandings,
+    pub packet_audio: &'a mut super::packet_audio::PacketAudio,
+    pub camera: &'a mut super::camera::FollowCamera,
+    pub spell_consequences: &'a mut super::spell_fx_consequences::SpellConsequences,
+    pub pointer: &'a mut super::pointer::PointerHost,
     pub retiring: &'a mut RetiringMotions,
     pub data: &'a std::path::Path,
     pub maps: &'a benilla_formats::MapCatalog,
@@ -121,8 +125,18 @@ impl WorldHost for Presentation<'_> {
         }
     }
     fn before_world_leave(&mut self, _: &mut StockUi<ClientHost>) -> bool {
-        self.portraits.free_store_callbacks();
         false
+    }
+    fn ui_shutdown(&mut self) {
+        self.portraits.free_store_callbacks();
+    }
+    fn reload_ui_camera(&mut self, facing: f32) {
+        self.camera.reload_ui(facing);
+        self.spell_consequences.clear_camera_shakes();
+    }
+    fn ui_reloaded(&mut self, ui: &mut StockUi<ClientHost>) {
+        self.portraits.invalidate_ui();
+        self.pointer.seat_ui(ui);
     }
     fn caster_outdoors(&self, objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
         let guid = objects.active_player()?;
@@ -133,13 +147,13 @@ impl WorldHost for Presentation<'_> {
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
         self.hard_landings.clear();
+        self.packet_audio.clear();
         self.loading = true;
         // The map cut is the source creation point: later notifications in
         // this pump must bind to real entities in the destination scene.
         self.world_load.take();
         self.retiring.clear();
         self.death_loot.clear();
-        self.portraits.free_store_callbacks();
         if let Some(world) = self.world.take() {
             world.unload(self.engine);
         }
@@ -220,6 +234,43 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        if let Some(world) = self.world.as_ref() {
+            self.packet_audio.capture(world, event);
+            use super::creature_audio::CreaturePacket as C;
+            use benilla_protocol::SessionEvent as E;
+            let owner = |guid| {
+                world
+                    .client_actor_live_entity(guid)
+                    .and_then(|a| a.owner.map(|o| o.at_entity(a.entity)))
+            };
+            let cue = match event {
+                E::AiReaction { unit, reaction: 2 } => {
+                    owner(*unit).map(|owner| C::Bark { owner, state: 0 })
+                }
+                E::AiReaction { unit, reaction: 0 } => owner(*unit).map(|owner| C::Alert { owner }),
+                E::PetActionSound { pet_guid, talk } if *talk <= 1 => {
+                    owner(*pet_guid).map(|owner| C::Bark {
+                        owner,
+                        state: if *talk == 0 { 1 } else { 2 },
+                    })
+                }
+                E::PetDismissSound { model_id, position } => Some(C::Dismiss {
+                    model_id: *model_id,
+                    position: *position,
+                }),
+                E::TextEmote {
+                    guid, text_emote, ..
+                } => owner(*guid).map(|owner| C::TextEmote {
+                    owner,
+                    text_id: *text_emote,
+                    ignored: None,
+                }),
+                _ => None,
+            };
+            if let Some(cue) = cue {
+                self.packet_audio.queue_creature(cue);
+            }
+        }
         if let (Some(world), Some(ui)) = (self.world.as_ref(), ui.as_ref()) {
             let packet = { self.hard_landings.packet(world, &ui.host.objects(), event) };
             if let Some((owner, kit)) = packet {
@@ -275,6 +326,37 @@ impl WorldHost for Presentation<'_> {
         let Some(world) = self.world.as_mut() else {
             return;
         };
+        if let ObjectNotice::Field {
+            guid,
+            kind,
+            index,
+            old,
+            new,
+            ..
+        } = notice
+        {
+            use benilla_protocol::{field::*, messages::ObjectType};
+            if matches!(kind, ObjectType::Unit | ObjectType::Player) {
+                if let Some(actor) = world.client_actor_live_entity(*guid) {
+                    if let Some(owner) = actor.owner.map(|o| o.at_entity(actor.entity)) {
+                        if (*index == FIELD_UNIT_HEALTH && *old > 0 && *new == 0)
+                            || (*index == FIELD_UNIT_DYNAMIC_FLAGS
+                                && old & UNIT_DYNFLAG_DEAD == 0
+                                && new & UNIT_DYNFLAG_DEAD != 0)
+                        {
+                            self.packet_audio.queue_creature(
+                                super::creature_audio::CreaturePacket::Bark { owner, state: 4 },
+                            );
+                        }
+                        if *index == FIELD_UNIT_MOUNTDISPLAYID && *new == 0 {
+                            self.packet_audio.queue_creature(
+                                super::creature_audio::CreaturePacket::Dismount { owner },
+                            );
+                        }
+                    }
+                }
+            }
+        }
         if !matches!(
             notice,
             ObjectNotice::Allocated(_) | ObjectNotice::Reactivated(_)

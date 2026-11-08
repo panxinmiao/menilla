@@ -8,32 +8,32 @@ pub mod web_worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 use kira::sound::{
-    FromFileError,
     streaming::{StreamingSoundData, StreamingSoundHandle},
+    FromFileError,
 };
 use kira::{
-    AudioManager, AudioManagerSettings, Capacities, Decibels, Frame, Tween,
     listener::ListenerHandle,
     sound::{
-        PlaybackState,
         static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings},
+        PlaybackState,
     },
     track::{SpatialTrackBuilder, SpatialTrackHandle, TrackBuilder, TrackHandle},
+    AudioManager, AudioManagerSettings, Capacities, Decibels, Frame, Tween,
 };
 use std::{
     collections::HashMap,
     fmt,
     io::Cursor,
     sync::{
-        Arc,
         atomic::{AtomicBool, Ordering},
+        Arc,
     },
     time::Duration,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipId(u64);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct VoiceId(u64);
 
 /// Explicit asynchronous failure of one stream, retained by its interested host.
@@ -151,6 +151,13 @@ pub struct Playback {
     pub min_distance: f32,
     pub max_distance: f32,
     pub playback_rate: f32,
+    /// Disable distance gain when a caller owns its attenuation curve. Spatial
+    /// panning remains active; existing consumers retain the backend curve.
+    #[serde(default = "default_spatial_attenuation")]
+    pub spatial_attenuation: bool,
+}
+fn default_spatial_attenuation() -> bool {
+    true
 }
 impl Default for Playback {
     fn default() -> Self {
@@ -163,6 +170,7 @@ impl Default for Playback {
             min_distance: 5.0,
             max_distance: 60.0,
             playback_rate: 1.0,
+            spatial_attenuation: true,
         }
     }
 }
@@ -568,7 +576,10 @@ impl AudioEngine {
                     SpatialTrackBuilder::new()
                         .sound_capacity(1)
                         .sub_track_capacity(0)
-                        .distances(p.min_distance..=p.max_distance),
+                        .distances(p.min_distance..=p.max_distance)
+                        .attenuation_function(
+                            p.spatial_attenuation.then_some(kira::Easing::Linear),
+                        ),
                 )
                 .map_err(|e| AudioError::Backend(e.to_string()))?;
             let handle = track
@@ -683,7 +694,10 @@ impl AudioEngine {
                     SpatialTrackBuilder::new()
                         .sound_capacity(1)
                         .sub_track_capacity(0)
-                        .distances(p.min_distance..=p.max_distance),
+                        .distances(p.min_distance..=p.max_distance)
+                        .attenuation_function(
+                            p.spatial_attenuation.then_some(kira::Easing::Linear),
+                        ),
                 )
                 .map_err(|e| AudioError::Backend(e.to_string()))?;
             let handle = track
@@ -865,6 +879,21 @@ impl AudioEngine {
         }
         if let Some(track) = self.voices.get_mut(&id).and_then(|v| v.spatial.as_mut()) {
             track.set_position(point(position), ramp());
+        }
+    }
+    /// Reposition a spatial voice without the default de-click glide. Hosts
+    /// with a source-defined position clock retain that clock on every backend.
+    pub fn set_position_immediate(&mut self, id: VoiceId, position: [f32; 3]) {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(remote) = self.remote.as_mut() {
+            remote.set_position_immediate(id, position);
+            return;
+        }
+        if position.iter().any(|n| !n.is_finite()) {
+            return;
+        }
+        if let Some(track) = self.voices.get_mut(&id).and_then(|v| v.spatial.as_mut()) {
+            track.set_position(point(position), snap());
         }
     }
     pub fn set_listener(&mut self, position: [f32; 3], orientation_xyzw: [f32; 4]) {

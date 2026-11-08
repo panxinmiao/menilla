@@ -2,14 +2,14 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{actions::Spells, names::NameCache, spells::SpellEffect};
 use benilla_formats::{SpellVisualCatalog, VisualKit, VisualStages};
-use benilla_protocol::{SessionEvent, messages::AttackerState};
+use benilla_protocol::{messages::AttackerState, SessionEvent};
 use menilla_assets::source_creature_animation::{Request, WoundEdge, WoundRequest};
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectWorld};
 use menilla_world::{
-    WorldView,
     effects::client::{Owner, RenderOwner},
     presentation::actors::ActorCombatFrame,
     runtime::actor_pose::CastAnimationEvent,
+    WorldView,
 };
 use std::collections::{BTreeMap, VecDeque};
 
@@ -95,6 +95,11 @@ pub(crate) enum PresentationDebt {
     Sheath {
         unit: u64,
         state: u8,
+    },
+    /// Independent combat audio reader at SwingMessage's receive place.
+    MeleeSwing {
+        swing: AttackerState,
+        attacker: Option<RenderOwner>,
     },
     MeleeImpact {
         swing: AttackerState,
@@ -400,6 +405,14 @@ impl CombatPresentation {
     fn indexed(&self, objects: &ObjectWorld, owner: RenderOwner) -> bool {
         self.owner(objects, owner.guid) == Some(owner)
     }
+    pub(crate) fn held_spell(&self, objects: &ObjectWorld, owner: RenderOwner) -> Option<u32> {
+        self.indexed(objects, owner)
+            .then(|| self.units.get(&owner.guid))
+            .flatten()
+            .filter(|unit| unit.allocation == owner.allocation)?
+            .hold
+            .map(|hold| hold.spell_id)
+    }
     pub(crate) fn take_melee_feedback(&mut self) -> Vec<super::combat::UnitCombat> {
         std::mem::take(&mut self.feedback)
     }
@@ -671,6 +684,10 @@ impl CombatPresentation {
                 let victim = objects.object(swing.victim).filter(|r| r.is_unit());
                 swing.mark_full_block(victim.is_some());
                 if let Some(attacker) = self.owner(objects, swing.attacker) {
+                    self.debts.push_back(PresentationDebt::MeleeSwing {
+                        attacker: Some(attacker),
+                        swing: swing.clone(),
+                    });
                     self.serial += 1;
                     let serial = self.serial;
                     self.debts.push_back(PresentationDebt::Sheath {
@@ -895,7 +912,7 @@ impl CombatPresentation {
 mod tests {
     use super::*;
     use benilla_formats::{SpellCatalog, SpellDisplay};
-    use benilla_protocol::{EntityKind, ObjectFields, messages::ObjectType};
+    use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
     use std::collections::HashMap;
     const ATTACKER: u64 = 7;
     const VICTIM: u64 = 8;
@@ -996,15 +1013,13 @@ mod tests {
             p.notice(&notice);
         }
         let debts = p.take_debts();
-        let [
-            PresentationDebt::RetiringCombat {
-                unit,
-                allocation,
-                frame,
-                hold_spell,
-                ..
-            },
-        ] = debts.as_slice()
+        let [PresentationDebt::RetiringCombat {
+            unit,
+            allocation,
+            frame,
+            hold_spell,
+            ..
+        }] = debts.as_slice()
         else {
             panic!("retirement must hand off the actual pending driver state");
         };
@@ -1519,12 +1534,11 @@ mod tests {
                 ..
             }]
         ));
-        assert!(
-            p.frame(&o, VICTIM, false, None, None, &names)
-                .unwrap()
-                .requests
-                .is_empty()
-        );
+        assert!(p
+            .frame(&o, VICTIM, false, None, None, &names)
+            .unwrap()
+            .requests
+            .is_empty());
         p.tag(&o, &names, ATTACKER, b"$AH0");
         assert!(p.take_debts().is_empty());
         p.event(&swing(42, 1, 2), &o);
@@ -1552,6 +1566,29 @@ mod tests {
         );
     }
     #[test]
+    fn packet_sound_receipt_precedes_sheath_and_does_not_release_a_contact() {
+        let o = objects();
+        let mut p = CombatPresentation::default();
+        p.event(&swing(42, 3, 0x86), &o);
+        let debts = p.take_debts();
+        assert!(matches!(debts.as_slice(), [
+            PresentationDebt::MeleeSwing { swing: AttackerState { damage:42, victim_state:3, hit_info:0x86, .. }, attacker:Some(owner) },
+            PresentationDebt::Sheath { unit: ATTACKER, state:1 }
+        ] if owner.guid == ATTACKER && owner.allocation == o.object(ATTACKER).unwrap().allocation));
+        assert_eq!(
+            full_impacts(&debts),
+            0,
+            "exertion has its own packet place, never an early hit"
+        );
+        p.tag(&o, &NameCache::default(), ATTACKER, b"$CSS");
+        assert!(
+            p.take_debts().is_empty(),
+            "the whoosh reader cannot release contact"
+        );
+        p.tag(&o, &NameCache::default(), ATTACKER, b"$CAH");
+        assert_eq!(full_impacts(&p.take_debts()), 1);
+    }
+    #[test]
     fn supersede_and_stop_flush_only_text_while_destroyed_allocation_never_borrows_a_new_record() {
         let mut o = objects();
         let mut p = CombatPresentation::default();
@@ -1563,6 +1600,10 @@ mod tests {
         assert!(matches!(
             debts.as_slice(),
             [
+                PresentationDebt::MeleeSwing {
+                    swing: AttackerState { damage: 20, .. },
+                    ..
+                },
                 PresentationDebt::Sheath { .. },
                 PresentationDebt::MeleeImpact {
                     swing: AttackerState { damage: 10, .. },
@@ -1704,13 +1745,8 @@ mod tests {
         }));
         presentation.tag(&objects, &NameCache::default(), ATTACKER, b"$CAH");
         let debts = presentation.take_debts();
-        let [
-            PresentationDebt::CombatText(old),
-            PresentationDebt::LevelUpFx(old_level),
-            PresentationDebt::WorldFxCut { .. },
-            PresentationDebt::CombatText(new),
-            PresentationDebt::LevelUpFx(new_level),
-        ] = debts.as_slice()
+        let [PresentationDebt::CombatText(old), PresentationDebt::LevelUpFx(old_level), PresentationDebt::WorldFxCut { .. }, PresentationDebt::CombatText(new), PresentationDebt::LevelUpFx(new_level)] =
+            debts.as_slice()
         else {
             panic!("all receipts must keep their actual place around the cut: {debts:?}");
         };

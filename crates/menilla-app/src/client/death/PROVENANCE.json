@@ -27,8 +27,8 @@
     "crates/menilla-app/src/client/death/net.rs": "6dcdb5e440144f021fbcce9da6e03cc66a500ac7c3b68911ec94c768fdbae788",
     "crates/menilla-app/src/client/death/watch.rs": "f6d8452095fb2e9f2c449f08b926961680e3a4c1c60168665b4ce26579cd9668",
     "crates/menilla-app/src/client/death/tests.rs": "f48b9431a83e0fc0723ac7ef361d4da042c9ba9e11e746734f6449732cc2de23",
-    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
-    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
+    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
+    "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
     "crates/menilla-app/src/client/interaction_host.rs": "9fadc85d2693777f1130851dfff04f8aa9c49a7540e39108ded9adda0daee65d",
     "crates/menilla-app/src/client/aura_host.rs": "c114978ca327ec13664ea63d5dc168c4719e70fe4a922805bc4f2416ab944f32",
     "crates/menilla-app/src/client/casting_inventory/walk.rs": "0245559e15e84c613cdf2f3d301b80867aff15c2dcd27e96450ca36457c191d3"
@@ -81,5 +81,14 @@
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
   },
-  "status": "validated_with_scoped_p13_gates"
+  "status": "validated_with_scoped_p13_gates",
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/relation_host.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  }
 }

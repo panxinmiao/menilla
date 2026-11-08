@@ -11,15 +11,15 @@
     "crates/benilla-app/src/entities/spell_fx/mod.rs": "757788467b1fc539f167f1c26cb42e1c7c327cd1413feb9742e05c0fcca788ae"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
-    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
+    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
+    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/combat_lane.rs": "fda354a2ab496b3680bee5d3d30af0bc2dc12fc9d3473a73091ada36d1a22e1d",
     "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "15f995d63e879456811180240d2497caa703dbb8fda80f2563ca16afa438d36a",
-    "crates/menilla-app/src/client/combat_presentation.rs": "4cd1db77df52289b5dc6a3d7916528aa1d7d07b4260ce0a710c4369b36d8b9c9",
-    "crates/menilla-app/src/native/mod.rs": "b2a7f1df6ae97d8e878449a553cae0eefd28dff720cc07059ba7e3241f7201ae",
+    "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
+    "crates/menilla-app/src/native/mod.rs": "545707f24f7a14d9551eb3202cadd2cd0db6b5e8ec00cf6511334219e213cec0",
     "crates/menilla-app/src/native/combat_fx.rs": "08032c91db05c18a97c0a091ad0c8ed3729f655cbcb785b893173754dd3d9f16",
     "crates/menilla-app/src/native/combat_text.rs": "8447e5d87acf079858851b408122d5913e36b3797b05d303eda1aea8ce7ada09",
-    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d"
+    "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17"
   },
   "contracts": [
     "Pinned net/session.rs WorldLoad::objects_destroyed destroys live/released objects and hands the real destination to the app. needs_ack NEW_WORLD remains posted until the next tick; LOGIN_VERIFY_WORLD executes in place. NativeSession.load_world is that existing executor, and appends WorldFxCut exactly there.",
@@ -101,6 +101,18 @@
       "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/native/combat_fx.rs",
       "crates/menilla-app/src/native/combat_text.rs",
+      "crates/menilla-app/src/native/mod.rs",
+      "crates/menilla-app/src/native/spell_fx.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/client/host.rs",
+      "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/native/mod.rs",
       "crates/menilla-app/src/native/spell_fx.rs"
     ],

@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "P14 actual ReloadUI request owner, next-frame UI shutdown, live-seated replacement VM and the already-adapted world-enter cascade. Native world-frame/camera/pointer and callback owners bind through explicit WorldHost hooks; no world or account/session replacement is used to imitate UI reload.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
+    "crates/benilla-app/src/ui_world_enter.rs": "3d405ec11693b409d3496a346fe5356c799e8a854e5454f3ecb2432786039525",
+    "crates/benilla-app/src/ui_logout.rs": "1bf1d10979c012c582a317a3faa294bbbd0a30942d990276776b8f15a959fb3d",
+    "crates/benilla-app/src/ui_script/sweep.rs": "a6971b96b5585df96603ecd4fb663304ae872c77406580b20e5a4df359ecfed0",
+    "crates/benilla-app/src/wdb.rs": "4b26cb388455e5aca2bb0f6936259d381ef5a182ae3d8257c7cf5a2b9d3a891c",
+    "crates/benilla-app/src/ui_items/locks.rs": "69f964c2cc5c9849d6c03c15add04fb039ddb549d368a6fd006423eab1ea47c4",
+    "crates/benilla-app/src/ui_party/feed.rs": "622285b86b5ef794bc0959f9ad5b26f7b77702595c724fa696269f15f69afe36",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/net/handlers.rs": "17ddab9ce61f6d34d69ec407cc60ce71f98d2daa781f2e076bc6020389a85d20",
+    "crates/benilla-app/src/lanes.rs": "7a9271fddea0424d7f113fd8f0cd160afe19476c7cd6d02da7c05b401c6be772"
+  },
+  "contracts": [
+    "The engine-independent ReloadUI protected-input gate remains authoritative. The native call host only arms one bool; repeated requests coalesce and never destroy the VM inside its caller. Outside InWorld the next-frame owner drops the flag.",
+    "Reload runs UI shutdown against the retained canonical object manager: loud selection teardown, CancelTrade, the active-player move-action cancellation hook, the once-per-world adapted leave sweep, PLAYER_LOGOUT and real existing saved-file owners. No Logout, SetActiveMover, descriptor clear, account-data reset or session-end DeathState clear belongs on this path.",
+    "UI shutdown frees interface WDB callbacks only. Item setup/swap/auto-equip/cooldown engine callbacks survive, as do existing query asks and cached answers. Death-name callback free retains the offer and ordinary reclaim/area state; UI_Init zeroes only its release timer.",
+    "Item locks and held cursor fold into the existing Inventory owner. The process-global European number-format switch, ready-check deadline, raid selection and token flags use a transient ReloadCarry between VMs. Quest-log folds and CVars use their existing owners. No alternate long-lived gameplay or session state is introduced.",
+    "The new VM is seeded from the live player before the first stock file, with retained immutable character identity, action table, inventory facts/locks, quest records/folds and process UI clock. Flat saved variables load after files and before VARIABLES_LOADED; existing account-data binding/chat readers register afterward. The FCT login font is not recaptured by ReloadUI.",
+    "The shared world-enter cascade retains its existing source leg order. Reload skips the self-arrival spellbook replay, ghost/control restoration, SetActiveMover claim and post-cascade death/class-family work. Unbound gameplay/window cascade legs remain reported through existing outputs.",
+    "Pinned631 reload arrival is stamped after the PreUpdate load on the existing PacketNotice/item lane. For nonempty ingress, source net::handlers::dispatch flushes it before the first packet handler/direct callback, then flushes again at packet ends. Empty ingress takes the frame UiLanes position after feeds and before UiTick. All cases use the same common ordered notice drain without synthetic ingress or another UI queue."
+  ],
+  "remaining_owners": [
+    "Native addon discovery, per-addon saved-variable/enable-state files, macro/layout readers and durable chat-channel/write ownership were already absent. Reload does not fabricate those files, a channel mask or an addon policy; their complete source lifecycle remains a later coherent owner.",
+    "Follow and Click-to-Move remain unimplemented native gameplay owners; the source shutdown cancellation site is an explicit WorldHost hook."
+  ],
+  "validation": {
+    "installed_fixture": "client::tests::installed_glue_controls_drive_the_native_session_and_keep_logout_link",
+    "extension": "The existing real-MPQ channels-only fixture performs actual run_binding ReloadUI twice in one Lua caller (coalesced), observes that caller resuming, checks VM replacement and live leave/logout health, scalar saved-variable and same-call SaveBindings restore, callback teardown, same ObjectWorld/player allocation/mover/account-data/socket generation and source sends without Logout/SetActiveMover. Its existing selectable peer is named by a real PlayerName packet and selected through TargetByName before asserting the loud shutdown deselect. A real same-frame ObjectValues packet proves the dispatch-entry flush runs PLAYER_LOGIN/PLAYER_ENTERING_WORLD on health60 before the direct packet mark and packet-end UNIT_HEALTH observe55. An adjacent packet-free reload proves frame-lane admission without synthetic ingress. Both replacement VMs create a real FontString and retain European number formatting across the source process-global switch."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "status": "validated_with_scoped_p14_gates"
+}

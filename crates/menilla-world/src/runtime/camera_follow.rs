@@ -205,6 +205,16 @@ impl SourceFollow {
         self.cancel();
     }
 
+    /// Pinned631 CameraControl::new_camera: FollowRig's descriptor and sticky
+    /// mode belong to the destroyed camera; its CVar configuration does not.
+    pub(super) fn new_camera(&mut self) {
+        let config = self.config;
+        *self = Self {
+            config,
+            ..Self::default()
+        };
+    }
+
     pub(super) fn look_edge(&mut self, sticky: bool) {
         self.sticky = sticky;
         self.cancel();

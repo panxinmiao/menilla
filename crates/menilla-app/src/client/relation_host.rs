@@ -1,10 +1,10 @@
 //! Ordered field-notice delivery through the actual stock VM and source host.
 use super::{
-    HostAction, NameDebt, NativeSession, SessionFrame, WorldHost, relation_watch::RelationNotice,
+    relation_watch::RelationNotice, HostAction, NameDebt, NativeSession, SessionFrame, WorldHost,
 };
 use benilla_ui::script::{
-    ScriptValue,
     origin::{self, Origin},
+    ScriptValue,
 };
 
 pub(super) enum FieldNotice {
@@ -20,11 +20,16 @@ pub(super) enum FieldNotice {
     QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
+    /// UI_Init queued this before the frame's inbound packets and feeds.
+    UiReload(u64),
     Death(super::death::Notice),
     Field(FieldNotice),
     Reputation(super::reputation_host::ReputationNotice),
     Group(super::GroupDebt),
-    Selection { guid: u64, died: bool },
+    Selection {
+        guid: u64,
+        died: bool,
+    },
     Attack(super::AttackDebt),
     Combat(super::combat_lane::CombatNotice),
     Inventory(super::inventory::Notice),

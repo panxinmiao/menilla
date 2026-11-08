@@ -14,12 +14,12 @@
     "crates/benilla-formats/src/loose.rs": "c14870b529e64532a575cc2d1f01ae5059829c3628100b86ec2ffb91bc6af5ed"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/sound.rs": "a0646cd2a87c987236b266af574358e4a8e63f3d1033dc93e89d43b1523afc4a",
+    "crates/menilla-app/src/sound.rs": "7cfbd3269ef2a59bc6368ea5337c8358734d6a5e74747950c247513666e2fbcd",
     "crates/menilla-app/src/sound/glue.rs": "6951539f5ca2890e97b644bc3b4c2fc43c0cd0fb43ca96469657cac5ceac92e7",
     "crates/menilla-app/src/sound/glue_tests.rs": "1484d7eb846c38007a2fc69e3b5932106c665fe9bdd790ed4eca4584c5a8c919",
-    "crates/menilla-audio/src/lib.rs": "a63189c5fad4ffbdf3fb9ab264a7ed55d180ea2e043e25e1d9a6e445aa3b1afe",
-    "crates/menilla-audio/src/web_remote.rs": "88c3d247c38257cc91a3799eefb1f2563b96e34d1cb348e53ea797b31af5a1a8",
-    "crates/menilla-audio/src/tests.rs": "aa7cd19f364dc58fc88a262522d6b4524f1a4877ecefbc3d0ab946d301304e8b"
+    "crates/menilla-audio/src/lib.rs": "ab423db9acdf923fc7f5bfe7c9f178598d4e4f74469d80d15fe957d08ccfd5a8",
+    "crates/menilla-audio/src/web_remote.rs": "f26ef4484776b2fea07bd7c4b767d5befb6c792b3236e00797b5ae563dd7ea2b",
+    "crates/menilla-audio/src/tests.rs": "9e205cc57bb9b534d812080e37a3ad65f34947d0428cbdd132b30c910748bd68"
   },
   "contracts": [
     "HostAction::Glue carries PlayGlueMusic/StopGlueMusic/PlayCreditsMusic from the original Lua queue; world PlayMusic remains an independent slot.",
@@ -69,6 +69,17 @@
     "manifest": "crates/menilla-app/src/client/P13-COMBAT-DEATH-PROVENANCE.json",
     "changed_adapters": [
       "crates/menilla-app/src/sound.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/sound.rs",
+      "crates/menilla-audio/src/lib.rs",
+      "crates/menilla-audio/src/tests.rs",
+      "crates/menilla-audio/src/web_remote.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

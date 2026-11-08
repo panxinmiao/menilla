@@ -42,6 +42,15 @@ impl FollowCamera {
         // The wire handler already seats yaw; pitch and zoom remain live.
         self.collision = None;
     }
+    /// UI_Init replaces only the camera, retaining the actual world/body and
+    /// collision snapshot. `facing` is the canonical local player's wire aim.
+    pub fn reload_ui(&mut self, facing: f32) {
+        self.rig.rebuild_ui_camera(facing);
+        // The new camera's look session is empty, as is the controller's
+        // release_ui_primaries session. Keep the same followed body: forcing a
+        // subject change would seed a different first-frame follow descriptor.
+        self.look_epoch = 0;
+    }
     pub fn update(
         &mut self,
         engine: &mut Engine,

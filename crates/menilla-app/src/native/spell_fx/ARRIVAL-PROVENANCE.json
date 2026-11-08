@@ -16,10 +16,10 @@
     "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/combat_presentation.rs": "4cd1db77df52289b5dc6a3d7916528aa1d7d07b4260ce0a710c4369b36d8b9c9",
+    "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
     "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1",
-    "crates/menilla-app/src/native/spell_fx.rs": "e1760d2fe568a7db39fa405e930d662049df63e489f1dfe7f492a625b855832d",
-    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e88cfb3a92faf2cc8129f001de1092db53aba114e2084e0b17bc82e7a4543d05",
+    "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
+    "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
     "crates/menilla-world/src/effects/client.rs": "23c5d488aef77a2795e6629b17e0159f1526b41dba4c78329ef55a9303e5c075",
     "crates/menilla-world/src/effects/client/routing.rs": "973971b2dd05a5f1ab9ecce2c8ef2a3e25f802badac1c8ea9b11d6ee6f78b1a6",
     "crates/menilla-world/src/effects/client/chains.rs": "4cfd0cd8914480be30bc1abfd8d45046034ae9c8b7199a448773f679e1f864ba",
@@ -165,6 +165,16 @@
       "crates/menilla-world/src/effects/client.rs",
       "crates/menilla-world/src/effects/client/arrival_tests.rs",
       "crates/menilla-world/src/effects/client/tests.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/combat_presentation.rs",
+      "crates/menilla-app/src/native/spell_fx.rs",
+      "crates/menilla-app/src/native/spell_fx_consequences.rs"
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."

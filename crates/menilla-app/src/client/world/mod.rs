@@ -65,6 +65,18 @@ pub trait WorldHost {
     fn after_world_leave(&mut self, _ui: &mut StockUi<ClientHost>) -> bool {
         false
     }
+    /// `0x490c1b`: cancel only the active follow/Click-to-Move action before
+    /// ReloadUI's leave sweep; no world, entity or network-session teardown.
+    fn cancel_ui_move_action(&mut self, _ui: &mut StockUi<ClientHost>) {}
+    /// UI shutdown's WDB callback tail, after PLAYER_LOGOUT and saved files.
+    /// A worldport never takes this leg.
+    fn ui_shutdown(&mut self) {}
+    /// The old world frame/camera was destroyed; rebuild the camera before
+    /// the first line of the replacement live-seated FrameXML VM.
+    fn reload_ui_camera(&mut self, _facing: f32) {}
+    /// UI_Init queued its live-player cascade and releases command/pointer
+    /// metadata. The world and all actor Entities stay with their real owners.
+    fn ui_reloaded(&mut self, _ui: &mut StockUi<ClientHost>) {}
     /// Objects were destroyed and the next map manager was seated.
     fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
     fn control_frame(

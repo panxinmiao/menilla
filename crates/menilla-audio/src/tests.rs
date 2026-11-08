@@ -74,16 +74,15 @@ fn source_frequency_ratios_outside_old_slider_bounds_render_at_their_real_durati
     assert!(energy(&pcm[2000..]) < 0.00001);
     assert!(!fast.is_playing(voice));
     for rate in [0., -1., f32::NAN, f32::INFINITY] {
-        assert!(
-            fast.play(
+        assert!(fast
+            .play(
                 clip,
                 Playback {
                     playback_rate: rate,
                     ..Default::default()
                 }
             )
-            .is_err()
-        );
+            .is_err());
     }
 }
 
@@ -175,6 +174,44 @@ fn spatial_listener_pans_and_distance_attenuates_real_pcm() {
     engine.set_position(voice, [30.0, 0.0, 0.0]);
     engine.render_offline_frames(2000).unwrap();
     assert!(energy(&engine.render_offline_frames(4000).unwrap()) < 0.00001);
+}
+
+#[test]
+fn caller_owned_attenuation_preserves_spatial_pan_and_old_wire_defaults() {
+    let mut engine = engine();
+    let clip = tone(&mut engine);
+    let voice = engine
+        .play(
+            clip,
+            Playback {
+                looped: true,
+                position: Some([10., 0., 0.]),
+                min_distance: 1.,
+                max_distance: 20.,
+                spatial_attenuation: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    engine.render_offline_frames(2000).unwrap();
+    let near = engine.render_offline_frames(4000).unwrap();
+    engine.set_position_immediate(voice, [30., 0., 0.]);
+    engine.render_offline_frames(2000).unwrap();
+    let far = engine.render_offline_frames(4000).unwrap();
+    assert!(
+        (energy(&far) / energy(&near) - 1.).abs() < 0.01,
+        "host-owned curve must not receive a second backend rolloff"
+    );
+    let left: f32 = far.iter().map(|f| f[0] * f[0]).sum();
+    let right: f32 = far.iter().map(|f| f[1] * f[1]).sum();
+    assert!(right > left * 1.5, "distance-free spatial track still pans");
+    let mut old = serde_json::to_value(Playback::default()).unwrap();
+    old.as_object_mut().unwrap().remove("spatial_attenuation");
+    assert!(
+        serde_json::from_value::<Playback>(old)
+            .unwrap()
+            .spatial_attenuation
+    );
 }
 
 #[test]

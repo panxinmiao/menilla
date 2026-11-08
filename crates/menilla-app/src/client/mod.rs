@@ -50,6 +50,7 @@ mod live_service_tests;
 mod locomotion;
 mod logout;
 mod loot;
+pub(crate) mod melee_audio;
 mod merchant;
 mod merchant_host;
 #[cfg(test)]
@@ -87,6 +88,7 @@ mod selection_host;
 mod service_integration_tests;
 mod spell_facts;
 mod spell_fx_body;
+mod ui_reload;
 pub(crate) use spell_fx_body::SpellBodyState;
 pub(crate) mod spell_fx_input;
 mod spell_fx_receipts;
@@ -98,24 +100,24 @@ pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use benilla_formats::Chain;
 use benilla_protocol::{Character, SessionEnd, SessionEvent};
 use benilla_ui::script::{GlueNotice, GlueSignal, NoticeState, UiScript};
 use menilla_session::{
-    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
-    io::{NetHandles, spawn_net},
+    io::{spawn_net, NetHandles},
     pin::EnvPin,
     realm::RunModeRealm,
     world::{InboundHold, ObjectNotice, ObjectWorld},
+    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
 };
-use menilla_world::ui::{StockUi, source_text};
+use menilla_world::ui::{source_text, StockUi};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, atomic::Ordering},
+    sync::{atomic::Ordering, Arc},
     time::Duration,
 };
 
@@ -132,8 +134,8 @@ pub use reputations::ReputationDebt;
 pub use selection_click::ClickBoundary;
 pub use selection_host::SelectionBoundary;
 use state::StateStore;
-pub use world::motion::BodyMotionWorld;
 pub use world::motion::control;
+pub use world::motion::BodyMotionWorld;
 pub use world::{RetiringDriverFacts, WorldHost};
 
 /// The caller chooses the real source screen. Startup movie presentation remains
@@ -324,6 +326,7 @@ impl NativeSession {
             player_character: None,
             positions: Default::default(),
             logout: Default::default(),
+            reload_ui: Default::default(),
             death: Default::default(),
             controller: Default::default(),
             account_data: account_data.clone(),
@@ -605,6 +608,13 @@ impl NativeSession {
     }
 
     fn install_world(&mut self) -> Result<()> {
+        self.install_world_seated(None)
+    }
+
+    /// UI_Init's common load; only a real world entry establishes roster state
+    /// and binds the login's floating-text font. Reload keeps the live owner.
+    fn install_world_seated(&mut self, reload: Option<ui_reload::ReloadCarry>) -> Result<()> {
+        let reloading = reload.is_some();
         self.death_ui_init();
         let ui_clock = self.ui_clock.clone();
         if let Some(mut glue) = self.parked_glue.take() {
@@ -613,15 +623,22 @@ impl NativeSession {
         // The source seats the pending raw roster row when this VM is born.
         // A missing row seats no identity; a stale displayed Glue roster must
         // neither invent one nor prevent the actual Enter request from sending.
-        let character = self.cache_identity.pending_row().cloned();
-        let record = character
-            .as_ref()
-            .map(|row| world::record(row, &self.catalogs));
-        {
+        let (character, record) = if reloading {
+            let shared = self.shared.borrow();
+            (
+                shared.player_character.clone(),
+                shared.player_record.clone(),
+            )
+        } else {
+            let character = self.cache_identity.pending_row().cloned();
+            let record = character
+                .as_ref()
+                .map(|row| world::record(row, &self.catalogs));
             let mut shared = self.shared.borrow_mut();
             shared.player_record = record.clone();
             shared.player_character = character.clone();
-        }
+            (character, record)
+        };
         let catalogs = self.catalogs.clone();
         let shared = self.shared.clone();
         let store = self.store.clone();
@@ -654,12 +671,36 @@ impl NativeSession {
             move |script, host| {
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
-                host.seed_inventory_vm(script, false);
+                host.seed_inventory_vm(script, reloading);
+                if let Some(carry) = reload {
+                    carry.seed(script);
+                    host.seed_action_vm(script);
+                }
                 host.seed_quest_log_vm(script);
                 script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
-                if let (Some(record), Some(character)) = (&record, &character) {
+                if let Some(record) = &record {
                     script.set_player_record(record.clone());
+                }
+                let live = reloading
+                    .then(|| shared.borrow().objects.active_player())
+                    .flatten();
+                if let Some(guid) = live {
+                    let shared = shared.borrow();
+                    script.set_unit(
+                        "player",
+                        Some(world::live_state(
+                            &shared.objects,
+                            guid,
+                            &catalogs,
+                            &shared.names,
+                            None,
+                            true,
+                        )),
+                    );
+                    script.seat_player_guid(guid);
+                    script.set_player_control(shared.controller.borrow().has_full_control());
+                } else if let (Some(record), Some(character)) = (&record, &character) {
                     script.set_unit(
                         "player",
                         Some(world::roster_seat(record, character.race, &catalogs)),
@@ -773,11 +814,13 @@ impl NativeSession {
             ui.host.commit_cast_views(s);
             ui.host.inventory_copy_suffix(s);
         });
-        let font = combat_text_input::source_font(&ui.script);
-        self.shared
-            .borrow_mut()
-            .combat_presentation
-            .queue_fx_notice(combat_presentation::PresentationDebt::CombatTextFont { font });
+        if !reloading {
+            let font = combat_text_input::source_font(&ui.script);
+            self.shared
+                .borrow_mut()
+                .combat_presentation
+                .queue_fx_notice(combat_presentation::PresentationDebt::CombatTextFont { font });
+        }
         self.world_ui = Some(ui);
         self.pending_entry_load = false;
         Ok(())
@@ -908,14 +951,8 @@ impl NativeSession {
         }
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
-        self.shared.borrow_mut().names.free_store_callbacks();
-        self.death_free_store_callbacks();
-        self.shared.borrow_mut().gameobjects.free_store_callbacks();
-        self.shared.borrow_mut().quest_log.free_store_callbacks();
+        self.free_ui_store_callbacks();
         self.shared.borrow_mut().quest_log.forget_folds();
-        self.shared.borrow_mut().quest_lines.free_store_callbacks();
-        self.shared.borrow_mut().quest_share.free_store_callbacks();
-        self.shared.borrow_mut().loot.free_store_callbacks();
         // This is a character/session exit, including kept-link LoggedOut
         // (source net::session::disconnect), never a UI-only reload/worldport.
         self.shared.borrow_mut().casting_items.clear_session();
@@ -929,7 +966,6 @@ impl NativeSession {
             .clear();
         self.shared.borrow_mut().combat_presentation.clear();
         self.shared.borrow_mut().tutorials.world_leave();
-        self.shared.borrow_mut().group.free_store_callbacks();
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
@@ -1176,6 +1212,7 @@ impl NativeSession {
                 self.load_world(destination, bindings, &mut output);
             }
         }
+        self.run_pending_ui_reload(bindings, &mut output)?;
         if self.pending_entry_load
             && self.entry_cover_presented
             && self.state == ClientState::InWorld
@@ -1198,6 +1235,12 @@ impl NativeSession {
         // this batch's roster/character edges. Only metadata is copied here;
         // all object/name reads and packet callbacks remain live per packet.
         let account_identity_at_net = self.cache_identity.identity();
+        // Pinned631 net::handlers::dispatch flushes already-stamped work
+        // before its first handler (216), then again at each packet end. An
+        // empty ingress uses the later frame lane between feeds and UiTick.
+        if !news.is_empty() {
+            self.drain_ui_notices(bindings, &mut output);
+        }
         // Source SessionEdges drains raw roster metadata before the GlueMgr's
         // accepted rename applier. Even a stale list in this drain precedes that
         // GUID rename; it must not overwrite the newly accepted name afterward.
@@ -1772,39 +1815,11 @@ impl NativeSession {
                                     ui.host.combat_arrival(script);
                                     ui.host.death_arrival_ghost_here(script);
                                     ui.host.control_effects_here(script, control_output.effects);
-                                    script.open_world_enter();
-                                    ui.host.selection_call(
-                                        script,
-                                        &benilla_ui::script::ScriptCall::ClearTarget,
-                                    );
                                 },
                             );
                         });
-                        ui.script.hosted(&mut ui.host, |script| {
-                            benilla_ui::script::origin::within(
-                                benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
-                                || {
-                                    script.fire_world_enter_events();
-                                },
-                            )
-                        });
-                        ui.script.host_out(|script| {
-                            ui.host.combat_world_enter_action_bar(script);
-                            ui.host.aura_entry(script);
-                            ui.host.inventory_world_enter(script);
-                        });
-                        ui.script
-                            .hosted(&mut ui.host, |s| s.fire_world_enter_bags());
-                        self.shared.borrow_mut().quest_giver.world_enter();
-                        ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
-                        ui.script.host_out(|s| ui.host.merchant_world_enter(s));
-                        let after = bindings.after_world_enter_events(*guid, ui);
-                        ui.script.host_out(|s| ui.host.death_world_enter_here(s));
-                        ui.script.host_out(|s| {
-                            host::trigger_tutorial(s, &self.shared, tutorial::id::WELCOME);
-                            host::trigger_tutorial(s, &self.shared, tutorial::id::QUESTGIVERS);
-                        });
-                        ui.script.hosted(&mut ui.host, |s| s.close_world_enter());
+                        let after = self.run_world_enter_cascade(*guid, bindings, &mut output);
+                        let ui = self.world_ui.as_mut().expect("the cascade retains its VM");
                         ui.script.host_out(|s| ui.host.death_signal_here(s));
                         let called_off = self.shared.borrow_mut().logout.set_world(true);
                         if let Some(signal) = called_off {
@@ -1817,8 +1832,7 @@ impl NativeSession {
                                 )
                             });
                         }
-                        ui.script
-                            .host_out(|script| ui.host.combat_arrival_tail(script));
+                        ui.script.host_out(|s| ui.host.combat_arrival_tail(s));
                         self.arrived = true;
                         if !before || !after {
                             output.unbound_arrivals.push(*guid);
@@ -1934,182 +1948,17 @@ impl NativeSession {
                 self.world_ui.as_mut(),
             );
             if menilla_session::world::ends_its_packet(event) {
-                use relation_host::PacketNotice as N;
-                let mut ordered: Vec<_> = std::mem::take(&mut self.group_lane)
-                    .into_iter()
-                    .map(|debt| (debt.at, N::Group(debt)))
-                    .collect();
-                ordered.extend(
-                    std::mem::take(&mut self.selection_releases)
-                        .into_iter()
-                        .map(|(at, guid, died)| (at, N::Selection { guid, died })),
-                );
-                ordered.extend(
-                    std::mem::take(&mut self.name_lane)
-                        .into_iter()
-                        .map(|(at, n)| (at, N::Field(n))),
-                );
-                ordered.extend(
-                    std::mem::take(&mut self.reputation_lane)
-                        .into_iter()
-                        .map(|(at, n)| (at, N::Reputation(n))),
-                );
-                ordered.extend(
-                    std::mem::take(&mut self.attack_lane)
-                        .into_iter()
-                        .map(|(at, n)| (at, N::Attack(n))),
-                );
-                ordered.extend(
-                    std::mem::take(&mut self.combat_lane)
-                        .into_iter()
-                        .map(|(at, n)| (at, N::Combat(n))),
-                );
-                ordered.append(&mut self.item_lane);
-                ordered.sort_by_key(|(at, _)| *at);
-                for (at, debt) in ordered {
-                    if let Some(ui) = &mut self.world_ui {
-                        ui.script
-                            .host_out(|script| ui.host.replay_cooldowns(script, Some(at)));
-                        ui.script
-                            .host_out(|script| ui.host.signal_loot_until(script, Some(at)));
-                        ui.script
-                            .host_out(|script| ui.host.sign_quest_log_until(script, Some(at)));
-                    }
-                    benilla_ui::script::origin::within(
-                        benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
-                        || match debt {
-                            N::QuestGiver(event) => {
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script.host_out(|s| {
-                                        ui.host.quest_giver_event_here(s, &event);
-                                    });
-                                } else {
-                                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
-                                        .quest_giver_event_without_vm(&event);
-                                }
-                            }
-                            N::Combat(n) => self.deliver_combat_notice(n),
-                            N::Merchant(n) => {
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script
-                                        .host_out(|s| ui.host.deliver_merchant_notice(s, n));
-                                } else {
-                                    match n {
-                                        merchant::Notice::Open { vendor, items } => {
-                                            ClientHost::new(
-                                                self.shared.clone(),
-                                                self.catalogs.clone(),
-                                            )
-                                            .merchant_open_without_vm(vendor, items)
-                                        }
-                                        merchant::Notice::Unlock(guid) => {
-                                            self.shared.borrow_mut().inventory.locks.remove(&guid);
-                                        }
-                                        merchant::Notice::Bought { entry, count } => {
-                                            ClientHost::new(
-                                                self.shared.clone(),
-                                                self.catalogs.clone(),
-                                            )
-                                            .quest_item_bought_without_vm(entry, count);
-                                        }
-                                        _ => {}
-                                    }
-                                }
-                            }
-                            N::Gossip(event) => {
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script.host_out(|s| {
-                                        ui.host.gossip_event_here(s, &event);
-                                    });
-                                } else {
-                                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
-                                        .gossip_event_without_vm(&event);
-                                }
-                            }
-                            N::Inventory(n) => {
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script.host_out(|script| {
-                                        ui.host.deliver_inventory_notice(script, n)
-                                    });
-                                }
-                            }
-                            N::Death(n) => self.deliver_death_notice(n),
-                            N::LootEvent(event) => {
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script.host_out(|script| {
-                                        ui.host.loot_event_here(script, &event);
-                                    });
-                                } else {
-                                    ClientHost::new(self.shared.clone(), self.catalogs.clone())
-                                        .loot_event_without_vm(&event);
-                                }
-                            }
-                            N::Group(debt) => {
-                                if let GroupEffect::Deselect { guid } = debt.effect {
-                                    if let Some(ui) = &mut self.world_ui {
-                                        ui.script.host_out(|script| {
-                                            ui.host.teardown_selection(script, guid)
-                                        });
-                                    }
-                                } else {
-                                    self.deliver_group_debt(debt, bindings, &mut output);
-                                }
-                            }
-                            N::Selection { guid, died } => {
-                                if died {
-                                    let mut shared = self.shared.borrow_mut();
-                                    shared.attack.died(guid);
-                                    shared.actions.push(HostAction::SelectionBoundary(
-                                        SelectionBoundary::DiedBeforeSelection { guid },
-                                    ));
-                                }
-                                if let Some(ui) = &mut self.world_ui {
-                                    ui.script.host_out(|script| {
-                                        if died {
-                                            ui.host.died_selection(script, guid)
-                                        } else {
-                                            ui.host.teardown_selection(script, guid)
-                                        }
-                                    });
-                                }
-                            }
-                            N::Field(n) => self.deliver_field_notice(n, bindings, &mut output),
-                            N::Reputation(n) => self.deliver_reputation_notice(n),
-                            N::Attack(debt) => {
-                                if let (AttackDebt::CombatEdge(engaged), Some(ui)) =
-                                    (&debt, &mut self.world_ui)
-                                {
-                                    ui.script.hosted(&mut ui.host, |s| {
-                                        s.fire_event(
-                                            if *engaged {
-                                                "PLAYER_ENTER_COMBAT"
-                                            } else {
-                                                "PLAYER_LEAVE_COMBAT"
-                                            },
-                                            vec![],
-                                        )
-                                    });
-                                } else {
-                                    self.shared
-                                        .borrow_mut()
-                                        .actions
-                                        .push(HostAction::Attack(debt));
-                                }
-                            }
-                        },
-                    );
-                }
-                if let Some(ui) = &mut self.world_ui {
-                    ui.script
-                        .host_out(|script| ui.host.replay_cooldowns(script, None));
-                    ui.script
-                        .host_out(|script| ui.host.signal_loot_until(script, None));
-                    ui.script
-                        .host_out(|script| ui.host.sign_quest_log_until(script, None));
-                } else {
-                    self.shared.borrow_mut().quest_log.drop_events();
-                }
+                self.drain_ui_notices(bindings, &mut output);
             }
+        }
+        // A reload's arrival is on the same notice lane even with no inbound
+        // packet this frame. It never needs a synthetic packet to reach UiDrain.
+        if self
+            .item_lane
+            .iter()
+            .any(|(_, notice)| matches!(notice, relation_host::PacketNotice::UiReload(_)))
+        {
+            self.drain_ui_notices(bindings, &mut output);
         }
         self.flush_idle_portrait_updates(bindings, &mut output);
         // Source game_time::tick_game_time follows net ingress in WorldStage::Net,

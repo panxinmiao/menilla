@@ -10,6 +10,7 @@ pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
 mod combat;
 mod lifecycle;
+mod melee_audio;
 mod model_events;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub use lifecycle::{ActorEntity, RetiredActorFrame};

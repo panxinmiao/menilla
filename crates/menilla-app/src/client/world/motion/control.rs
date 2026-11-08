@@ -3,23 +3,22 @@
 //! from ObjectWorld before every step and committed there exactly once.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
-    BodyMotionWorld,
     wire::{self, KnockAck, ModeAck, SpeedAck, WirePose, WireState},
+    BodyMotionWorld,
 };
 use benilla_protocol::{MoveMode, SessionEvent, TransportPose};
 use benilla_ui::script::{BindingInput, FiredInput, HeldInput};
 use crossbeam_channel::Sender;
 use menilla_movement::{
-    Vec3,
     mover::{self, MoverState},
-    swim,
+    swim, Vec3,
 };
 use menilla_session::{
-    ClientCommand,
     world::{
+        motion::{move_flags as f, AnimationMotion, ObjectPose, TransportRider},
         ObjectNotice, ObjectWorld,
-        motion::{AnimationMotion, ObjectPose, TransportRider, move_flags as f},
     },
+    ClientCommand,
 };
 use std::time::Duration;
 mod look;
@@ -432,6 +431,19 @@ impl SelfController {
     /// preferred path because they retain actual press-time binding latches.
     pub fn release_held(&mut self) {
         self.inputs.held.clear();
+    }
+    /// UI shutdown replaces the mouse-command VM/camera, then `0x49093c`
+    /// releases the two binding primaries and their look session. Movement keys,
+    /// autorun, the current mover and the packet emitter are engine state.
+    pub(crate) fn release_ui_primaries(&mut self) {
+        self.inputs.held.retain(|input| {
+            !matches!(
+                input,
+                HeldInput::TurnOrAction | HeldInput::CameraOrSelectOrMove
+            )
+        });
+        self.look = look::LookSession::default();
+        self.both_handoff = false;
     }
     pub fn arrival(&mut self, guid: u64) -> ControlOutput {
         let mut out = ControlOutput {

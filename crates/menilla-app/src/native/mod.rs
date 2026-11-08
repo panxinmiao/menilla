@@ -3,10 +3,13 @@ mod camera;
 mod combat_fx;
 mod combat_text;
 mod cover;
+mod creature_audio;
 mod death_loot;
 mod hard_landing;
+mod melee_audio;
 mod model_events;
 mod objects;
+mod packet_audio;
 mod pointer;
 mod portraits;
 mod quest_markers;
@@ -15,18 +18,18 @@ mod spell_fx_consequences;
 mod unit_fx;
 
 use crate::{
-    AppExit, BuildId,
     client::{
-        ClientState, Environment, NativeSession, NativeSessionOptions, PolicyExit,
-        glue_scene::GlueSceneRenderer,
+        glue_scene::GlueSceneRenderer, ClientState, Environment, NativeSession,
+        NativeSessionOptions, PolicyExit,
     },
     sound::ViewerAudio,
+    AppExit, BuildId,
 };
-use anyhow::{Context, Result, bail};
+use anyhow::{bail, Context, Result};
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_protocol::SessionEvent;
 use clap::Parser;
-use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::ClipboardRequest};
+use menilla_world::{presentation::SourceGammaPresentation, ui::ClipboardRequest, WorldView};
 use myth::{assets::SceneHandle, prelude::*, renderer::graph::core::HookStage};
 use std::{
     any::Any,
@@ -232,6 +235,8 @@ struct Client {
     death_loot: death_loot::DeathLoot,
     hard_landings: hard_landing::HardLandings,
     model_events: model_events::ModelEvents,
+    melee_audio: melee_audio::MeleeAudioBindings,
+    packet_audio: packet_audio::PacketAudio,
     motion: Option<crate::client::BodyMotionWorld>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
@@ -256,7 +261,6 @@ struct Client {
     unbound_group: usize,
     unbound_actions: usize,
     unbound_melee_floating: u64,
-    unbound_melee_sound: u64,
     unbound_departures: usize,
     was_focused: bool,
     virtual_elapsed: Duration,
@@ -297,6 +301,7 @@ impl Client {
         let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
         let hard_landings = hard_landing::HardLandings::new(&mut chain);
         let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
+        let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
         Ok(Self {
             session,
             glue,
@@ -315,6 +320,8 @@ impl Client {
             death_loot: Default::default(),
             hard_landings,
             model_events,
+            melee_audio,
+            packet_audio: Default::default(),
             motion: None,
             camera: Default::default(),
             picking: Default::default(),
@@ -338,7 +345,6 @@ impl Client {
             unbound_group: 0,
             unbound_actions: 0,
             unbound_melee_floating: 0,
-            unbound_melee_sound: 0,
             unbound_departures: 0,
             was_focused: false,
             virtual_elapsed: Duration::ZERO,
@@ -353,12 +359,34 @@ impl Client {
         late: bool,
     ) -> bool {
         use crate::client::spell_fx_input::PresentationDebt as D;
+        if let D::RetiringCombat {
+            unit,
+            allocation,
+            hold_spell,
+            ..
+        } = debt
+        {
+            // The same receipt owns the profession hold after GUID unindexing.
+            if let Some(owner) = self.spell_fx.bound(menilla_world::effects::client::Owner {
+                guid: *unit,
+                allocation: *allocation,
+            }) {
+                self.model_events.retain_creature_hold(owner, *hold_spell);
+            }
+        }
+        if self.melee_audio.action(debt) {
+            return true;
+        }
         match debt {
             D::WorldFxCut { at } => {
                 // This is the original object-manager cut in the same FIFO as
                 // starts and text receipts, not the later blocking scene load.
                 self.spell_fx.clear();
                 self.model_events.clear();
+                self.melee_audio.clear();
+                // PacketAudio is already cut synchronously by world_loaded;
+                // destination packets may follow the same header in this FIFO.
+                self.audio.source_clear_units();
                 // Landing receipts were cut synchronously in world_loaded.
                 // This delayed FIFO may already have destination-world edges.
                 self.spell_consequences.world_cut(&mut self.audio);
@@ -406,6 +434,7 @@ impl Client {
         self.combat_fx.begin_frame();
         self.combat_text.begin_frame(dt);
         let update_started = Instant::now();
+        self.audio.source_world_hold(self.cover.active);
         self.profile.record("frame_interval", real_delta);
         self.virtual_elapsed += Duration::from_secs_f32(dt);
         self.virtual_delta = dt;
@@ -500,6 +529,10 @@ impl Client {
                 retiring: &mut self.retiring_motions,
                 portraits: &mut self.portraits,
                 death_loot: &mut self.death_loot,
+                camera: &mut self.camera,
+                spell_consequences: &mut self.spell_consequences,
+                pointer: &mut self.pointer,
+                packet_audio: &mut self.packet_audio,
                 hard_landings: &mut self.hard_landings,
                 motion: self.motion.as_ref(),
                 errors: &mut self.errors,
@@ -555,8 +588,11 @@ impl Client {
         if let Some(ui) = self.session.active_ui_mut() {
             self.audio.sync_source_cvars(&ui.script, focused);
         }
+        self.audio.source_world_hold(
+            self.cover.active || self.loading.is_some() || !frame.world_loads.is_empty(),
+        );
         for action in frame.actions {
-            use crate::client::{HostAction, control::ControlEffect};
+            use crate::client::{control::ControlEffect, HostAction};
             match action {
                 HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
                 HostAction::Glue(request) if self.audio.glue_request(&request) => {}
@@ -641,6 +677,9 @@ impl Client {
                     self.death_loot.clear();
                     self.hard_landings.clear();
                     self.model_events.clear();
+                    self.melee_audio.clear();
+                    self.packet_audio.clear();
+                    self.audio.source_clear_units();
                     self.motion = None;
                     self.camera = Default::default();
                     self.item_asks.clear();
@@ -818,6 +857,8 @@ impl Client {
             for actor in world.client_actor_entities() {
                 for event in world.drain_client_actor_entity_model_markers(actor.entity) {
                     if let Some(owner) = actor.owner {
+                        self.melee_audio
+                            .animation(owner.at_entity(actor.entity), &event);
                         self.death_loot
                             .marker(owner.at_entity(actor.entity), &event);
                     }
@@ -978,7 +1019,33 @@ impl Client {
                 }
             }
             let (eye, rotation) = world.camera_pose();
-            self.audio.set_listener(eye.to_array(), rotation.to_array());
+            let character = {
+                let objects = self.session.objects();
+                objects
+                    .mover()
+                    .or(objects.active_player())
+                    .and_then(|guid| {
+                        let record = objects.object(guid)?;
+                        let pose = record.pose()?;
+                        let facing = self.session.actor_facing_frame(guid)?;
+                        Some(menilla_world::sound::host::CharacterListener {
+                            feet: menilla_assets::wow_to_myth(pose.position)
+                                - menilla_assets::wow_to_myth(world.origin_wow()),
+                            facing: pose.orientation,
+                            height: Some(world.client_audio_head_height(guid)),
+                            active: objects.active_player().is_some(),
+                            detached: !facing.embodied,
+                        })
+                    })
+            };
+            self.audio.source_listener(
+                character,
+                menilla_world::sound::host::ListenerPose {
+                    position: eye,
+                    rotation,
+                },
+                false,
+            );
             let player_pose = {
                 let objects = self.session.objects();
                 objects
@@ -1012,6 +1079,7 @@ impl Client {
             .and_then(|s| s.glue_standing_guid())
             .and_then(|guid| self.session.manager.get().roster_character(guid).cloned());
         self.glue.update(engine, script, standing.as_ref(), dt)?;
+        self.audio.source_world_hold(self.cover.active);
         if let Some(ui) = self.session.active_ui_mut() {
             self.audio.sync_source_cvars(&ui.script, focused);
             for request in ui.take_sounds() {
@@ -1032,6 +1100,12 @@ impl Client {
         Ok(())
     }
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
+        self.audio.source_world_hold(self.cover.active);
+        if self.cover.active {
+            self.model_events.discard_held_events();
+            self.melee_audio.discard_held_events();
+            self.packet_audio.clear();
+        }
         if let Some(started) = self.engine_update_started.take() {
             self.profile.record("engine_update", started.elapsed());
         }
@@ -1063,9 +1137,8 @@ impl Client {
                     combat_fx::CombatFxBoundary::FloatingText(receipt) => {
                         self.combat_text.melee(world, &self.session, &receipt);
                     }
-                    combat_fx::CombatFxBoundary::MeleeSound(_) => {
-                        self.unbound_melee_sound += 1;
-                        self.unbound_actions += 1;
+                    combat_fx::CombatFxBoundary::MeleeSound(receipt) => {
+                        self.melee_audio.impact(receipt);
                     }
                 }
             }
@@ -1077,12 +1150,24 @@ impl Client {
                 self.virtual_delta,
                 self.virtual_elapsed.as_secs_f64(),
             )?;
+            self.packet_audio.frame(engine, world, &mut self.audio)?;
+            for event in self.packet_audio.take_creature() {
+                self.model_events.queue_creature(event);
+            }
+            self.melee_audio.frame(
+                engine,
+                world,
+                &self.session,
+                self.model_events.voices(),
+                &mut self.audio,
+            )?;
             self.model_events.frame(
                 engine,
                 world,
                 &self.session,
                 &mut self.audio,
                 &mut self.spell_consequences,
+                self.virtual_elapsed.as_secs_f64(),
             )?;
             self.spell_consequences.frame(
                 engine,
@@ -1222,6 +1307,27 @@ impl Client {
         }
         self.profile
             .record("client_render", render_started.elapsed());
+        let positions = self
+            .world
+            .as_ref()
+            .map(|world| {
+                world
+                    .client_actor_entities()
+                    .into_iter()
+                    .filter_map(|actor| {
+                        let transform = world.client_actor_entity_world(engine, actor.entity)?;
+                        Some((
+                            crate::sound::source_channels::SourceSoundOwner {
+                                scene: world.client_actor_scene_handle(),
+                                entity: actor.entity,
+                            },
+                            transform.translation.to_array(),
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.audio.source_pump(&positions);
         self.profile
             .counter("framebuffer_width", u64::from(engine.size().0));
         self.profile
@@ -1237,6 +1343,9 @@ impl Client {
             "death_loot":self.death_loot.diagnostics(),
             "hard_landings":self.hard_landings.diagnostics(),
             "model_events":self.model_events.diagnostics(),
+            "melee_audio":self.melee_audio.diagnostics(),
+            "packet_audio":self.packet_audio.diagnostics(),
+            "source_channels":self.audio.source_channels_diagnostics(),
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
             "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
             "spell_fx":self.spell_fx.diagnostics(),
@@ -1244,7 +1353,6 @@ impl Client {
             "spell_consequences":self.spell_consequences.diagnostics(),
             "combat_fx":self.combat_fx.diagnostics(),"unbound_melee_floating":self.unbound_melee_floating,
             "combat_text":self.combat_text.diagnostics(),
-            "unbound_melee_sound":self.unbound_melee_sound,
             "collision":self.world.as_ref().map(|world| {
                 let stats=world.client_collision_stats();
                 serde_json::json!({"static_epoch":world.client_static_collision_revision(),

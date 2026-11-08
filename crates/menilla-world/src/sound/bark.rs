@@ -1,4 +1,4 @@
-//! Fixed sound/creature.rs unit voice slot, separate from combat bus budgets.
+//! Pinned631 sound/creature.rs unit voice slot, separate from combat bus budgets.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BarkSounds {
@@ -16,7 +16,7 @@ impl BarkSounds {
             death: v.death,
         }
     }
-    fn kit(self, state: u8) -> u32 {
+    pub fn kit(self, state: u8) -> u32 {
         match state {
             0 => self.aggro,
             1 => self.pet_order,

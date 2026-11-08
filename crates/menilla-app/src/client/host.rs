@@ -2,12 +2,12 @@
 use std::{cell::RefCell, rc::Rc};
 
 use benilla_ui::script::{CallHost, CallTail, ScriptCall, UiScript};
-use menilla_world::ui::{UiHost, nameplates::SourceHostState};
+use menilla_world::ui::{nameplates::SourceHostState, UiHost};
 
 use super::{
-    ClientCatalogs,
     cvars::{CvarChanged, Cvars},
     realmlist::Realmlist,
+    ClientCatalogs,
 };
 
 /// Work that requires the application's actual engine/subsystem owner.
@@ -53,6 +53,7 @@ pub(super) struct SharedState {
     pub player_character: Option<benilla_protocol::Character>,
     pub positions: super::world::battlefield::PositionsPoll,
     pub logout: super::logout::Logout,
+    pub reload_ui: super::ui_reload::ReloadUiPending,
     pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
     pub account_data: Rc<RefCell<super::account_data::AccountData>>,
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
@@ -262,6 +263,9 @@ impl ClientHost {
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
         self.inventory_sync_locks(script);
+        if self.ui_reload_call(&call) {
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::Death(action) = &call {
             return Some(
                 self.death_call(script, *action)

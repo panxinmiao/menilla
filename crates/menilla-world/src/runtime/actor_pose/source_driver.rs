@@ -25,6 +25,7 @@ pub(super) struct SourceState {
     ranged: bool,
     audio: Vec<CastAnimationEvent>,
     sounds: Vec<CastAnimationEvent>,
+    vocals: Vec<CastAnimationEvent>,
     footsteps: Vec<CastAnimationEvent>,
     footplants: Vec<CastAnimationEvent>,
     model_shakes: Vec<CastAnimationEvent>,
@@ -88,6 +89,7 @@ impl ActorPoseHandle {
             ranged: self.source.clips.contains_key("ranged"),
             audio: vec![],
             sounds: vec![],
+            vocals: vec![],
             footsteps: vec![],
             footplants: vec![],
             model_shakes: vec![],
@@ -189,6 +191,9 @@ impl SourceState {
     }
     pub(super) fn drain_footsteps(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.footsteps)
+    }
+    pub(super) fn drain_vocals(&mut self) -> Vec<CastAnimationEvent> {
+        std::mem::take(&mut self.vocals)
     }
     pub(super) fn drain_sounds(&mut self) -> Vec<CastAnimationEvent> {
         std::mem::take(&mut self.sounds)
@@ -460,6 +465,28 @@ impl ActorPoseHandle {
                 // below must not swallow it or steal another reader's keys.
                 source.model_markers.extend(markers.iter().cloned());
                 source.melee_markers.extend(markers.iter().cloned());
+                // Every unit vocal arm is an independent AnimSoundEvent reader,
+                // including keys on a dead body and without an accepted attack.
+                source.vocals.extend(
+                    markers
+                        .iter()
+                        .filter(|e| {
+                            matches!(
+                                &e.ident,
+                                b"$CSD"
+                                    | b"$ESD"
+                                    | b"$TRD"
+                                    | b"$FD1"
+                                    | b"$FD2"
+                                    | b"$FD3"
+                                    | b"$FD4"
+                                    | b"$FDX"
+                                    | b"$WNG"
+                                    | b"$WGG"
+                            )
+                        })
+                        .cloned(),
+                );
                 source.sounds.extend(
                     markers
                         .iter()

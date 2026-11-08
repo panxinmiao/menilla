@@ -1,7 +1,7 @@
 //! WASM Worker entrypoints. They deliberately use the existing offline Kira
 //! backend, so every bus, spatial track, fade and pause keeps desktop semantics.
 use crate::{
-    web_remote::{Command, probe_audio},
+    web_remote::{probe_audio, Command},
     *,
 };
 use std::{
@@ -217,6 +217,19 @@ pub fn audio_worker_command(command_json: String) -> Result<(), JsValue> {
             Command::Position { voice, position } => {
                 if let Some(v) = state.voices.get(&voice) {
                     state.engine.set_position(v.local, position);
+                }
+                for pending in state
+                    .pending
+                    .values_mut()
+                    .flatten()
+                    .filter(|p| p.voice == voice)
+                {
+                    pending.playback.position = Some(position);
+                }
+            }
+            Command::PositionImmediate { voice, position } => {
+                if let Some(v) = state.voices.get(&voice) {
+                    state.engine.set_position_immediate(v.local, position);
                 }
                 for pending in state
                     .pending

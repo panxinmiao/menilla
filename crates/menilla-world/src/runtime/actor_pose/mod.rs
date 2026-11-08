@@ -9,17 +9,17 @@
 //! Transitions retain the pinned Bevy
 //! greedy weight semantics, including redistribution on interrupted fades.
 pub mod offworld;
-use anyhow::{Context, Result, ensure};
+use anyhow::{ensure, Context, Result};
 use benilla_formats::{
-    GlobalSeqBone, ModelAnimation, Skeleton, parse_m2_animations, parse_m2_global_sequence_bones,
-    parse_m2_skeleton,
+    parse_m2_animations, parse_m2_global_sequence_bones, parse_m2_skeleton, GlobalSeqBone,
+    ModelAnimation, Skeleton,
 };
 use myth::{
     prelude::*,
     resources::Input,
     scene::{BehaviorMetadata, BehaviorOwner, BehaviorPhase},
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
@@ -803,8 +803,17 @@ impl ActorPoseHandle {
             .map_or_else(Vec::new, |source| source.drain_footsteps())
     }
 
-    /// Independent drain of source $SND/$DSO/$DSL/$DSE from the same base/overlay
-    /// crossings. Cast, footstep, melee and missile consumers keep their queues.
+    /// Independent CSD/ESD/TRD/FD/wing vocal drain from the same source tracks.
+    /// This reader does not consume model, combat, footstep or missile queues.
+    pub fn drain_vocal_events(&self) -> Vec<CastAnimationEvent> {
+        self.state
+            .lock()
+            .expect("actor pose state poisoned")
+            .source_driver
+            .as_mut()
+            .map_or_else(Vec::new, |source| source.drain_vocals())
+    }
+    /// Independent SND/DSO/DSL/DSE drain from the same base/overlay crossings.
     pub fn drain_sound_events(&self) -> Vec<CastAnimationEvent> {
         self.state
             .lock()

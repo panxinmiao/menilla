@@ -257,6 +257,28 @@ impl CameraRig {
     pub fn reset_source_follow(&mut self) {
         self.source_follow.reset();
     }
+    /// Pinned631 player/camera_saved.rs::rebuild_camera (`0x481b4e` ->
+    /// `0x50c0e0`): saved zoom/pitch targets become the new camera's live pose,
+    /// yaw comes from Player::facing (the raw aim, never a rendered body offset),
+    /// and the camera's own return/height/bias/tilt/bob channels start afresh.
+    ///
+    /// This backend has no saved-view pitch blend, scope or view-axis owner;
+    /// its unblended pitch is already the stored target. CVar settings and the
+    /// last seat's clipping/fade result are not rewritten by the source helper.
+    pub fn rebuild_ui_camera(&mut self, facing: f32) {
+        if facing.is_finite() {
+            self.yaw = facing;
+        }
+        self.distance = self.target_distance;
+        self.collision_distance = self.target_distance;
+        self.source_follow.new_camera();
+        self.follow_input = CameraFollowInput::default();
+        self.pivot = PivotGlide::default();
+        self.smart_pivot = SmartPivot::default();
+        self.terrain_tilt = TerrainTilt::default();
+        self.head_bob = HeadBob::default();
+        self.subject.scoped = false;
+    }
     /// A real source freelook entry/leave stops the existing yaw/bias flights.
     /// Native applies this once for each changed controller camera-mode epoch.
     pub fn apply_source_look_edge(&mut self, sticky: bool) {

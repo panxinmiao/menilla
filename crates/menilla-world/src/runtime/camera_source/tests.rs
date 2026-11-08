@@ -72,3 +72,71 @@ fn independent_source_camera_channels_and_seat_match_810_updates() {
     }
     assert_eq!(count, 810);
 }
+
+/// The pinned631 camera_saved reload contract: restore the saved target arm,
+/// remove the old orbit offset, and build fresh height/follow channels while
+/// retaining the user's actual pitch and source CVar interpretation.
+#[test]
+fn ui_reload_rebuilds_at_saved_targets_and_the_same_raw_player_aim() {
+    let mut rig = CameraRig::default();
+    rig.sync_cvars(&|key| {
+        match key {
+            "cameraYawMoveSpeed" => Some("240"),
+            "cameraDistanceMax" => Some("30"),
+            "cameraDistanceMaxFactor" => Some("1.5"),
+            "cameraSmoothStyle" => Some("2"),
+            "cameraYawSmoothSpeed" => Some("220"),
+            _ => None,
+        }
+        .map(str::to_owned)
+    });
+    rig.yaw = 1.5;
+    rig.pitch = 0.25;
+    rig.distance = 3.;
+    rig.target_distance = 8.;
+    rig.collision_distance = 2.;
+    rig.pivot.advance(Some(1.), 0.);
+    rig.pivot.advance(Some(3.), 0.05);
+    // Real look mode's sticky latch must die with the camera, rather than
+    // surviving a generic reset_source_follow's flight cancellation.
+    rig.apply_source_look_edge(true);
+    let travel = rig.click_travel([2., 3.]);
+    rig.rebuild_ui_camera(0.5);
+    assert_eq!((rig.yaw, rig.pitch), (0.5, 0.25));
+    assert_eq!(
+        (rig.distance, rig.target_distance, rig.collision_distance),
+        (8., 8., 8.)
+    );
+    assert_eq!(rig.click_travel([2., 3.]), travel);
+    assert_eq!(rig.zoom_limit, 45.);
+    // New pivot height snaps to the actual subject on its first seat; the old
+    // camera's in-flight 1->3 interpolation must not move the new world frame.
+    let subject = CameraSubject {
+        feet: Vec3::ZERO,
+        pivot_height: Some(2.5),
+        movement: SubjectState::default(),
+        nearclip: 0.1,
+        surface_y: None,
+    };
+    rig.set_follow_input(CameraFollowInput {
+        facing: 0.5,
+        enabled: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        rig.update_subject(subject, 0., &EmptyCollision).pivot.y,
+        2.5
+    );
+    // A new movement edge can arm source yaw return after reload. The old
+    // sticky latch would prevent this, and a settings reset would use 180deg/s.
+    rig.yaw = 1.5;
+    rig.set_follow_input(CameraFollowInput {
+        facing: 0.5,
+        command: follow_command::FORWARD,
+        enabled: true,
+        ..Default::default()
+    });
+    rig.update_subject(subject, 0.2, &EmptyCollision);
+    assert!(rig.yaw < 1.5);
+    assert_eq!(rig.source_follow.stats()["yaw_speed_degrees"], 220.);
+}

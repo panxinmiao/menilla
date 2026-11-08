@@ -58,7 +58,7 @@
     "crates/menilla-app/src/client/gameobjects/tests.rs": "9671f0e5803498bd84b5e1f4f56d7bbe27d78ddb0d7a62507fa74929ca2410d7",
     "crates/menilla-app/src/client/gossip.rs": "f999026ccda63f8239a965054696cdd5fa666173eb1761e28e9b012937c46a9b",
     "crates/menilla-app/src/client/gossip_host.rs": "263c95e37ce4a4f355d5c0bf530716ac2f473cb4ade05042cdd1c2fa35d66e5d",
-    "crates/menilla-app/src/client/host.rs": "bcc98d0d67fbb16bc90144694d205bc63e98666124b4b8a713b02a9714587a6d",
+    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
     "crates/menilla-app/src/client/interaction_host.rs": "9fadc85d2693777f1130851dfff04f8aa9c49a7540e39108ded9adda0daee65d",
     "crates/menilla-app/src/client/inventory_host.rs": "0877f4a604c064b0c6355b9ccdb0f8a2baf12eaf2476843e6f7086384813e6ae",
     "crates/menilla-app/src/client/inventory_integration_tests.rs": "12bb790a7730e5f73a47cd6ef53eb0a0b5775a321ad7f764956727d6a751eaf8",
@@ -74,10 +74,10 @@
     "crates/menilla-app/src/client/merchant/tests.rs": "ead246bbc03eea00407397e4143c44afee83a4087ffeb192398c73fdab48ffe9",
     "crates/menilla-app/src/client/merchant_host.rs": "c87e67bb1ee3b2cd7532f7bca6edf71547dadc73c53813549c934b5efa8c5cf4",
     "crates/menilla-app/src/client/merchant_integration_tests.rs": "e4cc8091b0303c747bd1a9fe43c3a8e28b7a77abef831b609f3c1d3477a739fa",
-    "crates/menilla-app/src/client/mod.rs": "9bc4c96f789e79b2c967c8422cdccbea3060174eb44fc74e41abe2316b8a07b4",
+    "crates/menilla-app/src/client/mod.rs": "5c6abd4537157064ef06d54792c582990616adc9cd1219d57425de08d7784f77",
     "crates/menilla-app/src/client/npc_session.rs": "7148969b01a3b3f37400a6922bf586bb7ad15f04223d16cb0b34ca43f6c73444",
     "crates/menilla-app/src/client/npc_text.rs": "08f5a76436a67c470bcb1878b99af9f57ea678d0db1ef6eba12f02e05d01a060",
-    "crates/menilla-app/src/client/relation_host.rs": "305362a63f34c0c80047dab11f94a695e3e4e6e378fc31b1fbb8c18f968b918c",
+    "crates/menilla-app/src/client/relation_host.rs": "c9122696146aede06fe49bf8e497eb76c6fd7261625ebdcbd4dc6c7056b740d0",
     "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
     "crates/menilla-app/src/client/service_integration_tests.rs": "d74f8ef3d92b8276b2e2a52c4f3def19eaabed812e1b58b871203cef8d7285cf",
     "crates/menilla-app/src/client/spell_host.rs": "ad05757a860acff568a698a5cedac639f942d4c49b4efea5929966c2b10fce20",
@@ -182,6 +182,16 @@
       "crates/menilla-app/src/client/combat_lane.rs",
       "crates/menilla-app/src/client/host.rs",
       "crates/menilla-app/src/client/interaction_host.rs",
+      "crates/menilla-app/src/client/mod.rs",
+      "crates/menilla-app/src/client/relation_host.rs"
+    ],
+    "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
+    "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "p14_composition_delta": {
+    "manifest": "crates/menilla-app/src/client/P14-SOUND-RELOAD-PROVENANCE.json",
+    "changed_adapters": [
+      "crates/menilla-app/src/client/host.rs",
       "crates/menilla-app/src/client/mod.rs",
       "crates/menilla-app/src/client/relation_host.rs"
     ],

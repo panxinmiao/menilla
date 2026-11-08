@@ -1,6 +1,6 @@
 //! Read-only actual-Entity model event facts; no GUID rebinding or event clock.
 use super::*;
-use crate::{WorldView, runtime::actor_pose::CastAnimationEvent};
+use crate::{runtime::actor_pose::CastAnimationEvent, WorldView};
 
 #[derive(Clone, Debug)]
 pub struct ActorModelFrame {
@@ -16,6 +16,7 @@ pub struct ActorModelFrame {
 #[derive(Default)]
 pub struct ActorModelAudioEvents {
     pub sounds: Vec<CastAnimationEvent>,
+    pub vocals: Vec<CastAnimationEvent>,
     pub footsteps: Vec<CastAnimationEvent>,
     pub shakes: Vec<CastAnimationEvent>,
 }
@@ -104,6 +105,7 @@ impl WorldView {
         };
         ActorModelAudioEvents {
             sounds: pose.drain_sound_events(),
+            vocals: pose.drain_vocal_events(),
             footsteps: pose.drain_footstep_events(),
             shakes: pose.drain_model_shake_events(),
         }

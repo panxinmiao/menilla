@@ -48,11 +48,14 @@ impl ViewerAudio {
         result
     }
     pub fn clear_model_sounds(&mut self) {
-        for emitter in self.models.emitters.values() {
-            if let Some((_, voice, _)) = emitter.voice {
-                self.engine
-                    .stop_voice_fade(voice, Duration::from_millis(15));
-            }
+        let voices: Vec<_> = self
+            .models
+            .emitters
+            .values()
+            .filter_map(|emitter| emitter.voice.map(|(_, voice, _)| voice))
+            .collect();
+        for voice in voices {
+            self.source_stop_voice(voice, Duration::from_millis(15));
         }
         self.models.emitters.clear();
         self.models.runtime = Default::default();
@@ -80,16 +83,20 @@ impl Output for ViewerAudio {
         .map(|_| ())
     }
     fn cull(&mut self, listener: Vec3) {
+        let mut stopped = Vec::new();
         for emitter in self.models.emitters.values_mut() {
             if let Some((kit, voice, _)) = emitter.voice {
                 if self.catalog.get(kit).is_some_and(|k| {
                     k.distance_cutoff > 0.
                         && emitter.position.distance_squared(listener) >= k.distance_cutoff.powi(2)
                 }) {
-                    self.engine.stop_voice(voice);
+                    stopped.push(voice);
                     emitter.voice = None;
                 }
             }
+        }
+        for voice in stopped {
+            self.source_stop_voice(voice, Duration::from_millis(15));
         }
     }
     fn available(&self) -> bool {
@@ -116,13 +123,17 @@ impl Output for ViewerAudio {
         id
     }
     fn reposition(&mut self, id: u64, position: Vec3) {
+        let mut moved = None;
         if let Some(e) = self.models.emitters.get_mut(&id) {
             if e.position != position {
                 e.position = position;
                 if let Some((_, voice, _)) = e.voice {
-                    self.engine.set_position(voice, position.to_array());
+                    moved = Some(voice);
                 }
             }
+        }
+        if let Some(voice) = moved {
+            self.source_set_position(voice, position.to_array());
         }
     }
     fn playing(&self, id: u64, kit: u32) -> bool {
@@ -135,15 +146,15 @@ impl Output for ViewerAudio {
     fn gain(&mut self, id: u64, kit: u32, gain: f32) {
         if let Some((k, voice, base)) = self.models.emitters.get(&id).and_then(|e| e.voice) {
             if k == kit {
-                self.engine
-                    .set_voice_volume(voice, base * gain, Duration::ZERO);
+                let _ = base;
+                self.source_set_gain(voice, gain);
             }
         }
     }
     fn stop(&mut self, id: u64) {
         if let Some(e) = self.models.emitters.remove(&id) {
             if let Some((_, voice, _)) = e.voice {
-                self.engine.stop_voice(voice);
+                self.source_stop_voice(voice, Duration::from_millis(15));
             }
         }
     }

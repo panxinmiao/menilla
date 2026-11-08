@@ -3,16 +3,16 @@ use crate::{client::NativeSession, sound::ViewerAudio};
 use benilla_protocol::EntityKind;
 use menilla_assets::source_wmo_portal::{AudioEnvironmentFrame, UnitSurface};
 use menilla_world::{
-    WorldView,
     presentation::actors::{ActorEntity, ActorModelAudioEvents},
     runtime::{
         source_footfall::{Display, FootfallFrame, FootfallKind},
         source_model_shakes::{ModelEntityKind, ModelShakeEvent},
     },
     sound::{
-        SourceSoundEvent,
         body_events::{BodyCue, BodyEventTables},
+        SourceSoundEvent,
     },
+    WorldView,
 };
 use myth::prelude::*;
 use std::collections::BTreeMap;
@@ -24,6 +24,7 @@ struct Captured {
 }
 pub(super) struct ModelEvents {
     tables: Option<BodyEventTables>,
+    creature: super::creature_audio::CreatureAudio,
     pending: Vec<Captured>,
     landings: Vec<super::hard_landing::Landing>,
     scene_models: BTreeMap<NodeHandle, String>,
@@ -43,6 +44,7 @@ impl ModelEvents {
         }
         Self {
             tables: Some(tables),
+            creature: Default::default(),
             pending: vec![],
             landings: vec![],
             scene_models: BTreeMap::new(),
@@ -54,12 +56,29 @@ impl ModelEvents {
             observed: BTreeMap::new(),
         }
     }
+    pub fn voices(&self) -> Option<&benilla_formats::CreatureVoiceCatalog> {
+        self.tables.as_ref()?.voices.as_ref()
+    }
+    pub fn retain_creature_hold(
+        &mut self,
+        owner: menilla_world::effects::client::RenderOwner,
+        spell: Option<u32>,
+    ) {
+        self.creature.retain_hold(owner, spell);
+    }
+    pub fn queue_creature(&mut self, event: super::creature_audio::CreaturePacket) {
+        self.creature.queue(event);
+    }
     /// Source fire_anim_events precedes EntityVisuals. Save the old pose's
     /// independent readers before a physical display flush destroys that pose.
     pub fn capture(&mut self, engine: &Engine, world: &WorldView) {
         for actor in world.client_actor_entities() {
             let audio = world.drain_client_actor_model_audio_events(actor.entity);
-            if audio.sounds.is_empty() && audio.footsteps.is_empty() && audio.shakes.is_empty() {
+            if audio.sounds.is_empty()
+                && audio.footsteps.is_empty()
+                && audio.shakes.is_empty()
+                && audio.vocals.is_empty()
+            {
                 continue;
             }
             let environment = world.client_actor_audio_environment(engine, actor.entity);
@@ -82,6 +101,7 @@ impl ModelEvents {
         session: &NativeSession,
         audio: &mut ViewerAudio,
         consequences: &mut super::spell_fx_consequences::SpellConsequences,
+        now: f64,
     ) -> anyhow::Result<()> {
         let actors = world.client_actor_entities();
         let frames: BTreeMap<_, _> = actors
@@ -159,6 +179,7 @@ impl ModelEvents {
                 .audio
                 .sounds
                 .iter()
+                .chain(&captured.audio.vocals)
                 .chain(&captured.audio.footsteps)
                 .chain(&captured.audio.shakes)
             {
@@ -181,9 +202,26 @@ impl ModelEvents {
                     position: point(event).to_array(),
                 });
             }
-            let Some(facts) = session.model_event_facts(world, captured.actor) else {
+            let Some(mut facts) = session.model_event_facts(world, captured.actor) else {
                 continue;
             };
+            if captured.actor.retiring {
+                facts.strike_sound = frame.owner.and_then(|o| {
+                    self.creature
+                        .retained_strike(session, o.at_entity(frame.entity))
+                });
+            }
+            self.creature.model_events(
+                engine,
+                world,
+                session,
+                audio,
+                frame,
+                facts,
+                self.tables.as_ref().and_then(|t| t.voices.as_ref()),
+                &captured.audio.vocals,
+                now,
+            );
             let unit = matches!(frame.kind, EntityKind::Unit | EntityKind::Player);
             if unit {
                 for event in &captured.audio.shakes {
@@ -316,6 +354,13 @@ impl ModelEvents {
                 }
             }
         }
+        self.creature.frame(
+            engine,
+            world,
+            session,
+            audio,
+            self.tables.as_ref().and_then(|t| t.voices.as_ref()),
+        );
         consequences.model_reader(
             model_sounds,
             model_live,
@@ -323,7 +368,15 @@ impl ModelEvents {
         );
         Ok(())
     }
+    /// Source world_hold rejects transient plays at the gate. A later uncovered
+    /// frame cannot replay the held frame's old model/packet/landing markers.
+    pub fn discard_held_events(&mut self) {
+        self.pending.clear();
+        self.landings.clear();
+        self.creature.discard_held_events();
+    }
     pub fn clear(&mut self) {
+        self.creature.clear();
         self.pending.clear();
         self.landings.clear();
         self.scene_models.clear();
@@ -335,6 +388,6 @@ impl ModelEvents {
         self.observed.get(&(entity, ident)).copied().unwrap_or(0)
     }
     pub fn diagnostics(&self) -> serde_json::Value {
-        serde_json::json!({"pending":self.pending.len(),"pending_landings":self.landings.len(),"markers":self.markers,"played_cues":self.cues,"failures":self.failures})
+        serde_json::json!({"pending":self.pending.len(),"pending_landings":self.landings.len(),"markers":self.markers,"played_cues":self.cues,"creature":self.creature.diagnostics(),"failures":self.failures})
     }
 }

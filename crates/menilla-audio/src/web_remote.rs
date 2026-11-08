@@ -30,6 +30,10 @@ pub(crate) enum Command {
         voice: u32,
         position: [f32; 3],
     },
+    PositionImmediate {
+        voice: u32,
+        position: [f32; 3],
+    },
     Listener {
         position: [f32; 3],
         orientation: [f32; 4],
@@ -425,6 +429,14 @@ impl Remote {
     pub(super) fn set_position(&self, id: VoiceId, position: [f32; 3]) {
         if position.iter().all(|v| v.is_finite()) {
             self.send(Command::Position {
+                voice: id.0 as u32,
+                position,
+            });
+        }
+    }
+    pub(super) fn set_position_immediate(&self, id: VoiceId, position: [f32; 3]) {
+        if position.iter().all(|v| v.is_finite()) {
+            self.send(Command::PositionImmediate {
                 voice: id.0 as u32,
                 position,
             });
