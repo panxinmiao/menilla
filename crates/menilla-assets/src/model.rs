@@ -592,10 +592,10 @@ pub(super) fn apply_sample_with_pipeline(
     surface.set_instance(Vec3::ONE.extend(sample.alpha));
     let contract = crate::model_material::ModelMaterialContract::from_mesh(
         mesh,
-        crate::model_material::MaterialContext {
-            fade_variant: sample.alpha < 1.,
-            ..Default::default()
-        },
+        // MatAnim alpha is a tag/colour factor, not a distance/body fade
+        // request. Off-world source material construction is always steady;
+        // a world publisher selects its actual visibility twin separately.
+        crate::model_material::MaterialContext::default(),
     );
     let mut modes = surface.modes();
     modes.x = f32::from(contract.markers());

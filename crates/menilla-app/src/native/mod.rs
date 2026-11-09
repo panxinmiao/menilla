@@ -622,6 +622,13 @@ impl Client {
         for action in frame.actions {
             use crate::client::{control::ControlEffect, HostAction};
             match action {
+                HostAction::Cvar(change) if change.is("farclip") => {
+                    if let Some(world) = self.world.as_mut() {
+                        world.set_client_farclip(
+                            benilla_ui::script::record_float(&change.new).clamp(177., 777.),
+                        )?;
+                    }
+                }
                 HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
                 HostAction::Glue(request) if self.audio.glue_request(&request) => {}
                 HostAction::SoundCue(cue) => {
@@ -767,6 +774,11 @@ impl Client {
             self.last_load = None;
             self.motion = None;
             self.camera.world_loaded();
+        }
+        // A callback later in this pump may have changed the accepted CVar.
+        // Observe its live registry now, before either loading or world update.
+        if let Some(world) = self.world.as_mut() {
+            world.set_client_farclip(self.session.world_farclip())?;
         }
         if let (Some(loading), Some(world)) = (&mut self.loading, &mut self.world) {
             let started = Instant::now();
@@ -982,14 +994,18 @@ impl Client {
                 self.profile
                     .record("walking_collision_rebuild", collision_started.elapsed());
                 if let Some(ui) = &mut self.session.world_ui {
+                    let minimap_started = Instant::now();
                     let origin = world.origin_wow();
                     ui.minimap_directory = world.map_directory().to_owned();
                     ui.map_origin = [origin[0], origin[1]];
                     ui.minimap_tiles.clear();
                     ui.set_minimap_environment(world.environment_source(), origin)?;
+                    self.profile
+                        .record("minimap_environment", minimap_started.elapsed());
                 }
             }
             if let Some(motion) = &self.motion {
+                let camera_started = Instant::now();
                 self.camera.update(
                     engine,
                     world,
@@ -998,6 +1014,8 @@ impl Client {
                     dt,
                     focused && !self.cover.active,
                 )?;
+                self.profile
+                    .record("camera_update", camera_started.elapsed());
             }
             // All room/light/liquid/FFX decisions read this frame's source eye.
             // Streaming may advance the geometry revision here; it is consumed

@@ -124,6 +124,33 @@ enum Prepared {
     Finish(LayerCache),
 }
 
+/// One initial source/body epoch: reject the whole result before either owner publishes.
+struct PreparedInitialRooms {
+    scene: myth::assets::SceneHandle,
+    epoch: u64,
+    source: Arc<menilla_assets::environment_data::RegionEnvironment>,
+    hulls: Arc<Vec<[Vec3; 3]>>,
+    rooms: interior::PreparedRoomRebuild,
+    collision: presentation::actors::PreparedStaticCollision,
+}
+impl PreparedInitialRooms {
+    fn publish(self, view: &mut WorldView) -> bool {
+        let (source, hulls) = view.rooms.rebuild_inputs();
+        if self.scene != view.scene_handle
+            || self.epoch != view.client_static_collision_revision()
+            || !Arc::ptr_eq(&source, &self.source)
+            || !Arc::ptr_eq(&hulls, &self.hulls)
+        {
+            return false;
+        }
+        // Both original predicates were checked together. No callback or yield
+        // can change their scene/source/body epoch during this exclusive turn.
+        assert!(view.rooms.publish_rebuild(self.rooms));
+        assert!(view.publish_client_static_collision(self.collision));
+        true
+    }
+}
+
 /// Own this demand while the actual WorldView exists. Drop cancels outstanding
 /// CPU work without joining a worker on the window thread. Every resource is
 /// leased; undelivered or canceled results release their own publications.
@@ -135,7 +162,7 @@ pub struct ClientWorldLoad {
     counted: BTreeSet<(bool, u32)>,
     finishing: u8,
     pending_placement: Option<(Option<(u32, u32)>, Placement, PlacementBuild)>,
-    rooms: Option<Receiver<Result<interior::PreparedRoomRebuild>>>,
+    rooms: Option<Receiver<Result<PreparedInitialRooms>>>,
     atmosphere: Option<
         Receiver<
             Result<(
@@ -163,11 +190,25 @@ impl WorldView {
         options: ViewOptions,
         virtual_seconds: f64,
     ) -> Result<(Self, ClientWorldLoad)> {
+        Self::begin_client_load_at_with_farclip(engine, options, virtual_seconds, 350.)
+    }
+    /// The accepted live CVar must precede the source worker's initial WDT plan.
+    pub fn begin_client_load_at_with_farclip(
+        engine: &mut Engine,
+        options: ViewOptions,
+        virtual_seconds: f64,
+        farclip: f32,
+    ) -> Result<(Self, ClientWorldLoad)> {
         ensure!(
             virtual_seconds.is_finite() && virtual_seconds >= 0.,
             "invalid client virtual clock"
         );
-        let view = Self::load_client_kind(engine, options, Some(virtual_seconds), true)?;
+        ensure!(
+            farclip.is_nan() || (177. ..=777.).contains(&farclip),
+            "invalid client farclip"
+        );
+        let mut view = Self::load_client_kind(engine, options, Some(virtual_seconds), true)?;
+        view.set_client_farclip(farclip)?;
         match ClientWorldLoad::start(&view, &engine.assets) {
             Ok(load) => Ok((view, load)),
             Err(error) => {
@@ -189,6 +230,7 @@ impl ClientWorldLoad {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         let options = view.options.clone();
+        let locations = view.wanted_tiles(options.anchor_wow);
         let assets = assets.clone();
         let lights = view.lights.bindings();
         let origin = view.origin;
@@ -196,9 +238,15 @@ impl ClientWorldLoad {
             .name("menilla-world-source".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
-                if let Err(error) =
-                    prepare(&sender, &worker_cancel, options, assets, lights, origin)
-                {
+                if let Err(error) = prepare(
+                    &sender,
+                    &worker_cancel,
+                    options,
+                    assets,
+                    lights,
+                    origin,
+                    locations,
+                ) {
                     let _ = sender.send(Err(error));
                 }
             })?;
@@ -459,6 +507,10 @@ impl ClientWorldLoad {
             1 => {
                 if self.rooms.is_none() {
                     let (source, hulls) = view.rooms.rebuild_inputs();
+                    let collision = view.client_static_collision_inputs(engine)?;
+                    let scene = view.scene_handle;
+                    let epoch = view.client_static_collision_revision();
+                    let data = view.options.data.clone();
                     let cancel = self.cancel.clone();
                     let (sender, receiver) = mpsc::sync_channel(1);
                     std::thread::Builder::new()
@@ -467,7 +519,21 @@ impl ClientWorldLoad {
                         .spawn(move || {
                             let result = (|| {
                                 ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
-                                interior::PreparedRoomRebuild::prepare(source, hulls)
+                                let rooms = interior::PreparedRoomRebuild::prepare(
+                                    source.clone(),
+                                    hulls.clone(),
+                                )?;
+                                ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
+                                let mut chain = Chain::open(&data)?;
+                                let collision = collision.prepare(&mut chain, source.clone())?;
+                                Ok(PreparedInitialRooms {
+                                    scene,
+                                    epoch,
+                                    source,
+                                    hulls,
+                                    rooms,
+                                    collision,
+                                })
                             })();
                             if !cancel.load(Ordering::Relaxed) {
                                 let _ = sender.send(result);
@@ -486,7 +552,7 @@ impl ClientWorldLoad {
                 self.rooms = None;
                 // The same source/body snapshot guard as live streaming: late
                 // residency or hull publication retries before atmosphere/ready.
-                if !view.rooms.publish_rebuild(prepared) {
+                if !prepared.publish(view) {
                     return Ok(false);
                 }
             }
@@ -533,6 +599,7 @@ impl ClientWorldLoad {
                     view.origin,
                     view.lights.bindings(),
                 )?;
+                atmosphere.set_source_config(view.source_config);
                 atmosphere.set_liquid_definition(liquid_definition);
                 view.atmosphere = Some(atmosphere);
                 self.atmosphere = None;
@@ -570,6 +637,7 @@ fn prepare(
     assets: myth::assets::AssetServer,
     lights: Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
     origin: Vec3,
+    locations: Vec<(u32, u32)>,
 ) -> Result<()> {
     let mut chain = Chain::open(&options.data)?;
     let path = format!("World\\Maps\\{0}\\{0}.wdt", options.map);
@@ -586,12 +654,6 @@ fn prepare(
         name_set: w.name_set,
     });
     if global.is_none() {
-        let map = MapTiles::load(&mut chain, &options.map)?;
-        let locations = map.existing_in_radius(
-            options.anchor_wow[0],
-            options.anchor_wow[1],
-            options.tile_radius,
-        );
         ensure!(
             !locations.is_empty(),
             "no ADT tiles at client anchor on {}",

@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "a54dac37019dd2ccdbbe94d9ff8d4bff28b8cc74",
+  "engine_revision": "819c8504",
+  "base_snapshot": "a54dac37 plus frozen P22 tracked source patch and P22 rooms/AA provenance; no benchmark example or Cargo edits copied",
+  "base_patch_sha256": "dc53eabc69ba9c935a68b52a087d9a749cac34a4a57e926f21fa58bc83ea64f1",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Client wanted/inner/keep window and canonical farclip boundary only. This is not complete source paced request/attach/unload scheduler parity.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream/window.rs": "faccf9c6469686ea1ea8e970863f2ab55ecbbc3f345e4a1e01340ae7455089a9",
+    "crates/benilla-world/src/terrain_stream.rs": "8115e3197642666945732cc833667572fb10c32570cc4fb9f3174a97a12060eb",
+    "crates/benilla-app/src/cvars/mod.rs": "3540bc0c814e224958c97dafa5aa2476a342c7d8cf572a9be0349df93bd82e01",
+    "crates/benilla-ui/src/script/cvar_checks.rs": "ac6529062b8886b74489ed0d3afd0aacbd61b2089c2783675b8c900b99a98bac"
+  },
+  "copied_verbatim": [
+    "crates/menilla-world/src/runtime/source_stream_window.rs"
+  ],
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/combat_lane/world_cut_tests.rs": "ba1066b3a5038c2f7240bc188b82f6d1020f91104cefe92b6d5aa953ca67c9f2",
+    "crates/menilla-app/src/client/mod.rs": "d6007abdc29a00a8224b753e24a23cf6a982086e72623db656252f58a513655d",
+    "crates/menilla-app/src/client/tests.rs": "beffbef521c5f1c41cde075f95511e9b1e601494ad4c79ee46219992b71f4dd6",
+    "crates/menilla-app/src/client/world/mod.rs": "c355e5bc4fea18b6a549e4c43c81f72067637785b719ebdb02e8ece2124a9078",
+    "crates/menilla-app/src/native/mod.rs": "ff866465fe5a2a0ddb5df665479c0beaaff686ebab596a5701c9b880124b9b30",
+    "crates/menilla-app/src/native/objects.rs": "ac20cd053e3dcdd4363099c74cc28031f4e03fe7affb569ad0f849ca841d2fc9",
+    "crates/menilla-app/src/native/tests/streaming.rs": "55fc67e481673322adf24d96d4f4c42e8ba0df93389f1ef51c8883f5ac568bb1",
+    "crates/menilla-assets/src/lib.rs": "e2b57c752c930c1b460b31844bb538248f1d8efcf2f28562dc7d9e3619a85d6a",
+    "crates/menilla-assets/src/material_animation.rs": "c2b4e1ecad72c0f61d58d2a1ddddd4179a59d9f193d1b3fb5229d38985bf9348",
+    "crates/menilla-assets/src/model.rs": "57ced07b0bb799b2db5d904af5a1b0cfdcb26fbbeeae70ccabd1c4c21d73f7f9",
+    "crates/menilla-assets/src/model_material.rs": "d1b4867373b35e3b841f6360d1a8c8ad22798d9318b4bd79a1d87f2135045bf1",
+    "crates/menilla-assets/src/model_runtime.rs": "58e5f031718b0b85797cb6fe1abbaeaf974d03690b8c76c9fff6a8cf3100bf35",
+    "crates/menilla-assets/src/model_runtime_admission_tests.rs": "907e0113059927ed67c800e3ca036bbb031847151c48dcff3512c4f7828ec95d",
+    "crates/menilla-assets/src/source_world_lights.rs": "abaafd22133b9d4e3e950339160d239c06ced6c29b957493d6d205a3ddb36638",
+    "crates/menilla-world/src/interior.rs": "9ba0a05f8b99f774c6d745cb4b0677f49c49823a0abc8dfca0b9ecca63b4a79b",
+    "crates/menilla-world/src/interior/binding_index_tests.rs": "66097714abcd4a1c05793787499dea2e1f5e5d321eedf82b3477ac4c682470b9",
+    "crates/menilla-world/src/lib.rs": "d15e1e3f7da606c9fbbc9bafed12153b2eb0acff32b257cb51034f69c6b36e2d",
+    "crates/menilla-world/src/loading.rs": "cb2b1a53533cd9233e9dbe6870d7e2799d4d117a23992ad62b21f53638360d67",
+    "crates/menilla-world/src/loading/stream.rs": "93b1709e7de7e7e95e49747a66941cab482f80f6cc334d60af31ccae04db7344",
+    "crates/menilla-world/src/loading/stream_tests.rs": "be91e2b96fc4136ac2fa0893fd4873455591c2bbca6ca1fba9f027bacf4cb1b4",
+    "crates/menilla-world/src/loading/tests.rs": "f3f808cf76b374fabd99cb07ae54432412d9a67b82d89c6155511a3bb3212a0a",
+    "crates/menilla-world/src/presentation/actors/world.rs": "a9492f7cc4952734bacc3063fbd9fbba89a3c41f33b03de3f1c63f3df40f6d97",
+    "crates/menilla-world/src/residency.rs": "c9ccf34d0fac64ae39d222444ae5d87ae27340dad3fb4e53cd85400c1b69fc9c",
+    "crates/menilla-world/src/runtime/mod.rs": "7cd4126c5f42e5c2a6d51fd293f8c886b297ee6b311f776475d96752b9c49a13",
+    "crates/menilla-world/src/runtime/source_stream_window.rs": "faccf9c6469686ea1ea8e970863f2ab55ecbbc3f345e4a1e01340ae7455089a9",
+    "crates/menilla-world/src/runtime/wow_material_animation.rs": "ca5e1cfd2dd1ec4d1478cd14d7daf7136ef292ec3ebe33cabb106085c8b65d48"
+  },
+  "hash_method": "Pinned git-show source blob bytes and adapted files normalized CRLF to LF; copied window and all seven original source tests are identical.",
+  "contracts": [
+    "Common/Wasm-compatible source StreamWindow derives focus from world_to_chunk and inner=1+trunc(farclip/CHUNK_SIZE), outer=max(inner+2,8), keep=outer+1 chunk, clamped to the source 64x64 tile grid.",
+    "For accepted source farclip 177..777, the outer+keep half-width is at most27 chunks, hence no wanted tile is beyond +/-2 tiles of the focus. Existing MapTiles radius2 supplies only WDT MAIN bit0 membership; source ordered wanted tiles are filtered against it.",
+    "Only client_mode uses the source window. Standalone WorldView::load keeps the exact existing explicit ViewOptions.tile_radius policy. Global-WMO maps retain the existing single-building load and do not invent a tile window.",
+    "Initial and synchronous client loads cover the full WDT-filtered wanted window. Entry keeps source grid order; live missing work has stable inner-first then Chebyshev-distance order with source grid order for ties.",
+    "Every client focus chunk or accepted farclip change recomputes the window. Wanted-set changes retarget the existing async generation/cancel machinery; an unchanged wanted set does not cancel pending work every chunk. After completion, a keep-band exit can still trigger eviction without a wanted-set change. Before each queued tile release, the host rechecks the current keep band so an earlier eviction plan cannot remove a tile that re-entered keep while wanted membership stayed unchanged.",
+    "Existing scene checks, bounded FIFO, partial-tile cancellation cleanup, source placement holders, room/source Arc publication validators, collision/query readiness and worldport ownership remain authoritative. A source count or scene identity is never fabricated for a measurement.",
+    "NativeSession reads farclip from its canonical live CVar registry at the exact world_loaded notification, after controller seating and before destination worker creation/cached-item bootstrap. A default WorldHost hook forwards to the original world_loaded hook for compatible consumers.",
+    "Native observes Cvar actions in FIFO and reads the live canonical registry again after the current pump and before loading/world update. Lua SetCVar/GetCVar remains synchronous in the original registry. No prior-frame CVar snapshot or delayed outbox becomes the load source.",
+    "Changed client farclip also updates the existing source atmosphere config; newly created atmosphere inherits that config. Repeated bit-identical per-frame accepted values perform no config publication. client_window_farclip is a private backend consumer of the canonical CVar, not a second writable registry.",
+    "WDT-absent focus with actual neighbouring wanted tiles follows upstream resident handling; a total0 window cannot become presentable.",
+    "The source callback explicitly accepts NaN (0e5000). Canonical registry/GetCVar retains it; the original source StreamWindow float-to-integer conversion gives inner1/outer8. Only GPU config retains its previous finite farclip (default350 in a fresh destination); diagnostics explicitly expose farclip_nonfinite and gpu_farclip. No fatal error or per-frame warning is introduced, and finite restoration resumes normal consumption."
+  ],
+  "explicit_remaining_scheduler_differences": [
+    "Current Myth live streamer still submits a full missing-tile batch to its existing async CPU worker. Source paced play submits all held inner tiles plus at most one outer request per frame; that request pacing is not yet migrated.",
+    "Current Myth keeps the existing4ms host publication path. Source paced held inner tiles synchronously wait/attach without that outer budget; that waiting/attachment split is not yet migrated.",
+    "Current Myth keeps existing post-ingress resource release/eviction scheduling. Source uses a paced unload count budget and farthest-first stale-tile ordering; that scheduling is not yet migrated.",
+    "This policy correction changes residency/scene workload; earlier single-tile Myth vs source multi-tile FPS numbers cannot establish equivalent-work backend performance.",
+    "Myth GPU light rows require finite inputs. Shared source parsing/validation and window conversion remain unchanged."
+  ],
+  "verification": {
+    "pure_selector": "runtime::source_stream_window::tests",
+    "existing_installed_selectors": [
+      "loading::tests::installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene",
+      "loading::stream::tests::installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_cannot_revive",
+      "client::combat_lane::world_cut_tests::installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo",
+      "client::tests::installed_glue_controls_drive_the_native_session_and_keep_logout_link",
+      "native::tests::installed_native_glue_cover_world_and_logout_use_one_presentation_loop"
+    ],
+    "fixture_scope": [
+      "Original source seven pure window tests retained, including177/350/777 radii, chunk movement, keep hysteresis, inner subset and clamp.",
+      "Existing synchronous/async initial full payload/fixed-clock GPU parity and canceled-world fixture now use the full source wanted window through production entry paths; P22 fixture source is not overwritten by this patch.",
+      "Existing World stream parity/cancellation/holders/body-camera-ground/GPU fixture moves two tile widths along the same route because the adjacent tile is preloaded. Actual partial ingress still triggers cancellation and full source payload/query equality.",
+      "Existing Native policy setup_a/a_to_b/b_to_a/restore four-yard near-warp seam is retained as resident-seam evidence. It asserts ingress has no publication debt, no cover and continued presentation; it is not a literal walking or cold seam test.",
+      "Existing other Native cold actor/far boundary route moves two tile widths, asserts the target is initially nonresident and canonical health ingress arrives while actual new residency is pending. No extra route matrix is introduced.",
+      "Existing precise map-cut FIFO test verifies the canonical0e5000 input remains NaN, then sets farclip500 immediately before load and proves the new hook receives500 without a frame and invokes its original callback once. Existing UI test verifies SetCVar/GetCVar500, source-accepted0e5000 and restore350 synchronously within one Lua call.",
+      "The existing World stream fixture retains its single full350 source request/attachment order. It reaches the actual initial first_light boundary with production zero-budget ticks, accepts NaN (source inner1/outer8), and successfully publishes finite GPU350 before restoring350 and finishing. It then temporarily sets777 and constructs the production ClientWorldStream over actual live missing residency, asserting complete=false, restores350, and retains all original full-payload/query/GPU parity assertions. No extra source task or route matrix is introduced; nondefault finite worker-plan timing is covered by the precise canonical hook and implementation ordering, not claimed as a separate installed run.",
+      "All visible materials retain exact actual uniforms, pipelines, settings and selected bound probe rows. CPU alpha, instance/highlight, modes, variant markers and alpha/depth pipeline state remain strict even when hidden: the actual material-clock producer keeps absolute authored alpha current and the room owner composes its current distance/body/render-fade tag and source material choice before the hidden return. No alpha/depth exemption is used. Only when every reference across the entire Scene is hidden on both sides may named light publication lanes be compared through the equal canonical pending law/fog/shadow, actual selected seven probe rows and live holder. WMO tag normalization is restricted to shader-unconsumed bits6..18 and never applies to a real probe read. Only registered non-effect UV0, UV1 and tint-RGB may retain last-visible samples; the actual Assets InstanceMaterials or World LiveMaterials producer, enabled/channel state, canonical clock/host and cloned original sampler must agree. A mesh cannot have two producers. Tint alpha, UV-set selection and other immutable/resource fields stay exact. One member of the actual raw-lighting-difference set is source-admitted normally and checked before its first subsequent draw, including mandatory actual-producer UV/tint observations; it is not claimed to be a registered-UV animation sample. Existing Stage1/material-clock admission tests cover animated wakeup. No added route or viewpoint matrix.",
+      "All visible materials retain exact actual uniforms, pipelines, settings and selected bound probe rows. CPU alpha, instance/highlight, modes, variant markers and alpha/depth pipeline state remain strict even when hidden: the actual material-clock producer keeps absolute authored alpha current and the room owner composes its current distance/body/render-fade tag and source material choice before the hidden return. No alpha/depth exemption is used. Only when every reference across the entire Scene is hidden on both sides may named light publication lanes be compared through the equal canonical pending law/fog/shadow, actual selected seven probe rows and live holder. WMO tag normalization is restricted to shader-unconsumed bits6..18 and never applies to a real probe read. Only registered non-effect UV0, UV1 and tint-RGB may retain last-visible samples; the actual Assets InstanceMaterials or World LiveMaterials producer, enabled/channel state, canonical clock/host and cloned original sampler must agree. A mesh cannot have two producers. Tint alpha, UV-set selection and other immutable/resource fields stay exact. One member of the actual raw-lighting-difference set is source-admitted normally and checked before its first subsequent draw, including mandatory actual-producer UV/tint observations; it is not claimed to be a registered-UV animation sample. Existing Stage1/material-clock admission tests cover animated wakeup. No added route or viewpoint matrix."
+    ],
+    "effective_consumer_contract": "All visible materials retain exact actual uniforms, pipelines, settings and selected bound probe rows. CPU alpha, instance/highlight, modes, variant markers and alpha/depth pipeline state remain strict even when hidden: the actual material-clock producer keeps absolute authored alpha current and the room owner composes its current distance/body/render-fade tag and source material choice before the hidden return. No alpha/depth exemption is used. Only when every reference across the entire Scene is hidden on both sides may named light publication lanes be compared through the equal canonical pending law/fog/shadow, actual selected seven probe rows and live holder. WMO tag normalization is restricted to shader-unconsumed bits6..18 and never applies to a real probe read. Only registered non-effect UV0, UV1 and tint-RGB may retain last-visible samples; the actual Assets InstanceMaterials or World LiveMaterials producer, enabled/channel state, canonical clock/host and cloned original sampler must agree. A mesh cannot have two producers. Tint alpha, UV-set selection and other immutable/resource fields stay exact. One member of the actual raw-lighting-difference set is source-admitted normally and checked before its first subsequent draw, including mandatory actual-producer UV/tint observations; it is not claimed to be a registered-UV animation sample. Existing Stage1/material-clock admission tests cover animated wakeup. No added route or viewpoint matrix."
+  },
+  "privacy": "No account, chat, original asset payloads, packet bytes, raw private logs or server mutations bundled.",
+  "source_point_fix_provenance": "../interior/STATIC-PROP-REFERENCE-POINT-PROVENANCE.json"
+}

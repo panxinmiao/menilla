@@ -47,6 +47,19 @@ Self movement writes the same `ObjectWorld` pose consumed by Lua, presentation
 and the wire emitter. Resident ADT/WMO/M2 geometry supplies collision, body-room
 liquid decisions, camera clipping and minimap ground queries.
 
+Client residency derives its wanted, inner and keep bands from the canonical
+live `farclip` CVar before the initial worker starts. Chunk movement and CVar
+changes retarget that same source window; the standalone viewer retains its
+explicit tile-radius option. Request, attachment and eviction pacing still use
+the Myth loader's existing budgets; see the source-window provenance for the
+remaining scheduling differences.
+
+Initial room and static movement/camera queries share an immutable worker
+snapshot. The host validates scene, static epoch, source and body-hull owners
+before publishing either result, then advances atmosphere and first-light
+readiness. First consumers reuse those prepared caches and append the current
+game-object overlay through the ordinary query path.
+
 `SMSG_NEW_WORLD` posts a load for the next tick. Leave listeners still read the
 old player before the Objects leg clears it. Map readiness releases the worldport
 ACK before the server's next self-create. The FrameXML VM survives this transfer.

@@ -79,6 +79,15 @@ pub trait WorldHost {
     fn ui_reloaded(&mut self, _ui: &mut StockUi<ClientHost>) {}
     /// Objects were destroyed and the next map manager was seated.
     fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
+    /// Read at the exact map-cut notification from the canonical live CVar
+    /// registry, before a backend starts its destination resource worker.
+    fn world_loaded_with_farclip(
+        &mut self,
+        destination: &motion::control::WorldDestination,
+        _farclip: f32,
+    ) {
+        self.world_loaded(destination);
+    }
     /// The source item-template cache survives a map cut. Bootstrap the new
     /// renderer's visual cache before its first destination create callback.
     fn cached_item_template(&mut self, _entry: u32, _info: &benilla_protocol::ItemInfo) {}

@@ -100,6 +100,19 @@ struct MaterialPayload {
     pipeline: String,
     uniforms: Vec<u8>,
     textures: Vec<usize>,
+    source_lighting: Option<SourceLightingPayload>,
+}
+/// Diagnostic capture of the exact buffer/selection used by the surface shader.
+/// The original raw uniform equality remains part of MaterialPayload equality.
+#[derive(Debug, PartialEq, serde::Serialize)]
+struct SourceLightingPayload {
+    flags: [u32; 4],
+    sun: [u32; 4],
+    tag: u32,
+    enabled: bool,
+    bound_to_world: bool,
+    required_probe: Option<u32>,
+    probe_words: Option<Vec<u32>>,
 }
 #[derive(Debug, PartialEq)]
 pub(super) struct Payload {
@@ -108,8 +121,153 @@ pub(super) struct Payload {
     materials: Vec<MaterialPayload>,
     textures: Vec<TexturePayload>,
     images: Vec<ImagePayload>,
+    pending_lighting: Vec<Option<serde_json::Value>>,
+    pending_animation: Vec<Option<serde_json::Value>>,
+    mesh_visible: Vec<bool>,
+    material_visible_anywhere: Vec<bool>,
 }
 impl Payload {
+    pub(super) fn first_deferred_probe_path(&self) -> Option<String> {
+        self.nodes.iter().enumerate().find_map(|(i,node)| {
+            let material = self.materials[node.4].source_lighting.as_ref()?;
+            let pending = self.pending_lighting[i].as_ref()?;
+            (!node.2 && material.required_probe.is_none() && pending["interior"] == true
+                && pending["slot"].is_u64()).then(||node.0.clone())
+        })
+    }
+    pub(super) fn assert_first_probe_admission(&self, previous: &Self, path: &str) {
+        let index = self.nodes.iter().position(|n|n.0 == path).unwrap();
+        let old_index = previous.nodes.iter().position(|n|n.0 == path).unwrap();
+        let node = &self.nodes[index];
+        let old = previous.materials[previous.nodes[old_index].4].source_lighting.as_ref().unwrap();
+        let current = self.materials[node.4].source_lighting.as_ref().unwrap();
+        let pending = self.pending_lighting[index].as_ref().unwrap();
+        assert!(old.required_probe.is_none(), "the observed fixture candidate starts with deferred exterior uniforms");
+        assert!(node.2 && self.mesh_visible[index] && pending["visible"] == true,
+            "the actual deferred candidate must be newly visible before its first draw: {path}");
+        assert_eq!(current.required_probe.map(u64::from), pending["slot"].as_u64());
+        assert!(current.required_probe.is_some() && current.bound_to_world);
+        assert_eq!(serde_json::json!(current.probe_words), pending["probe_words"]);
+        assert_eq!(f32::from_bits(current.flags[2]) > 0.5, pending["interior"].as_bool().unwrap());
+        assert_eq!(current.sun[0], (pending["shade"].as_f64().unwrap() as f32).to_bits());
+        assert_eq!(current.tag & 0x4000_0000 != 0, pending["fog"].as_bool().unwrap());
+        {
+            let animation = self.pending_animation[index].as_ref()
+                .expect("first admission must observe its real instance material-clock producer");
+            for (key, ranges) in [("uv0",vec![48..56]),("uv0_affine",vec![64..80]),
+                ("uv1",vec![80..88]),("uv1_affine",vec![96..112]),("tint",vec![16..28])] {
+                let words = ranges.into_iter().flat_map(|range|
+                    self.materials[node.4].uniforms[range].chunks_exact(4).map(|v|
+                        u32::from_le_bytes(v.try_into().unwrap())).collect::<Vec<_>>()).collect::<Vec<_>>();
+                assert_eq!(words, animation[key].as_array().unwrap().iter().map(|v|
+                    (v.as_f64().unwrap() as f32).to_bits()).collect::<Vec<_>>(),
+                    "the admitted material clock must publish {key} before the first draw");
+            }
+        }
+    }
+    pub(super) fn lighting_differs_at(&self, other: &Self, path: &str) -> bool {
+        let index = self.nodes.iter().position(|n|n.0 == path).unwrap();
+        let other_index = other.nodes.iter().position(|n|n.0 == path).unwrap();
+        self.materials[self.nodes[index].4].source_lighting != other.materials[other.nodes[other_index].4].source_lighting
+    }
+    fn canonical_pending(value: &Option<serde_json::Value>) -> Option<serde_json::Value> {
+        value.clone().map(|mut value| {
+            let object = value.as_object_mut().unwrap();
+            object.remove("slot"); // An address, resolved into these exact bound-buffer rows.
+            if object.get("probe_words").is_some_and(|v| !v.is_null())
+                || object.get("is_wmo") == Some(&serde_json::Value::Bool(true)) {
+                object.remove("shade_byte"); // Not consumed by Bake or the WMO light program.
+            }
+            value
+        })
+    }
+    /// Compare consumers of a frame while retaining the complete raw snapshots
+    /// for diagnostics. Hidden publication history is not a rendered value.
+    pub(super) fn assert_effective_shader_eq(&self, other: &Self) -> serde_json::Value {
+        assert!(self.nodes == other.nodes && self.mesh_visible == other.mesh_visible,
+            "source node transforms, references or visibility differ");
+        assert!(self.geometries == other.geometries && self.textures == other.textures
+            && self.images == other.images, "complete source geometry/texture/image payload differs");
+        assert_eq!(self.materials.len(), other.materials.len());
+        assert_eq!(self.material_visible_anywhere, other.material_visible_anywhere,
+            "a shared material has different visibility outside the observed roots");
+        assert_eq!(self.pending_animation, other.pending_animation,
+            "registered material channels, canonical clocks or next-drawn samples differ");
+        assert_eq!(self.pending_lighting.len(), other.pending_lighting.len());
+        for (index, (a,b)) in self.pending_lighting.iter().zip(&other.pending_lighting).enumerate() {
+            assert_eq!(Self::canonical_pending(a), Self::canonical_pending(b),
+                "pending light law, fog, shadow or actual seven-row probe differs at {}", self.nodes[index].0);
+        }
+        let (mut raw_changes, mut deferred, mut wmo_unused, mut visible_exact) = (0usize,0usize,0usize,0usize);
+        for (index,(a,b)) in self.materials.iter().zip(&other.materials).enumerate() {
+            let all_hidden = !self.material_visible_anywhere[index];
+            visible_exact += usize::from(!all_hidden);
+            if a == b { continue; }
+            raw_changes += 1;
+            if !(a.shader == b.shader && a.settings == b.settings && a.pipeline == b.pipeline
+                && a.textures == b.textures && a.uniforms.len() == b.uniforms.len()) {
+                let refs = |payload: &Self| payload.nodes.iter().enumerate()
+                    .filter(|(_,node)|node.4 == index).map(|(i,node)|serde_json::json!({
+                        "path":node.0,"node_visible":node.2,"mesh_visible":payload.mesh_visible[i],
+                        "pending_light":payload.pending_lighting[i],"producer":payload.pending_animation[i]}))
+                    .collect::<Vec<_>>();
+                let alpha = |uniforms: &[u8]| f32::from_le_bytes(uniforms[124..128].try_into().unwrap());
+                eprintln!("[stream-material-consumer-difference] {}", serde_json::json!({
+                    "material":index,"all_references_hidden":all_hidden,
+                    "shader":[a.shader,b.shader],"settings":[a.settings,b.settings],
+                    "pipeline":[a.pipeline,b.pipeline],"textures":[a.textures,b.textures],
+                    "current_alpha":[alpha(&a.uniforms),alpha(&b.uniforms)],
+                    "expected_references":refs(self),"actual_references":refs(other)}));
+            }
+            assert!(a.shader == b.shader && a.settings == b.settings && a.pipeline == b.pipeline
+                && a.textures == b.textures && a.uniforms.len() == b.uniforms.len(),
+                "material shader/pipeline/sampler references differ at {index}");
+            let (sa,sb) = (a.source_lighting.as_ref().expect("changed non-source material"),
+                b.source_lighting.as_ref().expect("changed non-source material"));
+            assert!(sa.enabled == sb.enabled && sa.bound_to_world && sb.bound_to_world,
+                "source availability or actual world buffer owner differs at {index}");
+            let is_wmo = f32::from_bits(sa.flags[0]) > 0.5;
+            assert_eq!(is_wmo, f32::from_bits(sb.flags[0]) > 0.5);
+            let unused_wmo = is_wmo && sa.required_probe.is_none() && sb.required_probe.is_none();
+            let hidden_light = all_hidden && !is_wmo;
+            if hidden_light {
+                // Every mesh sharing this material is hidden in both snapshots
+                // (nodes and mesh visibility above are exact). All references
+                // must carry a matching pending law and a held probe owner.
+                for (i,_) in self.nodes.iter().enumerate().filter(|(_,n)|n.4 == index) {
+                    assert!(self.pending_lighting[i].is_some() && other.pending_lighting[i].is_some(),
+                        "hidden source material has no canonical pending publisher at {index}");
+                }
+                deferred += 1;
+            } else {
+                assert!(sa.flags == sb.flags && sa.sun == sb.sun
+                    && sa.required_probe == sb.required_probe && sa.probe_words == sb.probe_words,
+                    "visible source classification or actual selected probe differs at {index}");
+            }
+            // The WMO shader returns before consuming shade/probe bits6..18.
+            // A hidden M2 defers only the publisher's interior/sun/tag lighting
+            // fields; its canonical gate/fog/shadow/probe were compared above.
+            let tag_bits = if unused_wmo { 0x0007_ffc0 } else if hidden_light { 0x4007_ffc0 } else { 0 };
+            assert_eq!((sa.tag ^ sb.tag) & !tag_bits, 0,
+                "consumed source tag bits differ at {index}");
+            for (offset,(a,b)) in a.uniforms.iter().zip(&b.uniforms).enumerate() {
+                if (256..260).contains(&offset) { continue; } // Exact preserved tag bits checked above.
+                if hidden_light && ((168..172).contains(&offset) || (176..180).contains(&offset)) { continue; }
+                // Complete source visibility-deferred material channel groups;
+                // alpha/instance/highlight, tint.w and stage1 UV-set stay strict.
+                let channel = match offset { 48..=55 | 64..=79 => Some(0),
+                    80..=87 | 96..=111 => Some(1), 16..=27 => Some(2), _ => None };
+                if all_hidden && channel.is_some_and(|channel|self.nodes.iter().enumerate()
+                    .filter(|(_,n)|n.4 == index).all(|(i,_)|self.pending_animation[i].as_ref()
+                        .is_some_and(|v|v["enabled"] == true && v["deferred"][channel] == true))) { continue; }
+                assert_eq!(a,b,"published non-deferred uniform differs at material{index} offset{offset}");
+            }
+            wmo_unused += usize::from(unused_wmo);
+        }
+        serde_json::json!({"raw_material_differences":raw_changes,"hidden_deferred_lighting":deferred,
+            "wmo_unused_tag_differences":wmo_unused,"visible_materials_strict":visible_exact,
+            "pending_semantics_equal":true,"all_bound_probe_rows_and_owners_checked":true})
+    }
     /// Bounded diagnostics only: acceptance still compares the complete payload.
     pub(super) fn first_difference(&self, other: &Self) -> serde_json::Value {
         fn first<T: PartialEq>(a: &[T], b: &[T]) -> Option<usize> {
@@ -132,6 +290,7 @@ impl Payload {
                 && am.settings == bm.settings
                 && am.pipeline == bm.pipeline
                 && am.uniforms == bm.uniforms
+                && am.source_lighting == bm.source_lighting
                 && am.textures.len() == bm.textures.len()
                 && am
                     .textures
@@ -163,7 +322,8 @@ impl Payload {
             serde_json::json!({"shader":[a.shader,b.shader],"settings_equal":a.settings==b.settings,
                 "pipeline_equal":a.pipeline==b.pipeline,"uniform_lengths":[a.uniforms.len(),b.uniforms.len()],
                 "first_uniform_byte":first(&a.uniforms,&b.uniforms),"uniform_words":words,
-                "texture_slots":[a.textures,b.textures]})
+                "texture_slots":[a.textures,b.textures],
+                "source_lighting":[a.source_lighting,b.source_lighting]})
         });
         let geometry_detail=geometry.and_then(|i|self.geometries.get(i).zip(other.geometries.get(i))).map(|(a,b)| {
             let attribute=first(&a.attributes,&b.attributes);
@@ -185,6 +345,8 @@ impl Payload {
             "first_node":node,"expected_node":node.and_then(|i|self.nodes.get(i)),"actual_node":node.and_then(|i|other.nodes.get(i)),
             "resolved_node_payload_equal_ignoring_resource_slot_numbering":self.nodes.len()==other.nodes.len() && resolved_node_difference.is_none(),
             "first_resolved_node_difference":resolved_node_difference,
+            "expected_resolved_node":resolved_node_difference.and_then(|i|self.nodes.get(i)),
+            "actual_resolved_node":resolved_node_difference.and_then(|i|other.nodes.get(i)),
             "first_geometry":geometry,"geometry":geometry_detail,"first_material":material,"material":material_detail,
             "first_texture":texture,"expected_texture":texture.and_then(|i|self.textures.get(i)).map(|t|format!("{t:?}")),
             "actual_texture":texture.and_then(|i|other.textures.get(i)).map(|t|format!("{t:?}")),
@@ -209,12 +371,32 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
         materials: Vec::new(),
         textures: Vec::new(),
         images: Vec::new(),
+        pending_lighting: Vec::new(),
+        pending_animation: Vec::new(),
+        mesh_visible: Vec::new(),
+        material_visible_anywhere: Vec::new(),
     };
     let mut geometries = HashMap::new();
     let mut materials = HashMap::new();
     let mut textures = HashMap::new();
     let mut images = HashMap::new();
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let mut material_visible = HashMap::new();
+    for (node,value) in scene.nodes.iter() {
+        if let Some(mesh) = scene.mesh(node) {
+            *material_visible.entry(mesh.material).or_insert(false) |= value.visible && mesh.visible;
+        }
+    }
+    let pending_animation = crate::runtime::wow_material_animation::pending_material_animation(scene);
+    let pending_gate_snapshot: BTreeMap<String, serde_json::Value> = view.rooms
+        .publication_snapshot(scene, &engine.assets).as_array().unwrap().iter()
+        .flat_map(|binding|binding["parts"].as_array().unwrap().iter().map(|part| {
+            (part["node"].as_str().unwrap().to_owned(), serde_json::json!({
+                "visible":part["gate"][0],"fog":part["gate"][1],
+                "interior":part["interior"],"slot":part["slot"],
+                "shade":part["shade"],"shade_byte":part["shade_byte"],
+                "alpha":part["alpha"],"body_alpha":part["body_alpha"],"authored":part["authored"]}))
+        })).collect();
     let mut roots = Vec::new();
     for (tile, t) in &view.tiles {
         roots.push((format!("terrain/{}/{}", tile.0, tile.1), t.root));
@@ -343,6 +525,39 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
                 })
                 .collect();
             let m = material.as_renderable();
+            let source_lighting = material
+                .as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+                .map(|surface| {
+                    let flags = surface.model_flags();
+                    let sun = surface.sun_scale();
+                    let tag = surface.source_tag();
+                    assert_eq!(u32::from_le_bytes(uniforms[256..260].try_into().unwrap()), tag,
+                        "surface uniform offset256 must be the typed source_tag");
+                    assert_eq!(u32::from_le_bytes(uniforms[168..172].try_into().unwrap()), flags.z.to_bits(),
+                        "deferred interior field must retain the typed uniform layout");
+                    assert_eq!(u32::from_le_bytes(uniforms[176..180].try_into().unwrap()), sun.x.to_bits(),
+                        "deferred shade selector must retain the typed uniform layout");
+                    // Exact model_surface_backend.wgsl probe-read condition.
+                    let required_probe = ((flags.z > 0.5 && flags.x <= 0.5) || sun.x >= 1.5)
+                        .then_some((tag >> 6) & 0x1fff);
+                    let binding = surface.source_lighting_bindings();
+                    let bound_to_world = binding.is_some_and(|binding|
+                        Arc::ptr_eq(binding, &view.lights.bindings()));
+                    assert!(surface.source_enabled() == 0 || bound_to_world,
+                        "enabled world surface must retain its own world's actual light buffers");
+                    let probe_words = required_probe.and_then(|slot| binding.map(|binding| {
+                        let snapshot = binding.probes.snapshot();
+                        let begin = slot as usize * 7 * 16;
+                        snapshot.bytes()[begin..begin + 7 * 16].chunks_exact(4)
+                            .map(|word|u32::from_le_bytes(word.try_into().unwrap())).collect()
+                    }));
+                    SourceLightingPayload {
+                        flags: flags.to_array().map(f32::to_bits),
+                        sun: sun.to_array().map(f32::to_bits), tag,
+                        enabled: surface.source_enabled() != 0, bound_to_world,
+                        required_probe, probe_words,
+                    }
+                });
             let slot = out.materials.len();
             out.materials.push(MaterialPayload {
                 shader: m.shader_name().into(),
@@ -350,9 +565,28 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
                 pipeline: format!("{:?}", m.pipeline_overrides()),
                 uniforms,
                 textures: refs,
+                source_lighting,
             });
+            out.material_visible_anywhere.push(*material_visible.get(&mesh.material).unwrap_or(&false));
             slot
         });
+        out.pending_lighting.push(pending_gate_snapshot.get(&format!("{node:?}")).map(|gate| {
+            let mut gate = gate.clone();
+            let material = engine.assets.materials.get(mesh.material).unwrap();
+            let surface = material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>();
+            gate["is_wmo"] = serde_json::json!(surface.is_some_and(|s|s.model_flags().x > 0.5));
+            gate["probe_words"] = gate["slot"].as_u64().map(|slot| {
+                let binding = surface.unwrap().source_lighting_bindings().unwrap();
+                assert!(Arc::ptr_eq(binding, &view.lights.bindings()));
+                let snapshot = binding.probes.snapshot();
+                let begin = slot as usize * 7 * 16;
+                serde_json::json!(snapshot.bytes()[begin..begin+7*16].chunks_exact(4)
+                    .map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>())
+            }).unwrap_or(serde_json::Value::Null);
+            gate
+        }));
+        out.mesh_visible.push(mesh.visible);
+        out.pending_animation.push(pending_animation.get(&node).cloned());
         out.nodes.push((
             path,
             Mat4::from(scene.world_transform(node).unwrap())
@@ -1079,6 +1313,59 @@ fn installed_terrain_cells_match_original_chunks_at_fixed_clock() {
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual source assets"]
 fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene() {
+    fn physical_snapshot(view: &mut WorldView, engine: &Engine) -> serde_json::Value {
+        use crate::runtime::camera::CameraCollision;
+        use menilla_movement::{BodyAudience, BodyShape, Capsule, Vec3 as BodyVec3};
+        let geometry = view.client_collision_geometry(engine).unwrap();
+        let body = view.client_prepared_body_world().unwrap();
+        let camera = view.client_camera_collision(engine).unwrap();
+        let ground = view.client_ground_query().unwrap();
+        let bits = |p: Vec3| p.to_array().map(f32::to_bits);
+        let mut queries = Vec::new();
+        for audience in [
+            BodyAudience::Terrain,
+            BodyAudience::WmoWalk,
+            BodyAudience::M2,
+        ] {
+            let center = geometry
+                .meshes
+                .iter()
+                .filter(|m| m.audience == audience)
+                .find_map(|m| match &m.shape {
+                    BodyShape::Triangles(t) => t
+                        .first()
+                        .map(|t| t.iter().copied().map(Vec3::from).sum::<Vec3>() / 3.),
+                    BodyShape::ConvexHull(p) => (!p.is_empty())
+                        .then(|| p.iter().copied().map(Vec3::from).sum::<Vec3>() / p.len() as f32),
+                });
+            let Some(center) = center else { continue };
+            for (from, movement) in [
+                (center + Vec3::Y * 10., Vec3::NEG_Y * 20.),
+                (center + Vec3::X * 10. + Vec3::Y, Vec3::NEG_X * 20.),
+            ] {
+                let hit = body.cast_mover(
+                    &Capsule::player(),
+                    BodyVec3::from_array(from.to_array()),
+                    BodyVec3::from_array(movement.to_array()),
+                    0.01,
+                );
+                queries.push(serde_json::json!({"audience":format!("{audience:?}"),"from":bits(from),"movement":bits(movement),
+                    "body":hit.map(|h|(h.entity,h.distance.to_bits(),h.collision_distance.to_bits(),h.point1.to_array().map(f32::to_bits),h.normal1.to_array().map(f32::to_bits))),
+                    "camera":camera.cast_camera(from,movement,false).map(f32::to_bits),
+                    "camera_water":camera.cast_camera(from,movement,true).map(f32::to_bits),
+                    "pick":camera.ray_pick(from,movement.normalize(),movement.length()).map(f32::to_bits),
+                    "ground":ground.cast_hit(from+view.origin,30.).map(|h|(h.height.to_bits(),bits(h.normal))),
+                    "outdoors":ground.entity_outdoors(from+view.origin)}));
+            }
+        }
+        for kind in ["body", "camera", "ground"] {
+            assert!(
+                queries.iter().any(|q| !q[kind].is_null()),
+                "authored {kind} probes must hit real geometry"
+            );
+        }
+        serde_json::json!({"fingerprint":body.fingerprint(),"camera_faces":camera.counts,"queries":queries})
+    }
     fn reach_rooms(job: &mut ClientWorldLoad, view: &mut WorldView, engine: &mut Engine) {
         let deadline = Instant::now() + Duration::from_secs(180);
         while job.rooms.is_none() {
@@ -1100,6 +1387,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
     let mut synchronous = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
     let sync_publication_profile = synchronous.placement_profile();
+    let sync_physical = physical_snapshot(&mut synchronous, &engine);
     settle_view(&mut synchronous, &mut engine);
     let sync_payload = payload(&synchronous, &engine);
     assert!(!sync_payload.nodes.is_empty() && !sync_payload.images.is_empty());
@@ -1215,6 +1503,61 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
         ),
         "a stale rooms result must not replace the later accepted body query"
     );
+    // An actual newer static collision publication invalidates only the
+    // captured collision epoch. Rooms/source/body tokens still match, so this
+    // catches a partial rooms commit before discovering stale collision data.
+    reach_rooms(&mut job, &mut asynchronous, &mut engine);
+    let stale_collision = job
+        .rooms
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(180))
+        .unwrap()
+        .unwrap();
+    let inputs = asynchronous
+        .client_static_collision_inputs(&engine)
+        .unwrap();
+    let source = asynchronous.rooms.source_snapshot();
+    let mut chain = Chain::open(&options().data).unwrap();
+    assert!(
+        asynchronous.publish_client_static_collision(inputs.prepare(&mut chain, source).unwrap())
+    );
+    let accepted_epoch = asynchronous.client_static_collision_revision();
+    let accepted_ground = asynchronous.rooms.ground_query().unwrap();
+    let accepted_generation = asynchronous.rooms.stats()["residency_generation"].clone();
+    let accepted_stats = asynchronous.client_collision_stats();
+    let (sender, receiver) = mpsc::sync_channel(1);
+    sender
+        .send(Ok(stale_collision))
+        .unwrap_or_else(|_| panic!("collision result receiver was dropped"));
+    job.rooms = Some(receiver);
+    assert!(!job
+        .tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
+        .unwrap());
+    assert_eq!(job.finishing, 1);
+    assert!(job.rooms.is_none() && job.atmosphere.is_none() && !job.progress.complete);
+    assert_eq!(
+        asynchronous.client_static_collision_revision(),
+        accepted_epoch
+    );
+    assert_eq!(
+        asynchronous.rooms.stats()["residency_generation"],
+        accepted_generation,
+        "stale collision must reject rooms too, before any generation publication"
+    );
+    assert!(Arc::ptr_eq(
+        &accepted_ground,
+        &asynchronous.rooms.ground_query().unwrap()
+    ));
+    let rejected_stats = asynchronous.client_collision_stats();
+    assert_eq!(
+        rejected_stats.static_body_builds,
+        accepted_stats.static_body_builds
+    );
+    assert_eq!(
+        rejected_stats.static_camera_builds,
+        accepted_stats.static_camera_builds
+    );
     finish(&mut job, &mut asynchronous, &mut engine);
     eprintln!(
         "WORLD_PLACEMENT_PROFILE {}",
@@ -1235,7 +1578,22 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     assert_eq!(engine.scene_manager.active_handle(), Some(active));
     assert!(engine.scene_manager.get_scene(old_scene).is_none());
     assert!(engine.scene_manager.get_scene(old_rooms_scene).is_none());
-    asynchronous.client_collision_geometry(&engine).unwrap();
+    let prepared_stats = asynchronous.client_collision_stats();
+    assert!(prepared_stats.static_body_builds > 0 && prepared_stats.static_camera_builds > 0);
+    assert_eq!(
+        physical_snapshot(&mut asynchronous, &engine),
+        sync_physical,
+        "initial worker must preserve actual body fingerprint and camera/body/down query results"
+    );
+    let consumed_stats = asynchronous.client_collision_stats();
+    assert_eq!(
+        consumed_stats.static_body_builds, prepared_stats.static_body_builds,
+        "first walking consumer must use the worker's resident body world"
+    );
+    assert_eq!(
+        consumed_stats.static_camera_builds, prepared_stats.static_camera_builds,
+        "first camera consumer must use the worker's resident camera world"
+    );
     settle_view(&mut asynchronous, &mut engine);
     let async_payload = payload(&asynchronous, &engine);
     // Compare content before the GPU experiment, with a compact diagnostic;

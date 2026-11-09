@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Initial ClientWorldLoad reuses the existing streaming static collision worker alongside rooms; no culling, clock, source-window, query, minimap or camera algorithm changes.",
+  "baseline": {
+    "base_commit": "a54dac37019dd2ccdbbe94d9ff8d4bff28b8cc74",
+    "complete_p23_tree": "0e2f26ee9855e9ab8234c6898f5e2f589a5b3b6b"
+  },
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream.rs": "8115e3197642666945732cc833667572fb10c32570cc4fb9f3174a97a12060eb",
+    "crates/benilla-world/src/terrain_stream/collider.rs": "d1d820726f0af3fec80abb62ab97ccfd202042986a00f77a7535201907faef92"
+  },
+  "reused_p23_sha256_lf": {
+    "crates/menilla-world/src/interior.rs": "5a02dbe876cfcbb4adaf8114cd97299d3efed7f2fd631e2f0c2f46c5c76db0aa",
+    "crates/menilla-world/src/presentation/actors/collision_prepare.rs": "abba11fccf2409eb5b7bb2dd2b4ff21849e954030dfa8fae42affa46481cc63e",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
+    "crates/menilla-world/src/loading/stream.rs": "93b1709e7de7e7e95e49747a66941cab482f80f6cc334d60af31ccae04db7344"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/mod.rs": "ff866465fe5a2a0ddb5df665479c0beaaff686ebab596a5701c9b880124b9b30",
+    "crates/menilla-world/src/loading.rs": "cb2b1a53533cd9233e9dbe6870d7e2799d4d117a23992ad62b21f53638360d67",
+    "crates/menilla-world/src/loading/tests.rs": "f3f808cf76b374fabd99cb07ae54432412d9a67b82d89c6155511a3bb3212a0a"
+  },
+  "contracts": [
+    "Capture StaticCollisionInputs from the actual scene/placement transforms only after the existing initial Plan/Terrain/Model/Placement/TileComplete/Finish FIFO and all pending placement publications finish.",
+    "The same existing rooms worker and bounded one-result channel prepare PreparedRoomRebuild plus StaticCollisionInputs::prepare; the latter opens a read-only Chain and runs the exact existing BodyGeometry/LiquidWorld/BodyWorld/camera/ground preparation away from the window owner.",
+    "The combined result captures scene, static collision epoch, source Arc and body-hull Arc in the same exclusive host turn as both worker inputs. A newer dynamic GO revision alone does not invalidate the static base; the canonical GO overlay remains a later consumer step.",
+    "Before either publisher writes, compare all four captured tokens with the current owner. These are exactly the union of the original rooms and static-collision predicates. On mismatch discard the whole result, keep finishing=rooms and complete=false, and retry a current snapshot on a later tick.",
+    "After successful preflight the exclusive WorldView turn has no callback or yield. Invoke original publish_rebuild, then original publish_client_static_collision; retain their guards as assertions. Liquid-visit inheritance/reset, residency generation, static epoch and collision cache seeding remain in the original publishers.",
+    "The existing rooms/collision -> atmosphere -> first_light -> ready ordering remains. No Engine, Scene or GPU mutation occurs in the CPU worker. Waiting leaves the previous accepted query live. Cancellation never joins; a dropped receiver/result releases its CPU owners.",
+    "The first native walking consumer still calls client_collision_geometry for the canonical current GO overlay, then receives client_prepared_body_world through BodyMotionWorld::new_with_prepared. Its camera consumer reuses the worker-populated static camera cache.",
+    "Native changes add only minimap_environment and camera_update wall spans around the original calls. Cache clearing, minimap construction, camera queries, scripts and notification order are unchanged; no new minimap cache is introduced."
+  ],
+  "verification": {
+    "installed_selector": "loading::tests::installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene",
+    "extensions": [
+      "Use actual authored Terrain/WmoWalk/M2 geometry to choose body/camera/water/pick/down/outdoors probes, compare bit-exact query results and full prepared body fingerprint against the synchronous loader. Require body/camera/ground hits so empty geometry cannot pass.",
+      "Keep original full node/geometry/material/texture/image payload and fixed-clock GPU pixel comparison.",
+      "Keep original mid-source and pending/queued rooms-worker cancellation, old-scene removal, no-join evidence and body-hull token invalidation.",
+      "Hold a real combined worker result, publish a real newer static collision owner without changing rooms/source/body tokens, return the old result through the production channel, and prove atomic rejection keeps current room generation, ground Arc, static epoch and body/camera build counts unchanged.",
+      "After normal retry, first walking/camera consumers must not increment static body/camera build counters; reuse prepared worker caches."
+    ],
+    "adjacent_selector": "loading::tests::installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_world_cover"
+  },
+  "limits": [
+    "Central initial/cancellation/optional-model GPU fixtures and release native gates passed; cold-load and FPS measurements are recorded separately, with no numeric claim in this source record.",
+    "Central initial/cancellation/optional-model GPU fixtures and release native gates passed; cold-load and FPS measurements are recorded separately, with no numeric claim in this source record.",
+    "Minimap environment rebuilding on GO-only revisions remains unchanged and needs measurements before another optimization.",
+    "Source-window and NaN/farclip behavior are frozen P23 baseline content, not part of this patch.",
+    "No engine changes, new long-lived caches, private credentials, packets or bundled installed assets."
+  ]
+}

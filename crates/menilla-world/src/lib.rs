@@ -13,6 +13,7 @@ mod interior;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loading;
 pub mod presentation;
+mod residency;
 pub mod runtime;
 pub mod sound;
 mod static_world;
@@ -129,6 +130,10 @@ pub struct WorldView {
     placement_profile: Option<BTreeMap<&'static str, (u64, f64, f64)>>,
     scene_handle: myth::assets::SceneHandle,
     client_mode: bool,
+    last_client_window: Option<runtime::source_stream_window::StreamWindow>,
+    /// Backend-consumed canonical input, not a separately writable CVar. NaN
+    /// retains the source window conversion while GPU tables stay finite.
+    client_window_farclip: f32,
     client_focus_wow: Option<[f32; 3]>,
     client_actors: presentation::actors::ClientActors,
     collision_revision: u64,
@@ -184,10 +189,32 @@ pub struct WorldView {
 }
 
 impl WorldView {
+    /// A live accepted client CVar; independent viewers keep their explicit radius.
+    pub fn set_client_farclip(&mut self, farclip: f32) -> Result<()> {
+        ensure!(self.client_mode, "client farclip requires a client world");
+        ensure!(
+            farclip.is_nan() || (177. ..=777.).contains(&farclip),
+            "invalid client farclip"
+        );
+        if self.client_window_farclip.to_bits() != farclip.to_bits() {
+            let mut config = self.source_config;
+            config.farclip = farclip;
+            self.set_source_environment_config(config);
+        }
+        Ok(())
+    }
     pub fn set_source_environment_config(
         &mut self,
-        config: runtime::source_environment_config::SourceEnvironmentConfig,
+        mut config: runtime::source_environment_config::SourceEnvironmentConfig,
     ) {
+        if self.client_mode {
+            self.client_window_farclip = config.farclip;
+            // The source callback accepts unordered NaN. Preserve its CVar and
+            // window semantics without submitting nonfinite GPU frame rows.
+            if !config.farclip.is_finite() {
+                config.farclip = self.source_config.farclip;
+            }
+        }
         self.source_config = config;
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.set_source_config(config);
@@ -306,6 +333,8 @@ impl WorldView {
                 .then(BTreeMap::new),
             scene_handle,
             client_mode,
+            last_client_window: None,
+            client_window_farclip: 350.,
             client_focus_wow: client_mode.then_some(options.anchor_wow),
             client_actors: Default::default(),
             collision_revision: 1,
@@ -387,15 +416,7 @@ impl WorldView {
                 global.name_set,
             )?;
         } else {
-            let locations = view
-                .map_tiles
-                .as_ref()
-                .context("map has no global WMO or tile grid")?
-                .existing_in_radius(
-                    view.options.anchor_wow[0],
-                    view.options.anchor_wow[1],
-                    view.options.tile_radius,
-                );
+            let locations = view.wanted_tiles(view.options.anchor_wow);
             ensure!(
                 !locations.is_empty(),
                 "no ADT tiles at the viewer anchor on {}",
@@ -639,6 +660,7 @@ impl WorldView {
         }
         let focus = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
         let tile = benilla_formats::world_to_tile(focus[0], focus[1]);
+        let window = self.source_window(focus);
         #[cfg(not(target_arch = "wasm32"))]
         let streaming = self.initial_load.is_none();
         #[cfg(target_arch = "wasm32")]
@@ -650,12 +672,13 @@ impl WorldView {
         }
         #[cfg(not(target_arch = "wasm32"))]
         let streaming = streaming && !self.async_streaming;
-        if streaming && tile != self.last_tile {
+        if streaming && (tile != self.last_tile || window != self.last_client_window) {
             if self.map_tiles.is_some() {
                 self.stream(engine, focus)?;
             }
             self.last_tile = tile;
         }
+        self.last_client_window = window;
         self.publish_light(engine, environment_dt)?;
         Ok(())
     }
@@ -812,6 +835,7 @@ impl WorldView {
             "actor_body_claim":format!("{:?}",self.rooms.body_claim(self.actor)),"actor_light":format!("{:?}",self.rooms.entity_light(self.actor)),
             "camera_room":self.rooms.verdict().map(|v|json!({"claim":v.claim.map(|c|json!({"placement":c.room.instance.0,"group":c.room.group,"exterior_visible":c.exterior_visible})),"liquid":format!("{:?}",v.liquid.submersion),"liquid_depth":v.liquid.depth,"eye_z":v.liquid.eye_z,"visible_groups":v.placements.iter().map(|p|p.visible.iter().filter(|v|**v).count()).sum::<usize>(),"total_groups":v.placements.iter().map(|p|p.visible.len()).sum::<usize>()})),
             "load_errors":self.stats.load_errors});
+        audit["residency"] = self.residency_diagnostics();
         audit["world_time"] = self.consumed_world_time.map_or(
             Value::Null,
             |t| json!({"minute":t.minute,"minute_f":t.minute_f,"day":t.day,"live":t.live}),
@@ -1432,15 +1456,12 @@ impl WorldView {
     }
 
     fn stream(&mut self, engine: &mut Engine, eye: [f32; 3]) -> Result<()> {
-        let wanted = self
-            .map_tiles
-            .as_ref()
-            .context("stream called for a WMO-only map")?
-            .existing_in_radius(eye[0], eye[1], self.options.tile_radius);
+        let mut wanted = self.wanted_tiles(eye);
         if wanted.is_empty() {
             return Ok(());
         }
         let previous_tiles: BTreeSet<_> = self.tiles.keys().copied().collect();
+        self.prioritize_tiles(eye, &mut wanted);
         let mut load_failed = false;
         for location in &wanted {
             if let Err(error) = self.load_tile(engine, *location, false) {
@@ -1448,11 +1469,10 @@ impl WorldView {
                 self.record_error(format!("ADT {location:?}: {error:#}"));
             }
         }
-        let retained: BTreeSet<_> = wanted.into_iter().collect();
         let removed: Vec<_> = self
             .tiles
             .keys()
-            .filter(|key| !retained.contains(key))
+            .filter(|&&key| !self.keeps_tile(eye, key))
             .copied()
             .collect();
         let scene = engine

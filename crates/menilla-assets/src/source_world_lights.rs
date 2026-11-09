@@ -235,6 +235,12 @@ pub struct StaticPropLight {
     pub light: PropLight,
 }
 impl StaticPropLight {
+    /// Immutable placed header-box anchor, with the source SRT operation order.
+    /// Scene global matrices may still be dirty when an async MODD first lands.
+    pub fn reference_point(&self, bounds: &Option<M2Bounds>) -> Vec3 {
+        let (_, center) = m2_fade(bounds, self.world.scale[0]);
+        transform_point(&self.world, center)
+    }
     pub fn probe(&self, model: &StaticM2LightInput) -> Option<Probe> {
         match &self.light {
             PropLight::Exterior => None,
@@ -243,8 +249,7 @@ impl StaticPropLight {
                 diffuse,
                 lights,
             } => {
-                let (_, center) = m2_fade(&model.bounds, self.world.scale[0]);
-                let ref_point = transform_point(&self.world, center);
+                let ref_point = self.reference_point(&model.bounds);
                 Some(fold_interior_probe(*ambient, *diffuse, ref_point, lights))
             }
         }

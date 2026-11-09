@@ -213,19 +213,11 @@ impl WorldView {
 }
 impl ClientWorldStream {
     fn new(view: &WorldView) -> Self {
-        let wanted = view
-            .map_tiles
-            .as_ref()
-            .map(|map| {
-                map.existing_in_radius(
-                    view.options.anchor_wow[0],
-                    view.options.anchor_wow[1],
-                    view.options.tile_radius,
-                )
-                .into_iter()
-                .collect()
-            })
-            .unwrap_or_default();
+        let at = view.client_focus_wow.unwrap_or_else(|| view.camera_wow());
+        let wanted: BTreeSet<_> = view.wanted_tiles(at).into_iter().collect();
+        let complete = wanted
+            .iter()
+            .all(|tile| view.tiles.contains_key(tile) || view.failed_tiles.contains(tile));
         Self {
             scene: view.scene_handle,
             wanted,
@@ -247,7 +239,7 @@ impl ClientWorldStream {
             phase: 0,
             dirty: false,
             progress: LoadProgress {
-                complete: true,
+                complete,
                 ..Default::default()
             },
             stats: StreamStats::default(),
@@ -305,17 +297,12 @@ impl ClientWorldStream {
             "stream publication requires its actual scene"
         );
         let tick = Instant::now();
-        let wanted: BTreeSet<_> = view
-            .map_tiles
-            .as_ref()
-            .context("stream called for WMO-only map")?
-            .existing_in_radius(focus[0], focus[1], view.options.tile_radius)
-            .into_iter()
-            .collect();
+        let wanted: BTreeSet<_> = view.wanted_tiles(focus).into_iter().collect();
         if wanted.is_empty() {
             return Ok(());
         }
-        if wanted != self.wanted {
+        let obsolete = view.tiles.keys().any(|&tile| !view.keeps_tile(focus, tile));
+        if wanted != self.wanted || (self.progress.complete && obsolete) {
             let step = Instant::now();
             self.retarget(view, wanted);
             self.record_step("invalidate", step);
@@ -357,7 +344,7 @@ impl ClientWorldStream {
                 self.begin_release(view, tile);
                 (true, "canceled_tile_source_release")
             } else if self.job.is_none() {
-                let locations = self
+                let mut locations = self
                     .wanted
                     .iter()
                     .copied()
@@ -365,7 +352,8 @@ impl ClientWorldStream {
                         !view.tiles.contains_key(tile) && !view.failed_tiles.contains(tile)
                     })
                     .collect::<Vec<_>>();
-                let obsolete = view.tiles.keys().any(|tile| !self.wanted.contains(tile));
+                view.prioritize_tiles(focus, &mut locations);
+                let obsolete = view.tiles.keys().any(|&tile| !view.keeps_tile(focus, tile));
                 if locations.is_empty() && !self.dirty && !obsolete {
                     view.refresh_stats();
                     self.progress.complete = true;
@@ -400,13 +388,19 @@ impl ClientWorldStream {
                     .tiles
                     .keys()
                     .copied()
-                    .filter(|tile| !self.wanted.contains(tile))
+                    .filter(|&tile| !view.keeps_tile(focus, tile))
                     .collect();
                 self.evictions_ready = true;
                 (true, "tile_release_plan")
             } else if let Some(tile) = self.evict.pop_front() {
-                self.begin_release(view, tile);
-                (true, "tile_source_release")
+                // A focus chunk can re-enter the keep band without changing
+                // wanted membership while this bounded queue is draining.
+                if view.keeps_tile(focus, tile) {
+                    (true, "tile_release_retained")
+                } else {
+                    self.begin_release(view, tile);
+                    (true, "tile_source_release")
+                }
             } else {
                 self.environment_step(engine, view)?
             };

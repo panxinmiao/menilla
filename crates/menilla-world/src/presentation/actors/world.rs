@@ -824,12 +824,15 @@ impl WorldView {
     }
     pub fn client_load_facts(&self) -> ClientWorldLoadFacts {
         let focus = self.last_tile;
+        let at = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
+        let focus_resident = self.tiles.contains_key(&focus)
+            || self.failed_tiles.contains(&focus)
+            || (self.source_window(at).is_some() && !self.wanted_tiles(at).contains(&focus));
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(load) = self.initial_load {
             return ClientWorldLoadFacts {
                 focus_tile: Some((focus.0 as i32, focus.1 as i32)),
-                focus_resident: self.tiles.contains_key(&focus)
-                    || self.failed_tiles.contains(&focus),
+                focus_resident,
                 presentable: false,
                 counters: [
                     load.ready,
@@ -845,8 +848,7 @@ impl WorldView {
         if let Some(load) = self.stream_load_progress().filter(|load| !load.complete) {
             return ClientWorldLoadFacts {
                 focus_tile: Some((focus.0 as i32, focus.1 as i32)),
-                focus_resident: self.tiles.contains_key(&focus)
-                    || self.failed_tiles.contains(&focus),
+                focus_resident,
                 presentable: false,
                 counters: [
                     load.ready,
@@ -858,9 +860,8 @@ impl WorldView {
                 ],
             };
         }
-        let (ready, total, resident) = if let Some(map) = &self.map_tiles {
-            let at = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
-            let wanted = map.existing_in_radius(at[0], at[1], self.options.tile_radius);
+        let (ready, total, resident) = if self.map_tiles.is_some() {
+            let wanted = self.wanted_tiles(at);
             (
                 wanted
                     .iter()
@@ -869,7 +870,7 @@ impl WorldView {
                     })
                     .count(),
                 wanted.len(),
-                self.tiles.contains_key(&focus) || self.failed_tiles.contains(&focus),
+                focus_resident,
             )
         } else {
             (

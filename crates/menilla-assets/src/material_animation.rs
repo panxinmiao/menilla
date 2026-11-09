@@ -312,6 +312,13 @@ pub enum ModelAnimationKind {
 }
 
 impl MaterialAnimation {
+    /// Registered channels whose source sample is retained while not drawn.
+    /// Alpha and the effect-age lanes remain live independently of visibility.
+    pub fn visibility_deferred_channels(&self) -> [bool; 3] {
+        [self.uv.as_ref().is_some_and(|v| !v.effect_lane()),
+         self.stage1_uv.as_ref().is_some_and(|v| !v.effect_lane()),
+         self.tint.as_ref().is_some_and(|v| !matches!(v, TintAnimation::Effect { .. }))]
+    }
     /// Source call-chain policy: entity `attach/dress`, held `equipment/spawn`,
     /// or placed `terrain_stream/spawn/assemble`. `rig_host` is only consulted
     /// by the placed-model route, whose per-sequence registry needs a rig root.

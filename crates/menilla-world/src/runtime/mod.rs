@@ -17,6 +17,7 @@ pub mod source_footfall;
 pub mod source_lighting;
 pub mod source_model_shakes;
 pub mod source_picking;
+pub mod source_stream_window;
 pub mod source_surface_feedback;
 pub mod source_target_ring;
 pub mod source_world_time;

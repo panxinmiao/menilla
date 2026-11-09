@@ -1,0 +1,33 @@
+{
+  "schema": 1,
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e"
+  },
+  "scope": "Static ADT/global-WMO MODD source reference point; existing one-time SH probe allocation and holder lifetime are preserved.",
+  "confirmed_cause": "Myth Scene::world_transform returns a cached matrix. Async MODD attachment/local TRS can reach publish_light before Engine.update propagates globals; the original one-time fold froze the wrong point and omitted nearby MOLR lobes. This is separate from intentional hidden-material deferred publication history.",
+  "source_strategy": "Pinned spawn code folds the placed authored M2 header-box centre using immutable source d.transform SRT, not propagated scene globals. StaticPropLight::reference_point extracts exactly the existing StaticPropLight::probe m2_fade/transform_point operations and is shared by SH and particle interior_light_up.",
+  "contracts": [
+    "No Scene flush, clock change, second scale/origin conversion, allocation retry or slot lifetime change.",
+    "Missing M2 bounds retain the original local-origin/world-translation fallback.",
+    "StaticPropLight production bindings originate only from lib PlacementBuild ADT/global-WMO MODD. The moving GO/actor redress path does not bind this static recipe domain; this change does not claim new GO-WMO MODD instance support.",
+    "Existing CPU root binding lifecycle fixture sets actual local SRT without propagating globals, supplies a nearby MOLR lobe, and compares all112 actual bound bytes against the canonical source probe. Shared holders, release/reuse and full-table no-retry checks remain."
+  ],
+  "fixture_contract": "All visible materials retain exact actual uniforms, pipelines, settings and selected bound probe rows. CPU alpha, instance/highlight, modes, variant markers and alpha/depth pipeline state remain strict even when hidden: the actual material-clock producer keeps absolute authored alpha current and the room owner composes its current distance/body/render-fade tag and source material choice before the hidden return. No alpha/depth exemption is used. Only when every reference across the entire Scene is hidden on both sides may named light publication lanes be compared through the equal canonical pending law/fog/shadow, actual selected seven probe rows and live holder. WMO tag normalization is restricted to shader-unconsumed bits6..18 and never applies to a real probe read. Only registered non-effect UV0, UV1 and tint-RGB may retain last-visible samples; the actual Assets InstanceMaterials or World LiveMaterials producer, enabled/channel state, canonical clock/host and cloned original sampler must agree. A mesh cannot have two producers. Tint alpha, UV-set selection and other immutable/resource fields stay exact. One member of the actual raw-lighting-difference set is source-admitted normally and checked before its first subsequent draw, including mandatory actual-producer UV/tint observations; it is not claimed to be a registered-UV animation sample. Existing Stage1/material-clock admission tests cover animated wakeup. No added route or viewpoint matrix.",
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/lib.rs": "e2b57c752c930c1b460b31844bb538248f1d8efcf2f28562dc7d9e3619a85d6a",
+    "crates/menilla-assets/src/material_animation.rs": "c2b4e1ecad72c0f61d58d2a1ddddd4179a59d9f193d1b3fb5229d38985bf9348",
+    "crates/menilla-assets/src/model.rs": "57ced07b0bb799b2db5d904af5a1b0cfdcb26fbbeeae70ccabd1c4c21d73f7f9",
+    "crates/menilla-assets/src/model_material.rs": "d1b4867373b35e3b841f6360d1a8c8ad22798d9318b4bd79a1d87f2135045bf1",
+    "crates/menilla-assets/src/model_runtime.rs": "58e5f031718b0b85797cb6fe1abbaeaf974d03690b8c76c9fff6a8cf3100bf35",
+    "crates/menilla-assets/src/model_runtime_admission_tests.rs": "907e0113059927ed67c800e3ca036bbb031847151c48dcff3512c4f7828ec95d",
+    "crates/menilla-assets/src/source_world_lights.rs": "abaafd22133b9d4e3e950339160d239c06ced6c29b957493d6d205a3ddb36638",
+    "crates/menilla-world/src/interior.rs": "9ba0a05f8b99f774c6d745cb4b0677f49c49823a0abc8dfca0b9ecca63b4a79b",
+    "crates/menilla-world/src/interior/binding_index_tests.rs": "66097714abcd4a1c05793787499dea2e1f5e5d321eedf82b3477ac4c682470b9",
+    "crates/menilla-world/src/loading/stream_tests.rs": "be91e2b96fc4136ac2fa0893fd4873455591c2bbca6ca1fba9f027bacf4cb1b4",
+    "crates/menilla-world/src/loading/tests.rs": "f3f808cf76b374fabd99cb07ae54432412d9a67b82d89c6155511a3bb3212a0a",
+    "crates/menilla-world/src/runtime/wow_material_animation.rs": "ca5e1cfd2dd1ec4d1478cd14d7daf7136ef292ec3ebe33cabb106085c8b65d48"
+  },
+  "privacy": "No original assets, account, packet bytes or server mutations bundled."
+}

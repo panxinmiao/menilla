@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "license": "MIT OR Apache-2.0",
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+  "scope": "Source M2 authored-alpha sampling and explicit steady/fade material selection. Records the separate placed, entity, render-ramp, aura, camera and off-world owners; neither a hidden-material exemption nor a claim of completed client parity.",
+  "source_integrity": "The twelve repository source files below were compared with the fixed upstream revision and had no diff. SHA-256 hashes normalize CRLF to LF and encode UTF-8 without a BOM.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/doodad_anim/mat_anim.rs": "1845abfc429ffe180105b9a00275b1dad91362930e8665db8ab883911d21bb48",
+    "crates/benilla-world/src/model_render/visibility.rs": "8afca6f0e2acabe73dba8e12cbda920cfd11b8144466fd2553ee4015847ad439",
+    "crates/benilla-world/src/model_render/batch.rs": "2e8bb3446fc434820ba3b6b12069b9fdad7a810671b9222cb0b8a5ec07089f37",
+    "crates/benilla-world/src/model_render.rs": "342ba5deab8d8d1d4783b180a5bf68fec8b5728c976b9d2ac78a633ab8953484",
+    "crates/benilla-world/src/terrain_stream/spawn/assemble.rs": "3536a40af0e81e7598b25b6faf90d127822c40cdd95092eafa1ddd2854dd758c",
+    "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e",
+    "crates/benilla-world/src/model_fade.rs": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c",
+    "crates/benilla-world/src/interior.rs": "ebd3e5225912d728c19773d3e31578820e3dd399e506fcc4e574ba785563334d",
+    "crates/benilla-app/src/entities.rs": "3a6f0c88bd0228195a1e2f769d51d5c6c615846dd3d37b66892e4230653c91d6",
+    "crates/benilla-app/src/aura_visual.rs": "d211e404992dfb46b2cf5d869f5935cb02c63cb7178cb86108111c768fcb2f7d",
+    "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd",
+    "crates/benilla-assets/src/materials.rs": "2929dcfb40efcdb468fe3492c917e5f332e5b4250eb8735f9fb32d61b547d8f5"
+  },
+  "dependency_source": {
+    "crate": "bevy_pbr",
+    "version": "0.18.1",
+    "registry": "crates.io",
+    "cargo_lock_checksum": "a5ab6944ffc6fd71604c0fbca68cc3e2a3654edfcdbfd232f9d8b88e3d20fdc0",
+    "path_in_crate": "src/render/mesh.rs",
+    "sha256_lf": "afd8e5399c4207a7a56a08ebe039ffe212e07b6acda42164670e8dbd92143142",
+    "scope": "Actual Bevy mesh extraction boundary, separately versioned from the upstream repository source pin. This is not a Myth engine implementation claim."
+  },
+  "mechanisms": {
+    "authored_alpha_and_assets_steady": {
+      "references": [
+        "crates/benilla-world/src/doodad_anim/mat_anim.rs:139-171 sample_mat_anim",
+        "crates/benilla-world/src/model_render/visibility.rs:184-186,218-235 apply_model_visibility",
+        "crates/benilla-world/src/model_render/batch.rs:163-196 off_world and off_world_for"
+      ],
+      "contract": "MatAnim samples colour-alpha times transparency weight into current. That factor participates in alpha/tag and the non-positive-alpha cull; the sampler does not select a fade material. Both off-world builders explicitly request fade=false. A generic authored-material sampler must not infer MaterialContext.fade_variant from sample.alpha<1. Its alpha/RGB/UV clocks and instance data remain live; an explicit owner selects a real material variant."
+    },
+    "placed_distance": {
+      "references": [
+        "crates/benilla-world/src/model_render/visibility.rs:155-164,184-186,201-255 apply_model_visibility",
+        "crates/benilla-world/src/terrain_stream/spawn/assemble.rs:208-247,588-605 spawn_model_entities"
+      ],
+      "contract": "For a placed DoodadFade holder, distance fade_alpha and authored MatAnim.current are distinct inputs. The tag receives distance fade_alpha times the authored factor and visibility requires both positive. The material handle is selected from DoodadFade.blend/cutout by distance fade_alpha<1 alone. Authored alpha by itself does not promote a steady placed part into the fade pipeline."
+    },
+    "own_twin_identity": {
+      "references": [
+        "crates/benilla-world/src/terrain_stream/spawn/assemble.rs:208-218",
+        "crates/benilla-world/src/model_render/batch.rs:246-279 entity_variants"
+      ],
+      "contract": "Authored ModelBlend::Blend, Mod and Mod2x are their own twin: the source blend handle aliases the corresponding steady handle, including the bake-light variant. This predicate is on authored blend, not on a resolved alpha mode or additive flag. It preserves the source no_depth_write and other steady pipeline facts while instance alpha changes. An additive Opaque or AlphaTest batch is not excluded merely because it is additive."
+    },
+    "steady_interior_prop": {
+      "references": [
+        "crates/benilla-world/src/terrain_stream/spawn/mod.rs:585-607 interior_slot allocation",
+        "crates/benilla-world/src/terrain_stream/spawn/assemble.rs:158-166,208-218,597-605"
+      ],
+      "contract": "The exact source predicate is interior_probe = !is_wmo && interior_slot.is_some(), then steady_interior_prop = interior_probe && sub.billboard.is_none(). A successful static interior-prop probe and the per-batch billboard fact are required. These non-card props keep the steady handle and carry no DoodadFade. A card still has the fade owner. Probe-allocation failure falls back to exterior and does not qualify. Generic entity AppliedLaw::Bake, an authored interior bit, or the existence of any WMO-prop route is not a substitute for this predicate."
+    },
+    "entity_ordinary": {
+      "references": [
+        "crates/benilla-app/src/entities.rs:797-824 owner ordering",
+        "crates/benilla-app/src/entities.rs:1281-1310 apply_unit_mat_alpha",
+        "crates/benilla-world/src/interior.rs:583-617,631-651 PartWrite and write_part_law"
+      ],
+      "contract": "Ordinary unit MatAnim publication excludes RenderFade and PendingAppearFade, updates the authored alpha tag, and does not choose a material. Interior publication admits FadeMaterials only when ramping or pending; otherwise it selects the standing light-law material. A low authored alpha in an otherwise steady entity is not evidence that an appear, despawn, aura or camera fade owns its pipeline."
+    },
+    "entity_actual_render_fade": {
+      "references": [
+        "crates/benilla-world/src/model_fade.rs:450-491 apply_render_fade",
+        "crates/benilla-world/src/model_fade.rs:639-652 FadeMaterials.material_for",
+        "crates/benilla-world/src/model_fade.rs:690-725 PendingAppearFade seed and dress"
+      ],
+      "contract": "A real RenderFade owner computes alpha = fade.alpha_at(t) times MatAnim.current, writes that alpha tag, and chooses FadeMaterials by the combined alpha<1. Pending appearance seeds the explicit blend material at alpha zero. Thus authored alpha participates in selection under an actual render-ramp owner, not under ordinary sampling. Keep explicit owner state: a ramp's first frame can have external fade=1 while a fresh authored factor is below one. Every chosen blend still resolves through the own-twin identity rule and current light law."
+    },
+    "entity_aura": {
+      "references": [
+        "crates/benilla-app/src/entities.rs:797-824 ordering after ordinary/render-fade writers",
+        "crates/benilla-app/src/aura_visual.rs:494-548 apply_aura_alpha",
+        "crates/benilla-app/src/aura_visual.rs:579-624 author_descendants"
+      ],
+      "contract": "The active aura-alpha writer, including its one-frame opaque release, publishes tag alpha from aura alpha times authored alpha times the existing render ramp. Its material choice uses the aura instance alpha<1 alone, not that combined tag value. Pending appearance is protected from this writer. Preserve this owner ordering and release semantics rather than collapsing all factors into one universal material-selection product."
+    },
+    "entity_camera": {
+      "references": [
+        "crates/benilla-app/src/player/camera.rs:1898-1923 billboard-card feather",
+        "crates/benilla-app/src/player/camera.rs:1933-2011 apply_self_fade_to_descendants"
+      ],
+      "contract": "The ordinary descendant camera-feather query excludes RenderFade and PendingAppearFade. Its partial feather chooses the blend handle from the camera alpha, the opaque release restores the steady handle and requests interior reauthoring, and first-person alpha zero hides without inventing a new material. The card pass retains its authored tag factor but still chooses by camera alpha. Camera feather is a separate owner, not a reason to treat every low MatAnim sample as a fade variant."
+    },
+    "pipeline_depth_contract": {
+      "references": [
+        "crates/benilla-world/src/model_render.rs:200-215,260-292 model_material",
+        "crates/benilla-assets/src/materials.rs:44-85 WowModelKey",
+        "crates/benilla-assets/src/materials.rs:212-239 WowModelExt.specialize"
+      ],
+      "contract": "The explicit fade variant is a pipeline-key axis; no_depth_write is independently authored. Normal specialization uses !no_depth_write, while a genuine non-sky fade variant explicitly enables depth writes. A false/true depth-write difference is semantic. Do not weaken shader/settings/pipeline equality to absorb an incorrectly selected variant, and do not change the low-level explicit-variant contract to hide a caller ownership error."
+    },
+    "hidden_cpu_and_render_boundary": {
+      "references": [
+        "crates/benilla-world/src/doodad_anim/mat_anim.rs:139-171 sample_mat_anim",
+        "crates/benilla-world/src/model_render/visibility.rs:201-255 apply_model_visibility",
+        "crates/benilla-world/src/doodad_anim/mat_anim.rs:943-945,985-1029 tick_anim_materials",
+        "bevy_pbr-0.18.1/src/render/mesh.rs:1346-1392 extract_meshes_for_cpu_building",
+        "bevy_pbr-0.18.1/src/render/mesh.rs:1487-1509,1626-1652 extract_meshes_for_gpu_building"
+      ],
+      "contract": "Hidden source instances continue CPU MatAnim alpha, tag alpha and owner-specific material selection; UV/tint table publication is separately drawn-material gated except effect lanes. Myth InstanceMaterials now restores the current absolute sampled alpha even when not admitted; World publish_part composes the actual distance/body/render-fade alpha and publishes modes, variant marker and alpha/depth material contract before returning for hidden geometry. Body tint remains after that return to avoid compounding retained RGB. Constant leases use captured original alpha or absolute despawn output. The real arm_source_despawn_nodes CPU reader therefore sees the current source tag. Boundary alpha/instance/modes/pipeline remain strict. Only the explicitly registered UV/tint and named light publication histories use the consumer contract recorded in the source-window record; no alpha, shader, texture, sampler or depth-state error is normalized away."
+    }
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/lib.rs": "e2b57c752c930c1b460b31844bb538248f1d8efcf2f28562dc7d9e3619a85d6a",
+    "crates/menilla-assets/src/material_animation.rs": "c2b4e1ecad72c0f61d58d2a1ddddd4179a59d9f193d1b3fb5229d38985bf9348",
+    "crates/menilla-assets/src/model.rs": "57ced07b0bb799b2db5d904af5a1b0cfdcb26fbbeeae70ccabd1c4c21d73f7f9",
+    "crates/menilla-assets/src/model_material.rs": "d1b4867373b35e3b841f6360d1a8c8ad22798d9318b4bd79a1d87f2135045bf1",
+    "crates/menilla-assets/src/model_runtime.rs": "58e5f031718b0b85797cb6fe1abbaeaf974d03690b8c76c9fff6a8cf3100bf35",
+    "crates/menilla-assets/src/model_runtime_admission_tests.rs": "907e0113059927ed67c800e3ca036bbb031847151c48dcff3512c4f7828ec95d",
+    "crates/menilla-world/src/interior.rs": "9ba0a05f8b99f774c6d745cb4b0677f49c49823a0abc8dfca0b9ecca63b4a79b",
+    "crates/menilla-world/src/loading/stream_tests.rs": "be91e2b96fc4136ac2fa0893fd4873455591c2bbca6ca1fba9f027bacf4cb1b4",
+    "crates/menilla-world/src/loading/tests.rs": "f3f808cf76b374fabd99cb07ae54432412d9a67b82d89c6155511a3bb3212a0a",
+    "crates/menilla-world/src/runtime/wow_material_animation.rs": "ca5e1cfd2dd1ec4d1478cd14d7daf7136ef292ec3ebe33cabb106085c8b65d48"
+  },
+  "adapted_hash_status": "Final frozen source LF hashes refreshed only after all ten central gates passed.",
+  "validation": {
+    "existing_selectors_for_root_validation": [
+      "loading::stream::tests::installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_cannot_revive",
+      "interior::body_colour_tests::actual_material_lease_and_room_writer_share_one_absolute_despawn_alpha",
+      "runtime::wow_material_animation::tests::trackless_materials_still_consume_fade_visibility_and_late_uniform_writes",
+      "runtime::wow_material_animation::tests::instance_alpha_never_mutates_shared_prefab_or_other_actor_and_hidden_batches_reappear",
+      "runtime::source_order::gpu_tests::source_order_depth_prime_masks_colour_preserves_later_colour_and_retires",
+      "model_runtime::admission_tests::hidden_parts_keep_the_global_alpha_attach_clock_without_gpu_publication"
+    ],
+    "acceptance_requirements": [
+      "Ordinary authored alpha preserves source steady pipelines; Blend/Mod/Mod2x own twins share one private handle and retain no-depth-write.",
+      "Placed distance, successful non-card interior props, ordinary entity alpha, real render ramps and body-alpha owners remain distinct.",
+      "Hidden actual CPU alpha and owner variant/pipeline are current and strictly equal; real hidden-to-despawn capture does not compound previous alpha or tint.",
+      "Actual bound pending probe rows and holders match; a real first source admission consumes current UV/tint, shader law and selected rows before its first subsequent draw."
+    ]
+  }
+}

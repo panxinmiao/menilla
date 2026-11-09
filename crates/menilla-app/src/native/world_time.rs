@@ -1,4 +1,4 @@
-//! Eight packet/frame branches in the existing installed native world fixture.
+//! Packet/frame branches in the existing installed native world fixture.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
 use crate::client::tests::Harness;
@@ -272,7 +272,9 @@ pub(super) fn verify(
     );
 
     // Away from the sun's authored noon plateau: two fractional samples must
-    // move its actual scene node while the Light.dbc sample remains minute 600.
+    // move its actual scene node within one integer Light.dbc minute. Source
+    // TimeSpeed/Set retain the accumulated fraction, so that minute need not
+    // still be the packet's 10:00 after the ordinary frame tick.
     harness
         .events
         .send(SessionEvent::TimeSpeed {
@@ -281,18 +283,31 @@ pub(super) fn verify(
         })
         .unwrap();
     step(client, engine, elapsed);
-    let glide_a = observe(client, engine, &catalog);
-    step(client, engine, elapsed);
-    let glide_b = observe(client, engine, &catalog);
-    assert_eq!((glide_a.time.minute, glide_b.time.minute), (600, 600));
+    let mut glide_a = observe(client, engine, &catalog);
+    let mut glide_extra_frames = 0;
+    let (glide_a, glide_b) = loop {
+        step(client, engine, elapsed);
+        let next = observe(client, engine, &catalog);
+        // A boundary may split the first adjacent pair. Also leave room for
+        // the subsequent minimum-speed calendar frame without crossing again.
+        if glide_a.time.minute == next.time.minute
+            && next.time.minute_f - (next.time.minute as f32) < 0.9
+        {
+            break (glide_a, next);
+        }
+        assert!(glide_extra_frames < 2,
+            "ordinary frames must expose a fractional pair within one integer minute");
+        glide_extra_frames += 1;
+        glide_a = next;
+    };
     assert!(glide_b.time.minute_f - glide_a.time.minute_f > 0.19);
     assert!(
         (glide_b.sun - glide_a.sun).length() > 1e-5,
         "fractional server phase must move the actual sun within one integer minute"
     );
 
-    // Set retains its accumulated fraction. Slow the actual clock before the
-    // next ordinary frame so the calendar comparison keeps minute 600.
+    // Set retains its accumulated fraction. Slow the actual clock and send the
+    // observed integer minute on the next date, retaining its lighting phase.
     harness
         .events
         .send(SessionEvent::GameSpeedSet {
@@ -302,13 +317,33 @@ pub(super) fn verify(
     harness
         .events
         .send(SessionEvent::GameTimeSet {
-            time: time(10, 0, 18),
+            time: time((glide_b.time.minute / 60) as i32, (glide_b.time.minute % 60) as i32, 18),
         })
         .unwrap();
     step(client, engine, elapsed);
     let calendar = observe(client, engine, &catalog);
     assert_eq!(calendar.time.minute, glide_b.time.minute);
-    assert!(calendar.time.day - glide_b.time.day > 1.);
+    // Source publishes f64(day_count) + f64(phase:f32). Set reanchors from
+    // tick_frame's held fraction, whereas the preceding phase interpolated a
+    // truncated-millisecond tick. At rate 6 that can differ by about .006 game
+    // minutes; an added civil day therefore need not be strictly more than 1.
+    let calendar_day_delta = calendar.time.day - glide_b.time.day;
+    let calendar_phase_delta =
+        (f64::from(calendar.time.minute_f) - f64::from(glide_b.time.minute_f)) / 1440.;
+    let calendar_civil_delta = calendar_day_delta - calendar_phase_delta;
+    let calendar_shift = json!({
+        "before_day":glide_b.time.day,"after_day":calendar.time.day,
+        "before_minute_f":glide_b.time.minute_f,"after_minute_f":calendar.time.minute_f,
+        "day_delta":calendar_day_delta,"phase_delta_days":calendar_phase_delta,
+        "civil_day_delta":calendar_civil_delta,
+    });
+    eprintln!("NATIVE_WORLD_TIME_CALENDAR {calendar_shift}");
+    // Both tolerances are in days: bound the real phase/reanchor drift, then
+    // independently retain the one-day counter change after removing phase.
+    assert!((calendar_day_delta - 1.).abs() < 1e-5,
+        "calendar set must retain the source phase near the next date: {calendar_shift}");
+    assert!((calendar_civil_delta - 1.).abs() < 4. * f64::from(f32::EPSILON),
+        "calendar set must advance one civil day at source phase precision: {calendar_shift}");
     assert!(
         (calendar.moon02 - glide_b.moon02).length() > 0.1,
         "same-hour calendar date change must reach the actual moon02 transform"
@@ -357,7 +392,7 @@ pub(super) fn verify(
     step(client, engine, elapsed);
     let restored = observe(client, engine, &catalog);
     assert_eq!(restored.time.minute, 720);
-    assert_eq!(client.frames - initial_frames, 8);
+    assert_eq!(client.frames - initial_frames, 8 + glide_extra_frames);
     let observations = [
         &noon, &night, &glide_a, &glide_b, &calendar, &synced, &stalled, &restored,
     ];
@@ -382,12 +417,14 @@ pub(super) fn verify(
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, serde_json::to_vec_pretty(&json!({
             "scope":"same installed native world; noon/night image observation point within 0.02 yards; other numeric observations use their actual camera; real time-message ingress, actual actor light headers, celestial scene transforms and GPU pixels; channels-only transport",
-            "frames":8,"changed_noon_night_pixels":changed_pixels,
+            "frames":client.frames-initial_frames,"fractional_glide_extra_frames":glide_extra_frames,
+            "changed_noon_night_pixels":changed_pixels,
             "max_camera_drift_yards":max_camera_drift_yards,
             "noon_night_camera_drift_yards":noon_night_camera_drift_yards,
             "camera_scope":"The noon/night image pair is bounded to 0.02 yards. Later natural follow, including the real-time stall, is recorded rather than frozen. Each observation independently samples Light.dbc at its actual eye; no bit-exact camera invariance is claimed.",
             "noon":noon.facts,"night":night.facts,"glide_before":glide_a.facts,
-            "glide_after":glide_b.facts,"calendar":calendar.facts,"sync":synced.facts,
+            "glide_after":glide_b.facts,"calendar":calendar.facts,"calendar_shift":calendar_shift,
+            "sync":synced.facts,
             "stalled":stalled.facts,"clock_split":clock_split,"restored":restored.facts,
             "limits":"No external realm, OS input, physical audio device or complete environmental-subsystem acceptance. moon02 retains its source black tint rather than asserting visible moon02 pixels."
         })).unwrap()).unwrap();

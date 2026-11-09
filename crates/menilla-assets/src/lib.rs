@@ -23,7 +23,7 @@ pub mod source_world_lights;
 pub use model_runtime::{
     arm_source_despawn_nodes, equipment_visibility, set_source_highlight_nodes,
     source_despawn_constant_alphas, source_teardown_fade_alpha, EquipmentVisibility,
-    InstanceAdmission, SharedSceneClock,
+    InstanceAdmission, SharedSceneClock, material_animation_snapshots, MaterialAnimationSnapshot,
 };
 pub mod model_lighting;
 pub mod model_material;

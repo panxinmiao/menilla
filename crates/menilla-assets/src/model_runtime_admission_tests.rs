@@ -89,7 +89,7 @@ fn hidden_parts_keep_the_global_alpha_attach_clock_without_gpu_publication() {
     }
     assert!(
         published.is_empty(),
-        "culled source work is sampled but never touches GPU material state"
+        "hidden CPU alpha sampling does not publish the full UV/tint material state"
     );
     assert_eq!(
         animation.current().alpha,

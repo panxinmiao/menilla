@@ -556,6 +556,16 @@ impl NativeSession {
     pub fn cvar(&self, name: &str) -> Option<String> {
         self.shared.borrow().cvars.get(name).map(str::to_owned)
     }
+    /// Live accepted source value, with no event/outbox drain or frame snapshot.
+    pub fn world_farclip(&self) -> f32 {
+        self.shared
+            .borrow()
+            .cvars
+            .get("farclip")
+            .map(benilla_ui::script::record_float)
+            .unwrap_or(350.)
+            .clamp(177., 777.)
+    }
     /// The live server-synced clock, including its unset-night state.
     pub fn game_time_minute(&self) -> u32 {
         self.shared.borrow().game_time.minute_of_day()
@@ -906,7 +916,7 @@ impl NativeSession {
         }
         output.object_notices.extend(notices);
         self.controller().borrow_mut().world_loaded(destination);
-        bindings.world_loaded(&destination);
+        bindings.world_loaded_with_farclip(&destination, self.world_farclip());
         {
             // Items::ItemTemplates is process-owned in the source. A fresh
             // WorldView must see completed records before self's CreateHook;

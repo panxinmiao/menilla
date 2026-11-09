@@ -1,5 +1,5 @@
 //! Native world rendering profile. Run with --features ui -- --data <Data> --out <json>.
-//! No actors, HUD, socket, fixed simulation clock or per-row profiler; one post-sample readback.
+//! No actors, HUD, socket or fixed clock; one post-sample readback. Fine diagnostics are opt-in.
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use anyhow::{ensure, Context, Result};
@@ -16,6 +16,7 @@ mod native {
     };
     use serde_json::{json, Value};
     use std::{
+        collections::BTreeMap,
         path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering},
@@ -29,6 +30,10 @@ mod native {
     const SIZE: (u32, u32) = (960, 640);
     static OPTIONS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     static COMPLETED: AtomicBool = AtomicBool::new(false);
+
+    fn requested(name: &str) -> bool {
+        std::env::var(name).as_deref() == Ok("1")
+    }
 
     fn distribution(values: impl Iterator<Item = f64>) -> Value {
         let mut values: Vec<_> = values.collect();
@@ -64,6 +69,70 @@ mod native {
         None
     }
 
+    struct Diagnostics {
+        scene: bool,
+        world: bool,
+        frames: usize,
+        timings: BTreeMap<String, Vec<f64>>,
+        callback_samples: Vec<Value>,
+        last_scene: Value,
+        last_model_counts: Value,
+    }
+    impl Diagnostics {
+        fn sample(&mut self, world: &WorldView, _engine: &Engine) {
+            self.frames += 1;
+            #[cfg(feature = "scene-profile")]
+            if self.scene {
+                if let Some(scene) = _engine.scene_manager.active_scene() {
+                    let sample = menilla_world::presentation::preview::scene_profile_snapshot(
+                        scene,
+                        _engine.frame_count(),
+                    );
+                    if let Some(sections) = sample["sections_ms"].as_object() {
+                        for (name, ms) in sections {
+                            self.timings
+                                .entry(format!("scene/{name}"))
+                                .or_default()
+                                .push(ms.as_f64().expect("scene section milliseconds"));
+                        }
+                    }
+                    if sample["behavior_classes_sampled"] == true {
+                        self.callback_samples.push(sample.clone());
+                    }
+                    self.last_scene = sample;
+                }
+            }
+            if self.world {
+                if let Some(profile) = world.model_publication_profile() {
+                    for (name, duration) in profile.timings() {
+                        self.timings
+                            .entry(name.into())
+                            .or_default()
+                            .push(duration.as_secs_f64() * 1000.);
+                    }
+                    self.last_model_counts = json!({"bindings":profile.bindings,"parts":profile.parts,
+                        "entities":profile.entities,"visible_parts":profile.visible_parts,
+                        "constant_publications":profile.constant_publications,"writer_reuses":profile.writer_reuses,
+                        "part_writes":profile.part_writes,"scene_visibility_reused":profile.scene_visibility_reused});
+                }
+                if let Some(timings) = world.source_order_timings() {
+                    for (name, duration) in timings {
+                        self.timings
+                            .entry(name.into())
+                            .or_default()
+                            .push(duration.as_secs_f64() * 1000.);
+                    }
+                }
+            }
+        }
+        fn report(&self) -> Value {
+            json!({"scene_requested":self.scene,"world_requested":self.world,"sample_frames":self.frames,
+                "milliseconds":self.timings.iter().map(|(name, values)|(name,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
+                "last_scene":self.last_scene,"callback_samples":self.callback_samples,"last_model_counts":self.last_model_counts,
+                "scope":"Fine diagnostic run only; observer serialization and compiled scene timers perturb wall/CPU results. Scene sections include callbacks; sparse callback classes exclude scheduler matrix refreshes and must not be added to section totals. Exactly one Engine update precedes each sampled render; callback classes sample every120 updates. Do not compare these frame timings with primary builds without scene-profile and MENILLA_PROFILE."})
+        }
+    }
+
     struct Compare {
         world: WorldView,
         started: Instant,
@@ -78,6 +147,7 @@ mod native {
         cpu_end: Option<f64>,
         settled_at: Option<Instant>,
         capture: Option<FrameReadbackRequestId>,
+        diagnostics: Option<Diagnostics>,
         done: bool,
     }
     impl Compare {
@@ -138,6 +208,8 @@ mod native {
             "timing_contract":"frame intervals include scheduling/present; phase values are wall spans, not summed process CPU. Previous frame phases align to its following interval. Engine span includes runner overhead.",
             "readback":{"ppm":ppm,"width":image.width,"height":image.height,"pixel_format":format!("{:?}",image.pixel_format),"color_space":format!("{:?}",image.color_space),"pixels_differing_from_first":nonuniform,"timing":"requested after 600 intervals; capture/encode excluded; normal clocks continue"},
             "residency_contract":"report the measured world and resident tile counts",
+            "scene_section_timers_compiled":cfg!(feature="scene-profile"),
+            "diagnostics":self.diagnostics.as_ref().map(Diagnostics::report),
             "world":self.world.audit(engine)});
             std::fs::write(
                 &OPTIONS.get().unwrap().1,
@@ -201,6 +273,19 @@ mod native {
                 cpu_end: None,
                 settled_at: None,
                 capture: None,
+                diagnostics: {
+                    let scene = requested("MENILLA_SCENE_PROFILE");
+                    let world = requested("MENILLA_PROFILE");
+                    (scene || world).then(|| Diagnostics {
+                        scene,
+                        world,
+                        frames: 0,
+                        timings: BTreeMap::new(),
+                        callback_samples: Vec::new(),
+                        last_scene: Value::Null,
+                        last_model_counts: Value::Null,
+                    })
+                },
                 done: false,
             }
         }
@@ -263,6 +348,9 @@ mod native {
             }
             if self.warmup == 60 {
                 self.previous = Some([self.update_ms, engine_ms, render_ms]);
+                if let Some(diagnostics) = &mut self.diagnostics {
+                    diagnostics.sample(&self.world, engine);
+                }
             } else if self.world.client_presentable()
                 && self.world.stream_load_progress().is_none_or(|p| p.complete)
             {
@@ -288,6 +376,8 @@ mod native {
             cfg!(feature = "ui"),
             "build this example with --features ui"
         );
+        ensure!(!requested("MENILLA_SCENE_PROFILE") || cfg!(feature="scene-profile"),
+            "MENILLA_SCENE_PROFILE=1 requires --features ui,scene-profile; primary runs omit scene-profile");
         let mut args = std::env::args().skip(1);
         let (mut data, mut out) = (None, None);
         while let Some(arg) = args.next() {

@@ -82,6 +82,8 @@ struct PartGate {
     body_tint: Option<[u8; 3]>,
     despawn: bool,
     despawn_constant: Option<f32>,
+    placed: bool,
+    steady_interior_prop: bool,
 }
 impl Default for PartGate {
     fn default() -> Self {
@@ -97,6 +99,8 @@ impl Default for PartGate {
             body_tint: None,
             despawn: false,
             despawn_constant: None,
+            placed: false,
+            steady_interior_prop: false,
         }
     }
 }
@@ -762,6 +766,55 @@ impl WorldRooms {
     }
 
     #[cfg(test)]
+    pub(crate) fn assert_probe_owners(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+        lights: &SourceLightPublisher,
+    ) -> serde_json::Value {
+        let (mut live, mut shared, mut owned, mut reads) = (0usize, 0usize, 0usize, 0usize);
+        let mut visible_reads = 0usize;
+        let mut pending_reads = 0usize;
+        for binding in &self.bindings {
+            if scene.node(binding.root).is_none() { continue; }
+            live += 1;
+            let shared_slot = binding.static_probe_slot.flatten();
+            if let Some(slot) = shared_slot {
+                assert_eq!(lights.probe_slot(&binding.probe_key), Some(slot),
+                    "live static alias must retain its publisher holder: {}", binding.probe_key);
+                shared += 1;
+            }
+            let owned_slot = binding.light.owned_slot();
+            owned += usize::from(owned_slot.is_some());
+            let gates = binding.gate.0.read();
+            for (part, gate) in binding.parts.iter().zip(gates.iter()) {
+                if let Some(slot) = gate.slot {
+                    assert!(shared_slot == Some(slot) || owned_slot == Some(slot),
+                        "pending probe selection must retain the matching shared or owned lease");
+                    pending_reads += 1;
+                }
+                let Some(mesh) = scene.mesh(part.node) else { continue; };
+                let Some(material) = assets.materials.get(mesh.material) else { continue; };
+                let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else { continue; };
+                let flags = surface.model_flags();
+                if surface.source_enabled() != 0 &&
+                    ((flags.z > 0.5 && flags.x <= 0.5) || surface.sun_scale().x >= 1.5) {
+                    let slot = ((surface.source_tag() >> 6) & 0x1fff) as u16;
+                    assert_eq!(gate.slot, Some(slot), "shader probe read must match its live part gate");
+                    assert!(shared_slot == Some(slot) || owned_slot == Some(slot),
+                        "shader probe read must retain the matching shared or owned lease");
+                    reads += 1;
+                    visible_reads += usize::from(gate.visible && mesh.visible &&
+                        scene.node(part.node).is_some_and(|node|node.visible));
+                }
+            }
+        }
+        serde_json::json!({"live_bindings":live,"shared_holders":shared,
+            "owned_holders":owned,"shader_probe_references":reads,
+            "visible_shader_probe_references":visible_reads,"pending_probe_references":pending_reads})
+    }
+
+    #[cfg(test)]
     pub(crate) fn publication_snapshot(
         &self,
         scene: &Scene,
@@ -779,6 +832,9 @@ impl WorldRooms {
                     "alpha":gate.alpha,"interior":gate.interior,"slot":gate.slot,
                     "shade":gate.shade,"shade_byte":gate.shade_byte,
                     "body_alpha":gate.body_alpha,"body_tint":gate.body_tint,
+                    "authored":{"blend":format!("{:?}",part.source.blend),
+                        "additive":part.source.additive,"no_depth_write":part.source.no_depth_write,
+                        "prop":binding.prop.is_some()},
                     "surface":surface.map(|s| serde_json::json!({
                         "instance":s.instance().to_array(),"tint":s.tint().to_array(),
                         "flags":s.model_flags().to_array(),"sun":s.sun_scale().to_array(),
@@ -1266,7 +1322,10 @@ impl WorldRooms {
                     lights: lobes,
                 } = &prop.light
                 {
-                    let at = world_center;
+                    // Source spawn folds from its immutable placed SRT, before
+                    // any GlobalTransform propagation. Never freeze a dirty
+                    // newly instantiated scene cache into the one-time probe.
+                    let at = prop.reference_point(&binding.model.authored_bounds);
                     let cached = binding.prop_frame.as_mut().unwrap();
                     if cached.world != Some(absolute) {
                         cached.light_up = Some(interior_light_up(*ambient, *diffuse, at, lobes));
@@ -1317,6 +1376,8 @@ impl WorldRooms {
                 body_tint: binding.body_tint,
                 despawn: binding.despawn_alpha.is_some(),
                 despawn_constant: None,
+                placed: !binding.entity,
+                steady_interior_prop: !binding.entity && binding.prop.is_some() && slot.is_some(),
             };
             if let Some(t) = phase {
                 profile.times[0] += t.elapsed();
@@ -1375,7 +1436,11 @@ impl WorldRooms {
                         &absolute,
                         part.bound.as_ref(),
                     );
-                    let visible = verdict.visible() && common.visible;
+                    let steady_interior_prop = common.steady_interior_prop
+                        && part.source.wmo_batch.is_none() && part.source.billboard.is_none();
+                    // Source steady interior furniture has no DoodadFade;
+                    // billboard cards retain their lamp's distance fade.
+                    let visible = verdict.visible() && if steady_interior_prop { entity_visible } else { common.visible };
                     any |= visible;
                     if profiling {
                         visible_parts += u64::from(visible);
@@ -1387,6 +1452,8 @@ impl WorldRooms {
                         fog: verdict.interior_fog.unwrap_or(common.fog),
                         despawn: binding.despawn_nodes.contains(&part.node),
                         despawn_constant: binding.despawn_constant_alphas.get(&part.node).copied(),
+                        alpha: if steady_interior_prop { 1. } else { common.alpha },
+                        steady_interior_prop,
                         ..common
                     };
                     if let Some(assets) = &binding.early_assets {
@@ -1936,6 +2003,16 @@ impl SceneLogic for VisibilityPublication {
     }
 }
 
+fn part_material_contract(source: &RenderSubmesh, gate: PartGate, alpha: f32) -> ModelMaterialContract {
+    ModelMaterialContract::from_mesh(source, MaterialContext {
+        fade_variant: !menilla_assets::model_material::is_own_twin(source)
+            && !gate.steady_interior_prop
+            && if gate.placed && !gate.despawn { gate.alpha < 1. } else {
+                (gate.despawn && alpha < 1.) || gate.body_alpha.is_some_and(|body| body < 1.)
+            },
+        ..Default::default()
+    })
+}
 fn publish_part(
     scene: &mut Scene,
     assets: &AssetServer,
@@ -1951,9 +2028,6 @@ fn publish_part(
     ) && gate.visible;
     if scene.node(node).is_some_and(|node| node.visible != visible) {
         scene.edit_node(node).set_visible(visible);
-    }
-    if !gate.visible {
-        return true;
     }
     let Some(material) = assets.materials.get(material) else {
         return false;
@@ -1979,6 +2053,30 @@ fn publish_part(
             menilla_assets::source_auras::quantized_alpha(alpha * body)
         })
     };
+    // CPU tag/variant state remains current while hidden, just as the source
+    // visibility writer does before render extraction. The material-clock
+    // owner has restored authored alpha even for a non-admitted batch.
+    surface.set_instance(instance);
+    let contract = part_material_contract(source, gate, alpha);
+    let mut modes = surface.modes();
+    modes.x = f32::from(contract.markers());
+    surface.set_modes(modes);
+    let mut flags = surface.model_flags();
+    flags.y = contract.uniforms.model_flags[1];
+    surface.set_model_flags(flags);
+    {
+        let mut settings = surface.settings_mut();
+        settings.alpha_mode = match contract.alpha_lane {
+            AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
+            AlphaLane::Mask => myth::resources::AlphaMode::Mask,
+            AlphaLane::Blend => myth::resources::AlphaMode::Blend,
+        };
+        settings.blend_state = contract.blend.gpu_state();
+        settings.depth_write = contract.depth_write;
+    }
+    if !gate.visible {
+        return true;
+    }
     // Animated materials have just published this frame's own RGB. Static
     // materials instead restore their captured base so repeated publication or
     // removing a tint never compounds it or erases a non-white original.
@@ -1997,19 +2095,6 @@ fn publish_part(
     instance.y = tint.y;
     instance.z = tint.z;
     surface.set_instance(instance);
-    let contract = ModelMaterialContract::from_mesh(
-        source,
-        MaterialContext {
-            fade_variant: alpha < 1.
-                || (!gate.despawn && gate.body_alpha.is_some_and(|body| body < 1.)),
-            ..Default::default()
-        },
-    );
-    let mut modes = surface.modes();
-    modes.x = f32::from(contract.markers());
-    surface.set_modes(modes);
-    let mut flags = surface.model_flags();
-    flags.y = contract.uniforms.model_flags[1];
     if let Some(interior) = gate.interior {
         flags.z = f32::from(interior);
     }
@@ -2024,14 +2109,6 @@ fn publish_part(
         .map_or(u32::from(gate.shade_byte) << 6, |s| u32::from(s) << 6)
         | if gate.fog { 0x40000000 } else { 0 };
     surface.set_source_tag(tag);
-    let mut settings = surface.settings_mut();
-    settings.alpha_mode = match contract.alpha_lane {
-        AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
-        AlphaLane::Mask => myth::resources::AlphaMode::Mask,
-        AlphaLane::Blend => myth::resources::AlphaMode::Blend,
-    };
-    settings.blend_state = contract.blend.gpu_state();
-    settings.depth_write = contract.depth_write;
     true
 }
 
@@ -2233,6 +2310,25 @@ mod body_colour_tests {
     #[test]
     fn actual_material_lease_and_room_writer_share_one_absolute_despawn_alpha() {
         use benilla_formats::{AlphaAnim, AlphaSeq, ScalarAnim};
+        for blend in [benilla_formats::ModelBlend::Opaque, benilla_formats::ModelBlend::AlphaTest,
+            benilla_formats::ModelBlend::Blend, benilla_formats::ModelBlend::Mod, benilla_formats::ModelBlend::Mod2x] {
+            let (mut scene, assets, node, handle, mut source) = fixture(Vec3::ONE);
+            source.blend = blend;
+            source.no_depth_write = true;
+            let material = assets.materials.get(handle).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+            surface.set_instance(Vec3::ONE.extend(0.5));
+            let mut gate = PartGate { placed: true, ..Default::default() };
+            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
+            assert!(!surface.settings().depth_write, "authored alpha is not distance fade: {blend:?}");
+            gate.visible = false;
+            gate.alpha = 0.5;
+            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
+            assert_eq!(surface.settings().depth_write, !menilla_assets::model_material::is_own_twin(&source));
+            gate.steady_interior_prop = true;
+            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
+            assert!(!surface.settings().depth_write, "steady furniture retains its source material");
+        }
         for authored in [None, Some(0.), Some(0.5)] {
             let assets = AssetServer::new();
             let mut scene = Scene::new();
@@ -2270,6 +2366,7 @@ mod body_colour_tests {
             let root = scene.instantiate(prefab.as_ref());
             let clock = menilla_assets::SharedSceneClock::default();
             clock.set(10.);
+            let admission = InstanceAdmission::default();
             model
                 .attach_runtime_with_deferred_pipeline(
                     &mut scene,
@@ -2278,7 +2375,7 @@ mod body_colour_tests {
                     camera,
                     clock.clone(),
                     ModelAnimationKind::Unit,
-                    InstanceAdmission::default(),
+                    admission.clone(),
                 )
                 .unwrap();
             let mut rooms = WorldRooms::default();
@@ -2314,12 +2411,31 @@ mod body_colour_tests {
             let initial =
                 menilla_assets::source_auras::quantized_alpha(authored.unwrap_or(1.) * 0.4);
             assert_eq!(surface.instance().w, initial);
+            let hidden_gate = PartGate {
+                visible: false,
+                body_alpha: Some(0.2),
+                ..live_gate
+            };
+            admission.set_many([(node, false)]);
+            rooms.bindings[0].gate.0.write()[0] = hidden_gate;
+            let hidden_alpha =
+                menilla_assets::source_auras::quantized_alpha(authored.unwrap_or(1.) * 0.2);
+            let tinted_rgb = surface.instance().truncate();
+            for _ in 0..2 {
+                scene.update(&Input::default(), 0.);
+                publish_constant(&mut scene, &mut rooms, hidden_gate);
+                assert_eq!(surface.instance().w, hidden_alpha,
+                    "hidden CPU alpha remains absolute and current before a real despawn capture");
+                assert_eq!(surface.instance().truncate(), tinted_rgb,
+                    "hidden publication must not compound the preceding body tint");
+            }
             let armed = crate::runtime::wow_material_animation::arm_despawn(&mut scene, root, 10.)
                 .expect("zero authored alpha still has the source 1/63 tag and real FadeMaterials");
             assert!(armed.nodes.contains(&node));
             let expected = menilla_assets::source_auras::quantized_alpha(
-                menilla_assets::source_teardown_fade_alpha(initial, 0.5) * authored.unwrap_or(1.),
+                menilla_assets::source_teardown_fade_alpha(hidden_alpha, 0.5) * authored.unwrap_or(1.),
             );
+            admission.set_many([(node, true)]);
             clock.set(11.);
             for _ in 0..2 {
                 let constants = menilla_assets::source_despawn_constant_alphas(&scene, 11.);

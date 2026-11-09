@@ -128,19 +128,26 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         doodad_index: 4,
         model_path: model.path.clone(),
         world: menilla_assets::environment_data::SourceTransform {
-            translation: [0.; 3],
-            rotation: [0., 0., 0., 1.],
-            scale: [1.; 3],
+            translation: [100., 200., 300.],
+            rotation: Quat::from_rotation_y(0.3).to_array(),
+            scale: [2.; 3],
         },
         groups: Arc::from([]),
         room: None,
         light: PropLight::Interior {
             ambient: [0.2, 0.3, 0.4],
             diffuse: [0.5, 0.6, 0.7],
-            lights: vec![],
+            lights: vec![menilla_assets::source_prop_light::PropLobeLight {
+                pos: Vec3::new(101., 201., 300.), color_i: [1.,0.5,0.25],
+                atten_start: 2., atten_end: 10.,
+            }],
         },
     });
     for root in [roots[2], replacement] {
+        // Match the placed source SRT without propagating scene globals yet,
+        // as an async MODD does before this frame's Engine.update.
+        scene.edit_node(root).set_position(100.,200.,300.)
+            .set_rotation(Quat::from_rotation_y(0.3)).set_scale(2.);
         rooms.binding_mut(root).unwrap().prop_light = Some(prop.clone());
     }
     let query = CameraQuery {
@@ -192,6 +199,18 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         Some(Some(slot))
     );
     assert_eq!(first.live_probe_slots, 1);
+    assert_ne!(Vec3::from(scene.world_transform(roots[2]).unwrap().translation),
+        Vec3::from_array(prop.world.translation), "the first scene global really is unpropagated");
+    let expected_probe = prop.probe(&source_world_lights::StaticM2LightInput {
+        bounds: model.authored_bounds.clone(), lights: Vec::new(),
+    }).unwrap();
+    assert_ne!(expected_probe[0].x.to_bits(), expected_probe[0].z.to_bits(),
+        "the nearby actual MOLR lobe must differ from the fixed-axis-only probe");
+    let expected_words = expected_probe.into_iter().flat_map(|v|v.to_array())
+        .flat_map(f32::to_le_bytes).collect::<Vec<_>>();
+    let snapshot = lights.bindings().probes.snapshot();
+    assert_eq!(&snapshot.bytes()[slot as usize*112..(slot as usize+1)*112], expected_words.as_slice(),
+        "first publication must use the source SRT anchor, not the dirty scene cache");
     let snapshot = rooms.publication_snapshot(&scene, &assets);
     let stable = publish(&mut rooms, &mut scene, &mut lights);
     assert_eq!(stable.probe_generation, first.probe_generation);

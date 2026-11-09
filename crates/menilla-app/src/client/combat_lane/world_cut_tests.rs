@@ -138,10 +138,18 @@ fn installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo() {
         .combat_presentation
         .queue_fx_notice(level(old, 1));
     #[derive(Default)]
-    struct LoadProbe(Vec<control::WorldDestination>);
+    struct LoadProbe(Vec<control::WorldDestination>, Vec<f32>);
     impl WorldHost for LoadProbe {
         fn world_loaded(&mut self, destination: &control::WorldDestination) {
             self.0.push(*destination);
+        }
+        fn world_loaded_with_farclip(
+            &mut self,
+            destination: &control::WorldDestination,
+            farclip: f32,
+        ) {
+            self.1.push(farclip);
+            self.world_loaded(destination);
         }
     }
     let destination = control::WorldDestination {
@@ -153,8 +161,19 @@ fn installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo() {
     };
     let mut probe = LoadProbe::default();
     let mut frame = SessionFrame::default();
+    session.shared.borrow_mut().cvars.set("farclip", "0e5000");
+    assert!(
+        session.world_farclip().is_nan(),
+        "the source-accepted input is not sanitized in the canonical registry"
+    );
+    session.shared.borrow_mut().cvars.set("farclip", "500");
     session.load_world(destination, &mut probe, &mut frame);
     assert_eq!(probe.0.len(), 1);
+    assert_eq!(
+        probe.1,
+        [500.],
+        "the precise load hook sees the live registry without a pump/snapshot delay"
+    );
     assert_eq!(frame.world_loads.len(), 1);
     assert!(session.objects().object(7).is_none());
     create(&mut session.shared.borrow_mut().objects, 7);

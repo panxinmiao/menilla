@@ -875,6 +875,7 @@ impl LiveMaterials {
                     }),
                 instance_tint: aura.map_or(Vec3::ONE, |(_, rgb)| rgb),
                 quantize_alpha: aura.is_some(),
+                render_fade: despawn.is_some_and(|fade| fade.from.contains_key(&batch)),
                 visible: visible
                     && inputs
                         .visibility_inputs
@@ -925,16 +926,17 @@ impl BatchDescriptor {
             batch_order: batch.min(u16::MAX as usize) as u16,
             ..Default::default()
         };
+        let steady = ModelMaterialContract::from_mesh(source, context);
         Self {
             batch,
-            steady: ModelMaterialContract::from_mesh(source, context),
-            fading: ModelMaterialContract::from_mesh(
+            steady,
+            fading: if menilla_assets::model_material::is_own_twin(source) { steady } else { ModelMaterialContract::from_mesh(
                 source,
                 MaterialContext {
                     fade_variant: true,
                     ..context
                 },
-            ),
+            ) },
             animation,
         }
     }
@@ -952,6 +954,8 @@ pub struct BatchFrame {
     pub visible: bool,
     pub capture_frozen: bool,
     pub quantize_alpha: bool,
+    /// Actual RenderFade owner activity; authored alpha alone is not a request.
+    pub render_fade: bool,
 }
 
 impl Default for BatchFrame {
@@ -964,6 +968,7 @@ impl Default for BatchFrame {
             visible: true,
             capture_frozen: false,
             quantize_alpha: false,
+            render_fade: false,
         }
     }
 }
@@ -1105,9 +1110,11 @@ impl InstanceMaterials {
             let steady = instance.clone();
             let fading = instance;
             apply_contract(&steady, descriptor.steady);
-            apply_contract(&fading, descriptor.fading);
             let steady = assets.materials.add(Material::new_custom(steady));
-            let fading = assets.materials.add(Material::new_custom(fading));
+            let fading = if descriptor.steady == descriptor.fading { steady } else {
+                apply_contract(&fading, descriptor.fading);
+                assets.materials.add(Material::new_custom(fading))
+            };
             let original_visible = scene.node(node).expect("resolved mesh node").visible;
             scene.mesh_mut(node).expect("resolved mesh").material = steady;
             result.batches.push(BoundBatch {
@@ -1163,7 +1170,7 @@ impl InstanceMaterials {
                 batch
                     .animation
                     .sample(world_seconds, frame.host, visible, frame.capture_frozen);
-            let chosen = if fade < 1.0 {
+            let chosen = if frame.fade < 1.0 || (frame.render_fade && fade < 1.0) {
                 batch.fading
             } else {
                 batch.steady
@@ -1247,7 +1254,7 @@ impl InstanceMaterials {
         if let Some(store) = self.store.upgrade() {
             for batch in self.batches.drain(..) {
                 store.remove(batch.steady);
-                store.remove(batch.fading);
+                if batch.fading != batch.steady { store.remove(batch.fading); }
             }
         }
     }
@@ -1437,7 +1444,10 @@ mod tests {
     fn source_light_inputs_reach_both_variants_without_mutating_prefab_or_other_actor() {
         let assets = AssetServer::new();
         let mut scene = Scene::new();
-        let source = animated_source();
+        let mut source = (*animated_source()).clone();
+        source.blend = benilla_formats::ModelBlend::Blend;
+        source.no_depth_write = true;
+        let source = Arc::new(source);
         let publisher = menilla_assets::source_light_gpu::SourceLightPublisher::new();
         let original = assets.materials.add(Material::new_custom(
             WowSurfaceMaterial::from_contract(&ModelMaterialContract::from_mesh(
@@ -1470,6 +1480,8 @@ mod tests {
             .unwrap();
         }
         let inputs = source_lighting_inputs(&scene, root).unwrap();
+        assert_eq!(inputs.handles[0].2[0], inputs.handles[0].2[1],
+            "a source own-twin retains one private handle, not duplicate recipes");
         let frame = SourceLightingFrame {
             enabled: true,
             origin: Vec3::new(100., 20., -30.),
@@ -1771,8 +1783,13 @@ mod tests {
         assert_eq!(read_alpha(current), 0.5);
         assert_eq!(
             assets.materials.get(current).unwrap().settings().alpha_mode,
-            AlphaMode::Blend
+            AlphaMode::Opaque,
+            "authored MatAnim alpha alone does not request a fade twin"
         );
+        a.tick(&mut scene, 0.5, |_| BatchFrame { render_fade: true, ..Default::default() });
+        assert_eq!(assets.materials.get(scene.mesh(first).unwrap().material).unwrap().settings().alpha_mode,
+            AlphaMode::Blend, "an active RenderFade uses composed alpha even at external fade1");
+        a.tick(&mut scene, 0.5, |_| BatchFrame::default());
         assert_eq!(read_alpha(original), 1.0);
         assert_eq!(read_alpha(scene.mesh(second).unwrap().material), 1.0);
         a.tick(&mut scene, 0.0, |_| BatchFrame::default());
@@ -1846,4 +1863,51 @@ pub fn binding_audit(scene: &Scene, root: NodeHandle) -> Vec<MaterialBindingAudi
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// Read the actual registered producer and sample a clone at its current clock;
+/// never advance the owner or mutate its retained hidden sample/materials.
+#[cfg(test)]
+pub(crate) fn pending_material_animation(scene: &Scene) -> BTreeMap<NodeHandle, serde_json::Value> {
+    let mut result = BTreeMap::new();
+    for producer in menilla_assets::material_animation_snapshots(scene) {
+        let sample = producer.sample;
+        assert_eq!(producer.current_alpha.to_bits(), sample.alpha.to_bits(),
+            "the actual CPU alpha state must already match its current source clock/host");
+        assert_eq!(scene.mesh(producer.node).unwrap().material, producer.material,
+            "snapshot must describe the actual instance material lease");
+        result.insert(producer.node, serde_json::json!({"clock":producer.seconds,
+            "playing":producer.host.playing,"scene_seconds":producer.host.scene_seconds,
+            "enabled":producer.producer_enabled,"deferred":producer.deferred,
+            "alpha":sample.alpha,
+            "actual_alpha":producer.current_alpha,
+            "uv0":sample.uv_offset,"uv0_affine":sample.uv_affine,
+            "uv1":sample.stage1_uv_offset,"uv1_affine":sample.stage1_uv_affine,"tint":sample.tint}));
+    }
+    for entry in scene.behavior_instances() {
+        let Some(live) = (entry.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>() else { continue; };
+        let now = if live.animated { live.clock.now() } else { 0. };
+        let playing = if live.animated { live.playing(scene) } else { None };
+        let bound = live.bound.lock().expect("source material owner poisoned");
+        for batch in &bound.batches {
+            let host = HostFrame {
+                playing: live.equipment.iter().filter(|_|live.animated).find(|(range,_,_)|range.contains(&batch.batch))
+                    .map_or(playing, |(_,index,flex)| if *flex {
+                        super::source_equipment::sequence(scene, live.root, *index)
+                    } else { None }),
+                scene_seconds: live.clock.1.then_some(now),
+            };
+            let sample = batch.animation.clone().sample(now,host,true,false);
+            assert_eq!(batch.animation.current().alpha.to_bits(), sample.alpha.to_bits(),
+                "the actual CPU alpha state must already match its current source clock/host");
+            assert!(!result.contains_key(&batch.node), "one mesh cannot have two material clock producers");
+            result.insert(batch.node, serde_json::json!({"clock":now,"playing":host.playing,"enabled":entry.metadata().enabled,
+                "scene_seconds":host.scene_seconds,"deferred":batch.animation.visibility_deferred_channels(),
+                "alpha":sample.alpha,
+                "actual_alpha":batch.animation.current().alpha,
+                "uv0":sample.uv_offset,"uv0_affine":sample.uv_affine,
+                "uv1":sample.stage1_uv_offset,"uv1_affine":sample.stage1_uv_affine,"tint":sample.tint}));
+        }
+    }
+    result
 }

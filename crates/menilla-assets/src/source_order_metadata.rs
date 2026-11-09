@@ -60,6 +60,8 @@ pub(crate) fn install_ranges<'a>(
     }
     let mut owner = BehaviorMetadata::new(id);
     owner.owner = BehaviorOwner::Node(root);
+    // Source M2SortLink is passive metadata; rendering reads it without a simulation callback.
+    owner.enabled = false;
     scene
         .add_behavior(
             owner,

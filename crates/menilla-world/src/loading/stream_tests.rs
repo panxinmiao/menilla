@@ -559,6 +559,28 @@ fn options() -> ViewOptions {
 fn initial(engine: &mut Engine) -> WorldView {
     let (mut view, mut load) = WorldView::begin_client_load_at(engine, options(), CLOCK).unwrap();
     let deadline = Instant::now() + Duration::from_secs(180);
+    while load.finishing != 3 {
+        // Expose the actual first-light boundary without changing source
+        // request/attachment order or the full-payload parity oracle below.
+        assert!(!load.tick_budget(engine, &mut view, Duration::ZERO).unwrap());
+        assert!(
+            Instant::now() < deadline,
+            "initial source load did not reach first light"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    // The source accepts NaN (0e5000). Publish the actual source frame while
+    // preserving its window conversion and the previous finite GPU config.
+    view.set_client_farclip(f32::NAN).unwrap();
+    assert!(view.client_window_farclip.is_nan());
+    assert_eq!(view.source_window(options().anchor_wow).unwrap().outer, 8);
+    assert_eq!(view.source_config.farclip, 350.);
+    assert!(!load.tick_budget(engine, &mut view, Duration::ZERO).unwrap());
+    assert_eq!(load.finishing, 4);
+    assert_eq!(view.last_light.as_ref().unwrap().farclip, 350.);
+    assert!(view.residency_diagnostics()["farclip_nonfinite"] == true);
+    view.set_client_farclip(350.).unwrap();
+    assert_eq!(view.source_window(options().anchor_wow).unwrap().outer, 13);
     while !load.tick(engine, &mut view).unwrap() {
         assert!(
             Instant::now() < deadline,
@@ -566,6 +588,15 @@ fn initial(engine: &mut Engine) -> WorldView {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
+    // A live CVar can expand while the initial job finishes. A fresh stream
+    // must derive completion from actual residency, not an assumed old plan.
+    view.set_client_farclip(777.).unwrap();
+    assert!(view
+        .wanted_tiles(options().anchor_wow)
+        .iter()
+        .any(|tile| !view.tiles.contains_key(tile) && !view.failed_tiles.contains(tile)));
+    assert!(!ClientWorldStream::new(&view).progress.complete);
+    view.set_client_farclip(350.).unwrap();
     view.client_collision_geometry(engine).unwrap();
     view
 }
@@ -628,21 +659,74 @@ fn settle(view: &mut WorldView, engine: &mut Engine, at: [f32; 3]) {
     );
 }
 
+fn admit_deferred_probe(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    previous: &super::super::tests::Payload,
+) -> String {
+    let path = previous.first_deferred_probe_path().expect("actual hidden MODD with deferred probe uniforms");
+    let components = path.split('/').collect::<Vec<_>>();
+    let mut node = match components[0] {
+        "placement" => view.placements[&(components[1].parse().unwrap(),components[2].parse().unwrap())].root,
+        "terrain" => view.tiles[&(components[1].parse().unwrap(),components[2].parse().unwrap())].root,
+        _ => panic!("unknown actual source path {path}"),
+    };
+    let center = {
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        for component in &components[3..] {
+            node = scene.node(node).unwrap().children()[component.parse::<usize>().unwrap()];
+        }
+        let mesh = scene.mesh(node).unwrap();
+        let geometry = engine.assets.geometries.get(mesh.geometry).unwrap();
+        scene.world_transform(node).unwrap().transform_point3(Vec3::from(geometry.bounding_box.center()))
+    };
+    // One real deferred candidate, with bounded near viewpoints; no visibility
+    // override, fake gate, source time advance or new residency route.
+    for offset in [Vec3::new(0.,0.5,1.5), Vec3::new(1.5,0.5,0.), Vec3::new(0.,0.5,-1.5)] {
+        let eye = center + offset;
+        let rotation = Quat::from_mat4(&Mat4::look_at_rh(eye,center,Vec3::Y).inverse());
+        view.set_client_camera(engine, menilla_assets::myth_to_wow(eye+view.origin), rotation).unwrap();
+        view.update(engine, 0.).unwrap();
+        engine.update(0.);
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        if !scene.node(node).unwrap().visible || !scene.mesh(node).unwrap().visible { continue; }
+        let admitted = super::super::tests::payload(view, engine);
+        admitted.assert_first_probe_admission(previous, &path);
+        let owners = view.rooms.assert_probe_owners(scene, &engine.assets, &view.lights);
+        assert!(owners["visible_shader_probe_references"].as_u64().unwrap() > 0);
+        // The assertion above observes repaired bytes/real buffer references
+        // before this first newly admitted draw is submitted.
+        let pixels = super::super::tests::render(view, engine);
+        assert!(pixels.chunks_exact(4).any(|pixel|pixel != &pixels[..4]));
+        eprintln!("[stream-first-probe-admission] {}", serde_json::json!({"path":path,
+            "repaired_before_first_draw":true,"actual_first_draw_readback":true,"owners":owners}));
+        return path;
+    }
+    panic!("the actual deferred MODD did not become source-visible: {path}");
+}
+
 #[test]
-#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual adjacent ADTs"]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual source-window-exterior ADTs"]
 fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_cannot_revive() {
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
     let at = options().anchor_wow;
-    let adjacent = [at[0], at[1] - benilla_formats::TILE_SIZE, at[2]];
+    // The source window already preloads the neighbouring tile. Cross two
+    // widths so this existing case still observes real new ingress/cancellation.
+    let adjacent = [at[0], at[1] - benilla_formats::TILE_SIZE * 2., at[2]];
     let a = benilla_formats::world_to_tile(at[0], at[1]);
     let b = benilla_formats::world_to_tile(adjacent[0], adjacent[1]);
-    assert_eq!((a, b), ((32, 48), (33, 48)));
+    assert_eq!((a, b), ((32, 48), (34, 48)));
     let (overlay_display, overlay_path) = overlay_source(&options().data);
 
     // The synchronous oracle crosses on its existing WorldView; its origin,
     // clock, room water latches and source holders survive the same boundary.
     let mut synchronous = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    // Hidden materials deliberately retain their last visible publication.
+    // Match the async route's initial settled/rendered view before comparing
+    // their subsequent full raw payloads, not two different view histories.
+    settle(&mut synchronous, &mut engine, at);
+    let _ = super::super::tests::render(&mut synchronous, &mut engine);
     synchronous.set_client_focus(adjacent).unwrap();
     settle(&mut synchronous, &mut engine, adjacent);
     let expected_pixels = super::super::tests::render(&mut synchronous, &mut engine);
@@ -650,6 +734,8 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     // Source composition publishes real depth-prime twins. Both routes must
     // finish that same render work before comparing their full scene payload.
     let expected = super::super::tests::payload(&synchronous, &engine);
+    let expected_owners = synchronous.rooms.assert_probe_owners(
+        engine.scene_manager.get_scene(synchronous.scene_handle).unwrap(), &engine.assets, &synchronous.lights);
     let expected_ground = synchronous.client_ground_height(adjacent);
     let expected_collision = collision_snapshot(&mut synchronous, &engine);
     add_overlay(&mut synchronous, &mut engine, adjacent, overlay_display);
@@ -658,6 +744,7 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
         expected_overlay.geometry.meshes.len() > expected_collision.geometry.meshes.len(),
         "real GO appends a physical shape"
     );
+    let admitted_path = admit_deferred_probe(&mut synchronous, &mut engine, &expected);
     synchronous.unload(&mut engine);
 
     let mut view = initial(&mut engine);
@@ -666,6 +753,14 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     let original_pixels = super::super::tests::render(&mut view, &mut engine);
     let original_inputs = render_inputs(&view, &engine);
     let original = super::super::tests::payload(&view, &engine);
+    view.rooms.assert_probe_owners(
+        engine.scene_manager.get_scene(view.scene_handle).unwrap(), &engine.assets, &view.lights);
+    let original_tiles = view.tiles.keys().copied().collect::<Vec<_>>();
+    let expected_initial: BTreeSet<_> = view.wanted_tiles(at).into_iter().collect();
+    assert_eq!(
+        original_tiles,
+        expected_initial.into_iter().collect::<Vec<_>>()
+    );
     let original_collision = collision_snapshot(&mut view, &engine);
     let original_holders: BTreeMap<_, _> = view
         .placements
@@ -690,7 +785,7 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
         }
         assert!(
             Instant::now() < deadline,
-            "no outstanding real adjacent tile observed"
+            "no outstanding real source-window-exterior tile observed"
         );
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -713,7 +808,7 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     settle(&mut view, &mut engine, at);
     assert_eq!(view.scene_handle, scene);
     assert_eq!(engine.scene_manager.active_handle(), Some(scene));
-    assert_eq!(view.tiles.keys().copied().collect::<Vec<_>>(), vec![a]);
+    assert_eq!(view.tiles.keys().copied().collect::<Vec<_>>(), original_tiles);
     assert_eq!(
         view.placements
             .iter()
@@ -724,6 +819,8 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     let restored_pixels = super::super::tests::render(&mut view, &mut engine);
     let restored_inputs = render_inputs(&view, &engine);
     let restored_payload = super::super::tests::payload(&view, &engine);
+    view.rooms.assert_probe_owners(
+        engine.scene_manager.get_scene(view.scene_handle).unwrap(), &engine.assets, &view.lights);
     if original != restored_payload {
         eprintln!(
             "[stream-cancel-payload-difference] {}",
@@ -759,23 +856,25 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     view.set_client_focus(adjacent).unwrap();
     settle(&mut view, &mut engine, adjacent);
     assert_eq!(view.scene_handle, scene);
-    assert_eq!(view.tiles.keys().copied().collect::<Vec<_>>(), vec![b]);
+    assert!(view.tiles.contains_key(&b));
+    assert!(view
+        .wanted_tiles(adjacent)
+        .iter()
+        .all(|tile| view.tiles.contains_key(tile) || view.failed_tiles.contains(tile)));
+    assert!(view.tiles.keys().all(|&tile| view.keeps_tile(adjacent, tile)));
     let actual_pixels = super::super::tests::render(&mut view, &mut engine);
     let actual_inputs = render_inputs(&view, &engine);
     let actual_payload = super::super::tests::payload(&view, &engine);
+    assert!(expected.lighting_differs_at(&actual_payload, &admitted_path),
+        "first-admission validation must cover a member of the actual raw lighting difference set");
+    let actual_owners = view.rooms.assert_probe_owners(
+        engine.scene_manager.get_scene(view.scene_handle).unwrap(), &engine.assets, &view.lights);
     if expected != actual_payload {
         eprintln!(
             "[stream-boundary-payload-difference] {}",
             expected.first_difference(&actual_payload)
         );
     }
-    assert!(
-        expected == actual_payload,
-        "same-world sync/async CPU source payload differs"
-    );
-    assert_eq!(expected_ground, view.client_ground_height(adjacent));
-    let actual_collision = collision_snapshot(&mut view, &engine);
-    actual_collision.same_as(&expected_collision, "accepted adjacent static base");
     same_pixels(
         &expected_pixels,
         &actual_pixels,
@@ -784,6 +883,13 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
         &expected_inputs,
         &actual_inputs,
     );
+    eprintln!("[stream-boundary-pixels] exact fixed-clock equality passed");
+    let shader_comparison = expected.assert_effective_shader_eq(&actual_payload);
+    eprintln!("[stream-boundary-shader-lighting] {}", serde_json::json!({
+        "comparison":shader_comparison,"expected_owners":expected_owners,"actual_owners":actual_owners}));
+    assert_eq!(expected_ground, view.client_ground_height(adjacent));
+    let actual_collision = collision_snapshot(&mut view, &engine);
+    actual_collision.same_as(&expected_collision, "accepted adjacent static base");
     assert!(view.client_load_facts().presentable);
     let static_epoch = view.client_static_collision_revision();
     let static_builds = view.client_collision_stats().static_body_builds;

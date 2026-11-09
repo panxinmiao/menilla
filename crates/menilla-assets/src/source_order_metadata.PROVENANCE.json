@@ -1,0 +1,43 @@
+{
+  "schema": 1,
+  "license": "MIT OR Apache-2.0",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline_commit": "02124377664c553012aee631c2864c942e5ae6c7",
+  "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
+  "scope": "Register source M2 ordering Bindings as passive node-owned metadata using the existing BehaviorMetadata.enabled=false API. No engine, source comparator, sampling, clock or culling changes.",
+  "source": {
+    "path": "crates/benilla-world/src/model_render/order.rs",
+    "sha256_lf": "b7c27f1c886cf7dfd1abcc115495226f6da9c2e733c372038ab12b4078ecf877",
+    "mechanism": "M2SortLink/RenderSortLink are component metadata, extracted on Changed<Self>; link/transform refresh and RenderSystems::PhaseSort consume them. This is not a source model Update callback."
+  },
+  "host": {
+    "path": "crates/menilla-assets/src/source_order_metadata.rs",
+    "before_sha256_lf": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476",
+    "after_sha256_lf": "827fd51337f10a7d325f64ada7b432cbdd9e28c547949e9f2379fcec0634af3c",
+    "behavior_sha256_lf": "e70a53ba1984062e05a35da55992a9168142f3465d13a2613833ef0d21ec0c54",
+    "scene_logic_sha256_lf": "5d40ac04fda3e7eb2f9923e52850da50098fe120010a4779225e58f3ca478ccb"
+  },
+  "contracts": [
+    "Bindings implements only an empty SceneLogic implementation. Default on_start/on_stop return Ok and default update_context invokes its empty update; it owns no animation/event/material clock.",
+    "Set enabled=false before add_behavior. Keep the same instance, ID, batches, parent_key/no_depth_fill values and BehaviorOwner::Node(root). Do not remove or replace metadata to avoid callback work.",
+    "SourceOrder::prepare, rebind_ranges, set_parent_key and set_no_depth_fill enumerate all behavior_instances without filtering enabled; behavior_mut also does not filter enabled. Typed edits, instance keys, current materials and exact same-view sorting remain live.",
+    "Engine run_behavior_phase skips disabled callbacks. Node-owned removal and typed inspection retain disabled entries; default empty activation hooks have no observable source action to preserve.",
+    "The complete behavior metadata snapshot, phase scans and finish lifecycle sweep still run. SourceOrder collect/keys, material samples, effects, depth-prime identity validation and all active behaviors remain unchanged."
+  ],
+  "validation": {
+    "existing_gpu_selectors": [
+      "runtime::source_order::gpu_tests::source_order_world_and_no_depth_fill_preview_change_actual_pixels",
+      "runtime::source_order::gpu_tests::source_order_segments_nonmonotonic_depths_and_rejects_stale_material_identity",
+      "runtime::source_order::gpu_tests::source_order_depth_prime_masks_colour_preserves_later_colour_and_retires"
+    ],
+    "existing_lifecycle_selectors": [
+      "source_order_metadata::tests::cached_native_appearance_keeps_attachment_instances_on_actual_mesh_leaves",
+      "presentation::actors::gpu_tests::installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels",
+      "presentation::actors::gpu_tests::installed_reactivated_object_notices_republish_the_actual_model"
+    ],
+    "scope_limit": "Existing selectors verify actual sort pixels/depth fill, live material identity and hidden/retired nodes, appearance/rebind instance keys and dressed actor lifecycle."
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/source_order_metadata.rs": "827fd51337f10a7d325f64ada7b432cbdd9e28c547949e9f2379fcec0634af3c"
+  }
+}

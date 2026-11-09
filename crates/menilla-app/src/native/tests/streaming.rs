@@ -154,6 +154,7 @@ fn frame_at(
         "last_completed_gpu_sample":gpu_sample,"residency":{"focus_tile":facts.focus_tile,
             "focus_resident":facts.focus_resident,"presentable":facts.presentable,"counters":facts.counters,
             "resident_tiles":world.stats().tiles,"terrain_chunks":world.stats().terrain_chunks,
+            "window":world.residency_diagnostics(),
             "models":world.stats().models,"placements":world.stats().doodads+world.stats().wmos,
             "generation":world.stream_load_generation(),"stream":world.stream_load_progress(),
             "cover_active":client.cover.active,"controller_settling":client.session.controller().borrow().settling()}});
@@ -543,6 +544,19 @@ pub(super) fn verify_policy(
         803,
         87,
     );
+    // The source window preloads both sides. These four-yard near warps are
+    // resident seams, not fabricated cold requests or measurements of walking.
+    for leg in [&a_to_b, &b_to_a] {
+        assert_eq!(
+            leg["canonical_ingress_while_pending"], false,
+            "preloaded seam ingress has no resource publication debt"
+        );
+        assert!(
+            leg["measurement"]["frames"].as_array().unwrap().iter().all(|frame|
+                frame["residency"]["presentable"] == true && frame["residency"]["cover_active"] == false),
+            "preloaded seam must stay presentable without a loading cover"
+        );
+    }
     assert_eq!(
         engine.scene_manager.active_handle(),
         scene,
@@ -584,7 +598,7 @@ pub(super) fn verify_policy(
     );
     #[allow(unused_mut)]
     let mut report = json!({
-        "scope":"same installed native MemoryNet fixture, source farclip 350, one steady segment, ordinary MOVEFORWARD input and one four-yard seam A-to-B-to-A; real canonical health ingress and actual WorldView/renderer; no OS-input, socket, cache-cold or unified FPS claim",
+        "scope":"same installed native MemoryNet fixture, source farclip window, one steady segment, ordinary MOVEFORWARD input and one preloaded four-yard near-warp seam A-to-B-to-A; real canonical health ingress and actual WorldView/renderer; seam is not a literal walking test or a cold demand; no OS-input, socket, cache-cold or unified FPS claim",
         "profile_enabled":client.profile.enabled(),"farclip":farclip,"source_before":source_before,
         "warmup":{"frames":warm_frames,"wall_elapsed_ms":warm_elapsed_ms},
         "residency_counter_order":["ready","total","colliders_pending","merge_pending","placements_pending","gx_pending"],
@@ -759,13 +773,20 @@ pub(super) fn verify(
     let mut chain = benilla_formats::Chain::open(&client.data).unwrap();
     let index = benilla_formats::MapTiles::load(&mut chain, &map).unwrap();
     let mut destination = position;
-    destination[1] -= benilla_formats::TILE_SIZE;
+    destination[1] -= benilla_formats::TILE_SIZE * 2.;
     let to_tile = benilla_formats::world_to_tile(destination[0], destination[1]);
     assert_ne!(from_tile, to_tile);
     assert_eq!(
         index.existing_in_radius(destination[0], destination[1], 0),
         vec![to_tile],
-        "the single adjacent demand must exist in the actual WDT"
+        "the source-window-exterior focus must exist in the actual WDT"
+    );
+    assert!(
+        !client.world.as_ref().unwrap().residency_diagnostics()["resident"]
+            .as_array()
+            .unwrap()
+            .contains(&json!(to_tile)),
+        "the far-teleport leg must request actual new source residency"
     );
     harness
         .events
@@ -786,7 +807,11 @@ pub(super) fn verify(
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     let boundary_started = Instant::now();
     let mut boundary_ingress_ms = None;
+    let mut boundary_ingress_while_pending = None;
     let boundary = run_until(client, engine, *elapsed, |client| {
+        let world = client.world.as_ref().unwrap();
+        let facts = world.client_load_facts();
+        let ready = world.residency_key() == to_tile && facts.focus_resident && facts.presentable;
         if boundary_ingress_ms.is_none()
             && client
                 .session
@@ -798,18 +823,21 @@ pub(super) fn verify(
                 == Some(75)
         {
             boundary_ingress_ms = Some(boundary_started.elapsed().as_secs_f64() * 1000.);
+            boundary_ingress_while_pending = Some(!ready);
         }
-        let world = client.world.as_ref().unwrap();
-        let facts = world.client_load_facts();
-        world.residency_key() == to_tile && facts.focus_resident && facts.presentable
+        ready
     });
     assert_eq!(
         engine.scene_manager.active_handle(),
         scene,
-        "ordinary boundary preserves its WorldView scene"
+        "far same-map demand preserves its WorldView scene"
     );
     assert!(boundary_ingress_ms.is_some());
-    capture(client, engine, "stream-adjacent-tile");
+    assert_eq!(
+        boundary_ingress_while_pending, Some(true),
+        "canonical packet ingress continues while the new far-teleport window is pending"
+    );
+    capture(client, engine, "stream-window-exterior-tile");
     harness
         .events
         .send(SessionEvent::Teleport {
@@ -841,14 +869,15 @@ pub(super) fn verify(
                 .iter()
                 .all(|&guid| client.session.objects().object(guid).is_none())
     });
-    let report = json!({"scope":"one actual installed native channel-transport fixture; cold appearance requests and one same-scene adjacent-tile boundary; CPU update/engine/render submission, GPU existence and canonical ingress; no OS input, socket, filesystem-cache-cold or unified FPS claim",
+    let report = json!({"scope":"one actual installed native channel-transport fixture; cold appearance requests and one far same-map teleport beyond the initial source window; CPU update/engine/render submission, GPU existence and canonical ingress; not literal walking, no OS input, socket, filesystem-cache-cold or unified FPS claim",
         "source_before":source_before,"source_clock":virtual_clock,"real_clock":real_clock,
         "main_thread":std::thread::current().name(),"worker_threads":"runtime-owned; no thread attribution inferred from this host observer",
         "profile_enabled":client.profile.enabled(),"requested_human":{"race":1,"sex":1,"skin":1,"face":1,"hair_style":1,"hair_color":1,"display":female},
         "requested_wolf":{"display":903,"source":wolf.model_path},"cold":cold,"cold_actor_sources":cold_sources,
         "cold_ingress_observed_ms":ingress_ms,"ingress_while_body_pending":ingress_while_body_pending,
         "gpu_nonuniform_pixels":nonuniform,"from_tile":from_tile,"to_tile":to_tile,
-        "boundary":boundary,"boundary_ingress_observed_ms":boundary_ingress_ms,"restore":restore});
+        "boundary":boundary,"boundary_ingress_observed_ms":boundary_ingress_ms,
+        "boundary_ingress_while_pending":boundary_ingress_while_pending,"restore":restore});
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).unwrap();
     }

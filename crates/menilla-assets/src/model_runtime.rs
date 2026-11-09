@@ -612,12 +612,35 @@ impl Drop for InstanceMaterials {
         }
     }
 }
-impl SceneLogic for InstanceMaterials {
-    fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
-        let seconds = self.clock.get();
-        let playing = context
-            .scene()
-            .animation_mixers
+/// Read-only view of the actual instance-owned material producer. Sampling a
+/// clone cannot advance its clock, retained sample, admission or GPU state.
+#[derive(Clone, Copy, Debug)]
+pub struct MaterialAnimationSnapshot {
+    pub node: NodeHandle,
+    pub material: MaterialHandle,
+    pub producer_enabled: bool,
+    pub seconds: f64,
+    pub host: HostFrame,
+    pub deferred: [bool; 3],
+    pub sample: MaterialSample,
+    pub current_alpha: f32,
+}
+pub fn material_animation_snapshots(scene: &Scene) -> Vec<MaterialAnimationSnapshot> {
+    scene.behavior_instances().filter_map(|entry| {
+        let live = (entry.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()?;
+        let seconds = live.clock.get();
+        let host = live.host_frame(scene, seconds);
+        Some(live.batches.iter().map(|batch| MaterialAnimationSnapshot {
+            node: batch.node, material: batch.own, producer_enabled: entry.metadata().enabled,
+            seconds, host, deferred: batch.animation.visibility_deferred_channels(),
+            sample: batch.animation.clone().sample(seconds,host,true,false),
+            current_alpha: batch.animation.current().alpha,
+        }).collect::<Vec<_>>())
+    }).flatten().collect()
+}
+impl InstanceMaterials {
+    fn host_frame(&self, scene: &Scene, seconds: f64) -> HostFrame {
+        let playing = scene.animation_mixers
             .get(self.root)
             .map(|mixer| {
                 playing_sequence(
@@ -640,10 +663,16 @@ impl SceneLogic for InstanceMaterials {
                 )
             })
             .unwrap_or_else(|| self.host.idle_sequence.map(|seq| (seq, 0.)));
-        let frame = HostFrame {
+        HostFrame {
             playing,
             scene_seconds: Some(seconds),
-        };
+        }
+    }
+}
+impl SceneLogic for InstanceMaterials {
+    fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
+        let seconds = self.clock.get();
+        let frame = self.host_frame(context.scene(), seconds);
         let admission = self.admission.as_ref().map(|a| a.0.read());
         let equipment = self.equipment.0.read();
         for (batch, (_, source)) in self.batches.iter_mut().zip(&self.host.materials) {
@@ -661,7 +690,7 @@ impl SceneLogic for InstanceMaterials {
                     })
                     .flatten()
             });
-            let visible = sample_and_publish_material_with_fade(
+            let (visible, alpha) = sample_and_publish_material_with_fade(
                 &mut batch.animation,
                 seconds,
                 frame,
@@ -681,6 +710,20 @@ impl SceneLogic for InstanceMaterials {
                     }
                 },
             );
+            if !admitted {
+                // Source keeps its CPU MeshTag alpha current even when the
+                // material is not extracted for a view. Despawn captures this
+                // lane; UV/tint publication still waits for admission.
+                if let Some(material) = self.assets.materials.get(own) {
+                    if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
+                        let mut instance = surface.instance();
+                        if instance.w.to_bits() != alpha.to_bits() {
+                            instance.w = alpha;
+                            surface.set_instance(instance);
+                        }
+                    }
+                }
+            }
             if context
                 .scene()
                 .node(batch.node)
@@ -713,7 +756,7 @@ fn sample_and_publish_material(
         admitted,
         None,
         publish,
-    )
+    ).0
 }
 
 fn sample_and_publish_material_with_fade(
@@ -724,7 +767,7 @@ fn sample_and_publish_material_with_fade(
     admitted: bool,
     fade: Option<f32>,
     publish: impl FnOnce(MaterialSample),
-) -> bool {
+) -> (bool, f32) {
     let alpha = animation
         .alpha
         .as_mut()
@@ -736,10 +779,11 @@ fn sample_and_publish_material_with_fade(
         // this frame's tag, even though the captured start tag also contained it.
         sample.alpha = crate::source_auras::quantized_alpha(sample.alpha * fade);
     }
+    let alpha = sample.alpha;
     if admitted {
         publish(sample);
     }
-    visible
+    (visible, alpha)
 }
 
 struct GlobalJoint {

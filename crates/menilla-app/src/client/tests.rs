@@ -375,6 +375,9 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     );
     assert!(!session.entry_load_pending());
     let ui = session.world_ui.as_mut().unwrap();
+    ui.script.hosted(&mut ui.host, |s| s.run(
+        "SetCVar('farclip',500); assert(GetCVar('farclip') == '500'); SetCVar('farclip','0e5000'); assert(GetCVar('farclip') == '0e5000'); SetCVar('farclip',350); assert(GetCVar('farclip') == '350')"
+    )).unwrap();
     assert_eq!(
         ui.script
             .hosted(&mut ui.host, |s| s.eval::<(String, bool, u32, bool)>(

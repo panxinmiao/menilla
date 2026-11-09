@@ -2,7 +2,7 @@
 //! and ribbons keep their existing far/near passes; this is not cross-kind FX
 //! interleaving. Each view computes its own distances without changing clocks.
 use super::source_zfill::DepthPrimes;
-use benilla_formats::{BatchOrder, TransparentElement, transparent_cmp};
+use benilla_formats::{transparent_cmp, BatchOrder, TransparentElement};
 use menilla_assets::source_order_metadata::{Batch, Bindings};
 use myth::{
     prelude::*,
@@ -20,6 +20,9 @@ pub struct SourceOrder {
     no_depth_fill: bool,
     primes: DepthPrimes,
     last: Vec<(NodeHandle, bool)>,
+    entries: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
+    parents: HashMap<NodeHandle, Option<NodeHandle>>,
+    no_fill_roots: HashSet<NodeHandle>,
     phase_times: [Duration; 5],
 }
 #[derive(Clone, Copy)]
@@ -75,16 +78,17 @@ impl SourceOrder {
     ) -> TransparentOrderCohort {
         self.phase_times = [Duration::ZERO; 5];
         let mut probe = profile_order().then(Instant::now);
-        let mut entries = Vec::<(NodeHandle, Option<NodeHandle>, Batch)>::new();
-        let mut parents = HashMap::new();
-        let mut no_fill_roots = HashSet::new();
+        // Retain allocation only; every view re-reads all current source facts.
+        self.entries.clear();
+        self.parents.clear();
+        self.no_fill_roots.clear();
         for source in scene
             .behavior_instances()
             .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
         {
             let no_fill = self.no_depth_fill || source.no_depth_fill.load(Ordering::Relaxed);
             if no_fill {
-                no_fill_roots.insert(source.root);
+                self.no_fill_roots.insert(source.root);
             }
             let parent = *source
                 .parent_key
@@ -94,25 +98,26 @@ impl SourceOrder {
             // parents. The prior per-batch map had this same membership and
             // last-binding-wins rule, but repeatedly inserted the same root.
             if !source.batches.is_empty() {
-                parents.insert(source.root, parent);
+                self.parents.insert(source.root, parent);
             }
             // Snapshot only the source leaf's physical admission here. The
             // following twin sync and render settlement do not change these
             // flags; material, geometry and world state remain live below.
-            entries.extend(source.batches.iter().copied().filter_map(|mut b| {
-                let mesh = scene.mesh(b.node)?;
-                if !mesh.visible || !scene.node(b.node)?.visible {
-                    return None;
-                }
-                b.primes_depth &= !no_fill;
-                Some((source.root, parent, b))
-            }));
+            self.entries
+                .extend(source.batches.iter().copied().filter_map(|mut b| {
+                    let mesh = scene.mesh(b.node)?;
+                    if !mesh.visible || !scene.node(b.node)?.visible {
+                        return None;
+                    }
+                    b.primes_depth &= !no_fill;
+                    Some((source.root, parent, b))
+                }));
         }
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,
             assets,
-            entries.iter().map(|(_, _, b)| *b),
+            self.entries.iter().map(|(_, _, b)| *b),
             !self.no_depth_fill,
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
@@ -124,10 +129,14 @@ impl SourceOrder {
         let view = camera_world.inverse();
         let squared = |p: Vec3| {
             let d = p.distance_squared(eye);
-            if d.is_nan() { 0. } else { d }
+            if d.is_nan() {
+                0.
+            } else {
+                d
+            }
         };
         let mut keys = Vec::new();
-        for (root, parent, batch) in entries {
+        for &(root, parent, batch) in &self.entries {
             // Like the upstream Transparent3d consumer, order only the live
             // transparent material lane. Opaque/Mask batches remain in the
             // root map above: an attached transparent still inherits their
@@ -171,7 +180,7 @@ impl SourceOrder {
             }
             let mut key_root = parent.unwrap_or(root);
             for _ in 0..64 {
-                if let Some(Some(next)) = parents.get(&key_root) {
+                if let Some(Some(next)) = self.parents.get(&key_root) {
                     key_root = *next;
                 } else {
                     break;
@@ -182,7 +191,7 @@ impl SourceOrder {
                 let mut current = scene.node(root).and_then(|n| n.parent());
                 for _ in 0..64 {
                     let Some(node) = current else { break };
-                    if parents.contains_key(&node) {
+                    if self.parents.contains_key(&node) {
                         key_root = node;
                     }
                     current = scene.node(node).and_then(|n| n.parent());
@@ -202,7 +211,7 @@ impl SourceOrder {
             else {
                 continue;
             };
-            let no_fill = no_fill_roots.contains(&key_root);
+            let no_fill = self.no_fill_roots.contains(&key_root);
             let point = if no_fill { center } else { anchor };
             for (draw, copy, band) in draws.into_iter().flatten() {
                 keys.push(Key {

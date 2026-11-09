@@ -148,6 +148,9 @@ impl WorldHost for Presentation<'_> {
         self.motion?.caster_outdoors(guid, objects.object(guid)?)
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
+        self.world_loaded_with_farclip(destination, 350.);
+    }
+    fn world_loaded_with_farclip(&mut self, destination: &control::WorldDestination, farclip: f32) {
         crate::client::transfer_trace::event(
             "SCENE_BEGIN",
             format_args!(
@@ -176,7 +179,7 @@ impl WorldHost for Presentation<'_> {
             .directory(destination.map_id)
             .ok_or_else(|| anyhow::anyhow!("unknown destination map {}", destination.map_id))
             .and_then(|directory| {
-                WorldView::begin_client_load_at(
+                WorldView::begin_client_load_at_with_farclip(
                     self.engine,
                     menilla_world::ViewOptions {
                         data: self.data.to_path_buf(),
@@ -185,6 +188,7 @@ impl WorldHost for Presentation<'_> {
                         ..Default::default()
                     },
                     self.virtual_seconds,
+                    farclip,
                 )
             });
         match result {

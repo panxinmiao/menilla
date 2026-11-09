@@ -136,6 +136,12 @@ pub fn accepted_stage1(mesh: &RenderSubmesh) -> Option<&TextureStage> {
     mesh.stage1.as_ref().filter(|s| s.texture.is_some())
 }
 
+/// Source batch/placed assembly reuses the steady material for these blends.
+/// This is caller twin selection, not the low-level explicit variant builder.
+pub fn is_own_twin(mesh: &RenderSubmesh) -> bool {
+    matches!(mesh.blend, ModelBlend::Blend | ModelBlend::Mod | ModelBlend::Mod2x)
+}
+
 impl ModelMaterialContract {
     pub fn from_mesh(mesh: &RenderSubmesh, context: MaterialContext) -> Self {
         let is_wmo = mesh.wmo_batch.is_some();
