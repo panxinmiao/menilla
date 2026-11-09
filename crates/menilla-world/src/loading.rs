@@ -135,6 +135,7 @@ pub struct ClientWorldLoad {
     counted: BTreeSet<(bool, u32)>,
     finishing: u8,
     pending_placement: Option<(Option<(u32, u32)>, Placement, PlacementBuild)>,
+    rooms: Option<Receiver<Result<interior::PreparedRoomRebuild>>>,
     atmosphere: Option<
         Receiver<
             Result<(
@@ -209,6 +210,7 @@ impl ClientWorldLoad {
             counted: BTreeSet::new(),
             finishing: 0,
             pending_placement: None,
+            rooms: None,
             atmosphere: None,
             started: Instant::now(),
             streaming: false,
@@ -454,7 +456,40 @@ impl ClientWorldLoad {
     }
     fn finish_step(&mut self, engine: &mut Engine, view: &mut WorldView) -> Result<bool> {
         match self.finishing {
-            1 => view.rooms.rebuild()?,
+            1 => {
+                if self.rooms.is_none() {
+                    let (source, hulls) = view.rooms.rebuild_inputs();
+                    let cancel = self.cancel.clone();
+                    let (sender, receiver) = mpsc::sync_channel(1);
+                    std::thread::Builder::new()
+                        .name("menilla-initial-rooms".into())
+                        .stack_size(8 * 1024 * 1024)
+                        .spawn(move || {
+                            let result = (|| {
+                                ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
+                                interior::PreparedRoomRebuild::prepare(source, hulls)
+                            })();
+                            if !cancel.load(Ordering::Relaxed) {
+                                let _ = sender.send(result);
+                            }
+                        })?;
+                    self.rooms = Some(receiver);
+                    return Ok(false);
+                }
+                let prepared = match self.rooms.as_ref().unwrap().try_recv() {
+                    Ok(prepared) => prepared?,
+                    Err(TryRecvError::Empty) => return Ok(false),
+                    Err(TryRecvError::Disconnected) => {
+                        anyhow::bail!("source rooms worker ended before completion")
+                    }
+                };
+                self.rooms = None;
+                // The same source/body snapshot guard as live streaming: late
+                // residency or hull publication retries before atmosphere/ready.
+                if !view.rooms.publish_rebuild(prepared) {
+                    return Ok(false);
+                }
+            }
             2 => {
                 if self.atmosphere.is_none() {
                     let source = view.rooms.source_snapshot();

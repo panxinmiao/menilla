@@ -1079,6 +1079,23 @@ fn installed_terrain_cells_match_original_chunks_at_fixed_clock() {
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual source assets"]
 fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene() {
+    fn reach_rooms(job: &mut ClientWorldLoad, view: &mut WorldView, engine: &mut Engine) {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        while job.rooms.is_none() {
+            // One real publication boundary per call exposes the rooms request
+            // before its result can be applied, independently of worker speed.
+            assert!(!job.tick_budget(engine, view, Duration::ZERO).unwrap());
+            assert!(
+                Instant::now() < deadline,
+                "initial rooms request did not arrive"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(job.finishing, 1);
+        assert_eq!(job.progress.ready, job.progress.total);
+        assert!(!job.progress.complete);
+        assert!(job.atmosphere.is_none() && view.atmosphere.is_none());
+    }
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
     let mut synchronous = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
@@ -1132,9 +1149,72 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     canceled.unload(&mut engine);
     assert!(engine.scene_manager.get_scene(old_scene).is_none());
 
+    // Cancel the actual new rooms owner too: its pending/queued CPU snapshot
+    // never publishes into the next scene, and the window owner never joins it.
+    let (mut canceled_rooms, mut rooms_job) =
+        WorldView::begin_client_load_at(&mut engine, options(), CLOCK).unwrap();
+    let old_rooms_scene = canceled_rooms.scene_handle;
+    let rooms_cancellation = rooms_job.cancel.clone();
+    let prior_ground = canceled_rooms.rooms.ground_query().unwrap();
+    reach_rooms(&mut rooms_job, &mut canceled_rooms, &mut engine);
+    assert!(
+        Arc::ptr_eq(&prior_ground, &canceled_rooms.rooms.ground_query().unwrap()),
+        "rooms preparation must retain the last accepted query until publication"
+    );
+    let rooms_drop_started = Instant::now();
+    drop(rooms_job);
+    let rooms_drop_ms = rooms_drop_started.elapsed().as_secs_f64() * 1000.;
+    assert!(
+        rooms_drop_ms < 1000.,
+        "cancel must not join rooms preparation: {rooms_drop_ms}ms"
+    );
+    assert!(rooms_cancellation.load(Ordering::Relaxed));
+    canceled_rooms.unload(&mut engine);
+    assert!(engine.scene_manager.get_scene(old_rooms_scene).is_none());
+
     let (mut asynchronous, mut job) =
         WorldView::begin_client_load_at(&mut engine, options(), CLOCK).unwrap();
     let active = asynchronous.scene_handle;
+    reach_rooms(&mut job, &mut asynchronous, &mut engine);
+    // Keep the real worker's completed snapshot behind its ordinary result
+    // channel while an actual body-query publication changes the hull epoch.
+    let prepared = job
+        .rooms
+        .take()
+        .unwrap()
+        .recv_timeout(Duration::from_secs(180))
+        .expect("actual initial rooms preparation result")
+        .unwrap();
+    let (source, hulls) = asynchronous.rooms.rebuild_inputs();
+    let replacement_hulls = Arc::new((*hulls).clone());
+    assert!(!Arc::ptr_eq(&replacement_hulls, &hulls));
+    let replacement_ground = Arc::new(
+        menilla_assets::source_wmo_portal::SourceGroundQuery::with_body_hulls(
+            source,
+            &replacement_hulls,
+        ),
+    );
+    asynchronous
+        .rooms
+        .publish_prepared_body_hulls(replacement_hulls, replacement_ground.clone());
+    let (sender, receiver) = mpsc::sync_channel(1);
+    sender
+        .send(Ok(prepared))
+        .unwrap_or_else(|_| panic!("rooms result receiver was dropped"));
+    job.rooms = Some(receiver);
+    assert!(!job
+        .tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
+        .unwrap());
+    assert_eq!(job.finishing, 1);
+    assert!(job.rooms.is_none() && job.atmosphere.is_none());
+    assert!(!job.progress.complete && asynchronous.atmosphere.is_none());
+    assert!(
+        Arc::ptr_eq(
+            &replacement_ground,
+            &asynchronous.rooms.ground_query().unwrap()
+        ),
+        "a stale rooms result must not replace the later accepted body query"
+    );
     finish(&mut job, &mut asynchronous, &mut engine);
     eprintln!(
         "WORLD_PLACEMENT_PROFILE {}",
@@ -1145,7 +1225,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     let progress = job.progress();
     drop(job);
     let wait = Instant::now();
-    while Arc::strong_count(&cancellation) > 1 {
+    while Arc::strong_count(&cancellation) > 1 || Arc::strong_count(&rooms_cancellation) > 1 {
         assert!(
             wait.elapsed() < Duration::from_secs(30),
             "canceled source worker did not leave its bounded send/decode"
@@ -1154,6 +1234,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     }
     assert_eq!(engine.scene_manager.active_handle(), Some(active));
     assert!(engine.scene_manager.get_scene(old_scene).is_none());
+    assert!(engine.scene_manager.get_scene(old_rooms_scene).is_none());
     asynchronous.client_collision_geometry(&engine).unwrap();
     settle_view(&mut asynchronous, &mut engine);
     let async_payload = payload(&asynchronous, &engine);
@@ -1196,7 +1277,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     );
     eprintln!(
         "[world-loading-parity] {}",
-        serde_json::json!({"source_clock":CLOCK,"sync_control_changed":changed(&sync_pixels,&sync_control),"async_control_changed":changed(&async_pixels,&async_control),"route_changed":changed(&sync_pixels,&async_pixels),"meshes":sync_payload.nodes.len(),"geometries":sync_payload.geometries.len(),"materials":sync_payload.materials.len(),"images":sync_payload.images.len(),"cancel_drop_ms":drop_ms,"load":progress})
+        serde_json::json!({"source_clock":CLOCK,"sync_control_changed":changed(&sync_pixels,&sync_control),"async_control_changed":changed(&async_pixels,&async_control),"route_changed":changed(&sync_pixels,&async_pixels),"meshes":sync_payload.nodes.len(),"geometries":sync_payload.geometries.len(),"materials":sync_payload.materials.len(),"images":sync_payload.images.len(),"cancel_drop_ms":drop_ms,"rooms_cancel_drop_ms":rooms_drop_ms,"stale_rooms_snapshot_rejected":true,"rooms_retry_completed":true,"load":progress})
     );
     assert_eq!(
         changed(&sync_pixels, &async_pixels),

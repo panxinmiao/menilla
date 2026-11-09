@@ -33,10 +33,41 @@ fn step_with_clocks(
     real_delta: Duration,
     virtual_delta: f32,
 ) {
+    step_with_clocks_core::<false>(client, engine, elapsed, real_delta, virtual_delta);
+}
+
+#[derive(Default)]
+struct StepTimings {
+    native_update_ms: f64,
+    engine_update_ms: f64,
+    render_submit_ms: f64,
+}
+
+// Only the cold-load observer adds phase clocks. All fixtures retain the same
+// update/render order and validation through this shared core.
+fn step_observed(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) -> StepTimings {
+    step_with_clocks_core::<true>(
+        client,
+        engine,
+        elapsed,
+        Duration::from_secs_f64(1. / 30.),
+        1. / 30.,
+    )
+}
+
+fn step_with_clocks_core<const OBSERVE: bool>(
+    client: &mut Client,
+    engine: &mut Engine,
+    elapsed: &mut Duration,
+    real_delta: Duration,
+    virtual_delta: f32,
+) -> StepTimings {
     let started = Instant::now();
+    let mut timings = StepTimings::default();
     *elapsed += real_delta;
     let previous = client.session.ui_frame();
     let ui_origin = previous.at - previous.elapsed;
+    let update_started = OBSERVE.then(Instant::now);
     client
         .update(
             engine,
@@ -46,8 +77,19 @@ fn step_with_clocks(
             true,
         )
         .unwrap();
+    if let Some(started) = update_started {
+        timings.native_update_ms = started.elapsed().as_secs_f64() * 1000.;
+    }
+    let engine_started = OBSERVE.then(Instant::now);
     engine.update(virtual_delta);
+    if let Some(started) = engine_started {
+        timings.engine_update_ms = started.elapsed().as_secs_f64() * 1000.;
+    }
+    let render_started = OBSERVE.then(Instant::now);
     client.render(engine).unwrap();
+    if let Some(started) = render_started {
+        timings.render_submit_ms = started.elapsed().as_secs_f64() * 1000.;
+    }
     assert!(
         started.elapsed() < Duration::from_secs(5),
         "native fixture exceeded its 5 s frame budget: {:.1} ms; {}",
@@ -59,6 +101,7 @@ fn step_with_clocks(
         assert!(ui.errors.is_empty(), "{:?}", ui.errors);
         assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
     }
+    timings
 }
 fn capture(client: &Client, engine: &mut Engine, name: &str) {
     let Some(folder) = std::env::var_os("MENILLA_NATIVE_EVIDENCE") else {

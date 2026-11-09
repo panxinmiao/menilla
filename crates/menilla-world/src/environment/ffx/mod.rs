@@ -12,8 +12,8 @@ pub use gpu::{FfxExit, SourceFfxGpu};
 pub use state::{frame, FfxFrame, FfxGlow, FfxInput, FfxState, FfxSwitches, GlueFfx};
 
 /// Establish the source view contract before reading its projection or composing.
-/// HighFidelity supplies the gamma HDR lane and the pre-transparent hook. FXAA
-/// keeps it single-sample and unjittered, matching the source effect matrices.
+/// HighFidelity supplies the gamma HDR lane and the pre-transparent hook. The
+/// source default is one sample with no post AA (boot.rs and view::MsaaSetting).
 pub fn configure_source_view(engine: &mut myth::prelude::Engine) {
     engine
         .renderer
@@ -25,8 +25,8 @@ pub fn configure_source_view(engine: &mut myth::prelude::Engine) {
 
 pub fn configure_source_scene(scene: &mut myth::prelude::Scene) {
     scene.edit_main_camera_bundle(|_, camera| {
-        if !matches!(camera.aa_mode, myth::resources::AntiAliasingMode::FXAA(_)) {
-            camera.set_aa_mode(myth::resources::AntiAliasingMode::fxaa());
+        if !matches!(camera.aa_mode, myth::resources::AntiAliasingMode::None) {
+            camera.set_aa_mode(myth::resources::AntiAliasingMode::None);
         }
     });
 }

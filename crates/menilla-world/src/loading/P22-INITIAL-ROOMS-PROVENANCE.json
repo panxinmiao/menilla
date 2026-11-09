@@ -1,0 +1,46 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "baseline": "a54dac37019dd2ccdbbe94d9ff8d4bff28b8cc74",
+  "engine_revision": "819c8504",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Initial ClientWorldLoad rooms preparation uses the existing immutable PreparedRoomRebuild worker/validated host publication path; no new source classification, SceneLogic scheduler or GPU worker.",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/terrain_stream.rs": "8115e3197642666945732cc833667572fb10c32570cc4fb9f3174a97a12060eb",
+    "crates/benilla-world/src/terrain_stream/collider.rs": "d1d820726f0af3fec80abb62ab97ccfd202042986a00f77a7535201907faef92"
+  },
+  "baseline_reused_host_sha256_lf": {
+    "crates/menilla-world/src/interior.rs": "5a02dbe876cfcbb4adaf8114cd97299d3efed7f2fd631e2f0c2f46c5c76db0aa",
+    "crates/menilla-world/src/loading/stream.rs": "1254f42aef0d0f95f00366458df003da989322282814cd203a76b85e45654480"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-world/src/loading.rs": "faf625f50c22c3d76786a33e55ec8eda554b53aaedfc73656f8315c6cf2741e3",
+    "crates/menilla-world/src/loading/stream.rs": "d731fa4d698b823bc091ac0779a237519aecd6947e5b23662fbfa7cb33b44022",
+    "crates/menilla-world/src/loading/tests.rs": "6389a6263ab11c57dc389682bd61bb48d37a4ccbcc62c2d92766f6be10ac5a9d"
+  },
+  "source_hash_method": "Original fixed631 git-show blob bytes normalized to LF; host reuse and adaptation hashes are separately labeled.",
+  "contracts": [
+    "The original Plan/Terrain/Model/Placement/TileComplete/Finish FIFO, per-MODD step and 4ms host publication boundary remain unchanged. Rooms request starts only after Finish and all pending placements complete.",
+    "Initial load already has a last accepted empty room/ground publication. It remains live while the new immutable source/body snapshot is prepared off the window thread.",
+    "The worker receives only Arc source/body snapshots and the demand cancellation token. It calls the same PreparedRoomRebuild::prepare as live streaming, never Engine, Scene or GPU APIs.",
+    "The host polls one bounded result channel without waiting or joining. Only publish_rebuild may commit; it preserves source/body Arc identity checks, host-time liquid-visit inheritance/forgotten handling and residency generation publication.",
+    "Waiting or a stale snapshot leaves finishing at rooms, complete=false and atmosphere unstarted. A stale result is discarded and the next tick re-captures the current snapshot.",
+    "The existing rooms -> atmosphere -> first_light -> ready order and total/ready completion gate remain unchanged. Worker errors or disconnected channel return errors; cancellation drops the receiver, uses the existing demand token and never joins.",
+    "Dropping a load/worldport cannot publish its pending rooms result into another scene. Existing demand scene checks and scene-bound native loading owner remain authoritative.",
+    "loading/stream.rs changes only the shared ClientWorldLoad constructor field initialization; live-stream scheduling and algorithms are untouched."
+  ],
+  "verification": {
+    "installed_selector": "loading::tests::installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive_its_scene",
+    "fixture_extensions": [
+      "Retain original mid-source cancellation evidence.",
+      "Reach the actual initial rooms request through production zero-budget publication boundaries; verify complete=false, atmosphere unstarted and last accepted ground query retained.",
+      "Drop a real pending/queued rooms demand without joining; unload it and verify it cannot revive its scene after the next allocation.",
+      "Hold the actual completed worker result, publish an equal-geometry fresh body-hull epoch through the existing host API, then feed the original result to the production tick and verify its rejection without changing the newer query or advancing completion.",
+      "Retry normally, then retain full source node/geometry/material/texture/image payload and fixed-clock GPU pixel equality against synchronous loading."
+    ],
+    "adjacent_existing_selector": "loading::tests::installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_world_cover",
+    "platform_checks": "Native menilla-app and existing no-default-features Web consumer checks remain central root gates; installed fixtures require read-only MYTH_WOW_DATA."
+  },
+  "privacy": "No account, socket, server mutations, packet bytes or original assets are bundled."
+}

@@ -61,6 +61,7 @@ impl Samples {
 pub(crate) struct FrameProfile {
     enabled: bool,
     created: Instant,
+    warmup: Duration,
     stages: BTreeMap<String, Samples>,
     counters: BTreeMap<String, Samples>,
     last_attempt: Option<u64>,
@@ -75,6 +76,14 @@ impl Default for FrameProfile {
         Self {
             enabled: std::env::var("MENILLA_PROFILE").is_ok_and(|value| value == "1"),
             created: Instant::now(),
+            // A diagnostic observer delay only; source clocks and simulation
+            // remain unchanged. Invalid or unrepresentable values keep 10 s.
+            warmup: std::env::var("MENILLA_PROFILE_WARMUP_SECONDS")
+                .ok()
+                .and_then(|value| value.parse::<f64>().ok())
+                .filter(|value| value.is_finite() && *value >= 0.)
+                .and_then(|value| Duration::try_from_secs_f64(value).ok())
+                .unwrap_or(WARMUP),
             stages: BTreeMap::new(),
             counters: BTreeMap::new(),
             last_attempt: None,
@@ -105,7 +114,7 @@ impl FrameProfile {
         }
     }
     fn ready(&self) -> bool {
-        self.enabled && self.created.elapsed() >= WARMUP
+        self.enabled && self.created.elapsed() >= self.warmup
     }
 
     pub(crate) fn record(&mut self, name: &'static str, elapsed: Duration) {
@@ -210,7 +219,7 @@ impl FrameProfile {
             .collect();
         let mut report = json!({
             "enabled": self.enabled,
-            "warmup_seconds": WARMUP.as_secs(),
+            "warmup_seconds": self.warmup.as_secs_f64(),
             "elapsed_seconds": self.created.elapsed().as_secs_f64(),
             "max_retained_samples_per_stage": MAX_SAMPLES,
             "percentiles": "first retained samples after warmup; means/counts include all observations",

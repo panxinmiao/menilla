@@ -749,6 +749,7 @@ impl ClientWorldLoad {
             counted: BTreeSet::new(),
             finishing: 0,
             pending_placement: None,
+            rooms: None,
             atmosphere: None,
             started: Instant::now(),
             streaming: true,

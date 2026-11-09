@@ -28,11 +28,14 @@ pub(super) fn until(
             client.audit()
         );
         let started = Instant::now();
-        step(client, engine, elapsed);
+        let timings = step_observed(client, engine, elapsed);
         let frame_ms = started.elapsed().as_secs_f64() * 1000.;
         max_frame_ms = max_frame_ms.max(frame_ms);
         if frame_ms > 250. {
             let evidence = serde_json::json!({"frame":client.frames,"milliseconds":frame_ms,
+                "native_update_ms":timings.native_update_ms,
+                "engine_update_ms":timings.engine_update_ms,
+                "render_submit_ms":timings.render_submit_ms,
                 "load":client.loading.as_ref().map(|l|l.progress()).or(client.last_load),
                 "profile":client.profile.report()});
             eprintln!("NATIVE_LOAD_SLOW_FRAME {evidence}");

@@ -1,0 +1,11 @@
+{
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-world/src/boot.rs": "aa7b059aef31db3c07ea0139f4c5da47e30c6fb60695c50b704e4630accee0af",
+    "crates/benilla-world/src/view.rs": "3423830545b6cc1a9ddc4a478f0fea0137b5ad4fedf3abc8ee4d421cc9639607"
+  },
+  "source_contract": "boot.rs disables Bevy post AA plugins; view::MsaaSetting defaults to source gxMultisample=1. Source default has one sample, no post AA and no temporal jitter.",
+  "backend_change": "configure_source_scene selects Myth AntiAliasingMode::None rather than FXAA. Both are single-sample/unjittered. Keep HighFidelity and all source HDR/FFX/UI consumers unchanged. Higher multisample/resolve modes remain unimplemented by this binding.",
+  "validation": "Pending central source-world CPU/GPU and native entry/transfer checks; comparison harness reports actual AA policy and source camera."
+}

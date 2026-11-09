@@ -18,8 +18,9 @@ game rule, network connection, second clock or room election.
    model effects, and precipitation from the same camera and clocks.
 4. Complete source transparent ordering, including far effects before liquid
    and near effects after liquid. Call `configure_source_view` before reading
-   camera matrices: the source view uses HighFidelity, FXAA and single-sample
-   unjittered HDR. `HookStage::AfterTransparentDepth(-57_000)` places far effects
+   camera matrices: the source default view uses HighFidelity, no post AA and
+   single-sample unjittered HDR. Higher multisampling modes need an explicit
+   source resolve before FFX. `HookStage::AfterTransparentDepth(-57_000)` places far effects
    after native sky transparency and before native liquid/world transparency.
    Propagate both color and depth from `wire_gamma_hdr_with_depth` between stages.
 5. Draw precipitation `pass`, `snow_pass`, `mist_pass` in that order. Snow keeps

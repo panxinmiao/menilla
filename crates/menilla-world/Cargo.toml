@@ -8,6 +8,10 @@ description = "WoW world rendering on Myth, with no game attached"
 [lib]
 path = "src/lib.rs"
 
+[[example]]
+name = "backend_compare"
+required-features = ["ui"]
+
 [lints]
 workspace = true
 
