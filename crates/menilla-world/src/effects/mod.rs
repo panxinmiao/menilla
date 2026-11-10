@@ -218,6 +218,16 @@ impl EffectsRuntime {
             host.policy = policy;
         }
     }
+    pub(crate) fn set_room_policies(&self, rooms: &crate::interior::WorldRooms) {
+        let mut state = self.state.lock();
+        for (&root, host) in &mut state.hosts {
+            // A host without a room binding retains its own current policy,
+            // including equipment owners whose wearer supplies inheritance.
+            if let Some(policy) = rooms.effect_policy(root) {
+                host.policy = policy;
+            }
+        }
+    }
     /// The world copies the owner's source move-base, including equipment inheritance.
     pub fn set_ride(&self, root: NodeHandle, transport: Option<NodeHandle>) {
         if let Some(host) = self.state.lock().hosts.get_mut(&root) {

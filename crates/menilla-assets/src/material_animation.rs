@@ -556,6 +556,16 @@ impl MaterialAnimation {
         self.alpha.is_some() || self.uv.is_some() || self.stage1_uv.is_some() || self.tint.is_some()
     }
 
+    /// Sample the authored factor before its caller decides draw admission.
+    /// With no alpha channel the gate is one; retain the existing current sample.
+    pub(crate) fn sample_alpha(&mut self, world_seconds: f64, host: HostFrame) -> f32 {
+        let Some(alpha) = &mut self.alpha else {
+            return 1.0;
+        };
+        self.current.alpha = alpha.sample(world_seconds, host);
+        self.current.alpha
+    }
+
     /// `drawn` is the post-visibility draw decision for UV/tint only. Alpha is
     /// always sampled first; its value must be composed with caller fade before
     /// deciding whether to publish/draw. Source capture freeze exempts effects.
@@ -566,9 +576,18 @@ impl MaterialAnimation {
         drawn: bool,
         capture_frozen: bool,
     ) -> MaterialSample {
-        if let Some(alpha) = &mut self.alpha {
-            self.current.alpha = alpha.sample(world_seconds, host);
-        }
+        self.sample_alpha(world_seconds, host);
+        self.sample_after_alpha(world_seconds, host, drawn, capture_frozen)
+    }
+
+    /// Continue the same sample after the alpha-derived draw gate is known.
+    pub(crate) fn sample_after_alpha(
+        &mut self,
+        world_seconds: f64,
+        host: HostFrame,
+        drawn: bool,
+        capture_frozen: bool,
+    ) -> MaterialSample {
         let world = world_seconds as f32;
         // Source UV/tint tick takes f64::from(now:f32), unlike alpha's f64 clock.
         let (now, global) = host

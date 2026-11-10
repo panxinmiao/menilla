@@ -575,31 +575,33 @@ pub(super) fn apply_sample(
     mesh: &RenderSubmesh,
     sample: crate::material_animation::MaterialSample,
 ) {
-    apply_sample_with_pipeline(surface, mesh, sample, true);
+    let contract = crate::model_material::ModelMaterialContract::from_mesh(
+        mesh,
+        // MatAnim alpha is a tag/colour factor, not a distance/body fade.
+        // World publication selects its visibility twin separately.
+        crate::model_material::MaterialContext::default(),
+    );
+    apply_sample_with_pipeline(surface, &contract, sample, true);
 }
 
 pub(super) fn apply_sample_with_pipeline(
     surface: &WowSurfaceMaterial,
-    mesh: &RenderSubmesh,
+    contract: &crate::model_material::ModelMaterialContract,
     sample: crate::material_animation::MaterialSample,
     publish_pipeline: bool,
 ) {
-    let mut tint = surface.tint();
-    tint.x = sample.tint[0];
-    tint.y = sample.tint[1];
-    tint.z = sample.tint[2];
-    surface.set_tint(tint);
-    surface.set_instance(Vec3::ONE.extend(sample.alpha));
-    let contract = crate::model_material::ModelMaterialContract::from_mesh(
-        mesh,
-        // MatAnim alpha is a tag/colour factor, not a distance/body fade
-        // request. Off-world source material construction is always steady;
-        // a world publisher selects its actual visibility twin separately.
-        crate::model_material::MaterialContext::default(),
+    let markers = f32::from(contract.markers());
+    let stage1_uv_set = contract.uniforms.stage1[3];
+    // The world lane owns no pipeline transaction between these fields.
+    // Off-world publication retains its base -> settings -> UV boundary.
+    publish_sample_uniforms(
+        surface,
+        sample,
+        markers,
+        stage1_uv_set,
+        true,
+        !publish_pipeline,
     );
-    let mut modes = surface.modes();
-    modes.x = f32::from(contract.markers());
-    surface.set_modes(modes);
     if publish_pipeline {
         let alpha_mode = match contract.alpha_lane {
             crate::model_material::AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
@@ -619,16 +621,72 @@ pub(super) fn apply_sample_with_pipeline(
             settings.blend_state = blend_state;
             settings.depth_write = contract.depth_write;
         }
+        publish_sample_uniforms(surface, sample, markers, stage1_uv_set, false, true);
     }
-    surface.set_uv_offset(Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.));
-    surface.set_uv_affine(Vec4::from_array(sample.uv_affine));
-    surface.set_stage1_uv_offset(Vec4::new(
+}
+
+fn publish_sample_uniforms(
+    surface: &WowSurfaceMaterial,
+    sample: crate::material_animation::MaterialSample,
+    markers: f32,
+    stage1_uv_set: f32,
+    base_fields: bool,
+    uv_fields: bool,
+) {
+    let tint = Vec3::from_array(sample.tint);
+    let instance = Vec3::ONE.extend(sample.alpha);
+    let uv_offset = Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.);
+    let uv_affine = Vec4::from_array(sample.uv_affine);
+    let stage1_uv_offset = Vec4::new(
         sample.stage1_uv_offset[0],
         sample.stage1_uv_offset[1],
-        contract.uniforms.stage1[3],
+        stage1_uv_set,
         0.0,
-    ));
-    surface.set_stage1_uv_affine(Vec4::from_array(sample.stage1_uv_affine));
+    );
+    let stage1_uv_affine = Vec4::from_array(sample.stage1_uv_affine);
+    let changed = {
+        let uniforms = surface.uniforms();
+        (base_fields
+            && (uniforms.tint.truncate() != tint
+                || uniforms.instance != instance
+                || uniforms.modes.x != markers))
+            || (uv_fields
+                && (uniforms.uv_offset != uv_offset
+                    || uniforms.uv_affine != uv_affine
+                    || uniforms.stage1_uv_offset != stage1_uv_offset
+                    || uniforms.stage1_uv_affine != stage1_uv_affine))
+    };
+    if !changed {
+        return;
+    }
+    let mut uniforms = surface.uniforms_mut();
+    if base_fields {
+        if uniforms.tint.truncate() != tint {
+            uniforms.tint.x = tint.x;
+            uniforms.tint.y = tint.y;
+            uniforms.tint.z = tint.z;
+        }
+        if uniforms.instance != instance {
+            uniforms.instance = instance;
+        }
+        if uniforms.modes.x != markers {
+            uniforms.modes.x = markers;
+        }
+    }
+    if uv_fields {
+        if uniforms.uv_offset != uv_offset {
+            uniforms.uv_offset = uv_offset;
+        }
+        if uniforms.uv_affine != uv_affine {
+            uniforms.uv_affine = uv_affine;
+        }
+        if uniforms.stage1_uv_offset != stage1_uv_offset {
+            uniforms.stage1_uv_offset = stage1_uv_offset;
+        }
+        if uniforms.stage1_uv_affine != stage1_uv_affine {
+            uniforms.stage1_uv_affine = stage1_uv_affine;
+        }
+    }
 }
 
 struct ModelLease {
@@ -1603,6 +1661,36 @@ mod doodad_rig_tests {
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         assert_eq!(surface.stage1_uv_offset().z, 1.0);
         assert!(surface.shader_defines().contains("HAS_STAGE1_MAP"));
+
+        // Material clocks must retain another publisher's light/highlight fields
+        // and stage selection, while repairing actual current sample fields.
+        surface.set_tint(Vec4::new(0., 0., 0., 0.375));
+        surface.set_modes(Vec4::new(0., 2., 3., 4.));
+        surface.set_source_tag(0x8000_0040);
+        surface.set_highlight(Vec4::splat(0.25));
+        let contract = crate::model_material::ModelMaterialContract::from_mesh(
+            &uv1_model().meshes[0],
+            Default::default(),
+        );
+        let sample = crate::material_animation::MaterialSample {
+            alpha: 0.5,
+            tint: [0.25, 0.5, 0.75],
+            stage1_uv_offset: [-0.5, 0.25],
+            ..Default::default()
+        };
+        for publish_pipeline in [false, true] {
+            surface.set_stage1_uv_offset(Vec4::ZERO);
+            surface.settings_mut().depth_write = false;
+            apply_sample_with_pipeline(surface, &contract, sample, publish_pipeline);
+            assert_eq!(surface.stage1_uv_offset(), Vec4::new(-0.5, 0.25, 1., 0.));
+            assert_eq!(surface.tint(), Vec4::new(0.25, 0.5, 0.75, 0.375));
+            assert_eq!(surface.instance(), Vec4::new(1., 1., 1., 0.5));
+            let modes = surface.modes();
+            assert_eq!(Vec3::new(modes.y, modes.z, modes.w), Vec3::new(2., 3., 4.));
+            assert_eq!(surface.source_tag(), 0x8000_0040);
+            assert_eq!(surface.highlight(), Vec4::splat(0.25));
+            assert_eq!(surface.settings().depth_write, publish_pipeline);
+        }
     }
 
     #[test]

@@ -23,6 +23,7 @@ use crate::{
         PlayingClip,
     },
     model::{apply_sample_with_pipeline, PublishedModel},
+    model_material::ModelMaterialContract,
     surface_material::WowSurfaceMaterial,
 };
 
@@ -136,17 +137,20 @@ impl PublishedModel {
                 )
             });
             scene.mesh_mut(node).unwrap().material = own;
+            let steady_contract = ModelMaterialContract::from_mesh(&source, Default::default());
             host.materials.push((own, source));
             batches.push(BoundMaterial {
                 node,
                 own,
                 animation,
                 original_visible,
+                steady_contract,
             });
         }
         let runtime = scene
             .behavior_mut::<InstanceMaterials>(&id)
             .context("standing material owner removed")?;
+        runtime.animated_materials = batches.iter().any(|batch| batch.animation.animated());
         let old = std::mem::replace(&mut runtime.batches, batches);
         runtime.host = host;
         for batch in old {
@@ -384,6 +388,7 @@ impl PublishedModel {
                 node,
                 own,
                 original_visible,
+                steady_contract: ModelMaterialContract::from_mesh(source_mesh, Default::default()),
                 animation: MaterialAnimation::for_model(
                     source_mesh,
                     attached as f32,
@@ -396,15 +401,16 @@ impl PublishedModel {
         let mut metadata = BehaviorMetadata::new(format!("menilla-material-clocks-{root:?}"));
         metadata.owner = BehaviorOwner::Node(root);
         metadata.phase = BehaviorPhase::AfterAnimation;
+        let animated_materials = batches.iter().any(|batch| batch.animation.animated());
         // The world publisher owns constant alpha and visibility for this lane.
         // Keep the disabled node-owned behavior as the exact material lease owner.
-        if !publish_pipeline && !self.has_rig && !batches.iter().any(|b| b.animation.animated()) {
-            for (batch, (_, source)) in batches.iter().zip(&host.materials) {
+        if !publish_pipeline && !self.has_rig && !animated_materials {
+            for batch in &batches {
                 if let Some(material) = assets.materials.get(batch.own) {
                     if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
                         apply_sample_with_pipeline(
                             surface,
-                            source,
+                            &batch.steady_contract,
                             batch.animation.current(),
                             false,
                         );
@@ -421,6 +427,7 @@ impl PublishedModel {
                 root,
                 clock,
                 batches,
+                animated_materials,
                 admission,
                 publish_pipeline,
                 despawn: None,
@@ -437,6 +444,8 @@ struct BoundMaterial {
     own: MaterialHandle,
     original_visible: bool,
     animation: MaterialAnimation,
+    // Rebuilt with the immutable source at attach/redress; no live GPU state.
+    steady_contract: ModelMaterialContract,
 }
 struct InstanceMaterials {
     host: PublishedModel,
@@ -444,6 +453,7 @@ struct InstanceMaterials {
     root: NodeHandle,
     clock: SharedSceneClock,
     batches: Vec<BoundMaterial>,
+    animated_materials: bool,
     admission: Option<InstanceAdmission>,
     publish_pipeline: bool,
     despawn: Option<DespawnMaterials>,
@@ -672,11 +682,19 @@ impl InstanceMaterials {
 impl SceneLogic for InstanceMaterials {
     fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
         let seconds = self.clock.get();
-        let frame = self.host_frame(context.scene(), seconds);
+        let frame = if self.animated_materials {
+            self.host_frame(context.scene(), seconds)
+        } else {
+            HostFrame {
+                playing: None,
+                scene_seconds: Some(seconds),
+            }
+        };
         let admission = self.admission.as_ref().map(|a| a.0.read());
         let equipment = self.equipment.0.read();
-        for (batch, (_, source)) in self.batches.iter_mut().zip(&self.host.materials) {
+        for batch in &mut self.batches {
             let own = batch.own;
+            let contract = &batch.steady_contract;
             let admitted = admission
                 .as_ref()
                 .is_none_or(|states| states.get(&batch.node).copied().unwrap_or(true))
@@ -702,7 +720,7 @@ impl SceneLogic for InstanceMaterials {
                         if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
                             apply_sample_with_pipeline(
                                 surface,
-                                source,
+                                contract,
                                 sample,
                                 self.publish_pipeline,
                             );
@@ -768,12 +786,9 @@ fn sample_and_publish_material_with_fade(
     fade: Option<f32>,
     publish: impl FnOnce(MaterialSample),
 ) -> (bool, f32) {
-    let alpha = animation
-        .alpha
-        .as_mut()
-        .map_or(1., |a| a.sample(seconds, frame));
+    let alpha = animation.sample_alpha(seconds, frame);
     let visible = original_visible && alpha * fade.unwrap_or(1.) > 0. && admitted;
-    let mut sample = animation.sample(seconds, frame, visible, false);
+    let mut sample = animation.sample_after_alpha(seconds, frame, visible, false);
     if let Some(fade) = fade {
         // Keep MatAnim.current authored. Source apply_render_fade folds it into
         // this frame's tag, even though the captured start tag also contained it.

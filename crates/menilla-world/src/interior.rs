@@ -1144,13 +1144,8 @@ impl WorldRooms {
     pub fn effect_policies(&self) -> Vec<(NodeHandle, EffectPolicy)> {
         self.bindings.iter().map(|b| (b.root, b.policy)).collect()
     }
-    pub(crate) fn effect_light_outputs(
-        &self,
-    ) -> BTreeMap<NodeHandle, menilla_assets::source_entity_light::EntityLightOutput> {
-        self.bindings
-            .iter()
-            .filter_map(|b| Some((b.root, b.light.output()?)))
-            .collect()
+    pub(crate) fn effect_policy(&self, root: NodeHandle) -> Option<EffectPolicy> {
+        self.binding(root).map(|binding| binding.policy)
     }
     pub fn publish_models(
         &mut self,

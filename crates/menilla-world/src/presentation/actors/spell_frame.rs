@@ -18,6 +18,10 @@ pub struct SpellActorFrame {
     pub defense_spans: [Option<f32>; 2],
 }
 impl WorldView {
+    /// Current body root of the actual entity, including its retiring lifetime.
+    pub(crate) fn client_spell_entity_root(&self, entity: NodeHandle) -> Option<NodeHandle> {
+        self.actor_entity(entity)?.root
+    }
     /// Read after the one engine animation/transform settlement. Immutable M2
     /// endpoint tables may be shared across actors; no pose or rig is copied.
     pub fn client_spell_actor_frame(

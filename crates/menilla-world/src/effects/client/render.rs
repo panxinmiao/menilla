@@ -356,9 +356,17 @@ impl crate::WorldView {
             }
         }
         let mut actors = BTreeMap::new();
-        // One derived publication index per frame, shared by every attachment.
-        let policies: BTreeMap<_, _> = self.rooms.effect_policies().into_iter().collect();
         let wanted = runtime.requested_owners(units);
+        // Only these actual bodies consume room policy through attachment
+        // queries. Retiring entities use the same current body-root lookup.
+        let policies: BTreeMap<_, _> = units
+            .iter()
+            .filter(|unit| wanted.contains(&unit.owner))
+            .filter_map(|unit| {
+                let root = self.client_spell_entity_root(unit.owner.entity?)?;
+                Some((root, self.rooms.effect_policy(root)?))
+            })
+            .collect();
         for unit in units.iter().filter(|u| wanted.contains(&u.owner)) {
             let Some(entity) = unit.owner.entity else {
                 continue;
@@ -493,7 +501,15 @@ impl crate::WorldView {
             .filter(|u| runtime.needs_trail_points(u.owner))
             .map(|u| u.owner)
             .collect();
-        let lights = self.rooms.effect_light_outputs();
+        // Trail latches still receive every unit's animation serial, including
+        // idle units; their ambient lookup only consumes that unit's real root.
+        let lights: BTreeMap<_, _> = units
+            .iter()
+            .filter_map(|unit| {
+                let root = self.client_spell_entity_root(unit.owner.entity?)?;
+                Some((root, self.rooms.entity_light(root)?))
+            })
+            .collect();
         // Pinned draw_weapon_trails uses white only before the first source
         // scene-light publication; it never substitutes body alpha or diffuse.
         let ambient = light

@@ -919,9 +919,7 @@ impl WorldView {
         self.update_phase_times[2] = phase.elapsed();
         self.update_client_actor_lod(engine)?;
         let phase = Instant::now();
-        for (root, policy) in self.rooms.effect_policies() {
-            self.effects.set_policy(root, policy);
-        }
+        self.effects.set_room_policies(&self.rooms);
         self.lights.publish_frame(
             &ModelLightHeader::pack(&light, true),
             self.camera.position + self.origin,
