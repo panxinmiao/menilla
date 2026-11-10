@@ -601,14 +601,24 @@ pub(super) fn apply_sample_with_pipeline(
     modes.x = f32::from(contract.markers());
     surface.set_modes(modes);
     if publish_pipeline {
-        let mut settings = surface.settings_mut();
-        settings.alpha_mode = match contract.alpha_lane {
+        let alpha_mode = match contract.alpha_lane {
             crate::model_material::AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
             crate::model_material::AlphaLane::Mask => myth::resources::AlphaMode::Mask,
             crate::model_material::AlphaLane::Blend => myth::resources::AlphaMode::Blend,
         };
-        settings.blend_state = contract.blend.gpu_state();
-        settings.depth_write = contract.depth_write;
+        let blend_state = contract.blend.gpu_state();
+        let current_settings = surface.settings();
+        // Preserve the current source contract without opening an unchanged
+        // publication transaction on every material-clock sample.
+        if current_settings.alpha_mode != alpha_mode
+            || current_settings.blend_state != blend_state
+            || current_settings.depth_write != contract.depth_write
+        {
+            let mut settings = surface.settings_mut();
+            settings.alpha_mode = alpha_mode;
+            settings.blend_state = blend_state;
+            settings.depth_write = contract.depth_write;
+        }
     }
     surface.set_uv_offset(Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.));
     surface.set_uv_affine(Vec4::from_array(sample.uv_affine));

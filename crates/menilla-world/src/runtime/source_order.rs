@@ -105,8 +105,7 @@ impl SourceOrder {
             // flags; material, geometry and world state remain live below.
             self.entries
                 .extend(source.batches.iter().copied().filter_map(|mut b| {
-                    let mesh = scene.mesh(b.node)?;
-                    if !mesh.visible || !scene.node(b.node)?.visible {
+                    if !scene.node(b.node)?.visible || !scene.mesh(b.node)?.visible {
                         return None;
                     }
                     b.primes_depth &= !no_fill;

@@ -275,11 +275,12 @@ pub(super) fn verify(
     // move its actual scene node within one integer Light.dbc minute. Source
     // TimeSpeed/Set retain the accumulated fraction, so that minute need not
     // still be the packet's 10:00 after the ordinary frame tick.
+    let glide_rate = 6.;
     harness
         .events
         .send(SessionEvent::TimeSpeed {
             time: time(10, 0, 17),
-            speed: 6.,
+            speed: glide_rate,
         })
         .unwrap();
     step(client, engine, elapsed);
@@ -323,25 +324,36 @@ pub(super) fn verify(
     step(client, engine, elapsed);
     let calendar = observe(client, engine, &catalog);
     assert_eq!(calendar.time.minute, glide_b.time.minute);
-    // Source publishes f64(day_count) + f64(phase:f32). Set reanchors from
-    // tick_frame's held fraction, whereas the preceding phase interpolated a
-    // truncated-millisecond tick. At rate 6 that can differ by about .006 game
-    // minutes; an added civil day therefore need not be strictly more than 1.
+    // Source publishes f64(day_count) + f64(phase:f32). Ingress Set anchors the
+    // held fraction before tick_frame adds this frame's dt * rate. The phase
+    // query at that same tick still has zero elapsed since the new anchor.
+    // Until another whole minute reanchors it, the held fraction can lead the
+    // published phase by one high-rate frame, plus millisecond quantization.
+    // The calendar Set preserves that fraction even after the rate is slowed.
     let calendar_day_delta = calendar.time.day - glide_b.time.day;
     let calendar_phase_delta =
         (f64::from(calendar.time.minute_f) - f64::from(glide_b.time.minute_f)) / 1440.;
     let calendar_civil_delta = calendar_day_delta - calendar_phase_delta;
+    let frame_seconds = client.session.ui_frame().delta.as_secs_f64();
+    let tick_slop_minutes = f64::from(glide_rate) * 0.001
+        + 4. * f64::from(f32::EPSILON) * 1440.;
+    let reanchor_bounds_minutes = [
+        -tick_slop_minutes,
+        f64::from(glide_rate + minimum_scale) * frame_seconds + tick_slop_minutes,
+    ];
     let calendar_shift = json!({
         "before_day":glide_b.time.day,"after_day":calendar.time.day,
         "before_minute_f":glide_b.time.minute_f,"after_minute_f":calendar.time.minute_f,
         "day_delta":calendar_day_delta,"phase_delta_days":calendar_phase_delta,
         "civil_day_delta":calendar_civil_delta,
+        "frame_seconds":frame_seconds,"reanchor_bounds_minutes":reanchor_bounds_minutes,
     });
     eprintln!("NATIVE_WORLD_TIME_CALENDAR {calendar_shift}");
-    // Both tolerances are in days: bound the real phase/reanchor drift, then
-    // independently retain the one-day counter change after removing phase.
-    assert!((calendar_day_delta - 1.).abs() < 1e-5,
-        "calendar set must retain the source phase near the next date: {calendar_shift}");
+    // Bound the source reanchor in game minutes; independently require exactly
+    // one civil day at the published f32 phase precision below.
+    assert!((reanchor_bounds_minutes[0]..=reanchor_bounds_minutes[1])
+        .contains(&(calendar_phase_delta * 1440.)),
+        "calendar set must retain the source fraction within one ordinary frame: {calendar_shift}");
     assert!((calendar_civil_delta - 1.).abs() < 4. * f64::from(f32::EPSILON),
         "calendar set must advance one civil day at source phase precision: {calendar_shift}");
     assert!(

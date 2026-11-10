@@ -2064,14 +2064,22 @@ fn publish_part(
     let mut flags = surface.model_flags();
     flags.y = contract.uniforms.model_flags[1];
     surface.set_model_flags(flags);
+    let alpha_mode = match contract.alpha_lane {
+        AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
+        AlphaLane::Mask => myth::resources::AlphaMode::Mask,
+        AlphaLane::Blend => myth::resources::AlphaMode::Blend,
+    };
+    let blend_state = contract.blend.gpu_state();
+    let current_settings = surface.settings();
+    // An unchanged settings write still advances the publication revision and
+    // invalidates other writers' exact-revision reuse. Read live state first.
+    if current_settings.alpha_mode != alpha_mode
+        || current_settings.blend_state != blend_state
+        || current_settings.depth_write != contract.depth_write
     {
         let mut settings = surface.settings_mut();
-        settings.alpha_mode = match contract.alpha_lane {
-            AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
-            AlphaLane::Mask => myth::resources::AlphaMode::Mask,
-            AlphaLane::Blend => myth::resources::AlphaMode::Blend,
-        };
-        settings.blend_state = contract.blend.gpu_state();
+        settings.alpha_mode = alpha_mode;
+        settings.blend_state = blend_state;
         settings.depth_write = contract.depth_write;
     }
     if !gate.visible {
