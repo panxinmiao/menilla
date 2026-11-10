@@ -3,14 +3,13 @@
 //! interleaving. Each view computes its own distances without changing clocks.
 use super::source_zfill::DepthPrimes;
 use benilla_formats::{transparent_cmp, BatchOrder, TransparentElement};
-use menilla_assets::source_order_metadata::{Batch, Bindings};
+use menilla_assets::source_order_metadata::{metadata_revision, Batch, Bindings};
 use myth::{
     prelude::*,
     renderer::{TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry},
 };
 use std::{
     collections::{HashMap, HashSet},
-    sync::atomic::Ordering,
     time::Duration,
 };
 use web_time::Instant;
@@ -20,6 +19,8 @@ pub struct SourceOrder {
     no_depth_fill: bool,
     primes: DepthPrimes,
     last: Vec<(NodeHandle, bool)>,
+    catalog_revision: Option<(u32, u64, u64, u64, usize)>,
+    catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     entries: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
@@ -78,40 +79,53 @@ impl SourceOrder {
     ) -> TransparentOrderCohort {
         self.phase_times = [Duration::ZERO; 5];
         let mut probe = profile_order().then(Instant::now);
-        // Retain allocation only; every view re-reads all current source facts.
-        self.entries.clear();
-        self.parents.clear();
-        self.no_fill_roots.clear();
-        for source in scene
-            .behavior_instances()
-            .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
-        {
-            let no_fill = self.no_depth_fill || source.no_depth_fill.load(Ordering::Relaxed);
-            if no_fill {
-                self.no_fill_roots.insert(source.root);
+        // Cache only source-sort metadata, like the upstream Changed<M2SortLink>
+        // extraction. Physical admission and every current draw/key stay live.
+        let revision = (
+            scene.id(),
+            scene.behavior_structure_revision(),
+            scene.behavior_access_revision(),
+            metadata_revision(),
+            scene.behavior_instances().len(),
+        );
+        if self.catalog_revision != Some(revision) {
+            self.catalog.clear();
+            self.parents.clear();
+            self.no_fill_roots.clear();
+            for source in scene
+                .behavior_instances()
+                .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
+            {
+                let root = source.root();
+                let no_fill = self.no_depth_fill || source.no_depth_fill();
+                if no_fill {
+                    self.no_fill_roots.insert(root);
+                }
+                let parent = source.parent_key();
+                // Hidden/opaque parents retain membership and duplicate roots
+                // retain the original behavior order's last-binding-wins rule.
+                if !source.batches().is_empty() {
+                    self.parents.insert(root, parent);
+                }
+                self.catalog
+                    .extend(source.batches().iter().copied().map(|mut batch| {
+                        batch.primes_depth &= !no_fill;
+                        (root, parent, batch)
+                    }));
             }
-            let parent = *source
-                .parent_key
-                .lock()
-                .expect("source sort parent poisoned");
-            // Preserve every nonempty model's key, including hidden/opaque
-            // parents. The prior per-batch map had this same membership and
-            // last-binding-wins rule, but repeatedly inserted the same root.
-            if !source.batches.is_empty() {
-                self.parents.insert(source.root, parent);
-            }
-            // Snapshot only the source leaf's physical admission here. The
-            // following twin sync and render settlement do not change these
-            // flags; material, geometry and world state remain live below.
-            self.entries
-                .extend(source.batches.iter().copied().filter_map(|mut b| {
-                    if !scene.node(b.node)?.visible || !scene.mesh(b.node)?.visible {
-                        return None;
-                    }
-                    b.primes_depth &= !no_fill;
-                    Some((source.root, parent, b))
-                }));
+            // Keep the pre-scan revision: a concurrent change in another scene
+            // can only make the next prepare rebuild conservatively.
+            self.catalog_revision = Some(revision);
         }
+        // The twin sync and render settlement do not change these source flags;
+        // even an empty view must still retire its previous depth-prime twins.
+        self.entries.clear();
+        self.entries.extend(self.catalog.iter().copied().filter(
+            |(_, _, batch)| {
+                scene.node(batch.node).is_some_and(|node| node.visible)
+                    && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible)
+            },
+        ));
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,

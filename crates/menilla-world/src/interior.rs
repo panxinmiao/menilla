@@ -1183,6 +1183,7 @@ impl WorldRooms {
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
+        let mut lost_root = false;
         for binding in &mut self.bindings {
             let mut phase = profiling.then(Instant::now);
             if profiling {
@@ -1190,6 +1191,7 @@ impl WorldRooms {
                 profile.entities += u64::from(binding.entity);
             }
             let Some(world) = scene.world_transform(binding.root) else {
+                lost_root = true;
                 lights.remove_probe(&binding.probe_key);
                 lights.with_probes(|p| binding.light.release(p));
                 continue;
@@ -1569,7 +1571,11 @@ impl WorldRooms {
             }
         }
         let phase = profiling.then(Instant::now);
-        retain_bindings(&mut self.bindings, &mut self.binding_indices, scene);
+        // Every root was checked above and this loop only edits leaf visibility.
+        // Compaction has no other work: light owners were released at root loss.
+        if lost_root {
+            retain_bindings(&mut self.bindings, &mut self.binding_indices, scene);
+        }
         self.terrain.retain_mut(|t| {
             t.nodes.retain(|part| scene.node(part.node).is_some());
             !t.nodes.is_empty()
@@ -2035,7 +2041,10 @@ fn publish_part(
     let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
         return false;
     };
-    let mut instance = surface.instance();
+    let (instance, modes, flags) = {
+        let uniforms = surface.uniforms();
+        (uniforms.instance, uniforms.modes, uniforms.model_flags)
+    };
     let alpha = if let Some(alpha) = gate.despawn_constant {
         alpha
     } else if gate.despawn {
@@ -2046,7 +2055,7 @@ fn publish_part(
             .map_or(instance.w, |original| original.alpha)
             * gate.alpha
     };
-    instance.w = if gate.despawn {
+    let instance_alpha = if gate.despawn {
         alpha
     } else {
         gate.body_alpha.map_or(alpha, |body| {
@@ -2056,14 +2065,15 @@ fn publish_part(
     // CPU tag/variant state remains current while hidden, just as the source
     // visibility writer does before render extraction. The material-clock
     // owner has restored authored alpha even for a non-admitted batch.
-    surface.set_instance(instance);
     let contract = part_material_contract(source, gate, alpha);
-    let mut modes = surface.modes();
-    modes.x = f32::from(contract.markers());
-    surface.set_modes(modes);
-    let mut flags = surface.model_flags();
-    flags.y = contract.uniforms.model_flags[1];
-    surface.set_model_flags(flags);
+    let markers = f32::from(contract.markers());
+    let fade_marker = contract.uniforms.model_flags[1];
+    if instance.w != instance_alpha || modes.x != markers || flags.y != fade_marker {
+        let mut uniforms = surface.uniforms_mut();
+        uniforms.instance.w = instance_alpha;
+        uniforms.modes.x = markers;
+        uniforms.model_flags.y = fade_marker;
+    }
     let alpha_mode = match contract.alpha_lane {
         AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
         AlphaLane::Mask => myth::resources::AlphaMode::Mask,
@@ -2099,24 +2109,31 @@ fn publish_part(
                 f32::from(rgb[2]) / 255.,
             )
     });
-    instance.x = tint.x;
-    instance.y = tint.y;
-    instance.z = tint.z;
-    surface.set_instance(instance);
-    if let Some(interior) = gate.interior {
-        flags.z = f32::from(interior);
-    }
-    surface.set_model_flags(flags);
-    let mut sun = surface.sun_scale();
-    if let Some(shade) = gate.shade {
-        sun.x = shade;
-    }
-    surface.set_sun_scale(sun);
+    let interior = gate.interior.map(f32::from);
     let tag = gate
         .slot
         .map_or(u32::from(gate.shade_byte) << 6, |s| u32::from(s) << 6)
         | if gate.fog { 0x40000000 } else { 0 };
-    surface.set_source_tag(tag);
+    let changed = {
+        let uniforms = surface.uniforms();
+        uniforms.instance.truncate() != tint
+            || interior.is_some_and(|value| uniforms.model_flags.z != value)
+            || gate.shade.is_some_and(|value| uniforms.sun_scale.x != value)
+            || uniforms.source_tag != tag
+    };
+    if changed {
+        let mut uniforms = surface.uniforms_mut();
+        uniforms.instance.x = tint.x;
+        uniforms.instance.y = tint.y;
+        uniforms.instance.z = tint.z;
+        if let Some(interior) = interior {
+            uniforms.model_flags.z = interior;
+        }
+        if let Some(shade) = gate.shade {
+            uniforms.sun_scale.x = shade;
+        }
+        uniforms.source_tag = tag;
+    }
     true
 }
 

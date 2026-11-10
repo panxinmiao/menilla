@@ -16,12 +16,68 @@ pub struct Batch {
     pub primes_depth: bool,
 }
 pub struct Bindings {
-    pub root: NodeHandle,
-    pub batches: Vec<Batch>,
-    pub parent_key: Mutex<Option<NodeHandle>>,
-    pub no_depth_fill: AtomicBool,
+    root: NodeHandle,
+    batches: Vec<Batch>,
+    parent_key: Mutex<Option<NodeHandle>>,
+    no_depth_fill: AtomicBool,
 }
 impl SceneLogic for Bindings {}
+
+static METADATA_REVISION: AtomicU64 = AtomicU64::new(1);
+
+/// Source-sort facts changed through the shared-scene setters below. Scene
+/// membership and mutable behavior borrowing have their own engine revisions.
+/// A change in another scene conservatively invalidates this revision too.
+pub fn metadata_revision() -> u64 {
+    METADATA_REVISION.load(Ordering::Acquire)
+}
+
+fn metadata_changed() {
+    METADATA_REVISION
+        .fetch_update(Ordering::Release, Ordering::Relaxed, |value| {
+            value.checked_add(1)
+        })
+        .expect("source-sort metadata revision exhausted");
+}
+
+impl Bindings {
+    pub fn new(root: NodeHandle, batches: Vec<Batch>) -> Self {
+        Self {
+            root,
+            batches,
+            parent_key: Mutex::new(None),
+            no_depth_fill: AtomicBool::new(false),
+        }
+    }
+
+    pub fn root(&self) -> NodeHandle {
+        self.root
+    }
+
+    pub fn batches(&self) -> &[Batch] {
+        &self.batches
+    }
+
+    pub fn parent_key(&self) -> Option<NodeHandle> {
+        *self.parent_key.lock().expect("source sort parent poisoned")
+    }
+
+    pub fn no_depth_fill(&self) -> bool {
+        self.no_depth_fill.load(Ordering::Relaxed)
+    }
+}
+
+fn same_batches(left: &[Batch], right: &[Batch]) -> bool {
+    left.len() == right.len()
+        && left.iter().zip(right).all(|(left, right)| {
+            left.node == right.node
+                && left.order == right.order
+                && left.pivot.to_array().map(f32::to_bits)
+                    == right.pivot.to_array().map(f32::to_bits)
+                && left.instance == right.instance
+                && left.primes_depth == right.primes_depth
+        })
+}
 
 /// Install once after instantiation, before rendering. WMO batches have no M2
 /// order and remain ordinary transparent draws.
@@ -65,12 +121,7 @@ pub(crate) fn install_ranges<'a>(
     scene
         .add_behavior(
             owner,
-            Bindings {
-                root,
-                batches,
-                parent_key: Mutex::new(None),
-                no_depth_fill: AtomicBool::new(false),
-            },
+            Bindings::new(root, batches),
         )
         .expect("source-order owner is live and its ID is unique");
 }
@@ -174,7 +225,10 @@ pub(crate) fn rebind_ranges<'a>(
     if let Some(binding) =
         scene.behavior_mut::<Bindings>(&format!("wow-transparent-order-{root:?}"))
     {
-        binding.batches = batches;
+        if !same_batches(&binding.batches, &batches) {
+            binding.batches = batches;
+            metadata_changed();
+        }
     }
 }
 
@@ -184,10 +238,14 @@ pub fn set_parent_key(scene: &Scene, root: NodeHandle, parent: NodeHandle) {
         .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
         .find(|b| b.root == root)
     {
-        *binding
+        let mut current = binding
             .parent_key
             .lock()
-            .expect("source sort parent poisoned") = Some(parent);
+            .expect("source sort parent poisoned");
+        if *current != Some(parent) {
+            *current = Some(parent);
+            metadata_changed();
+        }
     }
 }
 
@@ -199,7 +257,9 @@ pub fn set_no_depth_fill(scene: &Scene, root: NodeHandle, no_fill: bool) {
         .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
         .find(|b| b.root == root)
     {
-        binding.no_depth_fill.store(no_fill, Ordering::Relaxed);
+        if binding.no_depth_fill.swap(no_fill, Ordering::Relaxed) != no_fill {
+            metadata_changed();
+        }
     }
 }
 

@@ -13,7 +13,6 @@ use myth::{
     resources::AntiAliasingMode,
     scene::{BehaviorMetadata, BehaviorOwner},
 };
-use std::sync::Mutex;
 
 const SIZE: u32 = 32;
 struct Fixture {
@@ -74,11 +73,11 @@ impl Fixture {
         scene
             .add_behavior(
                 metadata,
-                Bindings {
+                Bindings::new(
                     root,
                     // The red's high plane loses under depth fill; its farther centre
                     // wins in a NoDepthFill model frame. Physical quads are coincident.
-                    batches: vec![
+                    vec![
                         Batch {
                             node: red,
                             order: BatchOrder {
@@ -103,9 +102,7 @@ impl Fixture {
                             primes_depth: false,
                         },
                     ],
-                    parent_key: Mutex::new(None),
-                    no_depth_fill: std::sync::atomic::AtomicBool::new(false),
-                },
+                ),
             )
             .unwrap();
         engine.update(0.);
@@ -218,6 +215,133 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
     red_after_blue(fixture.source(&mut world));
     assert_eq!(
         world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+
+    let (root, original_batches, geometry, blue_material) = {
+        let scene = fixture.engine.scene_manager.active_scene().unwrap();
+        let binding = scene
+            .behavior_instances()
+            .find_map(|instance| {
+                (instance.logic() as &dyn std::any::Any).downcast_ref::<Bindings>()
+            })
+            .unwrap();
+        (
+            binding.root(),
+            binding.batches().to_vec(),
+            scene.mesh(fixture.red).unwrap().geometry,
+            scene.mesh(fixture.blue).unwrap().material,
+        )
+    };
+    // Warm the directory with an empty, hidden parent model. Its metadata must
+    // remain available when a child later inherits its NoDepthFill law.
+    let anchor = {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        let anchor = scene.create_node_with_name("hidden source parent");
+        scene.edit_node(anchor).set_visible(false);
+        let mut metadata = BehaviorMetadata::new("fixture parent key");
+        metadata.owner = BehaviorOwner::Node(anchor);
+        metadata.enabled = false;
+        scene
+            .add_behavior(metadata, Bindings::new(anchor, Vec::new()))
+            .unwrap();
+        anchor
+    };
+    menilla_assets::source_order_metadata::set_no_depth_fill(
+        fixture.engine.scene_manager.active_scene().unwrap(),
+        anchor,
+        true,
+    );
+    red_after_blue(fixture.source(&mut world));
+    menilla_assets::source_order_metadata::set_parent_key(
+        fixture.engine.scene_manager.active_scene().unwrap(),
+        root,
+        anchor,
+    );
+    blue_after_red(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    menilla_assets::source_order_metadata::set_no_depth_fill(
+        fixture.engine.scene_manager.active_scene().unwrap(),
+        anchor,
+        false,
+    );
+    red_after_blue(fixture.source(&mut world));
+
+    // Replace the complete metadata object while retaining both physical mesh
+    // leaves. The next view must use the replacement's authored priority plane.
+    let mut rebound = original_batches.clone();
+    rebound[0].order.plane = -1;
+    *fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .behavior_mut::<Bindings>("fixture source batches")
+        .unwrap() = Bindings::new(root, rebound);
+    blue_after_red(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    blue_after_red(fixture.source(&mut preview));
+
+    // Reuse only the no-prime preview consumer across a new Scene. Distinct
+    // physical leaves and reversed centres must replace its warmed directory.
+    let (red, blue, camera) = {
+        let scene = fixture.engine.scene_manager.create_active();
+        scene.set_background_color(0., 0., 0.);
+        crate::atmosphere::Atmosphere::configure_scene(scene);
+        scene.create_node_with_name("replacement directory sentinel");
+        let root = scene.create_node_with_name("replacement source model");
+        let red = scene.add_mesh_to_parent(Mesh::new(geometry, fixture.red_material), root);
+        let blue = scene.add_mesh_to_parent(Mesh::new(geometry, blue_material), root);
+        let mut batches = original_batches;
+        batches[0].node = red;
+        batches[1].node = blue;
+        let mut metadata = BehaviorMetadata::new("fixture replacement batches");
+        metadata.owner = BehaviorOwner::Node(root);
+        metadata.enabled = false;
+        scene
+            .add_behavior(metadata, Bindings::new(root, batches.clone()))
+            .unwrap();
+        batches[0].order.center = [-1., 0., 0.].map(f32::to_bits);
+        batches[1].order.center = [1., 0., 0.].map(f32::to_bits);
+        *scene
+            .behavior_mut::<Bindings>("fixture replacement batches")
+            .unwrap() = Bindings::new(root, batches);
+        let anchor = scene.create_node_with_name("replacement empty parent");
+        let mut metadata = BehaviorMetadata::new("fixture replacement parent key");
+        metadata.owner = BehaviorOwner::Node(anchor);
+        metadata.enabled = false;
+        scene
+            .add_behavior(metadata, Bindings::new(anchor, Vec::new()))
+            .unwrap();
+        let mut camera = Camera::new_perspective(45., 1., 0.1);
+        camera.aa_mode = AntiAliasingMode::None;
+        let camera = scene.add_camera(camera);
+        scene
+            .edit_node(camera)
+            .set_position(0., 0., 5.)
+            .look_at(Vec3::ZERO);
+        scene.active_camera = Some(camera);
+        (red, blue, camera)
+    };
+    fixture.red = red;
+    fixture.blue = blue;
+    fixture.engine.update(0.);
+    fixture.camera_world = fixture
+        .engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .world_transform(camera)
+        .unwrap();
+    red_after_blue(fixture.source(&mut preview));
+    assert_eq!(
+        preview.last_order(),
         &[(fixture.blue, false), (fixture.red, false)]
     );
 }
