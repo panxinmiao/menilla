@@ -27,6 +27,12 @@ pub struct SourceOrder {
     phase_times: [Duration; 5],
 }
 #[derive(Clone, Copy)]
+struct RootFacts {
+    no_fill: bool,
+    key_depth: f32,
+    view_depth: f32,
+}
+#[derive(Clone, Copy)]
 struct Key {
     order: BatchOrder,
     key_depth: f32,
@@ -120,12 +126,11 @@ impl SourceOrder {
         // The twin sync and render settlement do not change these source flags;
         // even an empty view must still retire its previous depth-prime twins.
         self.entries.clear();
-        self.entries.extend(self.catalog.iter().copied().filter(
-            |(_, _, batch)| {
+        self.entries
+            .extend(self.catalog.iter().copied().filter(|(_, _, batch)| {
                 scene.node(batch.node).is_some_and(|node| node.visible)
                     && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible)
-            },
-        ));
+            }));
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,
@@ -149,6 +154,9 @@ impl SourceOrder {
             }
         };
         let mut keys = Vec::new();
+        // Only this view shares a root's resolved key. Duplicate bindings can
+        // give the same root different parents, so both are part of the key.
+        let mut roots = HashMap::new();
         for &(root, parent, batch) in &self.entries {
             // Like the upstream Transparent3d consumer, order only the live
             // transparent material lane. Opaque/Mask batches remain in the
@@ -191,25 +199,6 @@ impl SourceOrder {
             if draws.iter().all(Option::is_none) {
                 continue;
             }
-            let mut key_root = parent.unwrap_or(root);
-            for _ in 0..64 {
-                if let Some(Some(next)) = self.parents.get(&key_root) {
-                    key_root = *next;
-                } else {
-                    break;
-                }
-            }
-            // A separately parented model inherits the enclosing model key.
-            if parent.is_none() {
-                let mut current = scene.node(root).and_then(|n| n.parent());
-                for _ in 0..64 {
-                    let Some(node) = current else { break };
-                    if self.parents.contains_key(&node) {
-                        key_root = node;
-                    }
-                    current = scene.node(node).and_then(|n| n.parent());
-                }
-            }
             let Some(world) = scene.world_transform(batch.node) else {
                 continue;
             };
@@ -218,19 +207,47 @@ impl SourceOrder {
             }
             let center = world
                 .transform_point3(menilla_assets::wow_to_myth(batch.order.center()) - batch.pivot);
-            let Some(anchor) = scene
-                .world_transform(key_root)
-                .map(|t| Vec3::from(t.translation))
-            else {
+            let Some(facts) = *roots.entry((root, parent)).or_insert_with(|| {
+                let mut key_root = parent.unwrap_or(root);
+                for _ in 0..64 {
+                    if let Some(Some(next)) = self.parents.get(&key_root) {
+                        key_root = *next;
+                    } else {
+                        break;
+                    }
+                }
+                // A separately parented model inherits the enclosing model key.
+                if parent.is_none() {
+                    let mut current = scene.node(root).and_then(|n| n.parent());
+                    for _ in 0..64 {
+                        let Some(node) = current else { break };
+                        if self.parents.contains_key(&node) {
+                            key_root = node;
+                        }
+                        current = scene.node(node).and_then(|n| n.parent());
+                    }
+                }
+                let anchor = scene
+                    .world_transform(key_root)
+                    .map(|t| Vec3::from(t.translation))?;
+                Some(RootFacts {
+                    no_fill: self.no_fill_roots.contains(&key_root),
+                    key_depth: squared(anchor),
+                    view_depth: view.transform_point3(anchor).z,
+                })
+            }) else {
                 continue;
             };
-            let no_fill = self.no_fill_roots.contains(&key_root);
-            let point = if no_fill { center } else { anchor };
+            let (key_depth, view_depth) = if facts.no_fill {
+                (squared(center), view.transform_point3(center).z)
+            } else {
+                (facts.key_depth, facts.view_depth)
+            };
             for (draw, copy, band) in draws.into_iter().flatten() {
                 keys.push(Key {
                     order: batch.order,
-                    key_depth: squared(point),
-                    batch_depth: if !no_fill && batch.order.depth_write {
+                    key_depth,
+                    batch_depth: if !facts.no_fill && batch.order.depth_write {
                         f32::MAX
                     } else {
                         squared(center)
@@ -238,7 +255,7 @@ impl SourceOrder {
                     fill_copy: copy,
                     instance: batch.instance,
                     band,
-                    merge: view.transform_point3(point).z + band,
+                    merge: view_depth + band,
                     draw,
                 });
             }
@@ -267,7 +284,10 @@ impl SourceOrder {
 
 fn profile_order() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("MENILLA_PROFILE").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| {
+        std::env::var("MENILLA_PROFILE").as_deref() == Ok("1")
+            || std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1")
+    })
 }
 fn record_phase(probe: &mut Option<Instant>, elapsed: &mut Duration) {
     if let Some(started) = probe {

@@ -22,6 +22,8 @@ test-support = ["pose-audits"]
 pose-audits = []
 # Read-only diagnostics for main and private scenes.
 scene-profile = ["myth/scene_bench_support"]
+# Render Graph CPU/GPU diagnostics; this also compiles Myth scene timers.
+rdg-profile = ["myth/rdg_bench_support"]
 ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys"]
 audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]

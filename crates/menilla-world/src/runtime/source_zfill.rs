@@ -1,7 +1,7 @@
 //! Source depth-prime copies: live only during an instance alpha episode.
 //! The wrapper reads the same live material; clocks, lighting and cutout logic
 //! are never sampled a second time.
-use myth::assets::{AssetServer, MaterialHandle};
+use myth::assets::{AssetServer, MaterialHandle, ASSET_READ_BATCH_WIDTH};
 use myth::prelude::*;
 use myth::resources::material::{
     CanonicalMaterialBindingStamp, MaterialPipelineOverrides, MaterialPublicationGate,
@@ -10,7 +10,10 @@ use myth::resources::material::{
 use myth::resources::texture::TextureSource;
 use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines};
 use myth::resources::{Material, MaterialTrait, RenderableMaterialTrait};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::{Arc, Weak},
+};
 
 #[derive(Debug)]
 struct DepthPrimeMaterial {
@@ -94,9 +97,16 @@ struct Twin {
     source: MaterialHandle,
     source_material: Arc<Material>,
 }
+struct AlphaEpisode {
+    material: Weak<Material>,
+    revision: u64,
+    active: bool,
+    seen: bool,
+}
 #[derive(Default)]
 pub struct DepthPrimes {
     twins: HashMap<NodeHandle, Twin>,
+    alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
     assets: Option<AssetServer>,
 }
 impl DepthPrimes {
@@ -110,28 +120,105 @@ impl DepthPrimes {
         depth_fill: bool,
     ) {
         self.assets.get_or_insert_with(|| assets.clone());
-        let active: std::collections::HashSet<_> = batches
-            .into_iter()
-            .filter_map(|batch| {
-                // The authored fill predicate is immutable; reject it before
-                // opening the current material. Still run stale-twin cleanup
-                // below when fill is disabled for this view or instance.
-                if !depth_fill || !batch.primes_depth {
-                    return None;
+        for episode in self.alpha_episodes.values_mut() {
+            episode.seen = false;
+        }
+        let mut active = HashSet::new();
+        let mut candidates = batches.into_iter().filter_map(|batch| {
+            // The authored fill predicate is immutable; reject it before
+            // opening the current material. Still run stale-twin cleanup
+            // below when fill is disabled for this view or instance.
+            if !depth_fill || !batch.primes_depth {
+                return None;
+            }
+            let mesh = scene.mesh(batch.node)?;
+            // Same live-leaf predicate as render extraction, before opening
+            // material state. The stale-twin cleanup below still runs.
+            if !mesh.visible || !scene.node(batch.node)?.visible {
+                return None;
+            }
+            Some((batch.node, mesh.material))
+        });
+        let mut chunk = Vec::with_capacity(ASSET_READ_BATCH_WIDTH);
+        let mut deferred = Vec::new();
+        loop {
+            chunk.clear();
+            chunk.extend(candidates.by_ref().take(ASSET_READ_BATCH_WIDTH));
+            if chunk.is_empty() {
+                break;
+            }
+            deferred.clear();
+            let materials = assets.materials.read_lock();
+            for &(node, handle) in &chunk {
+                let Some(material) = materials.get_loaded(handle) else {
+                    continue;
+                };
+                let Some(surface) =
+                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+                else {
+                    continue;
+                };
+                // A loaded owner proves the Weak identity is current. Only a
+                // revision captured with the alpha under its gate can be reused.
+                let cached = self.alpha_episodes.get_mut(&handle).filter(|cached| {
+                    cached.material.as_ptr() == Arc::as_ptr(&material.asset)
+                        && surface.publication_gate().idle_revision() == Some(cached.revision)
+                });
+                let in_episode = if let Some(cached) = cached {
+                    cached.seen = true;
+                    cached.active
+                } else if let Some(publication) = surface.publication_gate().try_read() {
+                    let alpha = surface.instance().w;
+                    let revision = publication.revision();
+                    drop(publication);
+                    let in_episode = alpha > 0. && alpha < 1.;
+                    self.alpha_episodes.insert(
+                        handle,
+                        AlphaEpisode {
+                            material: Arc::downgrade(&material.asset),
+                            revision,
+                            active: in_episode,
+                            seen: true,
+                        },
+                    );
+                    in_episode
+                } else {
+                    // A writer may itself need the asset store. Wait on its
+                    // gate only after releasing this bounded storage read.
+                    deferred.push((node, handle, material.asset.clone()));
+                    continue;
+                };
+                if in_episode {
+                    active.insert(node);
                 }
-                let mesh = scene.mesh(batch.node)?;
-                // Same live-leaf predicate as render extraction, before opening
-                // material state. The stale-twin cleanup below still runs.
-                if !mesh.visible || !scene.node(batch.node)?.visible {
-                    return None;
-                }
-                let material = assets.materials.get(mesh.material)?;
-                let surface =
-                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()?;
+            }
+            drop(materials);
+            for (node, handle, material) in deferred.drain(..) {
+                let Some(surface) =
+                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+                else {
+                    continue;
+                };
+                let publication = surface.publication_gate().read();
                 let alpha = surface.instance().w;
-                (alpha > 0. && alpha < 1.).then_some(batch.node)
-            })
-            .collect();
+                let revision = publication.revision();
+                drop(publication);
+                let in_episode = alpha > 0. && alpha < 1.;
+                self.alpha_episodes.insert(
+                    handle,
+                    AlphaEpisode {
+                        material: Arc::downgrade(&material),
+                        revision,
+                        active: in_episode,
+                        seen: true,
+                    },
+                );
+                if in_episode {
+                    active.insert(node);
+                }
+            }
+        }
+        self.alpha_episodes.retain(|_, episode| episode.seen);
         let stale: Vec<_> = self
             .twins
             .keys()

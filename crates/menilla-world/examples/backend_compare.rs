@@ -16,7 +16,7 @@ mod native {
     };
     use serde_json::{json, Value};
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         path::PathBuf,
         sync::{
             atomic::{AtomicBool, Ordering},
@@ -29,7 +29,24 @@ mod native {
     const LOOK: [f32; 3] = [-8949.95, -132.49, 84.];
     const SIZE: (u32, u32) = (960, 640);
     const WORLD_SECTIONS: [&str; 5] = [
-        "rooms_sample", "model_lighting", "model_publication", "policies_lights", "atmosphere",
+        "rooms_sample",
+        "model_lighting",
+        "model_publication",
+        "policies_lights",
+        "atmosphere",
+    ];
+    const RENDER_OUTER: [&str; 3] = ["prepare_render", "compose", "composer_render"];
+    const RENDER_COMPOSE: [&str; 3] = [
+        "compose_flush",
+        "static_world_prepare",
+        "atmosphere_compose",
+    ];
+    const SOURCE_ORDER: [&str; 5] = [
+        "source_order_collect",
+        "source_order_depth_primes",
+        "source_order_flush",
+        "source_order_keys",
+        "source_order_sort",
     ];
     static OPTIONS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     static COMPLETED: AtomicBool = AtomicBool::new(false);
@@ -38,12 +55,356 @@ mod native {
         std::env::var(name).as_deref() == Ok("1")
     }
 
+    fn gpu_interval() -> Result<u64> {
+        std::env::var("MENILLA_RENDER_GPU_INTERVAL").map_or(Ok(0), |value| {
+            value
+                .parse()
+                .context("MENILLA_RENDER_GPU_INTERVAL must be an unsigned integer")
+        })
+    }
+
     fn distribution(values: impl Iterator<Item = f64>) -> Value {
         let mut values: Vec<_> = values.collect();
+        if values.is_empty() {
+            return Value::Null;
+        }
         values.sort_by(f64::total_cmp);
         let at = |q: f64| values[((values.len() - 1) as f64 * q).round() as usize];
         json!({"count":values.len(),"mean":values.iter().sum::<f64>()/values.len() as f64,
         "p50":at(0.5),"p95":at(0.95),"p99":at(0.99),"max":at(1.)})
+    }
+
+    struct RenderFrame {
+        engine_frame: u64,
+        renderer_frame: Option<u64>,
+        fresh_attempt: bool,
+        outer: [f64; 3],
+        compose: [f64; 3],
+        source_order: [f64; 5],
+        rdg: Option<myth::renderer::graph::core::RdgFrameDiagnostics>,
+    }
+
+    #[cfg(feature = "rdg-profile")]
+    struct GpuObservation {
+        observed_at_engine_frame: u64,
+        observed_at_renderer_frame: Option<u64>,
+        sample: myth::renderer::graph::core::RdgGpuFrameTimings,
+    }
+
+    struct RenderDiagnostics {
+        gpu_interval: u64,
+        frames: Vec<RenderFrame>,
+        #[cfg(feature = "rdg-profile")]
+        gpu_supported: bool,
+        #[cfg(feature = "rdg-profile")]
+        gpu: BTreeMap<u64, GpuObservation>,
+        #[cfg(feature = "rdg-profile")]
+        repeated_gpu_observations: u64,
+        #[cfg(feature = "rdg-profile")]
+        last_gpu_frame: Option<u64>,
+        #[cfg(feature = "rdg-profile")]
+        outside_gpu_observations: u64,
+        first_renderer_frame: Option<u64>,
+        last_render_attempt: Option<u64>,
+    }
+    impl RenderDiagnostics {
+        fn new(engine: &mut Engine, gpu_interval: u64) -> Self {
+            #[cfg(feature = "rdg-profile")]
+            assert!(
+                engine
+                    .renderer
+                    .set_rdg_gpu_timing_sample_interval(gpu_interval),
+                "render diagnostics require an initialized renderer"
+            );
+            #[cfg(not(feature = "rdg-profile"))]
+            let _ = engine;
+            Self {
+                gpu_interval,
+                frames: Vec::with_capacity(600),
+                #[cfg(feature = "rdg-profile")]
+                gpu_supported: engine.renderer.rdg_gpu_timings_supported(),
+                #[cfg(feature = "rdg-profile")]
+                gpu: BTreeMap::new(),
+                #[cfg(feature = "rdg-profile")]
+                repeated_gpu_observations: 0,
+                #[cfg(feature = "rdg-profile")]
+                last_gpu_frame: None,
+                #[cfg(feature = "rdg-profile")]
+                outside_gpu_observations: 0,
+                first_renderer_frame: None,
+                last_render_attempt: None,
+            }
+        }
+
+        fn observe_gpu(&mut self, _engine: &Engine, _renderer_frame: Option<u64>) {
+            #[cfg(feature = "rdg-profile")]
+            if let Some(sample) = _engine.renderer.latest_rdg_gpu_timings() {
+                if self.last_gpu_frame == Some(sample.renderer_frame()) {
+                    self.repeated_gpu_observations += 1;
+                } else {
+                    self.last_gpu_frame = Some(sample.renderer_frame());
+                    let after_window = self.frames.len() == 600
+                        && self
+                            .frames
+                            .iter()
+                            .rev()
+                            .find_map(|frame| frame.renderer_frame)
+                            .is_some_and(|last| sample.renderer_frame() > last);
+                    if self
+                        .first_renderer_frame
+                        .is_none_or(|first| sample.renderer_frame() < first)
+                        || after_window
+                    {
+                        self.outside_gpu_observations += 1;
+                    } else {
+                        self.gpu.insert(
+                            sample.renderer_frame(),
+                            GpuObservation {
+                                observed_at_engine_frame: _engine.frame_count(),
+                                observed_at_renderer_frame: _renderer_frame,
+                                sample: sample.clone(),
+                            },
+                        );
+                    }
+                }
+            }
+        }
+
+        fn report(&self, samples: &[[f64; 4]]) -> Result<Value> {
+            ensure!(
+                self.frames.len() == samples.len(),
+                "render diagnostics lost frame alignment"
+            );
+            use myth::renderer::graph::core::{
+                RdgAttemptOutcome, RdgRenderWorldSnapshot, RdgSceneSubmissionFamily,
+            };
+            let mut attempts = BTreeSet::new();
+            let mut frame_ids = BTreeSet::new();
+            let mut valid = Vec::new();
+            let mut invalid = Vec::new();
+            let mut mapping = Vec::new();
+            for frame in &self.frames {
+                if let Some(rdg) = &frame.rdg {
+                    let exact = frame.fresh_attempt
+                        && frame.renderer_frame.is_some()
+                        && rdg.renderer_frame() == frame.renderer_frame
+                        && rdg.outcome() == RdgAttemptOutcome::Submitted
+                        && attempts.insert(rdg.attempt_id())
+                        && frame_ids.insert(frame.renderer_frame.unwrap());
+                    let row = json!({"engine_frame":frame.engine_frame,"renderer_frame":frame.renderer_frame,
+                        "attempt_id":rdg.attempt_id(),"snapshot_renderer_frame":rdg.renderer_frame(),
+                        "outcome":format!("{:?}",rdg.outcome()),"exact_new_submitted_attempt":exact});
+                    mapping.push(row.clone());
+                    if exact {
+                        valid.push(rdg);
+                    } else {
+                        invalid.push(row);
+                    }
+                } else {
+                    let row = json!({"engine_frame":frame.engine_frame,"renderer_frame":frame.renderer_frame,
+                        "attempt_id":Value::Null,"snapshot_renderer_frame":Value::Null,
+                        "outcome":"missing_terminal_snapshot","exact_new_submitted_attempt":false});
+                    mapping.push(row.clone());
+                    invalid.push(row);
+                }
+            }
+            for (frame, sample) in self.frames.iter().zip(samples) {
+                ensure!(
+                    frame
+                        .outer
+                        .iter()
+                        .chain(&frame.compose)
+                        .chain(&frame.source_order)
+                        .all(|ms| ms.is_finite() && *ms >= 0.),
+                    "invalid render CPU duration"
+                );
+                ensure!(
+                    (frame.outer.iter().sum::<f64>() - sample[3]).abs() <= 1e-6,
+                    "render outer intervals differ from their completed render"
+                );
+                ensure!(
+                    frame.compose.iter().sum::<f64>() <= frame.outer[1] + 1e-6,
+                    "world compose intervals exceed their own compose span"
+                );
+                ensure!(
+                    frame.source_order.iter().sum::<f64>() <= frame.compose[2] + 1e-6,
+                    "source-order intervals exceed their own atmosphere compose span"
+                );
+            }
+            let stages = |names: &[&str], get: fn(&RenderFrame) -> &[f64]| {
+                names
+                    .iter()
+                    .enumerate()
+                    .map(|(i, name)| {
+                        (
+                            (*name).to_owned(),
+                            distribution(self.frames.iter().map(|frame| get(frame)[i])),
+                        )
+                    })
+                    .collect::<BTreeMap<_, _>>()
+            };
+            let world_counter = |get: fn(RdgRenderWorldSnapshot) -> u32| {
+                distribution(valid.iter().map(|rdg| f64::from(get(rdg.render_world()))))
+            };
+            let mut rebuild_reasons: BTreeMap<String, usize> = BTreeMap::new();
+            let mut outcomes: BTreeMap<String, usize> = BTreeMap::new();
+            for rdg in &valid {
+                *rebuild_reasons
+                    .entry(format!("{:?}", rdg.render_world().rebuild_reason()))
+                    .or_default() += 1;
+            }
+            for frame in &self.frames {
+                let outcome = frame.rdg.as_ref().map_or_else(
+                    || "missing_terminal_snapshot".to_owned(),
+                    |rdg| format!("{:?}", rdg.outcome()),
+                );
+                *outcomes.entry(outcome).or_default() += 1;
+            }
+            let families: BTreeMap<_, _> = RdgSceneSubmissionFamily::ALL
+                .iter()
+                .map(|family| {
+                    let mut states: BTreeMap<String, usize> = BTreeMap::new();
+                    for rdg in &valid {
+                        let state = rdg.scene_submission_family(*family);
+                        *states
+                            .entry(format!(
+                                "selected={:?};live={:?};reason={:?}",
+                                state.selected_backend(),
+                                state.live_backend(),
+                                state.selection_reason()
+                            ))
+                            .or_default() += 1;
+                    }
+                    (format!("{family:?}"), states)
+                })
+                .collect();
+            #[allow(unused_mut)]
+            let mut report = json!({
+                "enabled":true,"diagnostic_only":true,"sample_frames":self.frames.len(),
+                "run_valid":invalid.is_empty(),"valid_submitted_frames":valid.len(),
+                "invalid_frames":invalid,"frame_attempts":mapping,
+                "rdg_profile_compiled":cfg!(feature="rdg-profile"),
+                "scene_section_timers_compiled":cfg!(any(feature="scene-profile",feature="rdg-profile")),
+                "world_fine_requested":requested("MENILLA_PROFILE"),
+                "scene_profile_requested":requested("MENILLA_SCENE_PROFILE"),
+                "renderer_frames":frame_ids,
+                "outer_milliseconds":stages(&RENDER_OUTER, |frame| &frame.outer),
+                "world_compose_milliseconds":stages(&RENDER_COMPOSE, |frame| &frame.compose),
+                "source_order_milliseconds":stages(&SOURCE_ORDER, |frame| &frame.source_order),
+                "renderer":{
+                    "outcome_counts":outcomes,"submission_family_state_counts":families,
+                    "render_world":{
+                        "mutation_count":world_counter(RdgRenderWorldSnapshot::mutation_count),
+                        "render_item_count":world_counter(RdgRenderWorldSnapshot::render_item_count),
+                        "render_items_examined":world_counter(RdgRenderWorldSnapshot::render_items_examined),
+                        "render_items_updated":world_counter(RdgRenderWorldSnapshot::render_items_updated),
+                        "render_items_rebuilt":world_counter(RdgRenderWorldSnapshot::render_items_rebuilt),
+                        "hierarchy_nodes_visited":world_counter(RdgRenderWorldSnapshot::hierarchy_nodes_visited),
+                        "hierarchy_nodes_updated":world_counter(RdgRenderWorldSnapshot::hierarchy_nodes_updated),
+                        "hierarchy_full_traversal_frames":valid.iter().filter(|rdg|rdg.render_world().hierarchy_full_traversal()).count(),
+                        "rebuild_reason_counts":rebuild_reasons},
+                    "live_passes":distribution(valid.iter().filter_map(|rdg|rdg.live_passes()).map(|count|count as f64)),
+                    "live_passes_unavailable_frames":valid.iter().filter(|rdg|rdg.live_passes().is_none()).count()},
+                "rdg_cpu":Value::Null,
+                "gpu":{"compiled":false,"supported":Value::Null,"sample_interval":self.gpu_interval,"status":"not_compiled"},
+                "timing_contract":"The three outer CPU intervals partition the existing prepare/compose/render span of the same completed frame, paired with its following frame interval. World compose intervals are children of compose; source-order intervals are children of atmosphere_compose. RDG macro phases are disjoint within an attempt but span compose (Begin, Extract, Maintenance) and composer_render (Cull through Complete); AwaitingRender crosses their boundary. RDG details nest inside macro phases. Never add either view to its parents or add macro and detail totals. Snapshot collection/bookkeeping runs after the render timer and remains in frame-interval residual. No per-binding fine observer is enabled by this switch. GPU durations are asynchronous encoder timings, not CPU wall time."
+            });
+            #[cfg(feature = "rdg-profile")]
+            {
+                use myth::renderer::graph::core::{RdgDetailPhase, RdgFramePhase};
+                report["rdg_cpu"] = json!({"valid_submitted_frames":valid.len(),
+                    "phase_milliseconds":RdgFramePhase::ALL.iter().map(|phase| (format!("{phase:?}"),
+                        distribution(valid.iter().map(|rdg|rdg.phase_elapsed_ns(*phase) as f64/1_000_000.))))
+                        .collect::<BTreeMap<_,_>>(),
+                    "detail_milliseconds":RdgDetailPhase::ALL.iter().map(|phase| (format!("{phase:?}"),
+                        distribution(valid.iter().map(|rdg|rdg.detail_elapsed_ns(*phase) as f64/1_000_000.))))
+                        .collect::<BTreeMap<_,_>>()});
+                let expected: BTreeSet<_> = if self.gpu_supported && self.gpu_interval > 0 {
+                    frame_ids
+                        .iter()
+                        .copied()
+                        .filter(|id| id.is_multiple_of(self.gpu_interval))
+                        .collect()
+                } else {
+                    BTreeSet::new()
+                };
+                let received: Vec<_> = self
+                    .gpu
+                    .iter()
+                    .filter(|(id, _)| frame_ids.contains(*id))
+                    .collect();
+                ensure!(
+                    received.iter().all(
+                        |(id, _)| self.gpu_interval > 0 && id.is_multiple_of(self.gpu_interval)
+                    ),
+                    "GPU sample does not match configured renderer-frame cadence"
+                );
+                let received_ids: BTreeSet<_> = received.iter().map(|(id, _)| **id).collect();
+                let missing: Vec<_> = expected.difference(&received_ids).copied().collect();
+                let unobserved_tail: Vec<_> = missing
+                    .iter()
+                    .copied()
+                    .filter(|id| received_ids.last().is_none_or(|last| id > last))
+                    .collect();
+                let last_cpu_frame = frame_ids.last().copied();
+                let received_after_window = received
+                    .iter()
+                    .filter(|(_, observation)| {
+                        observation
+                            .observed_at_renderer_frame
+                            .zip(last_cpu_frame)
+                            .is_some_and(|(observed, last)| observed > last)
+                    })
+                    .count();
+                let mut passes: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                for (_, observation) in &received {
+                    ensure!(
+                        observation.sample.gpu_total_ms().is_finite()
+                            && observation.sample.gpu_total_ms() >= 0.
+                            && observation.sample.upload_prefix_ms().is_finite()
+                            && observation.sample.upload_prefix_ms() >= 0.,
+                        "invalid GPU encoder duration"
+                    );
+                    for pass in observation.sample.passes() {
+                        ensure!(
+                            pass.duration_ms().is_finite() && pass.duration_ms() >= 0.,
+                            "invalid GPU pass duration"
+                        );
+                        passes
+                            .entry(pass.name())
+                            .or_default()
+                            .push(pass.duration_ms());
+                    }
+                }
+                let raw: Vec<_> = self.gpu.iter().map(|(id, observation)| {
+                    let sample = &observation.sample;
+                    json!({"renderer_frame":id,"observed_at_engine_frame":observation.observed_at_engine_frame,
+                        "observed_at_renderer_frame":observation.observed_at_renderer_frame,
+                        "inside_cpu_window":frame_ids.contains(id),"sample_lag":sample.sample_lag(),
+                        "observed_lag":observation.observed_at_renderer_frame.and_then(|current|current.checked_sub(*id)),
+                        "dropped_samples_cumulative":sample.dropped_samples(),"map_errors_cumulative":sample.map_errors(),
+                        "encoder_total_ms":sample.gpu_total_ms(),"upload_prefix_ms":sample.upload_prefix_ms(),
+                        "passes":sample.passes().iter().map(|pass|json!({"name":pass.name(),"milliseconds":pass.duration_ms()})).collect::<Vec<_>>()})
+                }).collect();
+                report["gpu"] = json!({"compiled":true,"supported":self.gpu_supported,
+                    "sample_interval":self.gpu_interval,
+                    "status":if self.gpu_interval==0 {"disabled"} else if !self.gpu_supported {"unsupported"}
+                        else if received.is_empty() {"no_completed_samples_in_window"} else {"sampled"},
+                    "expected_renderer_frames":expected,"received_renderer_frames":received_ids,
+                    "expected_sample_slots":expected.len(),"received_samples":received.len(),
+                    "missing_renderer_frames":missing,"missing_sample_slots":missing.len(),
+                    "unobserved_tail_renderer_frames":unobserved_tail,
+                    "received_after_cpu_window_end":received_after_window,
+                    "outside_cpu_window_samples":self.outside_gpu_observations + (self.gpu.len()-received.len()) as u64,
+                    "repeated_latest_observations":self.repeated_gpu_observations,
+                    "encoder_total_milliseconds":distribution(received.iter().map(|(_,o)|o.sample.gpu_total_ms())),
+                    "upload_prefix_milliseconds":distribution(received.iter().map(|(_,o)|o.sample.upload_prefix_ms())),
+                    "pass_instance_milliseconds":passes.iter().map(|(name,values)|(*name,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
+                    "observations":raw,
+                    "completion_contract":"Observed non-blockingly after ordinary renders, including existing final-readback renders; no extra frames or waits are added to recover timestamps. Results are deduplicated by their own renderer_frame and filtered to the exact accepted fresh Submitted CPU renderer-frame IDs; run_valid requires all 600. Eligible slots follow renderer_frame modulo sample_interval. Missing slots may be in flight, overwritten by the latest-only API, dropped, or mapping failures; these causes cannot be separated by this API. Unobserved tail only means missing eligible IDs beyond the greatest observed in-window ID, not a proven cause. Cumulative dropped/map counters include earlier frames and are not window-local. Encoder total includes upload-prefix staging copies and live RDG passes, excludes queue-owned external uploads and later framebuffer readback. Pass distributions contain observed pass instances, without invented zeros for absent passes."});
+            }
+            Ok(report)
+        }
     }
 
     #[cfg(all(windows, feature = "ui"))]
@@ -139,6 +500,7 @@ mod native {
     struct CompletedFrame {
         phases: [f64; 3],
         world_sections: [f64; 5],
+        render: Option<RenderFrame>,
     }
     struct Compare {
         world: WorldView,
@@ -157,6 +519,7 @@ mod native {
         settled_at: Option<Instant>,
         capture: Option<FrameReadbackRequestId>,
         diagnostics: Option<Diagnostics>,
+        render_diagnostics: Option<RenderDiagnostics>,
         done: bool,
     }
     impl Compare {
@@ -197,16 +560,26 @@ mod native {
             let first = &rgb[..3];
             let nonuniform = rgb.chunks_exact(3).filter(|p| *p != first).count();
             ensure!(nonuniform > 0, "final framebuffer is uniform");
-            ensure!(self.world_samples.len() == self.samples.len(), "world sections lost frame alignment");
+            ensure!(
+                self.world_samples.len() == self.samples.len(),
+                "world sections lost frame alignment"
+            );
             for (sample, sections) in self.samples.iter().zip(&self.world_samples) {
-                ensure!(sections.iter().all(|v| v.is_finite() && *v >= 0.)
-                    && sections.iter().sum::<f64>() <= sample[1] + 1e-6,
-                    "world sections must partition their own completed update");
+                ensure!(
+                    sections.iter().all(|v| v.is_finite() && *v >= 0.)
+                        && sections.iter().sum::<f64>() <= sample[1] + 1e-6,
+                    "world sections must partition their own completed update"
+                );
             }
             let ppm = OPTIONS.get().unwrap().1.with_extension("ppm");
             let mut pixels = format!("P6\n{} {}\n255\n", image.width, image.height).into_bytes();
             pixels.extend_from_slice(&rgb);
             std::fs::write(&ppm, pixels)?;
+            let render_diagnostics = self
+                .render_diagnostics
+                .as_ref()
+                .map(|diagnostics| diagnostics.report(&self.samples))
+                .transpose()?;
             let report = json!({"scope":"P22 actual native window, world-only, no body/HUD/socket; no complete-client parity claim",
             "scene":"compare-ground-noon","map":0,"eye_wow":EYE,"look_wow":LOOK,"minute":720,"farclip":350.,"nearclip":0.1,
             "world_px":engine.size(),"window_physical":window.inner_size().to_array(),"window_scale":window.scale_factor(),"actors":0,"HUD":0,"UI":0,
@@ -228,8 +601,11 @@ mod native {
             "timing_contract":"frame intervals include scheduling/present; phase values are wall spans, not summed process CPU. Previous frame phases align to its following interval. Engine span includes runner overhead.",
             "readback":{"ppm":ppm,"width":image.width,"height":image.height,"pixel_format":format!("{:?}",image.pixel_format),"color_space":format!("{:?}",image.color_space),"pixels_differing_from_first":nonuniform,"timing":"requested after 600 intervals; capture/encode excluded; normal clocks continue"},
             "residency_contract":"report the measured world and resident tile counts",
-            "scene_section_timers_compiled":cfg!(feature="scene-profile"),
+            "scene_section_timers_compiled":cfg!(any(feature="scene-profile",feature="rdg-profile")),
+            "rdg_profile_compiled":cfg!(feature="rdg-profile"),
+            "diagnostic_build":cfg!(any(feature="scene-profile",feature="rdg-profile")),
             "diagnostics":self.diagnostics.as_ref().map(Diagnostics::report),
+            "render_diagnostics":render_diagnostics,
             "world":self.world.audit(engine)});
             std::fs::write(
                 &OPTIONS.get().unwrap().1,
@@ -279,6 +655,9 @@ mod native {
             world
                 .set_client_camera_lens(engine, lens)
                 .expect("source lens");
+            let render_diagnostics = requested("MENILLA_RENDER_PROFILE").then(|| {
+                RenderDiagnostics::new(engine, gpu_interval().expect("validated GPU interval"))
+            });
             Self {
                 world,
                 started,
@@ -308,6 +687,7 @@ mod native {
                         last_model_counts: Value::Null,
                     })
                 },
+                render_diagnostics,
                 done: false,
             }
         }
@@ -320,9 +700,18 @@ mod native {
                 "comparison did not become ready before deadline"
             );
             if let Some(previous) = self.previous.take() {
-                self.samples
-                    .push([interval, previous.phases[0], previous.phases[1], previous.phases[2]]);
+                self.samples.push([
+                    interval,
+                    previous.phases[0],
+                    previous.phases[1],
+                    previous.phases[2],
+                ]);
                 self.world_samples.push(previous.world_sections);
+                if let Some(diagnostics) = &mut self.render_diagnostics {
+                    diagnostics
+                        .frames
+                        .push(previous.render.expect("completed render diagnostics"));
+                }
                 if self.samples.len() == 600 {
                     self.cpu_end = process_cpu();
                     self.capture = Some(engine.request_frame_readback().expect("final capture"));
@@ -354,12 +743,60 @@ mod native {
             self.world
                 .prepare_render(engine)
                 .expect("prepare source world");
-            self.world
-                .compose(engine)
-                .expect("source composer")
-                .0
-                .render();
-            let render_ms = started.elapsed().as_secs_f64() * 1000.;
+            let prepare_done = self.render_diagnostics.as_ref().map(|_| Instant::now());
+            let composer = self.world.compose(engine).expect("source composer").0;
+            let compose_done = self.render_diagnostics.as_ref().map(|_| Instant::now());
+            composer.render();
+            let render_done = Instant::now();
+            let render_ms = render_done.duration_since(started).as_secs_f64() * 1000.;
+            // Observer copies and bookkeeping stay outside the timed renderer span.
+            let sampling = self.warmup == 60 && self.capture.is_none();
+            let render = self.render_diagnostics.as_mut().map(|diagnostics| {
+                let rdg = engine.renderer.latest_rdg_diagnostics();
+                let attempt = rdg.as_ref().map(|rdg| rdg.attempt_id());
+                let fresh_attempt = attempt.is_some() && attempt != diagnostics.last_render_attempt;
+                diagnostics.last_render_attempt = attempt;
+                let renderer_frame = rdg.as_ref().and_then(|rdg| rdg.renderer_frame());
+                if sampling
+                    && fresh_attempt
+                    && rdg.as_ref().is_some_and(|rdg| {
+                        rdg.outcome() == myth::renderer::graph::core::RdgAttemptOutcome::Submitted
+                    })
+                {
+                    if let Some(frame) = renderer_frame {
+                        diagnostics.first_renderer_frame.get_or_insert(frame);
+                    }
+                }
+                if diagnostics.first_renderer_frame.is_some() {
+                    diagnostics.observe_gpu(engine, renderer_frame);
+                }
+                let prepare_done = prepare_done.expect("render prepare boundary");
+                let compose_done = compose_done.expect("render compose boundary");
+                let compose = self
+                    .world
+                    .render_preparation_timings()
+                    .expect("world compose timings");
+                assert_eq!(compose.map(|(name, _)| name), RENDER_COMPOSE);
+                let source_order = self
+                    .world
+                    .source_order_timings()
+                    .expect("source-order timings");
+                assert_eq!(source_order.map(|(name, _)| name), SOURCE_ORDER);
+                RenderFrame {
+                    engine_frame: engine.frame_count(),
+                    renderer_frame,
+                    fresh_attempt,
+                    outer: [
+                        prepare_done.duration_since(started),
+                        compose_done.duration_since(prepare_done),
+                        render_done.duration_since(compose_done),
+                    ]
+                    .map(|duration| duration.as_secs_f64() * 1000.),
+                    compose: compose.map(|(_, duration)| duration.as_secs_f64() * 1000.),
+                    source_order: source_order.map(|(_, duration)| duration.as_secs_f64() * 1000.),
+                    rdg,
+                }
+            });
             if let Some(request) = self.capture {
                 engine.poll_device();
                 if let Some(image) = engine
@@ -376,6 +813,7 @@ mod native {
                 self.previous = Some(CompletedFrame {
                     phases: [self.update_ms, engine_ms, render_ms],
                     world_sections: self.world_sections_ms,
+                    render,
                 });
                 if let Some(diagnostics) = &mut self.diagnostics {
                     diagnostics.sample(&self.world, engine);
@@ -407,6 +845,15 @@ mod native {
         );
         ensure!(!requested("MENILLA_SCENE_PROFILE") || cfg!(feature="scene-profile"),
             "MENILLA_SCENE_PROFILE=1 requires --features ui,scene-profile; primary runs omit scene-profile");
+        let gpu_interval = gpu_interval()?;
+        ensure!(
+            gpu_interval == 0 || cfg!(feature = "rdg-profile"),
+            "MENILLA_RENDER_GPU_INTERVAL>0 requires --features ui,rdg-profile"
+        );
+        ensure!(
+            gpu_interval == 0 || requested("MENILLA_RENDER_PROFILE"),
+            "MENILLA_RENDER_GPU_INTERVAL>0 requires MENILLA_RENDER_PROFILE=1"
+        );
         let mut args = std::env::args().skip(1);
         let (mut data, mut out) = (None, None);
         while let Some(arg) = args.next() {

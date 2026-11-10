@@ -288,6 +288,42 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
     );
     blue_after_red(fixture.source(&mut preview));
 
+    // Two bindings can share a root while retaining distinct explicit parent
+    // keys. Only the red uses the distant anchor; the blue keeps the root key.
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        *scene
+            .behavior_mut::<Bindings>("fixture source batches")
+            .unwrap() = Bindings::new(root, vec![original_batches[0]]);
+        scene.edit_node(anchor).set_position(0., 0., -10.);
+        menilla_assets::source_order_metadata::set_parent_key(scene, root, anchor);
+        let mut metadata = BehaviorMetadata::new("fixture aliased root batches");
+        metadata.owner = BehaviorOwner::Node(root);
+        metadata.enabled = false;
+        scene
+            .add_behavior(metadata, Bindings::new(root, vec![original_batches[1]]))
+            .unwrap();
+    }
+    blue_after_red(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    // Root facts belong to one view: moving just the key restores the authored
+    // plane tie without changing either physical quad or its material.
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(anchor)
+        .set_position(0., 0., 0.);
+    red_after_blue(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+
     // Reuse only the no-prime preview consumer across a new Scene. Distinct
     // physical leaves and reversed centres must replace its warmed directory.
     let (red, blue, camera) = {
@@ -622,6 +658,31 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     assert!(world.last_order().contains(&(fixture.red, false)));
     for channel in 0..4 {
         assert!(full_blend[channel].abs_diff(opaque[channel]) <= 2);
+    }
+
+    // A direct generated-uniform edit keeps the handle and Arc but changes the
+    // publication revision. Re-enter and leave the alpha episode through it.
+    material
+        .as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .uniforms_mut()
+        .instance
+        .w = 0.5;
+    let direct_fade = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 1);
+    for channel in 0..4 {
+        assert!(direct_fade[channel].abs_diff(primed[channel]) <= 2);
+    }
+    material
+        .as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .uniforms_mut()
+        .instance
+        .w = 1.;
+    let direct_full = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    for channel in 0..4 {
+        assert!(direct_full[channel].abs_diff(full_blend[channel]) <= 2);
     }
 
     // Source Blend/custom twins intentionally stay CPU-direct. Exercise the

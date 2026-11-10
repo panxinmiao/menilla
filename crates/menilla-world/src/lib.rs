@@ -179,6 +179,8 @@ pub struct WorldView {
     wall_seconds: f64,
     last_light: Option<menilla_assets::model_lighting::ResolvedModelLighting>,
     update_phase_times: [Duration; 5],
+    render_preparation_phase_times: [Duration; 3],
+    render_preparation_valid: bool,
     /// Actual initial terrain/placement work, independent of presentation time.
     #[cfg(not(target_arch = "wasm32"))]
     initial_load: Option<loading::LoadProgress>,
@@ -382,6 +384,8 @@ impl WorldView {
             wall_seconds: 0.,
             last_light: None,
             update_phase_times: [Duration::ZERO; 5],
+            render_preparation_phase_times: [Duration::ZERO; 3],
+            render_preparation_valid: false,
             #[cfg(not(target_arch = "wasm32"))]
             initial_load: deferred.then(loading::LoadProgress::default),
             #[cfg(not(target_arch = "wasm32"))]
@@ -714,9 +718,23 @@ impl WorldView {
         self.rooms.publication_profile()
     }
 
-    /// Nested source-order CPU intervals; absent unless MENILLA_PROFILE=1.
+    /// Nested source-order CPU intervals; absent unless MENILLA_PROFILE=1 or
+    /// MENILLA_RENDER_PROFILE=1. These are not per-binding publication probes.
     pub fn source_order_timings(&self) -> Option<[(&'static str, Duration); 5]> {
         self.atmosphere.as_ref()?.source_order_timings()
+    }
+
+    /// CPU preparation for the last successful compose, only when
+    /// MENILLA_RENDER_PROFILE=1. This excludes executing/submitting the composer.
+    pub fn render_preparation_timings(&self) -> Option<[(&'static str, Duration); 3]> {
+        (profile_render_preparation() && self.render_preparation_valid).then_some([
+            ("compose_flush", self.render_preparation_phase_times[0]),
+            (
+                "static_world_prepare",
+                self.render_preparation_phase_times[1],
+            ),
+            ("atmosphere_compose", self.render_preparation_phase_times[2]),
+        ])
     }
 
     pub fn next_animation(&mut self, engine: &mut Engine) {
@@ -1631,23 +1649,41 @@ impl WorldView {
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
     )> {
+        self.render_preparation_valid = false;
+        let profiling = profile_render_preparation();
         let cohort = {
             let scene = engine.scene_manager.active_scene_mut()?;
+            let started = profiling.then(Instant::now);
             scene.flush_render_state();
-            self.static_world.prepare(
+            if let Some(started) = started {
+                self.render_preparation_phase_times[0] = started.elapsed();
+            }
+            let started = profiling.then(Instant::now);
+            let cohort = self.static_world.prepare(
                 scene,
                 &engine.assets,
                 &self.rooms,
                 self.origin,
                 self.lights.bindings(),
-            )
+            );
+            if let Some(started) = started {
+                self.render_preparation_phase_times[1] = started.elapsed();
+            }
+            cohort
         };
-        self.atmosphere.as_mut()?.compose_retained(
+        let atmosphere = self.atmosphere.as_mut()?;
+        let started = profiling.then(Instant::now);
+        let composed = atmosphere.compose_retained(
             &mut self.effects,
             engine,
             &mut self.static_world.pass,
             cohort,
-        )
+        );
+        if let Some(started) = started {
+            self.render_preparation_phase_times[2] = started.elapsed();
+            self.render_preparation_valid = composed.is_some();
+        }
+        composed
     }
     pub fn take_model_events(&self) -> Vec<effects::ModelEffectEvent> {
         self.effects.take_events()
@@ -1680,6 +1716,11 @@ impl WorldView {
         }
         self.stats.unique_resident_models = unique.len();
     }
+}
+
+fn profile_render_preparation() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1"))
 }
 
 /// The upstream map catalog exposes lookup but not enumeration. Read only its
