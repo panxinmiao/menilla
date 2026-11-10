@@ -354,6 +354,50 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
             full, repaired,
             "external-hide repair: {phase}/{camera_case}"
         );
+        // A foreign visibility writer can run after the renderer has consumed
+        // its own journal. Exercise the real constant-leaf consumer, including
+        // raw storage replacement and expiry of its independent bounded history.
+        if phase == "create" && camera_case == 0 {
+            for case in ["borrow_then_render_ack", "raw_mutation", "raw_store_replacement", "history_overflow"] {
+                // Settle the previous repair's owned write before the foreign
+                // edit, so an already-dirty row cannot mask a missing event.
+                for _ in 0..2 {
+                    assert_eq!(full, publish(view, engine), "stable publication before foreign edit: {case}");
+                }
+                let scene = engine.scene_manager.active_scene_mut().unwrap();
+                match case {
+                    "borrow_then_render_ack" => scene.node_mut(hidden_leaf).unwrap().visible = false,
+                    "raw_mutation" => scene.nodes.get_mut(hidden_leaf).unwrap().visible = false,
+                    "raw_store_replacement" => {
+                        let mut replacement = Scene::new();
+                        *replacement.nodes = scene.nodes.clone();
+                        replacement.nodes.get_mut(hidden_leaf).unwrap().visible = false;
+                        std::mem::swap(&mut scene.nodes, &mut replacement.nodes);
+                    }
+                    "history_overflow" => {
+                        scene.edit_node(hidden_leaf).set_visible(false);
+                        let unrelated = scene.create_node();
+                        for index in 0..8_200 {
+                            scene.edit_node(unrelated).set_visible(index % 2 == 0);
+                        }
+                        scene.remove_node(unrelated);
+                    }
+                    _ => unreachable!(),
+                }
+                assert!(!scene.node(hidden_leaf).unwrap().visible, "foreign edit must actually hide the leaf: {case}");
+                let render_cursor = scene.render_mutations().cursor;
+                assert!(scene.acknowledge_render_mutations(render_cursor));
+                let repaired = publish(view, engine);
+                assert!(engine.scene_manager.active_scene().unwrap().node(hidden_leaf).unwrap().visible,
+                    "publication must repair a foreign hide after renderer acknowledgement: {case}");
+                assert_eq!(full, repaired, "foreign visibility consumer snapshot: {case}");
+                assert_eq!(full_pixels, render(view, engine), "foreign visibility consumer GPU bytes: {case}");
+                eprintln!("[constant-leaf-change-consumer] {}", serde_json::json!({
+                    "case":case,"actual_hidden_leaf_repaired":true,"same_clock_snapshot_equal":true,
+                    "actual_gpu_bytes_equal":true,"renderer_acknowledged_before_repair":true,
+                }));
+            }
+        }
         if let Some(profile) = view.model_publication_profile() {
             assert!(profile.part_writes > 0);
         }

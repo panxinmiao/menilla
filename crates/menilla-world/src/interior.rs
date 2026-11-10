@@ -37,7 +37,9 @@ use std::{
 };
 use web_time::Instant;
 mod audio;
+mod constant_visibility;
 mod visibility_reuse;
+use constant_visibility::ConstantVisibilityMemo;
 use visibility_reuse::{PartWriterMemo, SceneVisibilityMemo};
 
 /// Opt-in measurements of the existing publication walk; no decisions change.
@@ -298,6 +300,7 @@ pub struct WorldRooms {
     body_hulls: Arc<Vec<[Vec3; 3]>>,
     publication_profile: Option<ModelPublicationProfile>,
     visibility_scene: SceneVisibilityMemo,
+    constant_visibility: ConstantVisibilityMemo,
     #[cfg(test)]
     visibility_force_full: bool,
 }
@@ -609,6 +612,10 @@ impl WorldRooms {
         let (source_radius, source_center) =
             source_world_lights::m2_fade(&model.authored_bounds, 1.);
         let index = self.bindings.len();
+        self.constant_visibility.register(
+            root,
+            parts.iter().filter(|_| constant_materials).map(|part| part.node),
+        );
         self.bindings.push(ModelBinding {
             root,
             model: Box::new(model.clone()),
@@ -659,8 +666,14 @@ impl WorldRooms {
         model: &PublishedModel,
     ) -> Result<()> {
         let (constant_materials, parts) = model_parts(scene, assets, root, model);
+        let index = *self
+            .binding_indices
+            .get(&root)
+            .context("redress room owner missing")?;
         let binding = self
-            .binding_mut(root)
+            .bindings
+            .get_mut(index)
+            .filter(|binding| binding.root == root)
             .context("redress room owner missing")?;
         let gates = parts
             .iter()
@@ -687,6 +700,15 @@ impl WorldRooms {
         binding.geometry_frame = None;
         binding.writer_memo.invalidate();
         *binding.retained.get_mut() = None;
+        self.constant_visibility.replace(
+            index,
+            root,
+            binding
+                .parts
+                .iter()
+                .filter(|_| binding.early_assets.is_some())
+                .map(|part| part.node),
+        );
         if !constant_materials {
             let id = format!("menilla-room-publication-{root:?}");
             let publication = scene
@@ -1186,7 +1208,8 @@ impl WorldRooms {
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
         let mut lost_root = false;
-        for binding in &mut self.bindings {
+        self.constant_visibility.begin_pass(scene);
+        for (binding_index, binding) in self.bindings.iter_mut().enumerate() {
             let mut phase = profiling.then(Instant::now);
             if profiling {
                 profile.bindings += 1;
@@ -1393,10 +1416,9 @@ impl WorldRooms {
                     .writer_memo
                     .can_reuse(scene_reused, !geometry_changed, common)
                 && (binding.early_assets.is_none()
-                    || binding
-                        .parts
-                        .iter()
-                        .all(|part| constant_leaf_current(part, scene)));
+                    || self.constant_visibility.current_or_validate(binding_index, || {
+                        binding.parts.iter().all(|part| constant_leaf_current(part, scene))
+                    }));
             let mut any = binding.writer_memo.any();
             let mut gates = if reuse_writer {
                 None
@@ -1474,6 +1496,10 @@ impl WorldRooms {
                             if profiling {
                                 profile.constant_publications += 1;
                             }
+                            // A physical leaf can belong to multiple bindings.
+                            // Invalidate later and earlier owners immediately;
+                            // next pass also observes the unconsumed frontier.
+                            self.constant_visibility.invalidate_leaf(part.node);
                             part.last_published = publish_part(
                                 scene,
                                 assets,
@@ -1577,7 +1603,12 @@ impl WorldRooms {
         // Every root was checked above and this loop only edits leaf visibility.
         // Compaction has no other work: light owners were released at root loss.
         if lost_root {
-            retain_bindings(&mut self.bindings, &mut self.binding_indices, scene);
+            retain_bindings(
+                &mut self.bindings,
+                &mut self.binding_indices,
+                &mut self.constant_visibility,
+                scene,
+            );
         }
         self.terrain.retain_mut(|t| {
             t.nodes.retain(|part| scene.node(part.node).is_some());
@@ -1604,6 +1635,7 @@ impl WorldRooms {
 fn retain_bindings(
     bindings: &mut Vec<ModelBinding>,
     indices: &mut BTreeMap<NodeHandle, usize>,
+    constant_visibility: &mut ConstantVisibilityMemo,
     scene: &Scene,
 ) {
     let before = bindings.len();
@@ -1616,6 +1648,7 @@ fn retain_bindings(
                 .enumerate()
                 .map(|(index, binding)| (binding.root, index)),
         );
+        constant_visibility.compact(indices);
     }
 }
 

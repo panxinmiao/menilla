@@ -75,7 +75,12 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     // Removing an earlier root compacts the Vec. Subsequent targeted writes
     // must still reach the middle/tail rather than their former numeric slot.
     scene.remove_node(roots[0]);
-    retain_bindings(&mut rooms.bindings, &mut rooms.binding_indices, &scene);
+    retain_bindings(
+        &mut rooms.bindings,
+        &mut rooms.binding_indices,
+        &mut rooms.constant_visibility,
+        &scene,
+    );
     rooms.set_actor_body_visual(roots[2], Some(0.7), None);
     rooms.bind_doodad(roots[2], PlacementId(9), 4);
     assert_eq!(rooms.binding(roots[1]).unwrap().body_alpha, Some(0.4));
@@ -293,4 +298,224 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         after_free.live_probe_slots,
         menilla_assets::source_prop_light::MAX_PROP_PROBES - 1
     );
+}
+
+#[test]
+fn constant_leaf_consumers_follow_overlaps_redress_compaction_and_failed_material_recovery() {
+    use menilla_assets::{
+        model_lighting::{resolve_model_lighting, LightingSampleInput, WmoCrossfade},
+        source_wmo_portal::PlacementPvs,
+    };
+    struct Fixture {
+        assets: AssetServer,
+        scene: Scene,
+        rooms: WorldRooms,
+        lights: SourceLightPublisher,
+        model: PublishedModel,
+        victim: NodeHandle,
+        outer: NodeHandle,
+        inner: NodeHandle,
+        tail: NodeHandle,
+    }
+    impl Fixture {
+        fn new(reuse: bool, query: CameraQuery) -> Self {
+            let assets = AssetServer::new();
+            let decoded = menilla_assets::DecodedModel::static_mesh(
+                "binding-visibility-triangle",
+                vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]],
+                vec![[0., 0., 1.]; 3],
+                vec![[0., 0.], [1., 0.], [0., 1.]],
+                vec![0, 1, 2],
+                vec![255; 4],
+                [1, 1],
+            )
+            .unwrap();
+            let model = menilla_assets::publish_decoded_appearance(
+                &assets,
+                "binding-visibility-triangle",
+                &decoded,
+            )
+            .unwrap();
+            let prefab = assets.prefabs.get(model.handle).unwrap();
+            let mut scene = Scene::new();
+            let victim = scene.instantiate(prefab.as_ref());
+            let outer = scene.create_node_with_name("outer visibility owner");
+            let inner = scene.instantiate(prefab.as_ref());
+            scene.attach(inner, outer);
+            let tail = scene.instantiate(prefab.as_ref());
+            for root in [victim, outer, tail] {
+                scene.edit_node(root).set_position(0., 0., -3.);
+            }
+            scene.update_matrix_world();
+            let mut rooms = WorldRooms::default();
+            for root in [victim, outer, inner, tail] {
+                rooms
+                    .bind_model(&mut scene, &assets, root, &model, Some(PlacementId(7)), Some(&[1]))
+                    .unwrap();
+            }
+            rooms.set_visibility_reuse(reuse);
+            rooms.sample(query).unwrap();
+            rooms.frame.as_mut().unwrap().placements.push(PlacementPvs {
+                id: PlacementId(7),
+                visible: vec![false, true],
+                interior_fog: vec![false; 2],
+                liquid_visited: vec![false; 2],
+                iters: 1,
+            });
+            Self { assets, scene, rooms, lights: SourceLightPublisher::new(), model,
+                   victim, outer, inner, tail }
+        }
+
+        fn leaf(&self, root: NodeHandle) -> NodeHandle {
+            self.rooms.binding(root).unwrap().parts[0].node
+        }
+
+        fn publish(&mut self, light: &ResolvedModelLighting) -> serde_json::Value {
+            self.rooms
+                .publish_models(&mut self.scene, Vec3::ZERO, 0., &mut self.lights, light)
+                .unwrap();
+            self.rooms.publication_snapshot(&self.scene, &self.assets)
+        }
+
+        fn redress_shared_leaf(&mut self) {
+            let previous = self.leaf(self.inner);
+            let mesh = self.scene.mesh(previous).unwrap().clone();
+            self.scene.remove_node(previous);
+            let leaf = self.scene.add_mesh_to_parent(mesh, self.inner);
+            self.scene.set_name(leaf, "batch_0");
+            for root in [self.outer, self.inner] {
+                self.rooms.redress_model(&mut self.scene, &self.assets, root, &self.model).unwrap();
+            }
+            self.scene.update_matrix_world();
+        }
+
+        fn reuse_removed_root_slot(&mut self) -> NodeHandle {
+            let slot = self.victim.to_bits() & u64::from(u32::MAX);
+            let root = (0..16)
+                .map(|_| self.scene.create_node())
+                .find(|node| node.to_bits() & u64::from(u32::MAX) == slot)
+                .expect("the removed actual prefab releases its root slot");
+            let prefab = self.assets.prefabs.get(self.model.handle).unwrap();
+            let body = self.scene.instantiate(prefab.as_ref());
+            self.scene.attach(body, root);
+            self.scene.edit_node(root).set_position(0., 0., -3.);
+            self.scene.update_matrix_world();
+            self.rooms
+                .bind_model(&mut self.scene, &self.assets, root, &self.model,
+                            Some(PlacementId(7)), Some(&[1]))
+                .unwrap();
+            // A real stale handle must not tint or fade the new generation.
+            self.rooms.set_actor_body_visual(self.victim, Some(0.), Some([9; 3]));
+            root
+        }
+    }
+    let query = CameraQuery {
+        eye_wow: [0.; 3],
+        rotation: Quat::IDENTITY,
+        clip_from_world: Mat4::perspective_rh(45f32.to_radians(), 1., 0.1, 100.),
+        projection: menilla_assets::source_liquid::CameraProjection::Perspective {
+            fov_y: 45f32.to_radians(), aspect: 1., near: 0.1,
+        },
+    };
+    let light = resolve_model_lighting(
+        &benilla_formats::Atmosphere::DEFAULT,
+        LightingSampleInput {
+            map: 0, camera_wow: query.eye_wow, minute: 720, minute_f: 720.,
+            submersion: benilla_formats::Submersion::Dry, eye_z: 0., ghost: false,
+            sky_density: 0., farclip: 100., wmo_fog_target: None, delta_seconds: 0.,
+        },
+        &mut WmoCrossfade::default(),
+    );
+    let mut cached = Fixture::new(true, query);
+    let mut full = Fixture::new(false, query);
+    let publish_equal = |cached: &mut Fixture, full: &mut Fixture| {
+        assert_eq!(cached.publish(&light), full.publish(&light),
+                   "incremental constant-leaf publication must match the real full walk");
+    };
+    for _ in 0..3 {
+        publish_equal(&mut cached, &mut full);
+    }
+    for fixture in [&mut cached, &mut full] {
+        assert_eq!(fixture.leaf(fixture.outer), fixture.leaf(fixture.inner));
+        fixture.rooms.bind_model(&mut fixture.scene, &fixture.assets, fixture.outer,
+                                 &fixture.model, Some(PlacementId(7)), Some(&[0])).unwrap();
+    }
+    // No camera/PVS/transform edit dirties the later owner: only the earlier
+    // binding's same-pass hide can wake its warmed validation.
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        assert!(!fixture.rooms.binding(fixture.outer).unwrap().gate.0.read()[0].visible);
+        assert!(fixture.rooms.binding(fixture.inner).unwrap().gate.0.read()[0].visible);
+        assert!(fixture.scene.node(fixture.leaf(fixture.inner)).unwrap().visible,
+                "the later overlapping owner must restore the physical leaf in this pass");
+        fixture.redress_shared_leaf();
+    }
+    for _ in 0..3 {
+        publish_equal(&mut cached, &mut full);
+    }
+    for fixture in [&mut cached, &mut full] {
+        fixture.scene.remove_node(fixture.victim);
+    }
+    // Exercise production root-loss compaction before a later, unique leaf is
+    // touched, so an old Vec index cannot accidentally target a surviving row.
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        let tail = fixture.leaf(fixture.tail);
+        fixture.scene.edit_node(tail).set_visible(false);
+    }
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        assert!(fixture.scene.node(fixture.leaf(fixture.tail)).unwrap().visible);
+    }
+    let fresh = [cached.reuse_removed_root_slot(), full.reuse_removed_root_slot()];
+    for _ in 0..3 {
+        publish_equal(&mut cached, &mut full);
+    }
+    for (fixture, root) in [(&mut cached, fresh[0]), (&mut full, fresh[1])] {
+        let leaf = fixture.leaf(root);
+        fixture.scene.edit_node(leaf).set_visible(false);
+    }
+    publish_equal(&mut cached, &mut full);
+    for (fixture, root) in [(&mut cached, fresh[0]), (&mut full, fresh[1])] {
+        let part = &fixture.rooms.binding(root).unwrap().parts[0];
+        assert!(fixture.scene.node(part.node).unwrap().visible);
+        let material = fixture.assets.materials.get(part.material).unwrap();
+        assert_eq!(material.as_custom::<WowSurfaceMaterial>().unwrap().instance().w, 1.,
+                   "the removed generation cannot contribute its body alpha to a new root");
+    }
+
+    let mut pending = Vec::new();
+    for fixture in [&mut cached, &mut full] {
+        let part = &fixture.rooms.binding(fixture.tail).unwrap().parts[0];
+        assert!(part.last_published.is_some(), "the real tail publication was warm and complete");
+        let handle = part.material;
+        let material = fixture.assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap().clone();
+        fixture.assets.materials.mark_failed(handle, "fixture late material".into());
+        assert!(fixture.assets.materials.get(handle).is_none());
+        fixture.rooms.set_actor_body_visual(fixture.tail, Some(0.4), None);
+        pending.push((handle, surface));
+    }
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        assert!(fixture.rooms.binding(fixture.tail).unwrap().parts[0].last_published.is_none(),
+                "the real failed material must leave publication incomplete");
+    }
+    for (fixture, (handle, surface)) in [&mut cached, &mut full].into_iter().zip(pending) {
+        surface.set_instance(Vec3::ONE.extend(0.125));
+        fixture.assets.materials.insert_ready(handle, myth::resources::Material::new_custom(surface));
+        let material = fixture.assets.materials.get(handle).unwrap();
+        assert_eq!(material.as_custom::<WowSurfaceMaterial>().unwrap().instance().w, 0.125,
+                   "same-handle restoration really starts with the wrong physical alpha");
+    }
+    // No node/gate/camera event follows restoration: failed publication itself
+    // must remain a retry reason, including after the frontier was consumed.
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        let part = &fixture.rooms.binding(fixture.tail).unwrap().parts[0];
+        let material = fixture.assets.materials.get(part.material).unwrap();
+        let expected = menilla_assets::source_auras::quantized_alpha(0.4);
+        assert_eq!(material.as_custom::<WowSurfaceMaterial>().unwrap().instance().w, expected);
+        assert!(part.last_published.is_some());
+    }
 }
