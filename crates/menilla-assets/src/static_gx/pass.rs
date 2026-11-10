@@ -43,6 +43,8 @@ pub struct FrameRegion {
 struct Frame {
     view: GxView,
     regions: Vec<FrameRegion>,
+    // Feature-owned frame data; inactive regions still retain residency.
+    active_indices: Vec<usize>,
     frame_light: SharedBufferSnapshot,
     probe_light: SharedBufferSnapshot,
 }
@@ -90,15 +92,23 @@ impl StaticGxPass {
             "invalid retained source view"
         );
         let mut keys = HashSet::new();
-        for r in &regions {
+        let mut active_indices = Vec::new();
+        for (index, r) in regions.iter().enumerate() {
             ensure!(
                 keys.insert(r.key) && r.states.len() == r.region.draws.len(),
                 "retained region identity/state mismatch"
             );
+            let mut active = false;
             ensure!(
-                r.states.iter().all(|s| s.probe_slot < 8192),
+                r.states.iter().all(|s| {
+                    active |= s.drawn;
+                    s.probe_slot < 8192
+                }),
                 "retained source probe slot outside table"
             );
+            if active {
+                active_indices.push(index);
+            }
         }
         if let Some(gpu) = &mut self.gpu {
             gpu.regions.retain(|key, _| keys.contains(key));
@@ -115,6 +125,7 @@ impl StaticGxPass {
         self.frame = Some(Frame {
             view,
             regions,
+            active_indices,
             frame_light: lights.frame.snapshot(),
             probe_light: lights.probes.snapshot(),
         });
@@ -150,7 +161,8 @@ impl StaticGxPass {
         }
         self.imports.clear();
         let mut seen = HashSet::new();
-        for region in &frame.regions {
+        for &index in &frame.active_indices {
+            let region = &frame.regions[index];
             for draw in &region.region.draws {
                 if let Some(handle) = draw.texture.filter(|h| seen.insert(*h)) {
                     let read =
@@ -199,6 +211,7 @@ impl StaticGxPass {
     }
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({"regions":self.frame.as_ref().map_or(0,|f|f.regions.len()),
+            "frame_active_regions":self.frame.as_ref().map_or(0,|f|f.active_indices.len()),
             "items":self.frame.as_ref().map_or(0,|f|f.regions.iter().map(|r|r.region.draws.len()).sum::<usize>()),
             "last_replaced_items":self.last_items,"last_draw_runs":self.last_runs,
             "frames_submitted":self.frames_submitted,"replacement_frames":self.replacement_frames,"fallback_frames":self.fallback_frames,
@@ -248,9 +261,9 @@ impl<'a> PassNode<'a> for Node<'a> {
             .map(|id| gpu.regions[id].runs.len())
             .sum();
         self.items = frame
-            .regions
+            .active_indices
             .iter()
-            .flat_map(|r| &r.states)
+            .flat_map(|&index| &frame.regions[index].states)
             .filter(|s| s.drawn)
             .count();
     }
@@ -728,7 +741,8 @@ impl Gpu {
             texture_slots.insert(handle, (slot.class, slot.layer));
         }
         self.current_regions.clear();
-        for input in &frame.regions {
+        for &index in &frame.active_indices {
+            let input = &frame.regions[index];
             if self
                 .regions
                 .get(&input.key)

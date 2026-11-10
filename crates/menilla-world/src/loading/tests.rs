@@ -1002,6 +1002,73 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         ordinary == restored,
         "disabling retained WMO did not restore ordinary color: {evidence}"
     );
+
+    // render() above deliberately settles three draws. This episode inspects
+    // the first submitted draw after a hidden same-handle image replacement.
+    let render_once = |view: &mut WorldView, engine: &mut Engine| {
+        let previous = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+        view.compose(engine).unwrap().0.render();
+        let diagnostics = engine.renderer.latest_rdg_diagnostics().unwrap();
+        assert!(diagnostics.queue_submitted() && previous != Some(diagnostics.attempt_id()),
+            "the first re-entry must read a fresh submitted attempt");
+        engine.renderer.readback_pixels().unwrap()
+    };
+    let image_handles: std::collections::HashSet<_> = eligible.iter()
+        .flat_map(|region|region.parts.iter())
+        .filter(|part|part.state.drawn)
+        .filter_map(|part|part.item.texture)
+        .map(|texture|engine.assets.textures.get(texture).unwrap().image)
+        .collect();
+    assert!(!image_handles.is_empty(), "the contributing WMO must have real texture images");
+    let ordinary_before_image = render_once(&mut view, &mut engine);
+    let before_image_warmup = view.static_world.stats()["gpu"]["replacement_frames"].as_u64().unwrap();
+    view.static_world.set_enabled(true);
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        let pixels = render(&mut view, &mut engine);
+        submitted(&engine);
+        if view.static_world.stats()["gpu"]["replacement_frames"].as_u64().unwrap() > before_image_warmup {
+            assert_eq!(pixels, ordinary_before_image, "the old image must first warm a real retained draw");
+            break;
+        }
+        assert!(Instant::now() < deadline, "retained image-reentry precondition did not warm");
+    }
+    set_wmo_visibility(&mut engine, false);
+    let _hidden_before_image = render_once(&mut view, &mut engine);
+    for &handle in &image_handles {
+        assert!(engine.assets.images.update(handle, myth::resources::Image::new(
+            1, 1, 1, myth::resources::ImageDimension::D2,
+            myth::resources::PixelFormat::Rgba8Unorm, Some(vec![255, 0, 255, 255]),
+        )).is_some(), "replace the actual same ImageHandle while its WMO is hidden");
+    }
+    set_wmo_visibility(&mut engine, true);
+    // Do not wait for retained readiness: ordinary fallback on this first draw
+    // is valid, but stale copied pixels are not.
+    let first_image_reentry = render_once(&mut view, &mut engine);
+    view.static_world.set_enabled(false);
+    let ordinary_new_image = render_once(&mut view, &mut engine);
+    let ordinary_new_control = render_once(&mut view, &mut engine);
+    assert_eq!(ordinary_new_image.len(), 96 * 96 * 4);
+    assert_eq!(first_image_reentry.len(), ordinary_new_image.len());
+    assert_eq!(ordinary_new_image, ordinary_new_control, "same new-image ordinary control must be exact");
+    assert!(changed(&ordinary_before_image, &ordinary_new_image) > 0,
+        "the replaced image set must contribute actual pixels in this fixed view");
+    assert_eq!(first_image_reentry, ordinary_new_image,
+        "the first submitted re-entry must sample the new same-handle images or use ordinary fallback");
+    assert_eq!(source_identities, identities(&engine), "image replacement must not change source scene owners");
+    assert_eq!(source_pick, pick(&view, &engine));
+    cache_unchanged(&view);
+    assert_eq!([view.seconds, view.wall_seconds, view.scene_clock.get()], clocks);
+    assert!(source_frame.same_snapshot(&light.frame.snapshot()));
+    assert!(source_probes.same_snapshot(&light.probes.snapshot()));
+    eprintln!("[retained-wmo-image-reentry] {}", serde_json::json!({
+        "same_image_handles_replaced":image_handles.len(),"image_replacement_size":[1,1],
+        "ordinary_image_changed_pixels":changed(&ordinary_before_image,&ordinary_new_image),
+        "first_submitted_reentry_changed_pixels":changed(&first_image_reentry,&ordinary_new_image),
+        "ordinary_control_changed_pixels":changed(&ordinary_new_image,&ordinary_new_control),
+        "source_clock":CLOCK,"source_owners_unchanged":true,"collision_cache_unchanged":true,
+        "pick_unchanged":true,"light_snapshots_unchanged":true
+    }));
     view.unload(&mut engine);
 }
 

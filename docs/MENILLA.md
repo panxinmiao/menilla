@@ -45,7 +45,12 @@ and Lua requests for the Myth viewer remain in `menilla-app`.
 
 ## Build and run
 
-Rust 1.98.1, the sibling `../myth-engine`, and user-provided 1.12.1 MPQs are required.
+Rust 1.98.1, the sibling `../myth-engine-game-support` on branch `game-support`,
+and user-provided 1.12.1 MPQs are required. `UPSTREAM.json` records the validated
+engine commit. In this workspace the sibling is a junction to
+`[local path]`; on another machine clone that branch into the same relative
+slot and check out the recorded revision for reproduction. The former
+`../myth-engine` migration worktree is preserved as a reference.
 
 ```powershell
 cargo build --release --locked -j 4 -p menilla-worldview --bin menilla-worldview
