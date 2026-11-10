@@ -79,6 +79,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         &mut rooms.bindings,
         &mut rooms.binding_indices,
         &mut rooms.constant_visibility,
+        &mut rooms.retained_wmo_indices,
         &scene,
     );
     rooms.set_actor_body_visual(roots[2], Some(0.7), None);
@@ -298,6 +299,95 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         after_free.live_probe_slots,
         menilla_assets::source_prop_light::MAX_PROP_PROBES - 1
     );
+
+    // Exercise the retained consumer, including membership that arrives after
+    // binding. A real published WMO batch must pass its live material contract.
+    let mut wmo_decoded = decoded.clone();
+    wmo_decoded.meshes[0].wmo_batch = Some(benilla_formats::WmoBatchClass::Ext);
+    wmo_decoded.source_info = Some(Arc::new(menilla_assets::ModelSourceInfo {
+        batch_groups: vec![Some(0)],
+        ..Default::default()
+    }));
+    let wmo_model = menilla_assets::publish_decoded_appearance(
+        &assets, "binding-index-wmo", &wmo_decoded,
+    ).unwrap();
+    let wmo_prefab = assets.prefabs.get(wmo_model.handle).unwrap();
+    let wmo_roots = [scene.instantiate(wmo_prefab.as_ref()), scene.instantiate(wmo_prefab.as_ref())];
+    let camera = scene.add_camera(Camera::new_perspective(60., 1., 0.1));
+    scene.active_camera = Some(camera);
+    scene.edit_node(camera).set_position(0.5, 0.5, 5.);
+    scene.flush_render_state();
+    let light_bindings = lights.bindings();
+    fn light_wmo(rooms: &mut WorldRooms, assets: &AssetServer, root: NodeHandle,
+        lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>) {
+        let binding = rooms.binding_mut(root).unwrap();
+        for (part, gate) in binding.parts.iter().zip(binding.gate.0.write().iter_mut()) {
+            let material = assets.materials.get(part.material).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap().clone()
+                .with_source_lighting(lights.clone());
+            gate.fog = surface.uniforms().source_tag & 0x4000_0000 != 0;
+            assets.materials.insert_ready(part.material, myth::resources::Material::new_custom(surface));
+        }
+    }
+    let retained = |rooms: &WorldRooms, scene: &Scene| {
+        rooms.retained_wmos(scene, &assets, Vec3::ZERO, &light_bindings).into_iter().map(|source| {
+            assert!(source.parts.iter().any(|part|part.state.drawn),
+                "the actual triangle must be admitted, not merely registered");
+            source.root
+        }).collect::<Vec<_>>()
+    };
+    let placement = WmoPlacement {
+        id: PlacementId(77), model: rooms.source().wmo_models.len() as u32, name_set: 0,
+        transform: menilla_assets::environment_data::SourceTransform {
+            translation: [0.; 3], rotation: Quat::IDENTITY.to_array(), scale: [1.; 3],
+        },
+    };
+    rooms.bind_model(&mut scene, &assets, wmo_roots[0], &wmo_model, Some(placement.id), None).unwrap();
+    rooms.bind_model(&mut scene, &assets, wmo_roots[1], &wmo_model, None, None).unwrap();
+    for root in wmo_roots { light_wmo(&mut rooms, &assets, root, &light_bindings); }
+    assert!(retained(&rooms, &scene).is_empty());
+    rooms.own_source();
+    rooms.raw.wmo_models.push(menilla_assets::environment_data::WmoEnvironmentModel {
+        source_path: "binding-index-wmo".into(), skybox: None,
+        material_diff_colors: vec![], material_ground_types: vec![], wmo_id: 0,
+        groups: vec![None], portal_vertices: vec![], portal_infos: vec![], portal_refs: vec![],
+        fogs: vec![], lights: vec![], doodads: vec![], doodad_sets: vec![],
+        doodad_owner: vec![], doodad_groups: vec![],
+    });
+    rooms.raw.wmo_placements.push(placement.clone());
+    assert_eq!(retained(&rooms, &scene), [wmo_roots[0]], "late source membership must enter without rebinding");
+    rooms.bind_model(&mut scene, &assets, wmo_roots[1], &wmo_model, Some(placement.id), None).unwrap();
+    assert_eq!(retained(&rooms, &scene), wmo_roots, "enrichment preserves the original binding order");
+    let mut rigged = wmo_model.clone();
+    rigged.has_rig = true;
+    assert!(rooms.redress_model(&mut scene, &assets, wmo_roots[0], &rigged).is_err(),
+        "this formerly constant binding has no animation publisher; the model still changes before the error");
+    assert_eq!(retained(&rooms, &scene), [wmo_roots[1]]);
+    rooms.redress_model(&mut scene, &assets, wmo_roots[0], &wmo_model).unwrap();
+    assert_eq!(retained(&rooms, &scene), wmo_roots, "a static redress must re-enter at its original position");
+    rooms.remove_placement(placement.id);
+    assert!(retained(&rooms, &scene).is_empty());
+    rooms.raw.wmo_placements.push(placement.clone());
+    assert_eq!(retained(&rooms, &scene), wmo_roots, "source unload/republication remains live");
+    scene.remove_node(wmo_roots[0]);
+    retain_bindings(&mut rooms.bindings, &mut rooms.binding_indices, &mut rooms.constant_visibility,
+        &mut rooms.retained_wmo_indices, &scene);
+    assert_eq!(retained(&rooms, &scene), [wmo_roots[1]], "compaction must retain the actual later WMO");
+    let old_slot = wmo_roots[0].to_bits() & u64::from(u32::MAX);
+    let fresh = (0..8).map(|_|scene.create_node())
+        .find(|node|node.to_bits() & u64::from(u32::MAX) == old_slot).unwrap();
+    assert_ne!(fresh, wmo_roots[0]);
+    let child = scene.instantiate(wmo_prefab.as_ref());
+    scene.attach(child, fresh);
+    scene.flush_render_state();
+    rooms.bind_model(&mut scene, &assets, fresh, &wmo_model, Some(placement.id), None).unwrap();
+    light_wmo(&mut rooms, &assets, fresh, &light_bindings);
+    rooms.set_entity(wmo_roots[0]);
+    assert_eq!(retained(&rooms, &scene), [wmo_roots[1], fresh], "a stale generation must not remove a fresh WMO");
+    rooms.set_entity(wmo_roots[1]);
+    assert_eq!(retained(&rooms, &scene), [fresh]);
+    rooms.bind_doodad(fresh, placement.id, 0);
+    assert!(retained(&rooms, &scene).is_empty(), "a prop must return to its ordinary path");
 }
 
 #[test]

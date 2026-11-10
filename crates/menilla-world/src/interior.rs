@@ -291,6 +291,8 @@ pub struct WorldRooms {
     models: BTreeMap<String, u32>,
     bindings: Vec<ModelBinding>,
     binding_indices: BTreeMap<NodeHandle, usize>,
+    // Cold membership only, in the original binding order. Admission stays live.
+    retained_wmo_indices: Vec<(NodeHandle, usize)>,
     terrain: Vec<TerrainBinding>,
     point_lights: Vec<WorldPointLight>,
     wmo_lights: Vec<source_world_lights::PlacedPointLight>,
@@ -341,6 +343,15 @@ impl WorldRooms {
         self.bindings
             .get_mut(index)
             .filter(|binding| binding.root == root)
+    }
+    fn refresh_retained_wmo_index(&mut self, root: NodeHandle) {
+        let Some(&index) = self.binding_indices.get(&root) else {
+            return;
+        };
+        let Some(binding) = self.bindings.get(index).filter(|binding| binding.root == root) else {
+            return;
+        };
+        refresh_retained_wmo_index(&mut self.retained_wmo_indices, index, binding);
     }
     pub(crate) fn publish_prepared_body_hulls(
         &mut self,
@@ -580,6 +591,7 @@ impl WorldRooms {
             if changed {
                 *binding.retained.get_mut() = None;
             }
+            self.refresh_retained_wmo_index(root);
             return Ok(0);
         }
         let (constant_materials, parts) = model_parts(scene, assets, root, model);
@@ -655,6 +667,7 @@ impl WorldRooms {
             retained: RwLock::new(None),
         });
         self.binding_indices.insert(root, index);
+        self.refresh_retained_wmo_index(root);
         Ok(count)
     }
     /// A source re-dress changes parts, never this unit's room/light/fade owner.
@@ -709,6 +722,8 @@ impl WorldRooms {
                 .filter(|_| binding.early_assets.is_some())
                 .map(|part| part.node),
         );
+        // The model has changed even if the following publisher lookup fails.
+        self.refresh_retained_wmo_index(root);
         if !constant_materials {
             let id = format!("menilla-room-publication-{root:?}");
             let publication = scene
@@ -731,6 +746,7 @@ impl WorldRooms {
             binding.entity = true;
             binding.writer_memo.invalidate();
         }
+        self.refresh_retained_wmo_index(root);
     }
     /// The raw source pose behavior owns these bones. Its Myth mixer keeps
     /// only clocks/crossings; draw admission must never re-enable a second pose.
@@ -951,6 +967,7 @@ impl WorldRooms {
             binding.prop_frame = None;
             binding.writer_memo.invalidate();
         }
+        self.refresh_retained_wmo_index(root);
     }
     #[allow(dead_code)] // Public spelling retained for other hosts; viewer calls bind_doodad.
     pub fn bind_wmo_doodad(
@@ -1028,7 +1045,10 @@ impl WorldRooms {
         let frustum = myth::scene::camera::Frustum::from_matrix(clip);
         let source = self.source();
         let mut result = Vec::new();
-        for binding in &self.bindings {
+        for &(root, index) in &self.retained_wmo_indices {
+            let Some(binding) = self.bindings.get(index).filter(|binding| binding.root == root) else {
+                continue;
+            };
             if binding.entity
                 || binding.prop.is_some()
                 || binding.model.has_rig
@@ -1335,6 +1355,7 @@ impl WorldRooms {
                 }) {
                     binding.groups = Some(prop.groups.to_vec());
                     binding.placement = Some(prop.placement);
+                    refresh_retained_wmo_index(&mut self.retained_wmo_indices, binding_index, binding);
                     binding.prop_frame = Some(PropFrame {
                         recipe: prop.clone(),
                         generation: self.generation,
@@ -1607,6 +1628,7 @@ impl WorldRooms {
                 &mut self.bindings,
                 &mut self.binding_indices,
                 &mut self.constant_visibility,
+                &mut self.retained_wmo_indices,
                 scene,
             );
         }
@@ -1636,6 +1658,7 @@ fn retain_bindings(
     bindings: &mut Vec<ModelBinding>,
     indices: &mut BTreeMap<NodeHandle, usize>,
     constant_visibility: &mut ConstantVisibilityMemo,
+    retained_wmo_indices: &mut Vec<(NodeHandle, usize)>,
     scene: &Scene,
 ) {
     let before = bindings.len();
@@ -1649,6 +1672,33 @@ fn retain_bindings(
                 .map(|(index, binding)| (binding.root, index)),
         );
         constant_visibility.compact(indices);
+        // Stable retain preserves the relative order of every surviving index.
+        retained_wmo_indices.retain_mut(|(root, index)| {
+            let Some(&new_index) = indices.get(root) else {
+                return false;
+            };
+            *index = new_index;
+            true
+        });
+    }
+}
+
+fn refresh_retained_wmo_index(
+    indices: &mut Vec<(NodeHandle, usize)>,
+    index: usize,
+    binding: &ModelBinding,
+) {
+    let possible = !binding.entity
+        && binding.prop.is_none()
+        && !binding.model.has_rig
+        && binding.model.clips.is_empty()
+        && binding.placement.is_some();
+    let position = indices.binary_search_by_key(&index, |(_, index)| *index);
+    match (possible, position) {
+        (true, Ok(position)) => indices[position].0 = binding.root,
+        (true, Err(position)) => indices.insert(position, (binding.root, index)),
+        (false, Ok(position)) => { indices.remove(position); }
+        (false, Err(_)) => {}
     }
 }
 
