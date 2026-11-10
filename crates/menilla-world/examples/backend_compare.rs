@@ -28,6 +28,9 @@ mod native {
     const EYE: [f32; 3] = [-8980., -160., 110.];
     const LOOK: [f32; 3] = [-8949.95, -132.49, 84.];
     const SIZE: (u32, u32) = (960, 640);
+    const WORLD_SECTIONS: [&str; 5] = [
+        "rooms_sample", "model_lighting", "model_publication", "policies_lights", "atmosphere",
+    ];
     static OPTIONS: OnceLock<(PathBuf, PathBuf)> = OnceLock::new();
     static COMPLETED: AtomicBool = AtomicBool::new(false);
 
@@ -133,16 +136,22 @@ mod native {
         }
     }
 
+    struct CompletedFrame {
+        phases: [f64; 3],
+        world_sections: [f64; 5],
+    }
     struct Compare {
         world: WorldView,
         started: Instant,
         previous_tick: Instant,
         update_done: Instant,
         update_ms: f64,
+        world_sections_ms: [f64; 5],
         source_seconds: f64,
         warmup: u32,
-        previous: Option<[f64; 3]>,
+        previous: Option<CompletedFrame>,
         samples: Vec<[f64; 4]>,
+        world_samples: Vec<[f64; 5]>,
         cpu_start: Option<f64>,
         cpu_end: Option<f64>,
         settled_at: Option<Instant>,
@@ -188,6 +197,12 @@ mod native {
             let first = &rgb[..3];
             let nonuniform = rgb.chunks_exact(3).filter(|p| *p != first).count();
             ensure!(nonuniform > 0, "final framebuffer is uniform");
+            ensure!(self.world_samples.len() == self.samples.len(), "world sections lost frame alignment");
+            for (sample, sections) in self.samples.iter().zip(&self.world_samples) {
+                ensure!(sections.iter().all(|v| v.is_finite() && *v >= 0.)
+                    && sections.iter().sum::<f64>() <= sample[1] + 1e-6,
+                    "world sections must partition their own completed update");
+            }
             let ppm = OPTIONS.get().unwrap().1.with_extension("ppm");
             let mut pixels = format!("P6\n{} {}\n255\n", image.width, image.height).into_bytes();
             pixels.extend_from_slice(&rgb);
@@ -205,6 +220,11 @@ mod native {
                 "engine_phase_observed":distribution(self.samples.iter().map(|v|v[2])),
                 "prepare_compose_submit_present":distribution(self.samples.iter().map(|v|v[3]))},
             "process_cpu_ms_per_frame":self.cpu_start.zip(self.cpu_end).map(|(a,b)|(b-a)*1000./self.samples.len() as f64),
+            "world_update_sections":{
+                "sample_frames":self.world_samples.len(),
+                "milliseconds":WORLD_SECTIONS.iter().enumerate().map(|(i,name)|(*name,distribution(self.world_samples.iter().map(|v|v[i])))).collect::<BTreeMap<_,_>>(),
+                "unclassified_world_ms":distribution(self.samples.iter().zip(&self.world_samples).map(|(sample,sections)|sample[1]-sections.iter().sum::<f64>())),
+                "timing_contract":"Read existing WorldView::update_timings durations immediately after the completed update. Carry them with that frame's phases and pair with its following interval. Five mutually exclusive publish_light spans; other world work remains unclassified. No additional runtime timers; available with MENILLA_PROFILE=0. Fine model timers nest inside model_publication and are never added to these spans. Compare means for partition checks, never sum percentiles."},
             "timing_contract":"frame intervals include scheduling/present; phase values are wall spans, not summed process CPU. Previous frame phases align to its following interval. Engine span includes runner overhead.",
             "readback":{"ppm":ppm,"width":image.width,"height":image.height,"pixel_format":format!("{:?}",image.pixel_format),"color_space":format!("{:?}",image.color_space),"pixels_differing_from_first":nonuniform,"timing":"requested after 600 intervals; capture/encode excluded; normal clocks continue"},
             "residency_contract":"report the measured world and resident tile counts",
@@ -265,10 +285,12 @@ mod native {
                 previous_tick: Instant::now(),
                 update_done: Instant::now(),
                 update_ms: 0.,
+                world_sections_ms: [0.; 5],
                 source_seconds: 0.,
                 warmup: 0,
                 previous: None,
                 samples: Vec::with_capacity(600),
+                world_samples: Vec::with_capacity(600),
                 cpu_start: None,
                 cpu_end: None,
                 settled_at: None,
@@ -299,7 +321,8 @@ mod native {
             );
             if let Some(previous) = self.previous.take() {
                 self.samples
-                    .push([interval, previous[0], previous[1], previous[2]]);
+                    .push([interval, previous.phases[0], previous.phases[1], previous.phases[2]]);
+                self.world_samples.push(previous.world_sections);
                 if self.samples.len() == 600 {
                     self.cpu_end = process_cpu();
                     self.capture = Some(engine.request_frame_readback().expect("final capture"));
@@ -318,6 +341,9 @@ mod native {
                 .expect("world update");
             self.update_ms = started.elapsed().as_secs_f64() * 1000.;
             self.update_done = Instant::now();
+            let sections = self.world.update_timings();
+            assert_eq!(sections.map(|(name, _)| name), WORLD_SECTIONS);
+            self.world_sections_ms = sections.map(|(_, duration)| duration.as_secs_f64() * 1000.);
         }
         fn render(&mut self, engine: &mut Engine, window: &dyn Window) {
             if self.done {
@@ -347,7 +373,10 @@ mod native {
                 return;
             }
             if self.warmup == 60 {
-                self.previous = Some([self.update_ms, engine_ms, render_ms]);
+                self.previous = Some(CompletedFrame {
+                    phases: [self.update_ms, engine_ms, render_ms],
+                    world_sections: self.world_sections_ms,
+                });
                 if let Some(diagnostics) = &mut self.diagnostics {
                     diagnostics.sample(&self.world, engine);
                 }

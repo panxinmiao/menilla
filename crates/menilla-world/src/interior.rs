@@ -225,7 +225,10 @@ struct PropFrame {
 }
 struct ModelBinding {
     root: NodeHandle,
-    model: PublishedModel,
+    // Keep retained source payload out of the per-frame binding stride.
+    model: Box<PublishedModel>,
+    has_authored_bounds: bool,
+    has_lit_emitters: bool,
     probe_key: String,
     light_input: Option<Arc<StaticM2LightInput>>,
     parts: Vec<Part>,
@@ -608,7 +611,9 @@ impl WorldRooms {
         let index = self.bindings.len();
         self.bindings.push(ModelBinding {
             root,
-            model: model.clone(),
+            model: Box::new(model.clone()),
+            has_authored_bounds: model.authored_bounds.is_some(),
+            has_lit_emitters: model.particle_emitters.iter().any(|p| p.lit),
             probe_key: format!("menilla-model-{root:?}"),
             light_input,
             parts,
@@ -674,7 +679,9 @@ impl WorldRooms {
             .map(|p| (p.node, p.material, p.source.clone(), p.constant))
             .collect();
         binding.parts = parts;
-        binding.model = model.clone();
+        binding.model = Box::new(model.clone());
+        binding.has_authored_bounds = model.authored_bounds.is_some();
+        binding.has_lit_emitters = model.particle_emitters.iter().any(|p| p.lit);
         binding.local_bound = Aabb::from_min_max(model.bounds_min, model.bounds_max);
         binding.local_center = (model.bounds_min + model.bounds_max) * 0.5;
         binding.geometry_frame = None;
@@ -1271,7 +1278,7 @@ impl WorldRooms {
                             containment: false,
                             body_center: Some(center),
                             first_part: first,
-                            has_lit_emitters: binding.model.particle_emitters.iter().any(|p| p.lit),
+                            has_lit_emitters: binding.has_lit_emitters,
                             residency_generation: self.generation,
                             scene_ambient: light.ambient,
                             camera: frame,
@@ -1322,14 +1329,15 @@ impl WorldRooms {
                     // Source spawn folds from its immutable placed SRT, before
                     // any GlobalTransform propagation. Never freeze a dirty
                     // newly instantiated scene cache into the one-time probe.
-                    let at = prop.reference_point(&binding.model.authored_bounds);
                     let cached = binding.prop_frame.as_mut().unwrap();
                     if cached.world != Some(absolute) {
+                        let at = prop.reference_point(&binding.model.authored_bounds);
                         cached.light_up = Some(interior_light_up(*ambient, *diffuse, at, lobes));
                         cached.world = Some(absolute);
                     }
                     committed = cached.light_up;
                     slot = *binding.static_probe_slot.get_or_insert_with(|| {
+                        let at = prop.reference_point(&binding.model.authored_bounds);
                         lights.replace_static_probe(
                             &binding.probe_key,
                             menilla_assets::source_prop_light::fold_interior_probe(
@@ -1344,7 +1352,7 @@ impl WorldRooms {
                     });
                 }
             }
-            if !binding.entity && applied.is_none() && binding.model.authored_bounds.is_some() {
+            if !binding.entity && applied.is_none() && binding.has_authored_bounds {
                 binding.ground.advance(absolute.translation.into(), dt, || {
                     ShadeResolve::Ready(
                         environment
