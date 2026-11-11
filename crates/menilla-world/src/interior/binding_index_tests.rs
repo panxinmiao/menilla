@@ -388,6 +388,103 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert_eq!(retained(&rooms, &scene), [fresh]);
     rooms.bind_doodad(fresh, placement.id, 0);
     assert!(retained(&rooms, &scene).is_empty(), "a prop must return to its ordinary path");
+
+    // A real placed-light output must remain live across a warm geometry frame.
+    // The header/point rows below are the same immutable payload the GPU consumes.
+    let mut lamp_model = model.clone();
+    lamp_model.path = "binding-index-light.m2".into();
+    let mut lamp_rooms = WorldRooms::default();
+    lamp_rooms.register_prepared_m2(&lamp_model.path, Arc::new(StaticM2LightInput {
+        bounds: lamp_model.authored_bounds.clone(),
+        lights: vec![source_world_lights::DecodedModelLight {
+            def: benilla_formats::M2Light {
+                light_type: 1, bone: 4, position: [1., 2., 3.],
+                ambient_color: [1.; 3], ambient_intensity: 9.,
+                diffuse_color: [0.7, 0.4, 0.2], diffuse_intensity: 3.,
+                attenuation_start: 0., attenuation_end: 1.,
+                bone_z: [0., 0., 1.], visibility_off: false,
+            },
+            bone_pivot: [999.; 3],
+        }],
+    }));
+    let lamp = scene.instantiate(prefab.as_ref());
+    scene.edit_node(lamp).set_position(10., 20., 30.).set_scale(2.);
+    scene.update_matrix_world();
+    lamp_rooms.bind_model(&mut scene, &assets, lamp, &lamp_model,
+        Some(PlacementId(7)), Some(&[0])).unwrap();
+    lamp_rooms.sample(query).unwrap();
+    for id in [7, 8, 9] {
+        lamp_rooms.frame.as_mut().unwrap().placements.push(
+            menilla_assets::source_wmo_portal::PlacementPvs {
+                id: PlacementId(id), visible: vec![id == 7, true],
+                interior_fog: vec![false; 2], liquid_visited: vec![false; 2], iters: 1,
+            });
+    }
+    lamp_rooms.wmo_lights.push(source_world_lights::PlacedPointLight {
+        owner_placement: None, authored_index: 0, position: Vec3::ZERO,
+        color: [0.1, 0.2, 0.3], intensity: 4. * std::f32::consts::PI,
+        range: 48., room: None,
+    });
+    let mut lamp_publisher = SourceLightPublisher::new();
+    let publish_lamp = |rooms: &mut WorldRooms, scene: &mut Scene,
+        publisher: &mut SourceLightPublisher, origin| {
+        rooms.publish_models(scene, origin, 0., publisher, &light).unwrap();
+        publisher.publish_frame(&ModelLightHeader::pack(&light, true), Vec3::ZERO,
+            rooms.point_lights()).unwrap();
+        publisher.bindings().frame.snapshot().bytes().chunks_exact(4)
+            .map(|word| f32::from_le_bytes(word.try_into().unwrap())).collect::<Vec<_>>()
+    };
+    let point_row = (menilla_assets::model_lighting::LIGHT_HEADER_ROWS + 2) * 4;
+    let first = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, Vec3::ZERO);
+    assert_eq!(lamp_rooms.point_lights().len(), 2);
+    assert_eq!(lamp_rooms.point_lights()[0].position, Vec3::ZERO,
+        "WMO fixtures keep their source order ahead of placed M2 lights");
+    assert_eq!(&first[point_row..point_row + 8], &[6., 26., 28., 48., 2.1, 1.2, 0.6, 0.]);
+    assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, Vec3::ZERO), first);
+
+    lamp_rooms.frame.as_mut().unwrap().placements[0].visible[0] = false;
+    let hidden = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, Vec3::ZERO);
+    assert!(!lamp_rooms.point_lights()[1].room_admitted);
+    assert_eq!(hidden[20 * 4], 1., "warm geometry does not freeze camera PVS admission");
+    assert_eq!(&hidden[point_row..point_row + 8], &[0.; 8]);
+    lamp_rooms.frame.as_mut().unwrap().placements[0].visible[0] = true;
+    assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, Vec3::ZERO), first);
+
+    scene.edit_node(lamp).set_position(20., 20., 30.);
+    scene.update_matrix_world();
+    let moved = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, Vec3::ZERO);
+    assert_eq!(&moved[point_row..point_row + 3], &[16., 26., 28.]);
+    let origin = Vec3::new(100., 0., 0.);
+    let shifted = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(&shifted[point_row..point_row + 3], &[116., 26., 28.],
+        "an origin-only change still changes the actual absolute placement");
+    lamp_rooms.bind_model(&mut scene, &assets, lamp, &lamp_model,
+        Some(PlacementId(8)), Some(&[0])).unwrap();
+    let rebound = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(rebound[20 * 4], 1., "a new room is effective even at the same transform");
+    lamp_rooms.bind_model(&mut scene, &assets, lamp, &lamp_model,
+        Some(PlacementId(8)), Some(&[1])).unwrap();
+    let regrouped = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(regrouped[20 * 4], 2., "same-placement group enrichment invalidates old room inputs");
+    lamp_rooms.redress_model(&mut scene, &assets, lamp, &lamp_model).unwrap();
+    assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin), regrouped);
+
+    lamp_rooms.binding_mut(lamp).unwrap().prop_light = Some(Arc::new(
+        source_world_lights::StaticPropLight {
+            placement: PlacementId(9), doodad_index: 0, model_path: lamp_model.path.clone(),
+            world: menilla_assets::environment_data::SourceTransform {
+                translation: [120., 20., 30.], rotation: Quat::IDENTITY.to_array(), scale: [2.; 3],
+            },
+            groups: Arc::from([0]), room: None, light: PropLight::Exterior,
+        }));
+    let old_room = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(old_room[20 * 4], 2., "late prop metadata retains this pass's already-captured room");
+    let new_room = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(new_room[20 * 4], 1., "the next pass must capture the prop's new room");
+    scene.remove_node(lamp);
+    let removed = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
+    assert_eq!(lamp_rooms.point_lights().len(), 1, "a missing root cannot leak its retained light");
+    assert_eq!(removed[20 * 4], 1.);
 }
 
 #[test]

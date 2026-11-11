@@ -7,7 +7,7 @@
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
   "engine_revision": "f33321ad435caf240a9ea381faf079408212a9cd",
-  "engine_revision_scope": "P35 candidate-only MaterialPlan consolidation on game-support. Other game consumers require their own validation.",
+  "engine_revision_scope": "Engine remains the P35 game-support review candidate. P36 static M2 light-cache experiment was withdrawn after no end-to-end benefit; only behavior coverage and measurements are retained.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
