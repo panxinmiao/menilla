@@ -436,6 +436,14 @@ mod native {
     struct Diagnostics {
         scene: bool,
         world: bool,
+        #[cfg(feature = "scene-profile")]
+        classification: bool,
+        #[cfg(feature = "scene-profile")]
+        classification_counts: BTreeMap<&'static str, u64>,
+        #[cfg(feature = "scene-profile")]
+        classification_first_phase: Option<u8>,
+        #[cfg(feature = "scene-profile")]
+        classification_last_phase: Option<u8>,
         frames: usize,
         timings: BTreeMap<String, Vec<f64>>,
         callback_samples: Vec<Value>,
@@ -466,20 +474,59 @@ mod native {
                     self.last_scene = sample;
                 }
             }
-            if self.world {
+            #[cfg(feature = "scene-profile")]
+            let classification = self.classification;
+            #[cfg(not(feature = "scene-profile"))]
+            let classification = false;
+            if self.world || classification {
                 if let Some(profile) = world.model_publication_profile() {
-                    for (name, duration) in profile.timings() {
-                        self.timings
-                            .entry(name.into())
-                            .or_default()
-                            .push(duration.as_secs_f64() * 1000.);
+                    if self.world && !classification {
+                        for (name, duration) in profile.timings() {
+                            self.timings
+                                .entry(name.into())
+                                .or_default()
+                                .push(duration.as_secs_f64() * 1000.);
+                        }
                     }
                     self.last_model_counts = json!({"bindings":profile.bindings,"parts":profile.parts,
                         "entities":profile.entities,"visible_parts":profile.visible_parts,
                         "constant_publications":profile.constant_publications,"writer_reuses":profile.writer_reuses,
                         "part_writes":profile.part_writes,"scene_visibility_reused":profile.scene_visibility_reused});
+                    #[cfg(feature = "scene-profile")]
+                    if classification && profile.classification_profiled {
+                        self.classification_first_phase
+                            .get_or_insert(profile.classification_sample_phase);
+                        self.classification_last_phase = Some(profile.classification_sample_phase);
+                        for (name, duration) in profile.classification_timings() {
+                            self.timings
+                                .entry(format!("classification_sampled/{name}"))
+                                .or_default()
+                                .push(duration.as_secs_f64() * 1000.);
+                        }
+                        self.timings
+                            .entry("classification_sampled/empty_adjacent_clock_pairs".into())
+                            .or_default()
+                            .push(profile.classification_empty_clock_time.as_secs_f64() * 1000.);
+                        for (name, count) in [
+                            ("frames", 1),
+                            ("bindings", profile.classification_samples),
+                            ("missing_roots", profile.classification_missing_roots),
+                            ("light_models", profile.classification_light_models),
+                            ("geometry_changes", profile.classification_geometry_changes),
+                            ("entities", profile.classification_entities),
+                            ("distance_fades", profile.classification_fades),
+                            ("props", profile.classification_props),
+                            ("nonentity_ground", profile.classification_ground),
+                            (
+                                "empty_adjacent_clock_pairs",
+                                profile.classification_empty_clock_pairs,
+                            ),
+                        ] {
+                            *self.classification_counts.entry(name).or_default() += count;
+                        }
+                    }
                 }
-                if let Some(timings) = world.source_order_timings() {
+                if let Some(timings) = self.world.then(|| world.source_order_timings()).flatten() {
                     for (name, duration) in timings {
                         self.timings
                             .entry(name.into())
@@ -490,10 +537,29 @@ mod native {
             }
         }
         fn report(&self) -> Value {
-            json!({"scene_requested":self.scene,"world_requested":self.world,"sample_frames":self.frames,
+            #[allow(unused_mut)]
+            let mut report = json!({"scene_requested":self.scene,"world_requested":self.world,"sample_frames":self.frames,
                 "milliseconds":self.timings.iter().map(|(name, values)|(name,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
                 "last_scene":self.last_scene,"callback_samples":self.callback_samples,"last_model_counts":self.last_model_counts,
-                "scope":"Fine diagnostic run only; observer serialization and compiled scene timers perturb wall/CPU results. Scene sections include callbacks; sparse callback classes exclude scheduler matrix refreshes and must not be added to section totals. Exactly one Engine update precedes each sampled render; callback classes sample every120 updates. Do not compare these frame timings with primary builds without scene-profile and MENILLA_PROFILE."})
+                "legacy_model_phase_timings_available":self.world,
+                "scope":"Fine diagnostic run only; observer serialization and compiled scene timers perturb wall/CPU results. Scene sections include callbacks; sparse callback classes exclude scheduler matrix refreshes and must not be added to section totals. Exactly one Engine update precedes each sampled render; callback classes sample every120 updates. Do not compare these frame timings with primary builds without scene-profile and fine-profile flags."});
+            #[cfg(feature = "scene-profile")]
+            {
+                report["legacy_model_phase_timings_available"] =
+                    json!(self.world && !self.classification);
+                report["classification"] = json!({
+                    "requested":self.classification,"binding_stride":64,
+                    "first_sample_phase":self.classification_first_phase,
+                    "last_sample_phase":self.classification_last_phase,
+                    "sample_counts":self.classification_counts,
+                    "raw_sampled_milliseconds_sum":self.timings.iter()
+                        .filter(|(name,_)|name.starts_with("classification_sampled/"))
+                        .map(|(name,values)|(name,values.iter().sum::<f64>()))
+                        .collect::<BTreeMap<_,_>>(),
+                    "scope":"Raw durations of one rotating binding-index residue out of64 per valid publication pass. Each surviving sample records seven contiguous spans; missing roots record root lookup plus cleanup only. Branch counts are sampled, not whole-population counts. Following spans include prior checkpoint bookkeeping and sampled counters. One adjacent empty Instant pair per sampled binding is reported separately as a clock floor; it is not subtracted or scaled to shipping time. New classification mode suppresses the legacy five per-binding model phase clocks. Coarse world/publication clocks are unchanged. All classification observer code is absent without scene-profile."
+                });
+            }
+            report
         }
     }
 
@@ -677,9 +743,21 @@ mod native {
                 diagnostics: {
                     let scene = requested("MENILLA_SCENE_PROFILE");
                     let world = requested("MENILLA_PROFILE");
-                    (scene || world).then(|| Diagnostics {
+                    #[cfg(feature = "scene-profile")]
+                    let classification = requested("MENILLA_CLASSIFICATION_PROFILE");
+                    #[cfg(not(feature = "scene-profile"))]
+                    let classification = false;
+                    (scene || world || classification).then(|| Diagnostics {
                         scene,
                         world,
+                        #[cfg(feature = "scene-profile")]
+                        classification,
+                        #[cfg(feature = "scene-profile")]
+                        classification_counts: BTreeMap::new(),
+                        #[cfg(feature = "scene-profile")]
+                        classification_first_phase: None,
+                        #[cfg(feature = "scene-profile")]
+                        classification_last_phase: None,
                         frames: 0,
                         timings: BTreeMap::new(),
                         callback_samples: Vec::new(),
@@ -843,8 +921,14 @@ mod native {
             cfg!(feature = "ui"),
             "build this example with --features ui"
         );
-        ensure!(!requested("MENILLA_SCENE_PROFILE") || cfg!(feature="scene-profile"),
-            "MENILLA_SCENE_PROFILE=1 requires --features ui,scene-profile; primary runs omit scene-profile");
+        ensure!(
+            !requested("MENILLA_SCENE_PROFILE") || cfg!(feature = "scene-profile"),
+            "MENILLA_SCENE_PROFILE=1 requires --features ui,scene-profile; primary runs omit scene-profile"
+        );
+        ensure!(
+            !requested("MENILLA_CLASSIFICATION_PROFILE") || cfg!(feature = "scene-profile"),
+            "MENILLA_CLASSIFICATION_PROFILE=1 requires --features ui,scene-profile; primary runs omit scene-profile"
+        );
         let gpu_interval = gpu_interval()?;
         ensure!(
             gpu_interval == 0 || cfg!(feature = "rdg-profile"),

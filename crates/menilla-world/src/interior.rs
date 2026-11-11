@@ -54,8 +54,46 @@ pub struct ModelPublicationProfile {
     pub part_writes: u64,
     pub scene_visibility_reused: bool,
     times: [Duration; 5],
+    #[cfg(feature = "scene-profile")]
+    pub classification_profiled: bool,
+    #[cfg(feature = "scene-profile")]
+    pub classification_sample_phase: u8,
+    #[cfg(feature = "scene-profile")]
+    pub classification_samples: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_missing_roots: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_light_models: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_geometry_changes: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_entities: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_fades: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_props: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_ground: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_empty_clock_pairs: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_empty_clock_time: Duration,
+    #[cfg(feature = "scene-profile")]
+    classification_times: [Duration; 7],
 }
 impl ModelPublicationProfile {
+    /// Sparse classification mode replaces, rather than zero-samples, these clocks.
+    pub fn legacy_timings_available(&self) -> bool {
+        #[cfg(feature = "scene-profile")]
+        {
+            !self.classification_profiled
+        }
+        #[cfg(not(feature = "scene-profile"))]
+        {
+            true
+        }
+    }
+
     pub fn timings(&self) -> [(&'static str, Duration); 5] {
         [
             ("model_classification", self.times[0]),
@@ -65,10 +103,38 @@ impl ModelPublicationProfile {
             ("model_terrain_lights", self.times[4]),
         ]
     }
+    #[cfg(feature = "scene-profile")]
+    pub fn classification_timings(&self) -> [(&'static str, Duration); 7] {
+        [
+            ("root_transform", self.classification_times[0]),
+            ("placed_m2_lights", self.classification_times[1]),
+            ("geometry_and_output_setup", self.classification_times[2]),
+            (
+                "entity_classify_or_distance_fade",
+                self.classification_times[3],
+            ),
+            ("prop_light", self.classification_times[4]),
+            ("nonentity_ground", self.classification_times[5]),
+            ("common_part_gate", self.classification_times[6]),
+        ]
+    }
+    #[cfg(feature = "scene-profile")]
+    fn classification_checkpoint(&mut self, phase: &mut Option<Instant>, index: usize) {
+        if let Some(start) = phase {
+            let now = Instant::now();
+            self.classification_times[index] += now.duration_since(*start);
+            *start = now;
+        }
+    }
 }
 fn profile_publication() -> bool {
     static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ENABLED.get_or_init(|| std::env::var("MENILLA_PROFILE").is_ok_and(|v| v == "1"))
+}
+#[cfg(feature = "scene-profile")]
+fn profile_classification() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| std::env::var("MENILLA_CLASSIFICATION_PROFILE").is_ok_and(|v| v == "1"))
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -301,6 +367,8 @@ pub struct WorldRooms {
     ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
     body_hulls: Arc<Vec<[Vec3; 3]>>,
     publication_profile: Option<ModelPublicationProfile>,
+    #[cfg(feature = "scene-profile")]
+    classification_sample_phase: u8,
     visibility_scene: SceneVisibilityMemo,
     constant_visibility: ConstantVisibilityMemo,
     #[cfg(test)]
@@ -1204,7 +1272,12 @@ impl WorldRooms {
         lights: &mut SourceLightPublisher,
         light: &ResolvedModelLighting,
     ) -> Result<()> {
-        let profiling = profile_publication();
+        #[cfg(feature = "scene-profile")]
+        let classification = profile_classification();
+        #[cfg(not(feature = "scene-profile"))]
+        let classification = false;
+        let profiling = profile_publication() && !classification;
+        let counting = profiling || classification;
         let mut profile = ModelPublicationProfile::default();
         self.publication_profile = None;
         let (Some(environment), Some(frame), Some(query)) =
@@ -1212,6 +1285,12 @@ impl WorldRooms {
         else {
             return Ok(());
         };
+        #[cfg(feature = "scene-profile")]
+        if classification {
+            profile.classification_profiled = true;
+            profile.classification_sample_phase = self.classification_sample_phase;
+            self.classification_sample_phase = (self.classification_sample_phase + 1) & 63;
+        }
         let (_, scene_reused) =
             self.visibility_scene
                 .observe(query, frame, origin, self.generation);
@@ -1231,23 +1310,48 @@ impl WorldRooms {
         self.constant_visibility.begin_pass(scene);
         for (binding_index, binding) in self.bindings.iter_mut().enumerate() {
             let mut phase = profiling.then(Instant::now);
-            if profiling {
+            if counting {
                 profile.bindings += 1;
                 profile.entities += u64::from(binding.entity);
             }
+            #[cfg(feature = "scene-profile")]
+            let mut classification_phase = if classification
+                && (binding_index & 63) == usize::from(profile.classification_sample_phase)
+            {
+                profile.classification_samples += 1;
+                // Adjacent empty reads are a clock floor, not a correction to the spans.
+                let before = Instant::now();
+                let after = Instant::now();
+                profile.classification_empty_clock_time += after.duration_since(before);
+                profile.classification_empty_clock_pairs += 1;
+                Some(Instant::now())
+            } else {
+                None
+            };
             let Some(world) = scene.world_transform(binding.root) else {
                 lost_root = true;
                 lights.remove_probe(&binding.probe_key);
                 lights.with_probes(|p| binding.light.release(p));
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_missing_roots += 1;
+                    profile.classification_checkpoint(&mut classification_phase, 0);
+                }
                 continue;
             };
             let mut absolute = world;
             absolute.translation += myth::math::Vec3A::from(origin);
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 0);
             if let Some(model) = binding
                 .light_input
                 .as_ref()
                 .filter(|model| !model.lights.is_empty())
             {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_light_models += 1;
+                }
                 let (scale, rotation, translation) = absolute.to_scale_rotation_translation();
                 let transform = menilla_assets::environment_data::SourceTransform {
                     translation: translation.to_array(),
@@ -1270,6 +1374,8 @@ impl WorldRooms {
                     room.as_ref(),
                 ));
             }
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 1);
             let bound = binding.local_bound;
             let center = binding.local_center;
             let source_center = binding.source_center;
@@ -1278,6 +1384,10 @@ impl WorldRooms {
                 .as_ref()
                 .is_none_or(|cached| cached.world != absolute);
             if geometry_changed {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_geometry_changes += 1;
+                }
                 binding.geometry_frame = Some(GeometryFrame {
                     world: absolute,
                     center: absolute.transform_point3(source_center),
@@ -1293,7 +1403,13 @@ impl WorldRooms {
             let mut slot = None;
             let mut own_fog = false;
             let mut entity_visible = true;
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 2);
             if binding.entity {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_entities += 1;
+                }
                 let claim = environment.sample_body_room(
                     &absolute,
                     Some(&bound),
@@ -1346,10 +1462,20 @@ impl WorldRooms {
                     }
                 }
             } else if binding.placement.is_none() || binding.prop.is_some() {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_fades += 1;
+                }
                 let delta = world_center - eye;
                 alpha = doodad_fade(radius, (delta.x * delta.x + delta.z * delta.z).sqrt());
             }
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 3);
             if let Some(prop) = binding.prop_light.as_ref() {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_props += 1;
+                }
                 if binding.prop_frame.as_ref().is_none_or(|cached| {
                     cached.generation != self.generation || !Arc::ptr_eq(&cached.recipe, prop)
                 }) {
@@ -1396,7 +1522,13 @@ impl WorldRooms {
                     });
                 }
             }
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 4);
             if !binding.entity && applied.is_none() && binding.has_authored_bounds {
+                #[cfg(feature = "scene-profile")]
+                if classification_phase.is_some() {
+                    profile.classification_ground += 1;
+                }
                 binding.ground.advance(absolute.translation.into(), dt, || {
                     ShadeResolve::Ready(
                         environment
@@ -1406,6 +1538,8 @@ impl WorldRooms {
                 });
                 applied = Some(AppliedLaw::Exterior);
             }
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 5);
             // Source scene-still and row-still reuse the writer's result. Stateful
             // classification and ramps above, material clocks and effects below still run.
             let common = PartGate {
@@ -1428,6 +1562,8 @@ impl WorldRooms {
                 placed: !binding.entity,
                 steady_interior_prop: !binding.entity && binding.prop.is_some() && slot.is_some(),
             };
+            #[cfg(feature = "scene-profile")]
+            profile.classification_checkpoint(&mut classification_phase, 6);
             if let Some(t) = phase {
                 profile.times[0] += t.elapsed();
                 phase = Some(Instant::now());
@@ -1446,11 +1582,11 @@ impl WorldRooms {
             } else {
                 Some(binding.gate.0.write())
             };
-            if profiling {
+            if counting {
                 profile.parts += binding.parts.len() as u64;
             }
             if reuse_writer {
-                if profiling {
+                if counting {
                     profile.writer_reuses += 1;
                     profile.visible_parts += binding.writer_memo.visible_parts();
                 }
@@ -1490,7 +1626,7 @@ impl WorldRooms {
                     // billboard cards retain their lamp's distance fade.
                     let visible = verdict.visible() && if steady_interior_prop { entity_visible } else { common.visible };
                     any |= visible;
-                    if profiling {
+                    if counting {
                         visible_parts += u64::from(visible);
                         profile.visible_parts += u64::from(visible);
                         profile.part_writes += 1;
@@ -1514,7 +1650,7 @@ impl WorldRooms {
                                 .node(part.node)
                                 .is_some_and(|node| node.visible == visible);
                         if !unchanged {
-                            if profiling {
+                            if counting {
                                 profile.constant_publications += 1;
                             }
                             // A physical leaf can belong to multiple bindings.
@@ -1647,7 +1783,7 @@ impl WorldRooms {
         if let Some(t) = phase {
             profile.times[4] += t.elapsed();
         }
-        self.publication_profile = profiling.then_some(profile);
+        self.publication_profile = counting.then_some(profile);
         Ok(())
     }
 }

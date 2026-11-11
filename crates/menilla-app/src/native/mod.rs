@@ -1027,8 +1027,10 @@ impl Client {
                 self.profile.record(name, duration);
             }
             if let Some(profile) = world.model_publication_profile() {
-                for (name, duration) in profile.timings() {
-                    self.profile.record(name, duration);
+                if profile.legacy_timings_available() {
+                    for (name, duration) in profile.timings() {
+                        self.profile.record(name, duration);
+                    }
                 }
                 self.profile.counter("model_bindings", profile.bindings);
                 self.profile.counter("model_parts", profile.parts);
