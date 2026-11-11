@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "52d30d27937f0d8199c49a26fcbb16bec0ed779e",
-  "engine_revision_scope": "Validated full-client provider on game-support. The current workspace uses a junction to [local path]; other game consumers retain their own providers and pins until separately validated.",
+  "engine_revision": "f33321ad435caf240a9ea381faf079408212a9cd",
+  "engine_revision_scope": "P35 candidate-only MaterialPlan consolidation on game-support. Other game consumers require their own validation.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
