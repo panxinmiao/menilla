@@ -679,6 +679,8 @@ mod native {
             "diagnostics":self.diagnostics.as_ref().map(Diagnostics::report),
             "render_diagnostics":render_diagnostics,
             "world":self.world.audit(engine)});
+            report["process_cpu_start_seconds"] = json!(self.cpu_start);
+            report["process_cpu_end_seconds"] = json!(self.cpu_end);
             report["sample_window"] = json!({
                 "samples_milliseconds":self.samples,
                 "lifecycle_generation":self.sample_lifecycle_generation,
@@ -931,6 +933,9 @@ mod native {
                 {
                     return;
                 } else {
+                    if self.warmup == 0 {
+                        println!("MYTH_COMPARE_READY settle_seconds=2.5 warmup_frames=60 ordinary_clocks=true");
+                    }
                     self.warmup += 1;
                 }
             }
