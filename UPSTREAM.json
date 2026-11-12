@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "79fff7ca8b80307238a2389f1a0e01b9666e1836",
-  "engine_revision_scope": "Trusted NodeHandle mesh/mixer sparse stores reuse the existing FxBuildHasher; two measured side-effect-free read getters allow cross-crate inlining. One feature-gated nested skin scan timer reports discovery cost. No WoW policy, new dependency, cache/index, multithreading or pipeline.",
+  "engine_revision": "0b6294657b3a010cfc338d9b1422f65663fe91d1",
+  "engine_revision_scope": "Target-default glam SIMD with generic unaligned Pod attribute value reads. Production uniform/palette bytes and GPU decode stay equal; Native/Web ABI checked without adding wasm simd128. Existing ship fat-LTO/cgu1 retained. No WoW behavior or scheduling change.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
