@@ -776,13 +776,15 @@ impl Atmosphere {
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
         ffx::configure_source_view(engine);
         self.prepare(engine);
-        let order = {
+        let camera_world = {
             let scene = engine.scene_manager.active_scene_mut()?;
             scene.flush_render_state();
             let camera = scene.active_camera?;
             let world = scene.world_transform(camera)?;
-            self.source_order.prepare(scene, &engine.assets, world)
+            self.source_order.prepare_scene(scene, &engine.assets);
+            world
         };
+        let source_order = &mut self.source_order;
         let gamma = Rc::new(Cell::new(None));
         let output = gamma.clone();
         let (far, near) = effects.passes();
@@ -795,7 +797,9 @@ impl Atmosphere {
         let assets = engine.assets.clone();
         let composer = engine
             .compose_frame()?
-            .with_transparent_order(order)
+            .with_transparent_order_provider(move |view| {
+                source_order.visible_order(view, camera_world)
+            })
             .add_custom_pass(
                 HookStage::AfterTransparentDepth(-57_000),
                 move |graph, bb| {

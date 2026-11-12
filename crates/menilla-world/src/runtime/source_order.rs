@@ -6,7 +6,10 @@ use benilla_formats::{transparent_cmp, BatchOrder, TransparentElement};
 use menilla_assets::source_order_metadata::{metadata_revision, Batch, Bindings};
 use myth::{
     prelude::*,
-    renderer::{TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry},
+    renderer::{
+        TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry,
+        TransparentOrderView,
+    },
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -21,6 +24,7 @@ pub struct SourceOrder {
     last: Vec<(NodeHandle, bool)>,
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
     catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
+    catalog_rows: HashMap<NodeHandle, Vec<usize>>,
     entries: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
@@ -73,17 +77,15 @@ impl SourceOrder {
     pub fn depth_primes(&self) -> usize {
         self.primes.len()
     }
-    /// Exact planned M2 subsequence for observers, with each depth-copy flag.
+    /// Last resolved M2 subsequence for this view, with each depth-copy flag.
     pub fn last_order(&self) -> &[(NodeHandle, bool)] {
         &self.last
     }
-    pub fn prepare(
-        &mut self,
-        scene: &mut Scene,
-        assets: &AssetServer,
-        camera_world: Affine3A,
-    ) -> TransparentOrderCohort {
+    /// Synchronize source metadata and depth-copy lifetimes before publication.
+    /// Camera culling never gates these owners or their retirement.
+    pub fn prepare_scene(&mut self, scene: &mut Scene, assets: &AssetServer) {
         self.phase_times = [Duration::ZERO; 5];
+        self.last.clear();
         let mut probe = profile_order().then(Instant::now);
         // Cache only source-sort metadata, like the upstream Changed<M2SortLink>
         // extraction. Physical admission and every current draw/key stay live.
@@ -96,6 +98,7 @@ impl SourceOrder {
         );
         if self.catalog_revision != Some(revision) {
             self.catalog.clear();
+            self.catalog_rows.clear();
             self.parents.clear();
             self.no_fill_roots.clear();
             for source in scene
@@ -113,11 +116,15 @@ impl SourceOrder {
                 if !source.batches().is_empty() {
                     self.parents.insert(root, parent);
                 }
-                self.catalog
-                    .extend(source.batches().iter().copied().map(|mut batch| {
-                        batch.primes_depth &= !no_fill;
-                        (root, parent, batch)
-                    }));
+                for mut batch in source.batches().iter().copied() {
+                    batch.primes_depth &= !no_fill;
+                    let ordinal = self.catalog.len();
+                    self.catalog_rows
+                        .entry(batch.node)
+                        .or_default()
+                        .push(ordinal);
+                    self.catalog.push((root, parent, batch));
+                }
             }
             // Keep the pre-scan revision: a concurrent change in another scene
             // can only make the next prepare rebuild conservatively.
@@ -143,6 +150,84 @@ impl SourceOrder {
         // advancing simulation, source curves, material clocks or events.
         scene.flush_render_state();
         record_phase(&mut probe, &mut self.phase_times[2]);
+    }
+
+    /// Resolve only this view's physically accepted transparent identities.
+    /// Pipeline facts come from the same sealed recipe as its draw commands.
+    pub fn visible_order(
+        &mut self,
+        view: TransparentOrderView<'_>,
+        camera_world: Affine3A,
+    ) -> TransparentOrderCohort {
+        let probe = profile_order().then(Instant::now);
+        let accepted: HashMap<_, _> = view
+            .draws
+            .iter()
+            .filter(|draw| matches!(draw.alpha_mode, AlphaMode::Blend | AlphaMode::BlendMask))
+            .map(|draw| (draw.draw, draw.transparent_sort_bias.unwrap_or(0.)))
+            .collect();
+        let mut rows = Vec::new();
+        for draw in accepted.keys() {
+            if let Some(ordinals) = self.catalog_rows.get(&draw.node) {
+                rows.extend_from_slice(ordinals);
+            }
+            if let Some(source) = self.primes.source_for(draw.node) {
+                if let Some(ordinals) = self.catalog_rows.get(&source) {
+                    rows.extend_from_slice(ordinals);
+                }
+            }
+        }
+        // A source and its prime can both select the same row. Distinct rows
+        // sharing a leaf/root keep their original ordinal and stable tie order.
+        rows.sort_unstable();
+        rows.dedup();
+        self.order_keys(
+            view.scene,
+            camera_world,
+            |draw| accepted.get(&draw).copied(),
+            probe,
+            Some(&rows),
+        )
+    }
+
+    /// Eager compatibility path; production views resolve after physical acceptance.
+    #[cfg(test)]
+    pub fn prepare(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        camera_world: Affine3A,
+    ) -> TransparentOrderCohort {
+        self.prepare_scene(scene, assets);
+        self.order_keys(
+            scene,
+            camera_world,
+            |draw| {
+                let material = assets.materials.get(draw.material)?;
+                matches!(
+                    material.settings().alpha_mode,
+                    AlphaMode::Blend | AlphaMode::BlendMask
+                )
+                .then(|| {
+                    material
+                        .pipeline_overrides()
+                        .transparent_sort_bias
+                        .unwrap_or(0.)
+                })
+            },
+            profile_order().then(Instant::now),
+            None,
+        )
+    }
+
+    fn order_keys(
+        &mut self,
+        scene: &Scene,
+        camera_world: Affine3A,
+        mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
+        mut probe: Option<Instant>,
+        rows: Option<&[usize]>,
+    ) -> TransparentOrderCohort {
         let eye = Vec3::from(camera_world.translation);
         let view = camera_world.inverse();
         let squared = |p: Vec3| {
@@ -157,12 +242,18 @@ impl SourceOrder {
         // Only this view shares a root's resolved key. Duplicate bindings can
         // give the same root different parents, so both are part of the key.
         let mut roots = HashMap::new();
-        for &(root, parent, batch) in &self.entries {
-            // Like the upstream Transparent3d consumer, order only the live
-            // transparent material lane. Opaque/Mask batches remain in the
-            // root map above: an attached transparent still inherits their
-            // model's key. Read the actual current material on every view,
-            // because source alpha episodes swap steady/fading handles.
+        let count = rows.map_or(self.entries.len(), <[usize]>::len);
+        for index in 0..count {
+            let (root, parent, batch) =
+                rows.map_or_else(|| self.entries[index], |rows| self.catalog[rows[index]]);
+            if rows.is_some()
+                && !(scene.node(batch.node).is_some_and(|node| node.visible)
+                    && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible))
+            {
+                continue;
+            }
+            // Preserve catalog order before the stable source sort, including
+            // complete ties. Hidden/opaque parents retain their key metadata.
             let draws = [
                 Some((batch.node, false)),
                 self.primes.twin(batch.node).map(|node| (node, true)),
@@ -175,26 +266,12 @@ impl SourceOrder {
                 if !draw.visible || !scene.node(node)?.visible {
                     return None;
                 }
-                let material = assets.materials.get(draw.material)?;
-                if !matches!(
-                    material.settings().alpha_mode,
-                    AlphaMode::Blend | AlphaMode::BlendMask
-                ) {
-                    return None;
-                }
-                let band = material
-                    .pipeline_overrides()
-                    .transparent_sort_bias
-                    .unwrap_or(0.);
-                Some((
-                    TransparentDrawIdentity {
-                        node,
-                        geometry: draw.geometry,
-                        material: draw.material,
-                    },
-                    copy,
-                    band,
-                ))
+                let identity = TransparentDrawIdentity {
+                    node,
+                    geometry: draw.geometry,
+                    material: draw.material,
+                };
+                Some((identity, copy, band_for(identity)?))
             });
             if draws.iter().all(Option::is_none) {
                 continue;

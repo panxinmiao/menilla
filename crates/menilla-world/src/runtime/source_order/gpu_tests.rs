@@ -121,6 +121,19 @@ impl Fixture {
         }
     }
     fn source(&mut self, order: &mut SourceOrder) -> [u8; 4] {
+        order.prepare_scene(
+            self.engine.scene_manager.active_scene_mut().unwrap(),
+            &self.engine.assets,
+        );
+        let camera_world = self.camera_world;
+        self.engine
+            .compose_frame()
+            .unwrap()
+            .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
+            .render();
+        self.center_pixel()
+    }
+    fn source_eager(&mut self, order: &mut SourceOrder) -> [u8; 4] {
         let cohort = order.prepare(
             self.engine.scene_manager.active_scene_mut().unwrap(),
             &self.engine.assets,
@@ -141,6 +154,9 @@ impl Fixture {
         } else {
             composer.render();
         }
+        self.center_pixel()
+    }
+    fn center_pixel(&mut self) -> [u8; 4] {
         let pixels = self
             .engine
             .readback_pixels()
@@ -199,6 +215,143 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         &[(fixture.red, false), (fixture.blue, false)]
     );
     assert_eq!(preview.depth_primes(), 0);
+
+    // The independent eager path still orders every scene-visible batch.
+    // Only the late provider's order shrinks to the actual accepted view.
+    let eager = fixture.source_eager(&mut world);
+    let deferred = fixture.source(&mut world);
+    for channel in 0..4 {
+        assert!(eager[channel].abs_diff(deferred[channel]) <= 2);
+    }
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.blue)
+        .set_position(100., 0., 0.);
+    let eager = fixture.source_eager(&mut world);
+    assert!(world.last_order().contains(&(fixture.blue, false)));
+    let deferred = fixture.source(&mut world);
+    assert_eq!(world.last_order(), &[(fixture.red, false)]);
+    assert!(deferred[0] > 30 && deferred[2] < 5);
+    for channel in 0..4 {
+        assert!(eager[channel].abs_diff(deferred[channel]) <= 2);
+    }
+    let original_camera = fixture.camera_world;
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        let camera = scene.active_camera.unwrap();
+        scene
+            .edit_node(camera)
+            .set_position(100., 0., 5.)
+            .look_at(Vec3::new(100., 0., 0.));
+        scene.flush_render_state();
+        fixture.camera_world = scene.world_transform(camera).unwrap();
+    }
+    let eager = fixture.source_eager(&mut world);
+    let deferred = fixture.source(&mut world);
+    assert_eq!(world.last_order(), &[(fixture.blue, false)]);
+    assert!(deferred[2] > 30 && deferred[0] < 5);
+    for channel in 0..4 {
+        assert!(eager[channel].abs_diff(deferred[channel]) <= 2);
+    }
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        let camera = scene.active_camera.unwrap();
+        scene
+            .edit_node(camera)
+            .set_position(0., 0., 5.)
+            .look_at(Vec3::ZERO);
+        scene.edit_node(fixture.blue).set_position(0., 0., 0.);
+        scene.flush_render_state();
+    }
+    fixture.camera_world = original_camera;
+    red_after_blue(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+
+    // A publisher can change live pipeline state after physical finalization.
+    // The provider must use the accepted draw's sealed Blend lane instead.
+    world.prepare_scene(
+        fixture.engine.scene_manager.active_scene_mut().unwrap(),
+        &fixture.engine.assets,
+    );
+    let red = fixture
+        .engine
+        .assets
+        .materials
+        .get(fixture.red_material)
+        .unwrap();
+    let camera_world = fixture.camera_world;
+    let source_order = &mut world;
+    fixture
+        .engine
+        .compose_frame()
+        .unwrap()
+        .with_transparent_order_provider(move |view| {
+            let surface = red.as_custom::<WowSurfaceMaterial>().unwrap();
+            let settings = surface.settings();
+            surface.settings_mut().alpha_mode = AlphaMode::Opaque;
+            let cohort = source_order.visible_order(view, camera_world);
+            *surface.settings_mut() = settings;
+            cohort
+        })
+        .render();
+    red_after_blue(fixture.center_pixel());
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+
+    // Hash-map iteration over accepted draws must not replace the source
+    // catalog's stable order when every comparator key ties.
+    let (tie_root, before_tie) = {
+        let scene = fixture.engine.scene_manager.active_scene().unwrap();
+        let source = scene
+            .behavior_instances()
+            .find_map(|instance| {
+                (instance.logic() as &dyn std::any::Any).downcast_ref::<Bindings>()
+            })
+            .unwrap();
+        (source.root(), source.batches().to_vec())
+    };
+    let mut tied = before_tie.clone();
+    let mut same_order = tied[1].order;
+    same_order.center = [0.; 3].map(f32::to_bits);
+    tied[0].order = same_order;
+    tied[1].order = same_order;
+    *fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .behavior_mut::<Bindings>("fixture source batches")
+        .unwrap() = Bindings::new(tie_root, tied);
+    let eager_tie = fixture.source_eager(&mut world);
+    blue_after_red(eager_tie);
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    let late_tie = fixture.source(&mut world);
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.red, false), (fixture.blue, false)]
+    );
+    for channel in 0..4 {
+        assert!(late_tie[channel].abs_diff(eager_tie[channel]) <= 2);
+    }
+    *fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .behavior_mut::<Bindings>("fixture source batches")
+        .unwrap() = Bindings::new(tie_root, before_tie);
+    red_after_blue(fixture.source(&mut world));
 
     // Match the engine's complete transparent classification, including the
     // BlendMask lane even though the source contract normally emits Blend.
@@ -472,6 +625,55 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
             primed[channel].abs_diff(reference[channel]) <= 2,
             "prime changes coverage/depth only: {primed:?} vs {reference:?}"
         );
+    }
+    let eager = fixture.source_eager(&mut world);
+    for channel in 0..4 {
+        assert!(eager[channel].abs_diff(primed[channel]) <= 2);
+    }
+    // Frustum exclusion never owns the alpha episode or its depth-copy lease.
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.red)
+        .set_position(100., 0., 0.);
+    let offscreen = fixture.source(&mut world);
+    assert!(world.last_order().is_empty());
+    assert_eq!(world.depth_primes(), 1);
+    assert!(offscreen[..3].iter().all(|channel| *channel < 5));
+    let red = fixture
+        .engine
+        .assets
+        .materials
+        .get(fixture.red_material)
+        .unwrap();
+    red.as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .set_instance(Vec4::ONE);
+    fixture.source(&mut world);
+    assert_eq!(
+        world.depth_primes(),
+        0,
+        "offscreen completion retires the prime"
+    );
+    red.as_custom::<WowSurfaceMaterial>()
+        .unwrap()
+        .set_instance(Vec4::new(1., 1., 1., 0.5));
+    fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 1, "offscreen entry arms the prime");
+    let offscreen_twin = world.primes.twin(fixture.red).unwrap();
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.red)
+        .set_position(0., 0., 0.);
+    let first_reentry = fixture.source(&mut world);
+    assert_eq!(world.primes.twin(fixture.red), Some(offscreen_twin));
+    for channel in 0..4 {
+        assert!(first_reentry[channel].abs_diff(primed[channel]) <= 2);
     }
     let root = fixture
         .engine

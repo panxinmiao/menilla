@@ -809,9 +809,9 @@ impl Stage {
                 Vec3::ZERO,
             )),
         );
-        let order = self
-            .order
-            .prepare(&mut self.scene, &engine.assets, self.camera_world);
+        self.order.prepare_scene(&mut self.scene, &engine.assets);
+        let order = &mut self.order;
+        let camera_world = self.camera_world;
         let publication = self.scene.publish_frame();
         let Some(composer) = self.renderer.begin_view(
             &publication,
@@ -842,7 +842,7 @@ impl Stage {
             dither: false,
         });
         composer
-            .with_transparent_order(order)
+            .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
             .add_custom_pass(HookStage::BeforePostProcess, |_, bb| {
                 color.set(bb.scene_color);
                 depth.set(bb.scene_depth);

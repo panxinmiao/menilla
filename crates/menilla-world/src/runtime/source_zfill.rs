@@ -283,6 +283,12 @@ impl DepthPrimes {
     pub fn twin(&self, node: NodeHandle) -> Option<NodeHandle> {
         self.twins.get(&node).map(|t| t.node)
     }
+    /// Resolve an accepted depth copy through the existing live lease owners.
+    pub fn source_for(&self, twin: NodeHandle) -> Option<NodeHandle> {
+        self.twins
+            .iter()
+            .find_map(|(&source, lease)| (lease.node == twin).then_some(source))
+    }
     pub fn len(&self) -> usize {
         self.twins.len()
     }

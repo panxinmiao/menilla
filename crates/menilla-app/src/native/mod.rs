@@ -1352,7 +1352,8 @@ impl Client {
             {
                 let compose_started = Instant::now();
                 let composition = world.compose(engine);
-                // Includes atmosphere preparation and source order before RDG render.
+                // Includes atmosphere and depth-copy preparation; source keys
+                // resolve later from physically accepted transparent draws.
                 self.profile
                     .record("world_compose_pre_rdg", compose_started.elapsed());
                 if let Some((composer, gamma)) = composition {

@@ -458,9 +458,10 @@ impl ActorPreview {
             }
         }
         self.camera.update_view_projection(&self.camera_world);
-        let order = self
-            .source_order
-            .prepare(&mut self.scene, &engine.assets, self.camera_world);
+        self.source_order
+            .prepare_scene(&mut self.scene, &engine.assets);
+        let source_order = &mut self.source_order;
+        let camera_world = self.camera_world;
         let publication = self.scene.publish_frame();
         let Some(composer) = self.renderer.begin_view(
             &publication,
@@ -478,7 +479,9 @@ impl ActorPreview {
         let source = &source;
         let ffx = &mut self.ffx;
         composer
-            .with_transparent_order(order)
+            .with_transparent_order_provider(move |view| {
+                source_order.visible_order(view, camera_world)
+            })
             .add_custom_pass(HookStage::BeforePostProcess, move |_, bb| {
                 source.set(bb.scene_color);
                 bb

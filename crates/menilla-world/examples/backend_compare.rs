@@ -227,8 +227,12 @@ mod native {
                     "world compose intervals exceed their own compose span"
                 );
                 ensure!(
-                    frame.source_order.iter().sum::<f64>() <= frame.compose[2] + 1e-6,
-                    "source-order intervals exceed their own atmosphere compose span"
+                    frame.source_order[..3].iter().sum::<f64>() <= frame.compose[2] + 1e-6,
+                    "source-order preparation exceeds its own atmosphere compose span"
+                );
+                ensure!(
+                    frame.source_order[3..].iter().sum::<f64>() <= frame.outer[2] + 1e-6,
+                    "source-order keys and sort exceed their completed composer render span"
                 );
             }
             let stages = |names: &[&str], get: fn(&RenderFrame) -> &[f64]| {
@@ -307,7 +311,7 @@ mod native {
                     "live_passes_unavailable_frames":valid.iter().filter(|rdg|rdg.live_passes().is_none()).count()},
                 "rdg_cpu":Value::Null,
                 "gpu":{"compiled":false,"supported":Value::Null,"sample_interval":self.gpu_interval,"status":"not_compiled"},
-                "timing_contract":"The three outer CPU intervals partition the existing prepare/compose/render span of the same completed frame, paired with its following frame interval. World compose intervals are children of compose; source-order intervals are children of atmosphere_compose. RDG macro phases are disjoint within an attempt but span compose (Begin, Extract, Maintenance) and composer_render (Cull through Complete); AwaitingRender crosses their boundary. RDG details nest inside macro phases. Never add either view to its parents or add macro and detail totals. Snapshot collection/bookkeeping runs after the render timer and remains in frame-interval residual. No per-binding fine observer is enabled by this switch. GPU durations are asynchronous encoder timings, not CPU wall time."
+                "timing_contract":"The three outer CPU intervals partition the existing prepare/compose/render span of the same completed frame, paired with its following frame interval. World compose intervals are children of compose. Source-order collect/depth-primes/flush are children of atmosphere_compose; keys/sort resolve from accepted transparent draws during composer_render, after physical finalization. RDG macro phases are disjoint within an attempt but span compose (Begin, Extract, Maintenance) and composer_render (Cull through Complete); AwaitingRender crosses their boundary. RDG details nest inside macro phases. Never add either view to its parents or add macro and detail totals. Snapshot collection/bookkeeping runs after the render timer and remains in frame-interval residual. No per-binding fine observer is enabled by this switch. GPU durations are asynchronous encoder timings, not CPU wall time."
             });
             #[cfg(feature = "rdg-profile")]
             {
