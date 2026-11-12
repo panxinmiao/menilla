@@ -7,7 +7,7 @@ mod native {
         runtime::source_environment_config::SourceEnvironmentConfig, ViewOptions, WorldView,
     };
     use myth::{
-        app::Window,
+        app::{AppLifecycleState, Window},
         prelude::*,
         renderer::{
             core::{FrameReadback, FrameReadbackPixelFormat, FrameReadbackRequestId},
@@ -582,6 +582,8 @@ mod native {
         world_samples: Vec<[f64; 5]>,
         cpu_start: Option<f64>,
         cpu_end: Option<f64>,
+        sample_lifecycle_generation: Option<[u64; 2]>,
+        sample_source_seconds: Option<[f64; 2]>,
         settled_at: Option<Instant>,
         capture: Option<FrameReadbackRequestId>,
         diagnostics: Option<Diagnostics>,
@@ -646,7 +648,7 @@ mod native {
                 .as_ref()
                 .map(|diagnostics| diagnostics.report(&self.samples))
                 .transpose()?;
-            let report = json!({"scope":"P22 actual native window, world-only, no body/HUD/socket; no complete-client parity claim",
+            let mut report = json!({"scope":"P22 actual native window, world-only, no body/HUD/socket; no complete-client parity claim",
             "scene":"compare-ground-noon","map":0,"eye_wow":EYE,"look_wow":LOOK,"minute":720,"farclip":350.,"nearclip":0.1,
             "world_px":engine.size(),"window_physical":window.inner_size().to_array(),"window_scale":window.scale_factor(),"actors":0,"HUD":0,"UI":0,
             "adapter":{"name":adapter.name,"backend":format!("{:?}",adapter.backend),"vendor":adapter.vendor,"device":adapter.device},
@@ -673,6 +675,12 @@ mod native {
             "diagnostics":self.diagnostics.as_ref().map(Diagnostics::report),
             "render_diagnostics":render_diagnostics,
             "world":self.world.audit(engine)});
+            report["sample_window"] = json!({
+                "samples_milliseconds":self.samples,
+                "lifecycle_generation":self.sample_lifecycle_generation,
+                "source_seconds":self.sample_source_seconds,
+                "execution_contract":"Same-frame application update, engine update and render remain sequential. Process CPU includes background asset and driver threads; no whole-process single-thread claim."
+            });
             std::fs::write(
                 &OPTIONS.get().unwrap().1,
                 serde_json::to_vec_pretty(&report)?,
@@ -738,6 +746,8 @@ mod native {
                 world_samples: Vec::with_capacity(600),
                 cpu_start: None,
                 cpu_end: None,
+                sample_lifecycle_generation: None,
+                sample_source_seconds: None,
                 settled_at: None,
                 capture: None,
                 diagnostics: {
@@ -792,10 +802,19 @@ mod native {
                 }
                 if self.samples.len() == 600 {
                     self.cpu_end = process_cpu();
+                    let generations = self.sample_lifecycle_generation.as_mut().unwrap();
+                    generations[1] = engine.lifecycle_generation().get();
+                    assert_eq!(generations[0], generations[1], "lifecycle changed inside CPU sample window");
+                    assert_eq!(engine.lifecycle_state(), AppLifecycleState::Active);
+                    self.sample_source_seconds.as_mut().unwrap()[1] = self.source_seconds;
                     self.capture = Some(engine.request_frame_readback().expect("final capture"));
                 }
             }
             if self.warmup == 60 && self.cpu_start.is_none() {
+                assert_eq!(engine.lifecycle_state(), AppLifecycleState::Active);
+                let generation = engine.lifecycle_generation().get();
+                self.sample_lifecycle_generation = Some([generation; 2]);
+                self.sample_source_seconds = Some([self.source_seconds; 2]);
                 self.cpu_start = process_cpu();
             }
             let started = Instant::now();
