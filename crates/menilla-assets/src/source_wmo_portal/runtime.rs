@@ -12,7 +12,9 @@ use crate::source_liquid::{
 use glam::Quat;
 
 mod audio;
+mod liquid_index;
 pub use audio::{AudioEnvironmentFrame, UnitSurface, WmoInteriorKeys};
+use liquid_index::LiquidIndex;
 
 #[derive(Clone, Copy, Debug)]
 pub struct CameraQuery {
@@ -55,6 +57,7 @@ pub struct PreparedEnvironment {
     models: Vec<WmoModel>,
     instances: Vec<(PlacementId, WmoPortalInstance)>,
     liquids: Vec<WaterChunkInfo>,
+    liquid_index: LiquidIndex,
     terrain: super::terrain::TerrainIndex,
     footprints: Vec<super::lighting::FootprintIndex>,
 }
@@ -90,7 +93,11 @@ impl PreparedEnvironment {
         claim: LiquidClaim,
     ) -> Option<f32> {
         let wow = render_to_wow(point_absolute_render);
-        source_liquid::surfaces_at(self.liquids.iter(), wow, claim)
+        let candidates = self.liquid_index.over(wow[0], wow[1]);
+        let count = candidates.map_or(self.liquids.len(), <[usize]>::len);
+        let liquids = (0..count)
+            .map(|i| &self.liquids[candidates.map_or(i, |indices| indices[i])]);
+        source_liquid::surfaces_at(liquids, wow, claim)
             .map(|z| wow[2] - z)
             .min_by(|a, b| a.abs().total_cmp(&b.abs()))
     }
@@ -213,6 +220,7 @@ impl PreparedEnvironment {
             }
         }
         let terrain = super::terrain::TerrainIndex::new(&raw.terrain);
+        let liquid_index = LiquidIndex::new(&liquids);
         let footprints = raw
             .wmo_models
             .iter()
@@ -223,6 +231,7 @@ impl PreparedEnvironment {
             models,
             instances,
             liquids,
+            liquid_index,
             terrain,
             footprints,
         })
@@ -968,17 +977,147 @@ mod host_tests {
     }
     #[test]
     fn water_visit_survives_rebuild_but_not_placement_recreation() {
-        let input = Arc::new(raw());
+        let liquid = |x: f32, y: f32, step: f32, z: f32| benilla_formats::LiquidMesh {
+            grid: [4, 4],
+            wet: (0..9).map(|cell| cell != 4).collect(),
+            shared: vec![false; 9],
+            positions: (0..4).flat_map(|j| (0..4).map(move |i| {
+                [x + i as f32 * step, y + j as f32 * step, z]
+            })).collect(),
+            uvs: vec![[0.; 2]; 16],
+            depths: vec![0.; 16],
+            indices: vec![],
+            sound_nibble: 0,
+            material_id: None,
+            kind: benilla_formats::LiquidKind::Still,
+        };
+        let mut source = raw();
+        source.adt_liquids = [(5., 0.), (15., 0.), (8., 1000.)].into_iter().map(|(z, shift)| {
+            crate::environment_data::AdtLiquid {
+                source_path: format!("water-{z}-{shift}.adt"),
+                mesh: liquid(-40. + shift, -40. + shift, 20., z),
+            }
+        }).collect();
+        let mut empty = source.adt_liquids[0].clone();
+        empty.mesh.wet.fill(false);
+        source.adt_liquids.push(empty);
+        source.adt_liquids.push(crate::environment_data::AdtLiquid {
+            source_path: "degenerate-water.adt".into(), mesh: liquid(80., -20., 0., 6.),
+        });
+        let group = source.wmo_models[0].groups[0].as_mut().unwrap();
+        group.liquid = Some(liquid(-40., -40., 20., 7.));
+        group.bounds = Some(benilla_formats::WmoGroupInfo {
+            interior: true, show_skybox: false,
+            bbox_min: [-40., -40., 0.], bbox_max: [20., 20., 20.],
+        });
+        group.nav.group_liquid = 2; // The effect surface query has no flooded override.
+        source.wmo_placements[0].transform = SourceTransform {
+            translation: [50., 2., -70.],
+            rotation: Quat::from_rotation_y(0.4).to_array(),
+            scale: [1.5, 1., 0.75],
+        };
+        let mut second = source.wmo_placements[0].clone();
+        second.id = PlacementId(8);
+        second.transform.translation[0] += 200.;
+        source.wmo_placements.push(second);
+        let input = Arc::new(source);
         let mut old = PreparedEnvironment::new(input.clone()).unwrap();
+        let placed = input.wmo_placements[0].transform;
+        let transform = PlacementTransform {
+            translation: Vec3::from_array(placed.translation),
+            rotation: Quat::from_array(placed.rotation),
+            scale: Vec3::from_array(placed.scale),
+        };
+        let mut over_wmo = render_to_wow(transform.transform_point(wow_to_render([10., 10., 7.])));
+        over_wmo[2] += 1.;
+        let mut under_floor = over_wmo;
+        under_floor[2] = 0.;
+        let cell = 100.0 / 3.0;
+        let mut points = vec![
+            [-40., -40., 10.], [20., 20., 10.], [-10., -10., 10.],
+            [-cell, 10., 10.], [0., 0., 10.], [20.001, 20., 10.],
+            [1001., 1001., 10.], [500., 500., 10.],
+            over_wmo, under_floor, [80., -20., 10.],
+            [f32::NAN, 0., 10.], [f32::INFINITY, 0., 10.], [1.0e20, 0., 10.],
+        ];
+        for surface in &old.liquids {
+            if let Some([lo, hi]) = surface.xy_bounds() {
+                points.extend([
+                    [lo[0], lo[1], 10.], [hi[0], hi[1], 10.],
+                    [(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5, 10.],
+                ]);
+            }
+        }
+        for x in (-50..=110).step_by(7) {
+            for y in (-50..=110).step_by(11) {
+                for z in [0., 10., 20.] {
+                    points.push([x as f32, y as f32, z]);
+                }
+            }
+        }
+        let claims = [
+            LiquidClaim::Unknown, LiquidClaim::Outdoors,
+            LiquidClaim::Inside { room: WmoRoom { instance: PlacementId(7), group: 0 }, flooded: None },
+            LiquidClaim::Inside { room: WmoRoom { instance: PlacementId(7), group: 0 }, flooded: Some(benilla_formats::LiquidKind::Magma) },
+            LiquidClaim::Inside { room: WmoRoom { instance: PlacementId(8), group: 0 }, flooded: None },
+        ];
+        let assert_full_walk = |env: &PreparedEnvironment| {
+            for &point in &points {
+                for &claim in &claims {
+                    let expected = source_liquid::surfaces_at(env.liquids.iter(), point, claim)
+                        .map(|z| point[2] - z)
+                        .min_by(|a, b| a.abs().total_cmp(&b.abs()));
+                    assert_eq!(
+                        env.signed_liquid_height(wow_to_render(point), claim).map(f32::to_bits),
+                        expected.map(f32::to_bits), "point={point:?} claim={claim:?}",
+                    );
+                }
+            }
+        };
+        assert_full_walk(&old);
+        let nearby = old.liquid_index.over(0., 0.).expect("normal inputs indexed");
+        assert!(nearby.len() < old.liquids.len(), "fixture must actually prune surfaces");
+        assert!(nearby.windows(2).all(|pair| pair[0] < pair[1]));
+        assert_eq!(old.liquid_index.over(500., 500.), Some(&[][..]));
+        assert!(old.liquid_index.over(f32::NAN, 0.).is_none());
+        assert_eq!(old.signed_liquid_height(wow_to_render([-10., -10., 10.]), LiquidClaim::Outdoors), None, "dry hole inside indexed bounds");
+        assert_eq!(old.signed_liquid_height(wow_to_render([80., -20., 10.]), LiquidClaim::Outdoors), Some(4.), "degenerate XY retains the source fallback");
+        assert_eq!(old.signed_liquid_height(wow_to_render(over_wmo), claims[2]), Some(1.), "rotated and scaled WMO surface");
+        assert_eq!(old.signed_liquid_height(wow_to_render(under_floor), claims[2]), None, "WMO floor excludes subjects below it");
+        assert_eq!(old.signed_liquid_height(wow_to_render(over_wmo), claims[4]), None, "another placement cannot claim this pool");
+        let tied = old.signed_liquid_height(wow_to_render([10., 10., 10.]), LiquidClaim::Outdoors);
+        let original_tie = source_liquid::surfaces_at(old.liquids.iter(), [10., 10., 10.], LiquidClaim::Outdoors)
+            .map(|z| 10. - z).min_by(|a, b| a.abs().total_cmp(&b.abs()));
+        assert_eq!(tied.map(f32::to_bits), original_tie.map(f32::to_bits));
+        assert_eq!(tied.unwrap().abs(), 5., "overlapping equal-distance surfaces");
         old.instances[0].1.liquid_visited[0] = true;
-        let mut rebuilt = PreparedEnvironment::new(input).unwrap();
+        let mut rebuilt = PreparedEnvironment::new(input.clone()).unwrap();
         rebuilt.inherit_liquid_visits(&old);
         assert!(rebuilt.instances[0].1.liquid_visited[0]);
+        assert_full_walk(&rebuilt);
         rebuilt.reset_liquid_visits(PlacementId(7));
         assert!(!rebuilt.instances[0].1.liquid_visited[0]);
         assert_eq!(
             rebuilt.instances[0].1.name_set, 23,
             "raw nameSet is not a doodadSet"
         );
+        let mut replacement = (*input).clone();
+        for surface in &mut replacement.adt_liquids {
+            for point in &mut surface.mesh.positions { point[0] += 2000.; }
+        }
+        replacement.wmo_placements.clear();
+        let replaced = PreparedEnvironment::new(Arc::new(replacement)).unwrap();
+        assert_full_walk(&replaced);
+        assert_eq!(replaced.liquid_index.over(0., 0.), Some(&[][..]));
+        assert_eq!(old.signed_liquid_height(wow_to_render([10., 10., 10.]), LiquidClaim::Outdoors), tied);
+        for step in [1.0e7, 1.0e12] {
+            let mut oversized = RegionEnvironment::default();
+            oversized.adt_liquids.push(crate::environment_data::AdtLiquid {
+                source_path: "large-water.adt".into(), mesh: liquid(-40., -40., step, 5.),
+            });
+            let oversized = PreparedEnvironment::new(Arc::new(oversized)).unwrap();
+            assert!(oversized.liquid_index.over(0., 0.).is_none());
+            assert_full_walk(&oversized);
+        }
     }
 }
