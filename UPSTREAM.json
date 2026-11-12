@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "c4b6b8f0640f779f298963983a04a32a8759d026",
-  "engine_revision_scope": "P40 game-support generic per-view transparent order provider consumes accepted commands and sealed material facts. Menilla keeps source keys, stable ties and pre-publication depth-prime ownership.",
+  "engine_revision": "85a94b7eaeb581c1491decbee3c43fd8292c9840",
+  "engine_revision_scope": "P42 game-support adds feature-gated skeleton preparation diagnostics and double-ended read-only behavior iteration. Menilla reuses existing publication leases for deferred placed models without material tracks or equipment attachments.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [

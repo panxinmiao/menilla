@@ -581,7 +581,25 @@ pub(super) fn apply_sample(
         // World publication selects its visibility twin separately.
         crate::model_material::MaterialContext::default(),
     );
-    apply_sample_with_pipeline(surface, &contract, sample, true);
+    apply_sample_with_pipeline(
+        surface,
+        &contract,
+        sample,
+        true,
+        #[cfg(feature = "scene-profile")]
+        None,
+    );
+}
+
+#[cfg(feature = "scene-profile")]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub(crate) struct MaterialWriteCounts {
+    pub uniform_checks: u64,
+    pub uniform_writes: u64,
+    pub uniform_noops: u64,
+    pub settings_checks: u64,
+    pub settings_writes: u64,
+    pub settings_noops: u64,
 }
 
 pub(super) fn apply_sample_with_pipeline(
@@ -589,6 +607,7 @@ pub(super) fn apply_sample_with_pipeline(
     contract: &crate::model_material::ModelMaterialContract,
     sample: crate::material_animation::MaterialSample,
     publish_pipeline: bool,
+    #[cfg(feature = "scene-profile")] mut profile: Option<&mut MaterialWriteCounts>,
 ) {
     let markers = f32::from(contract.markers());
     let stage1_uv_set = contract.uniforms.stage1[3];
@@ -601,6 +620,8 @@ pub(super) fn apply_sample_with_pipeline(
         stage1_uv_set,
         true,
         !publish_pipeline,
+        #[cfg(feature = "scene-profile")]
+        profile.as_deref_mut(),
     );
     if publish_pipeline {
         let alpha_mode = match contract.alpha_lane {
@@ -610,18 +631,40 @@ pub(super) fn apply_sample_with_pipeline(
         };
         let blend_state = contract.blend.gpu_state();
         let current_settings = surface.settings();
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.settings_checks += 1;
+        }
         // Preserve the current source contract without opening an unchanged
         // publication transaction on every material-clock sample.
         if current_settings.alpha_mode != alpha_mode
             || current_settings.blend_state != blend_state
             || current_settings.depth_write != contract.depth_write
         {
+            #[cfg(feature = "scene-profile")]
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.settings_writes += 1;
+            }
             let mut settings = surface.settings_mut();
             settings.alpha_mode = alpha_mode;
             settings.blend_state = blend_state;
             settings.depth_write = contract.depth_write;
+        } else {
+            #[cfg(feature = "scene-profile")]
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.settings_noops += 1;
+            }
         }
-        publish_sample_uniforms(surface, sample, markers, stage1_uv_set, false, true);
+        publish_sample_uniforms(
+            surface,
+            sample,
+            markers,
+            stage1_uv_set,
+            false,
+            true,
+            #[cfg(feature = "scene-profile")]
+            profile,
+        );
     }
 }
 
@@ -632,6 +675,7 @@ fn publish_sample_uniforms(
     stage1_uv_set: f32,
     base_fields: bool,
     uv_fields: bool,
+    #[cfg(feature = "scene-profile")] profile: Option<&mut MaterialWriteCounts>,
 ) {
     let tint = Vec3::from_array(sample.tint);
     let instance = Vec3::ONE.extend(sample.alpha);
@@ -656,6 +700,15 @@ fn publish_sample_uniforms(
                     || uniforms.stage1_uv_offset != stage1_uv_offset
                     || uniforms.stage1_uv_affine != stage1_uv_affine))
     };
+    #[cfg(feature = "scene-profile")]
+    if let Some(profile) = profile {
+        profile.uniform_checks += 1;
+        if changed {
+            profile.uniform_writes += 1;
+        } else {
+            profile.uniform_noops += 1;
+        }
+    }
     if !changed {
         return;
     }
@@ -1681,7 +1734,14 @@ mod doodad_rig_tests {
         for publish_pipeline in [false, true] {
             surface.set_stage1_uv_offset(Vec4::ZERO);
             surface.settings_mut().depth_write = false;
-            apply_sample_with_pipeline(surface, &contract, sample, publish_pipeline);
+            apply_sample_with_pipeline(
+                surface,
+                &contract,
+                sample,
+                publish_pipeline,
+                #[cfg(feature = "scene-profile")]
+                None,
+            );
             assert_eq!(surface.stage1_uv_offset(), Vec4::new(-0.5, 0.25, 1., 0.));
             assert_eq!(surface.tint(), Vec4::new(0.25, 0.5, 0.75, 0.375));
             assert_eq!(surface.instance(), Vec4::new(1., 1., 1., 0.5));

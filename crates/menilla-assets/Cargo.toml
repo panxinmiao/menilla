@@ -19,6 +19,7 @@ default = ["dev"]
 dev = ["benilla-formats/dev"]
 ui = ["dep:benilla-ui", "dep:benilla-blp", "dep:cosmic-text", "dep:fontdb", "dep:zeno"]
 test-support = []
+scene-profile = ["myth/scene_bench_support", "dep:web-time"]
 
 [dependencies]
 anyhow.workspace = true
@@ -35,6 +36,7 @@ parking_lot = "0.12"
 serde_json.workspace = true
 serde.workspace = true
 bincode = "1.3.3"
+web-time = { workspace = true, optional = true }
 
 benilla-ui = { path = "../benilla-ui", optional = true }
 benilla-blp = { path = "../benilla-blp", optional = true }

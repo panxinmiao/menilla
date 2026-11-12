@@ -681,6 +681,8 @@ impl WorldRooms {
                     gate: gate.clone(),
                     assets: assets.clone(),
                     parts: handles,
+                    #[cfg(feature = "scene-profile")]
+                    publication_profile: None,
                 },
             )?;
         }
@@ -967,6 +969,12 @@ impl WorldRooms {
         let node = self
             .bindings
             .iter()
+            .filter(|binding| binding.model.has_rig)
+            .chain(
+                self.bindings
+                    .iter()
+                    .filter(|binding| !binding.model.has_rig),
+            )
             .filter(|binding| binding.early_assets.is_some())
             .flat_map(|binding| &binding.parts)
             .find_map(|part| {
@@ -1665,6 +1673,8 @@ impl WorldRooms {
                                 &part.source,
                                 part.constant.as_mut(),
                                 *gate,
+                                #[cfg(feature = "scene-profile")]
+                                None,
                             )
                             .then_some(*gate);
                         }
@@ -2050,7 +2060,8 @@ fn model_parts(
     root: NodeHandle,
     model: &PublishedModel,
 ) -> (bool, Vec<Part>) {
-    let constant_materials = !model.has_rig && !model.has_material_animation();
+    let constant_materials = menilla_assets::placed_model_constant_publication(scene, root)
+        .unwrap_or_else(|| !model.has_rig && !model.has_material_animation());
     let mut parts = Vec::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
@@ -2212,10 +2223,104 @@ struct VisibilityPublication {
         Arc<RenderSubmesh>,
         Option<ConstantPart>,
     )>,
+    #[cfg(feature = "scene-profile")]
+    publication_profile: Option<VisibilityPublicationProfile>,
 }
+
+#[cfg(feature = "scene-profile")]
+#[derive(Default)]
+struct VisibilityPublicationProfile {
+    times: [u64; 3],
+    counts: VisibilityPublicationCounts,
+}
+
+#[cfg(feature = "scene-profile")]
+#[derive(Default, serde::Serialize)]
+struct VisibilityPublicationCounts {
+    visited: u64,
+    admitted: u64,
+    hidden: u64,
+    material_lookups: u64,
+    missing_material: u64,
+    wrong_material_type: u64,
+    missing_node: u64,
+    contract_builds: u64,
+    uniform_checks: u64,
+    uniform_writes: u64,
+    uniform_noops: u64,
+    settings_checks: u64,
+    settings_writes: u64,
+    settings_noops: u64,
+    node_visibility_checks: u64,
+    node_visibility_writes: u64,
+    node_visibility_noops: u64,
+}
+
+#[cfg(feature = "scene-profile")]
+fn visibility_profile_checkpoint(
+    profile: &mut Option<&mut VisibilityPublicationProfile>,
+    phase: &mut Option<Instant>,
+    index: usize,
+) {
+    if let (Some(profile), Some(started)) = (profile.as_deref_mut(), phase.as_mut()) {
+        let now = Instant::now();
+        profile.times[index] += now.duration_since(*started).as_nanos() as u64;
+        *started = now;
+    }
+}
+
+/// Read once after a completed callback-sampling update, never per ordinary frame.
+#[cfg(feature = "scene-profile")]
+pub(crate) fn visibility_publication_profile_snapshot(scene: &Scene) -> serde_json::Value {
+    let mut times = [0u64; 3];
+    let mut counts = BTreeMap::<String, u64>::new();
+    let mut enabled = 0u64;
+    let mut sampled = 0u64;
+    for entry in scene
+        .behavior_instances()
+        .filter(|entry| entry.metadata().enabled)
+    {
+        let Some(live) =
+            (entry.logic() as &dyn std::any::Any).downcast_ref::<VisibilityPublication>()
+        else {
+            continue;
+        };
+        enabled += 1;
+        let Some(profile) = &live.publication_profile else {
+            continue;
+        };
+        sampled += 1;
+        for (sum, value) in times.iter_mut().zip(profile.times) {
+            *sum += value;
+        }
+        for (name, value) in serde_json::to_value(&profile.counts)
+            .expect("profile counts")
+            .as_object()
+            .expect("profile counts object")
+        {
+            *counts.entry(name.clone()).or_default() += value.as_u64().expect("profile count");
+        }
+    }
+    serde_json::json!({"schema":1,"enabled_instances":enabled,"sampled_instances":sampled,
+        "timings_ns":{"lookup_and_contract":times[0],"uniform_settings_publication":times[1],"node_visibility":times[2]},
+        "counts":counts,
+        "scope":"Only the existing Scene callback sampling frame; excludes the pre-engine constant publication path. Spans nest inside VisibilityPublication callback time, not additive with it. lookup_and_contract includes gate-lock acquisition, material lookup, initial uniform reads, alpha composition and contract construction. Admitted means the supplied room/distance gate, hidden means this callback local leaf verdict, not inherited/view culling. Writes count actual mutation transactions; noops count completed unchanged comparisons. Missing targets are separate."})
+}
+
 impl SceneLogic for VisibilityPublication {
     fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
+        #[cfg(feature = "scene-profile")]
+        let mut profile = context
+            .scene()
+            .behavior_bench_sampling_active()
+            .then(VisibilityPublicationProfile::default);
+        #[cfg(feature = "scene-profile")]
+        let phase = profile.as_ref().map(|_| Instant::now());
         let gates = self.gate.0.read();
+        #[cfg(feature = "scene-profile")]
+        if let (Some(profile), Some(started)) = (profile.as_mut(), phase) {
+            profile.times[0] += started.elapsed().as_nanos() as u64;
+        }
         for ((node, material, source, constant), gate) in self.parts.iter_mut().zip(gates.iter()) {
             publish_part(
                 context.scene_mut(),
@@ -2225,7 +2330,13 @@ impl SceneLogic for VisibilityPublication {
                 source,
                 constant.as_mut(),
                 *gate,
+                #[cfg(feature = "scene-profile")]
+                profile.as_mut(),
             );
+        }
+        #[cfg(feature = "scene-profile")]
+        {
+            self.publication_profile = profile;
         }
         Ok(())
     }
@@ -2249,18 +2360,61 @@ fn publish_part(
     source: &RenderSubmesh,
     mut constant: Option<&mut ConstantPart>,
     gate: PartGate,
+    #[cfg(feature = "scene-profile")] mut profile: Option<&mut VisibilityPublicationProfile>,
 ) -> bool {
+    #[cfg(feature = "scene-profile")]
+    let mut phase = profile.as_ref().map(|_| Instant::now());
+    #[cfg(feature = "scene-profile")]
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.counts.visited += 1;
+        profile.counts.admitted += u64::from(gate.visible);
+    }
     let visible = constant.as_ref().map_or_else(
         || scene.node(node).is_some_and(|n| n.visible),
         |original| original.visible && original.alpha > 0.,
     ) && gate.visible;
-    if scene.node(node).is_some_and(|node| node.visible != visible) {
+    #[cfg(feature = "scene-profile")]
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.counts.hidden += u64::from(!visible);
+    }
+    if scene.node(node).is_some_and(|node| {
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.node_visibility_checks += 1;
+            profile.counts.node_visibility_writes += u64::from(node.visible != visible);
+            profile.counts.node_visibility_noops += u64::from(node.visible == visible);
+        }
+        node.visible != visible
+    }) {
         scene.edit_node(node).set_visible(visible);
     }
+    #[cfg(feature = "scene-profile")]
+    {
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.missing_node =
+                profile.counts.visited - profile.counts.node_visibility_checks;
+            profile.counts.material_lookups += 1;
+        }
+        visibility_profile_checkpoint(&mut profile, &mut phase, 2);
+    }
     let Some(material) = assets.materials.get(material) else {
+        #[cfg(feature = "scene-profile")]
+        {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.counts.missing_material += 1;
+            }
+            visibility_profile_checkpoint(&mut profile, &mut phase, 0);
+        }
         return false;
     };
     let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
+        #[cfg(feature = "scene-profile")]
+        {
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.counts.wrong_material_type += 1;
+            }
+            visibility_profile_checkpoint(&mut profile, &mut phase, 0);
+        }
         return false;
     };
     let (instance, modes, flags) = {
@@ -2290,11 +2444,28 @@ fn publish_part(
     let contract = part_material_contract(source, gate, alpha);
     let markers = f32::from(contract.markers());
     let fade_marker = contract.uniforms.model_flags[1];
+    #[cfg(feature = "scene-profile")]
+    {
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.contract_builds += 1;
+            profile.counts.uniform_checks += 1;
+        }
+        visibility_profile_checkpoint(&mut profile, &mut phase, 0);
+    }
     if instance.w != instance_alpha || modes.x != markers || flags.y != fade_marker {
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.uniform_writes += 1;
+        }
         let mut uniforms = surface.uniforms_mut();
         uniforms.instance.w = instance_alpha;
         uniforms.modes.x = markers;
         uniforms.model_flags.y = fade_marker;
+    } else {
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.uniform_noops += 1;
+        }
     }
     let alpha_mode = match contract.alpha_lane {
         AlphaLane::Opaque => myth::resources::AlphaMode::Opaque,
@@ -2303,18 +2474,33 @@ fn publish_part(
     };
     let blend_state = contract.blend.gpu_state();
     let current_settings = surface.settings();
+    #[cfg(feature = "scene-profile")]
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.counts.settings_checks += 1;
+    }
     // An unchanged settings write still advances the publication revision and
     // invalidates other writers' exact-revision reuse. Read live state first.
     if current_settings.alpha_mode != alpha_mode
         || current_settings.blend_state != blend_state
         || current_settings.depth_write != contract.depth_write
     {
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.settings_writes += 1;
+        }
         let mut settings = surface.settings_mut();
         settings.alpha_mode = alpha_mode;
         settings.blend_state = blend_state;
         settings.depth_write = contract.depth_write;
+    } else {
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.counts.settings_noops += 1;
+        }
     }
     if !gate.visible {
+        #[cfg(feature = "scene-profile")]
+        visibility_profile_checkpoint(&mut profile, &mut phase, 1);
         return true;
     }
     // Animated materials have just published this frame's own RGB. Static
@@ -2340,9 +2526,20 @@ fn publish_part(
         let uniforms = surface.uniforms();
         uniforms.instance.truncate() != tint
             || interior.is_some_and(|value| uniforms.model_flags.z != value)
-            || gate.shade.is_some_and(|value| uniforms.sun_scale.x != value)
+            || gate
+                .shade
+                .is_some_and(|value| uniforms.sun_scale.x != value)
             || uniforms.source_tag != tag
     };
+    #[cfg(feature = "scene-profile")]
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.counts.uniform_checks += 1;
+        if changed {
+            profile.counts.uniform_writes += 1;
+        } else {
+            profile.counts.uniform_noops += 1;
+        }
+    }
     if changed {
         let mut uniforms = surface.uniforms_mut();
         uniforms.instance.x = tint.x;
@@ -2356,6 +2553,8 @@ fn publish_part(
         }
         uniforms.source_tag = tag;
     }
+    #[cfg(feature = "scene-profile")]
+    visibility_profile_checkpoint(&mut profile, &mut phase, 1);
     true
 }
 
@@ -2419,7 +2618,15 @@ mod body_colour_tests {
                 ..Default::default()
             };
             assert!(publish_part(
-                &mut scene, &assets, node, handle, &source, None, gate
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                None,
+                gate,
+                #[cfg(feature = "scene-profile")]
+                None,
             ));
             let tag = surface.source_tag();
             let mut uniforms =
@@ -2491,6 +2698,8 @@ mod body_colour_tests {
             &source,
             Some(&mut constant),
             gate,
+            #[cfg(feature = "scene-profile")]
+            None,
         ));
         assert_eq!(surface.instance().truncate(), rgb);
         assert_eq!(surface.instance().w, 0.8 * 0.75);
@@ -2505,6 +2714,8 @@ mod body_colour_tests {
                 &source,
                 Some(&mut constant),
                 gate,
+                #[cfg(feature = "scene-profile")]
+                None,
             ));
             assert_eq!(surface.instance().truncate(), tinted);
         }
@@ -2517,6 +2728,8 @@ mod body_colour_tests {
             &source,
             Some(&mut constant),
             gate,
+            #[cfg(feature = "scene-profile")]
+            None,
         ));
         assert_eq!(surface.instance().truncate(), rgb);
         assert_eq!(surface.tint(), Vec4::new(0.3, 0.7, 0.9, 1.));
@@ -2530,7 +2743,15 @@ mod body_colour_tests {
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         let mut gate = PartGate::default();
         assert!(publish_part(
-            &mut scene, &assets, node, handle, &source, None, gate
+            &mut scene,
+            &assets,
+            node,
+            handle,
+            &source,
+            None,
+            gate,
+            #[cfg(feature = "scene-profile")]
+            None,
         ));
         assert_eq!(surface.instance().truncate(), first);
         gate.body_tint = Some([128, 64, 255]);
@@ -2540,7 +2761,15 @@ mod body_colour_tests {
             // publication and supplies a fresh instance colour every frame.
             surface.set_instance(rgb.extend(0.8));
             assert!(publish_part(
-                &mut scene, &assets, node, handle, &source, None, gate
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                None,
+                gate,
+                #[cfg(feature = "scene-profile")]
+                None,
             ));
             assert_eq!(surface.instance().truncate(), rgb * tint);
         }
@@ -2548,7 +2777,15 @@ mod body_colour_tests {
         surface.set_instance(released.extend(0.8));
         gate.body_tint = None;
         assert!(publish_part(
-            &mut scene, &assets, node, handle, &source, None, gate
+            &mut scene,
+            &assets,
+            node,
+            handle,
+            &source,
+            None,
+            gate,
+            #[cfg(feature = "scene-profile")]
+            None,
         ));
         assert_eq!(surface.instance().truncate(), released);
         assert_eq!(surface.tint(), Vec4::new(0.3, 0.7, 0.9, 1.));
@@ -2565,18 +2802,67 @@ mod body_colour_tests {
             let material = assets.materials.get(handle).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
             surface.set_instance(Vec3::ONE.extend(0.5));
-            let mut gate = PartGate { placed: true, ..Default::default() };
-            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
-            assert!(!surface.settings().depth_write, "authored alpha is not distance fade: {blend:?}");
+            let mut gate = PartGate {
+                placed: true,
+                ..Default::default()
+            };
+            assert!(publish_part(
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                None,
+                gate,
+                #[cfg(feature = "scene-profile")]
+                None,
+            ));
+            assert!(
+                !surface.settings().depth_write,
+                "authored alpha is not distance fade: {blend:?}"
+            );
             gate.visible = false;
             gate.alpha = 0.5;
-            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
-            assert_eq!(surface.settings().depth_write, !menilla_assets::model_material::is_own_twin(&source));
+            assert!(publish_part(
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                None,
+                gate,
+                #[cfg(feature = "scene-profile")]
+                None,
+            ));
+            assert_eq!(
+                surface.settings().depth_write,
+                !menilla_assets::model_material::is_own_twin(&source)
+            );
             gate.steady_interior_prop = true;
-            assert!(publish_part(&mut scene,&assets,node,handle,&source,None,gate));
-            assert!(!surface.settings().depth_write, "steady furniture retains its source material");
+            assert!(publish_part(
+                &mut scene,
+                &assets,
+                node,
+                handle,
+                &source,
+                None,
+                gate,
+                #[cfg(feature = "scene-profile")]
+                None,
+            ));
+            assert!(
+                !surface.settings().depth_write,
+                "steady furniture retains its source material"
+            );
         }
-        for authored in [None, Some(0.), Some(0.5)] {
+        for (authored, rigged, kind, equipment) in [
+            (None, false, ModelAnimationKind::Unit, false),
+            (Some(0.), false, ModelAnimationKind::Unit, false),
+            (Some(0.5), false, ModelAnimationKind::Unit, false),
+            (None, true, ModelAnimationKind::PlacedDoodad, false),
+            (None, true, ModelAnimationKind::Unit, false),
+            (None, true, ModelAnimationKind::PlacedDoodad, true),
+        ] {
             let assets = AssetServer::new();
             let mut scene = Scene::new();
             let camera = scene.add_camera(Camera::new_perspective(45., 1., 0.1));
@@ -2599,7 +2885,7 @@ mod body_colour_tests {
                 }),
                 ..Default::default()
             };
-            let decoded = menilla_assets::DecodedModel {
+            let mut decoded = menilla_assets::DecodedModel {
                 meshes: vec![source],
                 textures: Default::default(),
                 bones: vec![],
@@ -2608,7 +2894,57 @@ mod body_colour_tests {
                 source_rig: None,
                 metadata: serde_json::json!({}),
             };
-            let model = menilla_assets::publish_decoded_model(&assets, &decoded, None).unwrap();
+            if rigged {
+                decoded.meshes[0].joints = vec![[0; 4]; 3];
+                decoded.meshes[0].weights = vec![[1., 0., 0., 0.]; 3];
+                decoded.bones.push(menilla_assets::DecodedBone {
+                    name: "m2_bone_0".into(),
+                    parent: None,
+                    translation: Vec3::ZERO,
+                    inverse_bind: Mat4::IDENTITY,
+                    billboard: None,
+                    parent_arm: None,
+                });
+                let skeleton = benilla_formats::Skeleton {
+                    bones: vec![benilla_formats::SkeletonBone {
+                        parent: -1,
+                        pivot: [0.; 3],
+                        key_bone: -1,
+                        billboard: None,
+                        parent_arm: None,
+                    }],
+                };
+                let globals = [benilla_formats::GlobalSeqBone {
+                    bone: 0,
+                    translation: Some(benilla_formats::GlobalSeqChannel {
+                        period_ms: 2000,
+                        keys: vec![(0, [0.; 3]), (2000, [2., 0., 0.])],
+                    }),
+                    rotation: None,
+                    scale: None,
+                }];
+                menilla_assets::set_model_source_rig(
+                    &mut decoded,
+                    menilla_assets::ModelRig {
+                        skeleton: &skeleton,
+                        globals: &globals,
+                        animations: vec![],
+                    },
+                )
+                .unwrap();
+            }
+            if equipment {
+                decoded.metadata["appearance"] = serde_json::json!({
+                    "attachments":[{"mesh_start":0,"mesh_count":1}],
+                });
+            }
+            let lighting = SourceLightPublisher::new();
+            let model = menilla_assets::publish_decoded_model(
+                &assets,
+                &decoded,
+                rigged.then(|| lighting.bindings()),
+            )
+            .unwrap();
             let prefab = assets.prefabs.get(model.handle).unwrap();
             let root = scene.instantiate(prefab.as_ref());
             let clock = menilla_assets::SharedSceneClock::default();
@@ -2621,7 +2957,7 @@ mod body_colour_tests {
                     root,
                     camera,
                     clock.clone(),
-                    ModelAnimationKind::Unit,
+                    kind,
                     admission.clone(),
                 )
                 .unwrap();
@@ -2629,6 +2965,13 @@ mod body_colour_tests {
             rooms
                 .bind_model(&mut scene, &assets, root, &model, None, None)
                 .unwrap();
+            if rigged {
+                assert!(model.has_rig && !model.has_material_animation());
+                assert_eq!(
+                    rooms.bindings[0].parts[0].constant.is_some(),
+                    kind == ModelAnimationKind::PlacedDoodad && !equipment
+                );
+            }
             let live_gate = PartGate {
                 body_alpha: Some(0.4),
                 body_tint: Some([128, 64, 255]),
@@ -2646,7 +2989,9 @@ mod body_colour_tests {
                         part.material,
                         &part.source,
                         part.constant.as_mut(),
-                        gate
+                        gate,
+                        #[cfg(feature = "scene-profile")]
+                        None,
                     ));
                 }
             };
@@ -2655,6 +3000,77 @@ mod body_colour_tests {
             let node = part.node;
             let material = assets.materials.get(part.material).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+            if rigged && kind == ModelAnimationKind::PlacedDoodad && !equipment {
+                let steady = PartGate {
+                    placed: true,
+                    body_alpha: None,
+                    body_tint: None,
+                    ..live_gate
+                };
+                publish_constant(&mut scene, &mut rooms, steady);
+                assert_eq!(surface.instance().w, 1.);
+                assert_eq!(
+                    surface.settings().alpha_mode,
+                    myth::resources::AlphaMode::Opaque
+                );
+                publish_constant(
+                    &mut scene,
+                    &mut rooms,
+                    PartGate {
+                        alpha: 0.5,
+                        ..steady
+                    },
+                );
+                assert_eq!(surface.instance().w, 0.5);
+                assert_eq!(
+                    surface.settings().alpha_mode,
+                    myth::resources::AlphaMode::Blend
+                );
+                publish_constant(&mut scene, &mut rooms, steady);
+                assert_eq!(surface.instance().w, 1.);
+                assert_eq!(
+                    surface.settings().alpha_mode,
+                    myth::resources::AlphaMode::Opaque
+                );
+                publish_constant(&mut scene, &mut rooms, live_gate);
+                assert!(menilla_assets::set_source_highlight_nodes(
+                    &scene,
+                    &[(root, true)].into()
+                ));
+                assert_ne!(surface.source_tag() & 0x8000_0000, 0);
+                scene.update(&Input::default(), 0.);
+                assert_ne!(
+                    surface.source_tag() & 0x8000_0000,
+                    0,
+                    "the disabled material producer must preserve the external highlight writer"
+                );
+                assert!(menilla_assets::set_source_highlight_nodes(
+                    &scene,
+                    &[(root, false)].into()
+                ));
+                assert_eq!(surface.source_tag() & 0x8000_0000, 0);
+                scene.edit_node(node).set_visible(false);
+                publish_constant(&mut scene, &mut rooms, live_gate);
+                assert!(
+                    scene.node(node).unwrap().visible,
+                    "the constant publisher must recover an externally hidden rigged leaf"
+                );
+            }
+            if equipment {
+                let visibility = menilla_assets::equipment_visibility(&scene, root).unwrap();
+                visibility.publish([(node, false)]);
+                scene.update(&Input::default(), 0.);
+                assert!(
+                    !scene.node(node).unwrap().visible,
+                    "placed actors with equipment must keep consuming the real equipment gate"
+                );
+                visibility.publish([(node, true)]);
+                scene.update(&Input::default(), 0.);
+                assert!(
+                    scene.node(node).unwrap().visible,
+                    "equipment readmission must not latch onto its previous hidden leaf"
+                );
+            }
             let initial =
                 menilla_assets::source_auras::quantized_alpha(authored.unwrap_or(1.) * 0.4);
             assert_eq!(surface.instance().w, initial);
@@ -2701,6 +3117,20 @@ mod body_colour_tests {
                 };
                 rooms.bindings[0].gate.0.write()[0] = gate;
                 scene.update(&Input::default(), 0.);
+                if rigged {
+                    let bone = scene
+                        .nodes
+                        .iter()
+                        .find_map(|(node, _)| {
+                            (scene.name(node) == Some("m2_bone_0")).then_some(node)
+                        })
+                        .unwrap();
+                    assert!(
+                        Vec3::from(scene.world_transform(bone).unwrap().translation)
+                            .abs_diff_eq(Vec3::new(0., 0., -1.), 1e-5),
+                        "material publication must not park the real source global-bone pose during fade"
+                    );
+                }
                 publish_constant(&mut scene, &mut rooms, gate);
                 assert_eq!(
                     surface.instance().w,

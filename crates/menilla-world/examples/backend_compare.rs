@@ -451,6 +451,8 @@ mod native {
         frames: usize,
         timings: BTreeMap<String, Vec<f64>>,
         callback_samples: Vec<Value>,
+        #[cfg(feature = "scene-profile")]
+        skeleton_samples: Vec<Value>,
         last_scene: Value,
         last_model_counts: Value,
     }
@@ -475,6 +477,9 @@ mod native {
                     if sample["behavior_classes_sampled"] == true {
                         self.callback_samples.push(sample.clone());
                     }
+                    self.skeleton_samples.push(json!({
+                        "update_serial":sample["update_serial"],"skeletons":sample["skeletons"]
+                    }));
                     self.last_scene = sample;
                 }
             }
@@ -549,6 +554,11 @@ mod native {
                 "scope":"Fine diagnostic run only; observer serialization and compiled scene timers perturb wall/CPU results. Scene sections include callbacks; sparse callback classes exclude scheduler matrix refreshes and must not be added to section totals. Exactly one Engine update precedes each sampled render; callback classes sample every120 updates. Do not compare these frame timings with primary builds without scene-profile and fine-profile flags."});
             #[cfg(feature = "scene-profile")]
             {
+                report["skeleton_samples"] = json!(self.skeleton_samples);
+                report["raw_scene_milliseconds"] = json!(self.timings.iter()
+                    .filter(|(name,_)|name.starts_with("scene/"))
+                    .collect::<BTreeMap<_,_>>());
+                report["publication_timing_contract"] = json!("Material/visibility child timers are sparse callback-frame observations nested inside their matching callback class. Skeleton child spans nest in the skeletons section. Never add children or sparse callback samples to parent or ordinary frame totals. Raw Scene samples retain all600 updates; no per-joint clocks are added.");
                 report["legacy_model_phase_timings_available"] =
                     json!(self.world && !self.classification);
                 report["classification"] = json!({
@@ -777,6 +787,8 @@ mod native {
                         frames: 0,
                         timings: BTreeMap::new(),
                         callback_samples: Vec::new(),
+                        #[cfg(feature = "scene-profile")]
+                        skeleton_samples: Vec::new(),
                         last_scene: Value::Null,
                         last_model_counts: Value::Null,
                     })

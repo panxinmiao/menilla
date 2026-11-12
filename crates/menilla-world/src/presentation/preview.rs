@@ -72,13 +72,27 @@ pub fn scene_profile_snapshot(scene: &Scene, update_serial: u64) -> serde_json::
         return json!({"scene_id":scene.id(),"update_serial":update_serial,"sections_ms":null,
             "behavior_classes_sampled":false,"callback_classes":[]});
     };
-    json!({"scene_id":scene.id(),"update_serial":update_serial,
+    let mut snapshot = json!({"scene_id":scene.id(),"update_serial":update_serial,
         "behavior_instances":sample.behavior_instances,
         "sections_ms":SceneUpdateTimings::SECTION_NAMES.into_iter().zip(sample.elapsed_ns)
             .map(|(name,ns)|(name,ns as f64 / 1_000_000.)).collect::<std::collections::BTreeMap<_,_>>(),
         "behavior_classes_sampled":sample.behavior_classes_sampled,
         "callback_classes":sample.behavior_classes.into_iter().filter(|c|c.calls!=0).map(|c|
-            json!({"name":c.name,"calls":c.calls,"milliseconds":c.elapsed_ns as f64 / 1_000_000.})).collect::<Vec<_>>()})
+            json!({"name":c.name,"calls":c.calls,"milliseconds":c.elapsed_ns as f64 / 1_000_000.})).collect::<Vec<_>>()});
+    let skeletons = sample.skeletons;
+    snapshot["skeletons"] = json!({
+        "collect_dedup_ns":skeletons.collect_dedup_ns,"compute_ns":skeletons.compute_ns,
+        "bindings_scanned":skeletons.bindings_scanned,"unique_skeletons":skeletons.unique_skeletons,
+        "joints_checked":skeletons.joints_checked,"palettes_changed":skeletons.palettes_changed,
+        "scope":"Two child CPU spans and work counters of this simulation update's skeletons section; render-only flushes do not replace them."
+    });
+    if sample.behavior_classes_sampled {
+        snapshot["material_publication"] =
+            menilla_assets::material_publication_profile_snapshot(scene);
+        snapshot["visibility_publication"] =
+            crate::interior::visibility_publication_profile_snapshot(scene);
+    }
+    snapshot
 }
 
 const PREVIEW_ASPECT: f32 = 832. / 640.;

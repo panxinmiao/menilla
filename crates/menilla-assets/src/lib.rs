@@ -10,6 +10,8 @@ pub mod environment_extract;
 pub mod material_animation;
 mod model;
 mod model_runtime;
+#[cfg(feature = "scene-profile")]
+pub use model_runtime::material_publication_profile_snapshot;
 pub mod portrait;
 pub mod scene;
 pub mod source_attachments;
@@ -21,9 +23,10 @@ pub mod source_wmo_fog;
 pub mod source_wmo_portal;
 pub mod source_world_lights;
 pub use model_runtime::{
-    arm_source_despawn_nodes, equipment_visibility, set_source_highlight_nodes,
-    source_despawn_constant_alphas, source_teardown_fade_alpha, EquipmentVisibility,
-    InstanceAdmission, SharedSceneClock, material_animation_snapshots, MaterialAnimationSnapshot,
+    EquipmentVisibility, InstanceAdmission, MaterialAnimationSnapshot, SharedSceneClock,
+    arm_source_despawn_nodes, equipment_visibility, material_animation_snapshots,
+    placed_model_constant_publication, set_source_highlight_nodes, source_despawn_constant_alphas,
+    source_teardown_fade_alpha,
 };
 pub mod model_lighting;
 pub mod model_material;

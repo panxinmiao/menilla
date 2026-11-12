@@ -404,7 +404,13 @@ impl PublishedModel {
         let animated_materials = batches.iter().any(|batch| batch.animation.animated());
         // The world publisher owns constant alpha and visibility for this lane.
         // Keep the disabled node-owned behavior as the exact material lease owner.
-        if !publish_pipeline && !self.has_rig && !animated_materials {
+        if room_owns_constant_materials(
+            kind,
+            publish_pipeline,
+            self.has_rig,
+            animated_materials,
+            self.equipment_attachments.is_empty(),
+        ) {
             for batch in &batches {
                 if let Some(material) = assets.materials.get(batch.own) {
                     if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
@@ -413,6 +419,8 @@ impl PublishedModel {
                             &batch.steady_contract,
                             batch.animation.current(),
                             false,
+                            #[cfg(feature = "scene-profile")]
+                            None,
                         );
                     }
                 }
@@ -425,6 +433,7 @@ impl PublishedModel {
                 host,
                 assets: assets.clone(),
                 root,
+                kind,
                 clock,
                 batches,
                 animated_materials,
@@ -432,6 +441,8 @@ impl PublishedModel {
                 publish_pipeline,
                 despawn: None,
                 equipment: Default::default(),
+                #[cfg(feature = "scene-profile")]
+                publication_profile: None,
             },
         )?;
         crate::billboard::attach_with_admission(scene, root, camera, pose_admission)?;
@@ -451,6 +462,7 @@ struct InstanceMaterials {
     host: PublishedModel,
     assets: AssetServer,
     root: NodeHandle,
+    kind: ModelAnimationKind,
     clock: SharedSceneClock,
     batches: Vec<BoundMaterial>,
     animated_materials: bool,
@@ -458,6 +470,122 @@ struct InstanceMaterials {
     publish_pipeline: bool,
     despawn: Option<DespawnMaterials>,
     equipment: EquipmentVisibility,
+    #[cfg(feature = "scene-profile")]
+    publication_profile: Option<MaterialPublicationProfile>,
+}
+
+// Bone pose and material-track registration are independent source consumers.
+// Only the deferred placed-model route gains the rigged constant-material lane.
+fn room_owns_constant_materials(
+    kind: ModelAnimationKind,
+    publish_pipeline: bool,
+    has_rig: bool,
+    animated_materials: bool,
+    no_equipment_attachments: bool,
+) -> bool {
+    !publish_pipeline
+        && !animated_materials
+        && (!has_rig
+            || (matches!(kind, ModelAnimationKind::PlacedDoodad) && no_equipment_attachments))
+}
+
+/// The actual deferred placed-model lease's publication authority, queried at
+/// binding/redress only. Other routes retain their existing caller policy.
+pub fn placed_model_constant_publication(scene: &Scene, root: NodeHandle) -> Option<bool> {
+    let id = format!("menilla-material-clocks-{root:?}");
+    let entry = scene
+        .behavior_instances()
+        .rev()
+        .find(|entry| entry.metadata().id == id)?;
+    let live = (entry.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()?;
+    (live.root == root
+        && matches!(live.kind, ModelAnimationKind::PlacedDoodad)
+        && !live.publish_pipeline)
+        .then(|| {
+            room_owns_constant_materials(
+                live.kind,
+                live.publish_pipeline,
+                live.host.has_rig,
+                live.animated_materials,
+                live.host.equipment_attachments.is_empty(),
+            )
+        })
+}
+
+#[cfg(feature = "scene-profile")]
+#[derive(Default)]
+struct MaterialPublicationProfile {
+    times: [u64; 4],
+    counts: MaterialPublicationCounts,
+}
+
+#[cfg(feature = "scene-profile")]
+#[derive(Default, serde::Serialize)]
+struct MaterialPublicationCounts {
+    instances_with_rig: u64,
+    instances_with_animated_materials: u64,
+    visited: u64,
+    animated_batches: u64,
+    admitted: u64,
+    hidden: u64,
+    material_lookups: u64,
+    missing_material: u64,
+    wrong_material_type: u64,
+    missing_node: u64,
+    node_visibility_checks: u64,
+    node_visibility_writes: u64,
+    node_visibility_noops: u64,
+    #[serde(flatten)]
+    writes: crate::model::MaterialWriteCounts,
+}
+
+#[cfg(feature = "scene-profile")]
+fn material_profile_elapsed(
+    profile: &mut Option<MaterialPublicationProfile>,
+    started: Option<web_time::Instant>,
+    index: usize,
+) {
+    if let (Some(profile), Some(started)) = (profile.as_mut(), started) {
+        profile.times[index] += started.elapsed().as_nanos() as u64;
+    }
+}
+
+/// Call only for a completed update whose callback classes were sampled.
+/// Disabled lease owners are excluded; these spans nest inside their callback.
+#[cfg(feature = "scene-profile")]
+pub fn material_publication_profile_snapshot(scene: &Scene) -> serde_json::Value {
+    let mut times = [0u64; 4];
+    let mut counts = BTreeMap::<String, u64>::new();
+    let mut enabled = 0u64;
+    let mut sampled = 0u64;
+    for entry in scene
+        .behavior_instances()
+        .filter(|entry| entry.metadata().enabled)
+    {
+        let Some(live) = (entry.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()
+        else {
+            continue;
+        };
+        enabled += 1;
+        let Some(profile) = &live.publication_profile else {
+            continue;
+        };
+        sampled += 1;
+        for (sum, value) in times.iter_mut().zip(profile.times) {
+            *sum += value;
+        }
+        for (name, value) in serde_json::to_value(&profile.counts)
+            .expect("profile counts")
+            .as_object()
+            .expect("profile counts object")
+        {
+            *counts.entry(name.clone()).or_default() += value.as_u64().expect("profile count");
+        }
+    }
+    serde_json::json!({"schema":1,"enabled_instances":enabled,"sampled_instances":sampled,
+        "timings_ns":{"host_admission":times[0],"sample":times[1],"material_publication":times[2],"node_visibility":times[3]},
+        "counts":counts,
+        "scope":"Only the existing Scene callback sampling frame. Spans nest inside InstanceMaterials callback time and are not additive with it. Host/admission includes locks and per-batch admission/fade resolution; sample excludes its nested publication closure. Admitted means worklist/equipment admission, hidden means this callback local leaf verdict, not inherited/view culling. Uniform/settings writes count actual mutation transactions, noops count completed unchanged comparisons; missing targets are separate."})
 }
 #[derive(Clone, Debug, Default)]
 pub struct EquipmentVisibility(Arc<parking_lot::RwLock<HashMap<NodeHandle, bool>>>);
@@ -534,9 +662,13 @@ pub fn arm_source_despawn_nodes(
                 DespawnMaterials {
                     started: now,
                     from,
-                    room_owned: !live.publish_pipeline
-                        && !live.host.has_rig
-                        && !live.batches.iter().any(|batch| batch.animation.animated()),
+                    room_owned: room_owns_constant_materials(
+                        live.kind,
+                        live.publish_pipeline,
+                        live.host.has_rig,
+                        live.batches.iter().any(|batch| batch.animation.animated()),
+                        live.host.equipment_attachments.is_empty(),
+                    ),
                 },
             ));
         }
@@ -681,6 +813,18 @@ impl InstanceMaterials {
 }
 impl SceneLogic for InstanceMaterials {
     fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
+        #[cfg(feature = "scene-profile")]
+        let mut profile = context
+            .scene()
+            .behavior_bench_sampling_active()
+            .then(MaterialPublicationProfile::default);
+        #[cfg(feature = "scene-profile")]
+        let phase = profile.as_ref().map(|_| web_time::Instant::now());
+        #[cfg(feature = "scene-profile")]
+        if let Some(profile) = profile.as_mut() {
+            profile.counts.instances_with_rig += u64::from(self.host.has_rig);
+            profile.counts.instances_with_animated_materials += u64::from(self.animated_materials);
+        }
         let seconds = self.clock.get();
         let frame = if self.animated_materials {
             self.host_frame(context.scene(), seconds)
@@ -692,7 +836,11 @@ impl SceneLogic for InstanceMaterials {
         };
         let admission = self.admission.as_ref().map(|a| a.0.read());
         let equipment = self.equipment.0.read();
+        #[cfg(feature = "scene-profile")]
+        material_profile_elapsed(&mut profile, phase, 0);
         for batch in &mut self.batches {
+            #[cfg(feature = "scene-profile")]
+            let phase = profile.as_ref().map(|_| web_time::Instant::now());
             let own = batch.own;
             let contract = &batch.steady_contract;
             let admitted = admission
@@ -708,6 +856,17 @@ impl SceneLogic for InstanceMaterials {
                     })
                     .flatten()
             });
+            #[cfg(feature = "scene-profile")]
+            {
+                if let Some(profile) = profile.as_mut() {
+                    profile.counts.visited += 1;
+                    profile.counts.animated_batches += u64::from(batch.animation.animated());
+                    profile.counts.admitted += u64::from(admitted);
+                }
+                material_profile_elapsed(&mut profile, phase, 0);
+            }
+            #[cfg(feature = "scene-profile")]
+            let sample_phase = profile.as_ref().map(|_| web_time::Instant::now());
             let (visible, alpha) = sample_and_publish_material_with_fade(
                 &mut batch.animation,
                 seconds,
@@ -716,6 +875,14 @@ impl SceneLogic for InstanceMaterials {
                 admitted,
                 fade,
                 |sample| {
+                    #[cfg(feature = "scene-profile")]
+                    material_profile_elapsed(&mut profile, sample_phase, 1);
+                    #[cfg(feature = "scene-profile")]
+                    let phase = profile.as_ref().map(|_| web_time::Instant::now());
+                    #[cfg(feature = "scene-profile")]
+                    if let Some(profile) = profile.as_mut() {
+                        profile.counts.material_lookups += 1;
+                    }
                     if let Some(material) = self.assets.materials.get(own) {
                         if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
                             apply_sample_with_pipeline(
@@ -723,35 +890,106 @@ impl SceneLogic for InstanceMaterials {
                                 contract,
                                 sample,
                                 self.publish_pipeline,
+                                #[cfg(feature = "scene-profile")]
+                                profile.as_mut().map(|profile| &mut profile.counts.writes),
                             );
+                        } else {
+                            #[cfg(feature = "scene-profile")]
+                            if let Some(profile) = profile.as_mut() {
+                                profile.counts.wrong_material_type += 1;
+                            }
+                        }
+                    } else {
+                        #[cfg(feature = "scene-profile")]
+                        if let Some(profile) = profile.as_mut() {
+                            profile.counts.missing_material += 1;
                         }
                     }
+                    #[cfg(feature = "scene-profile")]
+                    material_profile_elapsed(&mut profile, phase, 2);
                 },
             );
+            #[cfg(feature = "scene-profile")]
             if !admitted {
+                material_profile_elapsed(&mut profile, sample_phase, 1);
+            }
+            if !admitted {
+                #[cfg(feature = "scene-profile")]
+                let phase = profile.as_ref().map(|_| web_time::Instant::now());
                 // Source keeps its CPU MeshTag alpha current even when the
                 // material is not extracted for a view. Despawn captures this
                 // lane; UV/tint publication still waits for admission.
+                #[cfg(feature = "scene-profile")]
+                if let Some(profile) = profile.as_mut() {
+                    profile.counts.material_lookups += 1;
+                }
                 if let Some(material) = self.assets.materials.get(own) {
                     if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
                         let mut instance = surface.instance();
+                        #[cfg(feature = "scene-profile")]
+                        if let Some(profile) = profile.as_mut() {
+                            profile.counts.writes.uniform_checks += 1;
+                        }
                         if instance.w.to_bits() != alpha.to_bits() {
+                            #[cfg(feature = "scene-profile")]
+                            if let Some(profile) = profile.as_mut() {
+                                profile.counts.writes.uniform_writes += 1;
+                            }
                             instance.w = alpha;
                             surface.set_instance(instance);
+                        } else {
+                            #[cfg(feature = "scene-profile")]
+                            if let Some(profile) = profile.as_mut() {
+                                profile.counts.writes.uniform_noops += 1;
+                            }
+                        }
+                    } else {
+                        #[cfg(feature = "scene-profile")]
+                        if let Some(profile) = profile.as_mut() {
+                            profile.counts.wrong_material_type += 1;
                         }
                     }
+                } else {
+                    #[cfg(feature = "scene-profile")]
+                    if let Some(profile) = profile.as_mut() {
+                        profile.counts.missing_material += 1;
+                    }
                 }
+                #[cfg(feature = "scene-profile")]
+                material_profile_elapsed(&mut profile, phase, 2);
             }
-            if context
-                .scene()
-                .node(batch.node)
-                .is_some_and(|node| node.visible != visible)
-            {
+            #[cfg(feature = "scene-profile")]
+            let phase = profile.as_ref().map(|_| web_time::Instant::now());
+            #[cfg(feature = "scene-profile")]
+            if let Some(profile) = profile.as_mut() {
+                profile.counts.hidden += u64::from(!visible);
+            }
+            if context.scene().node(batch.node).is_some_and(|node| {
+                #[cfg(feature = "scene-profile")]
+                if let Some(profile) = profile.as_mut() {
+                    profile.counts.node_visibility_checks += 1;
+                    profile.counts.node_visibility_writes += u64::from(node.visible != visible);
+                    profile.counts.node_visibility_noops += u64::from(node.visible == visible);
+                }
+                node.visible != visible
+            }) {
                 context
                     .scene_mut()
                     .edit_node(batch.node)
                     .set_visible(visible);
             }
+            #[cfg(feature = "scene-profile")]
+            {
+                if let Some(profile) = profile.as_mut() {
+                    profile.counts.missing_node =
+                        profile.counts.visited - profile.counts.node_visibility_checks;
+                }
+                material_profile_elapsed(&mut profile, phase, 3);
+            }
+        }
+        #[cfg(feature = "scene-profile")]
+        {
+            self.publication_profile = profile;
         }
         Ok(())
     }
