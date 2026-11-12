@@ -325,6 +325,7 @@ mod native {
                         .collect::<BTreeMap<_,_>>()});
                 let mut preparation_counters: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
                 let mut extract_details: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                let mut extract_skin_scans = Vec::with_capacity(valid.len());
                 let mut preparation_raw = Vec::with_capacity(valid.len());
                 for rdg in &valid {
                     let children: BTreeMap<_, _> = rdg.extract_detail_elapsed_ns().collect();
@@ -333,6 +334,12 @@ mod native {
                             <= rdg.phase_elapsed_ns(RdgFramePhase::Extract),
                         "Extract child intervals exceed their own completed Extract phase"
                     );
+                    let skin_scan_ns = rdg.skin_bounds_dependency_scan_elapsed_ns();
+                    ensure!(
+                        skin_scan_ns <= children["journal_expand_skin_bounds"],
+                        "Skin-bound dependency scan exceeds its own completed journal/skin child"
+                    );
+                    extract_skin_scans.push(skin_scan_ns as f64 / 1_000_000.);
                     let counts: BTreeMap<_, _> = rdg.preparation_counters().collect();
                     for (&name, &ns) in &children {
                         extract_details
@@ -348,17 +355,20 @@ mod native {
                     }
                     preparation_raw.push(json!({
                         "renderer_frame":rdg.renderer_frame(),"extract_parent_ns":rdg.phase_elapsed_ns(RdgFramePhase::Extract),
-                        "extract_detail_ns":children,"counts":counts
+                        "extract_detail_ns":children,"counts":counts,
+                        "nested_extract_ns":{"skin_bounds_dependency_scan":skin_scan_ns}
                     }));
                 }
                 report["preparation"] = json!({
                     "compiled":true,"valid_submitted_frames":valid.len(),
                     "extract_detail_milliseconds":extract_details.iter().map(|(key, values)|
                         (*key,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
+                    "nested_extract_milliseconds":{"skin_bounds_dependency_scan":
+                        distribution(extract_skin_scans.iter().copied())},
                     "counters":preparation_counters.iter().map(|(key, values)|
                         (*key,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
                     "samples":preparation_raw,
-                    "scope":"Per-attempt counters from existing Extract and unique/live MaterialPlan loops; five disjoint CPU child intervals nest inside Extract. No per-resource clocks or additional resource traversal. Material recipe kinds count successful captures; resource_builder_capture_calls counts recipe-discovery ResourceBuilder construction, including failed capture attempts, and excludes later borrowed GPU builder reconstruction. Existing/rebuild/unavailable count prepared candidate kinds before publication; candidate_rejected counts final rejected candidates. uniform_page_uploads/bytes count actual primary material uniform-page Queue writes inside MaterialPlan only, excluding private/shared-buffer, texture and later pass uploads. Pool totals are reduced to this attempt's material-preparation interval. All serialization and parent-bound checks occur outside the timed render."
+                    "scope":"Per-attempt counters from existing Extract and unique/live MaterialPlan loops; five disjoint CPU child intervals nest inside Extract. The skin_bounds_dependency_scan interval is nested inside journal_expand_skin_bounds and is never added to the five-child sum; skipped or empty scans remain zero. One clock pair surrounds the existing nonempty skin loop, including its profile counters. No per-resource clocks or additional resource traversal. Material recipe kinds count successful captures; resource_builder_capture_calls counts recipe-discovery ResourceBuilder construction, including failed capture attempts, and excludes later borrowed GPU builder reconstruction. Existing/rebuild/unavailable count prepared candidate kinds before publication; candidate_rejected counts final rejected candidates. uniform_page_uploads/bytes count actual primary material uniform-page Queue writes inside MaterialPlan only, excluding private/shared-buffer, texture and later pass uploads. Pool totals are reduced to this attempt's material-preparation interval. All serialization and parent-bound checks occur outside the timed render."
                 });
                 let expected: BTreeSet<_> = if self.gpu_supported && self.gpu_interval > 0 {
                     frame_ids

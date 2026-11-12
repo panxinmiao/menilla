@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "12e15527c729ca10f0034e36deda9a048a426f9f",
-  "engine_revision_scope": "Generic rdg_bench_support-gated render preparation counters/timers and two existing test-input corrections; no production runtime optimization, WoW-specific policy, new cache, multithreading or pipeline. Default Native remains P34.",
+  "engine_revision": "79fff7ca8b80307238a2389f1a0e01b9666e1836",
+  "engine_revision_scope": "Trusted NodeHandle mesh/mixer sparse stores reuse the existing FxBuildHasher; two measured side-effect-free read getters allow cross-crate inlining. One feature-gated nested skin scan timer reports discovery cost. No WoW policy, new dependency, cache/index, multithreading or pipeline.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
