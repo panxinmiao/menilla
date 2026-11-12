@@ -323,6 +323,43 @@ mod native {
                     "detail_milliseconds":RdgDetailPhase::ALL.iter().map(|phase| (format!("{phase:?}"),
                         distribution(valid.iter().map(|rdg|rdg.detail_elapsed_ns(*phase) as f64/1_000_000.))))
                         .collect::<BTreeMap<_,_>>()});
+                let mut preparation_counters: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                let mut extract_details: BTreeMap<&str, Vec<f64>> = BTreeMap::new();
+                let mut preparation_raw = Vec::with_capacity(valid.len());
+                for rdg in &valid {
+                    let children: BTreeMap<_, _> = rdg.extract_detail_elapsed_ns().collect();
+                    ensure!(
+                        children.values().sum::<u64>()
+                            <= rdg.phase_elapsed_ns(RdgFramePhase::Extract),
+                        "Extract child intervals exceed their own completed Extract phase"
+                    );
+                    let counts: BTreeMap<_, _> = rdg.preparation_counters().collect();
+                    for (&name, &ns) in &children {
+                        extract_details
+                            .entry(name)
+                            .or_default()
+                            .push(ns as f64 / 1_000_000.);
+                    }
+                    for (&name, &count) in &counts {
+                        preparation_counters
+                            .entry(name)
+                            .or_default()
+                            .push(count as f64);
+                    }
+                    preparation_raw.push(json!({
+                        "renderer_frame":rdg.renderer_frame(),"extract_parent_ns":rdg.phase_elapsed_ns(RdgFramePhase::Extract),
+                        "extract_detail_ns":children,"counts":counts
+                    }));
+                }
+                report["preparation"] = json!({
+                    "compiled":true,"valid_submitted_frames":valid.len(),
+                    "extract_detail_milliseconds":extract_details.iter().map(|(key, values)|
+                        (*key,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
+                    "counters":preparation_counters.iter().map(|(key, values)|
+                        (*key,distribution(values.iter().copied()))).collect::<BTreeMap<_,_>>(),
+                    "samples":preparation_raw,
+                    "scope":"Per-attempt counters from existing Extract and unique/live MaterialPlan loops; five disjoint CPU child intervals nest inside Extract. No per-resource clocks or additional resource traversal. Material recipe kinds count successful captures; resource_builder_capture_calls counts recipe-discovery ResourceBuilder construction, including failed capture attempts, and excludes later borrowed GPU builder reconstruction. Existing/rebuild/unavailable count prepared candidate kinds before publication; candidate_rejected counts final rejected candidates. uniform_page_uploads/bytes count actual primary material uniform-page Queue writes inside MaterialPlan only, excluding private/shared-buffer, texture and later pass uploads. Pool totals are reduced to this attempt's material-preparation interval. All serialization and parent-bound checks occur outside the timed render."
+                });
                 let expected: BTreeSet<_> = if self.gpu_supported && self.gpu_interval > 0 {
                     frame_ids
                         .iter()
@@ -524,6 +561,17 @@ mod native {
                             ("geometry_changes", profile.classification_geometry_changes),
                             ("entities", profile.classification_entities),
                             ("distance_fades", profile.classification_fades),
+                            ("fade_radius_le7", profile.classification_fade_radius_le7),
+                            ("fade_radius_gt7", profile.classification_fade_radius_gt7),
+                            (
+                                "fade_radius_nonfinite",
+                                profile.classification_fade_radius_nonfinite,
+                            ),
+                            (
+                                "no_authored_bounds",
+                                profile.classification_no_authored_bounds,
+                            ),
+                            ("pure_static_rows", profile.classification_pure_static_rows),
                             ("props", profile.classification_props),
                             ("nonentity_ground", profile.classification_ground),
                             (
@@ -555,9 +603,11 @@ mod native {
             #[cfg(feature = "scene-profile")]
             {
                 report["skeleton_samples"] = json!(self.skeleton_samples);
-                report["raw_scene_milliseconds"] = json!(self.timings.iter()
-                    .filter(|(name,_)|name.starts_with("scene/"))
-                    .collect::<BTreeMap<_,_>>());
+                report["raw_scene_milliseconds"] = json!(self
+                    .timings
+                    .iter()
+                    .filter(|(name, _)| name.starts_with("scene/"))
+                    .collect::<BTreeMap<_, _>>());
                 report["publication_timing_contract"] = json!("Material/visibility child timers are sparse callback-frame observations nested inside their matching callback class. Skeleton child spans nest in the skeletons section. Never add children or sparse callback samples to parent or ordinary frame totals. Raw Scene samples retain all600 updates; no per-joint clocks are added.");
                 report["legacy_model_phase_timings_available"] =
                     json!(self.world && !self.classification);
@@ -822,7 +872,10 @@ mod native {
                     self.cpu_end = process_cpu();
                     let generations = self.sample_lifecycle_generation.as_mut().unwrap();
                     generations[1] = engine.lifecycle_generation().get();
-                    assert_eq!(generations[0], generations[1], "lifecycle changed inside CPU sample window");
+                    assert_eq!(
+                        generations[0], generations[1],
+                        "lifecycle changed inside CPU sample window"
+                    );
                     assert_eq!(engine.lifecycle_state(), AppLifecycleState::Active);
                     self.sample_source_seconds.as_mut().unwrap()[1] = self.source_seconds;
                     self.capture = Some(engine.request_frame_readback().expect("final capture"));

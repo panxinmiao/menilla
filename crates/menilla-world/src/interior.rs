@@ -70,6 +70,20 @@ pub struct ModelPublicationProfile {
     pub classification_entities: u64,
     #[cfg(feature = "scene-profile")]
     pub classification_fades: u64,
+    /// Ordered comparisons in sampled distance-fade branches. `gt7` includes
+    /// positive infinity; `nonfinite` overlaps these bins rather than summing
+    /// with them. A NaN radius belongs only to `nonfinite`.
+    #[cfg(feature = "scene-profile")]
+    pub classification_fade_radius_le7: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_fade_radius_gt7: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_fade_radius_nonfinite: u64,
+    #[cfg(feature = "scene-profile")]
+    pub classification_no_authored_bounds: u64,
+    /// Conservative stateless-row population probe, not a publication skip.
+    #[cfg(feature = "scene-profile")]
+    pub classification_pure_static_rows: u64,
     #[cfg(feature = "scene-profile")]
     pub classification_props: u64,
     #[cfg(feature = "scene-profile")]
@@ -1412,6 +1426,27 @@ impl WorldRooms {
             let mut own_fog = false;
             let mut entity_visible = true;
             #[cfg(feature = "scene-profile")]
+            if classification_phase.is_some() {
+                profile.classification_no_authored_bounds +=
+                    u64::from(!binding.has_authored_bounds);
+                profile.classification_pure_static_rows += u64::from(
+                    !binding.entity
+                        && !binding.source_pose
+                        && !binding.has_authored_bounds
+                        && !binding.has_effect_geometry
+                        && !binding.has_lit_emitters
+                        && binding.admission.is_none()
+                        && binding.light_input.is_none()
+                        && binding.prop.is_none()
+                        && binding.prop_light.is_none()
+                        && binding.body_alpha.is_none()
+                        && binding.body_tint.is_none()
+                        && binding.despawn_alpha.is_none()
+                        && binding.despawn_nodes.is_empty()
+                        && binding.despawn_constant_alphas.is_empty(),
+                );
+            }
+            #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 2);
             if binding.entity {
                 #[cfg(feature = "scene-profile")]
@@ -1473,6 +1508,10 @@ impl WorldRooms {
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_fades += 1;
+                    profile.classification_fade_radius_le7 += u64::from(radius <= 7.);
+                    profile.classification_fade_radius_gt7 += u64::from(radius > 7.);
+                    profile.classification_fade_radius_nonfinite +=
+                        u64::from(!radius.is_finite());
                 }
                 let delta = world_center - eye;
                 alpha = doodad_fade(radius, (delta.x * delta.x + delta.z * delta.z).sqrt());

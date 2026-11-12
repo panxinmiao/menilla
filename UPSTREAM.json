@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "85a94b7eaeb581c1491decbee3c43fd8292c9840",
-  "engine_revision_scope": "P42 game-support adds feature-gated skeleton preparation diagnostics and double-ended read-only behavior iteration. Menilla reuses existing publication leases for deferred placed models without material tracks or equipment attachments.",
+  "engine_revision": "12e15527c729ca10f0034e36deda9a048a426f9f",
+  "engine_revision_scope": "Generic rdg_bench_support-gated render preparation counters/timers and two existing test-input corrections; no production runtime optimization, WoW-specific policy, new cache, multithreading or pipeline. Default Native remains P34.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
