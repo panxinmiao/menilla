@@ -222,6 +222,15 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert_eq!(stable.probe_generation, first.probe_generation);
     assert!(!stable.probe_buffer_published);
     assert_eq!(rooms.publication_snapshot(&scene, &assets), snapshot);
+    let entity_light = rooms.entity_light(roots[1]).expect("published entity light");
+    rooms
+        .redress_model(&mut scene, &assets, roots[1], &model)
+        .unwrap();
+    assert_eq!(
+        rooms.entity_light(roots[1]),
+        Some(entity_light),
+        "redress keeps the entity's light before the next publication"
+    );
     scene.remove_node(roots[2]);
     assert_eq!(
         publish(&mut rooms, &mut scene, &mut lights).live_probe_slots,

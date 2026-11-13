@@ -306,10 +306,16 @@ struct PropFrame {
     world: Option<Affine3A>,
     light_up: Option<[f32; 3]>,
 }
+// These owners are used on entity classification, retained WMO preparation,
+// or changes to a binding. Keep them with its boxed source model.
+struct ModelBindingResources {
+    model: PublishedModel,
+    light: EntityLightState,
+    retained: RwLock<Option<RetainedWmoCache>>,
+}
 struct ModelBinding {
     root: NodeHandle,
-    // Keep retained source payload out of the per-frame binding stride.
-    model: Box<PublishedModel>,
+    resources: Box<ModelBindingResources>,
     has_authored_bounds: bool,
     has_lit_emitters: bool,
     probe_key: String,
@@ -336,7 +342,6 @@ struct ModelBinding {
     despawn_nodes: std::collections::BTreeSet<NodeHandle>,
     despawn_constant_alphas: BTreeMap<NodeHandle, f32>,
     body: Option<UnitRoomClaim>,
-    light: EntityLightState,
     ground: GroundShade,
     policy: EffectPolicy,
     // Non-owning alias of this binding's publisher holder. None is unattempted;
@@ -347,9 +352,6 @@ struct ModelBinding {
     static_probe_slot: Option<Option<u16>>,
     admission: Option<InstanceAdmission>,
     writer_memo: PartWriterMemo,
-    // Immutable raw-source bake inputs outlive camera/PVS changes. This lock
-    // is once per WMO root, never once per hidden material.
-    retained: RwLock<Option<RetainedWmoCache>>,
 }
 struct TerrainBinding {
     nodes: Vec<TerrainPart>,
@@ -672,7 +674,7 @@ impl WorldRooms {
             binding.prop_frame = None;
             binding.writer_memo.invalidate();
             if changed {
-                *binding.retained.get_mut() = None;
+                *binding.resources.retained.get_mut() = None;
             }
             self.refresh_retained_wmo_index(root);
             return Ok(0);
@@ -717,7 +719,11 @@ impl WorldRooms {
         );
         self.bindings.push(ModelBinding {
             root,
-            model: Box::new(model.clone()),
+            resources: Box::new(ModelBindingResources {
+                model: model.clone(),
+                light: EntityLightState::default(),
+                retained: RwLock::new(None),
+            }),
             has_authored_bounds: model.authored_bounds.is_some(),
             has_lit_emitters: model.particle_emitters.iter().any(|p| p.lit),
             probe_key: format!("menilla-model-{root:?}"),
@@ -745,13 +751,11 @@ impl WorldRooms {
             despawn_nodes: Default::default(),
             despawn_constant_alphas: Default::default(),
             body: None,
-            light: EntityLightState::default(),
             ground: GroundShade::default(),
             policy: EffectPolicy::default(),
             static_probe_slot: None,
             admission: None,
             writer_memo: PartWriterMemo::default(),
-            retained: RwLock::new(None),
         });
         self.binding_indices.insert(root, index);
         self.refresh_retained_wmo_index(root);
@@ -792,14 +796,14 @@ impl WorldRooms {
             .map(|p| (p.node, p.material, p.source.clone(), p.constant))
             .collect();
         binding.parts = parts;
-        binding.model = Box::new(model.clone());
+        binding.resources.model = model.clone();
         binding.has_authored_bounds = model.authored_bounds.is_some();
         binding.has_lit_emitters = model.particle_emitters.iter().any(|p| p.lit);
         binding.local_bound = Aabb::from_min_max(model.bounds_min, model.bounds_max);
         binding.local_center = (model.bounds_min + model.bounds_max) * 0.5;
         binding.geometry_frame = None;
         binding.writer_memo.invalidate();
-        *binding.retained.get_mut() = None;
+        *binding.resources.retained.get_mut() = None;
         self.constant_visibility.replace(
             index,
             root,
@@ -916,7 +920,7 @@ impl WorldRooms {
                     "live static alias must retain its publisher holder: {}", binding.probe_key);
                 shared += 1;
             }
-            let owned_slot = binding.light.owned_slot();
+            let owned_slot = binding.resources.light.owned_slot();
             owned += usize::from(owned_slot.is_some());
             let gates = binding.gate.0.read();
             for (part, gate) in binding.parts.iter().zip(gates.iter()) {
@@ -986,11 +990,11 @@ impl WorldRooms {
         let node = self
             .bindings
             .iter()
-            .filter(|binding| binding.model.has_rig)
+            .filter(|binding| binding.resources.model.has_rig)
             .chain(
                 self.bindings
                     .iter()
-                    .filter(|binding| !binding.model.has_rig),
+                    .filter(|binding| !binding.resources.model.has_rig),
             )
             .filter(|binding| binding.early_assets.is_some())
             .flat_map(|binding| &binding.parts)
@@ -1144,8 +1148,8 @@ impl WorldRooms {
             };
             if binding.entity
                 || binding.prop.is_some()
-                || binding.model.has_rig
-                || !binding.model.clips.is_empty()
+                || binding.resources.model.has_rig
+                || !binding.resources.model.clips.is_empty()
             {
                 continue;
             }
@@ -1176,7 +1180,7 @@ impl WorldRooms {
                 continue;
             }
             let gates = binding.gate.0.read();
-            let mut saved = binding.retained.write();
+            let mut saved = binding.resources.retained.write();
             let changed = saved.as_ref().is_none_or(|saved| {
                 saved.transform.translation != transform.translation
                     || saved.transform.rotation != transform.rotation
@@ -1272,7 +1276,7 @@ impl WorldRooms {
         &self,
         root: NodeHandle,
     ) -> Option<menilla_assets::source_entity_light::EntityLightOutput> {
-        self.binding(root).and_then(|b| b.light.output())
+        self.binding(root).and_then(|b| b.resources.light.output())
     }
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({"placements":self.source().wmo_placements.len(),"source_models":self.source().wmo_models.len(),
@@ -1356,7 +1360,7 @@ impl WorldRooms {
             let Some(world) = scene.world_transform(binding.root) else {
                 lost_root = true;
                 lights.remove_probe(&binding.probe_key);
-                lights.with_probes(|p| binding.light.release(p));
+                lights.with_probes(|p| binding.resources.light.release(p));
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_missing_roots += 1;
@@ -1472,7 +1476,7 @@ impl WorldRooms {
                     }
                 });
                 let output = lights.with_probes(|p| {
-                    binding.light.classify(
+                    binding.resources.light.classify(
                         environment,
                         &EntityLightFrame {
                             world_from_local: absolute,
@@ -1547,13 +1551,13 @@ impl WorldRooms {
                     // newly instantiated scene cache into the one-time probe.
                     let cached = binding.prop_frame.as_mut().unwrap();
                     if cached.world != Some(absolute) {
-                        let at = prop.reference_point(&binding.model.authored_bounds);
+                        let at = prop.reference_point(&binding.resources.model.authored_bounds);
                         cached.light_up = Some(interior_light_up(*ambient, *diffuse, at, lobes));
                         cached.world = Some(absolute);
                     }
                     committed = cached.light_up;
                     slot = *binding.static_probe_slot.get_or_insert_with(|| {
-                        let at = prop.reference_point(&binding.model.authored_bounds);
+                        let at = prop.reference_point(&binding.resources.model.authored_bounds);
                         lights.replace_static_probe(
                             &binding.probe_key,
                             menilla_assets::source_prop_light::fold_interior_probe(
@@ -1874,8 +1878,8 @@ fn refresh_retained_wmo_index(
 ) {
     let possible = !binding.entity
         && binding.prop.is_none()
-        && !binding.model.has_rig
-        && binding.model.clips.is_empty()
+        && !binding.resources.model.has_rig
+        && binding.resources.model.clips.is_empty()
         && binding.placement.is_some();
     let position = indices.binary_search_by_key(&index, |(_, index)| *index);
     match (possible, position) {
