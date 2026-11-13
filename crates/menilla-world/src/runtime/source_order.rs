@@ -10,6 +10,7 @@ use myth::{
         TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry,
         TransparentOrderView,
     },
+    scene::NodeVisibilityCursor,
 };
 use std::{
     collections::{HashMap, HashSet},
@@ -25,6 +26,8 @@ pub struct SourceOrder {
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
     catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     catalog_rows: HashMap<NodeHandle, Vec<usize>>,
+    leaf_visibility_cursor: Option<NodeVisibilityCursor>,
+    leaf_visibility: Vec<bool>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
     phase_times: [Duration; 5],
@@ -96,6 +99,7 @@ impl SourceOrder {
             scene.behavior_instances().len(),
         );
         if self.catalog_revision != Some(revision) {
+            self.leaf_visibility_cursor = None;
             self.catalog.clear();
             self.catalog_rows.clear();
             self.parents.clear();
@@ -129,13 +133,19 @@ impl SourceOrder {
             // can only make the next prepare rebuild conservatively.
             self.catalog_revision = Some(revision);
         }
+        if !self.no_depth_fill {
+            self.refresh_leaf_visibility(scene);
+        }
         // DepthPrimes owns live leaf admission and retires old twins even
         // when the catalog is empty or depth fill is disabled.
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,
             assets,
-            self.catalog.iter().map(|(_, _, b)| *b),
+            self.catalog
+                .iter()
+                .zip(&self.leaf_visibility)
+                .filter_map(|((_, _, batch), visible)| visible.then_some(*batch)),
             !self.no_depth_fill,
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
@@ -143,6 +153,40 @@ impl SourceOrder {
         // advancing simulation, source curves, material clocks or events.
         scene.flush_render_state();
         record_phase(&mut probe, &mut self.phase_times[2]);
+    }
+
+    /// Skip only physically hidden or missing leaves before depth-prime admission.
+    /// Mesh/material state and every surviving leaf remain live checks in sync.
+    fn refresh_leaf_visibility(&mut self, scene: &Scene) {
+        let frontier = self
+            .leaf_visibility_cursor
+            .map(|previous| scene.node_visibility_changes_since(previous));
+        let cursor = frontier
+            .as_ref()
+            .map_or_else(|| scene.node_visibility_cursor(), |changes| changes.cursor);
+        if frontier
+            .as_ref()
+            .is_none_or(|changes| changes.full_scan_needed)
+        {
+            self.leaf_visibility.clear();
+            self.leaf_visibility.extend(
+                self.catalog
+                    .iter()
+                    .map(|(_, _, batch)| scene.node(batch.node).is_some_and(|node| node.visible)),
+            );
+        } else if let Some(changes) = &frontier {
+            for node in changes.changed_nodes() {
+                if let Some(rows) = self.catalog_rows.get(&node) {
+                    let visible = scene.node(node).is_some_and(|node| node.visible);
+                    for &row in rows {
+                        self.leaf_visibility[row] = visible;
+                    }
+                }
+            }
+        }
+        // Keep this pre-sync frontier: twin lifetime writes and the later
+        // render-state flush must remain visible to the next call.
+        self.leaf_visibility_cursor = Some(cursor);
     }
 
     /// Resolve only this view's physically accepted transparent identities.

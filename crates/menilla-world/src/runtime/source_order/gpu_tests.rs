@@ -782,6 +782,85 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     for channel in 0..4 {
         assert!(restored[channel].abs_diff(reference[channel]) <= 2);
     }
+    // Raw node storage bypasses the narrow visibility setter. Its physical
+    // disappearance must still retire the alpha lease and its private assets.
+    let raw_hidden_twin = world.primes.twin(fixture.red).unwrap();
+    let raw_hidden_material = fixture
+        .engine
+        .scene_manager
+        .active_scene()
+        .unwrap()
+        .mesh(raw_hidden_twin)
+        .unwrap()
+        .material;
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .nodes
+        .get_mut(fixture.red)
+        .unwrap()
+        .visible = false;
+    let raw_hidden = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(world.last_order().is_empty());
+    assert!(
+        fixture
+            .engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(raw_hidden_twin)
+            .is_none(),
+        "raw-hidden retirement removes the physical prime"
+    );
+    assert!(
+        fixture
+            .engine
+            .assets
+            .materials
+            .get(raw_hidden_material)
+            .is_none(),
+        "raw-hidden retirement releases the private material"
+    );
+    assert!(
+        raw_hidden[..3].iter().all(|channel| *channel < 5),
+        "raw-hidden source draws no colour: {raw_hidden:?}"
+    );
+    // A legacy mutable borrow conservatively publishes this still-hidden
+    // leaf. Raw recovery must work from that known hidden frontier, too.
+    let _ = fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .node_mut(fixture.red)
+        .unwrap();
+    let still_hidden = fixture.source(&mut world);
+    assert_eq!(world.depth_primes(), 0);
+    assert!(still_hidden[..3].iter().all(|channel| *channel < 5));
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .nodes
+        .get_mut(fixture.red)
+        .unwrap()
+        .visible = true;
+    let raw_restored = fixture.source(&mut world);
+    assert_eq!(
+        world.depth_primes(),
+        1,
+        "raw-visible recovery re-arms the alpha lease"
+    );
+    assert_ne!(world.primes.twin(fixture.red), Some(raw_hidden_twin));
+    let raw_control = fixture.source(&mut preview);
+    for channel in 0..4 {
+        assert!(raw_restored[channel].abs_diff(reference[channel]) <= 2);
+        assert!(raw_restored[channel].abs_diff(raw_control[channel]) <= 2);
+    }
     let previous_twin = world.primes.twin(fixture.red).unwrap();
     let previous_material = fixture
         .engine
