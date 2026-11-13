@@ -5275,6 +5275,7 @@ dependencies = [
  "myth_gizmos",
  "myth_resources",
  "myth_scene",
+ "naga 29.0.4",
  "parking_lot",
  "paste",
  "rand 0.10.3",

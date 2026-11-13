@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "3a7b9fb753e1c0eb8bad7de2569fdbecb782812a",
-  "engine_revision_scope": "P45 target-default glam SIMD and generic unaligned attribute reads retained. P46 adds only two rdg_bench_support-gated model preparation counts; no ordinary rendering/gameplay/scheduling algorithm change.",
+  "engine_revision": "a41e9859f7a8d39b7043d1ffc9eafba7fefae4ec",
+  "engine_revision_scope": "P51 specializes HighFidelity main opaque layouts using screen group usage at the actual vertex and fragment entry points.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
@@ -60,5 +60,5 @@
     ],
     "scope": "Shared actor/attachment/FSD, source room audio and UI text/GPU implementation; Game policies remain outside Menilla; fixed Lua5.0 semantics unchanged"
   },
-  "engine_branch": "game-support"
+  "engine_branch": "codex/p51-opaque-screen-layout"
 }
