@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "0b6294657b3a010cfc338d9b1422f65663fe91d1",
-  "engine_revision_scope": "Target-default glam SIMD with generic unaligned Pod attribute value reads. Production uniform/palette bytes and GPU decode stay equal; Native/Web ABI checked without adding wasm simd128. Existing ship fat-LTO/cgu1 retained. No WoW behavior or scheduling change.",
+  "engine_revision": "3a7b9fb753e1c0eb8bad7de2569fdbecb782812a",
+  "engine_revision_scope": "P45 target-default glam SIMD and generic unaligned attribute reads retained. P46 adds only two rdg_bench_support-gated model preparation counts; no ordinary rendering/gameplay/scheduling algorithm change.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
