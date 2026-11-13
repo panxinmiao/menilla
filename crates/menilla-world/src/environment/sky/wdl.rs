@@ -13,7 +13,7 @@ const SHADER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../menilla-assets/src/environment/shaders/source_wdl_backend.wgsl"
 ));
-#[myth_material(shader="wow/source_wdl", shader_template_src=SHADER, depth_shader_template_src=SHADER, crate_path="myth::resources")]
+#[myth_material(shader="wow/source_wdl", shader_template_src=SHADER, depth_shader_template_src=SHADER, forward_opaque_depth, crate_path="myth::resources")]
 pub struct SourceWdlMaterial {
     #[uniform]
     pub fog_color: Vec4,

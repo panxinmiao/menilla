@@ -79,6 +79,10 @@ impl MaterialTrait for SourceTerrainMaterial {
     }
 }
 impl RenderableMaterialTrait for SourceTerrainMaterial {
+    fn supports_forward_opaque_depth(&self) -> bool {
+        // Both passes compute coverage with terrain_surface.
+        true
+    }
     fn shader_name(&self) -> &'static str {
         self.base.shader_name()
     }

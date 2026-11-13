@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "a41e9859f7a8d39b7043d1ffc9eafba7fefae4ec",
-  "engine_revision_scope": "P51 specializes HighFidelity main opaque layouts using screen group usage at the actual vertex and fragment entry points.",
+  "engine_revision": "8fed1559d8330ea150c8640ec7fc81543be96110",
+  "engine_revision_scope": "P52 selects main-view depth production from early readers, auxiliary attachments and visible opaque material contracts.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [

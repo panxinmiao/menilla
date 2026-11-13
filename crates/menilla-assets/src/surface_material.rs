@@ -114,6 +114,10 @@ impl MaterialTrait for WowSurfaceMaterial {
     }
 }
 impl RenderableMaterialTrait for WowSurfaceMaterial {
+    fn supports_forward_opaque_depth(&self) -> bool {
+        // Both passes use the same surface function for visibility and alpha testing.
+        true
+    }
     fn shader_name(&self) -> &'static str {
         self.base.shader_name()
     }

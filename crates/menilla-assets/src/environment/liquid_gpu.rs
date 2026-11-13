@@ -109,6 +109,10 @@ impl MaterialTrait for SourceLiquidMaterial {
     }
 }
 impl RenderableMaterialTrait for SourceLiquidMaterial {
+    fn supports_forward_opaque_depth(&self) -> bool {
+        // The opaque liquid variant uses liquid_surface in both passes.
+        true
+    }
     fn shader_name(&self) -> &'static str {
         self.base.shader_name()
     }

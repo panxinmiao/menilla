@@ -36,8 +36,8 @@ use myth::{
     renderer::{
         graph::{
             core::{
-                GraphBlackboard, HookStage, RenderGraph, RenderPassBuilder, RenderTargetOps,
-                TemplateFullscreenPass, TextureDesc, TextureNodeId,
+                GraphBlackboard, HookDepthRequirement, HookStage, RenderGraph, RenderPassBuilder,
+                RenderTargetOps, TemplateFullscreenPass, TextureDesc, TextureNodeId,
             },
             FrameComposer,
         },
@@ -834,9 +834,11 @@ impl Atmosphere {
             let ticket = cohort.id();
             composer
                 .with_opaque_draw_replacement(cohort)
-                .add_custom_pass(HookStage::BeforeOpaque, move |graph, bb| {
-                    retained.wire(graph, bb, &assets, ticket)
-                })
+                .add_custom_pass_with_depth(
+                    HookStage::BeforeOpaque,
+                    HookDepthRequirement::OpaqueDepthAttachment,
+                    move |graph, bb| retained.wire(graph, bb, &assets, ticket),
+                )
         } else {
             composer
         };
