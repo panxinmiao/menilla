@@ -82,6 +82,7 @@ pub struct ModelPublicationProfile {
     #[cfg(feature = "scene-profile")]
     pub classification_no_authored_bounds: u64,
     /// Conservative stateless-row population probe, not a publication skip.
+    /// Light input means active nonempty payload; decoded empty sources stay registered.
     #[cfg(feature = "scene-profile")]
     pub classification_pure_static_rows: u64,
     #[cfg(feature = "scene-profile")]
@@ -702,8 +703,10 @@ impl WorldRooms {
         }
         let count = parts.len();
         // WorldView registers immutable M2 light input before binding instances.
+        // Empty decoded payloads stay in the registry but need no per-frame light work.
         let light_input = benilla_formats::m2_file_name(&model.path)
             .and_then(|path| self.m2.get(&path.to_ascii_lowercase()))
+            .filter(|input| !input.lights.is_empty())
             .cloned();
         let (source_radius, source_center) =
             source_world_lights::m2_fade(&model.authored_bounds, 1.);
@@ -1365,11 +1368,7 @@ impl WorldRooms {
             absolute.translation += myth::math::Vec3A::from(origin);
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 0);
-            if let Some(model) = binding
-                .light_input
-                .as_ref()
-                .filter(|model| !model.lights.is_empty())
-            {
+            if let Some(model) = &binding.light_input {
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_light_models += 1;

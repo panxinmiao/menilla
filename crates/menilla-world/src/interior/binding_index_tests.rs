@@ -485,6 +485,58 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     let removed = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
     assert_eq!(lamp_rooms.point_lights().len(), 1, "a missing root cannot leak its retained light");
     assert_eq!(removed[20 * 4], 1.);
+
+    // Positively decoded empty lights retain source provenance without adding point rows.
+    let typed_models = lamp_rooms.stats()["typed_m2_light_models"]
+        .as_u64()
+        .unwrap();
+    let mut empty_light_model = model.clone();
+    empty_light_model.path = "binding-index-empty-light.m2".into();
+    lamp_rooms.register_prepared_m2(
+        &empty_light_model.path,
+        Arc::new(StaticM2LightInput {
+            bounds: empty_light_model.authored_bounds.clone(),
+            lights: Vec::new(),
+        }),
+    );
+    let empty_light = scene.instantiate(prefab.as_ref());
+    lamp_rooms
+        .bind_model(
+            &mut scene,
+            &assets,
+            empty_light,
+            &empty_light_model,
+            None,
+            None,
+        )
+        .unwrap();
+    assert_eq!(
+        lamp_rooms.stats()["typed_m2_light_models"].as_u64(),
+        Some(typed_models + 1)
+    );
+    assert_eq!(
+        publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin),
+        removed
+    );
+    scene.edit_node(empty_light).set_position(40., 50., 60.);
+    scene.update_matrix_world();
+    lamp_rooms
+        .redress_model(&mut scene, &assets, empty_light, &empty_light_model)
+        .unwrap();
+    assert_eq!(
+        publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin),
+        removed
+    );
+    scene.remove_node(empty_light);
+    assert_eq!(
+        publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin),
+        removed
+    );
+    assert_eq!(
+        lamp_rooms.stats()["typed_m2_light_models"].as_u64(),
+        Some(typed_models + 1),
+        "unloading an empty-light instance must not erase its decoded source"
+    );
 }
 
 #[test]
