@@ -60,5 +60,5 @@
     ],
     "scope": "Shared actor/attachment/FSD, source room audio and UI text/GPU implementation; Game policies remain outside Menilla; fixed Lua5.0 semantics unchanged"
   },
-  "engine_branch": "codex/p51-opaque-screen-layout"
+  "engine_branch": "game-support"
 }
