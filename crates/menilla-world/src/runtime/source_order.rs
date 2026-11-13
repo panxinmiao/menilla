@@ -25,7 +25,6 @@ pub struct SourceOrder {
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
     catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     catalog_rows: HashMap<NodeHandle, Vec<usize>>,
-    entries: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
     phase_times: [Duration; 5],
@@ -130,19 +129,13 @@ impl SourceOrder {
             // can only make the next prepare rebuild conservatively.
             self.catalog_revision = Some(revision);
         }
-        // The twin sync and render settlement do not change these source flags;
-        // even an empty view must still retire its previous depth-prime twins.
-        self.entries.clear();
-        self.entries
-            .extend(self.catalog.iter().copied().filter(|(_, _, batch)| {
-                scene.node(batch.node).is_some_and(|node| node.visible)
-                    && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible)
-            }));
+        // DepthPrimes owns live leaf admission and retires old twins even
+        // when the catalog is empty or depth fill is disabled.
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,
             assets,
-            self.entries.iter().map(|(_, _, b)| *b),
+            self.catalog.iter().map(|(_, _, b)| *b),
             !self.no_depth_fill,
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
@@ -186,7 +179,7 @@ impl SourceOrder {
             camera_world,
             |draw| accepted.get(&draw).copied(),
             probe,
-            Some(&rows),
+            &rows,
         )
     }
 
@@ -199,6 +192,7 @@ impl SourceOrder {
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         self.prepare_scene(scene, assets);
+        let rows: Vec<_> = (0..self.catalog.len()).collect();
         self.order_keys(
             scene,
             camera_world,
@@ -216,7 +210,7 @@ impl SourceOrder {
                 })
             },
             profile_order().then(Instant::now),
-            None,
+            &rows,
         )
     }
 
@@ -226,7 +220,7 @@ impl SourceOrder {
         camera_world: Affine3A,
         mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
         mut probe: Option<Instant>,
-        rows: Option<&[usize]>,
+        rows: &[usize],
     ) -> TransparentOrderCohort {
         let eye = Vec3::from(camera_world.translation);
         let view = camera_world.inverse();
@@ -242,13 +236,10 @@ impl SourceOrder {
         // Only this view shares a root's resolved key. Duplicate bindings can
         // give the same root different parents, so both are part of the key.
         let mut roots = HashMap::new();
-        let count = rows.map_or(self.entries.len(), <[usize]>::len);
-        for index in 0..count {
-            let (root, parent, batch) =
-                rows.map_or_else(|| self.entries[index], |rows| self.catalog[rows[index]]);
-            if rows.is_some()
-                && !(scene.node(batch.node).is_some_and(|node| node.visible)
-                    && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible))
+        for &row in rows {
+            let (root, parent, batch) = self.catalog[row];
+            if !(scene.node(batch.node).is_some_and(|node| node.visible)
+                && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible))
             {
                 continue;
             }

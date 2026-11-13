@@ -131,10 +131,13 @@ impl DepthPrimes {
             if !depth_fill || !batch.primes_depth {
                 return None;
             }
-            let mesh = scene.mesh(batch.node)?;
             // Same live-leaf predicate as render extraction, before opening
             // material state. The stale-twin cleanup below still runs.
-            if !mesh.visible || !scene.node(batch.node)?.visible {
+            if !scene.node(batch.node)?.visible {
+                return None;
+            }
+            let mesh = scene.mesh(batch.node)?;
+            if !mesh.visible {
                 return None;
             }
             Some((batch.node, mesh.material))
