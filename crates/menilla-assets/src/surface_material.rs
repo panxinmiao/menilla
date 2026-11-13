@@ -114,6 +114,9 @@ impl MaterialTrait for WowSurfaceMaterial {
     }
 }
 impl RenderableMaterialTrait for WowSurfaceMaterial {
+    fn share_material_binding_snapshot(&self) -> bool {
+        self.lights.is_some()
+    }
     fn supports_forward_opaque_depth(&self) -> bool {
         // Both passes use the same surface function for visibility and alpha testing.
         true
