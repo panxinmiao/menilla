@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "9c2e20ea23dbbac86780aaad89bf073e7a68855b",
-  "engine_revision_scope": "P53 shares exact ready GPU material snapshots for compatible model surfaces.",
+  "engine_revision": "45fb52d62c64e84e979afc563064196063bbe7d7",
+  "engine_revision_scope": "Adds optional opaque depth prepass control and owner-local immutable material snapshot scheduling. Auto retains the existing Menilla rendering path.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
