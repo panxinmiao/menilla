@@ -41,6 +41,9 @@ struct ProbeOptions {
     /// Connect using the ordinary environment login policy.
     #[arg(long)]
     live: bool,
+    /// Start the walking scenario on a non-repeated W press from the focused window.
+    #[arg(long)]
+    window_input: bool,
     /// Use an explicit live-session state directory, such as a caller-owned profile copy.
     #[arg(long)]
     state: Option<PathBuf>,
@@ -180,6 +183,10 @@ pub fn run() -> Result<()> {
         "--state requires --live"
     );
     qpc_frequency()?;
+    anyhow::ensure!(
+        !config.window_input || config.scenario == "walk",
+        "--window-input requires --scenario walk"
+    );
     crate::worldview::guard_output_path(&config.output, &config.data)?;
     if let Some(path) = &config.read_config {
         config.read_config_cvars = read_config_cvars(path)?;
@@ -645,6 +652,13 @@ struct SurfaceRender {
     queue_submitted: bool,
 }
 
+#[derive(Serialize)]
+struct WalkKeyEdge {
+    pressed: bool,
+    qpc_received: i64,
+    previous_engine_tick: u64,
+}
+
 struct ProbeClient {
     inner: NativeClient,
     transport: Option<Transport>,
@@ -652,6 +666,8 @@ struct ProbeClient {
     display: u32,
     created: Instant,
     world_ready: Option<Instant>,
+    window_walk_start: Option<Instant>,
+    walk_key_edges: Vec<WalkKeyEdge>,
     phase: Option<usize>,
     turn_anchor: Option<Instant>,
     turn_poll_tick: u64,
@@ -833,6 +849,15 @@ impl ProbeClient {
         };
         let config = CONFIG.get().unwrap();
         let duration = WARMUP_SECONDS + config.seconds;
+        if config.window_input {
+            let Some(start) = self.window_walk_start else {
+                anyhow::ensure!(ready.elapsed().as_secs() < 30, "timed out awaiting a focused W press");
+                return Ok(Some(("idle", false, [0.; 2])));
+            };
+            let elapsed = start.elapsed().as_secs_f64();
+            let label = if elapsed < duration { "walk" } else { "drain" };
+            return Ok(Some((label, (WARMUP_SECONDS..duration).contains(&elapsed), [0.; 2])));
+        }
         let elapsed = ready.elapsed().as_secs_f64();
         let scenarios = Self::scenarios();
         let phase = ((elapsed / duration) as usize).min(scenarios.len());
@@ -1039,6 +1064,8 @@ impl AppHandler for ProbeClient {
             display,
             created: now,
             world_ready: None,
+            window_walk_start: None,
+            walk_key_edges: Vec::new(),
             phase: None,
             turn_anchor: None,
             turn_poll_tick: 0,
@@ -1056,6 +1083,35 @@ impl AppHandler for ProbeClient {
         }
     }
     fn on_event(&mut self, engine: &mut Engine, window: &dyn Window, event: &dyn Any) -> bool {
+        use winit::{
+            event::{ElementState, WindowEvent},
+            keyboard::{KeyCode, PhysicalKey},
+        };
+        let walk_edge = match event.downcast_ref::<WindowEvent>() {
+            Some(WindowEvent::KeyboardInput { event: key, .. })
+                if !key.repeat && key.physical_key == PhysicalKey::Code(KeyCode::KeyW) =>
+            {
+                Some(key.state == ElementState::Pressed)
+            }
+            _ => None,
+        };
+        if let Some(pressed) = walk_edge.filter(|_| {
+            CONFIG.get().is_some_and(|config| config.window_input)
+                && self.world_ready.is_some()
+                && native(window).has_focus()
+        }) {
+            if self.walk_key_edges.len() == MAX_ROWS {
+                self.fail(anyhow::anyhow!("window input ledger reached its bounded capacity"));
+                return false;
+            }
+            let qpc_received = qpc();
+            if pressed {
+                self.window_walk_start.get_or_insert_with(Instant::now);
+            }
+            self.walk_key_edges.push(WalkKeyEdge {
+                pressed, qpc_received, previous_engine_tick: engine.frame_count(),
+            });
+        }
         self.inner.on_event(engine, window, event)
     }
     fn on_lifecycle_changed(
@@ -1352,6 +1408,10 @@ impl Drop for ProbeClient {
             "final_audit":self.inner.client.as_ref().map(Client::audit),"rows":self.rows,
             "surface_renders":self.surface_renders});
         output["scene_profile_enabled"] = cfg!(feature = "scene-profile").into();
+        if config.window_input {
+            output["input_source"] = "focused winit physical W events forwarded to the ordinary native client".into();
+            output["walk_key_edges"] = serde_json::json!(self.walk_key_edges);
+        }
         output["scene_update_semantics"] = "Opt-in scene-profile only: existing last-completed active Scene::update sample captured before NativeClient::render, only when exactly one Engine frame advanced since this Row's update. Ten consecutive sections are client_stages_ns scene_update/*; nested skeleton spans/counts and every120-update callback classes are scene_update. Callback samples exclude scheduler matrix refreshes. This is main-scene simulation only, not all private UI scenes or complete Engine::update; no new clock/cadence. Missing sample remains null and no section keys are inserted.".into();
         let write = || -> Result<()> {
             if let Some(parent) = config.output.parent() {

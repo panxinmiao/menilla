@@ -350,6 +350,7 @@ impl ClientWorldLoad {
                             Prepared::TileComplete(_) => "tile_ready",
                             Prepared::Finish(_) => "source_complete",
                         };
+                        myth::frame_timeline::mark(Default::default(), "source_received", kind);
                         self.publish(engine, view, message)?;
                         (true, kind)
                     }
@@ -684,9 +685,14 @@ fn send(
     message: Prepared,
 ) -> Result<()> {
     ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
-    sender
-        .send(Ok(message))
-        .map_err(|_| anyhow::anyhow!("source demand closed"))
+    myth::frame_timeline::mark(Default::default(), "source_send_begin", "");
+    let result = sender.send(Ok(message));
+    myth::frame_timeline::mark(
+        Default::default(),
+        "source_send_end",
+        if result.is_ok() { "ok" } else { "closed" },
+    );
+    result.map_err(|_| anyhow::anyhow!("source demand closed"))
 }
 fn prepare(
     sender: &SyncSender<Result<Prepared>>,

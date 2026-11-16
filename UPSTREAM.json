@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "4739b49c8cf33ac2e8cf45251ba7d4bbfd489458",
-  "engine_revision_scope": "H24 movement baseline with the optional native scene PSO compiler, exact prefab animation targets, material preparation diagnostics, explicit surface presentation and opt-in device-local driver pipeline caching. The native client keeps its established settings. This pin does not establish movement performance parity.",
+  "engine_revision": "f550ed2f9e996f213c3ce4d36bd55442ecbef76a",
+  "engine_revision_scope": "H24 native movement baseline with opt-in MT0 diagnostics for native input, world ticks, scene publication and renderer attempts. The client retains its existing rendering and pipeline compilation settings.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
