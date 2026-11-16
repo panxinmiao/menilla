@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "901b134d262af95e49ffedb2415ed7d278884f8d",
-  "engine_revision_scope": "H24 native movement baseline with MT0 frame timeline instrumentation gated by the opt-in frame_timeline Cargo feature and the MYTH_FRAME_TIMELINE runtime switch.",
+  "engine_revision": "cfd57b924caea680163cb104a2f751aef7d54215",
+  "engine_revision_scope": "H24 native movement with opt-in MT0 frame_timeline instrumentation and the MYTH_FRAME_TIMELINE runtime switch. MT1 adds opt-in frozen_opaque synchronous handoff for selected rigid meshes and an isolated ADT terrain probe. The ordinary client uses its existing renderer.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [
