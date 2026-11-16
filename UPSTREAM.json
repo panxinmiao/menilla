@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "cfd57b924caea680163cb104a2f751aef7d54215",
-  "engine_revision_scope": "H24 native movement with opt-in MT0 frame_timeline instrumentation and the MYTH_FRAME_TIMELINE runtime switch. MT1 adds opt-in frozen_opaque synchronous handoff for selected rigid meshes and an isolated ADT terrain probe. The ordinary client uses its existing renderer.",
+  "engine_revision": "601df911ae4527084abb641cb0f175a7a20db452",
+  "engine_revision_scope": "H24 native movement and opt-in MT0 frame_timeline diagnostics. Myth now publishes supported rigid opaque views through Extract and RenderWorld. Menilla uses the ordinary view compositor.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [

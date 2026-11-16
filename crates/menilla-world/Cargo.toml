@@ -12,10 +12,6 @@ path = "src/lib.rs"
 name = "backend_compare"
 required-features = ["ui"]
 
-[[example]]
-name = "frozen_opaque_cost"
-required-features = ["ui", "frozen_opaque"]
-
 [lints]
 workspace = true
 
@@ -29,7 +25,6 @@ scene-profile = ["myth/scene_bench_support", "menilla-assets/scene-profile"]
 # Render Graph CPU/GPU diagnostics; this also compiles Myth scene timers.
 rdg-profile = ["myth/rdg_bench_support"]
 frame_timeline = ["myth/frame_timeline"]
-frozen_opaque = ["myth/frozen_opaque"]
 ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys"]
 audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]

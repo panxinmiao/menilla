@@ -356,17 +356,6 @@ struct ModelBinding {
     admission: Option<InstanceAdmission>,
     writer_memo: PartWriterMemo,
 }
-#[cfg(feature = "frozen_opaque")]
-impl crate::WorldView {
-    /// Published ADT render nodes owned by the terrain visibility bindings.
-    pub fn terrain_cell_nodes(&self) -> impl Iterator<Item = NodeHandle> + '_ {
-        self.rooms
-            .terrain
-            .iter()
-            .flat_map(|binding| binding.nodes.iter().map(|part| part.node))
-    }
-}
-
 struct TerrainBinding {
     nodes: Vec<TerrainPart>,
 }
