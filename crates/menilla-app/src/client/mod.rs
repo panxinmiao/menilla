@@ -104,24 +104,24 @@ pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::Chain;
 use benilla_protocol::{Character, SessionEnd, SessionEvent};
 use benilla_ui::script::{GlueNotice, GlueSignal, NoticeState, UiScript};
 use menilla_session::{
-    io::{spawn_net, NetHandles},
+    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
+    io::{NetHandles, spawn_net},
     pin::EnvPin,
     realm::RunModeRealm,
     world::{InboundHold, ObjectNotice, ObjectWorld},
-    CharRequest, FrameContext, ParkRequest, SharedGlueMgr,
 };
-use menilla_world::ui::{source_text, StockUi};
+use menilla_world::ui::{StockUi, source_text};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
     path::PathBuf,
     rc::Rc,
-    sync::{atomic::Ordering, Arc},
+    sync::{Arc, atomic::Ordering},
     time::Duration,
 };
 
@@ -139,8 +139,8 @@ pub use reputations::ReputationDebt;
 pub use selection_click::ClickBoundary;
 pub use selection_host::SelectionBoundary;
 use state::StateStore;
-pub use world::motion::control;
 pub use world::motion::BodyMotionWorld;
+pub use world::motion::control;
 pub use world::{RetiringDriverFacts, WorldHost};
 
 /// The caller chooses the real source screen. Startup movie presentation remains
@@ -216,6 +216,31 @@ pub struct SessionFrame {
     /// Loads after the source Objects leg, not raw posted NEW_WORLD packets.
     pub world_loads: Vec<control::WorldDestination>,
     pub unbound_departures: usize,
+    /// Diagnostic wall times within session_pump, not additional exclusive work.
+    #[cfg(feature = "test-support")]
+    pub cache_maintenance_ns: u64,
+    #[cfg(feature = "test-support")]
+    pub state_save_ns: u64,
+    /// Account event, binding drain and timer tick; these ranges do not overlap.
+    #[cfg(feature = "test-support")]
+    pub account_files_ns: u64,
+    /// Current pump's coarse children. Post-tick includes the existing binding
+    /// drain account_files child; nested ranges must not be added as exclusive.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub diagnostic_pump_timings: [Duration; 5],
+}
+impl SessionFrame {
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(crate) fn take_pump_timings(&mut self) -> [(&'static str, Duration); 5] {
+        let [glue, retired, live, ui, post] = std::mem::take(&mut self.diagnostic_pump_timings);
+        [
+            ("pump_glue_ui_tick", glue),
+            ("pump_retired_motion_frame", retired),
+            ("pump_live_motion_advance", live),
+            ("pump_world_ui_tick", ui),
+            ("pump_world_ui_post_tick", post),
+        ]
+    }
 }
 
 pub struct NativeSession {
@@ -1167,6 +1192,8 @@ impl NativeSession {
         // Source saved-store PreUpdate is independent of world/UI state. Its
         // identity is the raw roster's pending pick, not a stale player snapshot
         // or GlueMgr's filtered/displayed roster.
+        #[cfg(feature = "test-support")]
+        let cache_maintenance_started = std::time::Instant::now();
         if let Some((realm, _)) = self.cache_identity.identity() {
             if let Err(error) = self
                 .quest_file
@@ -1206,6 +1233,13 @@ impl NativeSession {
             output
                 .errors
                 .push(format!("save gameobject cache: {error:#}"));
+        }
+        #[cfg(feature = "test-support")]
+        {
+            output.cache_maintenance_ns = cache_maintenance_started
+                .elapsed()
+                .as_nanos()
+                .min(u64::MAX as u128) as u64;
         }
         let posted = std::mem::take(&mut self.worldports);
         if !posted.is_empty() {
@@ -1268,9 +1302,15 @@ impl NativeSession {
         // manager's previous frame before this drain's login/authentication news.
         // A VM rebuilt by a lifecycle edge first ticks on the following frame.
         if let Some(glue) = &mut self.glue {
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let tick_started = std::time::Instant::now();
             self.ui_clock.borrow().prepare_tick(&mut glue.script);
             glue.tick_paced(ui_frame.delta);
             self.ui_clock.borrow_mut().finish_tick(&glue.script);
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                output.diagnostic_pump_timings[0] = tick_started.elapsed();
+            }
         }
         // Account-data digests run in the net phase, before SessionEdges drains
         // this batch's roster/character edges. Only metadata is copied here;
@@ -1548,12 +1588,23 @@ impl NativeSession {
                 shared.names.creature_store_mut().clear_pending();
                 shared.gameobjects.clear_pending();
             }
+            #[cfg(feature = "test-support")]
+            let account_files_started = std::time::Instant::now();
             output.errors.extend(self.account_data.borrow_mut().event(
                 event,
                 account_identity_at_net.clone(),
                 &mut *self.account_files.borrow_mut(),
                 &self.io.commands,
             ));
+            #[cfg(feature = "test-support")]
+            {
+                output.account_files_ns = output.account_files_ns.saturating_add(
+                    account_files_started
+                        .elapsed()
+                        .as_nanos()
+                        .min(u64::MAX as u128) as u64,
+                );
+            }
             for section in account_data::BINDINGS {
                 if self.world_ui.is_some() && self.account_data.borrow_mut().take_owed(section) {
                     let identity = self.binding_readers.borrow().registered_identity();
@@ -2057,12 +2108,24 @@ impl NativeSession {
             .borrow_mut()
             .objects
             .begin_motion_frame(motion_now);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let retired_started = std::time::Instant::now();
         bindings.retired_motion_frame(&self.shared.borrow().objects, motion_now, real_delta);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            output.diagnostic_pump_timings[1] = retired_started.elapsed();
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let live_started = std::time::Instant::now();
         self.shared.borrow_mut().objects.finish_motion_frame(
             motion_frame,
             real_delta,
             bindings.motion_world(),
         );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            output.diagnostic_pump_timings[2] = live_started.elapsed();
+        }
         {
             let mut s = self.shared.borrow_mut();
             let SharedState {
@@ -2147,6 +2210,8 @@ impl NativeSession {
                     })
                 });
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let tick_started = std::time::Instant::now();
             self.ui_clock.borrow().prepare_tick(&mut ui.script);
             if self.interface_covered {
                 ui.tick_covered(ui_frame.delta);
@@ -2154,6 +2219,14 @@ impl NativeSession {
                 ui.tick_paced(ui_frame.delta);
             }
             self.ui_clock.borrow_mut().finish_tick(&ui.script);
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                output.diagnostic_pump_timings[3] = tick_started.elapsed();
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let post_tick_started = std::time::Instant::now();
+            #[cfg(feature = "test-support")]
+            let account_files_started = std::time::Instant::now();
             output
                 .errors
                 .extend(self.binding_readers.borrow_mut().drain(
@@ -2161,6 +2234,15 @@ impl NativeSession {
                     &mut self.account_data.borrow_mut(),
                     &mut self.account_files.borrow_mut(),
                 ));
+            #[cfg(feature = "test-support")]
+            {
+                output.account_files_ns = output.account_files_ns.saturating_add(
+                    account_files_started
+                        .elapsed()
+                        .as_nanos()
+                        .min(u64::MAX as u128) as u64,
+                );
+            }
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
             ui.script
                 .host_out(|script| ui.host.sign_quest_log_until(script, None));
@@ -2170,15 +2252,30 @@ impl NativeSession {
                 .host_out(|script| ui.host.refresh_action_usable(script, true));
             output.errors.extend(ui.errors.iter().cloned());
             output.errors.extend(ui.script.errors());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                output.diagnostic_pump_timings[4] = post_tick_started.elapsed();
+            }
         }
         ClientHost::new(self.shared.clone(), self.catalogs.clone()).quest_query_frame();
         self.flush_pending_melee_feedback();
         if self.state == ClientState::InWorld {
+            #[cfg(feature = "test-support")]
+            let account_files_started = std::time::Instant::now();
             output.errors.extend(self.account_data.borrow_mut().tick(
                 std::time::Instant::now(),
                 &mut *self.account_files.borrow_mut(),
                 &self.io.commands,
             ));
+            #[cfg(feature = "test-support")]
+            {
+                output.account_files_ns = output.account_files_ns.saturating_add(
+                    account_files_started
+                        .elapsed()
+                        .as_nanos()
+                        .min(u64::MAX as u128) as u64,
+                );
+            }
         }
         let frame = FrameContext {
             now_ms: elapsed.as_millis() as u32,
@@ -2229,8 +2326,17 @@ impl NativeSession {
             shared
                 .cvars
                 .set(menilla_session::CVAR_LAST_CHARACTER, &index.to_string());
+            #[cfg(feature = "test-support")]
+            let state_save_started = std::time::Instant::now();
             if let Err(error) = self.store.save(&mut shared.cvars, true) {
                 output.errors.push(error.to_string());
+            }
+            #[cfg(feature = "test-support")]
+            {
+                output.state_save_ns = state_save_started
+                    .elapsed()
+                    .as_nanos()
+                    .min(u64::MAX as u128) as u64;
             }
         }
         // Source send_asks precedes the deferred LoginPolicy. A cancel invalidates
@@ -2282,8 +2388,19 @@ impl NativeSession {
         if shared.logout.take_exit() {
             output.exit = Some(PolicyExit::Success);
         }
+        #[cfg(feature = "test-support")]
+        let state_save_started = std::time::Instant::now();
         if let Err(error) = self.store.save(&mut shared.cvars, false) {
             output.errors.push(error.to_string());
+        }
+        #[cfg(feature = "test-support")]
+        {
+            output.state_save_ns = output.state_save_ns.saturating_add(
+                state_save_started
+                    .elapsed()
+                    .as_nanos()
+                    .min(u64::MAX as u128) as u64,
+            );
         }
         output.actions = std::mem::take(&mut shared.actions);
         output.errors.extend(std::mem::take(&mut shared.errors));

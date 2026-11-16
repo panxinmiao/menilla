@@ -14,6 +14,19 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+use std::cell::Cell;
+
+/// One actual frame's single body-query handoff, not a release-policy input.
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub(crate) struct RetiredQueryHandoffDiagnostic {
+    pub disposition: menilla_world::loading::QueryRetirementDisposition,
+    /// Number of immutable query records in this one frame's handoff batch.
+    pub batch_count: usize,
+    pub handoff_ns: u64,
+}
+
 struct Component {
     motion: DetachedMotion,
     queries: Option<BodyMotionWorld>,
@@ -24,12 +37,62 @@ pub(crate) struct RetiringMotions {
     frames: Vec<RetiredActorFrame>,
     unbound_motion_effects: u64,
     hard_landings: Vec<(menilla_world::effects::client::RenderOwner, f32)>,
+    // Scratch for one source frame, never query authority or an unbounded backlog.
+    retired_query_data: Vec<menilla_world::loading::RetiredBodyQueryData>,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    frame_timings: [Duration; 4],
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    handoff_diagnostic: Cell<Option<RetiredQueryHandoffDiagnostic>>,
 }
 impl RetiringMotions {
+    /// Last actual frame; query replacement/advance are children of its total.
+    /// The host's pump_retired_motion_frame also includes bridge/clear work.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(crate) fn take_frame_timings(&mut self) -> [(&'static str, Duration); 4] {
+        let [frame, replace, advance, handoff] = std::mem::take(&mut self.frame_timings);
+        [
+            ("retired_motion_frame", frame),
+            ("retired_queries_replace", replace),
+            ("retired_motion_advance", advance),
+            ("retired_query_handoff", handoff),
+        ]
+    }
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    fn reset_frame_diagnostics(&mut self) {
+        self.frame_timings = [Duration::ZERO; 4];
+        self.handoff_diagnostic.set(None);
+    }
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(crate) fn record_query_handoff(
+        &mut self,
+        disposition: menilla_world::loading::QueryRetirementDisposition,
+        batch_count: usize,
+        elapsed: Duration,
+    ) {
+        self.frame_timings[3] = elapsed;
+        self.handoff_diagnostic
+            .set(Some(RetiredQueryHandoffDiagnostic {
+                disposition,
+                batch_count,
+                handoff_ns: elapsed.as_nanos().min(u64::MAX as u128) as u64,
+            }));
+    }
+    #[cfg(feature = "test-support")]
+    pub(crate) fn take_query_handoff_diagnostic(&self) -> Option<RetiredQueryHandoffDiagnostic> {
+        self.handoff_diagnostic.take()
+    }
+    pub fn take_retired_query_data(&mut self) -> Vec<menilla_world::loading::RetiredBodyQueryData> {
+        std::mem::take(&mut self.retired_query_data)
+    }
     pub fn clear(&mut self) {
+        for component in self.components.values_mut() {
+            collect_retired_query(&mut self.retired_query_data, component.queries.take());
+        }
         self.components.clear();
         self.frames.clear();
         self.hard_landings.clear();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.reset_frame_diagnostics();
     }
     pub fn frames(&self) -> &[RetiredActorFrame] {
         &self.frames
@@ -68,12 +131,16 @@ impl RetiringMotions {
         if let Some(facts) = driver {
             world.set_client_actor_entity_retiring_facts(entity, facts.engaged, facts.looting);
         }
-        self.components.insert(
+        let previous = self.components.insert(
             entity,
             Component {
                 motion: handoff.motion,
                 queries: queries.map(|q| q.detached_queries(handoff.guid)),
             },
+        );
+        collect_retired_query(
+            &mut self.retired_query_data,
+            previous.and_then(|mut component| component.queries.take()),
         );
         Ok(())
     }
@@ -86,10 +153,19 @@ impl RetiringMotions {
         delta: Duration,
         queries: Option<&BodyMotionWorld>,
     ) {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.reset_frame_diagnostics();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let frame_started = Instant::now();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let mut query_replace = Duration::ZERO;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let mut motion_advance = Duration::ZERO;
         self.frames.clear();
         let origin = menilla_assets::wow_to_myth(world.origin_wow());
         self.components.retain(|&entity, component| {
             let Some(frame) = world.client_actor_entity_world(engine, entity) else {
+                collect_retired_query(&mut self.retired_query_data, component.queries.take());
                 return false;
             };
             let (_, rotation, translation) = frame.to_scale_rotation_translation();
@@ -103,11 +179,26 @@ impl RetiringMotions {
                     .as_ref()
                     .is_none_or(|old| old.revision() != current.revision())
                 {
-                    component.queries = Some(current.fresh_queries());
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    let replace_started = Instant::now();
+                    let previous = component.queries.replace(current.fresh_queries());
+                    collect_retired_query(&mut self.retired_query_data, previous);
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    {
+                        query_replace += replace_started.elapsed();
+                    }
                 }
             } else {
-                component.queries = None;
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let replace_started = Instant::now();
+                collect_retired_query(&mut self.retired_query_data, component.queries.take());
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    query_replace += replace_started.elapsed();
+                }
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let advance_started = Instant::now();
             let sample = component.motion.advance(
                 pose,
                 now,
@@ -116,6 +207,10 @@ impl RetiringMotions {
                 &|guid| objects.object(guid)?.pose().map(|p| p.position),
                 &|rider| objects.retained_rider_world_pose(rider),
             );
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                motion_advance += advance_started.elapsed();
+            }
             for effect in sample.effects {
                 if let menilla_session::world::motion::MotionEffect::HardLanding {
                     descent, ..
@@ -173,9 +268,28 @@ impl RetiringMotions {
             });
             true
         });
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.frame_timings = [
+                frame_started.elapsed(),
+                query_replace,
+                motion_advance,
+                Duration::ZERO,
+            ];
+        }
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"actual_entity_components":self.components.len(),"source_frames":self.frames.len(),"unbound_motion_effects":self.unbound_motion_effects})
+    }
+}
+// One handoff for this frame's actual component replacements/removals.
+// The existing retirement channel supplies the backpressure and fallback.
+fn collect_retired_query(
+    batch: &mut Vec<menilla_world::loading::RetiredBodyQueryData>,
+    queries: Option<BodyMotionWorld>,
+) {
+    if let Some(queries) = queries {
+        batch.push(queries.into_retired_query_data());
     }
 }
 fn movement(
@@ -188,5 +302,62 @@ fn movement(
         stand_state: m.stand_state,
         stealthed: m.stealthed,
         flying: m.flying,
+    }
+}
+
+#[cfg(all(test, feature = "test-support"))]
+mod handoff_diagnostic_tests {
+    use super::*;
+    use menilla_world::loading::QueryRetirementDisposition;
+
+    #[test]
+    fn handoff_snapshot_is_taken_once_and_frame_or_clear_discards_old_observations() {
+        let mut retiring = RetiringMotions::default();
+        retiring.record_query_handoff(
+            QueryRetirementDisposition::InlineFull,
+            2,
+            Duration::from_nanos(17),
+        );
+        let first = retiring.take_query_handoff_diagnostic().unwrap();
+        assert_eq!(first.disposition, QueryRetirementDisposition::InlineFull);
+        assert_eq!((first.batch_count, first.handoff_ns), (2, 17));
+        assert!(retiring.take_query_handoff_diagnostic().is_none());
+        let timings = retiring.take_frame_timings();
+        assert_eq!(
+            timings[3],
+            ("retired_query_handoff", Duration::from_nanos(17))
+        );
+        assert!(
+            retiring
+                .take_frame_timings()
+                .iter()
+                .all(|(_, elapsed)| elapsed.is_zero())
+        );
+        retiring.record_query_handoff(
+            QueryRetirementDisposition::Queued,
+            1,
+            Duration::from_nanos(9),
+        );
+        retiring.clear();
+        assert!(retiring.take_query_handoff_diagnostic().is_none());
+        assert!(
+            retiring
+                .take_frame_timings()
+                .iter()
+                .all(|(_, elapsed)| elapsed.is_zero())
+        );
+        retiring.record_query_handoff(
+            QueryRetirementDisposition::Empty,
+            0,
+            Duration::from_nanos(3),
+        );
+        retiring.reset_frame_diagnostics();
+        assert!(retiring.take_query_handoff_diagnostic().is_none());
+        assert!(
+            retiring
+                .take_frame_timings()
+                .iter()
+                .all(|(_, elapsed)| elapsed.is_zero())
+        );
     }
 }

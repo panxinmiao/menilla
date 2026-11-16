@@ -102,9 +102,9 @@ impl StaticCollisionInputs {
                     .map(|triangle| triangle.map(|point| Vec3::from(point) + self.origin)),
             );
             shapes.push(if placement.wmo.is_some() {
-                BodyShape::Triangles(triangles)
+                BodyShape::Triangles(triangles.into())
             } else {
-                BodyShape::ConvexHull(points)
+                BodyShape::ConvexHull(points.into())
             });
         }
         let geometry = menilla_assets::scene::movement::prepare_geometry(
@@ -118,7 +118,7 @@ impl StaticCollisionInputs {
         let ground_query = SourceGroundQuery::with_body_overlay(resident_ground, &ground);
         let body = StaticBody {
             geometry,
-            ground,
+            ground: ground.into(),
             world,
             ground_query,
         };

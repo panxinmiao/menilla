@@ -21,7 +21,7 @@ use menilla_assets::{
     },
     source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
     surface_material::WowSurfaceMaterial,
-    InstanceAdmission, PublishedModel,
+    InstanceAdmission, ModelInstanceParts, PublishedModel,
 };
 use myth::{
     assets::AssetServer,
@@ -195,6 +195,7 @@ fn interior_probe_law(law: AppliedLaw) -> bool {
 #[derive(Clone)]
 pub struct ModelVisibilityGate(Arc<RwLock<Vec<PartGate>>>);
 struct Part {
+    batch: usize,
     node: NodeHandle,
     geometry: myth::resources::GeometryHandle,
     geometry_epoch: Option<(u32, u64)>,
@@ -321,6 +322,8 @@ struct ModelBinding {
     probe_key: String,
     light_input: Option<Arc<StaticM2LightInput>>,
     parts: Vec<Part>,
+    exact_parts: Option<u32>,
+    pick_owner: Option<OwnedPickOwner>,
     early_assets: Option<AssetServer>,
     local_bound: Aabb,
     local_center: Vec3,
@@ -362,6 +365,30 @@ struct TerrainPart {
     bound: Option<Aabb>,
 }
 
+/// One immutable ground publication, with resident faces before its GO overlay.
+/// Workers retain this token so replacing either segment invalidates their result.
+#[derive(Default)]
+pub(crate) struct BodyHullPublication {
+    base: Arc<Vec<[Vec3; 3]>>,
+    overlay: Arc<Vec<[Vec3; 3]>>,
+}
+impl BodyHullPublication {
+    fn from_hulls(base: Arc<Vec<[Vec3; 3]>>) -> Self {
+        Self {
+            base,
+            overlay: Arc::default(),
+        }
+    }
+
+    /// Full room preparation/inspection preserves the original face order.
+    pub(crate) fn flatten(&self) -> Vec<[Vec3; 3]> {
+        let mut faces = Vec::with_capacity(self.base.len() + self.overlay.len());
+        faces.extend_from_slice(&self.base);
+        faces.extend_from_slice(&self.overlay);
+        faces
+    }
+}
+
 #[derive(Default)]
 pub struct WorldRooms {
     raw: RegionEnvironment,
@@ -382,7 +409,7 @@ pub struct WorldRooms {
     prop_lights: BTreeMap<(PlacementId, usize), Arc<source_world_lights::StaticPropLight>>,
     m2: BTreeMap<String, Arc<StaticM2LightInput>>,
     ground: Arc<RwLock<Option<Arc<SourceGroundQuery>>>>,
-    body_hulls: Arc<Vec<[Vec3; 3]>>,
+    body_hulls: Arc<BodyHullPublication>,
     publication_profile: Option<ModelPublicationProfile>,
     #[cfg(feature = "scene-profile")]
     classification_sample_phase: u8,
@@ -394,18 +421,34 @@ pub struct WorldRooms {
 /// Immutable source queries prepared away from the scene/window owner.
 pub(crate) struct PreparedRoomRebuild {
     raw: Arc<RegionEnvironment>,
-    body_hulls: Arc<Vec<[Vec3; 3]>>,
+    body_hulls: Arc<BodyHullPublication>,
     prepared: PreparedEnvironment,
     ground: Arc<SourceGroundQuery>,
     lights: Vec<source_world_lights::PlacedPointLight>,
 }
+
+/// An identical writable copy prepared by the existing source worker. This is
+/// representation handoff only, never a new room/ground/visibility publication.
+pub(crate) struct OwnedRoomSource {
+    base: Arc<RegionEnvironment>,
+    owned: RegionEnvironment,
+}
+impl OwnedRoomSource {
+    pub(crate) fn prepare(base: Arc<RegionEnvironment>) -> Self {
+        let owned = (*base).clone();
+        Self { base, owned }
+    }
+}
 impl PreparedRoomRebuild {
     pub(crate) fn prepare(
         raw: Arc<RegionEnvironment>,
-        body_hulls: Arc<Vec<[Vec3; 3]>>,
+        body_hulls: Arc<BodyHullPublication>,
     ) -> Result<Self> {
         let prepared = PreparedEnvironment::new(raw.clone())?;
-        let ground = Arc::new(SourceGroundQuery::with_body_hulls(raw.clone(), &body_hulls));
+        let ground = Arc::new(SourceGroundQuery::with_body_hulls(
+            raw.clone(),
+            &body_hulls.flatten(),
+        ));
         let lights = source_world_lights::region_wmo_lights(&raw)?;
         Ok(Self {
             raw,
@@ -416,7 +459,53 @@ impl PreparedRoomRebuild {
         })
     }
 }
+/// Borrowed exact prefab leaves owned by an already-bound publication.
+#[derive(Clone, Copy)]
+pub(crate) struct BoundPickParts<'a> { scene: u32, parts: &'a [Part], owner: Option<&'a OwnedPickOwner> }
+struct OwnedPickOwner { decoded: std::sync::Weak<menilla_assets::DecodedModel>, identity: Arc<()> }
+impl<'a> BoundPickParts<'a> {
+    pub(crate) fn batches(self) -> impl Iterator<Item=(usize,NodeHandle)> + 'a {
+        self.parts.iter().map(|part| (part.batch,part.node))
+    }
+    pub(crate) fn identity(self) -> Option<std::sync::Weak<()>> { self.owner.map(|owner|Arc::downgrade(&owner.identity)) }
+    pub(crate) fn within_root(self, scene: &Scene, root: NodeHandle,
+        foreign: impl Fn(NodeHandle)->bool) -> bool {
+        if self.scene!=scene.id() { return false; }
+        self.parts.iter().all(|part| {
+            let mut current=Some(part.node);
+            for _ in 0..=scene.nodes().len() {
+                let Some(node)=current else { return false; };
+                if node==root { return true; }
+                if foreign(node) { return false; }
+                current=scene.node(node).and_then(|node| node.parent());
+            }
+            false
+        })
+    }
+}
 impl WorldRooms {
+    pub(crate) fn is_model_root(&self, root: NodeHandle) -> bool { self.binding(root).is_some() }
+    /// Successful native publication hands off the exact CPU source allocation.
+    /// The tiny owner is replaced on every actual redress, even with the same
+    /// decoded Arc/publication, so cached source-sequence readers cannot linger.
+    pub(crate) fn publish_pick_source(&mut self, root: NodeHandle, model: &PublishedModel,
+        decoded: &Arc<menilla_assets::DecodedModel>) -> Result<()> {
+        let binding=self.binding_mut(root).context("native pick room owner missing")?;
+        anyhow::ensure!(binding.exact_parts.is_some() && binding.resources.model.same_publication(model),
+            "native pick publication differs");
+        binding.pick_owner=Some(OwnedPickOwner { decoded:Arc::downgrade(decoded), identity:Arc::new(()) });
+        Ok(())
+    }
+    pub(crate) fn pick_parts_for_decoded(&self, root: NodeHandle, model: &PublishedModel,
+        decoded: &Arc<menilla_assets::DecodedModel>) -> Option<BoundPickParts<'_>> {
+        let owner=self.binding(root)?.pick_owner.as_ref()?;
+        owner.decoded.ptr_eq(&Arc::downgrade(decoded)).then(||self.pick_parts(root,model)).flatten()
+    }
+    pub(crate) fn pick_parts(&self, root: NodeHandle, model: &PublishedModel) -> Option<BoundPickParts<'_>> {
+        let binding = self.binding(root)?;
+        (binding.exact_parts.is_some() && binding.resources.model.same_publication(model))
+            .then_some(BoundPickParts { scene:binding.exact_parts?, parts: &binding.parts, owner:binding.pick_owner.as_ref() })
+    }
     fn binding(&self, root: NodeHandle) -> Option<&ModelBinding> {
         let index = *self.binding_indices.get(&root)?;
         self.bindings
@@ -443,7 +532,18 @@ impl WorldRooms {
         hulls: Arc<Vec<[Vec3; 3]>>,
         ground: Arc<SourceGroundQuery>,
     ) {
-        self.body_hulls = hulls;
+        self.body_hulls = Arc::new(BodyHullPublication::from_hulls(hulls));
+        *self.ground.write() = Some(ground);
+    }
+    /// Publish a query built from these exact shared resident/GO segments.
+    /// No resident faces are copied on an ordinary dynamic-body publication.
+    pub(crate) fn publish_prepared_body_overlay(
+        &mut self,
+        base: Arc<Vec<[Vec3; 3]>>,
+        overlay: Arc<Vec<[Vec3; 3]>>,
+        ground: Arc<SourceGroundQuery>,
+    ) {
+        self.body_hulls = Arc::new(BodyHullPublication { base, overlay });
         *self.ground.write() = Some(ground);
     }
     #[allow(dead_code)] // Explicit constructor for hosts that do not use Default.
@@ -460,6 +560,24 @@ impl WorldRooms {
             .get_or_insert_with(|| Arc::new(std::mem::take(&mut self.raw)))
             .clone()
     }
+    /// Borrow only an already shared source; do not freeze writable raw input
+    /// merely to manufacture work for a detach optimization.
+    pub(crate) fn shared_source_snapshot(&self) -> Option<Arc<RegionEnvironment>> {
+        self.shared_raw.clone()
+    }
+    pub(crate) fn adopt_owned_source(&mut self, candidate: OwnedRoomSource) -> bool {
+        if !self
+            .shared_raw
+            .as_ref()
+            .is_some_and(|raw| Arc::ptr_eq(raw, &candidate.base))
+        {
+            return false;
+        }
+        self.raw = candidate.owned;
+        self.shared_raw = None;
+        self.reindex_source_models();
+        true
+    }
     /// Host-decoded immutable geometry uses the same query kernel without a
     /// second copy of its terrain and room payload. Residency edits detach it.
     pub(crate) fn from_environment_with_body(
@@ -467,7 +585,7 @@ impl WorldRooms {
         body_hulls: Arc<Vec<[Vec3; 3]>>,
     ) -> Result<Self> {
         let mut rooms = Self {
-            body_hulls,
+            body_hulls: Arc::new(BodyHullPublication::from_hulls(body_hulls)),
             shared_raw: Some(raw),
             ..Self::default()
         };
@@ -479,14 +597,17 @@ impl WorldRooms {
     fn own_source(&mut self) {
         if let Some(raw) = self.shared_raw.take() {
             self.raw = (*raw).clone();
-            self.models = self
-                .raw
-                .wmo_models
-                .iter()
-                .enumerate()
-                .map(|(i, model)| (model.source_path.to_ascii_lowercase(), i as u32))
-                .collect();
+            self.reindex_source_models();
         }
+    }
+    fn reindex_source_models(&mut self) {
+        self.models = self
+            .raw
+            .wmo_models
+            .iter()
+            .enumerate()
+            .map(|(i, model)| (model.source_path.to_ascii_lowercase(), i as u32))
+            .collect();
     }
     pub(crate) fn clear_frame(&mut self) {
         self.frame = None;
@@ -588,14 +709,14 @@ impl WorldRooms {
         }
         *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
             raw,
-            &self.body_hulls,
+            &self.body_hulls.flatten(),
         )));
         self.prepared = Some(fresh);
         self.wmo_lights = source_world_lights::region_wmo_lights(self.source())?;
         self.generation = self.generation.wrapping_add(1);
         Ok(())
     }
-    pub(crate) fn rebuild_inputs(&mut self) -> (Arc<RegionEnvironment>, Arc<Vec<[Vec3; 3]>>) {
+    pub(crate) fn rebuild_inputs(&mut self) -> (Arc<RegionEnvironment>, Arc<BodyHullPublication>) {
         (self.source_snapshot(), self.body_hulls.clone())
     }
     /// An intervening residency or physical-body change invalidates the whole
@@ -640,14 +761,14 @@ impl WorldRooms {
             .and_then(|g| g.cast_down(point, f32::INFINITY))
     }
     pub(crate) fn publish_body_hulls(&mut self, hulls: Arc<Vec<[Vec3; 3]>>) {
-        self.body_hulls = hulls;
+        self.body_hulls = Arc::new(BodyHullPublication::from_hulls(hulls));
         let raw = self
             .shared_raw
             .clone()
             .unwrap_or_else(|| Arc::new(self.raw.clone()));
         *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
             raw,
-            &self.body_hulls,
+            &self.body_hulls.base,
         )));
     }
     pub fn ground_query(&self) -> Option<Arc<SourceGroundQuery>> {
@@ -661,6 +782,21 @@ impl WorldRooms {
         model: &PublishedModel,
         placement: Option<PlacementId>,
         groups: Option<&[u16]>,
+    ) -> Result<usize> {
+        self.bind_model_impl(scene,assets,root,model,placement,groups,None)
+    }
+    pub(crate) fn bind_model_with_parts(
+        &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        model: &PublishedModel, placement: Option<PlacementId>, groups: Option<&[u16]>,
+        parts: ModelInstanceParts,
+    ) -> Result<usize> {
+        anyhow::ensure!(parts.matches(scene,root,model), "room instance publication differs");
+        self.bind_model_impl(scene,assets,root,model,placement,groups,Some(parts))
+    }
+    fn bind_model_impl(
+        &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        model: &PublishedModel, placement: Option<PlacementId>, groups: Option<&[u16]>,
+        exact: Option<ModelInstanceParts>,
     ) -> Result<usize> {
         if let Some(binding) = self.binding_mut(root) {
             let changed = placement.is_some() && binding.placement != placement
@@ -679,7 +815,8 @@ impl WorldRooms {
             self.refresh_retained_wmo_index(root);
             return Ok(0);
         }
-        let (constant_materials, parts) = model_parts(scene, assets, root, model);
+        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref().map(ModelInstanceParts::batches));
+        anyhow::ensure!(exact.as_ref().is_none_or(|exact|exact.batches().len()==parts.len()), "native room leaves missing");
         let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
             PartGate::default();
             parts.len()
@@ -715,7 +852,8 @@ impl WorldRooms {
         let index = self.bindings.len();
         self.constant_visibility.register(
             root,
-            parts.iter().filter(|_| constant_materials).map(|part| part.node),
+            constant_materials,
+            parts.iter().map(|part| part.node),
         );
         self.bindings.push(ModelBinding {
             root,
@@ -729,6 +867,8 @@ impl WorldRooms {
             probe_key: format!("menilla-model-{root:?}"),
             light_input,
             parts,
+            exact_parts: exact.as_ref().map(ModelInstanceParts::scene_id),
+            pick_owner: None,
             early_assets: constant_materials.then(|| assets.clone()),
             local_bound: Aabb::from_min_max(model.bounds_min, model.bounds_max),
             local_center: (model.bounds_min + model.bounds_max) * 0.5,
@@ -769,7 +909,21 @@ impl WorldRooms {
         root: NodeHandle,
         model: &PublishedModel,
     ) -> Result<()> {
-        let (constant_materials, parts) = model_parts(scene, assets, root, model);
+        self.redress_model_impl(scene,assets,root,model,None)
+    }
+    pub(crate) fn redress_model_with_parts(
+        &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        model: &PublishedModel, parts: ModelInstanceParts,
+    ) -> Result<()> {
+        anyhow::ensure!(parts.matches(scene,root,model), "redress room publication differs");
+        self.redress_model_impl(scene,assets,root,model,Some(parts))
+    }
+    fn redress_model_impl(
+        &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        model: &PublishedModel, exact: Option<ModelInstanceParts>,
+    ) -> Result<()> {
+        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref().map(ModelInstanceParts::batches));
+        anyhow::ensure!(exact.as_ref().is_none_or(|exact|exact.batches().len()==parts.len()), "native room leaves missing");
         let index = *self
             .binding_indices
             .get(&root)
@@ -796,6 +950,8 @@ impl WorldRooms {
             .map(|p| (p.node, p.material, p.source.clone(), p.constant))
             .collect();
         binding.parts = parts;
+        binding.exact_parts = exact.as_ref().map(ModelInstanceParts::scene_id);
+        binding.pick_owner = None;
         binding.resources.model = model.clone();
         binding.has_authored_bounds = model.authored_bounds.is_some();
         binding.has_lit_emitters = model.particle_emitters.iter().any(|p| p.lit);
@@ -807,10 +963,10 @@ impl WorldRooms {
         self.constant_visibility.replace(
             index,
             root,
+            binding.early_assets.is_some(),
             binding
                 .parts
                 .iter()
-                .filter(|_| binding.early_assets.is_some())
                 .map(|part| part.node),
         );
         // The model has changed even if the following publisher lookup fails.
@@ -889,6 +1045,55 @@ impl WorldRooms {
                 .collect();
             // Constant lease output changes without changing geometry/common
             // visibility, so it cannot reuse a preceding frame's alpha write.
+            binding.writer_memo.invalidate();
+        }
+    }
+    /// Apply source-ordered retiring actors only to their registered bindings.
+    /// The touch reduction belongs to this call; no fade output is cached.
+    pub(crate) fn set_actor_despawn_alphas(
+        &mut self,
+        actors: &[(NodeHandle, f32, &BTreeSet<NodeHandle>)],
+        constant_alphas: &BTreeMap<NodeHandle, f32>,
+    ) {
+        // For each affected binding: its last root match, and last whole-set
+        // touch. These are distinct when a later held model touches its parts.
+        let mut touched = BTreeMap::<usize, (Option<usize>, usize)>::new();
+        for (ordinal, &(root, _, parts)) in actors.iter().enumerate() {
+            if let Some(&index) = self.binding_indices.get(&root) {
+                if self.bindings.get(index).is_some_and(|binding| binding.root == root) {
+                    let entry = touched.entry(index).or_insert((None, ordinal));
+                    entry.0 = Some(ordinal);
+                    entry.1 = ordinal;
+                }
+            }
+            for node in parts {
+                for (root, index) in self.constant_visibility.binding_owners(*node) {
+                    if self.bindings.get(index).is_some_and(|binding| binding.root == root) {
+                        touched.entry(index).or_insert((None, ordinal)).1 = ordinal;
+                    }
+                }
+            }
+        }
+        for (index, (root_ordinal, last)) in touched {
+            let binding = &mut self.bindings[index];
+            // ModelAlpha changes only on this binding's own root match, even
+            // when a later attachment/part match replaces its node ramp set.
+            if let Some(root_ordinal) = root_ordinal {
+                binding.despawn_alpha = Some(actors[root_ordinal].1);
+            }
+            // Sequential calls replace the entire matching set. Keep only
+            // the final touching actor's intersection, never a per-node union.
+            let parts = actors[last].2;
+            binding.despawn_nodes = binding
+                .parts
+                .iter()
+                .filter_map(|part| parts.contains(&part.node).then_some(part.node))
+                .collect();
+            binding.despawn_constant_alphas = binding
+                .despawn_nodes
+                .iter()
+                .filter_map(|node| constant_alphas.get(node).map(|&alpha| (*node, alpha)))
+                .collect();
             binding.writer_memo.invalidate();
         }
     }
@@ -1246,6 +1451,7 @@ impl WorldRooms {
                     drawn: true,
                     interior_fog: gate.fog,
                     probe_slot: 0,
+                    shade_byte: 0, // Current collector is WMO-only; WMO never reads the M2 byte.
                 };
             }
             if rebuild {
@@ -1892,6 +2098,10 @@ fn refresh_retained_wmo_index(
 
 #[cfg(test)]
 mod binding_index_tests;
+#[cfg(test)]
+mod body_hull_publication_tests;
+#[cfg(test)]
+mod despawn_batch_tests;
 
 fn constant_leaf_current(part: &Part, scene: &Scene) -> bool {
     let (Some(published), Some(constant)) = (part.last_published, part.constant.as_ref()) else {
@@ -2101,23 +2311,25 @@ fn model_parts(
     assets: &AssetServer,
     root: NodeHandle,
     model: &PublishedModel,
+    exact: Option<&[(usize, NodeHandle)]>,
 ) -> (bool, Vec<Part>) {
     let constant_materials = menilla_assets::placed_model_constant_publication(scene, root)
         .unwrap_or_else(|| !model.has_rig && !model.has_material_animation());
     let mut parts = Vec::new();
-    let mut pending = vec![root];
-    while let Some(node) = pending.pop() {
-        if let Some(n) = scene.node(node) {
-            pending.extend_from_slice(n.children());
+    let legacy;
+    let nodes = if let Some(exact) = exact { exact } else {
+        let mut found = Vec::new();
+        let mut pending = vec![root];
+        while let Some(node) = pending.pop() {
+            if let Some(n) = scene.node(node) { pending.extend_from_slice(n.children()); }
+            if let Some(index) = scene.name(node).and_then(|n| n.strip_prefix("batch_"))
+                .and_then(|s| s.split('_').next()).and_then(|s| s.parse::<usize>().ok())
+            { found.push((index,node)); }
         }
-        let Some(index) = scene
-            .name(node)
-            .and_then(|n| n.strip_prefix("batch_"))
-            .and_then(|s| s.split('_').next())
-            .and_then(|s| s.parse::<usize>().ok())
-        else {
-            continue;
-        };
+        legacy=found;
+        &legacy
+    };
+    for &(index,node) in nodes {
         let Some(mesh) = scene.mesh(node) else {
             continue;
         };
@@ -2163,6 +2375,7 @@ fn model_parts(
         });
         let source_geometry = assets.geometries.get_entry_with_identity(mesh.geometry);
         parts.push(Part {
+            batch: index,
             node,
             geometry: mesh.geometry,
             geometry_epoch: source_geometry
@@ -3186,5 +3399,234 @@ mod body_colour_tests {
                 assert_eq!(scene.node(node).unwrap().visible, authored != Some(0.));
             }
         }
+    }
+}
+
+
+#[cfg(test)]
+impl WorldRooms {
+    /// Census the actual published MODD owners, never the absence of an elided rig.
+    pub(crate) fn static_prop_eligibility_census(
+        &self, scene: &Scene, chain: &benilla_formats::Chain, origin: Vec3,
+    ) -> serde_json::Value {
+        use benilla_formats::{doodad_animation::DoodadAnimation, ModelBlend};
+        use menilla_assets::{source_prop_light::PropLight, static_gx::{FormAdmission, Shade}};
+        fn add(m: &mut BTreeMap<&'static str, u64>, key: &'static str, n: u64) {
+            *m.entry(key).or_default() += n;
+        }
+        fn enabled(scene: &Scene, node: NodeHandle) -> Option<bool> {
+            if !scene.mesh(node)?.visible { return Some(false); }
+            let mut at = Some(node);
+            while let Some(node) = at {
+                let n = scene.node(node)?;
+                if !n.visible { return Some(false); }
+                at = n.parent();
+            }
+            Some(true)
+        }
+        let mut counts = BTreeMap::from([
+            ("loaded_bindings", 0), ("loaded_wmo_prop_bindings", 0),
+            ("excluded_entity_bindings", 0), ("excluded_wmo_group_bindings", 0),
+            ("excluded_adt_or_other_placement_bindings", 0),
+            ("loaded_prop_source_batches", 0), ("source_correspondence_proven_bindings", 0),
+            ("unknown_prop_bindings", 0), ("unknown_source_batches", 0),
+            ("potential_before_renderer_batches", 0), ("source_rejected_batches", 0),
+            ("currently_visible_batches", 0), ("currently_hidden_batches", 0),
+            ("current_visibility_unknown_batches", 0), ("currently_visible_potential_before_renderer_batches", 0),
+            ("current_visibility_unknown_potential_before_renderer_batches", 0),
+            ("renderer_eligible_batches", 0), ("renderer_eligibility_unknown_potential_batches", 0),
+            ("sound_armed_bindings", 0), ("ordinary_anim_host_bindings", 0),
+            ("format_tier_disagrees_with_canonical_bindings", 0),
+        ]);
+        let mut unknown = BTreeMap::new();
+        let mut first_reject = BTreeMap::new();
+        let mut all_reject = BTreeMap::new();
+        let mut tiers = BTreeMap::new();
+        let source = self.source();
+        // Synchronous rebuild legitimately prepares Arc::new(raw.clone()).
+        // Pointer identity is an optional shared-snapshot shortcut, not proof
+        // that this owner's actual raw placement source does or does not exist.
+        let prepared_present = self.prepared().is_some();
+        let prepared_shortcut_available = self.prepared().is_some_and(|p| std::ptr::eq(p.source(), source));
+        let source_representation = if self.shared_raw.is_some() { "shared_snapshot" } else { "owned_raw" };
+        let frustum = scene.active_camera.and_then(|node| {
+            scene.camera(node)?.unjittered_view_projection_for_world(&scene.world_transform(node)?)
+        }).map(myth::scene::camera::Frustum::from_matrix);
+        for binding in &self.bindings {
+            add(&mut counts, "loaded_bindings", 1);
+            if binding.entity { add(&mut counts, "excluded_entity_bindings", 1); continue; }
+            let Some((placement, doodad_index)) = binding.prop else {
+                add(&mut counts, if binding.placement.is_some() { "excluded_wmo_group_bindings" }
+                    else { "excluded_adt_or_other_placement_bindings" }, 1);
+                continue;
+            };
+            add(&mut counts, "loaded_wmo_prop_bindings", 1);
+            let model = &binding.resources.model;
+            let batches: Vec<_> = model.source_batches().collect();
+            add(&mut counts, "loaded_prop_source_batches", batches.len() as u64);
+            macro_rules! unknown_owner {
+                ($reason:literal) => {{
+                    add(&mut counts, "unknown_prop_bindings", 1);
+                    add(&mut counts, "unknown_source_batches", batches.len() as u64);
+                    add(&mut counts, "current_visibility_unknown_batches", batches.len() as u64);
+                    add(&mut unknown, $reason, batches.len() as u64);
+                    continue;
+                }};
+            }
+            let Some(owner) = source.wmo_placements.iter().find(|p| p.id == placement) else {
+                unknown_owner!("missing_source_placement");
+            };
+            let Some(wmo) = source.wmo_models.get(owner.model as usize) else {
+                unknown_owner!("missing_source_wmo");
+            };
+            let Some(doodad) = wmo.doodads.get(doodad_index) else {
+                unknown_owner!("missing_source_modd_index");
+            };
+            let Some(prop) = binding.prop_light.as_ref().filter(|p| {
+                p.placement == placement && p.doodad_index == doodad_index
+                    && self.prop_lights.get(&(placement, doodad_index)).is_some_and(|live| Arc::ptr_eq(live, p))
+            }) else { unknown_owner!("missing_or_stale_prop_recipe"); };
+            let Some(path) = benilla_formats::m2_file_name(&model.path) else {
+                unknown_owner!("published_path_is_not_m2");
+            };
+            if benilla_formats::m2_file_name(&doodad.model).as_deref() != Some(path.as_str())
+                || benilla_formats::m2_file_name(&prop.model_path).as_deref() != Some(path.as_str()) {
+                unknown_owner!("source_path_correspondence");
+            }
+            let Ok(bytes) = chain.read(&path) else { unknown_owner!("source_bytes_unavailable"); };
+            let Ok(animation) = DoodadAnimation::read(&bytes) else { unknown_owner!("source_animation_unavailable"); };
+            let directory = path.rsplit_once(['\\', '/']).map_or("", |(parent, _)| parent);
+            let Ok(raw) = benilla_formats::parse_m2_render_submeshes(&bytes, directory, &[]) else {
+                unknown_owner!("source_batches_unavailable");
+            };
+            // This checks the entire original batch payload and ordinal sequence,
+            // not a model name or a same-path guess. Part links must share that owner.
+            let raw_value = serde_json::to_value(&raw).ok();
+            let published_value = serde_json::to_value(&batches).ok();
+            if raw_value.is_none() || raw_value != published_value
+                || !binding.parts.iter().all(|p| batches.iter().any(|s| std::ptr::eq(p.source.as_ref(), *s))) {
+                unknown_owner!("source_batch_payload_or_part_identity");
+            }
+            // Rebuild the same source-owned MODD recipe from THIS source()
+            // placement, rather than assuming a retained recipe is current.
+            let Ok(current_lighting) = PreparedWmoLighting::new(wmo) else {
+                unknown_owner!("current_source_prop_lighting");
+            };
+            let Some(current_prop) = current_lighting.doodad(owner, doodad_index) else {
+                unknown_owner!("current_source_modd_recipe");
+            };
+            let expected = Affine3A::from_scale_rotation_translation(Vec3::from(current_prop.world.scale),
+                Quat::from_array(current_prop.world.rotation), Vec3::from(current_prop.world.translation));
+            let retained_recipe = Affine3A::from_scale_rotation_translation(Vec3::from(prop.world.scale),
+                Quat::from_array(prop.world.rotation), Vec3::from(prop.world.translation));
+            if !retained_recipe.abs_diff_eq(expected, 1e-4)
+                || current_prop.groups.as_ref() != prop.groups.as_ref()
+                || matches!(&current_prop.light, PropLight::Interior { .. })
+                    != matches!(&prop.light, PropLight::Interior { .. }) {
+                unknown_owner!("prop_recipe_current_source_correspondence");
+            }
+            let absolute = scene.world_transform(binding.root).map(|mut t| { t.translation += myth::math::Vec3A::from(origin); t });
+            if !absolute.is_some_and(|t| t.abs_diff_eq(expected, 1e-4)) {
+                unknown_owner!("source_placement_transform_correspondence");
+            }
+            add(&mut counts, "source_correspondence_proven_bindings", 1);
+            // This is an actual current instance view emitted by PreparedEnvironment's
+            // instances loop, not an inference from wmo_id or authored portal fields.
+            if !self.frame.as_ref().is_some_and(|f| f.placements.iter().any(|p| p.id == placement)) {
+                unknown_owner!("actual_placement_instance_view_unavailable");
+            }
+            if model.authored_bounds.is_none() { unknown_owner!("source_fade_bounds_unavailable"); }
+            // Upstream m2.rs first_seq scans ALL loader-idle variations (486–495).
+            let idle = animation.playable_lookup.first().map_or(0, |p| p.resolved_id);
+            let tier = if animation.skeleton.bones.is_empty() { "Static" }
+                else if animation.clips.iter().any(|c| c.anim_id == idle && !c.is_rest_pose()) { "FirstSeq" }
+                else if !animation.globals.is_empty() { "GlobalSeqOnly" } else { "Static" };
+            add(&mut tiers, tier, 1);
+            if format!("{:?}", animation.tier()) != tier {
+                add(&mut counts, "format_tier_disagrees_with_canonical_bindings", 1);
+            }
+            let sound = animation.arms_for_sound();
+            add(&mut counts, "sound_armed_bindings", u64::from(sound));
+            // PublishedModel does not expose upstream ModelAnimations Option presence.
+            // In particular sound alone does not prove that option was constructed.
+            // Static/no-sound has no host regardless of that option; defer the rest.
+            if tier != "Static" || sound {
+                unknown_owner!("ordinary_modelanimations_presence_not_retained");
+            }
+            let consumes_host = batches.iter().any(|m| m.billboard.is_none())
+                || !model.particle_emitters.is_empty() || !model.ribbon_emitters.is_empty();
+            let animated = consumes_host && (tier != "Static" || sound);
+            add(&mut counts, "ordinary_anim_host_bindings", u64::from(animated));
+            let portal_instance = true; // proven by the actual placement-instance view above
+            let interior_prop = matches!(&prop.light, PropLight::Interior { .. });
+            let (radius, _) = source_world_lights::m2_fade(&model.authored_bounds, prop.world.scale[0]);
+            let never_fade = radius > 7.;
+            let gates = binding.gate.0.read();
+            for sub in &batches {
+                let shared = sub.section.is_some() && batches.iter().filter(|b| b.section == sub.section).count() > 1;
+                let stage1_moves = sub.stage1.as_ref().is_some_and(|s| s.uv_seq.is_some()
+                    || s.uv_anim.is_some() || s.uv_rot_seq.is_some() || s.uv_scale_seq.is_some());
+                let per_seq = sub.uv_seq.is_some() || sub.rgb_seq.is_some()
+                    || sub.stage1.as_ref().is_some_and(|s| s.uv_seq.is_some());
+                let sequence_owned = animated && per_seq;
+                let reasons = [
+                    (shared, "shared_geometry"), (animated, "animation_host"),
+                    (sub.billboard.is_some(), "billboard"), (sub.alpha_anim.is_some(), "alpha_animation"),
+                    (sequence_owned, "sequence_owned_material"), (sub.uv_anim.is_some(), "uv_animation"),
+                    (stage1_moves, "stage1_animation"), (sub.rgb_anim.is_some(), "rgb_animation"),
+                    (!matches!(sub.blend, ModelBlend::Opaque | ModelBlend::AlphaTest) || sub.additive, "transparent_or_additive"),
+                    (!portal_instance, "prop_no_portal_instance"),
+                    (!(interior_prop && sub.billboard.is_none()) && !never_fade, "exterior_fader_prop"),
+                    (sub.env_map || sub.stage1.is_some(), "envmap_or_second_texture_stage"),
+                    (sub.no_depth_write || sub.no_depth_test, "depth_flags"),
+                ];
+                let first = reasons.iter().find(|(reject, _)| *reject).map(|(_, why)| *why);
+                for &(reject, why) in &reasons { if reject { add(&mut all_reject, why, 1); } }
+                let form = FormAdmission { animated, sequence_owned, shared_geometry: shared };
+                let eligible = first.is_none();
+                assert_eq!(eligible, form.admits(sub, Shade::Matte, false) && portal_instance
+                    && ((interior_prop && sub.billboard.is_none()) || never_fade), "canonical source predicate disagreement");
+                if let Some(why) = first {
+                    add(&mut first_reject, why, 1); add(&mut counts, "source_rejected_batches", 1);
+                } else {
+                    // The source props' Matte/Shaded family is a potential form;
+                    // actual current renderer/material family is not proved here.
+                    add(&mut counts, "potential_before_renderer_batches", 1);
+                    add(&mut counts, "renderer_eligibility_unknown_potential_batches", 1);
+                }
+                let part = binding.parts.iter().enumerate().find(|(_, p)| std::ptr::eq(p.source.as_ref(), *sub));
+                let visible = part.and_then(|(i, p)| {
+                    let gate = gates.get(i)?;
+                    if !gate.visible || enabled(scene, p.node) == Some(false) { return Some(false); }
+                    enabled(scene, p.node)?;
+                    let bound = p.geometry_bound?.transform(&scene.world_transform(p.node)?);
+                    if !bound.is_finite() { return None; }
+                    Some(frustum.as_ref()?.intersects_aabb(&bound))
+                });
+                add(&mut counts, match visible { Some(true) => "currently_visible_batches", Some(false) => "currently_hidden_batches", None => "current_visibility_unknown_batches" }, 1);
+                if eligible {
+                    if visible == Some(true) { add(&mut counts, "currently_visible_potential_before_renderer_batches", 1); }
+                    if visible.is_none() { add(&mut counts, "current_visibility_unknown_potential_before_renderer_batches", 1); }
+                }
+            }
+        }
+        assert_eq!(counts["loaded_prop_source_batches"], counts["unknown_source_batches"]
+            + counts["potential_before_renderer_batches"] + counts["source_rejected_batches"]);
+        assert_eq!(counts["loaded_prop_source_batches"], counts["currently_visible_batches"]
+            + counts["currently_hidden_batches"] + counts["current_visibility_unknown_batches"]);
+        serde_json::json!({"scope":"test-only actual loaded WMO props; ADT placement authority excluded",
+            "source_owner":{"representation":source_representation,"prepared_present":prepared_present,
+                "prepared_shortcut_available":prepared_shortcut_available,
+                "qualification":"The actual immutable source() borrow owns these raw placement/MODD rows; current recipe/batches/Part/SRT are independently checked. A prepared raw-clone has different pointer identity and is legal."},
+            "counts":counts,"canonical_tiers":tiers,"first_rejection_counts":first_reject,
+            "all_rejection_facts_overlapping":all_reject,"unknown_batch_reasons":unknown,
+            "visibility_scope":"current PVS/scene/mesh enable plus actual-camera frustum and geometry bound; missing facts unknown, not pixel visibility/occlusion/draw receipt",
+            "ordinary_policy":"canonical host includes sound and all idle variations; no deterministic-capture host bypass",
+            "renderer_eligibility":"All positive source-policy forms are potential_before_renderer only; actual material/shade family has not been proved. renderer_eligible_batches remains zero; missing host/placement metadata is unknown.",
+            "source_correspondence":"MODD/prop/published canonical path + complete fresh source batch payload/order + Part source owner + source placement SRT",
+            "limits":["No collector/batching change or MaterialPlan saving is measured.",
+                "Chain inputs are read-only fixture inputs; no persistent cache or production counter is added.",
+                "Probe-slot allocation, material readiness, shader/pixel parity and run grouping are not claimed by source eligibility.",
+                "Source rows declined by admission are counted even when currently hidden; unknown metadata is never eligible."]})
     }
 }

@@ -4,10 +4,10 @@
 use super::CameraCollision;
 use myth::prelude::{Affine3A, Quat, Vec3};
 use parry3d::{
-    bounding_volume::Aabb,
+    bounding_volume::{Aabb, BoundingVolume},
     math::{Pose3, Vec3 as PVec3},
     query::{cast_shapes, Ray, RayCast, ShapeCastOptions},
-    shape::{Ball, TriMesh},
+    shape::{Ball, Shape, TriMesh},
 };
 use std::sync::Arc;
 
@@ -19,7 +19,26 @@ pub struct CollisionWorld {
     // Physical doodad hulls support body probes, never mouse occlusion.
     m2_body: Option<TriMesh>,
     water: Option<TriMesh>,
+    pieces: Arc<Vec<Arc<PreparedGoCameraPiece>>>,
     pub counts: [usize; 3],
+}
+
+/// Prepared by the existing GO collision owner, with its exact placed vertices.
+/// Camera solids and one-sided body probes retain their separate audiences.
+pub(crate) struct PreparedGoCameraPiece {
+    camera: Option<TriMesh>,
+    body: Option<TriMesh>,
+    counts: [usize; 2],
+}
+impl PreparedGoCameraPiece {
+    pub(crate) fn new(camera: Vec<[Vec3; 3]>, body: Vec<[Vec3; 3]>) -> anyhow::Result<Self> {
+        let counts = [camera.len(), body.len()];
+        Ok(Self {
+            camera: mesh(camera)?,
+            body: mesh(body)?,
+            counts,
+        })
+    }
 }
 fn p(v: Vec3) -> PVec3 {
     PVec3::from_array(v.to_array())
@@ -138,6 +157,7 @@ impl CollisionWorld {
             body: mesh(body)?,
             m2_body: None,
             water: mesh(water)?,
+            pieces: Arc::default(),
             counts,
         })
     }
@@ -159,6 +179,27 @@ impl CollisionWorld {
         world.base = Some(base);
         Ok(world)
     }
+
+    pub(crate) fn with_prepared_dynamic(
+        base: Arc<Self>,
+        pieces: impl IntoIterator<Item = Arc<PreparedGoCameraPiece>>,
+    ) -> Self {
+        let pieces: Vec<_> = pieces.into_iter().collect();
+        let mut counts = base.counts;
+        for piece in &pieces {
+            counts[0] += piece.counts[0];
+            counts[1] += piece.counts[1];
+        }
+        Self {
+            base: Some(base),
+            solid: None,
+            body: None,
+            m2_body: None,
+            water: None,
+            pieces: Arc::new(pieces),
+            counts,
+        }
+    }
 }
 impl CameraCollision for CollisionWorld {
     fn cast_camera(&self, from: Vec3, movement: Vec3, liquid: bool) -> Option<f32> {
@@ -169,34 +210,21 @@ impl CameraCollision for CollisionWorld {
         } else {
             (Vec3::X, 0.)
         };
-        let solid = self
+        let mut solid = self
             .solid
             .as_ref()
-            .and_then(|mesh| {
-                cast_shapes(
-                    &Pose3::IDENTITY,
-                    PVec3::ZERO,
-                    mesh,
-                    &Pose3::from_translation(p(from)),
-                    p(direction),
-                    &Ball::new(CAMERA_PROBE_RADIUS),
-                    ShapeCastOptions {
-                        max_time_of_impact: distance,
-                        target_distance: 0.,
-                        stop_at_penetration: false,
-                        compute_impact_geometry_on_penetration: true,
-                    },
-                )
-                .ok()
-                .flatten()
-            })
-            .map(|h| {
-                if distance == 0. {
-                    0.
-                } else {
-                    h.time_of_impact.max(0.)
-                }
-            });
+            .and_then(|mesh| cast_camera_mesh(mesh, from, direction, distance));
+        // Retain canonical GO order. The AABB is only an early rejection;
+        // admitted pieces use the exact original TriMesh/Ball narrow query.
+        for piece in self.pieces.iter() {
+            if let Some(mesh) = piece
+                .camera
+                .as_ref()
+                .filter(|mesh| camera_piece_admits(mesh, from, direction, distance))
+            {
+                solid = nearer(solid, cast_camera_mesh(mesh, from, direction, distance));
+            }
+        }
         // Unlike solids the source water leg is a radius-free, two-sided segment.
         let water = if liquid && length.is_finite() && length > 0. {
             self.water.as_ref().and_then(|mesh| {
@@ -218,7 +246,12 @@ impl CameraCollision for CollisionWorld {
         let swept = Aabb::new(ray.origin.min(end), ray.origin.max(end));
         let mut best = None;
         let mut best_toi = max_distance;
-        for mesh in self.body.iter().chain(self.m2_body.iter()) {
+        for mesh in self.body.iter().chain(self.m2_body.iter()).chain(
+            self.pieces
+                .iter()
+                .filter_map(|piece| piece.body.as_ref())
+                .filter(|mesh| body_piece_admits(mesh, &swept)),
+        ) {
             for id in mesh.bvh().intersect_aabb(&swept) {
                 let triangle = mesh.triangle(id);
                 let Some(normal) = triangle.normal() else {
@@ -244,6 +277,64 @@ impl CameraCollision for CollisionWorld {
         )
     }
 }
+
+fn cast_camera_mesh(mesh: &TriMesh, from: Vec3, direction: Vec3, distance: f32) -> Option<f32> {
+    cast_shapes(
+        &Pose3::IDENTITY,
+        PVec3::ZERO,
+        mesh,
+        &Pose3::from_translation(p(from)),
+        p(direction),
+        &Ball::new(CAMERA_PROBE_RADIUS),
+        ShapeCastOptions {
+            max_time_of_impact: distance,
+            target_distance: 0.,
+            stop_at_penetration: false,
+            compute_impact_geometry_on_penetration: true,
+        },
+    )
+    .ok()
+    .flatten()
+    .map(|hit| {
+        if distance == 0. {
+            0.
+        } else {
+            hit.time_of_impact.max(0.)
+        }
+    })
+}
+
+fn camera_piece_admits(mesh: &TriMesh, from: Vec3, direction: Vec3, distance: f32) -> bool {
+    if !from.is_finite() || !direction.is_finite() || !distance.is_finite() {
+        return true;
+    }
+    // Same Minkowski AABB leg as Parry's composite-shape cast, including
+    // origin penetration. The mesh remains world-baked under arbitrary affine.
+    let bounds = mesh.compute_local_aabb();
+    let probe = Ball::new(CAMERA_PROBE_RADIUS).compute_aabb(&Pose3::from_translation(p(from)));
+    let shift = -probe.center();
+    let margin = probe.half_extents();
+    let expanded = Aabb::new(bounds.mins + shift - margin, bounds.maxs + shift + margin);
+    if !expanded.mins.is_finite() || !expanded.maxs.is_finite() {
+        return true;
+    }
+    expanded
+        .cast_local_ray(&Ray::new(PVec3::ZERO, p(direction)), distance, true)
+        .is_some()
+}
+
+fn body_piece_admits(mesh: &TriMesh, swept: &Aabb) -> bool {
+    let bounds = mesh.compute_local_aabb();
+    if !swept.mins.is_finite()
+        || !swept.maxs.is_finite()
+        || !bounds.mins.is_finite()
+        || !bounds.maxs.is_finite()
+    {
+        return true;
+    }
+    bounds.intersects(swept)
+}
+
 fn nearer(a: Option<f32>, b: Option<f32>) -> Option<f32> {
     match (a, b) {
         (Some(a), Some(b)) => Some(a.min(b)),
@@ -336,5 +427,64 @@ mod tests {
             removed.cast_camera(Vec3::ZERO, Vec3::Z * 15., false),
             base.cast_camera(Vec3::ZERO, Vec3::Z * 15., false)
         );
+    }
+
+    #[test]
+    fn prepared_go_pieces_keep_overlap_affine_penetration_and_old_snapshot_queries() {
+        let base = Arc::new(CollisionWorld::new(plane(12.), plane(12.), plane(8.)).unwrap());
+        let first = plane(5.);
+        let affine = Affine3A::from_scale_rotation_translation(
+            Vec3::new(2., 0.75, 1.3),
+            Quat::from_rotation_y(0.2),
+            Vec3::new(-4., 1., 2.),
+        );
+        let second: Vec<_> = plane(5.)
+            .into_iter()
+            .map(|tri| tri.map(|p| affine.transform_point3(p)))
+            .collect();
+        let source = [first.clone(), second, first];
+        let pieces: Vec<_> = source
+            .iter()
+            .map(|faces| {
+                Arc::new(PreparedGoCameraPiece::new(faces.clone(), faces.clone()).unwrap())
+            })
+            .collect();
+        let prepared = CollisionWorld::with_prepared_dynamic(base.clone(), pieces);
+        let merged: Vec<_> = source.into_iter().flatten().collect();
+        let full = CollisionWorld::with_dynamic(base.clone(), &merged, &merged).unwrap();
+        assert_eq!(prepared.counts, full.counts);
+        for from in [
+            Vec3::ZERO,
+            Vec3::Z * 4.9,
+            Vec3::Z * 5.,
+            Vec3::Z * 20.,
+            Vec3::X * 100.,
+        ] {
+            for movement in [Vec3::Z * 20., Vec3::NEG_Z * 20., Vec3::X * 20., Vec3::ZERO] {
+                for liquid in [false, true] {
+                    assert_eq!(
+                        prepared.cast_camera(from, movement, liquid),
+                        full.cast_camera(from, movement, liquid)
+                    );
+                }
+            }
+            for direction in [Vec3::Z, Vec3::NEG_Z, Vec3::X, Vec3::NEG_Y] {
+                for reach in [0., 5., 20.] {
+                    assert_eq!(
+                        prepared.ray_body(from, direction, reach),
+                        full.ray_body(from, direction, reach)
+                    );
+                }
+                assert_eq!(
+                    prepared.ray_pick(from, direction, 20.),
+                    base.ray_pick(from, direction, 20.)
+                );
+            }
+        }
+        let removed = CollisionWorld::with_prepared_dynamic(base, []);
+        assert_eq!(removed.cast_camera(Vec3::ZERO, Vec3::Z * 10., false), None);
+        assert!(prepared
+            .cast_camera(Vec3::ZERO, Vec3::Z * 10., false)
+            .is_some());
     }
 }

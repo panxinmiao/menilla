@@ -119,7 +119,7 @@ mod tests {
         let mesh = BodyMesh {
             source_id: 7,
             audience: BodyAudience::WmoWalk,
-            shape: BodyShape::Triangles(vec![[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]]),
+            shape: BodyShape::Triangles(vec![[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]].into()),
         };
         let mut cache = Cache::new();
         let (first, reused) = prepare(&mesh, &mut cache).unwrap();
@@ -130,7 +130,7 @@ mod tests {
         let BodyShape::Triangles(faces) = &mut moved.shape else {
             unreachable!()
         };
-        faces[0][0][0] = 2.;
+        Arc::make_mut(faces)[0][0][0] = 2.;
         // Deliberately force an unrelated entry into the wanted hash bucket.
         cache
             .entry(fingerprint(&moved))
@@ -142,7 +142,7 @@ mod tests {
         let BodyShape::Triangles(faces) = &mut reversed.shape else {
             unreachable!()
         };
-        faces[0].swap(1, 2);
+        Arc::make_mut(faces)[0].swap(1, 2);
         assert!(
             !prepare(&reversed, &mut cache).unwrap().1,
             "backface order is authoritative"

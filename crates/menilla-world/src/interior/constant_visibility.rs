@@ -1,11 +1,15 @@
 //! Validation of constant leaves against the independent physical-visibility frontier.
-//! This indexes actual room bindings; it owns no visibility or material state.
+//! Membership covers every registered room leaf, including animated models.
+//! Only the original constant membership receives visibility invalidation;
+//! retirement queries every owner through the same registration table.
+//! This owns no visibility, fade or material output state.
 use myth::{prelude::*, scene::NodeVisibilityCursor};
 use std::collections::{BTreeMap, HashMap};
 
 struct BindingLeaves {
     root: NodeHandle,
     nodes: Vec<NodeHandle>,
+    validate_constant: bool,
 }
 
 #[derive(Default)]
@@ -20,12 +24,14 @@ impl ConstantVisibilityMemo {
     pub(super) fn register(
         &mut self,
         root: NodeHandle,
+        validate_constant: bool,
         nodes: impl IntoIterator<Item = NodeHandle>,
     ) {
         let index = self.bindings.len();
         self.bindings.push(BindingLeaves {
             root,
             nodes: Self::unique_nodes(nodes),
+            validate_constant,
         });
         self.dirty.push(true);
         self.add_owners(index);
@@ -35,12 +41,14 @@ impl ConstantVisibilityMemo {
         &mut self,
         index: usize,
         root: NodeHandle,
+        validate_constant: bool,
         nodes: impl IntoIterator<Item = NodeHandle>,
     ) {
         self.remove_owners(index);
         self.bindings[index] = BindingLeaves {
             root,
             nodes: Self::unique_nodes(nodes),
+            validate_constant,
         };
         self.dirty[index] = true;
         self.add_owners(index);
@@ -93,6 +101,16 @@ impl ConstantVisibilityMemo {
         self.dirty.truncate(self.bindings.len());
     }
 
+    /// Registration membership remains available with visibility reuse disabled.
+    /// The leaf key and returned root retain their full NodeHandle generation.
+    pub(super) fn binding_owners(
+        &self,
+        node: NodeHandle,
+    ) -> impl Iterator<Item = (NodeHandle, usize)> + '_ {
+        self.owners.get(&node).into_iter().flatten()
+            .map(|&index| (self.bindings[index].root, index))
+    }
+
     pub(super) fn begin_pass(&mut self, scene: &Scene) {
         if let Some(previous) = self.cursor {
             let changes = scene.node_visibility_changes_since(previous);
@@ -115,7 +133,11 @@ impl ConstantVisibilityMemo {
     pub(super) fn invalidate_leaf(&mut self, node: NodeHandle) {
         if let Some(owners) = self.owners.get(&node) {
             for &owner in owners {
-                self.dirty[owner] = true;
+                // Dynamic membership serves retirement only. Keep exactly the
+                // original constant validation/invalidation owner range.
+                if self.bindings[owner].validate_constant {
+                    self.dirty[owner] = true;
+                }
             }
         }
     }

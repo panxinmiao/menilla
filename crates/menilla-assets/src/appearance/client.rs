@@ -289,7 +289,11 @@ pub fn prepare(
         "equipment":request.equipment,"show_helmet":request.show_helmet,"show_cloak":request.show_cloak,
         "sheath":request.sheath,"body_texture_sources":texture_sources,
         "body_batches":body_batches,"attachments":attached});
-    decoded.source_info = Some(Arc::new(crate::ModelSourceInfo::from_m2(&bytes)?));
+    // This actor owner retains the facts consumed by spell endpoints. Reuse its
+    // already read bytes; generic direct model publication does not opt in.
+    let mut source_info = crate::ModelSourceInfo::from_m2(&bytes)?;
+    source_info.prepare_actor_attachments(&bytes);
+    decoded.source_info = Some(Arc::new(source_info));
     super::preserve_equipment_palettes(chain, &mut decoded)?;
     Ok(NativeAppearance {
         key: key(path, request),

@@ -7,6 +7,11 @@ description = "Menilla application composition over the Myth world backend and u
 autotests = false
 autoexamples = false
 
+[[example]]
+name = "native_motion_probe"
+path = "examples/native_motion_probe.rs"
+required-features = ["native-client", "test-support"]
+
 
 [lints]
 workspace = true
@@ -15,8 +20,8 @@ workspace = true
 test-support = ["menilla-assets/test-support", "menilla-world/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
-native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand"]
-rdg-profile = ["myth/rdg_bench_support"]
+native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys"]
+rdg-profile = ["myth/rdg_bench_support", "menilla-world/rdg-profile"]
 # Opt-in CPU scene sections and sparse callback-class samples; no renderer semantics.
 scene-profile = ["myth/scene_bench_support", "menilla-world/scene-profile"]
 
@@ -48,6 +53,10 @@ crossbeam-channel = { version = "0.5", optional = true }
 md-5 = { version = "0.10.6", optional = true }
 rand = { version = "0.8", optional = true }
 toml = { version = "0.8", optional = true }
+
+# Typed Windows CCD ABI; version already locked by the existing dependency graph.
+[target.'cfg(target_os = "windows")'.dependencies]
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Devices_Display"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.122"

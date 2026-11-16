@@ -398,7 +398,7 @@ fn physical_bank_rebind_keeps_post_cut_commands_and_rebases_from_original_local_
     let mut before = super::super::EffectsRuntime::default();
     before.merge_client_textures(
         &[String::new(), "Textures\\Old.blp".into()],
-        vec![pixel(255), pixel(10)],
+        &[pixel(255), pixel(10)],
     );
     r.bind_decoded(key("Textures\\Beam.blp"), &ready, &mut before);
     r.decoded.insert(key("Textures\\Beam.blp"), ready);
@@ -430,7 +430,7 @@ fn physical_bank_rebind_keeps_post_cut_commands_and_rebases_from_original_local_
             "Textures\\NewA.blp".into(),
             "Textures\\NewB.blp".into(),
         ],
-        vec![pixel(255), pixel(20), pixel(30)],
+        &[pixel(255), pixel(20), pixel(30)],
     );
     r.receive(&mut next);
     assert_eq!(

@@ -45,7 +45,7 @@ pub use model::{
     publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
     publish_model, publish_model_scoped, publish_model_scoped_source, publish_prepared_wmo,
     set_unit_display_metadata, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
-    UnitDisplayFacts,
+    UnitDisplayFacts, ModelInstanceParts,
 };
 pub use source_terrain::PublishedTerrainTile;
 pub use terrain_packing::LayerCache;

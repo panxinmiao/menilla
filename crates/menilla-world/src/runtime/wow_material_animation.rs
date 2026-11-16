@@ -356,6 +356,9 @@ pub fn set_source_highlight(scene: &Scene, root: NodeHandle, on: bool) -> bool {
 /// Batch the source reasons through the existing per-instance owners once.
 /// Call after room/material publication, which may replace the source tag.
 pub fn set_source_highlights(scene: &Scene, roots: &[(NodeHandle, bool)]) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
     const HIGHLIGHT_BIT: u32 = 1 << 31;
     let mut pending = roots.to_vec();
     let mut descendants = std::collections::BTreeMap::new();

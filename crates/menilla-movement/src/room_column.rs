@@ -4,12 +4,15 @@
 //! whose XY box holds the column, in ascending index order, the order a linear scan visits them,
 //! so the first-wins and later-wins tie-breaks downstream resolve the same.
 
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::OnceLock;
 
 /// A triangle touching more cells than this goes to the next level down, and past the coarse level
 /// to [`ColumnGrid::spanning`], so a big floor slab is not copied into hundreds of cells.
 const MAX_SPAN_CELLS: u32 = 32;
+
+/// Below this many faces the caller's linear scan is cheaper.
+const MIN_TRIS: usize = 64;
 
 /// Below this many oversized faces they stay an always-tested list instead of a second grid.
 const MIN_COARSE_TRIS: usize = 24;
@@ -43,13 +46,14 @@ pub struct ColumnGrid {
     fine: Level,
     /// The grid over the faces `fine` set aside; `None` when too few, all in [`Self::spanning`].
     coarse: Option<Level>,
-    /// Faces too large for either level, ascending: candidates for every query.
+    /// Faces too large for either level or without proven bounds, ascending:
+    /// candidates for every query.
     spanning: Vec<u32>,
 }
 
 /// `WOW_COLUMN_COST=1`: triangles tested per column query by source (fine cell, coarse cell,
-/// residue). The residue's share should read near zero; a climb means a slab too big for the
-/// coarse level.
+/// residue). A large residue means slabs too big for the coarse level or faces
+/// whose conservative column bounds could not be proven.
 static COLUMN_QUERIES: AtomicU64 = AtomicU64::new(0);
 static COLUMN_BINNED: AtomicU64 = AtomicU64::new(0);
 static COLUMN_COARSE: AtomicU64 = AtomicU64::new(0);
@@ -177,15 +181,49 @@ impl ColumnGrid {
     /// Index `count` triangles by their XY AABBs; `None` for a set small enough that the caller's
     /// linear scan is cheaper.
     pub fn build(count: usize, xy_aabb: impl Fn(usize) -> ([f32; 2], [f32; 2])) -> Option<Self> {
-        const MIN_TRIS: usize = 64;
         if count < MIN_TRIS {
             return None;
         }
         let all: Vec<u32> = (0..count as u32).collect();
-        let (fine, oversized) = Level::build(&all, &xy_aabb)?;
+        Self::build_indices(&all, &xy_aabb)
+    }
+
+    /// Index proven XY bounds, retaining each `None` face in the always-tested
+    /// residue. Supplied bounds have the same contract as [`Self::build`]; a
+    /// face whose conservative bounds cannot be proven should return `None`.
+    /// Bounds are evaluated once during construction, never during a query.
+    pub fn build_with_optional_bounds(
+        count: usize,
+        xy_aabb: impl Fn(usize) -> Option<([f32; 2], [f32; 2])>,
+    ) -> Option<Self> {
+        if count < MIN_TRIS {
+            return None;
+        }
+        let bounds: Vec<_> = (0..count).map(xy_aabb).collect();
+        let (mut bounded, mut unbounded) = (Vec::new(), Vec::new());
+        for (i, bounds) in bounds.iter().enumerate() {
+            if bounds.is_some() {
+                bounded.push(i as u32);
+            } else {
+                unbounded.push(i as u32);
+            }
+        }
+        let mut grid = Self::build_indices(&bounded, &|i| bounds[i].unwrap())?;
+        // Both lists are disjoint original face IDs. The existing candidate
+        // merge requires the whole residue in the same ascending source order.
+        grid.spanning.append(&mut unbounded);
+        grid.spanning.sort_unstable();
+        Some(grid)
+    }
+
+    fn build_indices(
+        indices: &[u32],
+        xy_aabb: &impl Fn(usize) -> ([f32; 2], [f32; 2]),
+    ) -> Option<Self> {
+        let (fine, oversized) = Level::build(indices, xy_aabb)?;
 
         let (coarse, spanning) = if oversized.len() >= MIN_COARSE_TRIS {
-            match Level::build(&oversized, &xy_aabb) {
+            match Level::build(&oversized, xy_aabb) {
                 Some((level, residue)) => (Some(level), residue),
                 None => (None, oversized),
             }
@@ -270,5 +308,13 @@ fn dims(w: f32, h: f32, cell: f32) -> (u32, u32) {
 /// edge) still lands in the edge cell.
 fn cell_of(v: f32, min: f32, inv_cell: f32, n: u32) -> u32 {
     let i = ((v - min) * inv_cell).floor();
-    if i < 0.0 { 0 } else { (i as u32).min(n - 1) }
+    if i < 0.0 {
+        0
+    } else {
+        (i as u32).min(n - 1)
+    }
 }
+
+#[cfg(test)]
+#[path = "room_column_tests.rs"]
+mod tests;

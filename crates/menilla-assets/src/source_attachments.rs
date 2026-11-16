@@ -41,6 +41,29 @@ impl SourceEndpoints {
         })
     }
 
+    /// Reuse complete facts from the existing source-model preparation owner.
+    /// Unknown/partial metadata must run the original reader, never become empty facts.
+    pub fn from_prepared_or_else(
+        source: Option<&crate::ModelSourceInfo>,
+        skeleton: &Skeleton,
+        fallback: impl FnOnce() -> Result<Self>,
+    ) -> Result<Self> {
+        if let Some((source, attachments, bounds)) = source.and_then(|source| {
+            Some((
+                source,
+                source.attachments.as_deref()?,
+                source.bounds.as_ref()?,
+            ))
+        }) {
+            return Ok(Self {
+                attachments: attachment_points(attachments, skeleton),
+                markers: markers(&source.markers, skeleton),
+                model_height: (bounds.bbox_max[2] - bounds.bbox_min[2]).max(0.),
+            });
+        }
+        fallback()
+    }
+
     pub fn sample(
         &self,
         scene: &Scene,
@@ -74,8 +97,17 @@ pub fn markers(raw: &[benilla_formats::EventMarker], skeleton: &Skeleton) -> Mar
 }
 
 pub fn read(bytes: &[u8], skeleton: &Skeleton) -> Result<AttachmentPoints> {
-    Ok(benilla_formats::parse_m2_attachments(bytes)?
-        .into_iter()
+    Ok(attachment_points(
+        &benilla_formats::parse_m2_attachments(bytes)?,
+        skeleton,
+    ))
+}
+
+fn attachment_points(
+    raw: &[benilla_formats::M2Attachment],
+    skeleton: &Skeleton,
+) -> AttachmentPoints {
+    raw.iter()
         .filter_map(|point| {
             let bone = skeleton.bones.get(usize::from(point.bone))?;
             let offset = Vec3::from_array(point.position) - Vec3::from_array(bone.pivot);
@@ -87,7 +119,7 @@ pub fn read(bytes: &[u8], skeleton: &Skeleton) -> Result<AttachmentPoints> {
                 ),
             ))
         })
-        .collect())
+        .collect()
 }
 
 /// Point on an actual sampled bone, with the offset already relative to its pivot.
@@ -255,8 +287,7 @@ mod tests {
     use super::*;
     use myth::animation::{AnimationMixer, Rig};
 
-    #[test]
-    fn chains_use_their_own_tag_and_marker_laws_on_the_live_pose() {
+    fn posed_scene() -> (Scene, NodeHandle, NodeHandle) {
         let mut scene = Scene::new();
         let root = scene.add_node(Node::new());
         let bone = scene.add_node(Node::new());
@@ -274,6 +305,12 @@ mod tests {
             bone_paths: vec![vec!["m2_bone_0".into()]],
         });
         scene.animation_mixers.insert(root, mixer);
+        (scene, root, bone)
+    }
+
+    #[test]
+    fn chains_use_their_own_tag_and_marker_laws_on_the_live_pose() {
+        let (scene, root, _) = posed_scene();
         let anchors = SourceEndpoints {
             attachments: BTreeMap::from([(15, (0, [0., 1., 0.])), (34, (0, [0., 3., 0.]))]),
             markers: BTreeMap::from([(*b"$CSL", (0, [2., 0., 0.]))]),
@@ -347,6 +384,174 @@ mod tests {
                 .w_axis
                 .truncate(),
             Vec3::new(10., 12., 3.)
+        );
+    }
+
+    fn prepared_source() -> (crate::ModelSourceInfo, Skeleton) {
+        use benilla_formats::{M2Attachment, M2Bounds, SkeletonBone};
+        let skeleton = Skeleton {
+            bones: vec![SkeletonBone {
+                parent: -1,
+                pivot: [3., 5., 7.],
+                key_bone: -1,
+                billboard: None,
+                parent_arm: None,
+            }],
+        };
+        let source = crate::ModelSourceInfo {
+            bounds: Some(M2Bounds {
+                sphere_radius: 4.,
+                bbox_min: [0.; 3],
+                bbox_max: [1., 1., 4.],
+                vert_max_from_origin: 4.,
+                ring_footprint: 1.,
+                pivot_z: None,
+                stand_box_z: 4.,
+                swim_pivot_drop: 0.,
+            }),
+            markers: vec![benilla_formats::EventMarker {
+                ident: *b"$CSL",
+                bone: 0,
+                position: [3., 3., 7.],
+            }],
+            attachments: Some(
+                vec![
+                    M2Attachment {
+                        id: 15,
+                        bone: 0,
+                        position: [3., 5., 8.],
+                    },
+                    M2Attachment {
+                        id: 34,
+                        bone: 0,
+                        position: [3., 5., 10.],
+                    },
+                ]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        (source, skeleton)
+    }
+
+    #[test]
+    fn prepared_endpoints_follow_the_live_scene_when_source_read_is_unavailable() {
+        let (mut scene, root, bone) = posed_scene();
+        let (source, skeleton) = prepared_source();
+        let endpoints = SourceEndpoints::from_prepared_or_else(Some(&source), &skeleton, || {
+            anyhow::bail!("source archive unavailable")
+        })
+        .unwrap();
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::MissileTarget(Some(999)))
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(12., 4., 3.)
+        );
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::ChainTarget(Some(999)))
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(12., 8., 3.)
+        );
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::MissileLaunch)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(16., 2., 3.)
+        );
+        scene.edit_node(bone).set_position(2., 0., 0.);
+        scene.update_matrix_world();
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::MissileLaunch)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(18., 2., 3.),
+            "prepared facts never freeze the pose"
+        );
+        let mut empty = source;
+        empty.attachments = Some(Vec::new().into());
+        empty.markers.clear();
+        let endpoints = SourceEndpoints::from_prepared_or_else(Some(&empty), &skeleton, || {
+            anyhow::bail!("known empty tables still do not reopen the archive")
+        })
+        .unwrap();
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::Spell(15))
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(10., 2., 3.)
+        );
+        assert_eq!(
+            endpoints
+                .sample(&scene, root, Endpoint::ChainCaster)
+                .unwrap()
+                .matrix
+                .w_axis
+                .truncate(),
+            Vec3::new(10., 8., 3.)
+        );
+    }
+
+    #[test]
+    fn legacy_and_partial_preparation_keep_the_real_fallback_and_its_error() {
+        let (scene, root, _) = posed_scene();
+        let (source, skeleton) = prepared_source();
+        let mut wire = serde_json::to_value(&source).unwrap();
+        wire.as_object_mut().unwrap().remove("attachments");
+        let legacy: crate::ModelSourceInfo = serde_json::from_value(wire).unwrap();
+        let mut partial = source;
+        partial.bounds = None;
+        for source in [None, Some(&legacy), Some(&partial)] {
+            let mut reads = 0;
+            let endpoints = SourceEndpoints::from_prepared_or_else(source, &skeleton, || {
+                reads += 1;
+                Ok(SourceEndpoints {
+                    attachments: BTreeMap::from([(15, (0, [0., 1., 0.]))]),
+                    ..Default::default()
+                })
+            })
+            .unwrap();
+            assert_eq!(reads, 1);
+            assert_eq!(
+                endpoints
+                    .sample(&scene, root, Endpoint::Spell(15))
+                    .unwrap()
+                    .matrix
+                    .w_axis
+                    .truncate(),
+                Vec3::new(12., 4., 3.)
+            );
+            assert!(
+                SourceEndpoints::from_prepared_or_else(source, &skeleton, || anyhow::bail!(
+                    "archive read failed"
+                ))
+                .err()
+                .unwrap()
+                .to_string()
+                .contains("archive read failed")
+            );
+        }
+        // Base consumes only the root matrix, with no rig, marker, bbox or source facts.
+        let base = endpoint(&scene, root, None, None, 0., Endpoint::Base).unwrap();
+        assert_eq!(
+            base.matrix,
+            Mat4::from(*scene.node(root).unwrap().world_matrix())
         );
     }
 }

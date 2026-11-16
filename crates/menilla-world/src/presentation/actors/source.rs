@@ -43,6 +43,7 @@ pub(super) struct Request {
 }
 pub(super) struct PreparedModel {
     pub decoded: Arc<DecodedModel>,
+    pub picking: Arc<crate::runtime::source_picking::PreparedPickModel>,
     pub ancillary: Option<PreparedAncillary>,
     /// A WMO's visual, physical and camera faces share one completed source.
     pub wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
@@ -288,6 +289,14 @@ pub(super) fn prepare(
         if model.source_info.is_none() {
             model.source_info = Some(Arc::new(menilla_assets::ModelSourceInfo::from_m2(&bytes)?));
         }
+        // Also cover the generic decode fallback (for example an empty rig),
+        // which can already own source_info without actor attachment facts.
+        // Existing Some(empty) facts are complete and never reparsed.
+        if let Some(source_info) = model.source_info.as_mut() {
+            if source_info.attachments.is_none() {
+                Arc::make_mut(source_info).prepare_actor_attachments(&bytes);
+            }
+        }
         model
     } else if let Some(wmo) = &wmo {
         wmo.decode_model(chain)?
@@ -325,8 +334,15 @@ pub(super) fn prepare(
     } else {
         None
     };
+    // The final appearance/equipment streams are immutable from this point.
+    // This same source-preparation path runs on the bounded actor worker.
+    let decoded = Arc::new(decoded);
+    let picking = Arc::new(crate::runtime::source_picking::PreparedPickModel::new(
+        decoded.clone(),
+    ));
     Ok(Arc::new(PreparedModel {
-        decoded: Arc::new(decoded),
+        decoded,
+        picking,
         ancillary,
         wmo,
     }))

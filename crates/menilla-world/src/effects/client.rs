@@ -473,6 +473,8 @@ impl Instance {
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Default)]
 pub struct ClientSpellEffects {
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    diagnostic_frame_times: [std::time::Duration; 4],
     loader: Option<Loader>,
     requested: BTreeSet<String>,
     models: BTreeMap<String, Arc<kernel::Model>>,
@@ -521,6 +523,18 @@ fn key(path: &str) -> String {
 }
 #[cfg(not(target_arch = "wasm32"))]
 impl ClientSpellEffects {
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub fn diagnostic_frame_timings(&self) -> [(&'static str, std::time::Duration); 4] {
+        [
+            ("spell_fx/visual_prepare", self.diagnostic_frame_times[0]),
+            (
+                "spell_fx/endpoint_cold_read",
+                self.diagnostic_frame_times[1],
+            ),
+            ("spell_fx/receive_assets", self.diagnostic_frame_times[2]),
+            ("spell_fx/runtime_work", self.diagnostic_frame_times[3]),
+        ]
+    }
     pub fn queue(&mut self, command: Command) {
         let released = |owner: RenderOwner| match &command {
             Command::Release(o) => owner == *o,
@@ -625,7 +639,7 @@ impl ClientSpellEffects {
         ready: &Prepared,
         effects: &mut super::EffectsRuntime,
     ) {
-        let map = effects.merge_client_textures(&ready.paths, ready.textures.clone());
+        let map = effects.merge_client_textures(&ready.paths, &ready.textures);
         if let Some(model) = &ready.model {
             let mut model = model.clone();
             remap(&mut model, &map);
@@ -1268,7 +1282,14 @@ impl ClientSpellEffects {
         ground: &dyn Fn(Vec3) -> Option<f32>,
     ) -> Result<()> {
         self.ensure_loader(chain);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let receive_started = web_time::Instant::now();
         self.receive(effects);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let work_started = {
+            self.diagnostic_frame_times[2] = receive_started.elapsed();
+            web_time::Instant::now()
+        };
         self.prepare_at(units, now);
         self.last_now = now;
         let live: BTreeSet<_> = units.iter().map(|u| u.owner).collect();
@@ -1576,6 +1597,10 @@ impl ClientSpellEffects {
         self.drawn = groups.len();
         self.drawn_serials = groups.iter().map(|g| g.serial).collect();
         effects.append_client_groups(groups);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_frame_times[3] = work_started.elapsed();
+        }
         self.prepared = false;
         self.inline_prepared.clear();
         Ok(())

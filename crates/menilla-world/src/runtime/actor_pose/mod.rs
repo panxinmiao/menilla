@@ -25,6 +25,21 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+/// Counterfactual diagnostics are separate from the actual pose writer. Tests
+/// retain them by default; motion captures may disable their reference work.
+#[inline]
+fn pose_audits_enabled() -> bool {
+    #[cfg(any(test, feature = "pose-audits"))]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var("MENILLA_POSE_AUDITS").as_deref() != Ok("0"))
+    }
+    #[cfg(not(any(test, feature = "pose-audits")))]
+    {
+        false
+    }
+}
+
 pub use crate::runtime::pose::math;
 #[cfg(any(test, feature = "test-support"))]
 use math::compose;
@@ -825,6 +840,7 @@ impl ActorPoseHandle {
 
     pub fn stats(&self) -> Value {
         let state = self.state.lock().expect("actor pose state poisoned");
+        let audits = pose_audits_enabled();
         let (spine, head) = math::twist_shares(state.yaw_gap);
         let twist_shares = (if state.twist_mounted { 0. } else { spine }, head);
         let mut report = json!({
@@ -832,9 +848,9 @@ impl ActorPoseHandle {
             "upper_root":self.source.upper_root,"upper_bones":self.source.upper_mask.iter().filter(|x|**x).count(),
             "bones":self.source.skeleton.bones.len(),"base_clip":state.base,
             "frames":state.frames,"layered_frames":state.layered_frames,
-            "pose_audits_enabled":cfg!(any(test, feature = "pose-audits")),
-            "max_lower_body_error":cfg!(any(test, feature = "pose-audits")).then_some(state.lower_error),
-            "max_trs_residual":cfg!(any(test, feature = "pose-audits")).then_some(state.trs_error),
+            "pose_audits_enabled":audits,
+            "max_lower_body_error":audits.then_some(state.lower_error),
+            "max_trs_residual":audits.then_some(state.trs_error),
             "error":state.error,"body_yaw_gap":state.yaw_gap,
             "twist_shares":twist_shares,"twist_mounted":state.twist_mounted,
             "source_ticks":state.source_ticks,"parked_pose_frames":state.parked_pose_frames,

@@ -32,8 +32,11 @@ pub fn prepare_geometry(
             .0
             .iter()
             .map(|indices| indices.map(|i| point(terrain.positions[i as usize])))
-            .collect();
-        append(BodyAudience::Terrain, BodyShape::Triangles(triangles));
+            .collect::<Vec<_>>();
+        append(
+            BodyAudience::Terrain,
+            BodyShape::Triangles(triangles.into()),
+        );
     }
     for placement in &environment.wmo_placements {
         let transform = placement.transform;
@@ -52,8 +55,11 @@ pub fn prepare_geometry(
                 .walking_triangles
                 .iter()
                 .map(|triangle| triangle.map(placed))
-                .collect();
-            append(BodyAudience::WmoWalk, BodyShape::Triangles(triangles));
+                .collect::<Vec<_>>();
+            append(
+                BodyAudience::WmoWalk,
+                BodyShape::Triangles(triangles.into()),
+            );
         }
     }
     for shape in m2_shapes {

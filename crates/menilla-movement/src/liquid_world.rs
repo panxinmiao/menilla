@@ -8,15 +8,18 @@ use crate::liquid::{
 use benilla_formats::{environment::RegionEnvironment, LiquidKind};
 use glam::{Affine3A, Quat, Vec3};
 use serde::{Deserialize, Serialize};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct LiquidWorld {
     origin: [f32; 3],
-    surfaces: Vec<WaterChunkInfo>,
-    terrain: Vec<Terrain>,
-    terrain_tiles: std::collections::BTreeMap<[i32; 2], Vec<usize>>,
-    models: Vec<RoomModel>,
-    placements: Vec<RoomPlacement>,
+    // Resident query payloads are immutable between publications. A cloned
+    // body snapshot shares them independently of its dynamic collider list.
+    surfaces: Arc<Vec<WaterChunkInfo>>,
+    terrain: Arc<Vec<Terrain>>,
+    terrain_tiles: Arc<std::collections::BTreeMap<[i32; 2], Vec<usize>>>,
+    models: Arc<Vec<RoomModel>>,
+    placements: Arc<Vec<RoomPlacement>>,
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct Terrain {
@@ -162,10 +165,10 @@ impl LiquidWorld {
         }
         Self {
             origin,
-            surfaces,
-            models,
-            placements,
-            terrain_tiles,
+            surfaces: surfaces.into(),
+            models: models.into(),
+            placements: placements.into(),
+            terrain_tiles: terrain_tiles.into(),
             terrain: environment
                 .terrain
                 .iter()
@@ -175,7 +178,8 @@ impl LiquidWorld {
                     holes: g.holes,
                     tile: g.tile,
                 })
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
         }
     }
     pub fn surface_count(&self) -> usize {
@@ -226,7 +230,7 @@ impl LiquidWorld {
         let probe = feet + Vec3::Y * (0.1 + rise);
         let terrain = self.terrain_height(wow(probe));
         let mut best: Option<(f32, WmoRoom, bool, Option<LiquidKind>)> = None;
-        for placement in &self.placements {
+        for placement in self.placements.iter() {
             let model = &self.models[placement.model];
             let t = placement.transform;
             let inverse =
@@ -355,8 +359,7 @@ fn terrain_height(t: &Terrain, p: [f32; 3]) -> Option<f32> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn body_reach_retries_above_an_embedded_origin_without_claiming_upper_storey() {
+    fn two_storeys() -> LiquidWorld {
         let floor = |height| {
             let triangles = vec![
                 [[-5., -5., height], [5., -5., height], [5., 5., height]],
@@ -371,18 +374,25 @@ mod tests {
             }
         };
         let groups = vec![floor(3.), floor(8.)];
-        let world = LiquidWorld {
+        LiquidWorld {
             models: vec![RoomModel {
                 bounds: bounds(groups.iter().flat_map(|g| g.triangles.iter().copied())),
                 groups,
-            }],
+            }]
+            .into(),
             placements: vec![RoomPlacement {
                 id: PlacementId(5),
                 model: 0,
                 transform: PlacementTransform::IDENTITY,
-            }],
+            }]
+            .into(),
             ..Default::default()
-        };
+        }
+    }
+
+    #[test]
+    fn body_reach_retries_above_an_embedded_origin_without_claiming_upper_storey() {
+        let world = two_storeys();
         let mut short = LiquidSubject::default();
         world.surface_at([0.; 3], &mut short, 2.);
         assert!(matches!(short.previous, Some((_, LiquidClaim::Outdoors))));
@@ -417,5 +427,32 @@ mod tests {
                 }
             ))
         ));
+    }
+
+    #[test]
+    fn liquid_snapshots_keep_value_serde_and_detach_edited_room_placements() {
+        let original = two_storeys();
+        let snapshot = serde_json::to_value(&original).unwrap();
+        assert!(snapshot["surfaces"].is_array() && snapshot["terrain"].is_array());
+        assert!(snapshot["terrain_tiles"].is_object());
+        assert!(snapshot["models"].is_array() && snapshot["placements"].is_array());
+        let restored: LiquidWorld = serde_json::from_value(snapshot.clone()).unwrap();
+        assert_eq!(restored, original);
+        let mut edited = original.clone();
+        Arc::make_mut(&mut edited.placements)[0]
+            .transform
+            .translation
+            .x += 30.;
+        let mut standing = LiquidSubject::default();
+        original.surface_at([0.; 3], &mut standing, 4.);
+        assert!(matches!(
+            standing.previous,
+            Some((_, LiquidClaim::Inside { .. }))
+        ));
+        let mut moved = LiquidSubject::default();
+        edited.surface_at([0.; 3], &mut moved, 4.);
+        assert!(matches!(moved.previous, Some((_, LiquidClaim::Outdoors))));
+        assert_eq!(serde_json::to_value(&original).unwrap(), snapshot);
+        assert_ne!(edited, original);
     }
 }

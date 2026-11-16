@@ -50,7 +50,8 @@ struct GxCell {
 @group(1) @binding(0) var<uniform> cell: GxCell;
 // The per-item records, indexed by the vertex word's low 16 bits: x the texture-array layer, y
 // the WMO batch order (0 on cells), z the MOMT SIDN colour r|g<<8|b<<16 in gamma bytes, w flags:
-// bit 0 exile kill, bits 1..=13 the interior-prop probe slot, bit 14 interior fog (`[0xca7f00]`).
+// bit 0 exile kill, bits 1..=13 the interior-prop probe slot, bit 14 interior fog (`[0xca7f00]`),
+// bits 15..=22 the current ordinary M2 instance shade byte (not a material selector).
 @group(1) @binding(1) var<storage, read> recs: array<vec4<u32>>;
 @group(1) @binding(2) var tex_array: texture_2d_array<f32>;
 // Repeat/clamp addressing shares the ordinary path's exact resolved filter/LOD/anisotropy.
@@ -62,7 +63,7 @@ const WORD_WRAP_X: u32 = 65536u;    // 1 << 16
 const WORD_WRAP_Y: u32 = 131072u;   // 1 << 17
 const WORD_UNLIT: u32 = 262144u;    // 1 << 18
 const WORD_FOG_OFF: u32 = 524288u;  // 1 << 19
-const WORD_SHADE_LIT: u32 = 1048576u; // 1 << 20: ShadeSel::Lit, which no static carries
+const WORD_SHADE_LIT: u32 = 1048576u; // 1 << 20: the actual ordinary material ShadeSel::Lit
 const WORD_TEXTURED: u32 = 2097152u;  // 1 << 21
 // The WMO lane: the entity path's per-material facts as bits.
 const WORD_WMO: u32 = 4194304u;        // 1 << 22: model_flags.x, a WMO surface
@@ -187,9 +188,13 @@ fn vertex_light(normal: vec3<f32>, point_lit: vec4<f32>, vc: vec4<f32>, word: u3
         );
     } else {
         // ---- exterior ADT doodads and exterior MODD props ----
-        // Model2.bls order-2 SH sun lobe at intensity 0.5 Shaded (MCSH), 1.0 Matte, 2.5 Lit,
-        // baked unclamped as wow_model.wgsl's (`0x71c4e0`); only the per-vertex sum clamps.
-        let shade_t = select(1.0, 0.0, (word & WORD_SHADE_LIT) != 0u);
+        // Exact model_lighting_source.wgsl M2 formula: the material selector
+        // chooses its family; the current instance shade byte is a second input.
+        // Matte remains 1.0, Shaded remains 0.5, Lit follows the 2.5 -> 0.5 ramp.
+        // WMO and interior M2 returned/branched above and never read this byte.
+        let inst_shade = f32((rec.w >> 15u) & 255u) / 255.0;
+        let mat_shade = select(1.0, 0.0, (word & (WORD_SHADE_LIT | WORD_MATTE)) != 0u);
+        let shade_t = max(mat_shade, inst_shade);
         let intensity = select(mix(2.5, 0.5, shade_t), 1.0, (word & WORD_MATTE) != 0u);
         let sun_dc = wow_light.grade.yzw * intensity;
         let sun_lobe = vec3<f32>(

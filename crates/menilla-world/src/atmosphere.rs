@@ -4,11 +4,10 @@ use super::{
     environment::{
         drift::{DriftFrame, UnderwaterDrift},
         ffx::{
-            self,
+            self, FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
             graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
-            FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
         },
-        sky::{resolve_skybox, skyboxes::SourceSkyboxes, SkyFrame, SourceSkyScene},
+        sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
 };
@@ -18,30 +17,30 @@ use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
     effects::WowEffectPass,
     environment::{
-        atmosphere_assets::{load_environment_assets, EnvironmentAssets},
+        atmosphere_assets::{EnvironmentAssets, load_environment_assets},
         liquid_assets::load_liquid_assets,
-        liquid_gpu::{publish_world, PublishedLiquidWorld, SourceLiquidMaterial},
+        liquid_gpu::{PublishedLiquidWorld, SourceLiquidMaterial, publish_world},
         sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
     model_lighting::{ModelLightHeader, ResolvedModelLighting},
     source_light_gpu::SourceLightBindings,
     source_wmo_portal::{
-        visibility::ExteriorGate, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
+        CameraVerdict, PreparedEnvironment, SourceGroundQuery, visibility::ExteriorGate,
     },
 };
 use myth::{
     assets::AssetServer,
     prelude::*,
     renderer::{
+        HDR_TEXTURE_FORMAT, Renderer,
         graph::{
+            FrameComposer,
             core::{
                 GraphBlackboard, HookDepthRequirement, HookStage, RenderGraph, RenderPassBuilder,
                 RenderTargetOps, TemplateFullscreenPass, TextureDesc, TextureNodeId,
             },
-            FrameComposer,
         },
-        Renderer, HDR_TEXTURE_FORMAT,
     },
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
@@ -175,6 +174,35 @@ pub struct Atmosphere {
     published: bool,
 }
 
+#[derive(Clone, Copy)]
+enum ResidencyEnvironment<'a> {
+    Raw(&'a RegionEnvironment),
+    Prepared(&'a PreparedEnvironment),
+}
+impl ResidencyEnvironment<'_> {
+    fn publish(self, assets: &AssetServer, scene: &mut Scene,
+        frames: &menilla_assets::environment::liquid_assets::LiquidAssets,
+        origin: Vec3, lights: Arc<SourceLightBindings>) -> Result<PublishedLiquidWorld> {
+        match self {
+            Self::Raw(source) => publish_world(assets, scene, source, frames, origin, lights),
+            Self::Prepared(owner) => menilla_assets::environment::liquid_gpu::publish_prepared_world(
+                assets, scene, owner, frames, origin, lights),
+        }
+    }
+    #[cfg(feature = "scene-profile")]
+    fn publish_profiled(self, assets: &AssetServer, scene: &mut Scene,
+        frames: &menilla_assets::environment::liquid_assets::LiquidAssets,
+        origin: Vec3, lights: Arc<SourceLightBindings>)
+        -> Result<(PublishedLiquidWorld, [std::time::Duration; 3])> {
+        match self {
+            Self::Raw(source) => menilla_assets::environment::liquid_gpu::publish_world_profiled(
+                assets, scene, source, frames, origin, lights),
+            Self::Prepared(owner) => menilla_assets::environment::liquid_gpu::publish_prepared_world_profiled(
+                assets, scene, owner, frames, origin, lights),
+        }
+    }
+}
+
 impl Atmosphere {
     pub fn set_source_config(
         &mut self,
@@ -278,7 +306,9 @@ impl Atmosphere {
             &self.sky_paths,
             self.liquid_definition.as_deref().map(Vec::as_slice),
         )?;
-        self.publish_residency(engine, env, origin, lights, data)
+        self.publish_residency(engine, env, origin, lights, data,
+            #[cfg(feature = "scene-profile")] None,
+        )
     }
     pub(crate) fn residency_sky_paths(&self) -> BTreeSet<String> {
         self.sky_paths.clone()
@@ -338,6 +368,33 @@ impl Atmosphere {
         origin: Vec3,
         lights: Arc<SourceLightBindings>,
         data: ResidencyAssets,
+        #[cfg(feature = "scene-profile")] profile: Option<&mut [Option<std::time::Duration>; 4]>,
+    ) -> Result<()> {
+        self.publish_residency_impl(engine, ResidencyEnvironment::Raw(env), origin, lights, data,
+            #[cfg(feature = "scene-profile")] profile,
+        )
+    }
+    pub(crate) fn publish_prepared_residency(
+        &mut self,
+        engine: &mut Engine,
+        env: &PreparedEnvironment,
+        origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+        data: ResidencyAssets,
+        #[cfg(feature = "scene-profile")] profile: Option<&mut [Option<std::time::Duration>; 4]>,
+    ) -> Result<()> {
+        self.publish_residency_impl(engine, ResidencyEnvironment::Prepared(env), origin, lights, data,
+            #[cfg(feature = "scene-profile")] profile,
+        )
+    }
+    fn publish_residency_impl(
+        &mut self,
+        engine: &mut Engine,
+        env: ResidencyEnvironment<'_>,
+        origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+        data: ResidencyAssets,
+        #[cfg(feature = "scene-profile")] mut profile: Option<&mut [Option<std::time::Duration>; 4]>,
     ) -> Result<()> {
         let ResidencyAssets {
             frames,
@@ -350,10 +407,29 @@ impl Atmosphere {
             .active_scene_mut()
             .context("source liquid has no scene")?;
         if let Some(frames) = frames {
+            #[cfg(feature = "scene-profile")]
+            let replacement = if let Some(slots) = profile.as_deref_mut() {
+                let (world, spans) = env.publish_profiled(
+                    &engine.assets, scene, &frames, origin, lights.clone(),
+                )?;
+                for (slot, elapsed) in slots[..3].iter_mut().zip(spans) {
+                    *slot = Some(elapsed);
+                }
+                world
+            } else {
+                env.publish(&engine.assets, scene, &frames, origin, lights.clone())?
+            };
+            #[cfg(not(feature = "scene-profile"))]
             let replacement =
-                publish_world(&engine.assets, scene, env, &frames, origin, lights.clone())?;
+                env.publish(&engine.assets, scene, &frames, origin, lights.clone())?;
             let old = std::mem::replace(&mut self.liquid, replacement);
+            #[cfg(feature = "scene-profile")]
+            let retired_started = profile.as_ref().map(|_| web_time::Instant::now());
             old.despawn(scene);
+            #[cfg(feature = "scene-profile")]
+            if let (Some(slots), Some(started)) = (profile.as_deref_mut(), retired_started) {
+                slots[3] = Some(started.elapsed());
+            }
             self.liquid_missing = frames.missing;
         }
         self.liquid_definition = Some(liquid_definition);
@@ -745,6 +821,13 @@ impl Atmosphere {
         )
     }
 
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(crate) fn source_order_collect_diagnostics(
+        &self,
+    ) -> crate::runtime::source_order::SourceOrderCollectDiagnostics {
+        self.source_order.collect_diagnostics()
+    }
+
     pub(crate) fn source_order_timings(&self) -> Option<[(&'static str, std::time::Duration); 5]> {
         self.source_order.timings()
     }
@@ -830,17 +913,30 @@ impl Atmosphere {
                     Some(output),
                 )
             });
-        let composer = if let (Some(retained), Some(cohort)) = (retained, cohort) {
-            let ticket = cohort.id();
-            composer
-                .with_opaque_draw_replacement(cohort)
-                .add_custom_pass_with_depth(
-                    HookStage::BeforeOpaque,
-                    HookDepthRequirement::OpaqueDepthAttachment,
-                    move |graph, bb| retained.wire(graph, bb, &assets, ticket),
-                )
-        } else {
-            composer
+        let composer = match (retained, cohort) {
+            (Some(retained), Some(cohort)) => {
+                let ticket = cohort.id();
+                composer
+                    .with_opaque_draw_replacement(cohort)
+                    .add_custom_pass_with_depth(
+                        HookStage::BeforeOpaque,
+                        HookDepthRequirement::OpaqueDepthAttachment,
+                        move |graph, bb| retained.wire(graph, bb, &assets, ticket),
+                    )
+            }
+            (Some(retained), None)
+                if {
+                    let status = retained.resident_prewarm_status();
+                    status.requested && !status.completed
+                } =>
+            {
+                // Hidden resident regions still need a submitted upload hook;
+                // absence of a color cohort never invents draw ownership.
+                composer.add_custom_pass(HookStage::BeforeOpaque, move |graph, bb| {
+                    retained.wire_prewarm(graph, bb, &assets)
+                })
+            }
+            _ => composer,
         };
         Some((composer, gamma))
     }

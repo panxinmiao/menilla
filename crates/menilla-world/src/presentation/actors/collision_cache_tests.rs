@@ -129,13 +129,16 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         .map(|(id, path)| (id, path.to_owned()))
         .collect::<Vec<_>>();
     candidates.sort_by_key(|(id, _)| *id);
-    let (display, path, hull) = candidates
-        .into_iter()
-        .find_map(|(id, path)| {
-            let hull = benilla_formats::load_m2_collision_hull(&mut chain, &path).ok()?;
-            (!hull.is_empty()).then_some((id, path, hull))
-        })
+    let mut available = candidates.into_iter().filter_map(|(id, path)| {
+        let hull = benilla_formats::load_m2_collision_hull(&mut chain, &path).ok()?;
+        (!hull.is_empty()).then_some((id, path, hull))
+    });
+    let (display, path, hull) = available
+        .next()
         .expect("installed barrel with an actual physical M2 hull");
+    let (other_display, other_path, _) = available
+        .find(|(_, other_path, _)| !other_path.eq_ignore_ascii_case(&path))
+        .expect("a second installed barrel model with a distinct physical source");
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
     let mut view = WorldView::load_client_at(
@@ -169,14 +172,15 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
     let center = (lo + hi) * 0.5;
     let from = center + Vec3::Z * ((hi.z - lo.z) + 4.);
     let movement = Vec3::NEG_Z * ((hi.z - lo.z) * 2. + 8.);
-    assert!(base
-        .cast_mover(
+    assert!(
+        base.cast_mover(
             &Capsule::player(),
             BodyVec3::from_array(from.to_array()),
             BodyVec3::from_array(movement.to_array()),
             0.01
         )
-        .is_none());
+        .is_none()
+    );
     let old_camera = camera.cast_camera(from, movement, false);
     let mut picking = ClientPicking::default();
     let ray = PickRay {
@@ -358,15 +362,26 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         // its own journal. Exercise the real constant-leaf consumer, including
         // raw storage replacement and expiry of its independent bounded history.
         if phase == "create" && camera_case == 0 {
-            for case in ["borrow_then_render_ack", "raw_mutation", "raw_store_replacement", "history_overflow"] {
+            for case in [
+                "borrow_then_render_ack",
+                "raw_mutation",
+                "raw_store_replacement",
+                "history_overflow",
+            ] {
                 // Settle the previous repair's owned write before the foreign
                 // edit, so an already-dirty row cannot mask a missing event.
                 for _ in 0..2 {
-                    assert_eq!(full, publish(view, engine), "stable publication before foreign edit: {case}");
+                    assert_eq!(
+                        full,
+                        publish(view, engine),
+                        "stable publication before foreign edit: {case}"
+                    );
                 }
                 let scene = engine.scene_manager.active_scene_mut().unwrap();
                 match case {
-                    "borrow_then_render_ack" => scene.node_mut(hidden_leaf).unwrap().visible = false,
+                    "borrow_then_render_ack" => {
+                        scene.node_mut(hidden_leaf).unwrap().visible = false
+                    }
                     "raw_mutation" => scene.nodes.get_mut(hidden_leaf).unwrap().visible = false,
                     "raw_store_replacement" => {
                         let mut replacement = Scene::new();
@@ -384,18 +399,39 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
                     }
                     _ => unreachable!(),
                 }
-                assert!(!scene.node(hidden_leaf).unwrap().visible, "foreign edit must actually hide the leaf: {case}");
+                assert!(
+                    !scene.node(hidden_leaf).unwrap().visible,
+                    "foreign edit must actually hide the leaf: {case}"
+                );
                 let render_cursor = scene.render_mutations().cursor;
                 assert!(scene.acknowledge_render_mutations(render_cursor));
                 let repaired = publish(view, engine);
-                assert!(engine.scene_manager.active_scene().unwrap().node(hidden_leaf).unwrap().visible,
-                    "publication must repair a foreign hide after renderer acknowledgement: {case}");
-                assert_eq!(full, repaired, "foreign visibility consumer snapshot: {case}");
-                assert_eq!(full_pixels, render(view, engine), "foreign visibility consumer GPU bytes: {case}");
-                eprintln!("[constant-leaf-change-consumer] {}", serde_json::json!({
-                    "case":case,"actual_hidden_leaf_repaired":true,"same_clock_snapshot_equal":true,
-                    "actual_gpu_bytes_equal":true,"renderer_acknowledged_before_repair":true,
-                }));
+                assert!(
+                    engine
+                        .scene_manager
+                        .active_scene()
+                        .unwrap()
+                        .node(hidden_leaf)
+                        .unwrap()
+                        .visible,
+                    "publication must repair a foreign hide after renderer acknowledgement: {case}"
+                );
+                assert_eq!(
+                    full, repaired,
+                    "foreign visibility consumer snapshot: {case}"
+                );
+                assert_eq!(
+                    full_pixels,
+                    render(view, engine),
+                    "foreign visibility consumer GPU bytes: {case}"
+                );
+                eprintln!(
+                    "[constant-leaf-change-consumer] {}",
+                    serde_json::json!({
+                        "case":case,"actual_hidden_leaf_repaired":true,"same_clock_snapshot_equal":true,
+                        "actual_gpu_bytes_equal":true,"renderer_acknowledged_before_repair":true,
+                    })
+                );
             }
         }
         if let Some(profile) = view.model_publication_profile() {
@@ -501,7 +537,7 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         assert_eq!(now.fingerprint(), full.fingerprint());
         let all_hulls = {
             let cache = view.client_collision_parts.borrow();
-            let mut hulls = cache.body.as_ref().unwrap().ground.clone();
+            let mut hulls = cache.body.as_ref().unwrap().ground.to_vec();
             hulls.extend_from_slice(&cache.dynamic.ground);
             hulls
         };
@@ -608,9 +644,282 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
             "prepared_static_meshes_reused":now.preparation_stats().reused_shapes}),
         );
     }
+    // Two real overlapping objects share no allocation identity. Rebuilding one
+    // must keep the other's prepared piece and the previous query snapshot live.
+    let first = 0xf110_0000_0000_0042;
+    let second = 0xf110_0000_0000_0043;
+    let create = |view: &mut WorldView, engine: &mut Engine, guid, position_wow| {
+        view.observe_client_actor(
+            engine,
+            ActorInput {
+                guid,
+                kind: EntityKind::GameObject,
+                fields: &fields,
+                position_wow,
+                orientation: 0.,
+            },
+            ActorChange::Create,
+        )
+        .unwrap();
+    };
+    create(&mut view, &mut engine, first, at);
+    create(&mut view, &mut engine, second, at);
+    engine.update(0.);
+    let _ = view.client_collision_geometry(&engine).unwrap();
+    let old_query = view.client_camera_collision(&engine).unwrap();
+    let old_body = view.client_prepared_body_world().unwrap();
+    let (old_root, first_piece, second_piece) = {
+        let cache = view.client_collision_parts.borrow();
+        let record = |guid| {
+            cache
+                .dynamic
+                .records
+                .iter()
+                .find(|r| r.key.guid == guid)
+                .unwrap()
+        };
+        (
+            record(first).key.root,
+            record(first).camera.clone(),
+            record(second).camera.clone(),
+        )
+    };
+    // Drive the real static publication boundary, with another independently
+    // prepared resident base. Unchanged GO owners must survive that boundary;
+    // the old full body/camera snapshots above remain concurrently live.
+    let republish_static = |view: &mut WorldView, engine: &Engine| {
+        let inputs = view.client_static_collision_inputs(engine).unwrap();
+        let source = view.rooms.source_snapshot();
+        let prepared = inputs.prepare(&mut view.chain, source).unwrap();
+        assert!(view.publish_client_static_collision(prepared));
+        assert!(view.client_prepared_body_world().is_none());
+        assert!(view.client_ground_query().is_none());
+    };
+    let before_static = view.client_collision_stats();
+    republish_static(&mut view, &engine);
+    let unchanged = view.client_collision_geometry(&engine).unwrap();
+    let unchanged_body = view.client_prepared_body_world().unwrap();
+    let full_unchanged = BodyWorld::new(&unchanged).unwrap();
+    let after_static = view.client_collision_stats();
+    assert_eq!(
+        after_static.static_body_builds - before_static.static_body_builds,
+        1
+    );
+    assert_eq!(
+        after_static.static_camera_builds - before_static.static_camera_builds,
+        1
+    );
+    assert_eq!(
+        after_static.go_camera_piece_builds - before_static.go_camera_piece_builds,
+        0
+    );
+    assert_eq!(
+        after_static.go_camera_piece_reuses - before_static.go_camera_piece_reuses,
+        2
+    );
+    assert_eq!(unchanged_body.fingerprint(), old_body.fingerprint());
+    assert_eq!(unchanged_body.fingerprint(), full_unchanged.fingerprint());
+    let cast_body = |world: &BodyWorld, start: Vec3, step: Vec3| {
+        world
+            .cast_mover(
+                &Capsule::player(),
+                BodyVec3::from_array(start.to_array()),
+                BodyVec3::from_array(step.to_array()),
+                0.01,
+            )
+            .map(|hit| {
+                (
+                    hit.entity,
+                    hit.distance.to_bits(),
+                    hit.normal1.to_array().map(f32::to_bits),
+                )
+            })
+    };
+    for (start, step) in [(from, movement), (from, Vec3::ZERO), (center, Vec3::Y)] {
+        assert_eq!(
+            cast_body(&unchanged_body, start, step),
+            cast_body(&full_unchanged, start, step)
+        );
+        assert_eq!(
+            cast_body(&unchanged_body, start, step),
+            cast_body(&old_body, start, step)
+        );
+    }
+    assert!(!Arc::ptr_eq(
+        &static_camera,
+        &view.client_static_camera_collision(&engine).unwrap()
+    ));
+    {
+        let cache = view.client_collision_parts.borrow();
+        for (guid, expected) in [(first, &first_piece), (second, &second_piece)] {
+            let record = cache
+                .dynamic
+                .records
+                .iter()
+                .find(|r| r.key.guid == guid)
+                .unwrap();
+            assert!(Arc::ptr_eq(expected, &record.camera));
+            assert!(record.body_pin.is_some());
+        }
+    }
+    let static_query = view.client_camera_collision(&engine).unwrap();
+    for (start, step) in [(from, movement), (from, Vec3::ZERO), (center, Vec3::Y)] {
+        assert_eq!(
+            static_query.cast_camera(start, step, false),
+            old_query.cast_camera(start, step, false)
+        );
+    }
+    // A real same-GUID create with a different display/model at the next
+    // static boundary still rebuilds it; the unchanged peer keeps its piece.
+    let other_fields =
+        ObjectFields::from_pairs(&[(2, 0x21), (4, 1f32.to_bits()), (8, other_display), (14, 1)]);
+    assert!(view.remove_client_actor(&mut engine, first));
+    view.observe_client_actor(
+        &mut engine,
+        ActorInput {
+            guid: first,
+            kind: EntityKind::GameObject,
+            fields: &other_fields,
+            position_wow: at,
+            orientation: 0.,
+        },
+        ActorChange::Create,
+    )
+    .unwrap();
+    engine.update(0.);
+    let before_model = view.client_collision_stats();
+    republish_static(&mut view, &engine);
+    let changed = view.client_collision_geometry(&engine).unwrap();
+    let changed_body = view.client_prepared_body_world().unwrap();
+    let full_changed = BodyWorld::new(&changed).unwrap();
+    assert_eq!(changed_body.fingerprint(), full_changed.fingerprint());
+    for axis in probes {
+        let start = center + axis * probe_reach;
+        let step = -axis * probe_reach * 2.;
+        assert_eq!(
+            cast_body(&changed_body, start, step),
+            cast_body(&full_changed, start, step)
+        );
+    }
+    let after_model = view.client_collision_stats();
+    assert_eq!(
+        after_model.go_camera_piece_builds - before_model.go_camera_piece_builds,
+        1
+    );
+    assert_eq!(
+        after_model.go_camera_piece_reuses - before_model.go_camera_piece_reuses,
+        1
+    );
+    {
+        let cache = view.client_collision_parts.borrow();
+        let changed = cache
+            .dynamic
+            .records
+            .iter()
+            .find(|r| r.key.guid == first)
+            .unwrap();
+        let peer = cache
+            .dynamic
+            .records
+            .iter()
+            .find(|r| r.key.guid == second)
+            .unwrap();
+        assert!(
+            changed
+                .key
+                .model
+                .contains(&format!("client-object:{other_display}:"))
+        );
+        assert!(
+            changed
+                .key
+                .model
+                .to_ascii_lowercase()
+                .contains(&other_path.to_ascii_lowercase())
+        );
+        assert!(!Arc::ptr_eq(&first_piece, &changed.camera));
+        assert!(Arc::ptr_eq(&second_piece, &peer.camera));
+    }
+    let before_recreate = view.client_collision_stats();
+    assert!(view.remove_client_actor(&mut engine, first));
+    let mut far_at = at;
+    far_at[1] -= 30.;
+    create(&mut view, &mut engine, first, far_at);
+    let entity = view.client_actors.actors[&first].entity;
+    engine
+        .scene_manager
+        .get_scene_mut(view.scene_handle)
+        .unwrap()
+        .edit_node(entity)
+        .set_scale_xyz(1.5, 0.75, 2.);
+    view.note_go_collision_change(first, "scale");
+    engine.update(0.);
+    let complete = view.client_collision_geometry(&engine).unwrap();
+    let current = view.client_prepared_body_world().unwrap();
+    let after_recreate = view.client_collision_stats();
+    assert_eq!(
+        after_recreate.go_camera_piece_builds - before_recreate.go_camera_piece_builds,
+        1
+    );
+    assert_eq!(
+        after_recreate.go_camera_piece_reuses - before_recreate.go_camera_piece_reuses,
+        1
+    );
+    let full = BodyWorld::new(&complete).unwrap();
+    assert_eq!(current.fingerprint(), full.fingerprint());
+    {
+        let cache = view.client_collision_parts.borrow();
+        let record = |guid| {
+            cache
+                .dynamic
+                .records
+                .iter()
+                .find(|r| r.key.guid == guid)
+                .unwrap()
+        };
+        assert_ne!(old_root, record(first).key.root);
+        assert!(!Arc::ptr_eq(&first_piece, &record(first).camera));
+        assert!(Arc::ptr_eq(&second_piece, &record(second).camera));
+    }
+    for start in [from, from + Vec3::X * 30.] {
+        let cast = |world: &BodyWorld| {
+            world
+                .cast_mover(
+                    &Capsule::player(),
+                    BodyVec3::from_array(start.to_array()),
+                    BodyVec3::from_array(movement.to_array()),
+                    0.01,
+                )
+                .map(|hit| {
+                    (
+                        hit.entity,
+                        hit.distance.to_bits(),
+                        hit.normal1.to_array().map(f32::to_bits),
+                    )
+                })
+        };
+        assert_eq!(cast(&current), cast(&full));
+    }
+    for guid in [first, second] {
+        assert!(view.remove_client_actor(&mut engine, guid));
+    }
+    let _ = view.client_collision_geometry(&engine).unwrap();
+    let removed_query = view.client_camera_collision(&engine).unwrap();
+    assert_eq!(removed_query.cast_camera(from, movement, false), old_camera);
+    assert!(old_query.cast_camera(from, movement, false).is_some());
+    assert!(
+        old_body
+            .cast_mover(
+                &Capsule::player(),
+                BodyVec3::from_array(from.to_array()),
+                BodyVec3::from_array(movement.to_array()),
+                0.01
+            )
+            .is_some()
+    );
     let stats = view.client_collision_stats();
-    assert_eq!(stats.static_body_builds, 1);
-    assert_eq!(stats.static_camera_builds, 1);
+    assert_eq!(stats.static_body_builds, 3);
+    assert_eq!(stats.static_camera_builds, 3);
     assert_eq!(
         view.client_prepared_body_world().unwrap().fingerprint(),
         base.fingerprint()
@@ -640,6 +949,9 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
         serde_json::json!({"model":path,"display":display,
         "cold_walking_prepare_ms":cold_walking.as_secs_f64()*1000.,"cold_camera_ms":cold_camera.as_secs_f64()*1000.,
         "cold_pick_ms":cold_pick.as_secs_f64()*1000.,"samples":samples,"static_body_builds":stats.static_body_builds,
-        "static_camera_builds":stats.static_camera_builds,"changes":view.client_collision_changes()})
+        "static_camera_builds":stats.static_camera_builds,
+        "go_camera_piece_builds":stats.go_camera_piece_builds,
+        "go_camera_piece_reuses":stats.go_camera_piece_reuses,
+        "changes":view.client_collision_changes()})
     );
 }

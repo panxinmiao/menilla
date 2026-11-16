@@ -8,12 +8,16 @@ use menilla_world::{
     WorldView,
 };
 use myth::prelude::*;
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+use std::time::{Duration, Instant};
 
 pub(super) struct FollowCamera {
     pub rig: CameraRig,
     collision: Option<(u64, CollisionWorld)>,
     followed: Option<u64>,
     look_epoch: u64,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    frame_timings: [Duration; 3],
 }
 impl Default for FollowCamera {
     fn default() -> Self {
@@ -26,10 +30,22 @@ impl Default for FollowCamera {
             collision: None,
             followed: None,
             look_epoch: 0,
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            frame_timings: [Duration::ZERO; 3],
         }
     }
 }
 impl FollowCamera {
+    /// Current camera update only; these children are nested in camera_update.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(super) fn take_frame_timings(&mut self) -> [(&'static str, Duration); 3] {
+        let [query, replace, rig] = std::mem::take(&mut self.frame_timings);
+        [
+            ("camera_collision_query_new", query),
+            ("camera_collision_owner_replace", replace),
+            ("camera_rig_query", rig),
+        ]
+    }
     pub fn sync_look(&mut self, control: &crate::client::control::SelfController) {
         let (epoch, sticky) = control.look_camera_state();
         if self.look_epoch != epoch {
@@ -37,10 +53,10 @@ impl FollowCamera {
             self.look_epoch = epoch;
         }
     }
-    pub fn world_loaded(&mut self) {
+    pub fn world_loaded(&mut self) -> Option<CollisionWorld> {
         // Different worlds may reuse the same numeric geometry revision.
         // The wire handler already seats yaw; pitch and zoom remain live.
-        self.collision = None;
+        self.collision.take().map(|(_, query)| query)
     }
     /// UI_Init replaces only the camera, retaining the actual world/body and
     /// collision snapshot. `facing` is the canonical local player's wire aim.
@@ -60,6 +76,10 @@ impl FollowCamera {
         dt: f32,
         enabled: bool,
     ) -> Result<()> {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.frame_timings = [Duration::ZERO; 3];
+        }
         let objects = session.objects();
         let Some(guid) = objects.mover().or(objects.active_player()) else {
             return Ok(());
@@ -81,7 +101,24 @@ impl FollowCamera {
             .is_none_or(|(old, _)| *old != revision)
             && world.client_ground_query().is_some()
         {
-            self.collision = Some((revision, world.client_camera_collision(engine)?));
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let query_started = Instant::now();
+            let collision = world.client_camera_collision(engine)?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.frame_timings[0] = query_started.elapsed();
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let replace_started = Instant::now();
+            // The new query is evaluated before this assignment, as before.
+            // Include the previous owner's handoff or synchronous fallback.
+            if let Some((_, previous)) = self.collision.replace((revision, collision)) {
+                world.retire_camera_query_data(previous);
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.frame_timings[1] = replace_started.elapsed();
+            }
         }
         // A live residency demand retains the last accepted query while the
         // new rooms and walking publication are still settling.
@@ -103,6 +140,9 @@ impl FollowCamera {
             command,
             look_held: controller.is_looking(),
         });
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let rig_started = Instant::now();
+        // Include the real pivot/water queries used to construct this subject.
         let camera_pose = self.rig.update_subject(
             CameraSubject {
                 feet,
@@ -124,6 +164,10 @@ impl FollowCamera {
             dt,
             &self.collision.as_ref().unwrap().1,
         );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.frame_timings[2] = rig_started.elapsed();
+        }
         world.set_client_camera(
             engine,
             menilla_assets::myth_to_wow(camera_pose.eye + origin),

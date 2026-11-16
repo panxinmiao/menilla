@@ -32,6 +32,7 @@ pub(crate) struct StaticWorld {
     candidates: usize,
     claimed: usize,
     last_error: Option<String>,
+    prewarm_scene: Option<u32>,
 }
 impl Default for StaticWorld {
     fn default() -> Self {
@@ -45,10 +46,24 @@ impl Default for StaticWorld {
             candidates: 0,
             claimed: 0,
             last_error: None,
+            prewarm_scene: None,
         }
     }
 }
 impl StaticWorld {
+    pub fn request_resident_prewarm(&mut self, region_budget: usize) {
+        if !self.pass.resident_prewarm_status().requested {
+            self.prewarm_scene = None;
+        }
+        self.pass.request_resident_prewarm(region_budget);
+    }
+    pub fn cancel_resident_prewarm(&mut self) {
+        self.pass.cancel_resident_prewarm();
+        self.prewarm_scene = None;
+    }
+    pub fn resident_prewarm_status(&self) -> menilla_assets::static_gx::ResidentPrewarmStatus {
+        self.pass.resident_prewarm_status()
+    }
     #[cfg(test)]
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
@@ -68,6 +83,17 @@ impl StaticWorld {
         origin: Vec3,
         lights: Arc<SourceLightBindings>,
     ) -> Option<OpaqueDrawReplacementCohort> {
+        // Requests belong to one actual scene, independently of its camera/PVS.
+        // An old covered world cannot continue warming a replacement scene.
+        if self
+            .prewarm_scene
+            .is_some_and(|previous| previous != scene.id())
+        {
+            self.cancel_resident_prewarm();
+        } else if self.pass.resident_prewarm_status().requested {
+            self.prewarm_scene = Some(scene.id());
+        }
+        let prewarming = self.pass.resident_prewarm_status().requested;
         self.frame = self.frame.wrapping_add(1);
         self.claimed = 0;
         self.candidates = 0;
@@ -122,6 +148,9 @@ impl StaticWorld {
                 IDLE_FRAMES
             };
             let due = self.initial
+                // A covered request must warm the current source Arc, rather
+                // than finish against a dirty region awaiting its quiet window.
+                || prewarming
                 || self.frame.wrapping_sub(cached.changed_at) >= quiet
                 || self.frame.wrapping_sub(cached.dirty_since) >= MAX_DIRTY_FRAMES;
             if cached.dirty && due {

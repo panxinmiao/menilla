@@ -102,12 +102,40 @@ impl PublishedModel {
         previous: &DecodedModel,
         next: &DecodedModel,
     ) -> Result<()> {
+        self.redress_character_impl(scene, assets, root, previous, next, None, false).map(|_| ())
+    }
+    /// Native caller supplies its already-owned standing leaves. Foreign child
+    /// models never enter body batch reuse/removal, even with identical names.
+    pub fn redress_character_with_parts(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        previous: &DecodedModel, next: &DecodedModel, standing: &[(usize, NodeHandle)],
+    ) -> Result<crate::ModelInstanceParts> {
+        self.redress_character_impl(scene, assets, root, previous, next, Some(standing), true)?
+            .context("redress exact instance missing")
+    }
+    pub fn redress_character_for_runtime(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        previous: &DecodedModel, next: &DecodedModel, standing: &[(usize,NodeHandle)],
+    ) -> Result<Option<crate::ModelInstanceParts>> {
+        self.redress_character_impl(scene,assets,root,previous,next,Some(standing),false)
+    }
+    fn redress_character_impl(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        previous: &DecodedModel, next: &DecodedModel, standing: Option<&[(usize, NodeHandle)]>, strict: bool,
+    ) -> Result<Option<crate::ModelInstanceParts>> {
         ensure!(
             compatible(previous, next),
             "redress requires the same authored body"
         );
+        // Resolve one immutable snapshot before any standing-body mutation.
+        let native_prefab=if standing.is_some() {
+            Some(assets.prefabs.get(self.handle).context("redress prefab missing")?)
+        } else { None };
+        let exact=native_prefab.as_ref().is_some_and(|prefab|self.prefab_snapshot_matches(prefab));
+        ensure!(!strict || exact,"redress prefab publication replaced");
+        let standing=standing.filter(|_|exact);
         let body = next.source_rig.as_ref().unwrap().skeleton.bones.len();
-        let before = nodes(scene, root);
+        let mut before = if standing.is_none() { nodes(scene,root) } else { BTreeMap::new() };
         let old_keys = batches(previous)?;
         let new_keys = batches(next)?;
         let batch_nodes = |names: &BTreeMap<String, NodeHandle>| {
@@ -124,25 +152,34 @@ impl PublishedModel {
                 })
                 .collect::<BTreeMap<_, _>>()
         };
-        let old_batches = batch_nodes(&before);
+        let old_batches = standing.map_or_else(|| batch_nodes(&before), |parts| parts.iter().copied().collect());
         let skeleton = old_batches
             .values()
             .find_map(|&node| scene.skin_binding(node).map(|s| s.skeleton))
             .context("standing character skin missing")?;
+        if standing.is_some() {
+            let palette=&scene.skeleton_pool.get(skeleton).context("standing skin removed")?.bones;
+            ensure!(palette.len()==previous.bones.len(), "standing source palette differs");
+            for (index,(&node,bone)) in palette.iter().zip(&previous.bones).enumerate() {
+                before.insert(bone.name.clone(),node);
+                if index<body { before.insert(format!("m2_bone_{index}"),node); }
+            }
+        }
         ensure!(
             scene
                 .behavior_instances()
                 .any(|b| b.metadata().id == format!("menilla-material-clocks-{root:?}")),
             "standing character material owner missing"
         );
-        let prefab = assets
-            .prefabs
-            .get(self.handle)
-            .context("redress prefab missing")?;
-        let temporary = scene.instantiate(prefab.as_ref());
+        let prefab=match native_prefab { Some(prefab)=>prefab,
+            None=>assets.prefabs.get(self.handle).context("redress prefab missing")? };
+        let (temporary, exact_incoming)=if standing.is_some() {
+            self.instantiate_from_snapshot(scene,&prefab,true)?
+        } else { (scene.instantiate(prefab.as_ref()),None) };
         let prepared = (|| {
             let incoming = nodes(scene, temporary);
-            let new_batches = batch_nodes(&incoming);
+            let new_batches = exact_incoming.as_ref().map_or_else(||batch_nodes(&incoming),
+                |parts|parts.batches().iter().copied().collect::<BTreeMap<_,_>>());
             let temporary_skeleton = new_batches
                 .values()
                 .find_map(|&node| scene.skin_binding(node).map(|s| s.skeleton))
@@ -231,7 +268,7 @@ impl PublishedModel {
                         .context("incoming batch identity missing")?;
                     let mesh = scene.mesh(node).cloned().context("incoming mesh missing")?;
                     let name = scene.name(node).unwrap().to_owned();
-                    Ok((old_by_key.get(key).copied().unwrap_or(node), mesh, name))
+                    Ok((index, old_by_key.get(key).copied().unwrap_or(node), mesh, name))
                 })
                 .collect::<Result<Vec<_>>>()?;
             // All source descriptors and handles are validated before changing the standing body.
@@ -259,9 +296,10 @@ impl PublishedModel {
             }
             let retained = planned_batches
                 .iter()
-                .map(|(node, _, _)| *node)
+                .map(|(_, node, _, _)| *node)
                 .collect::<BTreeSet<_>>();
-            for (node, mesh, name) in planned_batches {
+            let exact_batches = planned_batches.iter().map(|&(index,node,_,_)| (index,node)).collect::<Vec<_>>();
+            for (_, node, mesh, name) in planned_batches {
                 *scene.mesh_mut(node).unwrap() = mesh;
                 scene.set_name(node, &name);
                 scene.attach(node, root);
@@ -300,14 +338,140 @@ impl PublishedModel {
             // the body tracks and masked action twins still name the same bones.
             scene.remove_node(temporary);
             scene.skeleton_pool.remove(temporary_skeleton);
-            Ok(())
+            Ok(exact_batches)
         })();
         if prepared.is_err() {
             scene.remove_node(temporary);
         }
-        prepared?;
-        self.rebind_runtime_materials(scene, assets, root)?;
+        let batches = prepared?;
+        if standing.is_some() {
+            self.rebind_runtime_materials_with_parts(scene, assets, root, &batches)?;
+        } else {
+            self.rebind_runtime_materials(scene, assets, root)?;
+        }
         crate::billboard::claim_source_pose_palette(scene, root)?;
-        Ok(())
+        if standing.is_some() { self.redressed_instance_parts(scene,root,batches).map(Some) }
+        else { Ok(None) }
+    }
+}
+
+#[cfg(test)]
+mod exact_instance_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn body() -> DecodedModel {
+        let mut decoded=DecodedModel::static_mesh("owned-redress-body",
+            vec![[-0.3,-0.3,0.],[0.3,-0.3,0.],[0.,0.4,0.]],vec![[0.,0.,1.];3],
+            vec![[0.,0.];3],vec![0,1,2],vec![255;4],[1,1]).unwrap();
+        decoded.meshes[0].order=Some(benilla_formats::BatchOrder::default());
+        decoded.meshes[0].joints=vec![[0;4];3];
+        decoded.meshes[0].weights=vec![[1.,0.,0.,0.];3];
+        decoded.bones=vec![crate::DecodedBone { name:"m2_bone_0".into(),parent:None,
+            translation:Vec3::ZERO,inverse_bind:Mat4::IDENTITY,billboard:None,parent_arm:None }];
+        decoded.source_rig=Some(Arc::new(crate::PreparedRig {
+            skeleton:benilla_formats::Skeleton { bones:vec![benilla_formats::SkeletonBone {
+                parent:-1,pivot:[0.;3],key_bone:-1,billboard:None,parent_arm:None }] },
+            globals:vec![],animations:Arc::new(vec![]),names:Default::default() }));
+        decoded.metadata["source_m2"]=serde_json::json!("owned-redress-body.m2");
+        decoded.metadata["appearance"]=serde_json::json!({"body_batches":[0],"attachments":[]});
+        decoded
+    }
+
+    #[test]
+    fn owned_parent_redress_never_reuses_foreign_same_geometry_or_bone_names() {
+        let assets=AssetServer::new();
+        let previous=body();
+        let mut next=previous.clone();
+        next.meshes[0].positions[2][1]+=0.2;
+        let first=crate::publish_decoded_model(&assets,&previous,None).unwrap();
+        let second=crate::publish_decoded_model(&assets,&next,None).unwrap();
+        let mut scene=Scene::new();
+        let camera=scene.add_camera(Camera::new_perspective(45.,1.,0.1));
+        let (parent,parts)=first.instantiate_with_parts(&mut scene,&assets).unwrap();
+        first.attach_runtime(&mut scene,&assets,parent,camera,Default::default(),
+            crate::material_animation::ModelAnimationKind::Unit).unwrap();
+        let standing=parts.batches().to_vec();
+        let own=standing[0].1;
+        let own_skin=scene.skin_binding(own).unwrap().skeleton;
+        let own_bones=scene.skeleton_pool[own_skin].bones.clone();
+        let (foreign,foreign_parts)=first.instantiate_with_parts(&mut scene,&assets).unwrap();
+        first.attach_runtime(&mut scene,&assets,foreign,camera,Default::default(),
+            crate::material_animation::ModelAnimationKind::Unit).unwrap();
+        let foreign_leaf=foreign_parts.batches()[0].1;
+        let foreign_mesh=scene.mesh(foreign_leaf).unwrap().clone();
+        let foreign_skin=scene.skin_binding(foreign_leaf).unwrap().skeleton;
+        let foreign_bones=scene.skeleton_pool[foreign_skin].bones.clone();
+        assert_eq!(scene.mesh(own).unwrap().geometry,foreign_mesh.geometry);
+        assert_ne!(own_bones,foreign_bones);
+        scene.attach(foreign,parent);
+        // Identical debug names, batch IDs and geometry cannot claim the body.
+        assert_eq!(scene.name(own_bones[0]),scene.name(foreign_bones[0]));
+        let rebuilt=second.redress_character_with_parts(&mut scene,&assets,parent,
+            &previous,&next,&standing).unwrap();
+        assert!(rebuilt.matches(&scene,parent,&second));
+        assert_eq!(rebuilt.batches(),&[(0,own)]);
+        assert_eq!(scene.skin_binding(own).unwrap().skeleton,own_skin);
+        assert_eq!(scene.skeleton_pool[own_skin].bones,own_bones);
+        assert_eq!(scene.skeleton_pool[foreign_skin].bones,foreign_bones);
+        assert!(scene.node(foreign).is_some() && scene.node(foreign_leaf).is_some());
+        assert_eq!(scene.mesh(foreign_leaf).unwrap().geometry,foreign_mesh.geometry);
+        assert_eq!(scene.mesh(foreign_leaf).unwrap().material,foreign_mesh.material);
+        assert_eq!(scene.skin_binding(foreign_leaf).unwrap().skeleton,foreign_skin);
+        assert_ne!(scene.mesh(own).unwrap().geometry,foreign_mesh.geometry);
+        let order=|root| scene.behavior_instances().filter_map(|entry|
+            (entry.logic() as &dyn std::any::Any).downcast_ref::<crate::source_order_metadata::Bindings>())
+            .find(|binding|binding.root()==root).unwrap().batches().iter().map(|batch|batch.node).collect::<Vec<_>>();
+        assert_eq!(order(parent),vec![own],"redress source order must use the same exact owned leaves");
+        assert_eq!(order(foreign),vec![foreign_leaf],"foreign source order remains its own publication");
+    }
+
+    #[test]
+    fn original_batch_holes_and_scene_identity_survive_exact_instantiation() {
+        let assets=AssetServer::new();
+        let mut decoded=body();
+        let mut empty=decoded.meshes[0].clone();empty.positions.clear();empty.indices.clear();
+        decoded.meshes=vec![decoded.meshes[0].clone(),empty,decoded.meshes[0].clone()];
+        let model=crate::publish_decoded_model(&assets,&decoded,None).unwrap();
+        let mut a=Scene::new();let mut b=Scene::new();
+        let (root,parts)=model.instantiate_with_parts(&mut a,&assets).unwrap();
+        let (other,other_parts)=model.instantiate_with_parts(&mut b,&assets).unwrap();
+        assert_eq!(parts.batches().iter().map(|p|p.0).collect::<Vec<_>>(),vec![0,2]);
+        assert!(parts.matches(&a,root,&model));
+        assert!(!parts.matches(&b,other,&model));
+        assert!(other_parts.matches(&b,other,&model));
+        let mut changed=assets.prefabs.get(model.handle).unwrap().as_ref().as_ref().clone();
+        changed.nodes[0].name=Some("different-debug-name".into());
+        assets.prefabs.update(model.handle,Arc::new(changed)).unwrap();
+        let count=a.nodes().len();
+        assert!(model.instantiate_with_parts(&mut a,&assets).is_err(),"same handle replacement is not the original immutable prefab");
+        assert_eq!(a.nodes().len(),count,"rejected source identity must not create orphan nodes");
+        let (fallback,proof)=model.instantiate_for_runtime(&mut a,&assets).unwrap();
+        assert!(proof.is_none(),"edited prefab renders without claiming source identity");
+        assert!(a.node(fallback).is_some());
+        assert!(nodes(&a,fallback).values().any(|&node|a.mesh(node).is_some()),"legacy fallback creates actual drawable leaves");
+    }
+
+    #[test]
+    fn edited_prefab_native_redress_uses_complete_legacy_path_before_commit() {
+        let assets=AssetServer::new();
+        let previous=body();let mut next=previous.clone();next.meshes[0].positions[2][1]+=0.2;
+        let first=crate::publish_decoded_model(&assets,&previous,None).unwrap();
+        let second=crate::publish_decoded_model(&assets,&next,None).unwrap();
+        let mut scene=Scene::new();let camera=scene.add_camera(Camera::new_perspective(45.,1.,0.1));
+        let (root,parts)=first.instantiate_with_parts(&mut scene,&assets).unwrap();
+        first.attach_runtime(&mut scene,&assets,root,camera,Default::default(),
+            crate::material_animation::ModelAnimationKind::Unit).unwrap();
+        let leaf=parts.batches()[0].1;
+        let old_geometry=scene.mesh(leaf).unwrap().geometry;
+        let mut changed=assets.prefabs.get(second.handle).unwrap().as_ref().as_ref().clone();
+        changed.nodes[0].name=Some("edited-source-root".into());
+        assets.prefabs.update(second.handle,Arc::new(changed)).unwrap();
+        assert!(second.redress_character_with_parts(&mut scene,&assets,root,&previous,&next,parts.batches()).is_err());
+        assert_eq!(scene.mesh(leaf).unwrap().geometry,old_geometry,"strict refusal occurs before standing mutation");
+        let proof=second.redress_character_for_runtime(&mut scene,&assets,root,&previous,&next,parts.batches()).unwrap();
+        assert!(proof.is_none());
+        assert!(scene.node(root).is_some() && scene.mesh(leaf).is_some());
+        assert_ne!(scene.mesh(leaf).unwrap().geometry,old_geometry,"legacy redress still publishes the actual incoming mesh");
     }
 }

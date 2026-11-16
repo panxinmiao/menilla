@@ -9,7 +9,12 @@ mod hard_landing;
 mod hold;
 mod melee_audio;
 mod model_events;
+#[cfg(feature = "test-support")]
+mod motion_probe;
+#[cfg(feature = "test-support")]
+pub use motion_probe::run as run_motion_probe;
 mod objects;
+mod pacing;
 mod packet_audio;
 mod pointer;
 mod portraits;
@@ -21,19 +26,23 @@ mod unit_fx;
 mod zone_audio;
 
 use crate::{
+    AppExit, BuildId,
     client::{
-        glue_scene::GlueSceneRenderer, ClientState, Environment, NativeSession,
-        NativeSessionOptions, PolicyExit,
+        ClientState, Environment, NativeSession, NativeSessionOptions, PolicyExit,
+        glue_scene::GlueSceneRenderer,
     },
     sound::ViewerAudio,
-    AppExit, BuildId,
 };
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result, bail};
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_protocol::SessionEvent;
 use clap::Parser;
-use menilla_world::{presentation::SourceGammaPresentation, ui::ClipboardRequest, WorldView};
-use myth::{assets::SceneHandle, prelude::*, renderer::graph::core::HookStage};
+use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::ClipboardRequest};
+use myth::{
+    assets::SceneHandle,
+    prelude::*,
+    renderer::{graph::core::HookStage, pipeline::PipelineCompilationMode},
+};
 use std::{
     any::Any,
     path::PathBuf,
@@ -211,7 +220,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("client already running"))?;
     App::new()
         .with_title("menilla · Myth WoW client")
-        .with_inner_size(size.0, size.1)
+        .with_physical_size(size.0, size.1)
         .with_max_frame_delta(Duration::from_millis(250))
         .run::<NativeClient>()?;
     if let Some(error) = FAILURE.lock().unwrap().take() {
@@ -230,6 +239,8 @@ struct Client {
     empty_scene: SceneHandle,
     gamma: SourceGammaPresentation,
     world: Option<WorldView>,
+    /// Actual completed initial-cover submission, never a residency prediction.
+    resident_gx_prewarm_completed_scene: Option<SceneHandle>,
     loading: Option<menilla_world::loading::ClientWorldLoad>,
     last_load: Option<menilla_world::loading::LoadProgress>,
     retiring_motions: objects::RetiringMotions,
@@ -243,6 +254,7 @@ struct Client {
     packet_audio: packet_audio::PacketAudio,
     zone_audio: zone_audio::ZoneAudioFacts,
     motion: Option<crate::client::BodyMotionWorld>,
+    minimap_environment: Option<(SceneHandle, u64)>,
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
     quest_markers: menilla_world::presentation::actors::quest_markers::QuestMarkerRenderer,
@@ -275,6 +287,42 @@ struct Client {
     engine_update_started: Option<Instant>,
 }
 impl Client {
+    /// Called only after the query/UI callback returned and released its read
+    /// borrows. An unchanged lease is just an extra Arc and is dropped locally.
+    fn finish_pick_world_retirement(
+        world: Option<&mut WorldView>,
+        picking: &menilla_world::presentation::actors::ClientPicking,
+        retained: Option<std::sync::Arc<menilla_world::runtime::camera::collision::CollisionWorld>>,
+        _profile: &mut crate::profiling::FrameProfile,
+    ) {
+        let Some(retained) = retained else { return };
+        if picking.world_query_lease_is_current(&retained) {
+            return;
+        }
+        let Some(world) = world else {
+            drop(retained);
+            return;
+        };
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let retire_started = Instant::now();
+        let _disposition = world.retire_camera_query_lease(retained);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            use menilla_world::loading::QueryRetirementDisposition as Disposition;
+            let stage = match _disposition {
+                Disposition::Queued => "pointer_world_retire/Queued",
+                Disposition::QueuedUrgent => "pointer_world_retire/QueuedUrgent",
+                Disposition::InlineUrgentFull => "pointer_world_retire/InlineUrgentFull",
+                Disposition::InlinePending => "pointer_world_retire/InlinePending",
+                Disposition::InlineFull => "pointer_world_retire/InlineFull",
+                Disposition::InlineDisconnected => "pointer_world_retire/InlineDisconnected",
+                Disposition::NoWorker => "pointer_world_retire/NoWorker",
+                Disposition::NoStream => "pointer_world_retire/NoStream",
+                Disposition::Empty => "pointer_world_retire/Empty",
+            };
+            _profile.record(stage, retire_started.elapsed());
+        }
+    }
     fn new(engine: &mut Engine, options: &Options) -> Result<Self> {
         let session = NativeSession::connect(options.session()?)?;
         Self::with_session(engine, options, session)
@@ -284,6 +332,9 @@ impl Client {
         options: &Options,
         session: NativeSession,
     ) -> Result<Self> {
+        engine
+            .renderer
+            .set_pipeline_compilation_mode(PipelineCompilationMode::Background);
         session
             .controller()
             .borrow_mut()
@@ -320,6 +371,7 @@ impl Client {
             empty_scene,
             gamma: Default::default(),
             world: None,
+            resident_gx_prewarm_completed_scene: None,
             loading: None,
             last_load: None,
             retiring_motions: Default::default(),
@@ -333,6 +385,7 @@ impl Client {
             packet_audio: Default::default(),
             zone_audio,
             motion: None,
+            minimap_environment: None,
             camera: Default::default(),
             picking: Default::default(),
             quest_markers: Default::default(),
@@ -468,7 +521,7 @@ impl Client {
             self.session.entry_cover_presented();
         }
         self.session.set_interface_covered(self.cover.active);
-        let input_held = self.query_input_held();
+        let input_held = self.presentation_input_held();
         let raw_motion = engine.input.relative_mouse_delta();
         let mouse_motion = if input_held {
             // Winit DeviceEvent enters Engine directly, so retain its relative
@@ -537,6 +590,8 @@ impl Client {
         self.was_focused = focused;
         let session_started = Instant::now();
         let loading = self.loading.is_some();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let mut control_frame_time = Duration::ZERO;
         let frame = self.session.pump_with_ui_frame(
             ui_frame.elapsed,
             dt,
@@ -553,6 +608,7 @@ impl Client {
                 portraits: &mut self.portraits,
                 death_loot: &mut self.death_loot,
                 camera: &mut self.camera,
+                minimap_environment: &mut self.minimap_environment,
                 spell_consequences: &mut self.spell_consequences,
                 pointer: &mut self.pointer,
                 packet_audio: &mut self.packet_audio,
@@ -567,12 +623,40 @@ impl Client {
                     delta: Duration::from_secs_f32(dt),
                 },
                 mouse,
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                control_frame_time: &mut control_frame_time,
                 empty_scene: self.empty_scene,
                 loading,
             },
         )?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let mut frame = frame;
         self.profile
             .record("session_pump", session_started.elapsed());
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        for (name, duration) in frame
+            .take_pump_timings()
+            .into_iter()
+            .chain(self.retiring_motions.take_frame_timings())
+        {
+            self.profile.record(name, duration);
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.profile
+            .record("controller_body_update", control_frame_time);
+        #[cfg(feature = "test-support")]
+        {
+            self.profile.record(
+                "cache_maintenance",
+                Duration::from_nanos(frame.cache_maintenance_ns),
+            );
+            self.profile
+                .record("state_save", Duration::from_nanos(frame.state_save_ns));
+            self.profile.record(
+                "account_files",
+                Duration::from_nanos(frame.account_files_ns),
+            );
+        }
         if let Some(world) = self.world.as_mut() {
             world.set_world_time(self.session.world_time_snapshot());
         }
@@ -620,7 +704,7 @@ impl Client {
             self.cover.active || self.loading.is_some() || !frame.world_loads.is_empty(),
         );
         for action in frame.actions {
-            use crate::client::{control::ControlEffect, HostAction};
+            use crate::client::{HostAction, control::ControlEffect};
             match action {
                 HostAction::Cvar(change) if change.is("farclip") => {
                     if let Some(world) = self.world.as_mut() {
@@ -711,6 +795,13 @@ impl Client {
                 | SessionEvent::CharacterLoginFailed { .. } => {
                     self.loading = None;
                     self.retiring_motions.clear();
+                    if let Some(world) = self.world.as_mut() {
+                        world.retire_body_query_data(
+                            self.retiring_motions.take_retired_query_data(),
+                        );
+                    } else {
+                        drop(self.retiring_motions.take_retired_query_data());
+                    }
                     self.portraits.clear();
                     self.death_loot.clear();
                     self.hard_landings.clear();
@@ -720,10 +811,21 @@ impl Client {
                     self.audio.source_clear_units();
                     self.audio.source_zone_leave();
                     self.zone_audio.leave_world();
-                    self.motion = None;
+                    if let Some(previous) = self.motion.take() {
+                        let data = vec![previous.into_retired_query_data()];
+                        if let Some(world) = self.world.as_mut() {
+                            world.retire_body_query_data(data);
+                        }
+                    }
+                    if let Some(previous) = self.camera.world_loaded() {
+                        if let Some(world) = self.world.as_mut() {
+                            world.retire_camera_query_data(previous);
+                        }
+                    }
                     self.camera = Default::default();
                     self.item_asks.clear();
                     self.cover.dismiss();
+                    self.resident_gx_prewarm_completed_scene = None;
                     self.clear_quest_markers(engine);
                     self.spell_fx.clear();
                     self.spell_consequences.clear(&mut self.audio);
@@ -772,8 +874,17 @@ impl Client {
             self.fx_waiting_for_world = false;
             self.profile = Default::default();
             self.last_load = None;
-            self.motion = None;
-            self.camera.world_loaded();
+            if let Some(previous) = self.motion.take() {
+                let data = vec![previous.into_retired_query_data()];
+                if let Some(world) = self.world.as_mut() {
+                    world.retire_body_query_data(data);
+                }
+            }
+            if let Some(previous) = self.camera.world_loaded() {
+                if let Some(world) = self.world.as_mut() {
+                    world.retire_camera_query_data(previous);
+                }
+            }
         }
         // A callback later in this pump may have changed the accepted CVar.
         // Observe its live registry now, before either loading or world update.
@@ -915,6 +1026,9 @@ impl Client {
                     self.portraits.source_marker(guid, event.ident);
                 }
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("native_actor_drivers", actors_started.elapsed());
         }
         self.sheath_audio.update(
             engine,
@@ -932,7 +1046,14 @@ impl Client {
         if let Some(world) = &mut self.world {
             // Source fire_weapon_trails reads the old driver's actual start
             // before EntityVisualsSet closes that body's WTOBJECTs.
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let actor_poll_started = Instant::now();
             world.poll_client_actor_preparation()?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile.record(
+                "native_actor_preparation_poll",
+                actor_poll_started.elapsed(),
+            );
             let rebuilds = world.client_actor_display_rebuilds();
             let attachments = world.client_actor_pending_attachments();
             self.spell_fx
@@ -951,7 +1072,12 @@ impl Client {
                         .and_then(|object| objects::input(guid, object))
                 })
                 .collect();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let actor_install_started = Instant::now();
             world.finish_client_actor_frame(engine, &inputs)?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("native_actor_install", actor_install_started.elapsed());
             for guid in &attachments {
                 if let Some(object) = objects.object(*guid) {
                     self.portraits.body_ready(*guid, object, world);
@@ -968,10 +1094,11 @@ impl Client {
             self.session.commit_actor_displays(world);
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
-            if self.loading.is_none()
+            let collision_ready = self.loading.is_none()
                 && world
                     .stream_load_progress()
-                    .is_none_or(|load| load.complete)
+                    .is_none_or(|load| load.complete);
+            if collision_ready
                 && self
                     .motion
                     .as_ref()
@@ -982,7 +1109,7 @@ impl Client {
                 let ground = world
                     .client_ground_query()
                     .context("resident world has no source ground query")?;
-                self.motion = Some(crate::client::BodyMotionWorld::new_with_prepared(
+                let motion = crate::client::BodyMotionWorld::new_with_prepared(
                     geometry,
                     ground,
                     self.session.catalogs.clone(),
@@ -990,16 +1117,35 @@ impl Client {
                     world
                         .client_prepared_body_world()
                         .context("resident collision publication has no prepared body world")?,
-                )?);
+                )?;
+                if let Some(previous) = self.motion.replace(motion) {
+                    world.retire_body_query_data(vec![previous.into_retired_query_data()]);
+                }
                 self.profile
                     .record("walking_collision_rebuild", collision_started.elapsed());
+            }
+            // GO hulls change the dynamic query overlay, not the authored WMO
+            // minimap environment. A replacement UI needs its own publication.
+            let minimap_environment = (
+                world.client_actor_scene_handle(),
+                world.client_static_collision_revision(),
+            );
+            if collision_ready
+                && self.motion.is_some()
+                && self.minimap_environment != Some(minimap_environment)
+            {
                 if let Some(ui) = &mut self.session.world_ui {
                     let minimap_started = Instant::now();
                     let origin = world.origin_wow();
                     ui.minimap_directory = world.map_directory().to_owned();
                     ui.map_origin = [origin[0], origin[1]];
                     ui.minimap_tiles.clear();
-                    ui.set_minimap_environment(world.environment_source(), origin)?;
+                    if let Some(interior) = world.client_minimap_interior() {
+                        ui.minimap_interior = interior;
+                    } else {
+                        ui.set_minimap_environment(world.environment_source(), origin)?;
+                    }
+                    self.minimap_environment = Some(minimap_environment);
                     self.profile
                         .record("minimap_environment", minimap_started.elapsed());
                 }
@@ -1016,6 +1162,10 @@ impl Client {
                 )?;
                 self.profile
                     .record("camera_update", camera_started.elapsed());
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                for (name, duration) in self.camera.take_frame_timings() {
+                    self.profile.record(name, duration);
+                }
             }
             // All room/light/liquid/FFX decisions read this frame's source eye.
             // Streaming may advance the geometry revision here; it is consumed
@@ -1024,6 +1174,10 @@ impl Client {
             world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
             self.profile.record("world_update", world_started.elapsed());
             for (name, duration) in world.update_timings() {
+                self.profile.record(name, duration);
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            for (name, duration) in world.diagnostic_update_timings() {
                 self.profile.record(name, duration);
             }
             if let Some(profile) = world.model_publication_profile() {
@@ -1048,10 +1202,15 @@ impl Client {
                     u64::from(profile.scene_visibility_reused),
                 );
             }
+            // Separate the host work after WorldView::update_at from that
+            // world's own nested phases. Ground/minimap below is nested here.
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let world_dispatch_started = Instant::now();
             let query_admitted =
                 world.client_pick_ready() && !self.session.controller().borrow().world_reload();
             if let Some(ui) = self.session.world_ui.as_mut().filter(|_| query_admitted) {
-                crate::client::world_input::dispatch(
+                let retained_pick_world = self.picking.retain_world_query_lease();
+                let _handled = crate::client::world_input::dispatch(
                     &mut ui.script,
                     &mut ui.host,
                     &mut |_| false,
@@ -1066,6 +1225,9 @@ impl Client {
                         inspect: false,
                         frame_travel: Some([0.; 2]),
                     },
+                );
+                Self::finish_pick_world_retirement(
+                    Some(&mut *world), &self.picking, retained_pick_world, &mut self.profile,
                 );
             }
             self.session.controller().borrow_mut().settle_after_stream(
@@ -1122,11 +1284,19 @@ impl Client {
             if let Some(pose) = player_pose {
                 let local = menilla_assets::wow_to_myth(pose.position)
                     - menilla_assets::wow_to_myth(world.origin_wow());
-                if let (Some(ui), Some(ground)) = (
-                    &mut self.session.world_ui,
-                    world.client_ground_height(pose.position),
-                ) {
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let ground_started = Instant::now();
+                let ground = world.client_ground_height(pose.position);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                self.profile
+                    .record("native_minimap_ground", ground_started.elapsed());
+                if let (Some(ui), Some(ground)) = (&mut self.session.world_ui, ground) {
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    let minimap_view_started = Instant::now();
                     ui.set_minimap_view([local.x, local.z], pose.orientation, local, ground);
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    self.profile
+                        .record("native_minimap_view", minimap_view_started.elapsed());
                 }
             }
             for entry in world.pending_client_items() {
@@ -1138,17 +1308,21 @@ impl Client {
                         .context("world item-query owner closed")?;
                 }
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile.record(
+                "native_world_dispatch_tail",
+                world_dispatch_started.elapsed(),
+            );
         }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let update_tail_started = Instant::now();
         self.update_quest_markers(engine)?;
         let script = self.session.glue.as_ref().map(|u| &u.script);
         let standing = script
             .and_then(|s| s.glue_standing_guid())
             .and_then(|guid| self.session.manager.get().roster_character(guid).cloned());
         let glue_update_started = Instant::now();
-        let glue_update_started = Instant::now();
         self.glue.update(engine, script, standing.as_ref(), dt)?;
-        self.profile
-            .record("glue_scene_update", glue_update_started.elapsed());
         self.profile
             .record("glue_scene_update", glue_update_started.elapsed());
         self.audio.source_world_hold(self.cover.active);
@@ -1169,6 +1343,9 @@ impl Client {
             self.cover.active,
         );
         self.audio.update(dt);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.profile
+            .record("native_update_tail", update_tail_started.elapsed());
         self.profile
             .record("client_update", update_started.elapsed());
         self.engine_update_started = Some(Instant::now());
@@ -1222,6 +1399,8 @@ impl Client {
                 }
             }
             let fx_started = Instant::now();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let visual_started = Instant::now();
             self.spell_fx.frame(
                 engine,
                 world,
@@ -1229,7 +1408,21 @@ impl Client {
                 self.virtual_delta,
                 self.virtual_elapsed.as_secs_f64(),
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/visual_runtime", visual_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            for (name, elapsed) in self.spell_fx.diagnostic_frame_timings() {
+                self.profile.record(name, elapsed);
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let packet_audio_started = Instant::now();
             self.packet_audio.frame(engine, world, &mut self.audio)?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/packet_audio", packet_audio_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let zone_resolve_started = Instant::now();
             let zone_frame = self.zone_audio.frame(
                 engine,
                 world,
@@ -1238,10 +1431,25 @@ impl Client {
                 self.virtual_elapsed.as_secs_f64(),
                 self.cover.active,
             );
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/zone_resolve", zone_resolve_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let zone_output_started = Instant::now();
             self.audio.source_zone_frame(zone_frame);
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/zone_output", zone_output_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let creature_queue_started = Instant::now();
             for event in self.packet_audio.take_creature() {
                 self.model_events.queue_creature(event);
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/creature_queue", creature_queue_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let melee_audio_started = Instant::now();
             self.melee_audio.frame(
                 engine,
                 world,
@@ -1249,6 +1457,11 @@ impl Client {
                 self.model_events.voices(),
                 &mut self.audio,
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/melee_audio", melee_audio_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let model_events_started = Instant::now();
             self.model_events.frame(
                 engine,
                 world,
@@ -1257,6 +1470,11 @@ impl Client {
                 &mut self.spell_consequences,
                 self.virtual_elapsed.as_secs_f64(),
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/model_events", model_events_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let consequences_started = Instant::now();
             self.spell_consequences.frame(
                 engine,
                 world,
@@ -1267,6 +1485,9 @@ impl Client {
                 self.virtual_elapsed.as_secs_f64(),
                 self.virtual_delta,
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            self.profile
+                .record("spell_fx/consequences", consequences_started.elapsed());
             self.profile.record("spell_fx", fx_started.elapsed());
             self.combat_text.frame(engine, world, &self.session)?;
             world.finish_client_spell_frame();
@@ -1286,9 +1507,12 @@ impl Client {
                 .record("client_render", render_started.elapsed());
             return Ok(());
         }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let _ = self.picking.take_world_preparation_timings();
         let pointer_started = Instant::now();
         let looking = self.session.controller().borrow().is_looking();
-        self.pointer.frame(
+        let retained_pick_world = self.picking.retain_world_query_lease();
+        let pointer_result = self.pointer.frame(
             engine,
             self.world.as_ref(),
             self.session.active_ui_mut(),
@@ -1297,8 +1521,29 @@ impl Client {
             looking,
             self.cover.active,
             self.was_focused,
-        )?;
+        );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        for (stage, elapsed) in self.pointer.take_frame_timings() {
+            if let Some(elapsed) = elapsed {
+                self.profile.record(stage, elapsed);
+            }
+        }
+        // Finish even on query/UI errors, before propagating the saved Result.
+        Self::finish_pick_world_retirement(
+            self.world.as_mut(), &self.picking, retained_pick_world, &mut self.profile,
+        );
+        pointer_result?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        if let Some([acquire, discard, reset]) = self.picking.take_world_preparation_timings() {
+            self.profile.record("pointer_world_acquire", acquire);
+            self.profile.record("pointer_world_discard", discard);
+            self.profile.record("pointer_world_reset", reset);
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let death_after_pick_started = Instant::now();
         self.session.death_after_pick();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.profile.record("pointer_death_after_pick", death_after_pick_started.elapsed());
         self.profile
             .record("pointer_picking", pointer_started.elapsed());
         if self.cover.active {
@@ -1349,6 +1594,15 @@ impl Client {
             .as_mut()
             .filter(|w| w.initial_load_progress().is_none())
         {
+            if cover.active
+                && cover.snapped
+                && world.client_presentable()
+                && self.resident_gx_prewarm_completed_scene
+                    != Some(world.client_actor_scene_handle())
+                && !world.resident_gx_prewarm_status().requested
+            {
+                world.request_resident_gx_prewarm(1);
+            }
             {
                 let compose_started = Instant::now();
                 let composition = world.compose(engine);
@@ -1376,6 +1630,12 @@ impl Client {
                     self.profile.record(name, duration);
                 }
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            if let Some(timings) = world.render_preparation_timings() {
+                for (name, duration) in timings {
+                    self.profile.record(name, duration);
+                }
+            }
         } else if let Some(composer) = self.gamma.compose(engine) {
             composed = true;
             composer
@@ -1390,6 +1650,13 @@ impl Client {
                 })
                 .render();
         }
+        let pipeline_status = engine.renderer.pipeline_compilation_status();
+        if pipeline_status.failed > 0 {
+            bail!(
+                "Background scene graphics pipeline compilation failed for {} request(s)",
+                pipeline_status.failed
+            );
+        }
         if composed
             && engine
                 .renderer
@@ -1399,10 +1666,21 @@ impl Client {
             self.frames += 1;
             if self.cover.active {
                 self.cover.presented += 1;
+                // A submitted graph may still omit draws whose pipelines are building.
                 let ready = self.cover.snapped
                     && self.session.arrived()
                     && !self.session.controller().borrow().settling()
-                    && self.world.as_ref().is_some_and(|w| w.client_presentable());
+                    && pipeline_status.all_ready()
+                    && self.world.as_ref().is_some_and(|w| {
+                        let status = w.resident_gx_prewarm_status();
+                        w.client_presentable()
+                            && if status.requested {
+                                status.completed
+                            } else {
+                                self.resident_gx_prewarm_completed_scene
+                                    == Some(w.client_actor_scene_handle())
+                            }
+                    });
                 self.cover.ready_frames = if ready {
                     self.cover.ready_frames + 1
                 } else {
@@ -1412,6 +1690,11 @@ impl Client {
                     self.cover.displayed = 1.;
                 }
                 if self.cover.ready_frames >= 3 {
+                    if let Some(world) = self.world.as_mut() {
+                        self.resident_gx_prewarm_completed_scene =
+                            Some(world.client_actor_scene_handle());
+                        world.cancel_resident_gx_prewarm();
+                    }
                     self.cover.dismiss();
                 }
             }
@@ -1453,8 +1736,31 @@ impl Client {
         Ok(())
     }
     fn audit(&self) -> serde_json::Value {
+        let collision = self.world.as_ref().map(|world| {
+                let stats=world.client_collision_stats();
+                serde_json::json!({"revision":world.client_collision_revision(),
+                    "static_epoch":world.client_static_collision_revision(),
+                    "static_body_builds":stats.static_body_builds,"dynamic_builds":stats.dynamic_builds,
+                    "static_camera_builds":stats.static_camera_builds,"go_creates":stats.go_creates,
+                    "go_moves":stats.go_moves,"go_removes":stats.go_removes,
+                    "go_scales":stats.go_scales,
+                    "static_body_prepare_ms":stats.static_body_prepare.as_secs_f64()*1000.,
+                    "dynamic_prepare_ms":stats.dynamic_prepare.as_secs_f64()*1000.,
+                    "static_camera_prepare_ms":stats.static_camera_prepare.as_secs_f64()*1000.,
+                    "dynamic_camera_prepare_ms":stats.dynamic_camera_prepare.as_secs_f64()*1000.,
+                    "geometry_clone_ms":stats.geometry_clone.as_secs_f64()*1000.,
+                    "prepared_overlay_ms":stats.prepared_overlay.as_secs_f64()*1000.,
+                    "ground_publication_ms":stats.ground_publication.as_secs_f64()*1000.,
+                    "changes":world.client_collision_changes()})
+            });
         serde_json::json!({"frames":self.frames,"state":format!("{:?}",self.session.state),"cover":self.cover.active,
             "cover_progress":self.cover.displayed,"world_load":self.loading.as_ref().map(|l|l.progress()).or(self.last_load),
+            "resident_gx_prewarm":self.world.as_ref().map(|world| {
+                let status = world.resident_gx_prewarm_status();
+                serde_json::json!({"requested":status.requested,"pending_regions":status.pending_regions,
+                    "pending_textures":status.pending_textures,"completed":status.completed,
+                    "initial_cover_submission_completed":self.resident_gx_prewarm_completed_scene == Some(world.client_actor_scene_handle())})
+            }),
             "glue_music":self.audio.glue_diagnostics(),
             "pointer":self.pointer.diagnostics(),
             "death_loot":self.death_loot.diagnostics(),
@@ -1472,19 +1778,7 @@ impl Client {
             "spell_consequences":self.spell_consequences.diagnostics(),
             "combat_fx":self.combat_fx.diagnostics(),"unbound_melee_floating":self.unbound_melee_floating,
             "combat_text":self.combat_text.diagnostics(),
-            "collision":self.world.as_ref().map(|world| {
-                let stats=world.client_collision_stats();
-                serde_json::json!({"static_epoch":world.client_static_collision_revision(),
-                    "static_body_builds":stats.static_body_builds,"dynamic_builds":stats.dynamic_builds,
-                    "static_camera_builds":stats.static_camera_builds,"go_creates":stats.go_creates,
-                    "go_moves":stats.go_moves,"go_removes":stats.go_removes,
-                    "go_scales":stats.go_scales,
-                    "static_body_prepare_ms":stats.static_body_prepare.as_secs_f64()*1000.,
-                    "dynamic_prepare_ms":stats.dynamic_prepare.as_secs_f64()*1000.,
-                    "static_camera_prepare_ms":stats.static_camera_prepare.as_secs_f64()*1000.,
-                    "dynamic_camera_prepare_ms":stats.dynamic_camera_prepare.as_secs_f64()*1000.,
-                    "changes":world.client_collision_changes()})
-            }),
+            "collision":collision,
             "errors":self.errors,"unbound_events":self.unbound_events,"unbound_arrivals":self.unbound_arrivals,
             "unbound_motion":self.unbound_motion,"unbound_names":self.unbound_names,"unbound_reputations":self.unbound_reputations,"unbound_group":self.unbound_group,"unbound_actions":self.unbound_actions,"unbound_departures":self.unbound_departures,
             "mover_settling":self.session.controller().borrow().settling(),"virtual_seconds":self.virtual_elapsed.as_secs_f64()})
@@ -1501,6 +1795,7 @@ struct NativeClient {
     cursor_grabbed: bool,
     deferred_input: hold::DeferredInput,
     replaying_input: bool,
+    pacing: pacing::NativePacing,
     exit: bool,
 }
 impl NativeClient {
@@ -1525,7 +1820,7 @@ impl AppHandler for NativeClient {
             )));
         }
     }
-    fn init(engine: &mut Engine, _window: &dyn Window) -> Self {
+    fn init(engine: &mut Engine, window: &dyn Window) -> Self {
         let mut app = Self {
             client: None,
             started: Instant::now(),
@@ -1536,25 +1831,59 @@ impl AppHandler for NativeClient {
             cursor_grabbed: false,
             deferred_input: Default::default(),
             replaying_input: false,
+            pacing: pacing::NativePacing::from_process(),
             exit: false,
         };
         match Client::new(engine, OPTIONS.get().unwrap()) {
             Ok(c) => app.client = Some(c),
             Err(e) => app.fail(e),
         };
+        if let Some(window) = window.as_any().downcast_ref::<winit::window::Window>() {
+            let size = window.inner_size();
+            if app.client.is_some()
+                && size.width != 0
+                && size.height != 0
+                && engine
+                    .renderer
+                    .wgpu_ctx()
+                    .is_some_and(|ctx| ctx.surface.is_some())
+            {
+                app.pacing.configure(&mut engine.renderer, window);
+            }
+        }
         app
+    }
+    fn on_lifecycle_changed(
+        &mut self,
+        _engine: &mut Engine,
+        _window: &dyn Window,
+        _event: myth::app::AppLifecycleEvent,
+    ) {
+        self.pacing.invalidate();
     }
     fn on_event(&mut self, engine: &mut Engine, window: &dyn Window, event: &dyn Any) -> bool {
         let Some(event) = event.downcast_ref::<winit::event::WindowEvent>() else {
             return false;
         };
+        if matches!(
+            event,
+            winit::event::WindowEvent::Resized(_)
+                | winit::event::WindowEvent::Moved(_)
+                | winit::event::WindowEvent::ScaleFactorChanged { .. }
+                | winit::event::WindowEvent::Focused(_)
+                | winit::event::WindowEvent::Occluded(_)
+        ) {
+            // Run before UI/deferred-input consumption can return early.
+            self.pacing.invalidate();
+        }
         let Some(client) = &mut self.client else {
             return false;
         };
         if !client.cover.active
             && !self.replaying_input
-            && (client.query_input_held() || self.deferred_input.pending())
-            && self.deferred_input.push(event)
+            && self
+                .deferred_input
+                .push_if_held(client.presentation_input_held(), event)
         {
             return true;
         }
@@ -1586,7 +1915,7 @@ impl AppHandler for NativeClient {
             }
             return true;
         }
-        if client.cover.active || client.query_input_held() {
+        if client.cover.active || client.presentation_input_held() {
             return true;
         }
         if let (Some(world), Some(ui)) = (&client.world, &mut client.session.world_ui) {
@@ -1607,7 +1936,8 @@ impl AppHandler for NativeClient {
                 inspect: false,
                 frame_travel: Some(travel),
             };
-            return ui.on_event_with(
+            let retained_pick_world = client.picking.retain_world_query_lease();
+            let handled = ui.on_event_with(
                 event,
                 f64::from(window.scale_factor()),
                 |script, host, input| {
@@ -1624,6 +1954,10 @@ impl AppHandler for NativeClient {
                     )
                 },
             );
+            Client::finish_pick_world_retirement(
+                client.world.as_mut(), &client.picking, retained_pick_world, &mut client.profile,
+            );
+            return handled;
         }
         client
             .session
@@ -1636,7 +1970,7 @@ impl AppHandler for NativeClient {
         if self
             .client
             .as_ref()
-            .is_some_and(|client| !client.query_input_held())
+            .is_some_and(|client| !client.presentation_input_held())
         {
             self.replaying_input = true;
             for event in self.deferred_input.drain() {
@@ -1731,13 +2065,49 @@ impl AppHandler for NativeClient {
         }
     }
     fn render(&mut self, engine: &mut Engine, window: &dyn Window) {
+        let surface_window = window
+            .as_any()
+            .downcast_ref::<winit::window::Window>()
+            .filter(|window| {
+                let size = window.inner_size();
+                size.width != 0
+                    && size.height != 0
+                    && engine.lifecycle_state() == myth::app::AppLifecycleState::Active
+                    && engine
+                        .renderer
+                        .wgpu_ctx()
+                        .is_some_and(|ctx| ctx.surface.is_some())
+            });
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let present_policy_started = Instant::now();
+        if let Some(window) = surface_window {
+            self.pacing.configure(&mut engine.renderer, window);
+        } else {
+            self.pacing.invalidate();
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let present_policy_elapsed = present_policy_started.elapsed();
         if let Some(c) = &mut self.client {
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            c.profile
+                .record("native_present_policy", present_policy_elapsed);
             c.pointer.window(window);
             if let Err(e) = c.render(engine) {
                 self.fail(e);
                 return;
             }
             c.pointer.window(window);
+            // One outer native surface callback only: Client::render also owns
+            // portrait/headless work and must never perform this wait itself.
+            if surface_window.is_some() {
+                let _sample = self.pacing.pace(engine.frame_count());
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    c.profile.record("native_pace_requested", _sample.requested);
+                    c.profile.record("native_pace_wait", _sample.waited);
+                    c.profile.record("native_pace_overshoot", _sample.overshoot);
+                }
+            }
         }
     }
     fn should_exit(&self) -> bool {

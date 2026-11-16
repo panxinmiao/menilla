@@ -124,8 +124,27 @@ pub(super) struct PointerHost {
     lit: BTreeSet<NodeHandle>,
     pub facts: Facts,
     probe_session: u64,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    frame_timings: [Option<std::time::Duration>; 7],
 }
 impl PointerHost {
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(super) fn take_frame_timings(
+        &mut self,
+    ) -> [(&'static str, Option<std::time::Duration>); 7] {
+        let values = std::mem::take(&mut self.frame_timings);
+        let names = [
+            "pointer_pick_at",
+            "pointer_hover_facts",
+            "pointer_hover_ui",
+            "pointer_hover_result",
+            "pointer_mode",
+            "pointer_cursor",
+            "pointer_highlight",
+        ];
+        std::array::from_fn(|i| (names[i], values[i]))
+    }
+
     pub fn new(chain: Arc<Chain>, data: &Path) -> Self {
         Self {
             device: Device::default(),
@@ -135,6 +154,8 @@ impl PointerHost {
             lit: BTreeSet::new(),
             facts: Facts::default(),
             probe_session: 0,
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            frame_timings: [None; 7],
         }
     }
     /// After current packet/UI/camera/actor settlement and world material
@@ -151,28 +172,66 @@ impl PointerHost {
         covered: bool,
         focused: bool,
     ) -> Result<()> {
-        // The source publishes world query geometry atomically. During this
-        // backend's in-flight publication retain the shown cursor/halo facts,
-        // without running a trace or stamping partial resident geometry.
-        if !covered && world.is_some_and(|world| !world.client_pick_ready()) {
-            return Ok(());
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.frame_timings = [None; 7];
         }
+        // Retain query-owned facts during publication. Look/cursor-device
+        // transitions still follow ordinary input without tracing geometry.
+        let query_held = !covered && world.is_some_and(|world| !world.client_pick_ready());
         if let Some(ui) = ui {
             self.seat_ui(ui);
-            let shift = ui
-                .script
-                .eval::<bool>("return IsShiftKeyDown() == 1")
-                .unwrap_or(false);
-            self.facts = if world.is_some() {
-                world_input::pointer::frame(
-                    ui, engine, world, picking, position, looking, covered, shift,
-                )?
-            } else {
-                Facts::default()
-            };
-            let over_ui = position.is_some_and(|p| ui.hit_test_pixel(p));
-            self.mode
-                .advance(Some(&mut ui.script), &self.facts, over_ui, covered);
+            if !query_held {
+                let shift = ui
+                    .script
+                    .eval::<bool>("return IsShiftKeyDown() == 1")
+                    .unwrap_or(false);
+                self.facts = if world.is_some() {
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    {
+                        let observed = &mut self.frame_timings;
+                        world_input::pointer::frame_profiled(
+                            ui,
+                            engine,
+                            world,
+                            picking,
+                            position,
+                            looking,
+                            covered,
+                            shift,
+                            &mut |name, duration| {
+                                let slot = match name {
+                                    "pointer_pick_at" => 0,
+                                    "pointer_hover_facts" => 1,
+                                    "pointer_hover_ui" => 2,
+                                    "pointer_hover_result" => 3,
+                                    _ => unreachable!("unknown internal pointer stage"),
+                                };
+                                observed[slot] = Some(duration);
+                            },
+                        )?
+                    }
+                    #[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+                    {
+                        world_input::pointer::frame(
+                            ui, engine, world, picking, position, looking, covered, shift,
+                        )?
+                    }
+                } else {
+                    Facts::default()
+                };
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let mode_started = std::time::Instant::now();
+                let over_ui = position.is_some_and(|p| ui.hit_test_pixel(p));
+                self.mode
+                    .advance(Some(&mut ui.script), &self.facts, over_ui, covered);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    self.frame_timings[4] = Some(mode_started.elapsed());
+                }
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let cursor_started = std::time::Instant::now();
             let playing = ui
                 .script
                 .eval::<bool>("return InCinematic() == 1")
@@ -188,9 +247,21 @@ impl PointerHost {
                 focused,
                 self.device.hides(looking && !focused),
             );
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.frame_timings[5] = Some(cursor_started.elapsed());
+            }
         } else {
             self.facts = Facts::default();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let mode_started = std::time::Instant::now();
             self.mode.advance(None, &self.facts, false, covered);
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.frame_timings[4] = Some(mode_started.elapsed());
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let cursor_started = std::time::Instant::now();
             self.device.advance(looking, false, []);
             self.pictures.prepare(
                 None,
@@ -201,7 +272,16 @@ impl PointerHost {
                 focused,
                 self.device.hides(looking && !focused),
             );
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.frame_timings[5] = Some(cursor_started.elapsed());
+            }
         }
+        if query_held {
+            return Ok(());
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let highlight_started = std::time::Instant::now();
         let scene = world.map(WorldView::client_actor_scene_handle);
         if self.lit_scene != scene {
             if let Some(old) = self
@@ -240,6 +320,10 @@ impl PointerHost {
             menilla_world::runtime::wow_material_animation::set_source_highlights(scene, &roots);
         }
         self.lit = wanted;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.frame_timings[6] = Some(highlight_started.elapsed());
+        }
         Ok(())
     }
     pub fn seat_ui(&mut self, ui: &mut StockUi<ClientHost>) {

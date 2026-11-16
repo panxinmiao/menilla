@@ -1,8 +1,9 @@
 //! M2/WMO loading keeps benilla's parsers and material state; only publication uses Myth.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, ModelAnimation, RenderSubmesh, Skeleton};
 use glam::{Affine3A, Mat3, Quat, Vec3, Vec4};
 use myth::{
+    prelude::{NodeHandle, Scene, SceneExt},
     animation::{
         AnimationClip, AnimationEvent, InterpolationMode, KeyframeTrack, TargetPath, Track,
         TrackData, TrackMeta,
@@ -49,6 +50,16 @@ pub struct ModelSourceInfo {
     pub batch_groups: Vec<Option<u16>>,
     pub bounds: Option<benilla_formats::M2Bounds>,
     pub markers: Vec<benilla_formats::EventMarker>,
+    /// None is legacy/partial preparation; Some(empty) is a known empty table.
+    /// Explicit actor preparation fills this beside bounds/markers. Generic
+    /// direct publication leaves it unknown rather than parsing unused facts.
+    #[serde(default)]
+    pub attachments: Option<Arc<[benilla_formats::M2Attachment]>>,
+    /// Ordinary-world source exclusions, aligned to every original batch.
+    /// None is legacy/partial source data, never a positive static admission.
+    /// These facts are transported data, not an instance visibility/proof token.
+    #[serde(default)]
+    pub form_admission: Option<Arc<[crate::static_gx::FormAdmission]>>,
     #[serde(default)]
     pub portrait: Option<crate::portrait::Anchors>,
     /// M2 GlobalModelFlags & 3: source pitch/pitch+roll dispatch.
@@ -64,6 +75,10 @@ impl ModelSourceInfo {
             bounds: Some(benilla_formats::parse_m2_bounds(bytes)?),
             portrait: Some(crate::portrait::Anchors::read(bytes)?),
             markers: benilla_formats::parse_m2_event_markers(bytes)?,
+            // Direct PublishedModel publication never consumes this table.
+            // Actors opt in while their existing preparation owns source bytes.
+            attachments: None,
+            form_admission: None,
             terrain_tilt: (u32::from_le_bytes(
                 bytes
                     .get(0x10..0x14)
@@ -75,6 +90,17 @@ impl ModelSourceInfo {
             ribbons: benilla_formats::parse_m2_ribbon_emitters(bytes)?.into(),
             batch_groups: Vec::new(),
         })
+    }
+
+    /// Optional raw attachment facts for an actor's retained DecodedModel.
+    /// Call only in the existing source preparation, not from a render frame.
+    /// Some(empty) is complete; failures stay None for the original FX fallback.
+    pub fn prepare_actor_attachments(&mut self, bytes: &[u8]) {
+        if self.attachments.is_none() {
+            self.attachments = benilla_formats::parse_m2_attachments(bytes)
+                .ok()
+                .map(Arc::from);
+        }
     }
 }
 
@@ -242,6 +268,10 @@ pub struct PublishedModel {
     pub equipment_attachments: Arc<[serde_json::Value]>,
     pub(super) materials: Vec<(MaterialHandle, Arc<RenderSubmesh>)>,
     source_batches: Vec<Arc<RenderSubmesh>>,
+    source_prefab: Arc<Prefab>,
+    source_prefab_nodes: Arc<[(usize, usize)]>,
+    form_admission: Option<Arc<[crate::static_gx::FormAdmission]>>,
+    source_pick_envelopes: Arc<[crate::source_pick::PickEnvelope]>,
     pub(super) source_order_ranges: Vec<std::ops::Range<usize>>,
     pub(super) global_bones: Vec<benilla_formats::GlobalSeqBone>,
     pub(super) skeleton: Skeleton,
@@ -249,7 +279,76 @@ pub struct PublishedModel {
     _lease: Option<Arc<ModelLease>>,
 }
 
+/// Call-local exact leaves returned by this publication's prefab factory.
+/// Private construction prevents a live scene/name traversal from claiming the
+/// original prefab identity. This is consumed into the existing room parts.
+pub struct ModelInstanceParts {
+    scene: u32,
+    root: NodeHandle,
+    prefab: PrefabHandle,
+    lease: Arc<ModelLease>,
+    batches: Vec<(usize, NodeHandle)>,
+}
+impl ModelInstanceParts {
+    pub fn matches(&self, scene: &Scene, root: NodeHandle, model: &PublishedModel) -> bool {
+        self.scene == scene.id() && self.root == root && self.prefab == model.handle
+            && model._lease.as_ref().is_some_and(|lease| Arc::ptr_eq(lease, &self.lease))
+    }
+    pub fn batches(&self) -> &[(usize, NodeHandle)] { &self.batches }
+    pub fn scene_id(&self) -> u32 { self.scene }
+}
+
 impl PublishedModel {
+    pub fn same_publication(&self, other: &Self) -> bool {
+        self.handle == other.handle && self._lease.as_ref().zip(other._lease.as_ref())
+            .is_some_and(|(a,b)| Arc::ptr_eq(a,b))
+    }
+    /// Instantiate exact source batches from immutable prefab indices, without
+    /// interpreting any other subtree already present in the scene.
+    pub fn instantiate_with_parts(&self, scene: &mut Scene, assets: &AssetServer)
+        -> Result<(NodeHandle, ModelInstanceParts)>
+    {
+        let prefab=assets.prefabs.get(self.handle).context("model prefab missing")?;
+        let (root,parts)=self.instantiate_from_snapshot(scene,&prefab,true)?;
+        Ok((root,parts.context("model exact instance missing")?))
+    }
+    /// Native runtime preserves legitimate edited/hotreloaded prefabs: unknown
+    /// source identity renders through the original factory with no pick proof.
+    pub fn instantiate_for_runtime(&self, scene: &mut Scene, assets: &AssetServer)
+        -> Result<(NodeHandle,Option<ModelInstanceParts>)>
+    {
+        let prefab=assets.prefabs.get(self.handle).context("model prefab missing")?;
+        self.instantiate_from_snapshot(scene,&prefab,false)
+    }
+    pub(crate) fn prefab_snapshot_matches(&self, prefab: &SharedPrefab) -> bool {
+        Arc::ptr_eq(prefab,&self.source_prefab) && self._lease.is_some()
+            && self.source_prefab_nodes.iter().all(|&(batch,node)|
+                batch<self.source_batches.len() && prefab.nodes.get(node).is_some_and(|n|n.mesh.is_some()))
+    }
+    pub(crate) fn instantiate_from_snapshot(&self, scene: &mut Scene, prefab: &SharedPrefab,
+        strict: bool) -> Result<(NodeHandle,Option<ModelInstanceParts>)>
+    {
+        if !self.prefab_snapshot_matches(prefab) {
+            ensure!(!strict,"model prefab publication replaced");
+            return Ok((scene.instantiate(prefab.as_ref()),None));
+        }
+        let lease=self._lease.as_ref().unwrap().clone();
+        let (root, nodes) = scene.instantiate_with_node_map(prefab.as_ref());
+        let batches = self.source_prefab_nodes.iter().map(|&(batch,index)| {
+            nodes.get(index).copied().filter(|&node| scene.mesh(node).is_some())
+                .map(|node| (batch,node)).context("model instance batch missing")
+        }).collect::<Result<Vec<_>>>();
+        match batches {
+            Ok(batches) => Ok((root, Some(ModelInstanceParts { scene: scene.id(), root, prefab: self.handle, lease, batches }))),
+            Err(error) => { scene.remove_node(root); Err(error) }
+        }
+    }
+    pub(crate) fn redressed_instance_parts(&self, scene: &Scene, root: NodeHandle, batches: Vec<(usize, NodeHandle)>)
+        -> Result<ModelInstanceParts>
+    {
+        Ok(ModelInstanceParts { scene: scene.id(), root, prefab: self.handle,
+            lease: self._lease.as_ref().context("model publication lease missing")?.clone(), batches })
+    }
     pub fn source_bone_pivot(&self, index: usize) -> Option<Vec3> {
         self.skeleton
             .bones
@@ -284,6 +383,15 @@ impl PublishedModel {
     }
     pub fn source_batch(&self, index: usize) -> Option<&RenderSubmesh> {
         self.source_batches.get(index).map(AsRef::as_ref)
+    }
+    /// Immutable ordinary-source exclusions; instance policy remains separate.
+    /// Unknown/partial facts and out-of-range original batch indices return None.
+    pub fn source_form_admission(&self, index: usize) -> Option<crate::static_gx::FormAdmission> {
+        self.form_admission.as_deref()?.get(index).copied()
+    }
+    /// Immutable stream-derived admission only; final hits still use the source cast.
+    pub fn source_pick_envelope(&self, index: usize) -> Option<&crate::source_pick::PickEnvelope> {
+        self.source_pick_envelopes.get(index)
     }
     pub fn set_source_origin(&self, assets: &AssetServer, origin: Vec3) {
         for (handle, _) in &self.materials {
@@ -415,15 +523,52 @@ fn publish_cached_appearance(
     model: &crate::DecodedModel,
     lights: Option<Arc<SourceLightBindings>>,
 ) -> Result<PublishedModel> {
-    let mut cache = APPEARANCES
-        .get_or_init(|| Mutex::new(Vec::new()))
+    let cache = APPEARANCES.get_or_init(|| Mutex::new(Vec::new()));
+    let domain = lights.as_ref().map(Arc::downgrade);
+    {
+        let mut cache = cache
+            .lock()
+            .map_err(|_| anyhow::anyhow!("appearance publication cache poisoned"))?;
+        cache.retain(|entry| entry.lease.strong_count() > 0);
+        if let Some(published) = cached_appearance(&cache, assets, key, &domain) {
+            return Ok(published);
+        }
+    }
+    // Asset publication can run on a scene-free worker. Do not hold the
+    // process-wide appearance index while creating its private resources.
+    let published = publish_decoded_model(assets, model, lights)?;
+    let mut cache = cache
         .lock()
         .map_err(|_| anyhow::anyhow!("appearance publication cache poisoned"))?;
     cache.retain(|entry| entry.lease.strong_count() > 0);
+    if let Some(winner) = cached_appearance(&cache, assets, key, &domain) {
+        // Another view may have completed the same exact publication while
+        // this one was outside the lock. Keep its live lease and discard only
+        // our private resources, after releasing the index lock.
+        drop(cache);
+        drop(published);
+        return Ok(winner);
+    }
+    let mut template = published.clone();
+    let lease = template._lease.take().expect("published model lease");
+    cache.push(CachedAppearance {
+        key: key.to_owned(),
+        lease: Arc::downgrade(&lease),
+        lights: domain,
+        template,
+    });
+    Ok(published)
+}
+
+fn cached_appearance(
+    cache: &[CachedAppearance],
+    assets: &AssetServer,
+    key: &str,
+    domain: &Option<Weak<SourceLightBindings>>,
+) -> Option<PublishedModel> {
     let prefabs = Arc::downgrade(&assets.prefabs);
-    let domain = lights.as_ref().map(Arc::downgrade);
     for entry in cache.iter().filter(|entry| entry.key == key) {
-        let same_domain = match (&entry.lights, &domain) {
+        let same_domain = match (&entry.lights, domain) {
             (None, None) => true,
             (Some(a), Some(b)) => a.ptr_eq(b),
             _ => false,
@@ -438,19 +583,10 @@ fn publish_cached_appearance(
         {
             let mut published = entry.template.clone();
             published._lease = Some(lease);
-            return Ok(published);
+            return Some(published);
         }
     }
-    let published = publish_decoded_model(assets, model, lights)?;
-    let mut template = published.clone();
-    let lease = template._lease.take().expect("published model lease");
-    cache.push(CachedAppearance {
-        key: key.to_owned(),
-        lease: Arc::downgrade(&lease),
-        lights: domain,
-        template,
-    });
-    Ok(published)
+    None
 }
 
 pub fn publish_model(assets: &AssetServer, model: &crate::DecodedModel) -> Result<PrefabHandle> {
@@ -861,6 +997,9 @@ pub fn publish_prepared_wmo(
         Vec::new(),
         ModelSourceInfo {
             batch_groups: prepared.meshes.iter().map(|mesh| mesh.wmo_group).collect(),
+            form_admission: Some(prepare_source_form_admission(
+                &prepared.meshes, &Skeleton::default(), &[], 0, &[], false,
+            )),
             ..Default::default()
         },
         None,
@@ -908,7 +1047,7 @@ fn read_model_source(
             .map_or("", |(parent, _)| parent);
         benilla_formats::parse_m2_render_submeshes(&chain.read(&resolved)?, directory, skins)?
     };
-    let (skeleton, animations, idle_animation, global_bones, source) = if is_wmo {
+    let (skeleton, animations, idle_animation, global_bones, mut source) = if is_wmo {
         (
             Skeleton::default(),
             vec![],
@@ -933,6 +1072,12 @@ fn read_model_source(
             ModelSourceInfo::from_m2(&bytes)?,
         )
     };
+    // This owner has the full decoded world source, before sampling/elision.
+    // Reuse its existing parses; generic from_m2/partial publishers stay unknown.
+    source.form_admission = Some(prepare_source_form_admission(
+        &meshes, &skeleton, &animations, idle_animation, &global_bones,
+        !source.particles.is_empty() || !source.ribbons.is_empty(),
+    ));
     Ok((
         meshes,
         skeleton,
@@ -941,6 +1086,49 @@ fn read_model_source(
         global_bones,
         source,
     ))
+}
+
+
+/// Borrowed cold-world classifier, matching the normal source host exclusions.
+/// No Chain reads, duplicate raw clip owners, sampled rig or Myth clip guesses.
+fn prepare_source_form_admission(
+    meshes: &[RenderSubmesh],
+    skeleton: &Skeleton,
+    animations: &[ModelAnimation],
+    idle_id: u16,
+    globals: &[benilla_formats::GlobalSeqBone],
+    has_emitters_or_ribbons: bool,
+) -> Arc<[crate::static_gx::FormAdmission]> {
+    // Bevy m2.rs gives ModelAnimations to bone curves, globals, or sequence
+    // consumers. Malformed curve keys conservatively keep the exclusion; this
+    // transport does not certify Bevy curve construction or instance policy.
+    let has_bone_channels = animations.iter().any(|clip| clip.bones.iter().any(|bone| {
+        !bone.translation.is_empty() || !bone.rotation.is_empty() || !bone.scale.is_empty()
+    }));
+    let samples_sequence = has_emitters_or_ribbons || meshes.iter().any(|mesh| {
+        mesh.alpha_anim.is_some() || mesh.uv_anim.is_some() || mesh.rgb_anim.is_some()
+    });
+    let has_animation_owner = has_bone_channels || !globals.is_empty()
+        || (samples_sequence && !animations.is_empty());
+    // The actual loader scans ALL resolved-idle variations for first_seq.
+    // DoodadAnimation::tier's first matching clip is not equivalent here.
+    let poses_idle = animations.iter().any(|clip| clip.anim_id == idle_id && !clip.is_rest_pose());
+    let nonstatic = !skeleton.bones.is_empty() && (poses_idle || !globals.is_empty());
+    let sound_idle = animations.iter().find(|clip| clip.anim_id == idle_id)
+        .or_else(|| animations.first()).map(|clip| clip.anim_id);
+    let sound_arm = sound_idle.is_some_and(|id| animations.iter()
+        .filter(|clip| clip.anim_id == id)
+        .any(|clip| clip.events.iter().any(|event| benilla_formats::doodad_animation::sound_event(event.ident))));
+    let has_joint_consumer = has_emitters_or_ribbons
+        || meshes.iter().any(|mesh| mesh.billboard.is_none());
+    let animated = has_joint_consumer && has_animation_owner && (nonstatic || sound_arm);
+    meshes.iter().map(|mesh| {
+        let sequence_owned = animated && (mesh.uv_seq.is_some() || mesh.rgb_seq.is_some()
+            || mesh.stage1.as_ref().is_some_and(|stage| stage.uv_seq.is_some()));
+        let shared_geometry = mesh.section.is_some()
+            && meshes.iter().filter(|other| other.section == mesh.section).count() > 1;
+        crate::static_gx::FormAdmission { animated, sequence_owned, shared_geometry }
+    }).collect::<Vec<_>>().into()
 }
 
 /// Canonical CPU preparation for a loader Worker. It shares the direct viewer loader.
@@ -971,9 +1159,11 @@ pub fn decode_model(
     )?;
     decoded.metadata["menilla_idle_animation"] = serde_json::json!(idle);
     decoded.metadata["source"] = serde_json::json!(path);
-    decoded.metadata["source_archive"] = serde_json::json!(chain
-        .find_file_archive(path)
-        .map(|p| p.display().to_string()));
+    decoded.metadata["source_archive"] = serde_json::json!(
+        chain
+            .find_file_archive(path)
+            .map(|p| p.display().to_string())
+    );
     decoded.source_info = Some(Arc::new(source));
     let resolved = benilla_formats::m2_file_name(path);
     if let Some(resolved) = resolved {
@@ -1153,6 +1343,21 @@ fn publish_source_model_with_batches(
     source: ModelSourceInfo,
     prepared: Option<&crate::DecodedModel>,
 ) -> Result<PublishedModel> {
+    // Never shift facts to drawable/material indices when empty batches skip.
+    // A partial/inconsistent transported table is unknown, not permissive.
+    let form_admission = source.form_admission.as_ref()
+        .filter(|facts| facts.len() == source_batches.len()).cloned();
+    // Final source batches are immutable and shared by every publication clone.
+    // Published picking uses their WoW-space streams with no billboard pivot bake.
+    let source_pick_envelopes = source_batches
+        .iter()
+        .map(|mesh| {
+            let mut streams = crate::source_pick::PickMeshRef::from(mesh.as_ref());
+            streams.pivot = Vec3::ZERO;
+            crate::source_pick::PickEnvelope::new(streams)
+        })
+        .collect::<Vec<_>>()
+        .into();
     let mut lease = ModelLease::new(assets);
     let mut prefab = Prefab::new();
     let mut root = PrefabNode::new();
@@ -1161,6 +1366,7 @@ fn publish_source_model_with_batches(
     prefab.root_indices.push(0);
     let mut textures = HashMap::new();
     let mut materials = Vec::new();
+    let mut source_prefab_nodes = Vec::new();
     let mut bounds_min = Vec3::splat(f32::INFINITY);
     let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
     for (batch, mesh) in source_batches
@@ -1303,6 +1509,7 @@ fn publish_source_model_with_batches(
         node.skin_index = skinned.then_some(0);
         node.is_split_primitive = true;
         let index = prefab.nodes.len();
+        source_prefab_nodes.push((batch, index));
         prefab.nodes.push(node);
         prefab.nodes[0].children_indices.push(index);
     }
@@ -1344,7 +1551,7 @@ fn publish_source_model_with_batches(
                     .and_then(|row| row["name"].as_str())
                 {
                     clip.name = name.to_owned();
-                    animation.name = name.to_owned();
+                    Arc::make_mut(animation).name = name.to_owned();
                 }
             }
         }
@@ -1354,7 +1561,8 @@ fn publish_source_model_with_batches(
         .find(|clip| clip.anim_id == idle_animation)
         .or_else(|| clips.first())
         .map(|clip| clip.sequence);
-    let handle = assets.prefabs.add(Arc::new(prefab));
+    let source_prefab=Arc::new(prefab);
+    let handle = assets.prefabs.add(source_prefab.clone());
     lease.prefab = Some(handle);
     Ok(PublishedModel {
         batch_groups: source.batch_groups.into(),
@@ -1376,6 +1584,10 @@ fn publish_source_model_with_batches(
             .into(),
         materials,
         source_batches,
+        source_prefab,
+        source_prefab_nodes: source_prefab_nodes.into(),
+        form_admission,
+        source_pick_envelopes,
         source_order_ranges: prepared
             .into_iter()
             .filter_map(|m| m.metadata["appearance"]["attachments"].as_array())
@@ -1634,7 +1846,7 @@ fn publish_sequence(
         .iter()
         .map(|e| AnimationEvent::new(e.time, String::from_utf8_lossy(&e.ident)))
         .collect();
-    prefab.animations.push(clip);
+    prefab.animations.push(Arc::new(clip));
     prefab.animation_target_nodes.push(targets);
     ModelClip {
         name,
@@ -1645,6 +1857,10 @@ fn publish_sequence(
         events: animation.events.clone(),
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "model_appearance_cache_tests.rs"]
+mod appearance_cache_tests;
 
 #[cfg(test)]
 mod doodad_rig_tests {
@@ -1917,5 +2133,121 @@ mod doodad_rig_tests {
             basis: benilla_formats::ParentBasis::Keep,
         });
         assert!(doodad_needs_rig(&skeleton, &[], 0, &[]));
+    }
+}
+
+
+#[cfg(test)]
+mod source_form_admission_tests {
+    use super::*;
+    use crate::static_gx::FormAdmission;
+
+    fn model() -> crate::DecodedModel {
+        crate::DecodedModel::static_mesh("source-form", vec![[0.,0.,0.],[1.,0.,0.],[0.,1.,0.]],
+            vec![[0.,0.,1.];3], vec![[0.,0.];3], vec![0,1,2], vec![255;4], [1,1]).unwrap()
+    }
+    fn skeleton() -> Skeleton {
+        Skeleton { bones: vec![benilla_formats::SkeletonBone {
+            parent: -1, pivot: [0.;3], key_bone: -1, billboard: None, parent_arm: None,
+        }] }
+    }
+    fn clip(id: u16, index: usize) -> ModelAnimation {
+        ModelAnimation { anim_id:id, seq_index:index, start_ms:0, end_ms:1000, duration:1.,
+            looping:true, move_speed:0., blend_time:0., bounds_center:[0.;3], bounds_radius:1.,
+            bounds_min:[-1.;3], bounds_max:[1.;3], frequency:1, min_replay:0, max_replay:0,
+            bones:vec![], events:vec![] }
+    }
+    fn identity_channel(clip: &mut ModelAnimation) {
+        clip.bones.push(benilla_formats::BoneKeys { bone:0,
+            translation:vec![(0.,[0.;3])], rotation:vec![], scale:vec![] });
+    }
+    fn forms(meshes: &[RenderSubmesh], clips: &[ModelAnimation]) -> Arc<[FormAdmission]> {
+        prepare_source_form_admission(meshes, &skeleton(), clips, 0, &[], false)
+    }
+
+    #[test]
+    fn source_form_complete_publication_and_unknown_legacy_are_distinct() {
+        let assets=AssetServer::new();
+        let mut decoded=model();
+        let unknown=publish_decoded_model(&assets,&decoded,None).unwrap();
+        assert!(!unknown.has_rig && unknown.clips.is_empty());
+        assert!(unknown.source_form_admission(0).is_none());
+        let known=forms(&decoded.meshes,&[]);
+        decoded.source_info=Some(Arc::new(ModelSourceInfo {
+            form_admission:Some(known.clone()), ..Default::default()
+        }));
+        let published=publish_decoded_model(&assets,&decoded,None).unwrap();
+        assert_eq!(published.source_form_admission(0),Some(FormAdmission::default()));
+        assert!(published.source_form_admission(1).is_none());
+        assert!(Arc::ptr_eq(published.form_admission.as_ref().unwrap(),&known));
+        let mut legacy=serde_json::to_value(decoded.source_info.as_deref().unwrap()).unwrap();
+        legacy.as_object_mut().unwrap().remove("form_admission");
+        let legacy:ModelSourceInfo=serde_json::from_value(legacy).unwrap();
+        assert!(legacy.form_admission.is_none());
+        decoded.source_info=Some(Arc::new(legacy));
+        assert!(publish_decoded_model(&assets,&decoded,None).unwrap().source_form_admission(0).is_none());
+    }
+
+    #[test]
+    fn source_form_sound_host_is_independent_of_pose_rig_and_scans_idle_family() {
+        let mesh=model().meshes;
+        let mut rest=clip(0,0); identity_channel(&mut rest);
+        let mut sound=rest.clone(); sound.seq_index=1;
+        sound.events.push(benilla_formats::AnimEvent { time:0.25, ident:*b"$SND", data:7, bone:0, position:[0.;3] });
+        assert!(!doodad_needs_rig(&skeleton(),&[rest.clone(),sound.clone()],0,&[]));
+        assert!(forms(&mesh,&[rest.clone(),sound.clone()])[0].animated);
+        sound.anim_id=4;
+        assert!(!forms(&mesh,&[rest,sound])[0].animated, "another family's sound is not the idle arm");
+        let mut sound_only=clip(0,0);
+        sound_only.events.push(benilla_formats::AnimEvent { time:0., ident:*b"$SND", data:1, bone:0, position:[0.;3] });
+        assert!(!forms(&mesh,&[sound_only])[0].animated, "no ModelAnimations owner when no channel/global/sequence consumer");
+    }
+
+    #[test]
+    fn source_form_all_idle_variations_and_global_host_consumers_are_preserved() {
+        let mut mesh=model().meshes;
+        let rest=clip(0,0); let mut moves=clip(0,1);
+        moves.bones.push(benilla_formats::BoneKeys { bone:0,translation:vec![(0.,[1.,0.,0.])],rotation:vec![],scale:vec![] });
+        assert!(forms(&mesh,&[rest,moves.clone()])[0].animated, "later idle variation moves even when the first holds rest");
+        moves.anim_id=4;
+        assert!(!forms(&mesh,&[moves])[0].animated, "non-idle posing alone does not create a FirstSeq host");
+        let globals=[benilla_formats::GlobalSeqBone { bone:0, translation:Some(benilla_formats::GlobalSeqChannel {
+            period_ms:1000,keys:vec![(0,[0.;3])], }),rotation:None,scale:None }];
+        assert!(prepare_source_form_admission(&mesh,&skeleton(),&[],0,&globals,false)[0].animated);
+        mesh[0].billboard=Some(benilla_formats::Billboard { pivot:[0.;3],bone:0,
+            kind:benilla_formats::BillboardKind::Spherical,scale_anim:None,seq_translations:vec![] });
+        assert!(!prepare_source_form_admission(&mesh,&skeleton(),&[],0,&globals,false)[0].animated);
+        assert!(prepare_source_form_admission(&mesh,&skeleton(),&[],0,&globals,true)[0].animated, "emitter or ribbon is a host consumer even on all-card models");
+    }
+
+    #[test]
+    fn source_form_shared_sections_and_sequence_owner_keep_original_indices() {
+        let assets=AssetServer::new(); let mut decoded=model();
+        let mut empty=decoded.meshes[0].clone(); empty.positions.clear(); empty.indices.clear(); empty.uvs.clear(); empty.normals.clear();
+        decoded.meshes=vec![decoded.meshes[0].clone(),empty,decoded.meshes[0].clone()];
+        decoded.meshes[0].section=Some(7); decoded.meshes[1].section=None; decoded.meshes[2].section=Some(7);
+        let uv=benilla_formats::SeqLoops::new(vec![Some(benilla_formats::KeyAnim {
+            period:1.,step:false,wrap:true,gseq:false,keys:vec![(0.,[0.,0.]),(1.,[1.,0.])]
+        })]).unwrap();
+        decoded.meshes[2].uv_seq=Some(uv);
+        let mut sound=clip(0,0); identity_channel(&mut sound);
+        sound.events.push(benilla_formats::AnimEvent { time:0.,ident:*b"$SND",data:1,bone:0,position:[0.;3] });
+        let known=forms(&decoded.meshes,&[sound]);
+        assert!(known[0].shared_geometry && known[2].shared_geometry);
+        assert!(!known[1].shared_geometry);
+        assert!(!known[0].sequence_owned && known[2].sequence_owned);
+        decoded.source_info=Some(Arc::new(ModelSourceInfo { form_admission:Some(known.clone()),..Default::default() }));
+        let copied=decoded.clone();
+        assert!(Arc::ptr_eq(decoded.source_info.as_ref().unwrap(),copied.source_info.as_ref().unwrap()));
+        let wire:crate::DecodedModel=serde_json::from_value(serde_json::to_value(&copied).unwrap()).unwrap();
+        let published=publish_decoded_model(&assets,&wire,None).unwrap();
+        assert_eq!(published.drawable_batches,2);
+        assert!(published.source_batch(1).unwrap().positions.is_empty());
+        for index in 0..3 { assert_eq!(published.source_form_admission(index),Some(known[index])); }
+        let clone=published.clone();
+        assert!(Arc::ptr_eq(published.form_admission.as_ref().unwrap(),clone.form_admission.as_ref().unwrap()));
+        assert_eq!(clone.source_form_admission(2),Some(known[2]));
+        Arc::make_mut(decoded.source_info.as_mut().unwrap()).form_admission=Some(Arc::from(vec![FormAdmission::default()]));
+        assert!(publish_decoded_model(&assets,&decoded,None).unwrap().source_form_admission(0).is_none(), "mismatched partial table does not shift onto drawable indices");
     }
 }

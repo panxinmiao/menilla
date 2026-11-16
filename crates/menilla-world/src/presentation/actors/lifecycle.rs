@@ -76,6 +76,15 @@ pub(super) struct RetiredActor {
     fade: Option<crate::runtime::wow_material_animation::DespawnInputs>,
     started: Option<f64>,
 }
+#[cfg(test)]
+impl RetiredActor {
+    pub(super) fn retirement_snapshot(&self, seconds: f64) -> (f64, f32) {
+        (
+            seconds - self.started.unwrap(),
+            self.fade.as_ref().unwrap().model_alpha(seconds),
+        )
+    }
+}
 impl super::ClientActors {
     pub(crate) fn owns_model(&self, key: &str) -> bool {
         self.actors
@@ -187,6 +196,7 @@ impl ActorState {
             sheath: None,
             pose: None,
             decoded: None,
+            pick_model: None,
             locomotion: locomotion::Locomotion::new(input.orientation),
             lod: Default::default(),
             last_frame: None,
@@ -440,10 +450,24 @@ impl WorldView {
     /// The one material writer samples the source smoothstep; actual removal
     /// releases descendant poses, effects, cards and material registries once.
     pub fn update_retired_client_actors(&mut self, engine: &mut Engine) -> Result<()> {
+        #[cfg(test)]
+        if self.retired_individual_oracle {
+            return self.update_retired_client_actors_impl::<false>(engine);
+        }
+        self.update_retired_client_actors_impl::<true>(engine)
+    }
+
+    fn update_retired_client_actors_impl<const BATCH: bool>(
+        &mut self,
+        engine: &mut Engine,
+    ) -> Result<()> {
         let scene = engine
             .scene_manager
             .get_scene_mut(self.scene_handle)
             .context("retired actor scene removed")?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let arm_started = web_time::Instant::now();
+        let mut expired = Vec::new();
         self.client_actors.retired.retain(|&entity, retired| {
             if scene.node(entity).is_none() {
                 return false;
@@ -459,30 +483,76 @@ impl WorldView {
                 retired.started = Some(self.seconds);
             }
             if self.seconds - retired.started.unwrap() >= 2. {
-                scene.remove_node(entity);
-                return false;
+                if BATCH {
+                    expired.push(entity);
+                } else {
+                    scene.remove_node(entity);
+                    return false;
+                }
             }
             true
         });
+        if BATCH && !expired.is_empty() {
+            // This caller owns the fixed client actor behaviors: their Stop
+            // hooks are no-ops and their Drops release only their own material
+            // or FX owner. No callback observes another expiring actor between
+            // deletions. Generic custom SceneLogic need not share that contract.
+            // Keep the source controllers alive until the whole forest is gone.
+            scene.remove_nodes(&expired);
+            for entity in expired {
+                self.client_actors.retired.remove(&entity);
+            }
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[5] = arm_started.elapsed();
+        }
         // Arm every newly retiring lease before taking the one frame snapshot.
         // Constant leases remain disabled; their existing room writer consumes
         // an absolute authored-alpha × source-ramp result rather than feeding
         // its last uniform back into the next frame.
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let constant_alpha_started = web_time::Instant::now();
         let constant_alphas = if self.client_actors.retired.is_empty() {
             Default::default()
         } else {
             menilla_assets::source_despawn_constant_alphas(scene, self.seconds)
         };
-        for retired in self.client_actors.retired.values() {
-            if let Some(root) = retired.actor.root {
-                let fade = retired.fade.as_ref().unwrap();
-                self.rooms.set_actor_despawn_alpha(
-                    root,
-                    fade.model_alpha(self.seconds),
-                    &fade.nodes,
-                    &constant_alphas,
-                );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[6] = constant_alpha_started.elapsed();
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let room_write_started = web_time::Instant::now();
+        if BATCH {
+            let actors: Vec<_> = self
+                .client_actors
+                .retired
+                .values()
+                .filter_map(|retired| {
+                    let root = retired.actor.root?;
+                    let fade = retired.fade.as_ref().unwrap();
+                    Some((root, fade.model_alpha(self.seconds), &fade.nodes))
+                })
+                .collect();
+            self.rooms
+                .set_actor_despawn_alphas(&actors, &constant_alphas);
+        } else {
+            for retired in self.client_actors.retired.values() {
+                if let Some(root) = retired.actor.root {
+                    let fade = retired.fade.as_ref().unwrap();
+                    self.rooms.set_actor_despawn_alpha(
+                        root,
+                        fade.model_alpha(self.seconds),
+                        &fade.nodes,
+                        &constant_alphas,
+                    );
+                }
             }
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[7] = room_write_started.elapsed();
         }
         Ok(())
     }

@@ -1,6 +1,6 @@
 //! Persistent source static GX buffers and one opaque-before-main draw node.
 //! Every destructible allocation stays on this Feature, never the graph arena.
-use super::{pool::Pool, ItemState, Region, RECORD_FOG_BIT};
+use super::{pool::Pool, ItemState, Region};
 use crate::source_light_gpu::SourceLightBindings;
 use anyhow::{ensure, Result};
 use glam::{Mat4, Vec3};
@@ -53,6 +53,18 @@ struct TextureImport {
     handle: TextureHandle,
     read: Option<AssetTextureRead>,
     sampler: Option<TextureSampler>,
+    draw_required: bool,
+    warm_pending: bool,
+}
+
+/// Explicit loading work only. A region is committed after submission, and a
+/// region allowance does not bound the upload time of one large source region.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ResidentPrewarmStatus {
+    pub requested: bool,
+    pub pending_regions: usize,
+    pub pending_textures: usize,
+    pub completed: bool,
 }
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -76,8 +88,74 @@ pub struct StaticGxPass {
     last_items: usize,
     geometry_uploads: u64,
     texture_copies: u64,
+    prewarm_requested: bool,
+    prewarm_budget: usize,
+    prewarm_submitted: bool,
+    prewarm_format: Option<wgpu::TextureFormat>,
+    prewarm_unsupported_target: bool,
+    prewarm_pending_textures: usize,
+    warm_indices: Vec<usize>,
 }
 impl StaticGxPass {
+    pub fn request_resident_prewarm(&mut self, region_budget: usize) {
+        self.prewarm_requested = true;
+        self.prewarm_budget = region_budget.max(1);
+        self.prewarm_submitted = false;
+        self.prewarm_format = None;
+        self.prewarm_unsupported_target = false;
+        self.prewarm_pending_textures = 0;
+        if let Some(gpu) = &mut self.gpu {
+            for region in gpu.regions.values_mut() {
+                region.prewarmed_format = None;
+            }
+        }
+    }
+
+    /// End the explicit demand without retiring ordinary GPU owners.
+    pub fn cancel_resident_prewarm(&mut self) {
+        self.prewarm_requested = false;
+        self.prewarm_submitted = false;
+        self.prewarm_pending_textures = 0;
+        self.warm_indices.clear();
+    }
+
+    pub fn resident_prewarm_status(&self) -> ResidentPrewarmStatus {
+        if !self.prewarm_requested {
+            return ResidentPrewarmStatus::default();
+        }
+        let pending_regions = if self.prewarm_unsupported_target {
+            0
+        } else {
+            self.frame.as_ref().map_or(0, |frame| {
+                frame
+                    .regions
+                    .iter()
+                    .filter(|input| !self.region_prewarmed(input))
+                    .count()
+            })
+        };
+        ResidentPrewarmStatus {
+            requested: true,
+            pending_regions,
+            pending_textures: self.prewarm_pending_textures,
+            completed: self.prewarm_submitted
+                && pending_regions == 0
+                && self.prewarm_pending_textures == 0,
+        }
+    }
+
+    fn region_prewarmed(&self, input: &FrameRegion) -> bool {
+        self.gpu
+            .as_ref()
+            .and_then(|gpu| gpu.regions.get(&input.key))
+            .is_some_and(|region| {
+                Arc::ptr_eq(&region.source, &input.region)
+                    && region.uploaded
+                    && region.prewarmed_format.is_some()
+                    && region.prewarmed_format == self.prewarm_format
+            })
+    }
+
     pub fn set_frame(
         &mut self,
         view: GxView,
@@ -119,6 +197,8 @@ impl StaticGxPass {
             if keys.is_empty() {
                 gpu.pool = Pool::default();
                 gpu.current_regions.clear();
+                gpu.prepared_region_keys.clear();
+                gpu.warm_region_keys.clear();
                 gpu.copies.clear();
             }
         }
@@ -141,6 +221,29 @@ impl StaticGxPass {
         assets: &AssetServer,
         cohort: OpaqueDrawReplacementId,
     ) -> GraphBlackboard {
+        self.wire_impl(graph, bb, assets, Some(cohort))
+    }
+
+    /// A live resource demand with no fabricated opaque draw/replacement.
+    pub fn wire_prewarm<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        assets: &AssetServer,
+    ) -> GraphBlackboard {
+        if !self.prewarm_requested || self.resident_prewarm_status().completed {
+            return bb;
+        }
+        self.wire_impl(graph, bb, assets, None)
+    }
+
+    fn wire_impl<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        assets: &AssetServer,
+        cohort: Option<OpaqueDrawReplacementId>,
+    ) -> GraphBlackboard {
         let Some(frame) = &self.frame else {
             return bb;
         };
@@ -149,43 +252,82 @@ impl StaticGxPass {
         };
         let color_desc = graph.texture_desc(color);
         let depth_desc = graph.texture_desc(depth);
-        if color_desc.sample_count != 1
-            || depth_desc.sample_count != 1
-            || depth_desc.format != wgpu::TextureFormat::Depth32Float
-            || !matches!(
+        let target_supported = color_desc.sample_count == 1
+            && depth_desc.sample_count == 1
+            && depth_desc.format == wgpu::TextureFormat::Depth32Float
+            && matches!(
                 color_desc.format,
                 wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::Rgba8Unorm
-            )
-        {
+            );
+        if !target_supported && !self.prewarm_requested {
             return bb;
+        }
+        let cohort = cohort.filter(|_| target_supported);
+        self.prewarm_format = Some(color_desc.format);
+        self.prewarm_unsupported_target = !target_supported;
+        self.warm_indices.clear();
+        if self.prewarm_requested && target_supported {
+            self.warm_indices = frame
+                .regions
+                .iter()
+                .enumerate()
+                .filter(|(_, input)| !self.region_prewarmed(input))
+                .take(self.prewarm_budget)
+                .map(|(index, _)| index)
+                .collect();
         }
         self.imports.clear();
         let mut seen = HashSet::new();
-        for &index in &frame.active_indices {
+        for (index, draw_required) in frame
+            .active_indices
+            .iter()
+            .map(|&index| (index, true))
+            .filter(|_| cohort.is_some())
+            .chain(self.warm_indices.iter().map(|&index| (index, false)))
+        {
             let region = &frame.regions[index];
             for draw in &region.region.draws {
                 if let Some(handle) = draw.texture.filter(|h| seen.insert(*h)) {
                     let read =
                         graph.import_texture_asset("source static GX albedo", assets, handle);
                     let sampler = read.and_then(|r| r.sampler_exact(assets));
+                    let warm_pending = (read.is_some() && sampler.is_none())
+                        || (read.is_none()
+                            && (assets.textures.is_loading(handle)
+                                || assets.textures.get(handle).is_some_and(|texture| {
+                                    assets.images.is_loading(texture.image)
+                                })));
                     self.imports.push(TextureImport {
                         handle,
                         read: read.filter(|_| sampler.is_some()),
                         sampler,
+                        draw_required,
+                        warm_pending,
                     });
                 }
             }
         }
         let (out_color, out_depth) = graph.add_pass("Source retained static GX", |builder| {
-            builder.read_texture(color);
-            builder.read_texture(depth);
+            if cohort.is_some() {
+                builder.read_texture(color);
+                builder.read_texture(depth);
+            }
+            if self.prewarm_requested {
+                builder.mark_side_effect();
+            }
             for import in &self.imports {
                 if let Some(read) = import.read {
                     builder.read_texture(read.node());
                 }
             }
-            let out_color = builder.mutate_texture(color, "Source retained opaque color");
-            let out_depth = builder.mutate_texture(depth, "Source retained opaque depth");
+            let (out_color, out_depth) = if cohort.is_some() {
+                (
+                    builder.mutate_texture(color, "Source retained opaque color"),
+                    builder.mutate_texture(depth, "Source retained opaque depth"),
+                )
+            } else {
+                (color, depth)
+            };
             (
                 Node {
                     pass: self,
@@ -193,6 +335,7 @@ impl StaticGxPass {
                     depth: out_depth,
                     color_format: color_desc.format,
                     cohort,
+                    target_supported,
                     ready: false,
                     runs: 0,
                     items: 0,
@@ -202,6 +345,9 @@ impl StaticGxPass {
                 (out_color, out_depth),
             )
         });
+        if cohort.is_none() {
+            return bb;
+        }
         GraphBlackboard {
             scene_color: Some(out_color),
             scene_depth: Some(out_depth),
@@ -216,6 +362,10 @@ impl StaticGxPass {
             "last_replaced_items":self.last_items,"last_draw_runs":self.last_runs,
             "frames_submitted":self.frames_submitted,"replacement_frames":self.replacement_frames,"fallback_frames":self.fallback_frames,
             "geometry_uploads":self.geometry_uploads,"texture_layer_copies":self.texture_copies,
+            "prewarm_requested":self.prewarm_requested,"prewarm_completed":self.resident_prewarm_status().completed,
+            "prewarm_pending_regions":self.resident_prewarm_status().pending_regions,
+            "prewarm_pending_textures":self.prewarm_pending_textures,"prewarm_unsupported_target":self.prewarm_unsupported_target,
+            "pipeline_count":self.gpu.as_ref().map_or(0,|g|g.pipelines.len()),
             "texture_pool_classes":self.gpu.as_ref().map_or(0,|g|g.pool.classes.len()),
             "texture_pool_layers":self.gpu.as_ref().map_or(0,|g|g.pool.layer_count()),
             "texture_array_payload_bytes":self.gpu.as_ref().map_or(0,|g|g.pool.payload_bytes()),
@@ -230,7 +380,8 @@ struct Node<'a> {
     color: TextureNodeId,
     depth: TextureNodeId,
     color_format: wgpu::TextureFormat,
-    cohort: OpaqueDrawReplacementId,
+    cohort: Option<OpaqueDrawReplacementId>,
+    target_supported: bool,
     ready: bool,
     runs: usize,
     items: usize,
@@ -240,7 +391,11 @@ struct Node<'a> {
 impl<'a> PassNode<'a> for Node<'a> {
     fn prepare(&mut self, ctx: &mut PrepareContext<'a>) {
         let frame = self.pass.frame.as_ref().expect("wired source frame");
-        let policy = uniform_sampler_policy(ctx, &self.pass.imports);
+        self.pass.prewarm_pending_textures = 0;
+        if !self.target_supported || frame.regions.is_empty() {
+            return;
+        }
+        let policy = uniform_sampler_policy(ctx, &self.pass.imports, self.cohort.is_some());
         let fallback_policy = ctx
             .sampler_registry
             .resolve_descriptor(&TextureSampler::default());
@@ -254,7 +409,11 @@ impl<'a> PassNode<'a> for Node<'a> {
             &self.pass.imports,
             self.color_format,
             policy.unwrap_or(fallback_policy),
-        ) && policy.is_some();
+            &self.pass.warm_indices,
+            self.cohort.is_some(),
+        );
+        self.pass.prewarm_pending_textures = gpu.warm_pending_textures;
+        self.ready &= policy.is_some();
         self.runs = gpu
             .current_regions
             .iter()
@@ -268,6 +427,16 @@ impl<'a> PassNode<'a> for Node<'a> {
             .count();
     }
     fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
+        if !self.target_supported
+            || self
+                .pass
+                .frame
+                .as_ref()
+                .is_none_or(|f| f.regions.is_empty())
+        {
+            self.copies_encoded.store(true, Ordering::Relaxed);
+            return;
+        }
         let gpu = self.pass.gpu.as_ref().expect("prepared source GPU state");
         // Copies land before the retained draw in the same encoder. A failed
         // source import was excluded in prepare and keeps the cohort ordinary.
@@ -301,7 +470,10 @@ impl<'a> PassNode<'a> for Node<'a> {
             }
         }
         self.copies_encoded.store(true, Ordering::Relaxed);
-        if !self.ready || self.runs == 0 || !ctx.can_encode_opaque_replacement(self.cohort) {
+        let Some(cohort) = self.cohort else {
+            return;
+        };
+        if !self.ready || self.runs == 0 || !ctx.can_encode_opaque_replacement(cohort) {
             return;
         }
         {
@@ -342,35 +514,44 @@ impl<'a> PassNode<'a> for Node<'a> {
                 }
             }
         }
-        self.replacement_encoded.store(
-            ctx.confirm_opaque_replacement(self.cohort),
-            Ordering::Relaxed,
-        );
+        self.replacement_encoded
+            .store(ctx.confirm_opaque_replacement(cohort), Ordering::Relaxed);
     }
     fn after_submit(&mut self) {
         let frame = self.pass.frame.as_ref().expect("submitted source frame");
-        let gpu = self.pass.gpu.as_mut().expect("submitted source GPU state");
-        let copied: Vec<_> = if self.copies_encoded.load(Ordering::Relaxed) {
-            gpu.copies.iter().map(|c| c.key).collect()
-        } else {
-            Vec::new()
-        };
-        gpu.pool.submitted(&copied);
-        self.pass.texture_copies += copied.len() as u64;
-        for key in &gpu.current_regions {
-            let r = gpu.regions.get_mut(key).expect("current region retained");
-            self.pass.geometry_uploads += u64::from(!r.uploaded);
-            r.uploaded = true;
-            r.records.clone_from(&r.pending_records);
+        if self.target_supported && !frame.regions.is_empty() {
+            let gpu = self.pass.gpu.as_mut().expect("submitted source GPU state");
+            let copied: Vec<_> = if self.copies_encoded.load(Ordering::Relaxed) {
+                gpu.copies.iter().map(|c| c.key).collect()
+            } else {
+                Vec::new()
+            };
+            gpu.pool.submitted(&copied);
+            self.pass.texture_copies += copied.len() as u64;
+            for key in gpu.current_regions.iter().chain(&gpu.prepared_region_keys) {
+                let r = gpu.regions.get_mut(key).expect("current region retained");
+                self.pass.geometry_uploads += u64::from(!r.uploaded);
+                r.uploaded = true;
+                r.records.clone_from(&r.pending_records);
+            }
+            for key in &gpu.warm_region_keys {
+                gpu.regions
+                    .get_mut(key)
+                    .expect("prepared warm region retained")
+                    .prewarmed_format = Some(self.color_format);
+            }
+            gpu.last_frame = Some(frame.frame_light.clone());
+            gpu.last_probes = Some(frame.probe_light.clone());
         }
-        gpu.last_frame = Some(frame.frame_light.clone());
-        gpu.last_probes = Some(frame.probe_light.clone());
+        if self.pass.prewarm_requested {
+            self.pass.prewarm_submitted = true;
+        }
         self.pass.frames_submitted += 1;
         if self.replacement_encoded.load(Ordering::Relaxed) {
             self.pass.replacement_frames += 1;
             self.pass.last_items = self.items;
             self.pass.last_runs = self.runs;
-        } else {
+        } else if self.cohort.is_some() {
             self.pass.fallback_frames += 1;
             self.pass.last_items = 0;
             self.pass.last_runs = 0;
@@ -405,6 +586,7 @@ struct GpuRegion {
     records: Vec<[u32; 4]>,
     pending_records: Vec<[u32; 4]>,
     uploaded: bool,
+    prewarmed_format: Option<wgpu::TextureFormat>,
 }
 struct Gpu {
     view_layout: wgpu::BindGroupLayout,
@@ -424,6 +606,9 @@ struct Gpu {
     pipelines: HashMap<(bool, bool, wgpu::TextureFormat), wgpu::RenderPipeline>,
     regions: HashMap<u64, GpuRegion>,
     current_regions: Vec<u64>,
+    prepared_region_keys: Vec<u64>,
+    warm_region_keys: Vec<u64>,
+    warm_pending_textures: usize,
     pool: Pool,
     copies: Vec<CopyRequest>,
 }
@@ -466,9 +651,13 @@ fn buffer_entry(binding: u32, uniform: bool) -> wgpu::BindGroupLayoutEntry {
 fn uniform_sampler_policy(
     ctx: &PrepareContext<'_>,
     imports: &[TextureImport],
+    draw_only: bool,
 ) -> Option<TextureSampler> {
     let mut policy = None;
-    for import in imports {
+    for import in imports
+        .iter()
+        .filter(|import| !draw_only || import.draw_required)
+    {
         import.read?;
         let mut authored = import.sampler?;
         if !matches!(
@@ -611,6 +800,9 @@ impl Gpu {
             pipelines: HashMap::new(),
             regions: HashMap::new(),
             current_regions: Vec::new(),
+            prepared_region_keys: Vec::new(),
+            warm_region_keys: Vec::new(),
+            warm_pending_textures: 0,
             pool: Pool::default(),
             copies: Vec::new(),
         }
@@ -622,6 +814,8 @@ impl Gpu {
         imports: &[TextureImport],
         color_format: wgpu::TextureFormat,
         sampler_policy: TextureSampler,
+        warm_indices: &[usize],
+        draw_enabled: bool,
     ) -> bool {
         if self.sampler_policy != sampler_policy {
             [self.repeat, self.clamp] = make_samplers(ctx.device, sampler_policy);
@@ -697,14 +891,21 @@ impl Gpu {
         let mut queued_copies = HashSet::new();
         let mut texture_slots = HashMap::new();
         let mut ready = true;
+        let mut unavailable_textures = HashSet::new();
         for import in imports {
             let handle = import.handle;
             let Some(read) = import.read else {
-                ready = false;
+                ready &= !import.draw_required;
+                // Known loading/epoch drift retries. Failed, removed or
+                // unsupported sources retain ordinary fallback; they cannot
+                // keep an explicit loading cover alive indefinitely.
+                if import.warm_pending {
+                    unavailable_textures.insert(handle);
+                }
                 continue;
             };
             if read.view_dimension() != wgpu::TextureViewDimension::D2 {
-                ready = false;
+                ready &= !import.draw_required;
                 continue;
             }
             // A copied array layer does not validate this graph attempt's
@@ -714,7 +915,8 @@ impl Gpu {
                 .try_get_tracked_texture_view(read.node())
                 .is_none()
             {
-                ready = false;
+                ready &= !import.draw_required;
+                unavailable_textures.insert(handle);
                 continue;
             }
             let desc = read.desc();
@@ -722,7 +924,9 @@ impl Gpu {
                 self.pool
                     .assign(ctx.device, read.version_key(), &desc, read.mip_count())
             else {
-                ready = false;
+                // An unsupported GX transport stays ordinary. It is not an
+                // outstanding loading upload that can become ready by retrying.
+                ready &= !import.draw_required;
                 continue;
             };
             if !slot.copied {
@@ -741,7 +945,26 @@ impl Gpu {
             texture_slots.insert(handle, (slot.class, slot.layer));
         }
         self.current_regions.clear();
-        for &index in &frame.active_indices {
+        self.prepared_region_keys.clear();
+        self.warm_region_keys.clear();
+        let warm_textures: HashSet<_> = warm_indices
+            .iter()
+            .flat_map(|&index| &frame.regions[index].region.draws)
+            .filter_map(|draw| draw.texture)
+            .collect();
+        self.warm_pending_textures = warm_textures.intersection(&unavailable_textures).count();
+        for index in frame
+            .active_indices
+            .iter()
+            .copied()
+            .filter(|_| draw_enabled)
+            .chain(
+                warm_indices
+                    .iter()
+                    .copied()
+                    .filter(|index| !draw_enabled || !frame.active_indices.contains(index)),
+            )
+        {
             let input = &frame.regions[index];
             if self
                 .regions
@@ -752,7 +975,22 @@ impl Gpu {
                     .insert(input.key, GpuRegion::new(ctx.device, input.region.clone()));
             }
             let region = self.regions.get_mut(&input.key).unwrap();
-            self.current_regions.push(input.key);
+            if draw_enabled && frame.active_indices.contains(&index) {
+                self.current_regions.push(input.key);
+            } else {
+                self.prepared_region_keys.push(input.key);
+            }
+            let warming = warm_indices.contains(&index);
+            if warming
+                && input
+                    .region
+                    .draws
+                    .iter()
+                    .filter_map(|draw| draw.texture)
+                    .all(|handle| !unavailable_textures.contains(&handle))
+            {
+                self.warm_region_keys.push(input.key);
+            }
             if !region.uploaded {
                 ctx.queue_writes.write_unmanaged_buffer(
                     &region.vertices,
@@ -779,7 +1017,7 @@ impl Gpu {
                 };
                 let (class, layer) = slot.unwrap_or((white, 0));
                 if slot.is_none() {
-                    ready = false;
+                    ready &= !state.drawn;
                 }
                 let sidn = u32::from(draw.sidn[0])
                     | (u32::from(draw.sidn[1]) << 8)
@@ -788,10 +1026,21 @@ impl Gpu {
                     u32::from(layer),
                     u32::from(draw.order),
                     sidn,
-                    u32::from(!state.drawn)
-                        | (u32::from(state.probe_slot) << 1)
-                        | u32::from(state.interior_fog) * RECORD_FOG_BIT,
+                    state.record_flags(),
                 ]);
+                if warming || state.drawn {
+                    region.groups.entry(class).or_insert_with(|| {
+                        make_cell_group(
+                            ctx.device,
+                            &self.cell_layout,
+                            &region.cell,
+                            &region.table,
+                            &self.pool.classes[usize::from(class)].view,
+                            &self.repeat,
+                            &self.clamp,
+                        )
+                    });
+                }
                 if !state.drawn {
                     continue;
                 }
@@ -813,17 +1062,6 @@ impl Gpu {
                         indices: draw.index_range.clone(),
                     });
                 }
-                region.groups.entry(class).or_insert_with(|| {
-                    make_cell_group(
-                        ctx.device,
-                        &self.cell_layout,
-                        &region.cell,
-                        &region.table,
-                        &self.pool.classes[usize::from(class)].view,
-                        &self.repeat,
-                        &self.clamp,
-                    )
-                });
             }
             if region.records != region.pending_records {
                 ctx.queue_writes.write_unmanaged_buffer(
@@ -845,6 +1083,24 @@ impl Gpu {
                             color_format,
                         )
                     });
+            }
+            if warming {
+                // Resource variants are requested from the immutable source
+                // descriptors, without adding hidden items to draw runs.
+                for draw in &input.region.draws {
+                    self.pipelines
+                        .entry((draw.cutout, draw.two_sided, color_format))
+                        .or_insert_with(|| {
+                            pipeline(
+                                ctx.device,
+                                &self.view_layout,
+                                &self.cell_layout,
+                                &self.shaders[usize::from(draw.cutout)],
+                                draw.two_sided,
+                                color_format,
+                            )
+                        });
+                }
             }
         }
         ready
@@ -883,6 +1139,7 @@ impl GpuRegion {
             records: Vec::new(),
             pending_records: Vec::new(),
             uploaded: false,
+            prewarmed_format: None,
         }
     }
 }
@@ -968,3 +1225,7 @@ fn pipeline(
         multisample:Default::default(),fragment:Some(wgpu::FragmentState {module:shader,entry_point:Some("fragment"),compilation_options:Default::default(),targets:&[Some(wgpu::ColorTargetState {format,blend:None,write_mask:wgpu::ColorWrites::ALL})]}),multiview_mask:None,cache:None,
     })
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "prewarm_tests.rs"]
+mod prewarm_tests;

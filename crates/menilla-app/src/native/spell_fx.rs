@@ -1,15 +1,15 @@
 //! Actual source spell debts -> native model/particle/flight owner.
 use crate::client::{
-    spell_fx_input::{KitStage, PresentationDebt},
     NativeSession,
+    spell_fx_input::{KitStage, PresentationDebt},
 };
 use anyhow::Result;
 use menilla_assets::spell_visual::{self, SpellVisualDefinition, SpellVisualStage as Stage};
 use menilla_world::{
+    WorldView,
     effects::client::{
         Class, ClientSpellEffects, Command, Consequence, Go, Owner, RenderOwner, Unit,
     },
-    WorldView,
 };
 use myth::prelude::Engine;
 use std::{
@@ -20,6 +20,8 @@ mod morph;
 #[derive(Default)]
 pub(super) struct SpellFxBindings {
     runtime: ClientSpellEffects,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    diagnostic_frame_times: [std::time::Duration; 2],
     definitions: BTreeMap<(u32, Option<u32>), Arc<SpellVisualDefinition>>,
     errors: BTreeSet<String>,
     consequences: Vec<Consequence>,
@@ -797,15 +799,26 @@ impl SpellFxBindings {
             .prepared_units
             .take()
             .unwrap_or_else(|| self.units_bound(world, session));
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let warm_started = std::time::Instant::now();
         let known: Vec<_> = session
             .spell_fx_known()
             .into_iter()
             .filter_map(|id| self.definition(session, id, None))
             .collect();
         self.runtime.warm(session.chain(), known);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let dynamic_started = {
+            self.diagnostic_frame_times[0] = warm_started.elapsed();
+            std::time::Instant::now()
+        };
         let dynamic = self.dynamic_frames(session);
         self.runtime
             .set_dynamic_frames(dynamic, session.spell_fx_effect_level());
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_frame_times[1] = dynamic_started.elapsed();
+        }
         world.update_client_spell_effects(
             engine,
             &mut self.runtime,
@@ -819,6 +832,18 @@ impl SpellFxBindings {
     }
     pub(super) fn take_consequences(&mut self) -> Vec<Consequence> {
         std::mem::take(&mut self.consequences)
+    }
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(super) fn diagnostic_frame_timings(&self) -> [(&'static str, std::time::Duration); 6] {
+        let world = self.runtime.diagnostic_frame_timings();
+        [
+            ("spell_fx/visual_warm", self.diagnostic_frame_times[0]),
+            ("spell_fx/visual_dynamic", self.diagnostic_frame_times[1]),
+            world[0],
+            world[1],
+            world[2],
+            world[3],
+        ]
     }
     pub(super) fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"runtime":self.runtime.diagnostics(),"definition_errors":self.errors,"morph":self.morph.diagnostics()})

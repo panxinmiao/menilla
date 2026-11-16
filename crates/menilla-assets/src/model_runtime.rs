@@ -81,6 +81,18 @@ impl PublishedModel {
         assets: &AssetServer,
         root: NodeHandle,
     ) -> Result<()> {
+        self.rebind_runtime_materials_impl(scene, assets, root, None)
+    }
+    pub(crate) fn rebind_runtime_materials_with_parts(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        parts: &[(usize, NodeHandle)],
+    ) -> Result<()> {
+        self.rebind_runtime_materials_impl(scene, assets, root, Some(parts))
+    }
+    fn rebind_runtime_materials_impl(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        parts: Option<&[(usize, NodeHandle)]>,
+    ) -> Result<()> {
         let id = format!("menilla-material-clocks-{root:?}");
         let standing = scene
             .behavior_instances()
@@ -96,19 +108,20 @@ impl PublishedModel {
         let mut host = self.clone();
         host.materials.clear();
         let mut batches = Vec::new();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            if let Some(view) = scene.node(node) {
-                pending.extend_from_slice(view.children());
+        let legacy;
+        let nodes = if let Some(parts) = parts { parts } else {
+            let mut found = Vec::new();
+            let mut pending = vec![root];
+            while let Some(node) = pending.pop() {
+                if let Some(view) = scene.node(node) { pending.extend_from_slice(view.children()); }
+                if let Some(index) = scene.name(node).and_then(|name| name.strip_prefix("batch_"))
+                    .and_then(|name| name.split('_').next()).and_then(|name| name.parse::<usize>().ok())
+                { found.push((index,node)); }
             }
-            let Some(index) = scene
-                .name(node)
-                .and_then(|name| name.strip_prefix("batch_"))
-                .and_then(|name| name.split('_').next())
-                .and_then(|name| name.parse::<usize>().ok())
-            else {
-                continue;
-            };
+            legacy = found;
+            &legacy
+        };
+        for &(index,node) in nodes {
             let Some(mesh) = scene.mesh(node) else {
                 continue;
             };
@@ -156,12 +169,13 @@ impl PublishedModel {
         for batch in old {
             assets.materials.remove(batch.own);
         }
-        crate::source_order_metadata::rebind_ranges(
-            scene,
-            root,
-            self.source_batches(),
-            &self.source_order_ranges,
-        );
+        if let Some(parts)=parts {
+            crate::source_order_metadata::rebind_ranges_with_nodes(scene,root,
+                self.source_batches(),&self.source_order_ranges,parts);
+        } else {
+            crate::source_order_metadata::rebind_ranges(scene,root,
+                self.source_batches(),&self.source_order_ranges);
+        }
         Ok(())
     }
     /// No alpha, UV or tint channels means no material clock state to advance.

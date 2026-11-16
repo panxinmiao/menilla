@@ -13,3 +13,6 @@ benilla-formats = { path = "../benilla-formats", default-features = false }
 glam.workspace = true
 parry3d = { version = "=0.26.1", default-features = false, features = ["required-features", "std", "alloc"] }
 serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

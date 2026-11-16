@@ -30,6 +30,8 @@ pub use spell_body::SpellBodyFrame;
 mod gpu_tests;
 mod portraits;
 mod prepare;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod retirement_forest_tests;
 pub use prepare::ActorPreparationStats;
 mod source;
 #[cfg(test)]
@@ -127,6 +129,7 @@ pub(crate) struct ActorState {
     sheath: Option<menilla_assets::source_creature_animation::SheathInput>,
     pose: Option<crate::runtime::actor_pose::ActorPoseHandle>,
     decoded: Option<std::sync::Arc<menilla_assets::DecodedModel>>,
+    pick_model: Option<std::sync::Arc<crate::runtime::source_picking::PreparedPickModel>>,
     locomotion: locomotion::Locomotion,
     lod: lod::RigLod,
     last_frame: Option<lifecycle::DriverFacts>,

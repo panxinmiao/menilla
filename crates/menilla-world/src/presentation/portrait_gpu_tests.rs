@@ -43,32 +43,69 @@ fn installed_source_portrait_bakes_original_dressed_faces_and_parks_zero_clock()
         }
         let appearance =
             menilla_assets::appearance::client::prepare(&mut chain, path, &request).unwrap();
-        assert!(
-            appearance
-                .decoded
-                .source_info
-                .as_ref()
-                .unwrap()
-                .portrait
-                .as_ref()
-                .unwrap()
-                .camera
-                .is_some()
-        );
+        assert!(appearance
+            .decoded
+            .source_info
+            .as_ref()
+            .unwrap()
+            .portrait
+            .as_ref()
+            .unwrap()
+            .camera
+            .is_some());
         let published =
             menilla_assets::publish_decoded_model(&engine.assets, &appearance.decoded, None)
                 .unwrap();
         let mut portrait = ActorPreview::source_portrait(&engine).unwrap();
         assert_eq!(portrait.renderer.headless_texture().unwrap().width(), 256);
-        assert!(
-            portrait
-                .set_model(&engine, &published, None, Some(appearance.decoded))
-                .unwrap()
+        assert!(portrait
+            .set_model(&engine, &published, None, Some(appearance.decoded.clone()))
+            .unwrap());
+        let mut synchronous = ActorPreview::source_portrait(&engine).unwrap();
+        synchronous.renderer.set_pipeline_compilation_mode(
+            myth::renderer::pipeline::PipelineCompilationMode::Synchronous,
         );
+        assert!(synchronous
+            .set_model(&engine, &published, None, Some(appearance.decoded))
+            .unwrap());
         for _ in 0..4 {
+            synchronous.render(&engine, 0., 1. / 60.).unwrap();
+        }
+        assert!(synchronous.settled());
+        let control = synchronous.readback_pixels().unwrap();
+        assert!(!portrait.source_portrait_output_ready());
+        portrait.render(&engine, 0., 1. / 60.).unwrap();
+        assert!(portrait.renderer.pipeline_compilation_status().pending > 0);
+        assert!(
+            !portrait.source_portrait_output_ready(),
+            "a submitted frame with pending model pipelines cannot publish its portrait target"
+        );
+        let pending = portrait.readback_pixels().unwrap();
+        let missing_foreground = control
+            .chunks_exact(4)
+            .zip(pending.chunks_exact(4))
+            .filter(|(complete, incomplete)| {
+                (complete[0] > 30 || complete[1] > 30 || complete[2] > 30) && complete != incomplete
+            })
+            .count();
+        assert!(
+            missing_foreground > 500,
+            "the real pending portrait must lack the ready model foreground: {missing_foreground}"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !portrait.settled() {
             portrait.render(&engine, 0., 1. / 60.).unwrap();
+            assert!(
+                std::time::Instant::now() < deadline,
+                "source portrait did not settle: {:?}",
+                portrait.renderer.pipeline_compilation_status()
+            );
+            if !portrait.settled() {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
         assert!(portrait.settled());
+        assert!(portrait.source_portrait_output_ready());
         assert_eq!(portrait.seconds, 0.);
         assert_eq!(portrait.material_clock.now(), 0.);
         let first = portrait.readback_pixels().unwrap();
@@ -80,6 +117,10 @@ fn installed_source_portrait_bakes_original_dressed_faces_and_parks_zero_clock()
         assert!(
             foreground > 500,
             "real source face must occupy the target: {foreground}"
+        );
+        assert_eq!(
+            first, control,
+            "background compilation must retain the complete synchronous portrait"
         );
         let frames = portrait.frames();
         for _ in 0..10 {

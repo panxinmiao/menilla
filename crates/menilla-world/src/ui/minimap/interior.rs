@@ -1,10 +1,11 @@
 //! Original WMO minimap containment, portal window and per-group tile grid.
 //! Adapted from benilla 7a403d05 minimap/interior.rs and minimap_grid.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
+use menilla_movement::room_column::{ColumnCandidates, ColumnGrid};
 use myth::prelude::{Quat, Vec3};
-use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, sync::Arc};
 
 struct Portal {
     group: usize,
@@ -22,6 +23,7 @@ struct Room {
     max: [f32; 3],
     floors: Vec<[[f32; 3]; 3]>,
     floor_bounds: Option<FloorBounds>,
+    floor_columns: Option<ColumnGrid>,
     portals: Vec<Portal>,
 }
 struct FloorBounds {
@@ -74,7 +76,57 @@ impl FloorBounds {
         p.x >= self.min[0] && p.x <= self.max[0] && p.z >= self.min[1] && p.z <= self.max[1]
     }
 }
+fn floor_columns(floors: &[[[f32; 3]; 3]]) -> Option<ColumnGrid> {
+    // Index the same conservative bounds as the room-level rejection. In
+    // particular, vertex bounds alone would omit source barycentric edges.
+    // Unbounded faces stay in the grid's original always-tested residue.
+    ColumnGrid::build_with_optional_bounds(floors.len(), |i| {
+        let triangle = &floors[i];
+        let bounds = FloorBounds::new(std::slice::from_ref(triangle))?;
+        if bounds.min.iter().chain(&bounds.max).all(|v| v.is_finite())
+            && bounds.min.iter().zip(&bounds.max).all(|(a, b)| a <= b)
+        {
+            return Some((bounds.min, bounds.max));
+        }
+        let [a, b, c] = *triangle;
+        let det = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
+        // Finite vertical/degenerate faces return None before floor()
+        // reads the query. Keep their original indices in harmless vertex
+        // bounds instead of disabling the useful floors' whole index.
+        (det.abs() < 1e-7).then(|| {
+            (
+                [0, 2].map(|axis| a[axis].min(b[axis]).min(c[axis])),
+                [0, 2].map(|axis| a[axis].max(b[axis]).max(c[axis])),
+            )
+        })
+    })
+}
+enum FloorCandidates<'a> {
+    Indexed(ColumnCandidates<'a>),
+    Linear(std::ops::Range<usize>),
+}
+impl Iterator for FloorCandidates<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Indexed(candidates) => candidates.next(),
+            Self::Linear(candidates) => candidates.next(),
+        }
+    }
+}
 impl Room {
+    fn query_candidates(&self, feet: Vec3, ground: f32) -> FloorCandidates<'_> {
+        // Preserve the original arithmetic for non-finite query inputs too.
+        match self
+            .floor_columns
+            .as_ref()
+            .filter(|_| feet.is_finite() && ground.is_finite())
+        {
+            Some(columns) => FloorCandidates::Indexed(columns.candidates(feet.x, feet.z)),
+            None => FloorCandidates::Linear(0..self.floors.len()),
+        }
+    }
     fn local(&self, p: [f32; 3]) -> Vec3 {
         self.position + self.rotation * (Vec3::new(-p[1], p[2], -p[0]) * self.scale)
     }
@@ -86,10 +138,35 @@ impl Room {
         self.instance == other.instance && self.source == other.source
     }
 }
+/// Immutable resident geometry; each UI owns its own containment/window state.
+#[derive(Clone)]
+pub struct PreparedInterior {
+    origin: [f32; 3],
+    rooms: Arc<[Room]>,
+}
+impl PreparedInterior {
+    pub fn from_environment(
+        environment: &menilla_assets::environment_data::RegionEnvironment,
+        origin: [f32; 3],
+    ) -> Result<Self> {
+        let interior = Interior::from_environment(environment, origin)?;
+        Ok(Self {
+            origin: interior.origin,
+            rooms: interior.rooms,
+        })
+    }
+    pub fn instantiate(&self) -> Interior {
+        Interior {
+            origin: self.origin,
+            rooms: self.rooms.clone(),
+            ..Default::default()
+        }
+    }
+}
 #[derive(Default)]
 pub struct Interior {
     origin: [f32; 3],
-    rooms: Vec<Room>,
+    rooms: Arc<[Room]>,
     seed: Option<usize>,
     window: Option<Window>,
     last_query: Option<[u32; 4]>,
@@ -199,6 +276,7 @@ impl Interior {
                     max: nav.bbox_max,
                     floors: Vec::new(),
                     floor_bounds: None,
+                    floor_columns: None,
                     portals,
                 };
                 room.floors = group
@@ -207,12 +285,13 @@ impl Interior {
                     .map(|triangle| triangle.map(|p| room.local(p).to_array()))
                     .collect();
                 room.floor_bounds = FloorBounds::new(&room.floors);
+                room.floor_columns = floor_columns(&room.floors);
                 rooms.push(room);
             }
         }
         Ok(Self {
             origin,
-            rooms,
+            rooms: rooms.into(),
             seed: None,
             window: None,
             last_query: None,
@@ -271,6 +350,7 @@ impl Interior {
                 let floors: Vec<[[f32; 3]; 3]> =
                     serde_json::from_value(room["floor_triangles"].clone())?;
                 let floor_bounds = FloorBounds::new(&floors);
+                let floor_columns = floor_columns(&floors);
                 rooms.push(Room {
                     source,
                     instance: integer("unique_id")?,
@@ -283,13 +363,14 @@ impl Interior {
                     max,
                     floors,
                     floor_bounds,
+                    floor_columns,
                     portals,
                 });
             }
         }
         Ok(Self {
             origin,
-            rooms,
+            rooms: rooms.into(),
             seed: None,
             window: None,
             last_query: None,
@@ -324,9 +405,8 @@ impl Interior {
                     return None;
                 }
                 let height = room
-                    .floors
-                    .iter()
-                    .filter_map(|triangle| floor(*triangle, feet))
+                    .query_candidates(feet, ground)
+                    .filter_map(|index| floor(room.floors[index], feet))
                     .filter(|z| *z <= eye && *z >= eye - 1000.)
                     .max_by(f32::total_cmp)?;
                 Some((index, height))
@@ -535,8 +615,10 @@ mod tests {
                 max: [6.; 3],
                 floors,
                 floor_bounds: bounds,
+                floor_columns: None,
                 portals: vec![],
-            }],
+            }]
+            .into(),
             ..Default::default()
         };
         for feet in [Vec3::new(-0.075, 2., 100.), Vec3::new(10000.15, 2., -0.075)] {
@@ -548,3 +630,7 @@ mod tests {
         assert!(!interior.update(Vec3::new(-0.3, 2., 100.), 2.));
     }
 }
+
+#[cfg(test)]
+#[path = "interior_floor_tests.rs"]
+mod floor_column_tests;

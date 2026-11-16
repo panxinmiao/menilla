@@ -112,7 +112,7 @@ impl EffectsRuntime {
         let Some(skeleton) = &prepared.skeleton else {
             return Ok(());
         };
-        let map = self.merge_client_textures(&prepared.paths, prepared.textures.clone());
+        let map = self.merge_client_textures(&prepared.paths, &prepared.textures);
         let mut emitters = prepared.emitters.clone();
         remap_emitters(&mut emitters, &map);
         let mut ribbons = prepared.ribbons.clone();

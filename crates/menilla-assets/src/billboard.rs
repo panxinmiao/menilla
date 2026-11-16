@@ -31,9 +31,10 @@ impl CameraFrame {
 
 pub fn installed_camera(scene: &Scene, root: NodeHandle) -> Option<CameraFrame> {
     palette::installed_camera(scene, root).or_else(|| {
+        let id = format!("wow-billboards-{root:?}");
         scene
             .behavior_instances()
-            .find(|b| b.metadata().id == format!("wow-billboards-{root:?}"))
+            .find(|b| b.metadata().id == id)
             .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<FaceCards>())
             .map(|face| face.camera)
     })

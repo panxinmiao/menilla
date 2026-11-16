@@ -5,7 +5,8 @@ use super::*;
 use crate::client::gameobjects::npc::{self, ServiceArm};
 use menilla_world::{
     effects::client::Owner,
-    ui::{StockUi, world_hover::UnitHover},
+    runtime::source_picking::TargetPickOutcome,
+    ui::{world_hover::UnitHover, StockUi},
 };
 
 #[derive(Clone, Debug)]
@@ -121,7 +122,7 @@ fn unit_cursor(
     }
     None
 }
-fn winner(s: &SharedState, c: &ClientCatalogs, pick: PickOutcome) -> Option<u64> {
+fn winner(s: &SharedState, c: &ClientCatalogs, pick: TargetPickOutcome) -> Option<u64> {
     // Source ObjectPicker publishes only eligible GO targets; a standing word
     // forks before ordinary mouseover eligibility. The press picker remains
     // broader and must keep the same physical refused hits for click routing.
@@ -199,7 +200,7 @@ pub(crate) fn pick_at(
     host: &ClientHost,
     cache: &mut ClientPicking,
     pixel: [f32; 2],
-) -> anyhow::Result<Option<PickOutcome>> {
+) -> anyhow::Result<Option<TargetPickOutcome>> {
     let Some(ray) = world
         .client_camera_projection(engine, engine.size())
         .and_then(|projection| projection.ray(pixel))
@@ -208,7 +209,7 @@ pub(crate) fn pick_at(
     };
     let s = host.shared.borrow();
     world
-        .client_pick_ray(engine, cache, ray, super::pick_guids(&s), |guid| {
+        .client_pick_targets_ray(engine, cache, ray, super::pick_guids(&s), |guid| {
             super::facts(&s, &host.catalogs, guid)
         })
         .map(Some)
@@ -224,16 +225,87 @@ pub(crate) fn frame(
     covered: bool,
     shift: bool,
 ) -> anyhow::Result<Facts> {
+    frame_impl(
+        ui,
+        engine,
+        world,
+        cache,
+        position,
+        looking,
+        covered,
+        shift,
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            any(feature = "test-support", feature = "rdg-profile")
+        ))]
+        &mut |_, _| {},
+    )
+}
+
+#[cfg(all(
+    not(target_arch = "wasm32"),
+    any(feature = "test-support", feature = "rdg-profile")
+))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn frame_profiled(
+    ui: &mut StockUi<ClientHost>,
+    engine: &Engine,
+    world: Option<&WorldView>,
+    cache: &mut ClientPicking,
+    position: Option<[f32; 2]>,
+    looking: bool,
+    covered: bool,
+    shift: bool,
+    record: &mut dyn FnMut(&'static str, std::time::Duration),
+) -> anyhow::Result<Facts> {
+    frame_impl(
+        ui, engine, world, cache, position, looking, covered, shift, record,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn frame_impl(
+    ui: &mut StockUi<ClientHost>,
+    engine: &Engine,
+    world: Option<&WorldView>,
+    cache: &mut ClientPicking,
+    position: Option<[f32; 2]>,
+    looking: bool,
+    covered: bool,
+    shift: bool,
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    record: &mut dyn FnMut(&'static str, std::time::Duration),
+) -> anyhow::Result<Facts> {
     let over_ui = position.is_some_and(|p| ui.hit_test_pixel(p));
     let pick = if !looking && !covered && !over_ui {
-        world
-            .zip(position)
-            .map(|(world, pixel)| pick_at(engine, world, &ui.host, cache, pixel))
-            .transpose()?
-            .flatten()
+        match world.zip(position) {
+            Some((world, pixel)) => {
+                #[cfg(all(
+                    not(target_arch = "wasm32"),
+                    any(feature = "test-support", feature = "rdg-profile")
+                ))]
+                let started = std::time::Instant::now();
+                let result = pick_at(engine, world, &ui.host, cache, pixel);
+                #[cfg(all(
+                    not(target_arch = "wasm32"),
+                    any(feature = "test-support", feature = "rdg-profile")
+                ))]
+                record("pointer_pick_at", started.elapsed());
+                result?
+            }
+            None => None,
+        }
     } else {
         None
     };
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    let facts_started = std::time::Instant::now();
     // A real stock nameplate's current hover is the source plate picker. A
     // retired plate's leave has already cleared this VM-owned GUID.
     let hovered = if !looking && !covered {
@@ -278,6 +350,16 @@ pub(crate) fn frame(
                 })
         })
     };
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    record("pointer_hover_facts", facts_started.elapsed());
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    let hover_started = std::time::Instant::now();
     if unit.is_some() {
         ui.sync_world_hover(unit);
     } else if let Some(owner) = hover {
@@ -305,7 +387,23 @@ pub(crate) fn frame(
     } else {
         ui.sync_world_hover(None);
     }
-    Ok(read(&ui.host, hovered, shift, dist_sq))
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    record("pointer_hover_ui", hover_started.elapsed());
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    let result_started = std::time::Instant::now();
+    let facts = read(&ui.host, hovered, shift, dist_sq);
+    #[cfg(all(
+        not(target_arch = "wasm32"),
+        any(feature = "test-support", feature = "rdg-profile")
+    ))]
+    record("pointer_hover_result", result_started.elapsed());
+    Ok(facts)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

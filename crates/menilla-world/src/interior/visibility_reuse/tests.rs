@@ -2,8 +2,8 @@ use super::*;
 use menilla_assets::{
     environment_data::RegionEnvironment,
     source_wmo_portal::{
-        visibility::{PieceLane, PieceVerdict, VisibilityFrame},
         Aabb, PreparedEnvironment, WmoRoom,
+        visibility::{PieceLane, PieceVerdict, VisibilityFrame},
     },
 };
 use std::sync::Arc;
@@ -187,4 +187,81 @@ fn projection_origin_residency_and_new_part_have_no_prior_verdict_to_borrow() {
     assert!(f.evaluate(None, None, true).1);
     f.scene.invalidate();
     assert!(!f.evaluate(None, None, true).1);
+}
+
+#[test]
+fn unrestricted_model_gate_reuses_current_verdict_while_camera_moves() {
+    let mut f = Fixture::new();
+    f.frame.windows = ExteriorWindows::Unrestricted;
+    f.evaluate(None, None, true);
+    f.evaluate(None, None, true);
+    for index in 1..8 {
+        f.query.eye_wow = [index as f32 * 50., -20., 12.];
+        f.query.rotation = Quat::from_rotation_y(index as f32 * 0.4);
+        f.query.projection = CameraProjection::Other;
+        f.query.clip_from_world = Mat4::perspective_rh(80f32.to_radians(), 1.7, 0.3, 100.)
+            * Mat4::from_quat(f.query.rotation.inverse());
+        let (verdict, reused) = f.evaluate(None, None, true);
+        assert!(verdict.visible() && reused);
+    }
+    // Entering a windowed gate restores the camera-dependent full query.
+    f.frame.windows = ExteriorWindows::Windows(vec![[-1., -1., 1., 1.]]);
+    assert!(!f.evaluate(None, None, true).1);
+    f.evaluate(None, None, true);
+    assert!(f.evaluate(None, None, true).1);
+    f.query.clip_from_world = Mat4::perspective_rh(45f32.to_radians(), 1., 0.1, 100.);
+    let (verdict, reused) = f.evaluate(None, None, true);
+    assert!(verdict.visible() && !reused);
+    f.frame.windows = ExteriorWindows::Unrestricted;
+    assert!(!f.evaluate(None, None, true).1);
+}
+
+#[test]
+fn unrestricted_model_gate_retains_live_portal_fog_and_row_inputs() {
+    let mut f = Fixture::new();
+    f.frame.windows = ExteriorWindows::Unrestricted;
+    let placement = PlacementId(17);
+    f.frame.placements.push(PlacementPvs {
+        id: placement,
+        visible: vec![true],
+        interior_fog: vec![false],
+        liquid_visited: vec![false],
+        iters: 1,
+    });
+    f.evaluate(Some(placement), Some(&[0]), true);
+    f.evaluate(Some(placement), Some(&[0]), true);
+    f.query.rotation = Quat::from_rotation_y(1.);
+    assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.frame.placements[0].visible[0] = false;
+    let (verdict, reused) = f.evaluate(Some(placement), Some(&[0]), true);
+    assert!(!verdict.visible() && !reused);
+    f.frame.placements[0].interior_fog[0] = true;
+    let (verdict, reused) = f.evaluate(Some(placement), Some(&[0]), true);
+    assert_eq!(verdict.interior_fog, Some(true));
+    assert!(!reused);
+    f.frame.claim = Some(InteriorClaim {
+        room: WmoRoom {
+            instance: placement,
+            group: 0,
+        },
+        exterior_visible: false,
+    });
+    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.origin = Vec3::X;
+    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.generation += 1;
+    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.world = Affine3A::from_translation(Vec3::new(0., 0., -4.));
+    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.evaluate(Some(placement), Some(&[0]), true);
+    let common = super::super::PartGate::default();
+    assert!(f.binding.can_reuse(true, true, common));
+    assert!(!f.binding.can_reuse(
+        true,
+        true,
+        super::super::PartGate {
+            alpha: 0.5,
+            ..common
+        }
+    ));
 }

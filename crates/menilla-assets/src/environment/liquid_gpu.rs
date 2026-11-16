@@ -6,7 +6,7 @@ use crate::{
     source_light_gpu::SourceLightBindings,
     source_wmo_portal::{
         visibility::{PieceLane, VisibilityFrame},
-        Aabb, CameraVerdict, PlacementId,
+        Aabb, CameraVerdict, PlacementId, PreparedEnvironment,
     },
 };
 use crate::{environment_data::RegionEnvironment, terrain_data::TerrainArray};
@@ -274,8 +274,103 @@ pub fn publish_world(
     origin: Vec3,
     lights: Arc<SourceLightBindings>,
 ) -> Result<PublishedLiquidWorld> {
-    environment.validate_transport()?;
+    publish_world_impl(assets, scene, LiquidEnvironment::Raw(environment), frames, origin, lights,
+        #[cfg(feature = "scene-profile")] None,
+    )
+}
+
+/// Existing publication, with three fixed consecutive CPU intervals only.
+/// Validation, resource creation and failure semantics are unchanged.
+#[cfg(feature = "scene-profile")]
+pub fn publish_world_profiled(
+    assets: &AssetServer,
+    scene: &mut Scene,
+    environment: &RegionEnvironment,
+    frames: &LiquidAssets,
+    origin: Vec3,
+    lights: Arc<SourceLightBindings>,
+) -> Result<(PublishedLiquidWorld, [std::time::Duration; 3])> {
+    let mut profile = [std::time::Duration::ZERO; 3];
+    let world = publish_world_impl(assets, scene, LiquidEnvironment::Raw(environment), frames, origin, lights, Some(&mut profile))?;
+    Ok((world, profile))
+}
+
+/// Publish from the actual immutable owner whose constructor validated this
+/// source. The source cannot be supplied separately or paired with a boolean.
+pub fn publish_prepared_world(
+    assets: &AssetServer,
+    scene: &mut Scene,
+    environment: &PreparedEnvironment,
+    frames: &LiquidAssets,
+    origin: Vec3,
+    lights: Arc<SourceLightBindings>,
+) -> Result<PublishedLiquidWorld> {
+    publish_world_impl(assets, scene, LiquidEnvironment::Prepared(environment), frames, origin, lights,
+        #[cfg(feature = "scene-profile")] None,
+    )
+}
+
+#[cfg(feature = "scene-profile")]
+pub fn publish_prepared_world_profiled(
+    assets: &AssetServer,
+    scene: &mut Scene,
+    environment: &PreparedEnvironment,
+    frames: &LiquidAssets,
+    origin: Vec3,
+    lights: Arc<SourceLightBindings>,
+) -> Result<(PublishedLiquidWorld, [std::time::Duration; 3])> {
+    let mut profile = [std::time::Duration::ZERO; 3];
+    let world = publish_world_impl(assets, scene, LiquidEnvironment::Prepared(environment),
+        frames, origin, lights, Some(&mut profile))?;
+    Ok((world, profile))
+}
+
+enum LiquidEnvironment<'a> {
+    Raw(&'a RegionEnvironment),
+    Prepared(&'a PreparedEnvironment),
+}
+impl<'a> LiquidEnvironment<'a> {
+    fn checked_source(self) -> Result<&'a RegionEnvironment> {
+        match self {
+            Self::Raw(source) => {
+                source.validate_transport()?;
+                Ok(source)
+            }
+            Self::Prepared(owner) => Ok(owner.source()),
+        }
+    }
+}
+
+#[cfg(feature = "scene-profile")]
+fn mark_publication_phase(
+    profile: &mut Option<&mut [std::time::Duration; 3]>,
+    phase: &mut Option<web_time::Instant>,
+    index: usize,
+) {
+    if let (Some(slots), Some(started)) = (profile.as_deref_mut(), phase.as_mut()) {
+        let now = web_time::Instant::now();
+        slots[index] = now.saturating_duration_since(*started);
+        *started = now;
+    }
+}
+
+fn publish_world_impl(
+    assets: &AssetServer,
+    scene: &mut Scene,
+    environment: LiquidEnvironment<'_>,
+    frames: &LiquidAssets,
+    origin: Vec3,
+    lights: Arc<SourceLightBindings>,
+    #[cfg(feature = "scene-profile")] mut profile: Option<&mut [std::time::Duration; 3]>,
+) -> Result<PublishedLiquidWorld> {
+    #[cfg(feature = "scene-profile")]
+    let mut phase = profile.as_ref().map(|_| web_time::Instant::now());
+    let environment = environment.checked_source()?;
+    #[cfg(feature = "scene-profile")]
+    mark_publication_phase(&mut profile, &mut phase, 0);
     frames.validate_transport()?;
+    #[cfg(feature = "scene-profile")]
+    mark_publication_phase(&mut profile, &mut phase, 1);
     ensure!(origin.is_finite(), "non-finite liquid origin");
     let mut lease = LiquidLease {
         geometries: Arc::downgrade(&assets.geometries),
@@ -425,6 +520,8 @@ pub fn publish_world(
             );
         }
     }
+    #[cfg(feature = "scene-profile")]
+    mark_publication_phase(&mut profile, &mut phase, 2);
     Ok(out)
 }
 
@@ -450,4 +547,199 @@ fn array_image(array: &TerrainArray) -> Image {
     );
     image.mip_level_count = array.mip_count;
     image
+}
+
+#[cfg(test)]
+mod prepared_publication_tests {
+    use super::*;
+    use crate::{environment::liquid_assets::LiquidFrames, source_light_gpu::SourceLightPublisher};
+    use benilla_formats::environment::AdtLiquid;
+
+    fn source() -> RegionEnvironment {
+        RegionEnvironment {
+            adt_liquids: vec![AdtLiquid {
+                source_path: "owner-proof.adt".into(),
+                mesh: LiquidMesh {
+                    grid: [2, 2], wet: vec![true], shared: vec![false],
+                    positions: vec![[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [1., 1., 0.]],
+                    uvs: vec![[0., 0.], [1., 0.], [0., 1.], [1., 1.]],
+                    depths: vec![0.5; 4], indices: vec![0, 1, 2, 2, 1, 3],
+                    sound_nibble: 0, material_id: None, kind: LiquidKind::Still,
+                },
+            }],
+            ..Default::default()
+        }
+    }
+    fn frames() -> LiquidAssets {
+        LiquidAssets {
+            frames: vec![LiquidFrames { kind: LiquidKind::Still, array: TerrainArray {
+                edge: 1, layers: 1, mip_count: 1, channels: 4, bytes: vec![16, 32, 64, 0],
+            }}],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn raw_liquid_publication_and_preparation_reject_invalid_environment() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let mut invalid = source();
+        invalid.adt_liquids[0].mesh.positions[0][0] = f32::NAN;
+        assert!(PreparedEnvironment::new(Arc::new(invalid.clone())).is_err(),
+            "a prepared proof cannot be constructed from invalid source data");
+        let nodes = scene.nodes.len();
+        assert!(publish_world(&assets, &mut scene, &invalid, &frames(), Vec3::ZERO,
+            SourceLightPublisher::new().bindings()).is_err());
+        assert_eq!(scene.nodes.len(), nodes, "legacy raw validation must precede publication");
+    }
+
+    #[test]
+    fn prepared_liquid_publication_uses_its_immutable_source_owner() {
+        let assets = AssetServer::new();
+        let mut source = Arc::new(source());
+        let prepared = PreparedEnvironment::new(source.clone()).unwrap();
+        Arc::make_mut(&mut source).adt_liquids[0].mesh.positions[0][0] = f32::NAN;
+        assert!(source.validate_transport().is_err());
+        assert!(prepared.source().validate_transport().is_ok(),
+            "mutating a caller's detached Arc must not alter the validated owner");
+        let mut raw_scene = Scene::new();
+        let mut prepared_scene = Scene::new();
+        let lights = SourceLightPublisher::new().bindings();
+        let frames = frames();
+        let raw = publish_world(&assets, &mut raw_scene, prepared.source(), &frames,
+            Vec3::new(3., 4., 5.), lights.clone()).unwrap();
+        let trusted = publish_prepared_world(&assets, &mut prepared_scene, &prepared, &frames,
+            Vec3::new(3., 4., 5.), lights).unwrap();
+        assert_eq!(raw.surfaces.len(), 1, "the fixture must publish actual liquid geometry");
+        assert_eq!(trusted.surfaces.len(), raw.surfaces.len());
+        assert_eq!(trusted.skipped_frame_sets, raw.skipped_frame_sets);
+        for (left, right) in raw.surfaces.iter().zip(&trusted.surfaces) {
+            assert_eq!(left.room, right.room);
+            assert_eq!(left.world_from_local, right.world_from_local);
+            assert_eq!(left.bound.center, right.bound.center);
+            assert_eq!(left.bound.half_extents, right.bound.half_extents);
+            assert_eq!(raw_scene.node(left.node).unwrap().visible,
+                prepared_scene.node(right.node).unwrap().visible);
+        }
+        raw.despawn(&mut raw_scene);
+        trusted.despawn(&mut prepared_scene);
+        assert!(raw_scene.nodes.is_empty() && prepared_scene.nodes.is_empty());
+    }
+
+    #[test]
+    fn prepared_liquid_publication_still_checks_frames_and_origin() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let prepared = PreparedEnvironment::new(Arc::new(source())).unwrap();
+        let lights = SourceLightPublisher::new().bindings();
+        let mut invalid = frames();
+        invalid.frames[0].array.bytes.clear();
+        let nodes = scene.nodes.len();
+        assert!(publish_prepared_world(&assets, &mut scene, &prepared, &invalid,
+            Vec3::ZERO, lights.clone()).is_err());
+        assert!(publish_prepared_world(&assets, &mut scene, &prepared, &frames(),
+            Vec3::splat(f32::NAN), lights).is_err());
+        assert_eq!(scene.nodes.len(), nodes,
+            "proof reuse must not skip independent frame or origin validation");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "requires a native headless GPU; visible Still water, no installed files or account"]
+    fn prepared_liquid_publication_matches_raw_visible_water_pixels() {
+        use crate::model_lighting::{ModelLightHeader, LIGHT_HEADER_ROWS};
+        use myth::{
+            prelude::{Camera, Engine},
+            renderer::{GpuDrivenMode, RenderPath, RendererInitConfig, RendererSettings},
+            resources::{AntiAliasingMode, ToneMappingMode},
+        };
+        const SIZE: u32 = 32;
+        fn render(engine: &mut Engine) -> Vec<u8> {
+            for _ in 0..3 {
+                assert!(engine.render_active_scene());
+            }
+            assert!(engine.renderer.latest_rdg_diagnostics().unwrap().queue_submitted());
+            engine.readback_pixels().expect("visible liquid GPU readback")
+        }
+        fn enable(world: &PublishedLiquidWorld, assets: &AssetServer, scene: &mut Scene) {
+            assert_eq!(world.surfaces.len(), 1, "the water fixture must not be empty");
+            for surface in &world.surfaces {
+                let material = assets.materials.get(surface.material).unwrap();
+                let liquid = material.as_custom::<SourceLiquidMaterial>().unwrap();
+                // Same public source consumer state as a visible outdoor frame:
+                // time=0, room fog off, enabled, native-resolution mip bias.
+                liquid.base.set_runtime(Vec4::new(0., 0., 1., 0.));
+                scene.edit_node(surface.node).set_visible(true);
+            }
+        }
+        let mut engine = Engine::new(RendererInitConfig::default(), RendererSettings {
+            path: RenderPath::HighFidelity, gpu_driven: GpuDrivenMode::Off,
+            ..Default::default()
+        });
+        pollster::block_on(engine.init_headless(SIZE, SIZE, None)).expect("liquid headless GPU");
+        let mut lights = SourceLightPublisher::new();
+        let mut header = ModelLightHeader { rows: [[0.; 4]; LIGHT_HEADER_ROWS] };
+        header.rows[0] = [1., 1., 1., 0.]; // outdoor ambient
+        header.rows[2] = [0., -1., 0., 0.]; // finite downward sun direction
+        header.rows[13] = [0.1, 0.3, 0.7, 0.8];
+        header.rows[14] = header.rows[13]; // constant nonzero Still-water swatch
+        lights.publish_frame(&header, Vec3::new(-0.5, 2., 1.5), &[]).unwrap();
+        let bindings = lights.bindings();
+        let prepared = PreparedEnvironment::new(Arc::new(source())).unwrap();
+        let frames = frames();
+        {
+            let scene = engine.scene_manager.create_active();
+            scene.set_background_color(0., 0., 0.);
+            scene.tone_mapping.set_mode(ToneMappingMode::Linear);
+            scene.tone_mapping.set_exposure(1.);
+            scene.tone_mapping.set_gamma(1.);
+            scene.tone_mapping.set_contrast(1.);
+            scene.tone_mapping.set_saturation(1.);
+            scene.tone_mapping.set_film_grain(0.);
+            scene.tone_mapping.set_chromatic_aberration(0.);
+            scene.tone_mapping.set_vignette_intensity(0.);
+            scene.tone_mapping.set_lut_texture(None);
+            scene.bloom.set_enabled(false);
+            scene.ssao.set_enabled(false);
+            scene.ssgi.set_enabled(false);
+            scene.ssr.set_enabled(false);
+            scene.ssss.set_enabled(false);
+            let mut camera = Camera::new_perspective(45., 1., 0.1);
+            camera.aa_mode = AntiAliasingMode::None;
+            let camera = scene.add_camera(camera);
+            scene.edit_node(camera).set_position(-0.5, 2., 1.5)
+                .look_at(Vec3::new(-0.5, 0., -0.5));
+            scene.active_camera = Some(camera);
+        }
+        let background = render(&mut engine);
+        let raw = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            let world = publish_world(&engine.assets, scene, prepared.source(), &frames,
+                Vec3::ZERO, bindings.clone()).unwrap();
+            enable(&world, &engine.assets, scene);
+            world
+        };
+        let raw_pixels = render(&mut engine);
+        let changed = raw_pixels.chunks_exact(4).zip(background.chunks_exact(4))
+            .filter(|(water, clear)| water[..3] != clear[..3]).count();
+        assert!(changed > 16, "visible water must change real GPU pixels, observed {changed}");
+        let center = (((SIZE / 2) * SIZE + SIZE / 2) * 4) as usize;
+        assert!(raw_pixels[center..center + 3].iter().any(|&v| v > 8),
+            "the camera must look at the actual water surface");
+        raw.despawn(engine.scene_manager.active_scene_mut().unwrap());
+        assert_eq!(render(&mut engine), background, "raw water retirement must clear pixels");
+        let trusted = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            let world = publish_prepared_world(&engine.assets, scene, &prepared, &frames,
+                Vec3::ZERO, bindings).unwrap();
+            enable(&world, &engine.assets, scene);
+            world
+        };
+        let prepared_pixels = render(&mut engine);
+        assert_eq!(prepared_pixels, raw_pixels,
+            "reusing the environment owner must preserve the complete visible-water frame");
+        trusted.despawn(engine.scene_manager.active_scene_mut().unwrap());
+        assert_eq!(render(&mut engine), background, "prepared water retirement must clear pixels");
+        eprintln!("LIQUID_PREPARED_PIXELS_OBSERVED kind=Still changed_pixels={changed} exact_rgba=true queue_submitted=true");
+    }
 }

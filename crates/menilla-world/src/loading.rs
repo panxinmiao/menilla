@@ -2,15 +2,17 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
 use std::sync::{
+    Arc,
     atomic::{AtomicBool, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
-    Arc,
 };
 
 /// Pinned terrain_stream.rs SPAWN_BUDGET; work finishes at an asset boundary.
 const SPAWN_BUDGET: Duration = Duration::from_millis(4);
 mod stream;
-pub use stream::{ClientWorldStream, StreamStats};
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+pub use stream::QueryRetirementDisposition;
+pub use stream::{ClientWorldStream, QueryRetirementResult, RetiredBodyQueryData, StreamStats};
 
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct PublicationStepTotals {
@@ -94,6 +96,7 @@ impl Placement {
 }
 
 enum Prepared {
+    OwnedSource(interior::OwnedRoomSource),
     Plan(usize),
     FailedTile {
         location: (u32, u32),
@@ -129,9 +132,11 @@ struct PreparedInitialRooms {
     scene: myth::assets::SceneHandle,
     epoch: u64,
     source: Arc<menilla_assets::environment_data::RegionEnvironment>,
-    hulls: Arc<Vec<[Vec3; 3]>>,
+    hulls: Arc<interior::BodyHullPublication>,
     rooms: interior::PreparedRoomRebuild,
     collision: presentation::actors::PreparedStaticCollision,
+    #[cfg(feature = "ui")]
+    minimap: ui::minimap::interior::PreparedInterior,
 }
 impl PreparedInitialRooms {
     fn publish(self, view: &mut WorldView) -> bool {
@@ -147,6 +152,14 @@ impl PreparedInitialRooms {
         // can change their scene/source/body epoch during this exclusive turn.
         assert!(view.rooms.publish_rebuild(self.rooms));
         assert!(view.publish_client_static_collision(self.collision));
+        #[cfg(feature = "ui")]
+        {
+            view.client_minimap_environment = Some((
+                view.client_static_collision_revision(),
+                self.source,
+                self.minimap,
+            ));
+        }
         true
     }
 }
@@ -326,6 +339,7 @@ impl ClientWorldLoad {
                     Ok(message) => {
                         let message = message?;
                         let kind = match &message {
+                            Prepared::OwnedSource(_) => "source_detach",
                             Prepared::Plan(_) => "plan",
                             Prepared::Terrain { .. } => "terrain_scene",
                             Prepared::Model { .. } => "model_registration",
@@ -374,6 +388,14 @@ impl ClientWorldLoad {
         message: Prepared,
     ) -> Result<()> {
         match message {
+            Prepared::OwnedSource(candidate) => {
+                // The current job's FIFO/scene checks and cancel ownership are
+                // unchanged. A later raw residency edit makes the CAS fail;
+                // the original synchronous own_source path remains available.
+                if !self.cancel.load(Ordering::Relaxed) {
+                    view.rooms.adopt_owned_source(candidate);
+                }
+            }
             Prepared::Plan(total) => self.progress.total = total,
             Prepared::FailedTile { location, error } => {
                 view.failed_tiles.insert(location);
@@ -387,8 +409,16 @@ impl ClientWorldLoad {
                 terrain,
             } => {
                 self.touched_tiles.insert(location);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let room_started = Instant::now();
                 view.rooms.add_tile(&source, &chunks);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let room_elapsed = room_started.elapsed();
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let sound_started = Instant::now();
                 view.seed_client_sound_terrain(&source, &chunks);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let sound_elapsed = sound_started.elapsed();
                 let prefab = engine
                     .assets
                     .prefabs
@@ -398,8 +428,16 @@ impl ClientWorldLoad {
                     .scene_manager
                     .active_scene_mut()
                     .context("loading scene missing")?;
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let instantiate_started = Instant::now();
                 let root = scene.instantiate(prefab.as_ref());
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let instantiate_elapsed = instantiate_started.elapsed();
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let bind_started = Instant::now();
                 view.rooms.bind_terrain(scene, &engine.assets, root);
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let bind_elapsed = bind_started.elapsed();
                 view.tiles.insert(
                     location,
                     TileResident {
@@ -411,6 +449,17 @@ impl ClientWorldLoad {
                     },
                 );
                 self.progress.ready += 1;
+                // Nested diagnostic totals, separate from the authoritative
+                // terrain_scene step/progress and its asset-boundary budget.
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                for (name, elapsed) in [
+                    ("terrain_detail_rooms", room_elapsed),
+                    ("terrain_detail_sound", sound_elapsed),
+                    ("terrain_detail_instantiate", instantiate_elapsed),
+                    ("terrain_detail_bind", bind_elapsed),
+                ] {
+                    record_publication_step(&mut self.steps, name, elapsed.as_secs_f64() * 1000.);
+                }
             }
             Prepared::Model {
                 key,
@@ -510,6 +559,8 @@ impl ClientWorldLoad {
                     let collision = view.client_static_collision_inputs(engine)?;
                     let scene = view.scene_handle;
                     let epoch = view.client_static_collision_revision();
+                    #[cfg(feature = "ui")]
+                    let origin_wow = view.origin_wow();
                     let data = view.options.data.clone();
                     let cancel = self.cancel.clone();
                     let (sender, receiver) = mpsc::sync_channel(1);
@@ -526,6 +577,11 @@ impl ClientWorldLoad {
                                 ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
                                 let mut chain = Chain::open(&data)?;
                                 let collision = collision.prepare(&mut chain, source.clone())?;
+                                #[cfg(feature = "ui")]
+                                let minimap =
+                                    ui::minimap::interior::PreparedInterior::from_environment(
+                                        &source, origin_wow,
+                                    )?;
                                 Ok(PreparedInitialRooms {
                                     scene,
                                     epoch,
@@ -533,6 +589,8 @@ impl ClientWorldLoad {
                                     hulls,
                                     rooms,
                                     collision,
+                                    #[cfg(feature = "ui")]
+                                    minimap,
                                 })
                             })();
                             if !cancel.load(Ordering::Relaxed) {

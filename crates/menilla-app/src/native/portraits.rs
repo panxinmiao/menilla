@@ -410,12 +410,24 @@ impl Portraits {
                     p.set_context(context);
                     p.render(engine, 0., 0.)?;
                 }
-                let face = b.face.clone().expect("booth target");
-                (Binding::Live(face.id), Some(face))
+                if p.source_portrait_output_ready() {
+                    let face = b.face.clone().expect("booth target");
+                    (Binding::Live(face.id), Some(face))
+                } else {
+                    self.fallback(s, true)
+                }
             } else if s.allocation.is_some() {
                 if self.booths[index].keeps_loading(unit) && self.booths[index].face.is_some() {
-                    let f = self.booths[index].face.clone().unwrap();
-                    (Binding::Live(f.id), Some(f))
+                    if self.booths[index]
+                        .preview
+                        .as_ref()
+                        .is_some_and(ActorPreview::source_portrait_output_ready)
+                    {
+                        let f = self.booths[index].face.clone().unwrap();
+                        (Binding::Live(f.id), Some(f))
+                    } else {
+                        self.fallback(s, true)
+                    }
                 } else {
                     self.file_display(index);
                     self.leave(index);

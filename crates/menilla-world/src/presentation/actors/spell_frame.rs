@@ -16,6 +16,8 @@ pub struct SpellActorFrame {
     pub release: MissileReleaseFrame,
     /// Actual Dodge/ShieldBlock spans for missile reaction lead-in.
     pub defense_spans: [Option<f32>; 2],
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub(crate) endpoint_cold_read: std::time::Duration,
 }
 impl WorldView {
     /// Current body root of the actual entity, including its retiring lifetime.
@@ -67,20 +69,41 @@ impl WorldView {
         let Some(world) = scene.world_transform(root) else {
             return Ok(None);
         };
-        let source = model.metadata["source_m2"]
-            .as_str()
-            .context("spell actor source path missing")?;
-        let file = benilla_formats::m2_file_name(source).context("spell actor source is not M2")?;
-        if !endpoints.contains_key(&file) {
-            let Some(rig) = &model.source_rig else {
-                return Ok(None);
-            };
-            endpoints.insert(
-                file.clone(),
-                SourceEndpoints::read(&self.chain.read(&file)?, &rig.skeleton)?,
-            );
-        }
-        let Some(attachment) = endpoints[&file].sample(scene, root, request) else {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let mut endpoint_cold_read = std::time::Duration::ZERO;
+        let attachment = if request == Endpoint::Base {
+            // Base is exactly the settled root world matrix. Do not require or
+            // open a source file merely to read a transform already in Scene.
+            menilla_assets::source_attachments::endpoint(scene, root, None, None, 0., request)
+        } else {
+            let source = model.metadata["source_m2"]
+                .as_str()
+                .context("spell actor source path missing")?;
+            let file =
+                benilla_formats::m2_file_name(source).context("spell actor source is not M2")?;
+            if !endpoints.contains_key(&file) {
+                let Some(rig) = &model.source_rig else {
+                    return Ok(None);
+                };
+                let prepared = SourceEndpoints::from_prepared_or_else(
+                    model.source_info.as_deref(),
+                    &rig.skeleton,
+                    || {
+                        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                        let started = web_time::Instant::now();
+                        let result = SourceEndpoints::read(&self.chain.read(&file)?, &rig.skeleton);
+                        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                        {
+                            endpoint_cold_read = started.elapsed();
+                        }
+                        result
+                    },
+                )?;
+                endpoints.insert(file.clone(), prepared);
+            }
+            endpoints[&file].sample(scene, root, request)
+        };
+        let Some(attachment) = attachment else {
             return Ok(None);
         };
         let parent = policies
@@ -100,6 +123,8 @@ impl WorldView {
             attachment: attachment.matrix,
             parent,
             release,
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            endpoint_cold_read,
             defense_spans: [30, 24].map(|id| {
                 model.source_rig.as_ref().and_then(|r| {
                     r.animations

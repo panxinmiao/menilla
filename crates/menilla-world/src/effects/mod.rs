@@ -39,7 +39,7 @@ use myth::{
     scene::{BehaviorContext, BehaviorMetadata, BehaviorOwner, BehaviorPhase, BehaviorResult},
 };
 use parking_lot::Mutex;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use simulation::*;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -558,7 +558,7 @@ impl EffectsRuntime {
     pub fn merge_client_textures(
         &mut self,
         paths: &[String],
-        textures: Vec<FxTexture>,
+        textures: &[FxTexture],
     ) -> Vec<usize> {
         paths
             .iter()
@@ -572,7 +572,7 @@ impl EffectsRuntime {
                     at
                 } else {
                     let at = self.textures.len();
-                    self.textures.push(texture);
+                    self.textures.push(texture.clone());
                     self.texture_paths.push(path.clone());
                     at
                 }

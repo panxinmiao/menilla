@@ -4895,6 +4895,7 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "wgpu 29.0.4",
+ "windows-sys 0.61.2",
  "winit",
 ]
 
@@ -4958,6 +4959,7 @@ dependencies = [
  "glam 0.32.1",
  "parry3d",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -5011,8 +5013,10 @@ dependencies = [
  "parking_lot",
  "parry3d",
  "pollster",
+ "rustc-hash 2.1.2",
  "serde",
  "serde_json",
+ "smallvec",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -5278,6 +5282,7 @@ dependencies = [
  "naga 29.0.4",
  "parking_lot",
  "paste",
+ "pollster",
  "rand 0.10.3",
  "raw-window-handle",
  "rust-embed",

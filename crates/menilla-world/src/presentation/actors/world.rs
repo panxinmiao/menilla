@@ -4,7 +4,7 @@ use crate::runtime::{
     source_creature_animation::SourceCreatureAnimation,
 };
 use crate::{ModelEntry, WorldView};
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use menilla_assets::{
     material_animation::ModelAnimationKind,
     source_creature_animation::{MovementState, Wielded},
@@ -71,6 +71,7 @@ impl WorldView {
                 sheath: None,
                 pose: None,
                 decoded: None,
+                pick_model: None,
                 locomotion: super::locomotion::Locomotion::new(input.orientation),
                 lod: Default::default(),
                 last_frame: None,
@@ -124,6 +125,7 @@ impl WorldView {
             actor.driver = None;
             actor.pose = None;
             actor.decoded = None;
+            actor.pick_model = None;
             actor.status = ActorStatus::NoDisplay;
             // DisplayRebuilt commits at this rung even when the new body's
             // CPU work is still outstanding. Completion is only attachment.
@@ -146,15 +148,37 @@ impl WorldView {
             &self.client_actors.decoded_cache,
         )
         .and_then(|desired| match desired {
-            source::Desired::Prepare(request) if self.client_actors.preparation.is_none() => {
-                let prepared = source::prepare(&mut self.chain, &request, false)?;
-                let key = request.key;
-                source::cache(
-                    &mut self.client_actors.decoded_cache,
-                    key.clone(),
-                    prepared.clone(),
-                );
-                Ok(source::Desired::Model { key, prepared })
+            source::Desired::Prepare(request) => {
+                let handoff = actor
+                    .preparing
+                    .as_ref()
+                    .filter(|demand| {
+                        demand.publication_ready(
+                            self.scene_handle,
+                            &actor,
+                            &request.key,
+                            &engine.assets,
+                            &self.lights.bindings(),
+                        )
+                    })
+                    .and_then(prepare::Demand::prepared_source);
+                if let Some(prepared) = handoff {
+                    Ok(source::Desired::Model {
+                        key: request.key,
+                        prepared,
+                    })
+                } else if self.client_actors.preparation.is_none() {
+                    let prepared = source::prepare(&mut self.chain, &request, false)?;
+                    let key = request.key;
+                    source::cache(
+                        &mut self.client_actors.decoded_cache,
+                        key.clone(),
+                        prepared.clone(),
+                    );
+                    Ok(source::Desired::Model { key, prepared })
+                } else {
+                    Ok(source::Desired::Prepare(request))
+                }
             }
             desired => Ok(desired),
         });
@@ -174,6 +198,7 @@ impl WorldView {
                         actor.driver = None;
                         actor.pose = None;
                         actor.decoded = None;
+                        actor.pick_model = None;
                         actor.status = ActorStatus::NoDisplay;
                         actor.pending_display = false;
                         actor.pending_attach = false;
@@ -190,6 +215,7 @@ impl WorldView {
                         input.guid,
                         &mut actor,
                         request,
+                        prepare::PublicationContext::new(&engine.assets, self.lights.bindings()),
                     )?;
                     actor.status = actor
                         .root
@@ -197,18 +223,65 @@ impl WorldView {
                     actor.pending_attach = false;
                 }
                 source::Desired::Model { key, prepared } => {
-                    actor.preparing = None;
                     if self.client_actors.defer_displays && actor.root.is_none() {
                         // attach_entity_visuals follows the driver's source
                         // rung, including a body whose item reply just landed.
                         actor.pending_attach = true;
                     } else if !actor.pending_display || !self.client_actors.defer_displays {
-                        if actor.model_key.as_deref() != Some(&key) || actor.root.is_none() {
-                            self.install_client_model(engine, input, &mut actor, key, prepared)?;
+                        let needs_install =
+                            actor.model_key.as_deref() != Some(&key) || actor.root.is_none();
+                        let lights = self.lights.bindings();
+                        let published = self.models.contains_key(&key);
+                        let handoff_ready = actor.preparing.as_ref().is_some_and(|demand| {
+                            demand.publication_ready(
+                                self.scene_handle,
+                                &actor,
+                                &key,
+                                &engine.assets,
+                                &lights,
+                            )
+                        });
+                        if needs_install
+                            && !published
+                            && !handoff_ready
+                            && self.client_actors.preparation.is_some()
+                        {
+                            self.client_actors.request_publication(
+                                self.scene_handle,
+                                input.guid,
+                                &mut actor,
+                                key,
+                                prepared,
+                                prepare::PublicationContext::new(&engine.assets, lights),
+                            )?;
+                            actor.status = actor
+                                .root
+                                .map_or(ActorStatus::NoDisplay, ActorStatus::Ready);
+                            actor.pending_attach = false;
+                        } else {
+                            // Check the live ticket/domain again at the original
+                            // visuals rung. A CPU-cache hit owns no asset lease.
+                            let publication = if needs_install && !published && handoff_ready {
+                                actor.preparing.as_mut().unwrap().take_publication()
+                            } else {
+                                None
+                            };
+                            actor.preparing = None;
+                            let publication = publication.transpose()?;
+                            if needs_install {
+                                self.install_client_model(
+                                    engine,
+                                    input,
+                                    &mut actor,
+                                    key,
+                                    prepared,
+                                    publication,
+                                )?;
+                            }
+                            actor.status = ActorStatus::Ready(actor.root.unwrap());
+                            actor.pending_display = false;
+                            actor.pending_attach = false;
                         }
-                        actor.status = ActorStatus::Ready(actor.root.unwrap());
-                        actor.pending_display = false;
-                        actor.pending_attach = false;
                     }
                 }
             }
@@ -279,6 +352,10 @@ impl WorldView {
         engine: &mut Engine,
         inputs: &[ActorInput<'_>],
     ) -> Result<()> {
+        // Per finish-call aggregates, never latest-operation values carried
+        // into frames which did not install anything. Ordinary builds omit them.
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.diagnostic_update_phase_times[8..].fill(web_time::Duration::ZERO);
         self.client_actors.defer_displays = false;
         for input in inputs {
             if self
@@ -299,7 +376,10 @@ impl WorldView {
         actor: &mut ActorState,
         key: String,
         prepared: std::sync::Arc<source::PreparedModel>,
+        publication: Option<menilla_assets::PublishedModel>,
     ) -> Result<()> {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let publication_started = web_time::Instant::now();
         let decoded = prepared.decoded.clone();
         // Publish the same completed WMO source before its GO root can enter
         // collision. A retained physical hull alone is not its camera lease.
@@ -308,12 +388,15 @@ impl WorldView {
                 .insert(wmo.source.to_ascii_lowercase(), wmo.clone());
         }
         if !self.models.contains_key(&key) {
-            let model = menilla_assets::publish_decoded_appearance_source(
-                &engine.assets,
-                &key,
-                &decoded,
-                self.lights.bindings(),
-            )?;
+            let model = match publication {
+                Some(model) => model,
+                None => menilla_assets::publish_decoded_appearance_source(
+                    &engine.assets,
+                    &key,
+                    &decoded,
+                    self.lights.bindings(),
+                )?,
+            };
             model.set_source_origin(&engine.assets, self.origin);
             if let Some(ancillary) = &prepared.ancillary {
                 self.effects
@@ -345,7 +428,16 @@ impl WorldView {
                     .get_scene_mut(self.scene_handle)
                     .context("client scene removed")?;
                 let model = &self.models[&key].model;
-                model.redress_character(scene, &engine.assets, root, previous, &decoded)?;
+                let standing = actor.model_key.as_ref().and_then(|key| self.models.get(key))
+                    .and_then(|old| self.rooms.pick_parts(root,&old.model))
+                    .filter(|parts| parts.within_root(scene,root,|node|self.rooms.is_model_root(node)))
+                    .map(|parts| parts.batches().collect::<Vec<_>>());
+                let exact = if let Some(standing) = standing {
+                    model.redress_character_for_runtime(scene,&engine.assets,root,previous,&decoded,&standing)?
+                } else {
+                    model.redress_character(scene, &engine.assets, root, previous, &decoded)?;
+                    None
+                };
                 // Item-dependent drivers receive the new props, retaining the
                 // body's mixer and its source animation/committed sheath word.
                 crate::runtime::source_equipment::redress(
@@ -373,24 +465,40 @@ impl WorldView {
                     self.scene_clock.clone(),
                 )?;
                 self.effects.order_after_pose(scene, root)?;
-                self.rooms
-                    .redress_model(scene, &engine.assets, root, model)?;
+                if let Some(parts) = exact {
+                    self.rooms.redress_model_with_parts(scene,&engine.assets,root,model,parts)?;
+                    self.rooms.publish_pick_source(root,model,&decoded)?;
+                } else {
+                    self.rooms.redress_model(scene, &engine.assets, root, model)?;
+                }
                 actor.model_key = Some(key);
+                actor.pick_model = Some(prepared.picking.clone());
                 actor.decoded = Some(decoded);
                 self.refresh_stats();
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    self.diagnostic_update_phase_times[8] += publication_started.elapsed();
+                }
                 return Ok(());
             }
         }
-        let prefab = engine
-            .assets
-            .prefabs
-            .get(self.models[&key].model.handle)
-            .context("client actor prefab missing")?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[8] += publication_started.elapsed();
+        }
         let scene = engine
             .scene_manager
             .get_scene_mut(self.scene_handle)
             .context("client scene removed")?;
-        let root = scene.instantiate(prefab.as_ref());
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let instantiate_started = web_time::Instant::now();
+        let (root, instance_parts) = self.models[&key].model.instantiate_for_runtime(scene,&engine.assets)?;
+        let exact_instance=instance_parts.is_some();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[9] += instantiate_started.elapsed();
+        }
+
         scene.attach(root, actor.body_seat);
         scene
             .edit_node(root)
@@ -400,7 +508,9 @@ impl WorldView {
         let mut driver = None;
         let mut pose = None;
         let installed = (|| {
-            self.attach_runtime(
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let runtime_started = web_time::Instant::now();
+            self.attach_runtime_with_parts(
                 scene,
                 &engine.assets,
                 root,
@@ -410,7 +520,14 @@ impl WorldView {
                 } else {
                     ModelAnimationKind::PlacedDoodad
                 },
+                instance_parts,
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.diagnostic_update_phase_times[10] += runtime_started.elapsed();
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let equipment_started = web_time::Instant::now();
             crate::runtime::source_equipment::install(
                 scene,
                 root,
@@ -419,6 +536,10 @@ impl WorldView {
                     self.scene_clock.clone(),
                 ),
             )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.diagnostic_update_phase_times[11] += equipment_started.elapsed();
+            }
             if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
                 self.rooms.set_entity(root);
                 if let Some(rig) = decoded
@@ -426,6 +547,8 @@ impl WorldView {
                     .as_ref()
                     .filter(|r| !r.skeleton.bones.is_empty())
                 {
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    let source_animation_started = web_time::Instant::now();
                     let mut animation = SourceCreatureAnimation::attach(scene, root, &decoded)?;
                     animation.set_sheath(actor.sheath.clone());
                     animation.seat_equipment(
@@ -433,6 +556,13 @@ impl WorldView {
                         input.fields.unit_sheath_state().unwrap_or(0),
                         &actor.last_frame.map(|f| f.wielded).unwrap_or_default(),
                     );
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    {
+                        self.diagnostic_update_phase_times[12] +=
+                            source_animation_started.elapsed();
+                    }
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    let source_pose_started = web_time::Instant::now();
                     let source = ActorPoseSource::from_prepared_rig(
                         &self.models[&key].model.path,
                         &decoded.metadata,
@@ -458,6 +588,10 @@ impl WorldView {
                     // transitions and driver here. The first real driver pass
                     // is next frame; dt=0 is still a pass (death/RNG/edges).
                     handle.seed_source_driver_clock(self.seconds, !input.fields.unit_is_dead());
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    {
+                        self.diagnostic_update_phase_times[13] += source_pose_started.elapsed();
+                    }
                     driver = Some(animation);
                     pose = Some(handle);
                 }
@@ -526,19 +660,29 @@ impl WorldView {
                     }
                 }
             }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let effect_order_started = web_time::Instant::now();
             self.effects.order_after_pose(scene, root)?;
+            if exact_instance { self.rooms.publish_pick_source(root,&self.models[&key].model,&decoded)?; }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.diagnostic_update_phase_times[14] += effect_order_started.elapsed();
+            }
             Ok::<_, anyhow::Error>(())
         })();
         if let Err(error) = installed {
             scene.remove_node(root);
             return Err(error);
         }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let finalize_started = web_time::Instant::now();
         if let Some(previous) = actor.root.replace(root) {
             scene.remove_node(previous);
         }
         actor.model_key = Some(key);
         actor.driver = driver;
         actor.pose = pose;
+        actor.pick_model = Some(prepared.picking.clone());
         actor.decoded = Some(decoded);
         if actor.driver.is_some() {
             let mut facts = super::lifecycle::DriverFacts {
@@ -558,6 +702,10 @@ impl WorldView {
             self.note_go_collision_change(input.guid, "create");
         }
         self.refresh_stats();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[15] += finalize_started.elapsed();
+        }
         Ok(())
     }
     /// Absolute projection of the session's already-integrated pose, never a movement tick.

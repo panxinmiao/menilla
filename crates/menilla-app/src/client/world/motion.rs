@@ -6,11 +6,11 @@ pub mod wire;
 use super::super::ClientCatalogs;
 use menilla_assets::source_wmo_portal::SourceGroundQuery;
 use menilla_movement::{
-    BodyGeometry, BodyWorld, Capsule, Vec3, liquid_world::LiquidSubject, mover,
+    liquid_world::LiquidSubject, mover, BodyGeometry, BodyWorld, Capsule, Vec3,
 };
 use menilla_session::world::{
+    motion::{move_flags as f, GroundRequest, MotionStep, MotionWorld},
     ObjectNotice, ObjectRecord,
-    motion::{GroundRequest, MotionStep, MotionWorld, move_flags as f},
 };
 use std::{
     cell::RefCell,
@@ -44,6 +44,21 @@ pub struct BodyMotionWorld {
     grounded: RefCell<HashMap<u64, GroundMemo>>,
 }
 impl BodyMotionWorld {
+    /// Consume only a detached query. Rc catalogs and per-unit RefCell caches
+    /// are dropped here on the main thread; the three immutable data Arcs move.
+    pub(crate) fn into_retired_query_data(self) -> menilla_world::loading::RetiredBodyQueryData {
+        let Self {
+            geometry,
+            body,
+            ground,
+            ..
+        } = self;
+        menilla_world::loading::RetiredBodyQueryData {
+            geometry,
+            body,
+            ground,
+        }
+    }
     /// Source per-Entity query caches leave the GUID index with their real
     /// model. Geometry/BVH stay shared; a reactivated same GUID gets fresh cells.
     pub(crate) fn detached_queries(&self, guid: u64) -> Self {
@@ -381,5 +396,77 @@ impl MotionWorld for BodyMotionWorld {
             },
         );
         Some(written + self.geometry.liquids.origin()[1])
+    }
+}
+
+#[cfg(test)]
+mod retirement_tests {
+    use super::*;
+
+    fn hit(world: &BodyMotionWorld) -> menilla_movement::collision::BodyHit {
+        world
+            .body_world()
+            .cast_mover(
+                &Capsule::player(),
+                Vec3::new(0., 5., 0.),
+                Vec3::NEG_Y * 5.,
+                0.02,
+            )
+            .expect("actual authored floor remains queryable")
+    }
+
+    #[test]
+    fn retiring_old_snapshot_keeps_current_queries_and_releases_shared_data_on_receiver() {
+        let mut previous = BodyMotionWorld::test_geometry(BodyGeometry::flat_floor(4.));
+        previous.ground = Some(Arc::new(SourceGroundQuery::new(Arc::default())));
+        previous.grounded.get_mut().insert(
+            17,
+            GroundMemo {
+                xz: [0.; 2],
+                seat: 0.,
+                written: 0.,
+                hit: true,
+                flags: 0,
+                path: None,
+            },
+        );
+        let retained = previous.detached_queries(17);
+        assert!(previous.grounded.borrow().is_empty());
+        assert!(retained.grounded.borrow().contains_key(&17));
+        let geometry = Arc::downgrade(&previous.geometry);
+        let body = Arc::downgrade(&previous.body);
+        let ground = Arc::downgrade(previous.ground.as_ref().unwrap());
+        let previous_hit = hit(&previous);
+
+        let mut raised = BodyGeometry::flat_floor(4.);
+        for mesh in &mut raised.meshes {
+            if let menilla_movement::BodyShape::Triangles(faces) = &mut mesh.shape {
+                for point in Arc::make_mut(faces).iter_mut().flatten() {
+                    point[1] += 2.;
+                }
+            }
+        }
+        let current = BodyMotionWorld::test_geometry(raised);
+        let current_hit = hit(&current);
+        assert!(current_hit.distance < previous_hit.distance - 1.9);
+        assert!(current.grounded.borrow().is_empty());
+
+        // Replacing the foreground owner does not invalidate a still-live
+        // retired Entity's old snapshot, nor delay the current floor's effect.
+        let data = previous.into_retired_query_data();
+        std::thread::spawn(move || drop(data)).join().unwrap();
+        assert!(
+            geometry.upgrade().is_some() && body.upgrade().is_some() && ground.upgrade().is_some()
+        );
+        assert_eq!(hit(&retained).distance, previous_hit.distance);
+        assert_eq!(hit(&current).distance, current_hit.distance);
+        assert!(retained.grounded.borrow().contains_key(&17));
+
+        let data = retained.into_retired_query_data();
+        std::thread::spawn(move || drop(data)).join().unwrap();
+        assert!(
+            geometry.upgrade().is_none() && body.upgrade().is_none() && ground.upgrade().is_none()
+        );
+        assert_eq!(hit(&current).distance, current_hit.distance);
     }
 }

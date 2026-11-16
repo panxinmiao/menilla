@@ -174,6 +174,22 @@ pub enum ClickBoundary {
 pub(super) type PickProvider<'a> =
     dyn FnMut(&SharedState, Option<[f32; 2]>) -> Option<ClickPick> + 'a;
 impl ClientHost {
+    pub(super) fn discard_world_arm(&mut self, script: &mut UiScript) {
+        self.shared.borrow_mut().click.disarm();
+        script.take_click_calls();
+    }
+    /// A missing resident query is not an empty press. Cancel only this new
+    /// world arm; its surrounding mouse/look binding continues immediately.
+    pub(super) fn cancel_unavailable_world_arm(&mut self, script: &mut UiScript) {
+        self.discard_world_arm(script);
+        self.click_boundary(ClickBoundary::PickerUnavailable);
+    }
+    pub(super) fn cancel_untraced_world_arm(&mut self, script: &mut UiScript) {
+        let untraced = self.shared.borrow().click.untraced;
+        if untraced {
+            self.discard_world_arm(script);
+        }
+    }
     fn click_boundary(&mut self, boundary: ClickBoundary) {
         self.shared
             .borrow_mut()

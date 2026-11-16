@@ -30,9 +30,11 @@ pub enum BodyAudience {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BodyShape {
     /// World-space, authored winding. Degenerate faces are skipped by queries.
-    Triangles(Vec<[[f32; 3]; 3]>),
+    /// Clones share immutable faces; use [`Arc::make_mut`] for an edited snapshot.
+    Triangles(Arc<Vec<[[f32; 3]; 3]>>),
     /// Original convex physical hull: whole-shape sweep, without a backface gate.
-    ConvexHull(Vec<[f32; 3]>),
+    /// Clones share immutable vertices; use [`Arc::make_mut`] for an edited snapshot.
+    ConvexHull(Arc<Vec<[f32; 3]>>),
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BodyMesh {
@@ -64,10 +66,13 @@ impl BodyGeometry {
             meshes: vec![BodyMesh {
                 source_id: 0,
                 audience: BodyAudience::Terrain,
-                shape: BodyShape::Triangles(vec![
-                    [[-half, 0., -half], [half, 0., half], [half, 0., -half]],
-                    [[-half, 0., -half], [-half, 0., half], [half, 0., half]],
-                ]),
+                shape: BodyShape::Triangles(
+                    vec![
+                        [[-half, 0., -half], [half, 0., half], [half, 0., -half]],
+                        [[-half, 0., -half], [-half, 0., half], [half, 0., half]],
+                    ]
+                    .into(),
+                ),
             }],
             resident: true,
             resident_bounds: Some([[-half, -half], [half, half]]),
@@ -106,6 +111,46 @@ struct Body {
     source_id: u64,
     shape: SharedShape,
     _prepared: Arc<prepared::PreparedBody>,
+}
+
+/// One immutable collider preparation retained by its actual object owner.
+/// The source snapshot stays complete; this pin only avoids preparing the same
+/// shared vertex payload again when another object changes.
+#[derive(Clone)]
+pub struct PreparedBodyShape {
+    source: BodyMesh,
+    prepared: Option<Arc<prepared::PreparedBody>>,
+}
+impl PreparedBodyShape {
+    fn shares_payload(&self, mesh: &BodyMesh) -> bool {
+        self.source.audience == mesh.audience
+            && match (&self.source.shape, &mesh.shape) {
+                (BodyShape::Triangles(a), BodyShape::Triangles(b)) => Arc::ptr_eq(a, b),
+                (BodyShape::ConvexHull(a), BodyShape::ConvexHull(b)) => Arc::ptr_eq(a, b),
+                _ => false,
+            }
+    }
+    /// A changed source ID is rebound on the output body, not on its immutable
+    /// geometric shape. Face order and vertices must still be the same Arc.
+    pub fn for_mesh(mesh: &BodyMesh, previous: Option<&Self>) -> Result<Self, GeometryError> {
+        if matches!(&mesh.shape, BodyShape::Triangles(faces) if faces.is_empty()) {
+            return Ok(Self {
+                source: mesh.clone(),
+                prepared: None,
+            });
+        }
+        if let Some(previous) = previous.filter(|pin| pin.shares_payload(mesh)) {
+            return Ok(Self {
+                source: mesh.clone(),
+                prepared: previous.prepared.clone(),
+            });
+        }
+        let (prepared, _) = prepared::prepare(mesh, &mut prepared::cache())?;
+        Ok(Self {
+            source: mesh.clone(),
+            prepared: Some(prepared),
+        })
+    }
 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct BodyPreparation {
@@ -260,6 +305,73 @@ impl BodyWorld {
             });
         }
         drop(cache);
+        preparation.shape_preparation = started.elapsed();
+        let started = Instant::now();
+        let bounds: Vec<_> = bodies
+            .iter()
+            .map(|body| body.shape.compute_local_aabb())
+            .collect();
+        let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
+        preparation.top_level_bvh = started.elapsed();
+        Ok(Arc::new(Self {
+            bodies,
+            bvh,
+            resident: base.resident,
+            resident_bounds: base.resident_bounds,
+            terrain: base.terrain.clone(),
+            world_origin_wow: base.world_origin_wow,
+            fingerprint: fingerprint_meshes(base.fingerprint, meshes),
+            preparation,
+        }))
+    }
+    /// Append the canonical object list using preparations held by those same
+    /// owners. Exact source IDs and Arc payloads are checked before use.
+    pub fn with_prepared_appended(
+        base: &Arc<Self>,
+        meshes: &[BodyMesh],
+        pins: &[PreparedBodyShape],
+    ) -> Result<Arc<Self>, GeometryError> {
+        if meshes.len() != pins.len() {
+            return Err(GeometryError(
+                "prepared collider count differs from source".into(),
+            ));
+        }
+        if meshes.is_empty() {
+            return Ok(base.clone());
+        }
+        let started = Instant::now();
+        let mut bodies = base.bodies.clone();
+        let mut preparation = BodyPreparation {
+            reused_shapes: bodies.len() as u64,
+            ..Default::default()
+        };
+        for (mesh, pin) in meshes.iter().zip(pins) {
+            if pin.source.source_id != mesh.source_id || !pin.shares_payload(mesh) {
+                return Err(GeometryError(
+                    "prepared collider does not match its source".into(),
+                ));
+            }
+            if matches!(&mesh.shape, BodyShape::Triangles(faces) if faces.is_empty()) {
+                continue;
+            }
+            // Preparation belongs to the object owner, before this assembly.
+            // Every supplied pin is reused here, irrespective of when it was built.
+            preparation.reused_shapes += 1;
+            bodies.push(Body {
+                source_id: mesh.source_id,
+                shape: pin
+                    .prepared
+                    .as_ref()
+                    .ok_or_else(|| GeometryError("missing prepared collider".into()))?
+                    .shape
+                    .clone(),
+                _prepared: pin
+                    .prepared
+                    .as_ref()
+                    .ok_or_else(|| GeometryError("missing prepared collider".into()))?
+                    .clone(),
+            });
+        }
         preparation.shape_preparation = started.elapsed();
         let started = Instant::now();
         let bounds: Vec<_> = bodies
@@ -883,7 +995,8 @@ mod tests {
                 shape: BodyShape::Triangles(
                     indices
                         .map(|triangle| triangle.map(|i| vertices[i].to_array()))
-                        .to_vec(),
+                        .to_vec()
+                        .into(),
                 ),
             }],
             resident: true,

@@ -2,8 +2,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use crate::collision::{BodyHit, BodyWorld, Capsule};
 use crate::{
-    FALL_FAR_DROP, FALL_FAR_TIME, JUMP_SPEED, STEP_SLOPE_RATIO, STEP_SNAP_SLACK,
-    TERMINAL_FALL_SPEED as TERMINAL_VELOCITY, Vec3, fall_step,
+    fall_step, Vec3, FALL_FAR_DROP, FALL_FAR_TIME, JUMP_SPEED, STEP_SLOPE_RATIO, STEP_SNAP_SLACK,
+    TERMINAL_FALL_SPEED as TERMINAL_VELOCITY,
 };
 use std::time::Duration;
 pub const CAPSULE_RADIUS: f32 = 1.0 / 3.0;
@@ -1067,7 +1067,7 @@ mod tests {
             meshes: vec![BodyMesh {
                 source_id: 0,
                 audience: BodyAudience::Terrain,
-                shape: BodyShape::Triangles(triangles),
+                shape: BodyShape::Triangles(triangles.into()),
             }],
             resident: true,
             ..Default::default()
@@ -1106,10 +1106,13 @@ mod tests {
         geometry.meshes.push(BodyMesh {
             source_id: 1,
             audience: BodyAudience::WmoWalk,
-            shape: BodyShape::Triangles(vec![
-                [[-4., 2.2, -4.], [4., 2.2, -4.], [4., 2.2, 4.]],
-                [[-4., 2.2, -4.], [4., 2.2, 4.], [-4., 2.2, 4.]],
-            ]),
+            shape: BodyShape::Triangles(
+                vec![
+                    [[-4., 2.2, -4.], [4., 2.2, -4.], [4., 2.2, 4.]],
+                    [[-4., 2.2, -4.], [4., 2.2, 4.], [-4., 2.2, 4.]],
+                ]
+                .into(),
+            ),
         });
         let world = BodyWorld::new(&geometry).unwrap();
         let capsule = Capsule::player();

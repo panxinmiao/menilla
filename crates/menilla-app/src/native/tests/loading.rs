@@ -21,6 +21,10 @@ pub(super) fn until(
     let thresholds = [0.05, 0.33, 0.66];
     let mut next_sample = 0;
     let mut slow_frames = Vec::new();
+    let mut prewarm_samples = Vec::new();
+    let mut previous_prewarm = None;
+    let mut prewarm_completed = false;
+    let mut prewarm_cover_checked = false;
     loop {
         assert!(
             Instant::now() < deadline,
@@ -40,6 +44,62 @@ pub(super) fn until(
                 "profile":client.profile.report()});
             eprintln!("NATIVE_LOAD_SLOW_FRAME {evidence}");
             slow_frames.push(evidence);
+        }
+        if let Some(world) = &client.world {
+            let status = world.resident_gx_prewarm_status();
+            if status.requested {
+                assert!(
+                    client.cover.active,
+                    "resident warm work is confined to the initial cover"
+                );
+                if !status.completed {
+                    assert_eq!(
+                        client.cover.ready_frames, 0,
+                        "pending GPU work cannot accrue ready frames"
+                    );
+                }
+                prewarm_completed |= status.completed;
+                let observed = (
+                    status.pending_regions,
+                    status.pending_textures,
+                    status.completed,
+                );
+                if previous_prewarm != Some(observed) {
+                    prewarm_samples.push(serde_json::json!({"frame":client.frames,
+                        "pending_regions":status.pending_regions,"pending_textures":status.pending_textures,
+                        "completed":status.completed,"cover_active":client.cover.active}));
+                    previous_prewarm = Some(observed);
+                }
+                if !prewarm_cover_checked {
+                    if let Some(empty) = empty_cover {
+                        let pixels = engine.renderer.readback_pixels().unwrap();
+                        let size = engine.size();
+                        assert_eq!(pixels.len(), empty.len());
+                        assert_eq!(pixels.len(), size.0 as usize * size.1 as usize * 4);
+                        let aspect = 0.75 * size.0 as f32 / size.1 as f32;
+                        let height = if aspect < 1. {
+                            size.1 as f32 * aspect
+                        } else {
+                            size.1 as f32
+                        };
+                        let top = (size.1 as f32 - height) * 0.5;
+                        // The bar starts below 90% of the fitted art. Its upper
+                        // 85%, including the world behind it, must stay opaque.
+                        for (i, (a, b)) in pixels
+                            .chunks_exact(4)
+                            .zip(empty.chunks_exact(4))
+                            .enumerate()
+                        {
+                            if (i as u32 / size.0) as f32 >= top + height * 0.85 {
+                                continue;
+                            }
+                            assert!(a[..3].iter().zip(&b[..3]).all(|(a,b)| a.abs_diff(*b) <= 8),
+                                "resident warm composition must not expose world pixels through the cover");
+                        }
+                        prewarm_cover_checked = true;
+                    }
+                }
+            }
         }
         if client.loading.is_some() {
             assert!(client.cover.active, "partial map cannot reveal early");
@@ -155,6 +215,25 @@ pub(super) fn until(
             samples.len() >= 2,
             "real resource publication must expose intermediate bar values"
         );
+        assert!(
+            prewarm_completed,
+            "the real initial cover must observe a completed submitted warm pass"
+        );
+        let world = client.world.as_ref().unwrap();
+        assert_eq!(
+            client.resident_gx_prewarm_completed_scene,
+            Some(world.client_actor_scene_handle())
+        );
+        assert!(
+            !world.resident_gx_prewarm_status().requested,
+            "dismissal ends the initial request so later streaming cannot automatically warm"
+        );
+        if empty_cover.is_some() {
+            assert!(
+                prewarm_cover_checked,
+                "actual world+warm+cover composition must preserve loading art"
+            );
+        }
     }
     if let Some(folder) = std::env::var_os("MENILLA_NATIVE_EVIDENCE") {
         let path = PathBuf::from(folder).join(format!("menilla-native-{label}-progress.json"));
@@ -165,6 +244,8 @@ pub(super) fn until(
             "network_field_observed_during_loading":health_observed,"samples":samples,
             "finished_demand":client.last_load,
             "slow_frames":slow_frames,
+            "resident_gx_prewarm":prewarm_samples,"resident_gx_prewarm_completed":prewarm_completed,
+            "resident_gx_cover_pixels_checked":prewarm_cover_checked,
         })).unwrap()).unwrap();
     }
     assert!(

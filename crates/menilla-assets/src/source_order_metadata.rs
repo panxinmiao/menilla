@@ -106,11 +106,17 @@ pub(crate) fn install_ranges<'a>(
     meshes: impl IntoIterator<Item = &'a RenderSubmesh>,
     ranges: &[std::ops::Range<usize>],
 ) {
+    install_ranges_impl(scene,root,meshes,ranges,None)
+}
+fn install_ranges_impl<'a>(
+    scene: &mut Scene, root: NodeHandle, meshes: impl IntoIterator<Item=&'a RenderSubmesh>,
+    ranges: &[std::ops::Range<usize>], exact: Option<&[(usize,NodeHandle)]>,
+) {
     let id = format!("wow-transparent-order-{root:?}");
     if scene.behavior_instances().any(|b| b.metadata().id == id) {
         return;
     }
-    let batches = gather_batches(scene, root, meshes, ranges, &[]);
+    let batches = gather_batches(scene, root, meshes, ranges, &[], exact);
     if batches.is_empty() {
         return;
     }
@@ -132,12 +138,15 @@ fn gather_batches<'a>(
     meshes: impl IntoIterator<Item = &'a RenderSubmesh>,
     ranges: &[std::ops::Range<usize>],
     previous: &[Batch],
+    exact: Option<&[(usize,NodeHandle)]>,
 ) -> Vec<Batch> {
     static INSTANCES: AtomicU64 = AtomicU64::new(1);
     let instance = previous.first().map_or_else(
         || INSTANCES.fetch_add(1, Ordering::Relaxed),
         |batch| batch.instance,
     );
+    let legacy;
+    let nodes = if let Some(exact)=exact { exact } else {
     let mut nodes = Vec::new();
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
@@ -161,6 +170,9 @@ fn gather_batches<'a>(
             }
         }
     }
+        legacy=nodes;
+        &legacy
+    };
     let attachments = ranges
         .iter()
         .cloned()
@@ -212,16 +224,28 @@ pub(crate) fn rebind_ranges<'a>(
     meshes: impl IntoIterator<Item = &'a RenderSubmesh>,
     ranges: &[std::ops::Range<usize>],
 ) {
+    rebind_ranges_impl(scene,root,meshes,ranges,None)
+}
+pub(crate) fn rebind_ranges_with_nodes<'a>(
+    scene: &mut Scene, root: NodeHandle, meshes: impl IntoIterator<Item=&'a RenderSubmesh>,
+    ranges: &[std::ops::Range<usize>], nodes: &[(usize,NodeHandle)],
+) {
+    rebind_ranges_impl(scene,root,meshes,ranges,Some(nodes))
+}
+fn rebind_ranges_impl<'a>(
+    scene: &mut Scene, root: NodeHandle, meshes: impl IntoIterator<Item=&'a RenderSubmesh>,
+    ranges: &[std::ops::Range<usize>], exact: Option<&[(usize,NodeHandle)]>,
+) {
     let previous = scene
         .behavior_instances()
         .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
         .find(|b| b.root == root)
         .map(|b| b.batches.clone());
     let Some(previous) = previous else {
-        install_ranges(scene, root, meshes, ranges);
+        install_ranges_impl(scene, root, meshes, ranges, exact);
         return;
     };
-    let batches = gather_batches(scene, root, meshes, ranges, &previous);
+    let batches = gather_batches(scene, root, meshes, ranges, &previous, exact);
     if let Some(binding) =
         scene.behavior_mut::<Bindings>(&format!("wow-transparent-order-{root:?}"))
     {

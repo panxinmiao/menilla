@@ -841,6 +841,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
 #[test]
 #[ignore = "requires installed read-only WoW MPQs and a headless GPU"]
 fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels() {
+    fn run(owned: bool) -> (Vec<u8>, Vec<u8>) {
     let data = benilla_formats::wow_data().expect("installed WoW Data");
     let mut chain = benilla_formats::Chain::open(&data).unwrap();
     let catalog = benilla_formats::CharCreateCatalog::load(&mut chain).unwrap();
@@ -924,7 +925,12 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
         .set_position(0., 1.1, 5.)
         .look_at(Vec3::new(0., 1., 0.));
     scene.active_camera = Some(camera);
-    let root = scene.instantiate(engine.assets.prefabs.get(first.handle).unwrap().as_ref());
+    let (root, owned_parts) = if owned {
+        let (root,parts)=first.instantiate_with_parts(scene,&engine.assets).unwrap();
+        (root,Some(parts))
+    } else {
+        (scene.instantiate(engine.assets.prefabs.get(first.handle).unwrap().as_ref()),None)
+    };
     first
         .attach_runtime(
             scene,
@@ -977,6 +983,27 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
     effects
         .attach(scene, root, camera, &first, clock.clone(), OwnerKind::Model)
         .unwrap();
+    // Add a genuine second instance only after the first body's pose/FX owners
+    // are installed. It shares geometry and source names, is separately skinned,
+    // and stays outside the camera; exact parent redress must not claim it.
+    let foreign = if owned {
+        let (foreign,parts)=first.instantiate_with_parts(scene,&engine.assets).unwrap();
+        scene.attach(foreign,root);
+        scene.edit_node(foreign).set_position(100.,0.,0.);
+        let states=parts.batches().iter().map(|&(_,node)| {
+            let mesh=scene.mesh(node).unwrap();
+            let skin=scene.skin_binding(node).map(|binding|
+                (binding.skeleton,scene.skeleton_pool[binding.skeleton].bones.clone()));
+            (node,mesh.geometry,mesh.material,skin)
+        }).collect::<Vec<_>>();
+        assert!(!states.is_empty());
+        let own=owned_parts.as_ref().unwrap().batches()[0].1;
+        assert_eq!(scene.mesh(own).unwrap().geometry,states[0].1);
+        if let (Some(own),Some((_,bones)))=(scene.skin_binding(own),states[0].3.as_ref()) {
+            assert_ne!(&scene.skeleton_pool[own.skeleton].bones,bones);
+        }
+        Some((foreign,states))
+    } else { None };
     for frame in 1..=12 {
         clock.set(f64::from(frame) / 60.);
         engine.update(1. / 60.);
@@ -995,9 +1022,32 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
         .owner_clock(root)
         .expect("real character event/FX host");
     assert!(effect_clock.1 > 0.);
-    second
-        .redress_character(scene, &engine.assets, root, &before, &after)
-        .unwrap();
+    if let Some(parts)=owned_parts.as_ref() {
+        let updated=second.redress_character_with_parts(scene,&engine.assets,root,
+            &before,&after,parts.batches()).unwrap();
+        assert!(updated.matches(scene,root,&second));
+        if let Some((foreign,states))=&foreign {
+            assert!(scene.node(*foreign).is_some());
+            assert_eq!(scene.node(*foreign).unwrap().parent(),Some(root));
+            for (node,geometry,material,skin) in states {
+                assert!(scene.node(*node).is_some());
+                let mesh=scene.mesh(*node).unwrap();
+                assert_eq!(mesh.geometry,*geometry);
+                assert_eq!(mesh.material,*material);
+                let current=scene.skin_binding(*node).map(|binding|
+                    (binding.skeleton,scene.skeleton_pool[binding.skeleton].bones.clone()));
+                assert_eq!(&current,skin,"foreign source palette ownership must survive parent redress");
+                assert!(!updated.batches().iter().any(|(_,owned)|owned==node));
+            }
+            let order=scene.behavior_instances().filter_map(|entry|
+                (entry.logic() as &dyn std::any::Any).downcast_ref::<menilla_assets::source_order_metadata::Bindings>())
+                .find(|binding|binding.root()==root).unwrap();
+            assert!(!order.batches().iter().any(|batch|states.iter().any(|state|state.0==batch.node)),
+                "owned source order must not interpret a nested foreign model as parent batches");
+        }
+    } else {
+        second.redress_character(scene, &engine.assets, root, &before, &after).unwrap();
+    }
     assert_eq!(
         scene.animation_mixers.get(root).unwrap().rig().bones,
         imported_rig
@@ -1053,4 +1103,13 @@ fn installed_redress_keeps_body_action_pose_effect_age_and_changes_actual_pixels
             .time
             > action.time
     );
+    (old_pixels,new_pixels)
+    }
+    let legacy=run(false);
+    let owned=run(true);
+    for (phase,a,b) in [("before",&legacy.0,&owned.0),("after",&legacy.1,&owned.1)] {
+        assert_eq!(a.len(),b.len());
+        let max_delta=a.iter().zip(b).map(|(&a,&b)|a.abs_diff(b)).max().unwrap();
+        assert!(max_delta<=1,"legacy/owned {phase} actual RGBA differ by {max_delta}");
+    }
 }

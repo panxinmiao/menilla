@@ -167,6 +167,25 @@ fn input(
     event: &WindowEvent,
     now: f32,
 ) {
+    input_with_readiness(
+        ui, engine, camera, root, model, world, picking, traces, event, now, true,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn input_with_readiness(
+    ui: &mut StockUi<ClientHost>,
+    engine: &Engine,
+    camera: NodeHandle,
+    root: NodeHandle,
+    model: &Arc<DecodedModel>,
+    world: &CollisionWorld,
+    picking: &PickState,
+    traces: &mut usize,
+    event: &WindowEvent,
+    now: f32,
+    world_query_ready: bool,
+) {
     let projection = projection(engine, camera);
     let catalogs = ui.host.catalogs.clone();
     // This is the actual scene kernel called by the production WorldView
@@ -193,14 +212,21 @@ fn input(
                 selectable: fact.selectable,
             })
         });
-        Ok(picking.pick_source(
+        let outcome = picking.pick_source(
             engine.scene_manager.active_scene().unwrap(),
             ray,
             world,
             candidates,
             [],
             [],
-        ))
+        );
+        #[cfg(feature = "rdg-profile")]
+        assert_eq!(
+            picking.envelope_diagnostics().occlusion_queries,
+            1,
+            "a real press always keeps its full world-distance query, even without a target"
+        );
+        Ok(outcome)
     };
     ui.on_event_with(event, 2., |script, host, feed| {
         dispatch_trace(
@@ -215,6 +241,7 @@ fn input(
                 inspect: false,
                 frame_travel: Some([0.; 2]),
             },
+            world_query_ready,
             &mut trace,
         )
     });
@@ -395,7 +422,7 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
         moved[..3].iter().all(|c| *c < 8),
         "current camera no longer draws the model: {moved:?}"
     );
-    input(
+    input_with_readiness(
         ui,
         &engine,
         camera,
@@ -406,6 +433,7 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
         &mut traces,
         &button(ElementState::Released),
         1.3,
+        false,
     );
     assert_eq!(traces, 1, "release must not trace the new camera");
     let selected: Vec<_> = harness
@@ -424,6 +452,130 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
         })
         .unwrap();
     assert_eq!(read, ("Picked player".into(), vec!["Picked player".into()]));
+
+    // A query publication debt cancels only a new world arm. It is not an
+    // empty terrain click and must not clear an existing selection or spell
+    // location word, nor retry the arm after a later camera/pose is shown.
+    ui.host.shared.borrow_mut().spell_state.targeting.arm_word(
+        2000,
+        super::super::spells::CastCommit::Spell,
+        0x20,
+    );
+    let pending = ui.host.shared.borrow().spell_state.targeting.pending();
+    for (at, state) in [
+        (1.31, ElementState::Pressed),
+        (1.32, ElementState::Released),
+    ] {
+        input_with_readiness(
+            ui,
+            &engine,
+            camera,
+            root,
+            &model,
+            &world,
+            &picking,
+            &mut traces,
+            &button(state),
+            at,
+            false,
+        );
+    }
+    assert_eq!(traces, 1, "unready arms never trace partial geometry");
+    assert_eq!(ui.host.shared.borrow().selection.target.unwrap().guid, PEER);
+    assert_eq!(
+        ui.host.shared.borrow().spell_state.targeting.pending(),
+        pending
+    );
+    assert!(!ui.script.has_click_calls());
+    input(
+        ui,
+        &engine,
+        camera,
+        root,
+        &model,
+        &world,
+        &picking,
+        &mut traces,
+        &WindowEvent::Focused(true),
+        1.33,
+    );
+    assert_eq!(traces, 1, "ready recovery cannot retry a canceled arm");
+    assert!(harness
+        .commands
+        .try_iter()
+        .all(|c| !matches!(c, ClientCommand::SetSelection { .. })));
+
+    // The right command arms Action before it starts mouselook in the same
+    // stock binding. Refusing the query must let both that start and its stop
+    // execute once, with no delayed world interaction on release.
+    for (at, state, looking) in [
+        (1.34, ElementState::Pressed, true),
+        (1.35, ElementState::Released, false),
+    ] {
+        input_with_readiness(
+            ui,
+            &engine,
+            camera,
+            root,
+            &model,
+            &world,
+            &picking,
+            &mut traces,
+            &WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Right,
+            },
+            at,
+            false,
+        );
+        assert_eq!(
+            ui.host.shared.borrow().controller.borrow().is_looking(),
+            looking
+        );
+    }
+    assert_eq!(traces, 1);
+    assert_eq!(
+        ui.host.shared.borrow().spell_state.targeting.pending(),
+        pending
+    );
+    assert!(ui
+        .host
+        .shared
+        .borrow()
+        .actions
+        .iter()
+        .any(|action| matches!(
+            action,
+            super::super::HostAction::ClickBoundary(
+                selection_click::ClickBoundary::PickerUnavailable
+            )
+        )));
+    ui.host.shared.borrow_mut().spell_state.targeting.clear();
+
+    // A movement release uses the same live host while the picker is absent.
+    // No deferred raw record or trace is needed to release a held direction.
+    for down in [true, false] {
+        dispatch_trace(
+            &mut ui.script,
+            &mut ui.host,
+            &mut |script| script.execute_binding("MOVEFORWARD", down).unwrap(),
+            Some(projection(&engine, camera)),
+            Some(PIXEL),
+            ClickContext {
+                now: 1.36,
+                covering: false,
+                inspect: false,
+                frame_travel: Some([0.; 2]),
+            },
+            false,
+            &mut |_, _| panic!("movement cannot query unready geometry"),
+        );
+        assert_eq!(
+            ui.host.shared.borrow().controller.borrow().command_word() & 0x10 != 0,
+            down
+        );
+    }
 
     input(
         ui,

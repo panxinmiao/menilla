@@ -334,6 +334,11 @@ impl crate::WorldView {
         dt: f32,
     ) -> Result<()> {
         use menilla_assets::source_attachments::Endpoint;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let preparation_started = {
+            runtime.diagnostic_frame_times = Default::default();
+            web_time::Instant::now()
+        };
         // Absolute fallback positions also belong to the captured actual Entity,
         // including a retained body whose canonical UnitToken has been removed.
         let sampled_units: Vec<_> = units
@@ -367,18 +372,25 @@ impl crate::WorldView {
                 Some((root, self.rooms.effect_policy(root)?))
             })
             .collect();
+        let mut sample = |entity, request| -> Result<_> {
+            let frame = self.client_spell_entity_frame(
+                engine,
+                entity,
+                &mut runtime.endpoints,
+                request,
+                &policies,
+            )?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            if let Some(frame) = &frame {
+                runtime.diagnostic_frame_times[1] += frame.endpoint_cold_read;
+            }
+            Ok(frame)
+        };
         for unit in units.iter().filter(|u| wanted.contains(&u.owner)) {
             let Some(entity) = unit.owner.entity else {
                 continue;
             };
-            let Some(base) = self.client_spell_entity_frame(
-                engine,
-                entity,
-                &mut runtime.endpoints,
-                Endpoint::Base,
-                &policies,
-            )?
-            else {
+            let Some(base) = sample(entity, Endpoint::Base)? else {
                 let Some(world) = self
                     .client_actor_entity_world(engine, entity)
                     .map(Mat4::from)
@@ -414,47 +426,21 @@ impl crate::WorldView {
                 if *tag == benilla_formats::WORLD_EFFECT_TAG {
                     continue;
                 }
-                if let Some(a) = self.client_spell_entity_frame(
-                    engine,
-                    entity,
-                    &mut runtime.endpoints,
-                    Endpoint::Spell(*tag),
-                    &policies,
-                )? {
+                if let Some(a) = sample(entity, Endpoint::Spell(*tag))? {
                     attachments.insert(*tag, a.attachment);
                 }
             }
-            let launch = self
-                .client_spell_entity_frame(
-                    engine,
-                    entity,
-                    &mut runtime.endpoints,
-                    Endpoint::MissileLaunch,
-                    &policies,
-                )?
+            let launch = sample(entity, Endpoint::MissileLaunch)?
                 .map_or(base.world.w_axis.truncate(), |f| {
                     f.attachment.w_axis.truncate()
                 });
-            let chain_caster = self
-                .client_spell_entity_frame(
-                    engine,
-                    entity,
-                    &mut runtime.endpoints,
-                    Endpoint::ChainCaster,
-                    &policies,
-                )?
+            let chain_caster = sample(entity, Endpoint::ChainCaster)?
                 .map_or(base.world.w_axis.truncate(), |f| {
                     f.attachment.w_axis.truncate()
                 });
             let mut chain_targets = BTreeMap::new();
             for &tag in &tags {
-                if let Some(f) = self.client_spell_entity_frame(
-                    engine,
-                    entity,
-                    &mut runtime.endpoints,
-                    Endpoint::ChainTarget(Some(tag)),
-                    &policies,
-                )? {
+                if let Some(f) = sample(entity, Endpoint::ChainTarget(Some(tag)))? {
                     chain_targets.insert(tag, f.attachment.w_axis.truncate());
                 }
             }
@@ -478,6 +464,7 @@ impl crate::WorldView {
                 },
             );
         }
+        drop(sample);
         let scene = engine
             .scene_manager
             .get_scene(self.scene_handle)
@@ -523,6 +510,10 @@ impl crate::WorldView {
             &lights,
             ambient,
         );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            runtime.diagnostic_frame_times[0] = preparation_started.elapsed();
+        }
         runtime.frame(
             chain,
             &mut self.effects,

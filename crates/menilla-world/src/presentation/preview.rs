@@ -5,7 +5,7 @@ use crate::environment::ffx::{
     graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
     FfxExit, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
 };
-use anyhow::Result;
+use anyhow::{bail, Result};
 use menilla_assets::{
     material_animation::ModelAnimationKind,
     model_lighting::{pack_model_core_rows, prop_probe_coeffs, ModelLightHeader},
@@ -13,6 +13,8 @@ use menilla_assets::{
     surface_material::WowSurfaceMaterial,
     PublishedModel, SharedSceneClock,
 };
+#[cfg(not(target_arch = "wasm32"))]
+use myth::renderer::pipeline::PipelineCompilationMode;
 use myth::{
     prelude::*,
     renderer::{
@@ -163,6 +165,10 @@ impl ActorPreview {
             .create_offscreen_view(w, h)
             .map_err(|e| anyhow::anyhow!("source preview target: {e}"))?;
         renderer.set_render_path(myth::renderer::RenderPath::HighFidelity);
+        #[cfg(not(target_arch = "wasm32"))]
+        if source_portrait {
+            renderer.set_pipeline_compilation_mode(PipelineCompilationMode::Background);
+        }
         let mut scene = Scene::new();
         scene
             .background
@@ -349,6 +355,10 @@ impl ActorPreview {
     pub fn settled(&self) -> bool {
         self.ready() && self.portrait_settling == 0 && self.portrait_output.is_some()
     }
+    /// The retained target contains a submitted, complete source portrait.
+    pub fn source_portrait_output_ready(&self) -> bool {
+        self.kind == PreviewKind::UnitPortrait && self.portrait_output.is_some()
+    }
     pub fn ready(&self) -> bool {
         self.root.is_some() && self.frame > 0
     }
@@ -516,12 +526,20 @@ impl ActorPreview {
             .render();
         drop(publication);
         self.frame += 1;
-        // Missing/late assets and failed graph submissions must retry. Epochs
-        // bracket rendering so asynchronous publication cannot bless stale output.
+        let pipeline_status = self.renderer.pipeline_compilation_status();
+        if pipeline_status.failed > 0 {
+            bail!(
+                "Background preview graphics pipeline compilation failed for {} request(s)",
+                pipeline_status.failed
+            );
+        }
+        // Pending pipelines, missing assets and failed submissions must retry.
+        // Epochs bracket rendering so publication cannot bless stale output.
         if self
             .renderer
             .latest_rdg_diagnostics()
             .is_some_and(|d| d.outcome() == RdgAttemptOutcome::Submitted)
+            && pipeline_status.all_ready()
             && portrait_output == self.portrait_output_stamp(engine, facing, frame)
         {
             self.portrait_output = portrait_output;

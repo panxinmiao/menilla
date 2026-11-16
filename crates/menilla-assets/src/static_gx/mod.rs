@@ -10,7 +10,7 @@ mod bake;
 mod pass;
 mod pool;
 pub use bake::bake_region;
-pub use pass::{FrameRegion, GxView, StaticGxPass};
+pub use pass::{FrameRegion, GxView, ResidentPrewarmStatus, StaticGxPass};
 
 /// Source cell size and dirty quiet/age windows. Region lifetimes are world-owned.
 pub const CELL_SIZE: f32 = 533.333_3 / 4.;
@@ -32,6 +32,8 @@ pub const WORD_WINDOW: u32 = 1 << 26;
 pub const WORD_HAS_VC: u32 = 1 << 27;
 pub const WORD_MATTE: u32 = 1 << 28;
 pub const RECORD_FOG_BIT: u32 = 1 << 14;
+// Record w: exile 0, probe 1..=13, fog 14, current M2 ground shade 15..=22.
+pub const RECORD_SHADE_SHIFT: u32 = 15;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Shade {
@@ -43,7 +45,7 @@ pub enum Shade {
 
 /// These are the source spawn's BatchClass exclusions, supplied by its owner;
 /// neither absence of a rig nor a constant material is an equivalent predicate.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FormAdmission {
     pub animated: bool,
     pub sequence_owned: bool,
@@ -156,6 +158,18 @@ pub struct ItemState {
     pub drawn: bool,
     pub interior_fog: bool,
     pub probe_slot: u16,
+    /// Current ordinary M2 source_tag shade byte, independent of material Shade.
+    /// WMO and interior-probe branches do not consume this byte.
+    pub shade_byte: u8,
+}
+
+impl ItemState {
+    pub(super) fn record_flags(self) -> u32 {
+        u32::from(!self.drawn)
+            | (u32::from(self.probe_slot) << 1)
+            | u32::from(self.interior_fog) * RECORD_FOG_BIT
+            | (u32::from(self.shade_byte) << RECORD_SHADE_SHIFT)
+    }
 }
 
 impl Item {

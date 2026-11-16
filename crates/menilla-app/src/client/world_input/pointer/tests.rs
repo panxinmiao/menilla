@@ -168,7 +168,7 @@ fn installed_pointer_reads_actual_relations_loot_ranges_refused_nearest_and_allo
         ..Default::default()
     };
     assert_eq!(
-        winner(&shared.borrow(), &catalogs, pick),
+        winner(&shared.borrow(), &catalogs, pick.into()),
         Some(UNIT),
         "source ObjectPicker publishes no normally ineligible GO target"
     );
@@ -179,7 +179,7 @@ fn installed_pointer_reads_actual_relations_loot_ranges_refused_nearest_and_allo
             .arm_word(1804, CastCommit::Spell, 0x4000);
     }
     assert_eq!(
-        winner(&shared.borrow(), &catalogs, pick),
+        winner(&shared.borrow(), &catalogs, pick.into()),
         Some(GO),
         "a standing target word forks before ordinary GO eligibility"
     );
@@ -190,12 +190,12 @@ fn installed_pointer_reads_actual_relations_loot_ranges_refused_nearest_and_allo
         data[1] = 1;
         s.gameobjects.insert(7, 5, "fixture generic".into(), &data);
     }
-    assert_eq!(winner(&shared.borrow(), &catalogs, pick), Some(GO));
+    assert_eq!(winner(&shared.borrow(), &catalogs, pick.into()), Some(GO));
     let tied = PickOutcome {
         object: Some(PickHit { distance: 5., ..go }),
         ..pick
     };
-    assert_eq!(winner(&shared.borrow(), &catalogs, tied), Some(UNIT));
+    assert_eq!(winner(&shared.borrow(), &catalogs, tied.into()), Some(UNIT));
     let refused = PickOutcome {
         unit: Some(PickHit {
             refused: true,
@@ -204,7 +204,7 @@ fn installed_pointer_reads_actual_relations_loot_ranges_refused_nearest_and_allo
         object: Some(PickHit { distance: 6., ..go }),
         ..pick
     };
-    assert_eq!(winner(&shared.borrow(), &catalogs, refused), None);
+    assert_eq!(winner(&shared.borrow(), &catalogs, refused.into()), None);
     let old = {
         let mut s = shared.borrow_mut();
         let identity = selection::ObjectRef::of(UNIT, s.objects.object(UNIT).unwrap());

@@ -66,6 +66,8 @@ pub(crate) struct FrameProfile {
     counters: BTreeMap<String, Samples>,
     last_attempt: Option<u64>,
     renderer_state: Value,
+    #[cfg(feature = "test-support")]
+    current_stages: Option<BTreeMap<&'static str, u64>>,
     #[cfg(feature = "rdg-profile")]
     gpu: BTreeMap<String, Samples>,
     #[cfg(feature = "rdg-profile")]
@@ -88,6 +90,8 @@ impl Default for FrameProfile {
             counters: BTreeMap::new(),
             last_attempt: None,
             renderer_state: Value::Null,
+            #[cfg(feature = "test-support")]
+            current_stages: None,
             #[cfg(feature = "rdg-profile")]
             gpu: BTreeMap::new(),
             #[cfg(feature = "rdg-profile")]
@@ -96,6 +100,20 @@ impl Default for FrameProfile {
     }
 }
 impl FrameProfile {
+    /// Enable one diagnostic frame independently of aggregate profiling/warmup.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn begin_current_frame(&mut self) {
+        self.current_stages
+            .get_or_insert_with(BTreeMap::new)
+            .clear();
+    }
+
+    /// Repeated sections with the same name contribute their summed CPU time.
+    #[cfg(feature = "test-support")]
+    pub(crate) fn take_current_frame(&mut self) -> BTreeMap<&'static str, u64> {
+        self.current_stages.take().unwrap_or_default()
+    }
+
     pub(crate) fn configure_renderer(&self, _renderer: &mut Renderer) {
         #[cfg(feature = "rdg-profile")]
         if self.enabled {
@@ -118,6 +136,11 @@ impl FrameProfile {
     }
 
     pub(crate) fn record(&mut self, name: &'static str, elapsed: Duration) {
+        #[cfg(feature = "test-support")]
+        if let Some(stages) = self.current_stages.as_mut() {
+            let stage = stages.entry(name).or_default();
+            *stage = stage.saturating_add(elapsed.as_nanos().min(u64::MAX as u128) as u64);
+        }
         if self.ready() {
             self.stages
                 .entry(name.into())

@@ -24,24 +24,28 @@ pub use camera::FlyInput;
 pub use interior::ModelPublicationProfile;
 #[cfg(not(target_arch = "wasm32"))]
 pub use loading::ClientWorldLoad;
+pub use menilla_assets::static_gx::ResidentPrewarmStatus;
 
-use anyhow::{ensure, Context, Result};
+use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
-    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
-};
-use menilla_assets::{
+    LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{sample_model_lighting, LightingSampleInput, ModelLightHeader, WmoCrossfade},
+    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
     myth_to_wow,
     source_light_gpu::SourceLightPublisher,
-    wow_to_myth, LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
+    wow_to_myth,
+};
+use menilla_assets::{
+    environment_data::PlacementId, source_liquid::CameraProjection, source_wmo_portal::CameraQuery,
 };
 use myth::{animation::LoopMode, prelude::*};
 use runtime::source_world_time::WorldTime;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
+#[cfg(feature = "ui")]
+use std::sync::Arc;
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Cursor,
@@ -101,6 +105,8 @@ struct ModelEntry {
 
 struct PlacedObject {
     root: NodeHandle,
+    // Original absolute source-render SRT, never derived from mutable scene state.
+    source_transform: menilla_assets::environment_data::SourceTransform,
     model_keys: Vec<String>,
     holders: usize,
     colliders: Vec<(NodeHandle, String)>,
@@ -111,6 +117,7 @@ struct PlacementBuild {
     identity: (bool, u32),
     root: NodeHandle,
     placement_id: PlacementId,
+    source_transform: menilla_assets::environment_data::SourceTransform,
     model_keys: Vec<String>,
     colliders: Vec<(NodeHandle, String)>,
     children: std::collections::VecDeque<(usize, benilla_formats::WmoDoodad)>,
@@ -138,6 +145,12 @@ pub struct WorldView {
     client_actors: presentation::actors::ClientActors,
     collision_revision: u64,
     client_static_collision_revision: u64,
+    #[cfg(feature = "ui")]
+    client_minimap_environment: Option<(
+        u64,
+        Arc<menilla_assets::environment_data::RegionEnvironment>,
+        ui::minimap::interior::PreparedInterior,
+    )>,
     client_collision_parts: std::cell::RefCell<presentation::actors::ClientCollisionCache>,
     collision_ready_revision: Option<u64>,
     client_collision_cache: Option<(u64, menilla_movement::BodyGeometry)>,
@@ -165,6 +178,8 @@ pub struct WorldView {
     paused: bool,
     seconds: f64,
     client_external_clock: bool,
+    #[cfg(test)]
+    retired_individual_oracle: bool,
     scene_clock: SharedSceneClock,
     last_tile: (u32, u32),
     light_catalog: LightCatalog,
@@ -179,6 +194,9 @@ pub struct WorldView {
     wall_seconds: f64,
     last_light: Option<menilla_assets::model_lighting::ResolvedModelLighting>,
     update_phase_times: [Duration; 5],
+    /// Coarse frame diagnostics only; no per-entity clocks or publication gates.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    diagnostic_update_phase_times: [Duration; 16],
     render_preparation_phase_times: [Duration; 3],
     render_preparation_valid: bool,
     /// Actual initial terrain/placement work, independent of presentation time.
@@ -341,6 +359,8 @@ impl WorldView {
             client_actors: Default::default(),
             collision_revision: 1,
             client_static_collision_revision: 1,
+            #[cfg(feature = "ui")]
+            client_minimap_environment: None,
             client_collision_parts: Default::default(),
             collision_ready_revision: None,
             client_collision_cache: None,
@@ -370,6 +390,8 @@ impl WorldView {
             paused: false,
             seconds: initial_seconds,
             client_external_clock: virtual_seconds.is_some(),
+            #[cfg(test)]
+            retired_individual_oracle: false,
             scene_clock,
             last_tile,
             light_catalog,
@@ -384,6 +406,8 @@ impl WorldView {
             wall_seconds: 0.,
             last_light: None,
             update_phase_times: [Duration::ZERO; 5],
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            diagnostic_update_phase_times: [Duration::ZERO; 16],
             render_preparation_phase_times: [Duration::ZERO; 3],
             render_preparation_valid: false,
             #[cfg(not(target_arch = "wasm32"))]
@@ -533,6 +557,18 @@ impl WorldView {
     pub fn residency_key(&self) -> (u32, u32) {
         self.last_tile
     }
+    /// The current resident publication, with independent per-UI query state.
+    #[cfg(feature = "ui")]
+    pub fn client_minimap_interior(&self) -> Option<ui::minimap::Interior> {
+        let (epoch, source, prepared) = self.client_minimap_environment.as_ref()?;
+        (*epoch == self.client_static_collision_revision
+            && self
+                .rooms
+                .shared_source_snapshot()
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(source, current)))
+        .then(|| prepared.instantiate())
+    }
     pub fn environment_source(&self) -> &menilla_assets::environment_data::RegionEnvironment {
         self.rooms.source()
     }
@@ -645,7 +681,15 @@ impl WorldView {
             "nonmonotonic source wall clock"
         );
         ensure!(dt.is_finite() && dt >= 0., "invalid source frame delta");
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let actor_source_started = Instant::now();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let client_scales_started = Instant::now();
         self.tick_client_scales(engine, dt);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[3] = client_scales_started.elapsed();
+        }
         // Weather's state clock remains Time<Real>. Light/fog chasing uses the
         // client's virtual delta, including its source maximum-frame clamp.
         let environment_dt = if self.client_external_clock {
@@ -658,10 +702,22 @@ impl WorldView {
             self.seconds += f64::from(dt.max(0.));
         }
         self.scene_clock.set(self.seconds);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let retired_actors_started = Instant::now();
         self.update_retired_client_actors(engine)?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[4] = retired_actors_started.elapsed();
+        }
         if let Some(atmosphere) = &mut self.atmosphere {
             atmosphere.weather.tick(self.wall_seconds);
         }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[0] = actor_source_started.elapsed();
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let stream_started = Instant::now();
         let focus = self.client_focus_wow.unwrap_or_else(|| self.camera_wow());
         let tile = benilla_formats::world_to_tile(focus[0], focus[1]);
         let window = self.source_window(focus);
@@ -683,6 +739,10 @@ impl WorldView {
             self.last_tile = tile;
         }
         self.last_client_window = window;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[1] = stream_started.elapsed();
+        }
         self.publish_light(engine, environment_dt)?;
         Ok(())
     }
@@ -694,6 +754,68 @@ impl WorldView {
             ("model_publication", self.update_phase_times[2]),
             ("policies_lights", self.update_phase_times[3]),
             ("atmosphere", self.update_phase_times[4]),
+        ]
+    }
+    /// Additional coarse intervals nested in update_at; ordinary builds omit
+    /// both the fields and clock reads. Existing model/light phases stay intact.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub fn diagnostic_update_timings(&self) -> [(&'static str, Duration); 16] {
+        [
+            (
+                "world_actor_source_update",
+                self.diagnostic_update_phase_times[0],
+            ),
+            ("world_stream_update", self.diagnostic_update_phase_times[1]),
+            ("world_actor_lod", self.diagnostic_update_phase_times[2]),
+            (
+                "world_tick_client_scales",
+                self.diagnostic_update_phase_times[3],
+            ),
+            (
+                "world_retired_actor_update",
+                self.diagnostic_update_phase_times[4],
+            ),
+            ("world_retired_arm", self.diagnostic_update_phase_times[5]),
+            (
+                "world_retired_constant_alpha",
+                self.diagnostic_update_phase_times[6],
+            ),
+            (
+                "world_retired_room_write",
+                self.diagnostic_update_phase_times[7],
+            ),
+            (
+                "actor_install_publication",
+                self.diagnostic_update_phase_times[8],
+            ),
+            (
+                "actor_install_instantiate",
+                self.diagnostic_update_phase_times[9],
+            ),
+            (
+                "actor_install_runtime_attach",
+                self.diagnostic_update_phase_times[10],
+            ),
+            (
+                "actor_install_equipment",
+                self.diagnostic_update_phase_times[11],
+            ),
+            (
+                "actor_install_source_animation",
+                self.diagnostic_update_phase_times[12],
+            ),
+            (
+                "actor_install_source_pose",
+                self.diagnostic_update_phase_times[13],
+            ),
+            (
+                "actor_install_effect_order",
+                self.diagnostic_update_phase_times[14],
+            ),
+            (
+                "actor_install_finalize",
+                self.diagnostic_update_phase_times[15],
+            ),
         ]
     }
     /// Opt-in cold-publication CPU probes; never a source clock or work gate.
@@ -720,12 +842,36 @@ impl WorldView {
 
     /// Nested source-order CPU intervals; absent unless MENILLA_PROFILE=1 or
     /// MENILLA_RENDER_PROFILE=1. These are not per-binding publication probes.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub fn source_order_collect_diagnostics(
+        &self,
+    ) -> Option<runtime::source_order::SourceOrderCollectDiagnostics> {
+        if !self.render_preparation_valid {
+            return None;
+        }
+        Some(self.atmosphere.as_ref()?.source_order_collect_diagnostics())
+    }
+
     pub fn source_order_timings(&self) -> Option<[(&'static str, Duration); 5]> {
         self.atmosphere.as_ref()?.source_order_timings()
     }
 
-    /// CPU preparation for the last successful compose, only when
-    /// MENILLA_RENDER_PROFILE=1. This excludes executing/submitting the composer.
+    /// Explicit initial-cover preparation of already resident retained GX only.
+    /// Ordinary playing/bench composition does not request this work.
+    pub fn request_resident_gx_prewarm(&mut self, region_budget: usize) {
+        self.static_world.request_resident_prewarm(region_budget);
+    }
+    pub fn resident_gx_prewarm_status(&self) -> ResidentPrewarmStatus {
+        self.static_world.resident_prewarm_status()
+    }
+    /// End the explicit request without evicting its normal resident GPU owners.
+    /// Later streaming remains on its ordinary visibility-driven preparation.
+    pub fn cancel_resident_gx_prewarm(&mut self) {
+        self.static_world.cancel_resident_prewarm();
+    }
+
+    /// CPU preparation for the last successful compose, in diagnostic builds
+    /// or with MENILLA_RENDER_PROFILE=1. Excludes executing/submitting it.
     pub fn render_preparation_timings(&self) -> Option<[(&'static str, Duration); 3]> {
         (profile_render_preparation() && self.render_preparation_valid).then_some([
             ("compose_flush", self.render_preparation_phase_times[0]),
@@ -935,7 +1081,13 @@ impl WorldView {
                 .publish_models(scene, self.origin, dt, &mut self.lights, &light)?;
         }
         self.update_phase_times[2] = phase.elapsed();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let actor_lod_started = Instant::now();
         self.update_client_actor_lod(engine)?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[2] = actor_lod_started.elapsed();
+        }
         let phase = Instant::now();
         self.effects.set_room_policies(&self.rooms);
         self.lights.publish_frame(
@@ -1295,28 +1447,26 @@ impl WorldView {
                 .load_prepared_wmo(&prepared, placement_id, name_set, at, rotation, scale)?;
         }
         let key = path.to_ascii_lowercase();
-        let handle = self.model(engine, path, &key, &[], true)?;
-        let prefab = engine
-            .assets
-            .prefabs
-            .get(handle)
-            .context("placement prefab was not published")?;
+        self.model(engine, path, &key, &[], true)?;
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("viewer scene is no longer active")?;
-        let root = scene.instantiate(prefab.as_ref());
+        let (root, instance_parts) = self.models[&key]
+            .model
+            .instantiate_for_runtime(scene, &engine.assets)?;
         scene
             .edit_node(root)
             .set_position_vec(wow_to_myth(at) - self.origin)
             .set_rotation(coords::placement_rotation(rotation))
             .set_scale(scale);
-        self.attach_runtime(
+        self.attach_runtime_with_parts(
             scene,
             &engine.assets,
             root,
             &key,
             ModelAnimationKind::PlacedDoodad,
+            instance_parts,
         )?;
         if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
             self.models[&key]
@@ -1357,6 +1507,7 @@ impl WorldView {
             identity,
             root,
             placement_id,
+            source_transform: menilla_assets::environment_extract::source_transform(at, rotation, scale),
             model_keys,
             colliders,
             children: selected.into(),
@@ -1375,35 +1526,35 @@ impl WorldView {
         let placement_id = build.placement_id;
         let key = doodad.model.to_ascii_lowercase();
         let phase = self.placement_phase();
-        let handle = match self.model(engine, &doodad.model, &key, &[], true) {
-            Ok(handle) => handle,
-            Err(error) => {
-                self.record_error(format!("MODD {}: {error:#}", doodad.model));
-                return Ok(build.children.is_empty());
-            }
-        };
-        self.placement_elapsed("modd_model", phase);
-        let Some(prefab) = engine.assets.prefabs.get(handle) else {
-            self.record_error(format!(
-                "MODD {}: prefab publication was removed",
-                doodad.model
-            ));
+        if let Err(error) = self.model(engine, &doodad.model, &key, &[], true) {
+            self.record_error(format!("MODD {}: {error:#}", doodad.model));
             return Ok(build.children.is_empty());
-        };
+        }
+        self.placement_elapsed("modd_model", phase);
         let phase = self.placement_phase();
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("viewer scene is no longer active")?;
-        let child = scene.instantiate(prefab.as_ref());
+        let (child, instance_parts) = match self.models[&key]
+            .model
+            .instantiate_for_runtime(scene, &engine.assets)
+        {
+            Ok(instance) => instance,
+            Err(error) => {
+                self.record_error(format!("MODD {}: {error:#}", doodad.model));
+                return Ok(build.children.is_empty());
+            }
+        };
         scene.attach(child, root);
         self.placement_elapsed("modd_instantiate", phase);
-        if let Err(error) = self.attach_runtime(
+        if let Err(error) = self.attach_runtime_with_parts(
             scene,
             &engine.assets,
             child,
             &key,
             ModelAnimationKind::PlacedDoodad,
+            instance_parts,
         ) {
             self.record_error(format!("MODD {} runtime: {error:#}", doodad.model));
             return Ok(build.children.is_empty());
@@ -1464,11 +1615,22 @@ impl WorldView {
             build.identity,
             PlacedObject {
                 root: build.root,
+                source_transform: build.source_transform,
                 model_keys: build.model_keys,
                 holders: 1,
                 colliders: build.colliders,
             },
         );
+    }
+
+    /// First-published source SRT under the existing (WMO, unique-id) namespace.
+    /// Duplicate tile holders keep the original owner; live scene edits cannot rewrite it.
+    #[allow(dead_code)] // Source authority for census/adapters; no collector membership is added.
+    pub(crate) fn source_placement_transform(
+        &self,
+        identity: (bool, u32),
+    ) -> Option<menilla_assets::environment_data::SourceTransform> {
+        self.placements.get(&identity).map(|placement| placement.source_transform)
     }
 
     fn stream(&mut self, engine: &mut Engine, eye: [f32; 3]) -> Result<()> {
@@ -1568,6 +1730,30 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
     ) -> Result<()> {
+        self.attach_runtime_inner(scene, assets, root, key, kind, None)
+    }
+
+    fn attach_runtime_with_parts(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        key: &str,
+        kind: ModelAnimationKind,
+        parts: Option<menilla_assets::ModelInstanceParts>,
+    ) -> Result<()> {
+        self.attach_runtime_inner(scene, assets, root, key, kind, parts)
+    }
+
+    fn attach_runtime_inner(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        key: &str,
+        kind: ModelAnimationKind,
+        parts: Option<menilla_assets::ModelInstanceParts>,
+    ) -> Result<()> {
         let admission = menilla_assets::InstanceAdmission::default();
         let phase = self.placement_phase();
         // Room publication selects the final pipeline after placement fade.
@@ -1604,8 +1790,13 @@ impl WorldView {
         self.placement_elapsed("model_effects", phase);
         let phase = self.placement_phase();
         let model = &self.models[key].model;
-        self.rooms
-            .bind_model(scene, assets, root, model, None, None)?;
+        if let Some(parts) = parts {
+            self.rooms
+                .bind_model_with_parts(scene, assets, root, model, None, None, parts)?;
+        } else {
+            self.rooms
+                .bind_model(scene, assets, root, model, None, None)?;
+        }
         self.rooms.set_material_admission(root, admission);
         self.placement_elapsed("model_rooms", phase);
         Ok(())
@@ -1719,8 +1910,17 @@ impl WorldView {
 }
 
 fn profile_render_preparation() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1"))
+    // Reuse the existing three coarse compose probes for diagnostic clients;
+    // this does not enable MENILLA_PROFILE's per-binding publication probes.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    {
+        return true;
+    }
+    #[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1"))
+    }
 }
 
 /// The upstream map catalog exposes lookup but not enumeration. Read only its

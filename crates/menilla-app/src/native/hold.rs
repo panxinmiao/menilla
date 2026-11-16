@@ -7,13 +7,18 @@ impl Client {
     pub(super) fn present_held(&self) -> bool {
         !self.cover.active && self.session.controller().borrow().world_reload()
     }
+    /// Only a presentation/lifecycle hold retains raw input. An in-flight
+    /// world-query publication must not delay ordinary movement or mouselook.
+    pub(super) fn presentation_input_held(&self) -> bool {
+        self.present_held()
+    }
     pub(super) fn query_input_held(&self) -> bool {
         !self.cover.active
             && self
                 .world
                 .as_ref()
                 .is_some_and(|world| !world.client_pick_ready())
-            || self.present_held()
+            || self.presentation_input_held()
     }
 }
 #[derive(Default)]
@@ -21,6 +26,9 @@ pub(super) struct DeferredInput(VecDeque<WindowEvent>);
 impl DeferredInput {
     pub(super) fn pending(&self) -> bool {
         !self.0.is_empty()
+    }
+    pub(super) fn push_if_held(&mut self, presentation_held: bool, event: &WindowEvent) -> bool {
+        (presentation_held || self.pending()) && self.push(event)
     }
     pub(super) fn push(&mut self, event: &WindowEvent) -> bool {
         if !matches!(
@@ -67,6 +75,41 @@ impl DeferredInput {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn query_gap_passes_records_but_lifecycle_backlog_keeps_press_release_order() {
+        use winit::event::{DeviceId, ElementState, MouseButton};
+        let button = |state| WindowEvent::MouseInput {
+            device_id: DeviceId::dummy(),
+            state,
+            button: MouseButton::Right,
+        };
+        let mut held = DeferredInput::default();
+        // Query readiness is deliberately absent from this queue's decision.
+        assert!(!held.push_if_held(false, &button(ElementState::Released)));
+        assert!(!held.push_if_held(false, &WindowEvent::Focused(false)));
+        assert!(!held.pending());
+        assert!(held.push_if_held(true, &button(ElementState::Pressed)));
+        // Even after the lifecycle gate opens, later records stay behind its
+        // retained press until replay, instead of reaching another scene early.
+        assert!(held.push_if_held(false, &button(ElementState::Released)));
+        let events = held.drain();
+        assert_eq!(events.len(), 2);
+        assert!(matches!(
+            events[0],
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            }
+        ));
+        assert!(matches!(
+            events[1],
+            WindowEvent::MouseInput {
+                state: ElementState::Released,
+                ..
+            }
+        ));
+        assert!(!held.pending());
+    }
     #[test]
     fn held_input_keeps_focus_and_text_in_fifo_without_deferring_window_close() {
         use winit::keyboard::ModifiersState;

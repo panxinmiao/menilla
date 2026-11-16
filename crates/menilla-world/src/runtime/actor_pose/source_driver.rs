@@ -315,7 +315,8 @@ impl PoseBehavior {
                 return Ok(());
             }
             let mut locals = math::rest_locals(&self.source.skeleton);
-            let mut plain = cfg!(any(test, feature = "pose-audits")).then(|| locals.clone());
+            let audits = pose_audits_enabled();
+            let mut plain = audits.then(|| locals.clone());
             source.overlays.clear();
             let mut material: Option<(usize, f32, f32, String)> = None;
             let mut count = 0;
@@ -444,7 +445,7 @@ impl PoseBehavior {
                     "source hero bone {i} nonfinite"
                 );
                 self.previous_rotations[i] = rotation;
-                if cfg!(any(test, feature = "pose-audits")) {
+                if audits {
                     state.trs_error = state.trs_error.max(matrix_error(
                         matrix,
                         Mat4::from_scale_rotation_translation(scale, rotation, position),

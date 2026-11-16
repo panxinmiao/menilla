@@ -6,6 +6,10 @@
 //! missing skin stream is a miss, never an invitation to substitute a box.
 use glam::{Affine3A, Mat4, Vec3};
 
+#[path = "source_pick/envelope.rs"]
+mod envelope;
+pub use envelope::PickEnvelope;
+
 /// Resident render streams, not an inferred collision hull.
 #[derive(Clone, Debug, Default)]
 pub struct PickMesh {
@@ -110,6 +114,21 @@ pub fn ray_submesh_ref(
             p
         })
     };
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut finite = true;
+    for (i, p) in mesh.positions.iter().enumerate() {
+        let mut p = Vec3::from(*p) - mesh.pivot;
+        if inflate {
+            p += Vec3::from(mesh.normals[i]);
+        }
+        finite &= p.is_finite();
+        min = min.min(p);
+        max = max.max(p);
+    }
+    if finite && !ray_bounds_admit(local_origin, local_dir, min, max) {
+        return None;
+    }
     mesh.indices
         .chunks_exact(3)
         .filter_map(|t| {
@@ -146,6 +165,9 @@ pub fn ray_posed_mesh_ref(
     {
         return None;
     }
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    let mut finite = true;
     let world: Vec<Vec3> = mesh
         .positions
         .iter()
@@ -164,9 +186,17 @@ pub fn ray_posed_mesh_ref(
             if inflate {
                 out += m.transform_vector3(Vec3::from(mesh.normals[i]));
             }
+            // The exact current-pose vertices include the normal halo, zero
+            // weights and billboard/affine palette terms, just like the cast.
+            finite &= out.is_finite();
+            min = min.min(out);
+            max = max.max(out);
             out
         })
         .collect();
+    if finite && !ray_bounds_admit(origin, dir, min, max) {
+        return None;
+    }
     mesh.indices
         .chunks_exact(3)
         .filter_map(|t| {
@@ -183,6 +213,45 @@ pub fn ray_posed_mesh_ref(
             )
         })
         .fold(None::<f32>, |acc, t| Some(acc.map_or(t, |a| a.min(t))))
+}
+
+/// Only reject a proven miss of the very vertices used by the triangle cast.
+/// Non-finite/empty bounds fall through; a bound never substitutes a pick hit.
+fn ray_bounds_admit(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> bool {
+    if !origin.is_finite()
+        || !dir.is_finite()
+        || !min.is_finite()
+        || !max.is_finite()
+        || !min.cmple(max).all()
+    {
+        return true;
+    }
+    let mut near = 0_f64;
+    let mut far = f64::INFINITY;
+    for axis in 0..3 {
+        let (o, d, lo, hi) = (
+            f64::from(origin[axis]),
+            f64::from(dir[axis]),
+            f64::from(min[axis]),
+            f64::from(max[axis]),
+        );
+        // Outward roundoff margin for the existing f32 triangle arithmetic.
+        let pad = 8. * f64::from(f32::EPSILON) * o.abs().max(lo.abs()).max(hi.abs()).max(1.);
+        let (lo, hi) = (lo - pad, hi + pad);
+        if d == 0. {
+            if o < lo || o > hi {
+                return false;
+            }
+        } else {
+            let (a, b) = ((lo - o) / d, (hi - o) / d);
+            near = near.max(a.min(b));
+            far = far.min(a.max(b));
+            if far < near {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// Playing-sequence sphere broad phase. A zero/absent authored radius bypasses
@@ -240,3 +309,7 @@ pub fn occludes_pick(static_doodad: bool, blend: benilla_formats::ModelBlend) ->
 #[cfg(test)]
 #[path = "source_pick/reference_fixtures.rs"]
 mod reference_fixtures;
+
+#[cfg(test)]
+#[path = "source_pick/posed_bounds_tests.rs"]
+mod posed_bounds_tests;

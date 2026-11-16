@@ -8,25 +8,25 @@ pub mod web_worker;
 
 #[cfg(not(target_arch = "wasm32"))]
 use kira::sound::{
-    streaming::{StreamingSoundData, StreamingSoundHandle},
     FromFileError,
+    streaming::{StreamingSoundData, StreamingSoundHandle},
 };
 use kira::{
+    AudioManager, AudioManagerSettings, Capacities, Decibels, Frame, Tween,
     listener::ListenerHandle,
     sound::{
-        static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings},
         PlaybackState,
+        static_sound::{StaticSoundData, StaticSoundHandle, StaticSoundSettings},
     },
     track::{SpatialTrackBuilder, SpatialTrackHandle, TrackBuilder, TrackHandle},
-    AudioManager, AudioManagerSettings, Capacities, Decibels, Frame, Tween,
 };
 use std::{
     collections::HashMap,
     fmt,
     io::Cursor,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
     time::Duration,
 };
@@ -443,7 +443,7 @@ impl AudioEngine {
         if self.clips.len() >= self.config.max_clips {
             return Err(AudioError::ClipLimit);
         }
-        let data = StaticSoundData::from_cursor(Cursor::new(bytes.to_vec()))
+        let data = StaticSoundData::from_cursor(Cursor::new(bytes))
             .map_err(|e| AudioError::Decode(e.to_string()))?;
         self.insert_clip(data)
     }

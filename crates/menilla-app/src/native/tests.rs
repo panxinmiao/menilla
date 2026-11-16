@@ -617,6 +617,11 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     // An announced transfer covers the retained world immediately. A refusal
     // releases that cover through real old-world readiness without loading a VM.
     let before_transfer_vm = client.session.world_ui.as_ref().unwrap().script.session();
+    let before_transfer_warm = client.resident_gx_prewarm_completed_scene;
+    assert_eq!(
+        before_transfer_warm,
+        Some(client.world.as_ref().unwrap().client_actor_scene_handle())
+    );
     client
         .session
         .world_ui
@@ -661,6 +666,12 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         step(&mut client, &mut engine, &mut elapsed);
     }
     assert!(!client.cover.active);
+    assert_eq!(
+        client.resident_gx_prewarm_completed_scene,
+        before_transfer_warm
+    );
+    assert!(!client.world.as_ref().unwrap().resident_gx_prewarm_status().requested,
+        "a refused transfer reuses the completed initial submission, without restarting resident warm work");
     music_probe.playing(&client);
     assert_eq!(
         client.session.world_ui.as_ref().unwrap().script.session(),
@@ -788,6 +799,15 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     }
     assert!(client.session.arrived());
     assert!(!client.cover.active);
+    assert_ne!(
+        client.resident_gx_prewarm_completed_scene,
+        before_transfer_warm
+    );
+    assert_eq!(
+        client.resident_gx_prewarm_completed_scene,
+        Some(client.world.as_ref().unwrap().client_actor_scene_handle()),
+        "the replacement scene must complete its own covered warm submission"
+    );
     transfer_probe::equipped_ready(&client, &engine, &harness);
     music_probe.finish(&mut client, &mut engine, &harness, &mut elapsed, step);
     capture(&client, &mut engine, "worldport");

@@ -291,7 +291,7 @@ fn ride_world() -> BodyMotionWorld {
     let BodyShape::Triangles(triangles) = &mut geometry.meshes[0].shape else {
         unreachable!()
     };
-    for triangle in triangles.iter_mut() {
+    for triangle in Arc::make_mut(triangles).iter_mut() {
         for point in triangle {
             point[1] = 7.5;
         }

@@ -477,6 +477,60 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         &[(fixture.blue, false), (fixture.red, false)]
     );
 
+    // Multiple metadata rows can alias one physical leaf. Exercise the real
+    // directory's inline-to-spilled transition while that leaf is hidden; a
+    // cohort still rejects duplicate visible draw identities by contract.
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        scene.edit_node(fixture.red).set_visible(false);
+        let mut metadata = BehaviorMetadata::new("fixture repeated red leaf");
+        metadata.owner = BehaviorOwner::Node(root);
+        metadata.enabled = false;
+        scene
+            .add_behavior(metadata, Bindings::new(root, vec![original_batches[0]]))
+            .unwrap();
+    }
+    let hidden = fixture.source(&mut world);
+    assert!(
+        hidden[2] > 30 && hidden[0] < 5,
+        "hidden duplicate: {hidden:?}"
+    );
+    assert_eq!(world.last_order(), &[(fixture.blue, false)]);
+    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.spilled());
+    assert!(rows.iter().all(|&row| !world.leaf_visibility[row]));
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.red)
+        .set_visible(true);
+    // Verify the visibility frontier updates every alias before producing any
+    // visible cohort. The existing DuplicateDraw refusal remains unchanged.
+    world.prepare_scene(
+        fixture.engine.scene_manager.active_scene_mut().unwrap(),
+        &fixture.engine.assets,
+    );
+    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|&row| world.leaf_visibility[row]));
+    assert!(fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .remove_behavior("fixture repeated red leaf"));
+    red_after_blue(fixture.source(&mut world));
+    assert_eq!(
+        world.last_order(),
+        &[(fixture.blue, false), (fixture.red, false)]
+    );
+    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert!(!rows.spilled());
+
     // Reuse only the no-prime preview consumer across a new Scene. Distinct
     // physical leaves and reversed centres must replace its warmed directory.
     let (red, blue, camera) = {

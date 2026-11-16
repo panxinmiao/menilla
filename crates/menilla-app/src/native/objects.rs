@@ -1,15 +1,17 @@
 //! Render publication at the source object's synchronous notify place.
-use crate::client::{control, ClientHost, WorldHost};
+use crate::client::{ClientHost, WorldHost, control};
 use anyhow::Result;
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord};
 use menilla_world::{
+    WorldView,
     presentation::actors::{ActorChange, ActorInput},
     ui::StockUi,
-    WorldView,
 };
 use myth::prelude::Engine;
 #[path = "objects/retiring.rs"]
 mod retiring;
+#[cfg(feature = "test-support")]
+pub(super) use retiring::RetiredQueryHandoffDiagnostic;
 pub(super) use retiring::RetiringMotions;
 
 fn close_source_effects(
@@ -50,6 +52,9 @@ pub(super) struct Presentation<'a> {
     pub controller: std::rc::Rc<std::cell::RefCell<control::SelfController>>,
     pub clock: control::ControlClock,
     pub mouse: control::MouseHandoff,
+    /// Diagnostic only; nested in NativeClient's session_pump interval.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub control_frame_time: &'a mut std::time::Duration,
     pub empty_scene: myth::assets::SceneHandle,
     pub loading: bool,
     pub portraits: &'a mut super::portraits::Portraits,
@@ -59,6 +64,7 @@ pub(super) struct Presentation<'a> {
     pub zone_audio: &'a mut super::zone_audio::ZoneAudioFacts,
     pub audio: &'a mut crate::sound::ViewerAudio,
     pub camera: &'a mut super::camera::FollowCamera,
+    pub minimap_environment: &'a mut Option<(myth::assets::SceneHandle, u64)>,
     pub spell_consequences: &'a mut super::spell_fx_consequences::SpellConsequences,
     pub pointer: &'a mut super::pointer::PointerHost,
     pub retiring: &'a mut RetiringMotions,
@@ -89,14 +95,31 @@ impl WorldHost for Presentation<'_> {
         now: std::time::Instant,
         delta: std::time::Duration,
     ) {
-        if let Some(world) = self.world.as_ref() {
+        if let Some(world) = self.world.as_mut() {
             self.retiring
                 .frame(self.engine, world, objects, now, delta, self.motion);
+            // All source advances used the newly installed queries above.
+            // Only the detached immutable data leaves in this one frame batch.
+            let retired_queries = self.retiring.take_retired_query_data();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                let batch_count = retired_queries.len();
+                let handoff_started = std::time::Instant::now();
+                let disposition = world.retire_body_query_data(retired_queries);
+                self.retiring.record_query_handoff(
+                    disposition,
+                    batch_count,
+                    handoff_started.elapsed(),
+                );
+            }
+            #[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+            world.retire_body_query_data(retired_queries);
             for (owner, descent) in self.retiring.take_hard_landings() {
                 self.hard_landings.capture_entity(owner, descent);
             }
         } else {
             self.retiring.clear();
+            drop(self.retiring.take_retired_query_data());
         }
     }
     fn name_debt(
@@ -131,6 +154,7 @@ impl WorldHost for Presentation<'_> {
     }
     fn ui_shutdown(&mut self) {
         self.portraits.free_store_callbacks();
+        *self.minimap_environment = None;
     }
     fn reload_ui_camera(&mut self, facing: f32) {
         self.camera.reload_ui(facing);
@@ -169,6 +193,11 @@ impl WorldHost for Presentation<'_> {
         // this pump must bind to real entities in the destination scene.
         self.world_load.take();
         self.retiring.clear();
+        if let Some(world) = self.world.as_mut() {
+            world.retire_body_query_data(self.retiring.take_retired_query_data());
+        } else {
+            drop(self.retiring.take_retired_query_data());
+        }
         self.death_loot.clear();
         if let Some(world) = self.world.take() {
             world.unload(self.engine);
@@ -237,6 +266,8 @@ impl WorldHost for Presentation<'_> {
             .and_then(|r| r.fields.player_farsight())
             .is_some_and(|g| g != 0);
         let load = self.world.as_ref().map(load_facts);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let control_started = std::time::Instant::now();
         let out = self.controller.borrow_mut().frame(
             objects,
             if self.loading { None } else { self.motion },
@@ -246,6 +277,10 @@ impl WorldHost for Presentation<'_> {
             far_sight,
             load,
         );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            *self.control_frame_time += control_started.elapsed();
+        }
         if let Some(world) = self.world.as_ref() {
             for &(guid, descent) in &out.hard_landings {
                 self.hard_landings.capture(world, guid, descent);

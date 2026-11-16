@@ -174,9 +174,18 @@ type Picker<'a> =
 struct InputHost<'a> {
     host: &'a mut ClientHost,
     pick: &'a mut Picker<'a>,
+    world_query_ready: bool,
 }
 impl CallHost for InputHost<'_> {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
+        if !self.world_query_ready && matches!(&call, ScriptCall::WorldClick(ClickCall::Arm(_))) {
+            self.host.cancel_unavailable_world_arm(script);
+            return Some(Box::new(|_| {}));
+        }
+        if !self.world_query_ready && matches!(&call, ScriptCall::WorldClick(ClickCall::Disarm)) {
+            self.host.discard_world_arm(script);
+            return Some(Box::new(|_| {}));
+        }
         if self.host.click_call(script, &call, Some(&mut *self.pick)) {
             Some(Box::new(|_| {}))
         } else {
@@ -245,6 +254,7 @@ pub(crate) fn dispatch(
         projection,
         cursor,
         context,
+        world.client_pick_ready(),
         &mut |shared, ray| {
             world.client_pick_ray(engine, cache, ray, pick_guids(shared), |g| {
                 facts(shared, &catalogs, g)
@@ -274,13 +284,20 @@ fn dispatch_trace(
     projection: Option<ClientProjection>,
     cursor: Option<[f32; 2]>,
     context: ClickContext,
+    world_query_ready: bool,
     trace: &mut dyn FnMut(&SharedState, PickRay) -> anyhow::Result<PickOutcome>,
 ) -> bool {
     let catalogs = host.catalogs.clone();
     host.seat_pick_camera(projection);
     host.seat_click_context(context);
+    if !world_query_ready {
+        host.cancel_untraced_world_arm(script);
+    }
     let mut errors = Vec::new();
     let mut pick = |shared: &SharedState, at: Option<[f32; 2]>| {
+        if !world_query_ready {
+            return None;
+        }
         let pixel = at.or(cursor)?;
         let projection = projection?;
         let ray = projection.ray(pixel)?;
@@ -333,10 +350,16 @@ fn dispatch_trace(
         &mut InputHost {
             host,
             pick: &mut pick,
+            world_query_ready,
         },
         input,
     );
     host.finish_click_record(script, &mut pick);
+    if !world_query_ready {
+        // Unhosted/nested calls may also have left a trace debt. It must never
+        // be retried against a later camera, actor pose or world allocation.
+        host.cancel_untraced_world_arm(script);
+    }
     host.shared.borrow_mut().errors.extend(errors);
     consumed
 }

@@ -49,10 +49,17 @@ impl SceneInputs {
         origin: Vec3,
         generation: u32,
     ) -> bool {
-        self.eye == query.eye_wow
-            && self.rotation == query.rotation
-            && self.clip == query.clip_from_world
-            && self.projection == query.projection.into()
+        // The Model lane's unrestricted exterior gate never reads the camera
+        // matrix. Its portal/fog verdict still depends on the current claim
+        // and placement bits below. Per-row fade, light and shade advance
+        // before PartWriterMemo compares the complete common state.
+        let camera_independent = matches!(self.windows, ExteriorWindows::Unrestricted)
+            && matches!(frame.windows, ExteriorWindows::Unrestricted);
+        (camera_independent
+            || (self.eye == query.eye_wow
+                && self.rotation == query.rotation
+                && self.clip == query.clip_from_world
+                && self.projection == query.projection.into()))
             && self.origin == origin
             && self.generation == generation
             && self.claim == frame.claim

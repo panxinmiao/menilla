@@ -22,13 +22,35 @@ pub struct ClientPicking {
     state: PickState,
     world: Option<std::sync::Arc<CollisionWorld>>,
     revision: Option<(myth::assets::SceneHandle, u64)>,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    preparation_timings: std::cell::Cell<Option<[std::time::Duration; 3]>>,
 }
 impl ClientPicking {
+    /// One call-local owner keeps a replaced immutable world alive until the
+    /// host's query borrow has ended. No pending-retirement state is retained.
+    pub fn retain_world_query_lease(&self) -> Option<std::sync::Arc<CollisionWorld>> {
+        self.world.clone()
+    }
+    pub fn world_query_lease_is_current(&self, lease: &std::sync::Arc<CollisionWorld>) -> bool {
+        self.world.as_ref().is_some_and(|current| std::sync::Arc::ptr_eq(current, lease))
+    }
+    /// Once-only timings for an actual resident-world replacement: acquire,
+    /// old Arc disposal, and changed-scene pick-state reset. No cache hit row.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub fn take_world_preparation_timings(&self) -> Option<[std::time::Duration; 3]> {
+        self.preparation_timings.take()
+    }
+    #[cfg(any(test, feature = "rdg-profile"))]
+    pub fn envelope_diagnostics(&self) -> PickEnvelopeDiagnostics {
+        self.state.envelope_diagnostics()
+    }
     /// Last accepted resident publication; observing a stream never fabricates a new stamp.
     pub fn publication(&self) -> Option<(myth::assets::SceneHandle, u64)> {
         self.revision
     }
     pub fn reset(&mut self) {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        self.preparation_timings.set(None);
         self.state.reset();
         self.world = None;
         self.revision = None;
@@ -129,6 +151,28 @@ impl WorldView {
         self.client_pick_ray_with_parts(engine, picking, ray, guids, facts, std::iter::empty())
     }
 
+    /// Periodic hover needs occluded target facts, never a terrain world point.
+    /// Press/cursor-payload queries must keep using the full `client_pick_ray`.
+    pub fn client_pick_targets_ray(
+        &self,
+        engine: &Engine,
+        picking: &mut ClientPicking,
+        ray: PickRay,
+        guids: impl IntoIterator<Item = u64>,
+        facts: impl FnMut(u64) -> Option<ClientPickFacts>,
+    ) -> Result<TargetPickOutcome> {
+        self.client_pick_ray_impl(
+            engine,
+            picking,
+            ray,
+            guids,
+            facts,
+            std::iter::empty(),
+            false,
+        )
+        .map(Into::into)
+    }
+
     /// Each separately published worn/mount model resolves under its owner's
     /// PickKey, and every model of a mounted owner bypasses its body sphere.
     /// This accepts actual additional render roots; it never invents a mount.
@@ -140,8 +184,62 @@ impl WorldView {
         picking: &mut ClientPicking,
         ray: PickRay,
         guids: impl IntoIterator<Item = u64>,
+        facts: impl FnMut(u64) -> Option<ClientPickFacts>,
+        additional: impl IntoIterator<Item = SourceCandidate<'a>>,
+    ) -> Result<PickOutcome> {
+        self.client_pick_ray_impl(engine, picking, ray, guids, facts, additional, true)
+    }
+
+    fn prepare_client_pick_world(
+        &self,
+        engine: &Engine,
+        picking: &mut ClientPicking,
+    ) -> Result<()> {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        picking.preparation_timings.set(None);
+        let revision = (self.scene_handle, self.client_static_collision_revision);
+        if picking.revision != Some(revision) {
+            let changed_scene = picking
+                .revision
+                .is_some_and(|(scene, _)| scene != self.scene_handle);
+            // This object's pick leg contains only authored ADT/WMO walking
+            // faces. Camera-only WMO faces, water and physical M2/GO hulls do
+            // not enter it. Doodads below use their actual render batches.
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let acquire_started = std::time::Instant::now();
+            let current = self.client_static_camera_collision(engine)?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let acquire_elapsed = acquire_started.elapsed();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let discard_started = std::time::Instant::now();
+            drop(picking.world.replace(current));
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let discard_elapsed = discard_started.elapsed();
+            picking.revision = Some(revision);
+            // Source stream edges replace world occluders but do not clear the
+            // last logical unit/GO halo winner. A new scene owns fresh handles.
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let reset_started = std::time::Instant::now();
+            if changed_scene {
+                picking.state.reset();
+            }
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            picking.preparation_timings.set(Some([
+                acquire_elapsed, discard_elapsed, reset_started.elapsed(),
+            ]));
+        }
+        Ok(())
+    }
+
+    fn client_pick_ray_impl<'a>(
+        &'a self,
+        engine: &Engine,
+        picking: &mut ClientPicking,
+        ray: PickRay,
+        guids: impl IntoIterator<Item = u64>,
         mut facts: impl FnMut(u64) -> Option<ClientPickFacts>,
         additional: impl IntoIterator<Item = SourceCandidate<'a>>,
+        need_world_distance: bool,
     ) -> Result<PickOutcome> {
         ensure!(
             self.client_mode,
@@ -155,22 +253,9 @@ impl WorldView {
             .scene_manager
             .get_scene(self.scene_handle)
             .context("client pick scene removed")?;
-        let revision = (self.scene_handle, self.client_static_collision_revision);
-        if picking.revision != Some(revision) {
-            let changed_scene = picking
-                .revision
-                .is_some_and(|(scene, _)| scene != self.scene_handle);
-            // This object's pick leg contains only authored ADT/WMO walking
-            // faces. Camera-only WMO faces, water and physical M2/GO hulls do
-            // not enter it. Doodads below use their actual render batches.
-            picking.world = Some(self.client_static_camera_collision(engine)?);
-            picking.revision = Some(revision);
-            // Source stream edges replace world occluders but do not clear the
-            // last logical unit/GO halo winner. A new scene owns fresh handles.
-            if changed_scene {
-                picking.state.reset();
-            }
-        }
+        // Even a target miss must seat the ready resident publication. Keep
+        // world/error preparation ahead of candidates, as on the full path.
+        self.prepare_client_pick_world(engine, picking)?;
         let mut candidates = Vec::new();
         for guid in guids {
             let Some(actor) = self.client_actors.actors.get(&guid) else {
@@ -199,10 +284,15 @@ impl WorldView {
             });
         }
         candidates.extend(additional);
+        if !need_world_distance {
+            if picking.state.try_target_broad_miss(scene, ray, &candidates) {
+                return Ok(PickOutcome::default());
+            }
+        }
         // model_keys[0] is a WMO root when present; each remaining key is
         // recorded alongside that WMO's real doodad root in colliders. MDDF
         // roots use the first key. The hull data itself is never consulted.
-        let statics = self.placements.iter().flat_map(|((wmo, _), placement)| {
+        let statics = || self.placements.iter().flat_map(|((wmo, _), placement)| {
             placement
                 .colliders
                 .iter()
@@ -214,13 +304,96 @@ impl WorldView {
                     })
                 })
         });
-        Ok(picking.state.pick_source(
-            scene,
-            ray,
-            picking.world.as_ref().unwrap(),
-            candidates,
-            std::iter::empty(),
-            statics,
-        ))
+        let prepared = |candidate: &Candidate<'a>| {
+            let guid = match candidate.key {
+                PickKey::Unit(guid) | PickKey::Object(guid) => guid,
+            };
+            let actor = self.client_actors.actors.get(&guid)?;
+            // An extra worn/mount root keeps the legacy public fallback;
+            // only this actor's exact published model can borrow its bounds.
+            if actor.root != Some(candidate.root) {
+                return None;
+            }
+            actor.pick_model.as_ref()?.envelopes_for(candidate.model)
+        };
+        if need_world_distance {
+            Ok(picking.state.pick_source_with_prepared(
+                scene,
+                ray,
+                picking.world.as_ref().unwrap(),
+                candidates,
+                std::iter::empty(),
+                statics(),
+                prepared,
+            ))
+        } else {
+            let owned = |candidate: &Candidate<'a>| {
+                let guid=match candidate.key { PickKey::Unit(guid)|PickKey::Object(guid)=>guid };
+                let actor=self.client_actors.actors.get(&guid)?;
+                if actor.root!=Some(candidate.root) || !std::sync::Arc::ptr_eq(actor.decoded.as_ref()?,candidate.model) {
+                    return None;
+                }
+                self.rooms.pick_parts_for_decoded(candidate.root,&self.models.get(actor.model_key.as_ref()?)?.model,candidate.model)
+            };
+            let lazy_statics=|| statics().collect();
+            let registered=|root| self.rooms.is_model_root(root);
+            let targets = picking.state.pick_targets_with_native(scene,ray,
+                picking.world.as_ref().unwrap(),candidates,prepared,
+                NativePickSources { parts:&owned,published:&lazy_statics,registered_root:&registered });
+            Ok(PickOutcome {
+                unit: targets.unit,
+                object: targets.object,
+                nearest: targets.nearest,
+                world_distance: None,
+            })
+        }
+    }
+}
+
+#[cfg(test)]
+mod world_query_lease_tests {
+    use super::*;
+    use std::sync::Arc;
+
+    fn camera_world() -> Arc<CollisionWorld> {
+        Arc::new(CollisionWorld::new(vec![[
+            Vec3::new(-4., 0., -4.), Vec3::new(4., 0., 4.), Vec3::new(4., 0., -4.),
+        ]], vec![], vec![]).unwrap())
+    }
+    #[test]
+    fn unchanged_world_query_lease_releases_only_the_extra_arc() {
+        let mut picking = ClientPicking::default();
+        picking.world = Some(camera_world());
+        let weak = Arc::downgrade(picking.world.as_ref().unwrap());
+        let lease = picking.retain_world_query_lease().unwrap();
+        assert!(picking.world_query_lease_is_current(&lease));
+        assert_eq!(weak.strong_count(), 2);
+        drop(lease);
+        assert_eq!(weak.strong_count(), 1, "unchanged query keeps its current owner, not a retired copy");
+    }
+    fn replacement_lifetime(query_fails: bool) {
+        let mut picking = ClientPicking::default();
+        picking.world = Some(camera_world());
+        let weak = Arc::downgrade(picking.world.as_ref().unwrap());
+        let lease = picking.retain_world_query_lease().unwrap();
+        let result: Result<()> = (|| {
+            picking.world = Some(camera_world());
+            if query_fails { anyhow::bail!("controlled query error after world replacement"); }
+            Ok(())
+        })();
+        assert_eq!(result.is_err(), query_fails);
+        assert!(!picking.world_query_lease_is_current(&lease));
+        assert_eq!(weak.strong_count(), 1, "old immutable world survives both query result paths");
+        drop(lease);
+        assert!(weak.upgrade().is_none());
+        assert!(picking.world.is_some());
+    }
+    #[test]
+    fn replaced_world_query_lease_survives_until_owner_handoff() {
+        replacement_lifetime(false);
+    }
+    #[test]
+    fn query_error_keeps_replaced_world_lease_alive_until_owner_handoff() {
+        replacement_lifetime(true);
     }
 }

@@ -15,6 +15,8 @@ struct PreparedResidency {
     rooms: Option<interior::PreparedRoomRebuild>,
     collision: Option<presentation::actors::PreparedStaticCollision>,
     atmosphere: Option<atmosphere::ResidencyAssets>,
+    #[cfg(feature = "ui")]
+    minimap: Option<ui::minimap::interior::PreparedInterior>,
 }
 struct TileRelease {
     location: (u32, u32),
@@ -26,35 +28,151 @@ struct TileRelease {
 struct RootRelease {
     roots: VecDeque<(NodeHandle, &'static str)>,
 }
+/// Detached immutable CPU query data. Per-entity caches/catalogs stay on their owner thread.
+pub struct RetiredBodyQueryData {
+    pub geometry: Arc<menilla_movement::BodyGeometry>,
+    pub body: Arc<menilla_movement::BodyWorld>,
+    pub ground: Option<Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>>,
+}
+/// Observed branch only. It never changes queue admission or ownership policy.
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+pub enum QueryRetirementDisposition {
+    Queued,
+    QueuedUrgent,
+    InlineUrgentFull,
+    InlinePending,
+    InlineFull,
+    InlineDisconnected,
+    NoWorker,
+    NoStream,
+    Empty,
+}
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+pub type QueryRetirementResult = QueryRetirementDisposition;
+#[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+pub type QueryRetirementResult = ();
+
+macro_rules! query_disposition {
+    ($variant:ident) => {{
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            QueryRetirementDisposition::$variant
+        }
+        #[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+        {
+            ()
+        }
+    }};
+}
+
+#[derive(Default)]
 struct RetiredResources {
     _model: Option<ModelEntry>,
     _wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
+    _query_bodies: Vec<RetiredBodyQueryData>,
+    _query_camera: Option<crate::runtime::camera::collision::CollisionWorld>,
+    #[cfg(test)]
+    _drop_probe: Option<retirement_query_tests::DropProbe>,
+}
+impl RetiredResources {
+    fn camera_query_lease(query: Arc<crate::runtime::camera::collision::CollisionWorld>) -> Self {
+        Self {
+            _query_camera: Some(crate::runtime::camera::collision::CollisionWorld::with_prepared_dynamic(query, [])),
+            ..Default::default()
+        }
+    }
 }
 /// CPU publications already detached from every scene. Keep resource-store
 /// destructor walks off the window owner without an unbounded retirement list.
+#[derive(Default)]
+struct RetirementTail {
+    urgent_query: Option<RetiredResources>,
+    final_asset: Option<RetiredResources>,
+}
 struct RetirementQueue {
     sender: Option<SyncSender<RetiredResources>>,
     pending: Option<RetiredResources>,
-    final_pending: Arc<parking_lot::Mutex<Option<RetiredResources>>>,
+    tail: Arc<parking_lot::Mutex<RetirementTail>>,
 }
 impl RetirementQueue {
+    fn dispose_query(&self, resources: RetiredResources) -> QueryRetirementResult {
+        // Query disposal may bypass asset pending, without changing asset-to-asset FIFO.
+        let Some(sender) = self.sender.as_ref() else {
+            drop(resources);
+            return query_disposition!(NoWorker);
+        };
+        match sender.try_send(resources) {
+            Ok(()) => query_disposition!(Queued),
+            Err(mpsc::TrySendError::Full(resources)) => self.queue_urgent(sender, resources),
+            Err(mpsc::TrySendError::Disconnected(resources)) => {
+                drop(resources);
+                query_disposition!(InlineDisconnected)
+            }
+        }
+    }
+    fn queue_urgent(
+        &self,
+        sender: &SyncSender<RetiredResources>,
+        resources: RetiredResources,
+    ) -> QueryRetirementResult {
+        let overflow = {
+            let mut tail = self.tail.lock();
+            if tail.urgent_query.is_some() {
+                Some(resources)
+            } else {
+                tail.urgent_query = Some(resources);
+                None
+            }
+        };
+        if let Some(resources) = overflow {
+            // Keep the original synchronous fallback at this finite boundary.
+            drop(resources);
+            return query_disposition!(InlineUrgentFull);
+        }
+        // The receiver may have drained between Full and filling the priority slot.
+        // A zero-payload wake prevents an urgent query waiting on an empty FIFO.
+        match sender.try_send(RetiredResources::default()) {
+            Ok(()) | Err(mpsc::TrySendError::Full(_)) => query_disposition!(QueuedUrgent),
+            Err(mpsc::TrySendError::Disconnected(_)) => {
+                let abandoned = { self.tail.lock().urgent_query.take() };
+                if let Some(resources) = abandoned {
+                    drop(resources);
+                    query_disposition!(InlineDisconnected)
+                } else {
+                    // The worker already took ownership before receiver loss.
+                    query_disposition!(QueuedUrgent)
+                }
+            }
+        }
+    }
     fn start() -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(2);
-        let final_pending = Arc::new(parking_lot::Mutex::new(None));
-        let final_worker = final_pending.clone();
+        let tail = Arc::new(parking_lot::Mutex::new(RetirementTail::default()));
+        let worker_tail = tail.clone();
         std::thread::Builder::new()
             .name("menilla-source-retire".into())
             .spawn(move || {
-                for resources in receiver {
-                    drop(resources);
+                loop {
+                    let urgent = { worker_tail.lock().urgent_query.take() };
+                    if let Some(resources) = urgent {
+                        drop(resources);
+                    }
+                    // One urgent, then one FIFO: urgent refills cannot starve assets.
+                    match receiver.recv() {
+                        Ok(resources) => drop(resources),
+                        Err(_) => break,
+                    }
                 }
-                let last = final_worker.lock().take();
-                drop(last);
+                let urgent = { worker_tail.lock().urgent_query.take() };
+                drop(urgent);
+                let final_asset = { worker_tail.lock().final_asset.take() };
+                drop(final_asset);
             })?;
         Ok(Self {
             sender: Some(sender),
             pending: None,
-            final_pending,
+            tail,
         })
     }
     fn flush(&mut self) -> Result<bool> {
@@ -93,9 +211,9 @@ impl RetirementQueue {
 }
 impl Drop for RetirementQueue {
     fn drop(&mut self) {
-        // The receiver drains its FIFO, then owns the last overflow payload.
+        // The receiver drains FIFO/urgent work, then owns the final asset pending.
         // Never join or issue a potentially blocking send on map destruction.
-        *self.final_pending.lock() = self.pending.take();
+        self.tail.lock().final_asset = self.pending.take();
         self.sender.take();
     }
 }
@@ -190,6 +308,51 @@ impl Drop for ClientWorldStream {
     }
 }
 impl WorldView {
+    /// Best-effort disposal through this world's existing resource-retirement worker.
+    /// No worker, full queue or disconnected receiver preserves synchronous disposal.
+    pub fn retire_body_query_data(
+        &mut self,
+        queries: Vec<RetiredBodyQueryData>,
+    ) -> QueryRetirementResult {
+        if !queries.is_empty() {
+            self.retire_query_resources(RetiredResources {
+                _query_bodies: queries,
+                ..Default::default()
+            })
+        } else {
+            query_disposition!(Empty)
+        }
+    }
+    /// Move only an already detached immutable Arc through the existing lane.
+    /// The empty prepared overlay retains the exact allocation without cloning geometry.
+    pub fn retire_camera_query_lease(
+        &mut self,
+        query: Arc<crate::runtime::camera::collision::CollisionWorld>,
+    ) -> QueryRetirementResult {
+        self.retire_query_resources(RetiredResources::camera_query_lease(query))
+    }
+    pub fn retire_camera_query_data(
+        &mut self,
+        query: crate::runtime::camera::collision::CollisionWorld,
+    ) {
+        self.retire_query_resources(RetiredResources {
+            _query_camera: Some(query),
+            ..Default::default()
+        });
+    }
+    fn retire_query_resources(&mut self, resources: RetiredResources) -> QueryRetirementResult {
+        // This optional handoff never starts a worker or changes readiness.
+        if let Some(stream) = self.stream_load.as_mut() {
+            if let Some(queue) = stream.retirement.as_mut() {
+                return queue.dispose_query(resources);
+            }
+            drop(resources);
+            query_disposition!(NoWorker)
+        } else {
+            drop(resources);
+            query_disposition!(NoStream)
+        }
+    }
     pub fn stream_load_progress(&self) -> Option<LoadProgress> {
         self.stream_load.as_ref().map(|stream| stream.progress)
     }
@@ -233,7 +396,10 @@ impl ClientWorldStream {
             releasing: None,
             root_release: None,
             collect: VecDeque::new(),
-            retirement: None,
+            // Create the same one retirement worker at stream initialization,
+            // before a later hot query exchange. Failure remains best-effort;
+            // original asset collection retains its existing retry/error path.
+            retirement: RetirementQueue::start().ok(),
             residency: None,
             prepared: None,
             phase: 0,
@@ -497,6 +663,8 @@ impl ClientWorldStream {
                     .and_then(|a| a.residency_liquid_definition());
                 let data = view.options.data.clone();
                 let generation = self.generation;
+                #[cfg(feature = "ui")]
+                let origin_wow = view.origin_wow();
                 let cancel = self.cancel.clone();
                 let (sender, receiver) = mpsc::sync_channel(1);
                 let permit = SourceWorkerPermit::acquire(&self.cpu_busy)?;
@@ -511,6 +679,11 @@ impl ClientWorldStream {
                                 interior::PreparedRoomRebuild::prepare(source.clone(), hulls)?;
                             let mut chain = Chain::open(&data)?;
                             let collision = collision.prepare(&mut chain, source.clone())?;
+                            #[cfg(feature = "ui")]
+                            let minimap =
+                                ui::minimap::interior::PreparedInterior::from_environment(
+                                    &source, origin_wow,
+                                )?;
                             let atmosphere = paths
                                 .map(|paths| {
                                     atmosphere::ResidencyAssets::read(
@@ -527,6 +700,8 @@ impl ClientWorldStream {
                                 rooms: Some(rooms),
                                 collision: Some(collision),
                                 atmosphere,
+                                #[cfg(feature = "ui")]
+                                minimap: Some(minimap),
                             })
                         })();
                         if !cancel.load(Ordering::Relaxed) {
@@ -570,6 +745,15 @@ impl ClientWorldStream {
                     self.phase = 0;
                     return Ok((true, "collision_invalidated"));
                 }
+                #[cfg(feature = "ui")]
+                {
+                    let prepared = self.prepared.as_mut().unwrap();
+                    view.client_minimap_environment = Some((
+                        view.client_static_collision_revision(),
+                        prepared.source.clone(),
+                        prepared.minimap.take().unwrap(),
+                    ));
+                }
                 view.effects.set_ground(view.rooms.ground_callback());
                 self.phase = 3;
                 Ok((true, "rooms_publication"))
@@ -583,13 +767,33 @@ impl ClientWorldStream {
                 }
                 if let Some(atmosphere) = &mut view.atmosphere {
                     if let Some(data) = prepared.atmosphere.take() {
-                        atmosphere.publish_residency(
-                            engine,
-                            &prepared.source,
-                            view.origin,
-                            view.lights.bindings(),
-                            data,
-                        )?;
+                        #[cfg(feature = "scene-profile")]
+                        let mut liquid_profile = [None; 4];
+                        if let Some(environment) = view.rooms.prepared().filter(|environment| {
+                            std::ptr::eq(environment.source(), prepared.source.as_ref())
+                        }) {
+                            atmosphere.publish_prepared_residency(
+                                engine, environment, view.origin, view.lights.bindings(), data,
+                                #[cfg(feature = "scene-profile")] Some(&mut liquid_profile),
+                            )?;
+                        } else {
+                            // Partial/legacy room state keeps the existing complete raw
+                            // validation path; never pair unrelated raw input with a proof.
+                            atmosphere.publish_residency(
+                                engine, &prepared.source, view.origin, view.lights.bindings(), data,
+                                #[cfg(feature = "scene-profile")] Some(&mut liquid_profile),
+                            )?;
+                        }
+                        #[cfg(feature = "scene-profile")]
+                        for (name, elapsed) in [
+                            "liquid/environment_validation", "liquid/frames_validation",
+                            "liquid/new_publication", "liquid/old_despawn",
+                        ].into_iter().zip(liquid_profile) {
+                            if let Some(elapsed) = elapsed {
+                                record_publication_step(&mut self.stats.stream_steps, name,
+                                    elapsed.as_secs_f64() * 1000.);
+                            }
+                        }
                     }
                 }
                 self.phase = 4;
@@ -660,6 +864,7 @@ impl ClientWorldStream {
                 self.retirement.as_mut().unwrap().push(RetiredResources {
                     _model: model,
                     _wmo: wmo,
+                    ..Default::default()
                 })?;
             }
             self.record_step("model_retirement_handoff", step);
@@ -694,6 +899,7 @@ impl ClientWorldLoad {
             .collect();
         let wmos = view.wmo_sources.clone();
         let layers = std::mem::take(&mut view.layer_cache);
+        let shared_source = view.rooms.shared_source_snapshot();
         let permit = SourceWorkerPermit::acquire(busy)?;
         std::thread::Builder::new()
             .name("menilla-stream-source".into())
@@ -701,6 +907,20 @@ impl ClientWorldLoad {
             .spawn(move || {
                 let _permit = permit;
                 let result = (|| {
+                    // Even an empty-locations eviction job must detach before
+                    // Plan/Finish allow its normal tile_source_release stage.
+                    // This reuses this worker and its bounded FIFO/cancel token.
+                    if let Some(base) = shared_source {
+                        ensure!(
+                            !worker_cancel.load(Ordering::Relaxed),
+                            "stream demand canceled"
+                        );
+                        send(
+                            &sender,
+                            &worker_cancel,
+                            Prepared::OwnedSource(interior::OwnedRoomSource::prepare(base)),
+                        )?;
+                    }
                     let mut chain = Chain::open(&options.data)?;
                     let mut tiles = Vec::new();
                     for location in locations {
@@ -757,3 +977,557 @@ impl ClientWorldLoad {
 #[cfg(test)]
 #[path = "stream_tests.rs"]
 mod tests;
+#[cfg(test)]
+mod retirement_query_tests {
+    use super::*;
+    use crate::runtime::camera::collision::CollisionWorld;
+    use menilla_assets::source_wmo_portal::SourceGroundQuery;
+    use menilla_movement::{BodyGeometry, BodyWorld};
+    use std::sync::Weak;
+
+    struct Pins {
+        geometry: Weak<BodyGeometry>,
+        body: Weak<BodyWorld>,
+        ground: Weak<SourceGroundQuery>,
+        camera: Weak<CollisionWorld>,
+    }
+    impl Pins {
+        fn live(&self) -> bool {
+            self.geometry.upgrade().is_some()
+                && self.body.upgrade().is_some()
+                && self.ground.upgrade().is_some()
+                && self.camera.upgrade().is_some()
+        }
+        fn released(&self) -> bool {
+            self.geometry.upgrade().is_none()
+                && self.body.upgrade().is_none()
+                && self.ground.upgrade().is_none()
+                && self.camera.upgrade().is_none()
+        }
+    }
+    fn resources(tag: f32) -> (RetiredResources, Pins) {
+        let mut geometry = BodyGeometry::flat_floor(4.);
+        geometry.world_origin_wow[0] = tag;
+        let geometry = Arc::new(geometry);
+        let body = Arc::new(BodyWorld::new(&geometry).unwrap());
+        let ground = Arc::new(SourceGroundQuery::new(Arc::default()));
+        let camera = Arc::new(
+            CollisionWorld::new(
+                vec![[
+                    Vec3::new(-4., 0., -4.),
+                    Vec3::new(4., 0., 4.),
+                    Vec3::new(4., 0., -4.),
+                ]],
+                vec![],
+                vec![],
+            )
+            .unwrap(),
+        );
+        let pins = Pins {
+            geometry: Arc::downgrade(&geometry),
+            body: Arc::downgrade(&body),
+            ground: Arc::downgrade(&ground),
+            camera: Arc::downgrade(&camera),
+        };
+        (
+            RetiredResources {
+                _query_bodies: vec![RetiredBodyQueryData {
+                    geometry,
+                    body,
+                    ground: Some(ground),
+                }],
+                _query_camera: Some(CollisionWorld::with_dynamic(camera, &[], &[]).unwrap()),
+                ..Default::default()
+            },
+            pins,
+        )
+    }
+    fn queue() -> (RetirementQueue, Receiver<RetiredResources>) {
+        let (sender, receiver) = mpsc::sync_channel(2);
+        (
+            RetirementQueue {
+                sender: Some(sender),
+                pending: None,
+                tail: Arc::new(parking_lot::Mutex::new(RetirementTail::default())),
+            },
+            receiver,
+        )
+    }
+
+    #[test]
+    fn retired_queries_keep_shared_leases_until_receiver_disposes_pure_cpu_data() {
+        let (queue, receiver) = queue();
+        let (data, pins) = resources(1.);
+        let _outcome = queue.dispose_query(data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::Queued);
+        assert!(
+            pins.live(),
+            "the real immutable query data stays leased in the FIFO"
+        );
+        let transferred = receiver.try_recv().unwrap();
+        // This also proves the complete payload is Send, including the camera's
+        // Arc base and actual Parry geometry. No Rc/query shell enters the thread.
+        std::thread::spawn(move || drop(transferred))
+            .join()
+            .unwrap();
+        assert!(pins.released());
+    }
+
+    #[test]
+    fn retired_pick_world_lease_releases_the_last_arc_on_the_existing_worker() {
+        let owner_thread = std::thread::current().id();
+        let mut queue = RetirementQueue::start().unwrap();
+        let (events, received) = mpsc::channel();
+        let (entered, waiting) = mpsc::channel();
+        let gate = Arc::new(ReleaseGate::default());
+        let _release_on_failure = ReleaseOnDrop(gate.clone());
+        let (blocking, _pins) = watched(0, &events, Some(gate.clone()), Some(entered), None);
+        queue.push(blocking).unwrap();
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        let camera = Arc::new(CollisionWorld::new(vec![[
+            Vec3::new(-4., 0., -4.), Vec3::new(4., 0., 4.), Vec3::new(4., 0., -4.),
+        ]], vec![], vec![]).unwrap());
+        let camera_weak = Arc::downgrade(&camera);
+        let mut resources = RetiredResources::camera_query_lease(camera);
+        resources._drop_probe = Some(DropProbe {
+            tag: 1, events: events.clone(), entered: None, gate: None,
+            check_unlocked: Some(queue.tail.clone()),
+        });
+        let _outcome = queue.dispose_query(resources);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::Queued);
+        assert_eq!(camera_weak.strong_count(), 1, "the FIFO owns the sole real world lease");
+        gate.release();
+        let first = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        let retired = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!((first.tag, retired.tag), (0, 1));
+        assert_eq!(first.thread, retired.thread);
+        assert_ne!(retired.thread, owner_thread);
+        assert!(camera_weak.upgrade().is_none(), "event follows actual CollisionWorld/mesh release");
+        drop(queue);
+    }
+
+    #[test]
+    fn retired_query_priority_slot_is_bounded_and_disconnected_still_falls_back() {
+        let (mut queue, receiver) = queue();
+        queue.push(Default::default()).unwrap();
+        queue.push(Default::default()).unwrap();
+        let (data, pins) = resources(2.);
+        let _outcome = queue.dispose_query(data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        assert!(pins.live());
+        let (extra, extra_pins) = resources(3.);
+        let _outcome = queue.dispose_query(extra);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::InlineUrgentFull);
+        assert!(extra_pins.released());
+        let urgent = { queue.tail.lock().urgent_query.take() };
+        drop(urgent);
+        assert!(pins.released());
+        drop(receiver.try_recv().unwrap());
+        drop(receiver.try_recv().unwrap());
+        assert!(matches!(receiver.try_recv(), Err(TryRecvError::Empty)));
+        drop(receiver);
+        let (data, pins) = resources(4.);
+        let _outcome = queue.dispose_query(data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::InlineDisconnected);
+        assert!(pins.released());
+        queue.sender.take();
+        let (data, pins) = resources(5.);
+        let _outcome = queue.dispose_query(data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::NoWorker);
+        assert!(pins.released());
+    }
+
+    #[test]
+    fn retired_query_priority_preserves_asset_pending_fifo() {
+        let (mut queue, receiver) = queue();
+        let (first, first_pins) = resources(1.);
+        let (second, second_pins) = resources(2.);
+        let (pending, pending_pins) = resources(3.);
+        queue.push(first).unwrap();
+        queue.push(second).unwrap();
+        queue.push(pending).unwrap();
+        let (query, query_pins) = resources(4.);
+        let _outcome = queue.dispose_query(query);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        assert!(query_pins.live() && pending_pins.live());
+        let first = receiver.try_recv().unwrap();
+        assert_eq!(first._query_bodies[0].geometry.world_origin_wow[0], 1.);
+        assert!(queue.flush().unwrap());
+        let second = receiver.try_recv().unwrap();
+        let pending = receiver.try_recv().unwrap();
+        assert_eq!(second._query_bodies[0].geometry.world_origin_wow[0], 2.);
+        assert_eq!(pending._query_bodies[0].geometry.world_origin_wow[0], 3.);
+        let urgent = { queue.tail.lock().urgent_query.take() };
+        drop((first, second, pending, urgent));
+        assert!(
+            first_pins.released()
+                && second_pins.released()
+                && pending_pins.released()
+                && query_pins.released()
+        );
+    }
+
+    #[test]
+    fn urgent_full_to_disconnected_race_keeps_no_abandoned_payload() {
+        let (queue, receiver) = queue();
+        drop(receiver);
+        let (data, pins) = resources(1.);
+        // Model receiver loss after the initial Full result, before the wake.
+        let _outcome = queue.queue_urgent(queue.sender.as_ref().unwrap(), data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::InlineDisconnected);
+        assert!(pins.released());
+        assert!(queue.tail.lock().urgent_query.is_none());
+    }
+
+    #[test]
+    fn urgent_full_to_empty_fifo_wake_releases_real_queries_on_real_worker() {
+        let owner_thread = std::thread::current().id();
+        let queue = RetirementQueue::start().unwrap();
+        let (events, received) = mpsc::channel();
+        let (data, pins) = watched(1, &events, None, None, Some(queue.tail.clone()));
+        // Call the Full-path helper with the FIFO already empty, modelling its
+        // concurrent drain between the original Full result and urgent publish.
+        let _outcome = queue.queue_urgent(queue.sender.as_ref().unwrap(), data);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        let event = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(event.tag, 1);
+        assert_ne!(event.thread, owner_thread);
+        assert!(pins.released());
+        drop(queue);
+    }
+
+    struct DropEvent {
+        tag: u32,
+        thread: std::thread::ThreadId,
+    }
+    #[derive(Default)]
+    struct ReleaseGate {
+        open: std::sync::Mutex<bool>,
+        changed: std::sync::Condvar,
+    }
+    impl ReleaseGate {
+        fn wait(&self) {
+            let mut open = self.open.lock().unwrap();
+            while !*open {
+                open = self.changed.wait(open).unwrap();
+            }
+        }
+        fn release(&self) {
+            *self.open.lock().unwrap() = true;
+            self.changed.notify_all();
+        }
+    }
+    struct ReleaseOnDrop(Arc<ReleaseGate>);
+    impl Drop for ReleaseOnDrop {
+        fn drop(&mut self) {
+            self.0.release();
+        }
+    }
+    pub(super) struct DropProbe {
+        tag: u32,
+        events: mpsc::Sender<DropEvent>,
+        entered: Option<mpsc::Sender<()>>,
+        gate: Option<Arc<ReleaseGate>>,
+        check_unlocked: Option<Arc<parking_lot::Mutex<RetirementTail>>>,
+    }
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            if let Some(tail) = &self.check_unlocked {
+                assert!(
+                    tail.try_lock().is_some(),
+                    "CPU payload must drop outside tail mutex"
+                );
+            }
+            if let Some(entered) = &self.entered {
+                let _ = entered.send(());
+            }
+            if let Some(gate) = &self.gate {
+                gate.wait();
+            }
+            let _ = self.events.send(DropEvent {
+                tag: self.tag,
+                thread: std::thread::current().id(),
+            });
+        }
+    }
+    fn watched(
+        tag: u32,
+        events: &mpsc::Sender<DropEvent>,
+        gate: Option<Arc<ReleaseGate>>,
+        entered: Option<mpsc::Sender<()>>,
+        check_unlocked: Option<Arc<parking_lot::Mutex<RetirementTail>>>,
+    ) -> (RetiredResources, Pins) {
+        let (mut data, pins) = resources(tag as f32);
+        // Last field: the event is sent after the actual geometry/body/ground/camera leases drop.
+        data._drop_probe = Some(DropProbe {
+            tag,
+            events: events.clone(),
+            gate,
+            entered,
+            check_unlocked,
+        });
+        (data, pins)
+    }
+
+    #[test]
+    fn blocked_real_worker_prioritizes_query_bounds_fallback_and_drop_never_joins() {
+        let owner_thread = std::thread::current().id();
+        let mut queue = RetirementQueue::start().unwrap();
+        let (events, received) = mpsc::channel();
+        let (entered, waiting) = mpsc::channel();
+        let gate = Arc::new(ReleaseGate::default());
+        let _release_on_failure = ReleaseOnDrop(gate.clone());
+        let (first, first_pins) = watched(1, &events, Some(gate.clone()), Some(entered), None);
+        queue.push(first).unwrap();
+        waiting
+            .recv_timeout(Duration::from_secs(3))
+            .expect("real retire worker reached blocking observer");
+        let (second, second_pins) = watched(2, &events, None, None, None);
+        let (third, third_pins) = watched(3, &events, None, None, None);
+        let (pending, pending_pins) = watched(4, &events, None, None, None);
+        queue.push(second).unwrap();
+        queue.push(third).unwrap();
+        queue.push(pending).unwrap();
+        assert!(queue.pending.is_some());
+        let (urgent, urgent_pins) = watched(5, &events, None, None, Some(queue.tail.clone()));
+        let _outcome = queue.dispose_query(urgent);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        assert!(queue.tail.lock().urgent_query.is_some());
+        assert!(
+            second_pins.live() && third_pins.live() && pending_pins.live() && urgent_pins.live()
+        );
+        assert!(matches!(
+            queue.sender.as_ref().unwrap().try_send(Default::default()),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+        // 2 FIFO + 1 pending + 1 urgent + the worker's current drop: no second urgent slot.
+        let (overflow, overflow_pins) = watched(6, &events, None, None, Some(queue.tail.clone()));
+        let _outcome = queue.dispose_query(overflow);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::InlineUrgentFull);
+        let fallback = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!((fallback.tag, fallback.thread), (6, owner_thread));
+        assert!(overflow_pins.released());
+        let (closed, closed_rx) = mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            drop(queue);
+            let _ = closed.send(());
+        });
+        // Worker remains blocked: Drop must transfer pending and return without joining it.
+        closed_rx
+            .recv_timeout(Duration::from_secs(3))
+            .expect("queue Drop must not join blocked worker");
+        dropper.join().unwrap();
+        gate.release();
+        let events = (0..5)
+            .map(|_| received.recv_timeout(Duration::from_secs(3)).unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            events.iter().map(|event| event.tag).collect::<Vec<_>>(),
+            [1, 5, 2, 3, 4]
+        );
+        let worker_thread = events[0].thread;
+        assert_ne!(worker_thread, owner_thread);
+        assert!(events.iter().all(|event| event.thread == worker_thread));
+        assert!(
+            first_pins.released()
+                && second_pins.released()
+                && third_pins.released()
+                && pending_pins.released()
+                && urgent_pins.released()
+        );
+    }
+
+    #[test]
+    fn active_urgent_drop_keeps_five_bundle_bound_and_fifo_progress() {
+        let owner_thread = std::thread::current().id();
+        let mut queue = RetirementQueue::start().unwrap();
+        let (events, received) = mpsc::channel();
+        let (first_entered, first_waiting) = mpsc::channel();
+        let (urgent_entered, urgent_waiting) = mpsc::channel();
+        let first_gate = Arc::new(ReleaseGate::default());
+        let urgent_gate = Arc::new(ReleaseGate::default());
+        let _release_first = ReleaseOnDrop(first_gate.clone());
+        let _release_urgent = ReleaseOnDrop(urgent_gate.clone());
+        let (first, first_pins) = watched(
+            1,
+            &events,
+            Some(first_gate.clone()),
+            Some(first_entered),
+            None,
+        );
+        queue.push(first).unwrap();
+        first_waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        let (second, second_pins) = watched(2, &events, None, None, None);
+        let (third, third_pins) = watched(3, &events, None, None, None);
+        let (pending, pending_pins) = watched(4, &events, None, None, None);
+        queue.push(second).unwrap();
+        queue.push(third).unwrap();
+        queue.push(pending).unwrap();
+        let (urgent, urgent_pins) = watched(
+            5,
+            &events,
+            Some(urgent_gate.clone()),
+            Some(urgent_entered),
+            Some(queue.tail.clone()),
+        );
+        let _outcome = queue.dispose_query(urgent);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        first_gate.release();
+        urgent_waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        let first_event = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!(first_event.tag, 1);
+        let worker_thread = first_event.thread;
+        assert_ne!(worker_thread, owner_thread);
+        // While urgent 5 is dropping, FIFO still has exactly its two payloads.
+        // A worker that dequeued asset 2 before taking urgent would leave a free slot.
+        assert!(matches!(
+            queue.sender.as_ref().unwrap().try_send(Default::default()),
+            Err(mpsc::TrySendError::Full(_))
+        ));
+        assert!(second_pins.live() && third_pins.live() && pending_pins.live());
+        let (next_urgent, next_pins) = watched(6, &events, None, None, Some(queue.tail.clone()));
+        let _outcome = queue.dispose_query(next_urgent);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::QueuedUrgent);
+        assert!(next_pins.live() && queue.tail.lock().urgent_query.is_some());
+        // 2 FIFO + 1 pending + 1 urgent 6 + only active drop 5 = five bundles.
+        let (overflow, overflow_pins) = watched(7, &events, None, None, Some(queue.tail.clone()));
+        let _outcome = queue.dispose_query(overflow);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        assert_eq!(_outcome, QueryRetirementDisposition::InlineUrgentFull);
+        let fallback = received.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_eq!((fallback.tag, fallback.thread), (7, owner_thread));
+        assert!(overflow_pins.released());
+        let (closed, closed_rx) = mpsc::channel();
+        let dropper = std::thread::spawn(move || {
+            drop(queue);
+            let _ = closed.send(());
+        });
+        closed_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+        dropper.join().unwrap();
+        urgent_gate.release();
+        let events = (0..5)
+            .map(|_| received.recv_timeout(Duration::from_secs(3)).unwrap())
+            .collect::<Vec<_>>();
+        // Even though urgent 6 was refilled during urgent 5, FIFO asset 2
+        // makes progress before the worker takes the next urgent payload.
+        assert_eq!(
+            events.iter().map(|event| event.tag).collect::<Vec<_>>(),
+            [5, 2, 6, 3, 4]
+        );
+        assert!(events.iter().all(|event| event.thread == worker_thread));
+        assert!(
+            first_pins.released()
+                && second_pins.released()
+                && third_pins.released()
+                && pending_pins.released()
+                && urgent_pins.released()
+                && next_pins.released()
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod source_placement_metadata_tests {
+    use super::*;
+
+    fn bits(t: menilla_assets::environment_data::SourceTransform) -> ([u32; 3], [u32; 4], [u32; 3]) {
+        (t.translation.map(f32::to_bits), t.rotation.map(f32::to_bits), t.scale.map(f32::to_bits))
+    }
+
+    #[test]
+    #[ignore = "requires installed read-only MYTH_WOW_DATA and headless world; actual shared-tile placement lifetime"]
+    fn installed_source_srt_survives_scene_edits_and_shared_tile_retirement() {
+        let data = std::env::var_os("MYTH_WOW_DATA").map(std::path::PathBuf::from)
+            .or_else(benilla_formats::wow_data).expect("installed read-only Data");
+        let mut engine = Engine::default();
+        pollster::block_on(engine.init_headless(16, 16, None)).unwrap();
+        let mut view = WorldView::load_client_at(&mut engine, crate::ViewOptions { data, ..Default::default() }, 123.25).unwrap();
+        // Use a real MDDF unique-id with actual references in at least two resident tiles.
+        let (identity, root, referrers, original_holders) = view.placements.iter()
+            .filter(|(id, _)| !id.0)
+            .find_map(|(&id, placement)| {
+                let refs: Vec<_> = view.tiles.iter().filter_map(|(&location, tile)| {
+                    let count = tile.objects.iter().filter(|&&object| object == id).count();
+                    (count > 0).then_some((location, count))
+                }).collect();
+                (refs.len() >= 2 && refs.iter().map(|(_, n)| n).sum::<usize>() == placement.holders)
+                    .then_some((id, placement.root, refs, placement.holders))
+            }).expect("the installed fixture must contain an actual cross-tile MDDF holder");
+        let saved = view.source_placement_transform(identity).expect("published source SRT");
+        // Compare against original MDDF records, rather than reconstructing authority from Scene.
+        let map = view.options.map.clone();
+        let mut source_record_matches = false;
+        for &(location, _) in &referrers {
+            let tile = benilla_formats::load_tile_mesh(&mut view.chain, &map, location.0, location.1).unwrap();
+            for d in tile.doodads.iter().filter(|d| d.unique_id == identity.1) {
+                let actual = menilla_assets::environment_extract::source_transform(d.position, d.rotation, d.scale);
+                source_record_matches |= bits(actual) == bits(saved);
+            }
+        }
+        assert!(source_record_matches, "the frozen SRT must equal an actual MDDF source record");
+        let wmo_namespace = view.placements.get(&(true, identity.1)).map(|p| bits(p.source_transform));
+        assert_eq!(view.source_placement_transform((true, identity.1)).map(bits), wmo_namespace,
+            "the same numeric MODF ID must not alias the MDDF namespace");
+        {
+            let scene = engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+            scene.edit_node(root).set_position(10., 20., 30.)
+                .set_rotation(Quat::from_rotation_y(0.7)).set_scale(0.25);
+        }
+        assert_eq!(view.source_placement_transform(identity).map(bits), Some(bits(saved)),
+            "a live scene transform edit must not rewrite the original input");
+        // Exercise the actual duplicate-holder early return with different candidate SRT.
+        // Complete its reference in the existing tile list, as placement_complete does.
+        let path = view.placements[&identity].model_keys[0].clone();
+        assert!(view.begin_placement(&mut engine, false, identity.1, &path,
+            [101., 202., 303.], [1., 2., 3.], 2., 0, 0).unwrap().is_none());
+        view.tiles.get_mut(&referrers[0].0).unwrap().objects.push(identity);
+        assert_eq!(view.placements[&identity].holders, original_holders + 1);
+        assert_eq!(view.source_placement_transform(identity).map(bits), Some(bits(saved)),
+            "another holder of one unique-id must preserve first-published source authority");
+        assert_eq!(view.source_placement_transform((true, identity.1)).map(bits), wmo_namespace);
+        let mut stream = ClientWorldStream::new(&view);
+        let mut remaining = original_holders + 1;
+        for (index, &(location, references)) in referrers.iter().enumerate() {
+            stream.begin_release(&mut view, location);
+            let mut steps = 0;
+            while stream.releasing.is_some() || stream.root_release.is_some() {
+                steps += 1;
+                assert!(steps < 100_000, "actual tile retirement must finish");
+                if let Some(release) = stream.root_release.as_mut() {
+                    let scene = engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+                    if release.advance(scene).0 { stream.root_release = None; }
+                } else {
+                    stream.release_placement(&mut view).unwrap();
+                }
+            }
+            remaining -= references + usize::from(index == 0);
+            if remaining > 0 {
+                assert_eq!(view.placements[&identity].holders, remaining);
+                assert_eq!(view.source_placement_transform(identity).map(bits), Some(bits(saved)));
+                assert!(engine.scene_manager.get_scene(view.scene_handle).unwrap().node(root).is_some(),
+                    "a shared source/root must remain until its last actual tile holder");
+            } else {
+                assert!(!view.placements.contains_key(&identity));
+                assert!(view.source_placement_transform(identity).is_none());
+                assert!(engine.scene_manager.get_scene(view.scene_handle).unwrap().node(root).is_none());
+            }
+        }
+        assert_eq!(remaining, 0);
+        drop(stream);
+        view.unload(&mut engine);
+    }
+}

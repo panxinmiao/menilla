@@ -2,8 +2,8 @@
 //! and ribbons keep their existing far/near passes; this is not cross-kind FX
 //! interleaving. Each view computes its own distances without changing clocks.
 use super::source_zfill::DepthPrimes;
-use benilla_formats::{transparent_cmp, BatchOrder, TransparentElement};
-use menilla_assets::source_order_metadata::{metadata_revision, Batch, Bindings};
+use benilla_formats::{BatchOrder, TransparentElement, transparent_cmp};
+use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
     prelude::*,
     renderer::{
@@ -12,11 +12,43 @@ use myth::{
     },
     scene::NodeVisibilityCursor,
 };
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use smallvec::SmallVec;
+use std::time::Duration;
 use web_time::Instant;
+
+/// One prepare call's observations, never an invalidation authority or a clock.
+/// Mask bits: cold=1, scene=2, structure=4, access=8, metadata=16, length=32.
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
+pub struct SourceOrderCollectDiagnostics {
+    pub revision_check_ns: u64,
+    pub catalog_rebuild_ns: u64,
+    pub leaf_visibility_ns: u64,
+    pub catalog_rebuilds: u32,
+    pub invalidation_mask: u8,
+    pub previous_revision: Option<(u32, u64, u64, u64, usize)>,
+    pub current_revision: (u32, u64, u64, u64, usize),
+    pub behaviors_scanned: usize,
+    pub bindings_scanned: usize,
+    pub batches_scanned: usize,
+    pub visibility_catalog_reset: bool,
+    pub visibility_frontier_invalid: bool,
+    pub visibility_full_scan: bool,
+    pub visibility_rows_scanned: usize,
+    pub visibility_events_scanned: usize,
+    pub visibility_rows_updated: usize,
+}
+#[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+impl SourceOrderCollectDiagnostics {
+    pub fn stages_ns(self) -> [(&'static str, u64); 3] {
+        [
+            ("source_order_revision_check", self.revision_check_ns),
+            ("source_order_catalog_rebuild", self.catalog_rebuild_ns),
+            ("source_order_leaf_visibility", self.leaf_visibility_ns),
+        ]
+    }
+}
 
 #[derive(Default)]
 pub struct SourceOrder {
@@ -25,12 +57,14 @@ pub struct SourceOrder {
     last: Vec<(NodeHandle, bool)>,
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
     catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
-    catalog_rows: HashMap<NodeHandle, Vec<usize>>,
+    catalog_rows: HashMap<NodeHandle, SmallVec<[usize; 1]>>,
     leaf_visibility_cursor: Option<NodeVisibilityCursor>,
     leaf_visibility: Vec<bool>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
     phase_times: [Duration; 5],
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    collect_diagnostics: SourceOrderCollectDiagnostics,
 }
 #[derive(Clone, Copy)]
 struct RootFacts {
@@ -61,6 +95,10 @@ impl Key {
     }
 }
 impl SourceOrder {
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    pub fn collect_diagnostics(&self) -> SourceOrderCollectDiagnostics {
+        self.collect_diagnostics
+    }
     pub fn timings(&self) -> Option<[(&'static str, Duration); 5]> {
         profile_order().then_some([
             ("source_order_collect", self.phase_times[0]),
@@ -89,6 +127,12 @@ impl SourceOrder {
         self.phase_times = [Duration::ZERO; 5];
         self.last.clear();
         let mut probe = profile_order().then(Instant::now);
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let revision_started = Instant::now();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.collect_diagnostics = SourceOrderCollectDiagnostics::default();
+        }
         // Cache only source-sort metadata, like the upstream Changed<M2SortLink>
         // extraction. Physical admission and every current draw/key stay live.
         let revision = (
@@ -98,7 +142,29 @@ impl SourceOrder {
             metadata_revision(),
             scene.behavior_instances().len(),
         );
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            let invalidation_mask = self.catalog_revision.map_or(1, |old| {
+                u8::from(old.0 != revision.0) * 2
+                    | u8::from(old.1 != revision.1) * 4
+                    | u8::from(old.2 != revision.2) * 8
+                    | u8::from(old.3 != revision.3) * 16
+                    | u8::from(old.4 != revision.4) * 32
+            });
+            self.collect_diagnostics.previous_revision = self.catalog_revision;
+            self.collect_diagnostics.current_revision = revision;
+            self.collect_diagnostics.invalidation_mask = invalidation_mask;
+            self.collect_diagnostics.revision_check_ns =
+                revision_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let rebuild_started = Instant::now();
         if self.catalog_revision != Some(revision) {
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.collect_diagnostics.catalog_rebuilds = 1;
+                self.collect_diagnostics.behaviors_scanned = revision.4;
+            }
             self.leaf_visibility_cursor = None;
             self.catalog.clear();
             self.catalog_rows.clear();
@@ -108,6 +174,11 @@ impl SourceOrder {
                 .behavior_instances()
                 .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
             {
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    self.collect_diagnostics.bindings_scanned += 1;
+                    self.collect_diagnostics.batches_scanned += source.batches().len();
+                }
                 let root = source.root();
                 let no_fill = self.no_depth_fill || source.no_depth_fill();
                 if no_fill {
@@ -133,8 +204,23 @@ impl SourceOrder {
             // can only make the next prepare rebuild conservatively.
             self.catalog_revision = Some(revision);
         }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        if self.collect_diagnostics.catalog_rebuilds != 0 {
+            self.collect_diagnostics.catalog_rebuild_ns =
+                rebuild_started.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let visibility_started = Instant::now();
         if !self.no_depth_fill {
             self.refresh_leaf_visibility(scene);
+        }
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.collect_diagnostics.leaf_visibility_ns = visibility_started
+                .elapsed()
+                .as_nanos()
+                .min(u64::MAX as u128)
+                as u64;
         }
         // DepthPrimes owns live leaf admission and retires old twins even
         // when the catalog is empty or depth fill is disabled.
@@ -158,6 +244,11 @@ impl SourceOrder {
     /// Skip only physically hidden or missing leaves before depth-prime admission.
     /// Mesh/material state and every surviving leaf remain live checks in sync.
     fn refresh_leaf_visibility(&mut self, scene: &Scene) {
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.collect_diagnostics.visibility_catalog_reset =
+                self.leaf_visibility_cursor.is_none();
+        }
         let frontier = self
             .leaf_visibility_cursor
             .map(|previous| scene.node_visibility_changes_since(previous));
@@ -168,6 +259,14 @@ impl SourceOrder {
             .as_ref()
             .is_none_or(|changes| changes.full_scan_needed)
         {
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.collect_diagnostics.visibility_frontier_invalid = frontier
+                    .as_ref()
+                    .is_some_and(|changes| changes.full_scan_needed);
+                self.collect_diagnostics.visibility_full_scan = true;
+                self.collect_diagnostics.visibility_rows_scanned = self.catalog.len();
+            }
             self.leaf_visibility.clear();
             self.leaf_visibility.extend(
                 self.catalog
@@ -176,7 +275,15 @@ impl SourceOrder {
             );
         } else if let Some(changes) = &frontier {
             for node in changes.changed_nodes() {
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                {
+                    self.collect_diagnostics.visibility_events_scanned += 1;
+                }
                 if let Some(rows) = self.catalog_rows.get(&node) {
+                    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                    {
+                        self.collect_diagnostics.visibility_rows_updated += rows.len();
+                    }
                     let visible = scene.node(node).is_some_and(|node| node.visible);
                     for &row in rows {
                         self.leaf_visibility[row] = visible;
@@ -270,16 +377,12 @@ impl SourceOrder {
         let view = camera_world.inverse();
         let squared = |p: Vec3| {
             let d = p.distance_squared(eye);
-            if d.is_nan() {
-                0.
-            } else {
-                d
-            }
+            if d.is_nan() { 0. } else { d }
         };
         let mut keys = Vec::new();
         // Only this view shares a root's resolved key. Duplicate bindings can
         // give the same root different parents, so both are part of the key.
-        let mut roots = HashMap::new();
+        let mut roots = HashMap::default();
         for &row in rows {
             let (root, parent, batch) = self.catalog[row];
             if !(scene.node(batch.node).is_some_and(|node| node.visible)
@@ -395,11 +498,19 @@ impl SourceOrder {
 }
 
 fn profile_order() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var("MENILLA_PROFILE").as_deref() == Ok("1")
-            || std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1")
-    })
+    // These five coarse intervals do not enable per-binding model profiling.
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    {
+        return true;
+    }
+    #[cfg(not(any(feature = "test-support", feature = "rdg-profile")))]
+    {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| {
+            std::env::var("MENILLA_PROFILE").as_deref() == Ok("1")
+                || std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1")
+        })
+    }
 }
 fn record_phase(probe: &mut Option<Instant>, elapsed: &mut Duration) {
     if let Some(started) = probe {

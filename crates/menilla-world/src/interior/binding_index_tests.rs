@@ -74,6 +74,8 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert!(!rooms.binding(roots[2]).unwrap().entity);
     // Removing an earlier root compacts the Vec. Subsequent targeted writes
     // must still reach the middle/tail rather than their former numeric slot.
+    let stale_parts: BTreeSet<_> = rooms.binding(roots[0]).unwrap()
+        .parts.iter().map(|part| part.node).collect();
     scene.remove_node(roots[0]);
     retain_bindings(
         &mut rooms.bindings,
@@ -115,6 +117,12 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert!(rooms.binding(roots[0]).is_none());
     assert!(!rooms.binding(replacement).unwrap().entity);
     assert_eq!(rooms.binding(replacement).unwrap().body_alpha, None);
+    // Retired handles from the removed generation cannot clear/write the
+    // fresh binding, even when its allocator slot is reused.
+    rooms.set_actor_despawn_alphas(&[(roots[0], 0.2, &stale_parts)], &BTreeMap::new());
+    let fresh = rooms.binding(replacement).unwrap();
+    assert_eq!(fresh.despawn_alpha, None);
+    assert!(fresh.despawn_nodes.is_empty());
     assert_eq!(
         rooms.bindings.iter().map(|b| b.root).collect::<Vec<_>>(),
         [roots[1], roots[2], replacement]

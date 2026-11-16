@@ -1,13 +1,15 @@
 //! Resident static colliders and the separately invalidated canonical GO overlay.
-use crate::runtime::camera::collision::CollisionWorld;
-use menilla_movement::{BodyGeometry, BodyShape, BodyWorld};
-use myth::prelude::Vec3;
+use crate::runtime::camera::collision::{CollisionWorld, PreparedGoCameraPiece};
+use menilla_movement::{BodyGeometry, BodyShape, BodyWorld, collision::PreparedBodyShape};
+use myth::prelude::{Affine3A, NodeHandle, Vec3};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClientCollisionStats {
     pub static_body_builds: u64,
     pub dynamic_builds: u64,
+    pub go_camera_piece_builds: u64,
+    pub go_camera_piece_reuses: u64,
     pub static_camera_builds: u64,
     pub go_creates: u64,
     pub go_moves: u64,
@@ -23,17 +25,30 @@ pub struct ClientCollisionStats {
 }
 pub(super) struct StaticBody {
     pub geometry: BodyGeometry,
-    pub ground: Vec<[Vec3; 3]>,
+    pub ground: Arc<Vec<[Vec3; 3]>>,
     pub world: Arc<BodyWorld>,
     pub ground_query: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
 }
 #[derive(Default)]
 pub(super) struct DynamicBodies {
     pub revision: u64,
-    pub shapes: Vec<BodyShape>,
-    pub ground: Vec<[Vec3; 3]>,
-    pub camera: Vec<[Vec3; 3]>,
-    pub body: Vec<[Vec3; 3]>,
+    pub ground: Arc<Vec<[Vec3; 3]>>,
+    pub records: Vec<GoCollisionRecord>,
+}
+#[derive(PartialEq)]
+pub(super) struct GoCollisionKey {
+    pub guid: u64,
+    pub entity: NodeHandle,
+    pub root: NodeHandle,
+    pub model: String,
+    pub world: Affine3A,
+}
+pub(super) struct GoCollisionRecord {
+    pub key: GoCollisionKey,
+    pub shape: Option<BodyShape>,
+    pub ground: Arc<Vec<[Vec3; 3]>>,
+    pub camera: Arc<PreparedGoCameraPiece>,
+    pub body_pin: Option<PreparedBodyShape>,
 }
 #[derive(Default)]
 pub(crate) struct ClientCollisionCache {
@@ -51,7 +66,13 @@ impl ClientCollisionCache {
             self.epoch = epoch;
             self.body = None;
             self.camera = None;
-            self.dynamic = DynamicBodies::default();
+            // Static replacement invalidates the assembled overlay, not the
+            // unchanged GO owners. The next revision still checks every
+            // canonical key before reusing its prepared shape and body pin.
+            self.dynamic = DynamicBodies {
+                records: std::mem::take(&mut self.dynamic.records),
+                ..Default::default()
+            };
             self.prepared = None;
         }
     }

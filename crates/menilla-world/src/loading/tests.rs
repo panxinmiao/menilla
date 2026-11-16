@@ -128,54 +128,101 @@ pub(super) struct Payload {
 }
 impl Payload {
     pub(super) fn first_deferred_probe_path(&self) -> Option<String> {
-        self.nodes.iter().enumerate().find_map(|(i,node)| {
+        self.nodes.iter().enumerate().find_map(|(i, node)| {
             let material = self.materials[node.4].source_lighting.as_ref()?;
             let pending = self.pending_lighting[i].as_ref()?;
-            (!node.2 && material.required_probe.is_none() && pending["interior"] == true
-                && pending["slot"].is_u64()).then(||node.0.clone())
+            (!node.2
+                && material.required_probe.is_none()
+                && pending["interior"] == true
+                && pending["slot"].is_u64())
+            .then(|| node.0.clone())
         })
     }
     pub(super) fn assert_first_probe_admission(&self, previous: &Self, path: &str) {
-        let index = self.nodes.iter().position(|n|n.0 == path).unwrap();
-        let old_index = previous.nodes.iter().position(|n|n.0 == path).unwrap();
+        let index = self.nodes.iter().position(|n| n.0 == path).unwrap();
+        let old_index = previous.nodes.iter().position(|n| n.0 == path).unwrap();
         let node = &self.nodes[index];
-        let old = previous.materials[previous.nodes[old_index].4].source_lighting.as_ref().unwrap();
+        let old = previous.materials[previous.nodes[old_index].4]
+            .source_lighting
+            .as_ref()
+            .unwrap();
         let current = self.materials[node.4].source_lighting.as_ref().unwrap();
         let pending = self.pending_lighting[index].as_ref().unwrap();
-        assert!(old.required_probe.is_none(), "the observed fixture candidate starts with deferred exterior uniforms");
-        assert!(node.2 && self.mesh_visible[index] && pending["visible"] == true,
-            "the actual deferred candidate must be newly visible before its first draw: {path}");
-        assert_eq!(current.required_probe.map(u64::from), pending["slot"].as_u64());
+        assert!(
+            old.required_probe.is_none(),
+            "the observed fixture candidate starts with deferred exterior uniforms"
+        );
+        assert!(
+            node.2 && self.mesh_visible[index] && pending["visible"] == true,
+            "the actual deferred candidate must be newly visible before its first draw: {path}"
+        );
+        assert_eq!(
+            current.required_probe.map(u64::from),
+            pending["slot"].as_u64()
+        );
         assert!(current.required_probe.is_some() && current.bound_to_world);
-        assert_eq!(serde_json::json!(current.probe_words), pending["probe_words"]);
-        assert_eq!(f32::from_bits(current.flags[2]) > 0.5, pending["interior"].as_bool().unwrap());
-        assert_eq!(current.sun[0], (pending["shade"].as_f64().unwrap() as f32).to_bits());
-        assert_eq!(current.tag & 0x4000_0000 != 0, pending["fog"].as_bool().unwrap());
+        assert_eq!(
+            serde_json::json!(current.probe_words),
+            pending["probe_words"]
+        );
+        assert_eq!(
+            f32::from_bits(current.flags[2]) > 0.5,
+            pending["interior"].as_bool().unwrap()
+        );
+        assert_eq!(
+            current.sun[0],
+            (pending["shade"].as_f64().unwrap() as f32).to_bits()
+        );
+        assert_eq!(
+            current.tag & 0x4000_0000 != 0,
+            pending["fog"].as_bool().unwrap()
+        );
         {
-            let animation = self.pending_animation[index].as_ref()
+            let animation = self.pending_animation[index]
+                .as_ref()
                 .expect("first admission must observe its real instance material-clock producer");
-            for (key, ranges) in [("uv0",vec![48..56]),("uv0_affine",vec![64..80]),
-                ("uv1",vec![80..88]),("uv1_affine",vec![96..112]),("tint",vec![16..28])] {
-                let words = ranges.into_iter().flat_map(|range|
-                    self.materials[node.4].uniforms[range].chunks_exact(4).map(|v|
-                        u32::from_le_bytes(v.try_into().unwrap())).collect::<Vec<_>>()).collect::<Vec<_>>();
-                assert_eq!(words, animation[key].as_array().unwrap().iter().map(|v|
-                    (v.as_f64().unwrap() as f32).to_bits()).collect::<Vec<_>>(),
-                    "the admitted material clock must publish {key} before the first draw");
+            for (key, ranges) in [
+                ("uv0", vec![48..56]),
+                ("uv0_affine", vec![64..80]),
+                ("uv1", vec![80..88]),
+                ("uv1_affine", vec![96..112]),
+                ("tint", vec![16..28]),
+            ] {
+                let words = ranges
+                    .into_iter()
+                    .flat_map(|range| {
+                        self.materials[node.4].uniforms[range]
+                            .chunks_exact(4)
+                            .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(
+                    words,
+                    animation[key]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| (v.as_f64().unwrap() as f32).to_bits())
+                        .collect::<Vec<_>>(),
+                    "the admitted material clock must publish {key} before the first draw"
+                );
             }
         }
     }
     pub(super) fn lighting_differs_at(&self, other: &Self, path: &str) -> bool {
-        let index = self.nodes.iter().position(|n|n.0 == path).unwrap();
-        let other_index = other.nodes.iter().position(|n|n.0 == path).unwrap();
-        self.materials[self.nodes[index].4].source_lighting != other.materials[other.nodes[other_index].4].source_lighting
+        let index = self.nodes.iter().position(|n| n.0 == path).unwrap();
+        let other_index = other.nodes.iter().position(|n| n.0 == path).unwrap();
+        self.materials[self.nodes[index].4].source_lighting
+            != other.materials[other.nodes[other_index].4].source_lighting
     }
     fn canonical_pending(value: &Option<serde_json::Value>) -> Option<serde_json::Value> {
         value.clone().map(|mut value| {
             let object = value.as_object_mut().unwrap();
             object.remove("slot"); // An address, resolved into these exact bound-buffer rows.
             if object.get("probe_words").is_some_and(|v| !v.is_null())
-                || object.get("is_wmo") == Some(&serde_json::Value::Bool(true)) {
+                || object.get("is_wmo") == Some(&serde_json::Value::Bool(true))
+            {
                 object.remove("shade_byte"); // Not consumed by Bake or the WMO light program.
             }
             value
@@ -184,48 +231,93 @@ impl Payload {
     /// Compare consumers of a frame while retaining the complete raw snapshots
     /// for diagnostics. Hidden publication history is not a rendered value.
     pub(super) fn assert_effective_shader_eq(&self, other: &Self) -> serde_json::Value {
-        assert!(self.nodes == other.nodes && self.mesh_visible == other.mesh_visible,
-            "source node transforms, references or visibility differ");
-        assert!(self.geometries == other.geometries && self.textures == other.textures
-            && self.images == other.images, "complete source geometry/texture/image payload differs");
+        assert!(
+            self.nodes == other.nodes && self.mesh_visible == other.mesh_visible,
+            "source node transforms, references or visibility differ"
+        );
+        assert!(
+            self.geometries == other.geometries
+                && self.textures == other.textures
+                && self.images == other.images,
+            "complete source geometry/texture/image payload differs"
+        );
         assert_eq!(self.materials.len(), other.materials.len());
-        assert_eq!(self.material_visible_anywhere, other.material_visible_anywhere,
-            "a shared material has different visibility outside the observed roots");
-        assert_eq!(self.pending_animation, other.pending_animation,
-            "registered material channels, canonical clocks or next-drawn samples differ");
+        assert_eq!(
+            self.material_visible_anywhere, other.material_visible_anywhere,
+            "a shared material has different visibility outside the observed roots"
+        );
+        assert_eq!(
+            self.pending_animation, other.pending_animation,
+            "registered material channels, canonical clocks or next-drawn samples differ"
+        );
         assert_eq!(self.pending_lighting.len(), other.pending_lighting.len());
-        for (index, (a,b)) in self.pending_lighting.iter().zip(&other.pending_lighting).enumerate() {
-            assert_eq!(Self::canonical_pending(a), Self::canonical_pending(b),
-                "pending light law, fog, shadow or actual seven-row probe differs at {}", self.nodes[index].0);
+        for (index, (a, b)) in self
+            .pending_lighting
+            .iter()
+            .zip(&other.pending_lighting)
+            .enumerate()
+        {
+            assert_eq!(
+                Self::canonical_pending(a),
+                Self::canonical_pending(b),
+                "pending light law, fog, shadow or actual seven-row probe differs at {}",
+                self.nodes[index].0
+            );
         }
-        let (mut raw_changes, mut deferred, mut wmo_unused, mut visible_exact) = (0usize,0usize,0usize,0usize);
-        for (index,(a,b)) in self.materials.iter().zip(&other.materials).enumerate() {
+        let (mut raw_changes, mut deferred, mut wmo_unused, mut visible_exact) =
+            (0usize, 0usize, 0usize, 0usize);
+        for (index, (a, b)) in self.materials.iter().zip(&other.materials).enumerate() {
             let all_hidden = !self.material_visible_anywhere[index];
             visible_exact += usize::from(!all_hidden);
-            if a == b { continue; }
+            if a == b {
+                continue;
+            }
             raw_changes += 1;
-            if !(a.shader == b.shader && a.settings == b.settings && a.pipeline == b.pipeline
-                && a.textures == b.textures && a.uniforms.len() == b.uniforms.len()) {
-                let refs = |payload: &Self| payload.nodes.iter().enumerate()
+            if !(a.shader == b.shader
+                && a.settings == b.settings
+                && a.pipeline == b.pipeline
+                && a.textures == b.textures
+                && a.uniforms.len() == b.uniforms.len())
+            {
+                let refs = |payload: &Self| {
+                    payload.nodes.iter().enumerate()
                     .filter(|(_,node)|node.4 == index).map(|(i,node)|serde_json::json!({
                         "path":node.0,"node_visible":node.2,"mesh_visible":payload.mesh_visible[i],
                         "pending_light":payload.pending_lighting[i],"producer":payload.pending_animation[i]}))
-                    .collect::<Vec<_>>();
-                let alpha = |uniforms: &[u8]| f32::from_le_bytes(uniforms[124..128].try_into().unwrap());
-                eprintln!("[stream-material-consumer-difference] {}", serde_json::json!({
+                    .collect::<Vec<_>>()
+                };
+                let alpha =
+                    |uniforms: &[u8]| f32::from_le_bytes(uniforms[124..128].try_into().unwrap());
+                eprintln!(
+                    "[stream-material-consumer-difference] {}",
+                    serde_json::json!({
                     "material":index,"all_references_hidden":all_hidden,
                     "shader":[a.shader,b.shader],"settings":[a.settings,b.settings],
                     "pipeline":[a.pipeline,b.pipeline],"textures":[a.textures,b.textures],
                     "current_alpha":[alpha(&a.uniforms),alpha(&b.uniforms)],
-                    "expected_references":refs(self),"actual_references":refs(other)}));
+                    "expected_references":refs(self),"actual_references":refs(other)})
+                );
             }
-            assert!(a.shader == b.shader && a.settings == b.settings && a.pipeline == b.pipeline
-                && a.textures == b.textures && a.uniforms.len() == b.uniforms.len(),
-                "material shader/pipeline/sampler references differ at {index}");
-            let (sa,sb) = (a.source_lighting.as_ref().expect("changed non-source material"),
-                b.source_lighting.as_ref().expect("changed non-source material"));
-            assert!(sa.enabled == sb.enabled && sa.bound_to_world && sb.bound_to_world,
-                "source availability or actual world buffer owner differs at {index}");
+            assert!(
+                a.shader == b.shader
+                    && a.settings == b.settings
+                    && a.pipeline == b.pipeline
+                    && a.textures == b.textures
+                    && a.uniforms.len() == b.uniforms.len(),
+                "material shader/pipeline/sampler references differ at {index}"
+            );
+            let (sa, sb) = (
+                a.source_lighting
+                    .as_ref()
+                    .expect("changed non-source material"),
+                b.source_lighting
+                    .as_ref()
+                    .expect("changed non-source material"),
+            );
+            assert!(
+                sa.enabled == sb.enabled && sa.bound_to_world && sb.bound_to_world,
+                "source availability or actual world buffer owner differs at {index}"
+            );
             let is_wmo = f32::from_bits(sa.flags[0]) > 0.5;
             assert_eq!(is_wmo, f32::from_bits(sb.flags[0]) > 0.5);
             let unused_wmo = is_wmo && sa.required_probe.is_none() && sb.required_probe.is_none();
@@ -234,33 +326,71 @@ impl Payload {
                 // Every mesh sharing this material is hidden in both snapshots
                 // (nodes and mesh visibility above are exact). All references
                 // must carry a matching pending law and a held probe owner.
-                for (i,_) in self.nodes.iter().enumerate().filter(|(_,n)|n.4 == index) {
-                    assert!(self.pending_lighting[i].is_some() && other.pending_lighting[i].is_some(),
-                        "hidden source material has no canonical pending publisher at {index}");
+                for (i, _) in self.nodes.iter().enumerate().filter(|(_, n)| n.4 == index) {
+                    assert!(
+                        self.pending_lighting[i].is_some() && other.pending_lighting[i].is_some(),
+                        "hidden source material has no canonical pending publisher at {index}"
+                    );
                 }
                 deferred += 1;
             } else {
-                assert!(sa.flags == sb.flags && sa.sun == sb.sun
-                    && sa.required_probe == sb.required_probe && sa.probe_words == sb.probe_words,
-                    "visible source classification or actual selected probe differs at {index}");
+                assert!(
+                    sa.flags == sb.flags
+                        && sa.sun == sb.sun
+                        && sa.required_probe == sb.required_probe
+                        && sa.probe_words == sb.probe_words,
+                    "visible source classification or actual selected probe differs at {index}"
+                );
             }
             // The WMO shader returns before consuming shade/probe bits6..18.
             // A hidden M2 defers only the publisher's interior/sun/tag lighting
             // fields; its canonical gate/fog/shadow/probe were compared above.
-            let tag_bits = if unused_wmo { 0x0007_ffc0 } else if hidden_light { 0x4007_ffc0 } else { 0 };
-            assert_eq!((sa.tag ^ sb.tag) & !tag_bits, 0,
-                "consumed source tag bits differ at {index}");
-            for (offset,(a,b)) in a.uniforms.iter().zip(&b.uniforms).enumerate() {
-                if (256..260).contains(&offset) { continue; } // Exact preserved tag bits checked above.
-                if hidden_light && ((168..172).contains(&offset) || (176..180).contains(&offset)) { continue; }
+            let tag_bits = if unused_wmo {
+                0x0007_ffc0
+            } else if hidden_light {
+                0x4007_ffc0
+            } else {
+                0
+            };
+            assert_eq!(
+                (sa.tag ^ sb.tag) & !tag_bits,
+                0,
+                "consumed source tag bits differ at {index}"
+            );
+            for (offset, (a, b)) in a.uniforms.iter().zip(&b.uniforms).enumerate() {
+                if (256..260).contains(&offset) {
+                    continue;
+                } // Exact preserved tag bits checked above.
+                if hidden_light && ((168..172).contains(&offset) || (176..180).contains(&offset)) {
+                    continue;
+                }
                 // Complete source visibility-deferred material channel groups;
                 // alpha/instance/highlight, tint.w and stage1 UV-set stay strict.
-                let channel = match offset { 48..=55 | 64..=79 => Some(0),
-                    80..=87 | 96..=111 => Some(1), 16..=27 => Some(2), _ => None };
-                if all_hidden && channel.is_some_and(|channel|self.nodes.iter().enumerate()
-                    .filter(|(_,n)|n.4 == index).all(|(i,_)|self.pending_animation[i].as_ref()
-                        .is_some_and(|v|v["enabled"] == true && v["deferred"][channel] == true))) { continue; }
-                assert_eq!(a,b,"published non-deferred uniform differs at material{index} offset{offset}");
+                let channel = match offset {
+                    48..=55 | 64..=79 => Some(0),
+                    80..=87 | 96..=111 => Some(1),
+                    16..=27 => Some(2),
+                    _ => None,
+                };
+                if all_hidden
+                    && channel.is_some_and(|channel| {
+                        self.nodes
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, n)| n.4 == index)
+                            .all(|(i, _)| {
+                                self.pending_animation[i].as_ref().is_some_and(|v| {
+                                    v["enabled"] == true && v["deferred"][channel] == true
+                                })
+                            })
+                    })
+                {
+                    continue;
+                }
+                assert_eq!(
+                    a, b,
+                    "published non-deferred uniform differs at material{index} offset{offset}"
+                );
             }
             wmo_unused += usize::from(unused_wmo);
         }
@@ -382,21 +512,33 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
     let mut images = HashMap::new();
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
     let mut material_visible = HashMap::new();
-    for (node,value) in scene.nodes.iter() {
+    for (node, value) in scene.nodes.iter() {
         if let Some(mesh) = scene.mesh(node) {
-            *material_visible.entry(mesh.material).or_insert(false) |= value.visible && mesh.visible;
+            *material_visible.entry(mesh.material).or_insert(false) |=
+                value.visible && mesh.visible;
         }
     }
-    let pending_animation = crate::runtime::wow_material_animation::pending_material_animation(scene);
-    let pending_gate_snapshot: BTreeMap<String, serde_json::Value> = view.rooms
-        .publication_snapshot(scene, &engine.assets).as_array().unwrap().iter()
-        .flat_map(|binding|binding["parts"].as_array().unwrap().iter().map(|part| {
-            (part["node"].as_str().unwrap().to_owned(), serde_json::json!({
+    let pending_animation =
+        crate::runtime::wow_material_animation::pending_material_animation(scene);
+    let pending_gate_snapshot: BTreeMap<String, serde_json::Value> = view
+        .rooms
+        .publication_snapshot(scene, &engine.assets)
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|binding| {
+            binding["parts"].as_array().unwrap().iter().map(|part| {
+                (
+                    part["node"].as_str().unwrap().to_owned(),
+                    serde_json::json!({
                 "visible":part["gate"][0],"fog":part["gate"][1],
                 "interior":part["interior"],"slot":part["slot"],
                 "shade":part["shade"],"shade_byte":part["shade_byte"],
-                "alpha":part["alpha"],"body_alpha":part["body_alpha"],"authored":part["authored"]}))
-        })).collect();
+                "alpha":part["alpha"],"body_alpha":part["body_alpha"],"authored":part["authored"]}),
+                )
+            })
+        })
+        .collect();
     let mut roots = Vec::new();
     for (tile, t) in &view.tiles {
         roots.push((format!("terrain/{}/{}", tile.0, tile.1), t.root));
@@ -531,31 +673,49 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
                     let flags = surface.model_flags();
                     let sun = surface.sun_scale();
                     let tag = surface.source_tag();
-                    assert_eq!(u32::from_le_bytes(uniforms[256..260].try_into().unwrap()), tag,
-                        "surface uniform offset256 must be the typed source_tag");
-                    assert_eq!(u32::from_le_bytes(uniforms[168..172].try_into().unwrap()), flags.z.to_bits(),
-                        "deferred interior field must retain the typed uniform layout");
-                    assert_eq!(u32::from_le_bytes(uniforms[176..180].try_into().unwrap()), sun.x.to_bits(),
-                        "deferred shade selector must retain the typed uniform layout");
+                    assert_eq!(
+                        u32::from_le_bytes(uniforms[256..260].try_into().unwrap()),
+                        tag,
+                        "surface uniform offset256 must be the typed source_tag"
+                    );
+                    assert_eq!(
+                        u32::from_le_bytes(uniforms[168..172].try_into().unwrap()),
+                        flags.z.to_bits(),
+                        "deferred interior field must retain the typed uniform layout"
+                    );
+                    assert_eq!(
+                        u32::from_le_bytes(uniforms[176..180].try_into().unwrap()),
+                        sun.x.to_bits(),
+                        "deferred shade selector must retain the typed uniform layout"
+                    );
                     // Exact model_surface_backend.wgsl probe-read condition.
                     let required_probe = ((flags.z > 0.5 && flags.x <= 0.5) || sun.x >= 1.5)
                         .then_some((tag >> 6) & 0x1fff);
                     let binding = surface.source_lighting_bindings();
-                    let bound_to_world = binding.is_some_and(|binding|
-                        Arc::ptr_eq(binding, &view.lights.bindings()));
-                    assert!(surface.source_enabled() == 0 || bound_to_world,
-                        "enabled world surface must retain its own world's actual light buffers");
-                    let probe_words = required_probe.and_then(|slot| binding.map(|binding| {
-                        let snapshot = binding.probes.snapshot();
-                        let begin = slot as usize * 7 * 16;
-                        snapshot.bytes()[begin..begin + 7 * 16].chunks_exact(4)
-                            .map(|word|u32::from_le_bytes(word.try_into().unwrap())).collect()
-                    }));
+                    let bound_to_world = binding
+                        .is_some_and(|binding| Arc::ptr_eq(binding, &view.lights.bindings()));
+                    assert!(
+                        surface.source_enabled() == 0 || bound_to_world,
+                        "enabled world surface must retain its own world's actual light buffers"
+                    );
+                    let probe_words = required_probe.and_then(|slot| {
+                        binding.map(|binding| {
+                            let snapshot = binding.probes.snapshot();
+                            let begin = slot as usize * 7 * 16;
+                            snapshot.bytes()[begin..begin + 7 * 16]
+                                .chunks_exact(4)
+                                .map(|word| u32::from_le_bytes(word.try_into().unwrap()))
+                                .collect()
+                        })
+                    });
                     SourceLightingPayload {
                         flags: flags.to_array().map(f32::to_bits),
-                        sun: sun.to_array().map(f32::to_bits), tag,
-                        enabled: surface.source_enabled() != 0, bound_to_world,
-                        required_probe, probe_words,
+                        sun: sun.to_array().map(f32::to_bits),
+                        tag,
+                        enabled: surface.source_enabled() != 0,
+                        bound_to_world,
+                        required_probe,
+                        probe_words,
                     }
                 });
             let slot = out.materials.len();
@@ -567,26 +727,38 @@ fn payload_kind(view: &WorldView, engine: &Engine, remaining: bool) -> Payload {
                 textures: refs,
                 source_lighting,
             });
-            out.material_visible_anywhere.push(*material_visible.get(&mesh.material).unwrap_or(&false));
+            out.material_visible_anywhere
+                .push(*material_visible.get(&mesh.material).unwrap_or(&false));
             slot
         });
-        out.pending_lighting.push(pending_gate_snapshot.get(&format!("{node:?}")).map(|gate| {
-            let mut gate = gate.clone();
-            let material = engine.assets.materials.get(mesh.material).unwrap();
-            let surface = material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>();
-            gate["is_wmo"] = serde_json::json!(surface.is_some_and(|s|s.model_flags().x > 0.5));
-            gate["probe_words"] = gate["slot"].as_u64().map(|slot| {
-                let binding = surface.unwrap().source_lighting_bindings().unwrap();
-                assert!(Arc::ptr_eq(binding, &view.lights.bindings()));
-                let snapshot = binding.probes.snapshot();
-                let begin = slot as usize * 7 * 16;
-                serde_json::json!(snapshot.bytes()[begin..begin+7*16].chunks_exact(4)
-                    .map(|b|u32::from_le_bytes(b.try_into().unwrap())).collect::<Vec<_>>())
-            }).unwrap_or(serde_json::Value::Null);
-            gate
-        }));
+        out.pending_lighting
+            .push(pending_gate_snapshot.get(&format!("{node:?}")).map(|gate| {
+                let mut gate = gate.clone();
+                let material = engine.assets.materials.get(mesh.material).unwrap();
+                let surface =
+                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>();
+                gate["is_wmo"] =
+                    serde_json::json!(surface.is_some_and(|s| s.model_flags().x > 0.5));
+                gate["probe_words"] = gate["slot"]
+                    .as_u64()
+                    .map(|slot| {
+                        let binding = surface.unwrap().source_lighting_bindings().unwrap();
+                        assert!(Arc::ptr_eq(binding, &view.lights.bindings()));
+                        let snapshot = binding.probes.snapshot();
+                        let begin = slot as usize * 7 * 16;
+                        serde_json::json!(
+                            snapshot.bytes()[begin..begin + 7 * 16]
+                                .chunks_exact(4)
+                                .map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                                .collect::<Vec<_>>()
+                        )
+                    })
+                    .unwrap_or(serde_json::Value::Null);
+                gate
+            }));
         out.mesh_visible.push(mesh.visible);
-        out.pending_animation.push(pending_animation.get(&node).cloned());
+        out.pending_animation
+            .push(pending_animation.get(&node).cloned());
         out.nodes.push((
             path,
             Mat4::from(scene.world_transform(node).unwrap())
@@ -664,11 +836,15 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
             })
             .collect::<Vec<_>>()
     };
-    let submitted =
-        |engine: &Engine| {
-            assert!(engine.renderer.latest_rdg_diagnostics().is_some_and(|d|d.queue_submitted()),
-            "parity requires this frame to reach the GPU rather than reusing a previous readback");
-        };
+    let submitted = |engine: &Engine| {
+        assert!(
+            engine
+                .renderer
+                .latest_rdg_diagnostics()
+                .is_some_and(|d| d.queue_submitted()),
+            "parity requires this frame to reach the GPU rather than reusing a previous readback"
+        );
+    };
     let ordinary = render(&mut view, &mut engine);
     submitted(&engine);
     let ordinary_control = render(&mut view, &mut engine);
@@ -719,6 +895,59 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     let before_replacements = before["gpu"]["replacement_frames"].as_u64().unwrap();
 
     view.static_world.set_enabled(true);
+    // Explicit loading work must prepare resident owners even when none can
+    // claim a color draw. Restore the real visibility before the pixel/PVS/
+    // collision comparison below; the prewarm itself never invents a cohort.
+    let prewarm_leaves: Vec<_> = {
+        let scene = engine.scene_manager.get_scene(scene_handle).unwrap();
+        eligible
+            .iter()
+            .flat_map(|r| &r.parts)
+            .map(|part| (part.node, scene.node(part.node).unwrap().visible))
+            .collect()
+    };
+    for &(leaf, _) in &prewarm_leaves {
+        engine
+            .scene_manager
+            .get_scene_mut(scene_handle)
+            .unwrap()
+            .edit_node(leaf)
+            .set_visible(false);
+    }
+    view.static_world.pass.request_resident_prewarm(1);
+    let prewarm_deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        render(&mut view, &mut engine);
+        submitted(&engine);
+        let status = view.static_world.pass.resident_prewarm_status();
+        if status.completed {
+            break;
+        }
+        assert!(
+            Instant::now() < prewarm_deadline,
+            "resident hidden GX prewarm did not complete: {status:?} {}",
+            view.static_world.stats()
+        );
+    }
+    let warmed = view.static_world.stats();
+    assert_eq!(
+        warmed["gpu"]["replacement_frames"].as_u64().unwrap(),
+        before_replacements,
+        "hidden prewarm must not encode replacement color draws"
+    );
+    assert!(
+        warmed["gpu"]["geometry_uploads"].as_u64().unwrap() > 0,
+        "the installed resident WMO fixture must warm actual GPU geometry"
+    );
+    view.static_world.pass.cancel_resident_prewarm();
+    for &(leaf, visible) in &prewarm_leaves {
+        engine
+            .scene_manager
+            .get_scene_mut(scene_handle)
+            .unwrap()
+            .edit_node(leaf)
+            .set_visible(visible);
+    }
     let deadline = Instant::now() + Duration::from_secs(180);
     let (retained, ready) = loop {
         // Only render composition advances the source admission quiet counter.
@@ -740,6 +969,12 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
             "retained WMO never encoded a real replacement: {stats}"
         );
     };
+    for counter in ["geometry_uploads", "texture_layer_copies", "pipeline_count"] {
+        assert_eq!(
+            ready["gpu"][counter], warmed["gpu"][counter],
+            "first real visible GX frame must reuse its hidden prewarm: {counter}"
+        );
+    }
     let retained_control = render(&mut view, &mut engine);
     submitted(&engine);
     // A color match must include actual WMO contribution, not an empty/fallback
@@ -1006,40 +1241,75 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     // render() above deliberately settles three draws. This episode inspects
     // the first submitted draw after a hidden same-handle image replacement.
     let render_once = |view: &mut WorldView, engine: &mut Engine| {
-        let previous = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+        let previous = engine
+            .renderer
+            .latest_rdg_diagnostics()
+            .map(|d| d.attempt_id());
         view.compose(engine).unwrap().0.render();
         let diagnostics = engine.renderer.latest_rdg_diagnostics().unwrap();
-        assert!(diagnostics.queue_submitted() && previous != Some(diagnostics.attempt_id()),
-            "the first re-entry must read a fresh submitted attempt");
+        assert!(
+            diagnostics.queue_submitted() && previous != Some(diagnostics.attempt_id()),
+            "the first re-entry must read a fresh submitted attempt"
+        );
         engine.renderer.readback_pixels().unwrap()
     };
-    let image_handles: std::collections::HashSet<_> = eligible.iter()
-        .flat_map(|region|region.parts.iter())
-        .filter(|part|part.state.drawn)
-        .filter_map(|part|part.item.texture)
-        .map(|texture|engine.assets.textures.get(texture).unwrap().image)
+    let image_handles: std::collections::HashSet<_> = eligible
+        .iter()
+        .flat_map(|region| region.parts.iter())
+        .filter(|part| part.state.drawn)
+        .filter_map(|part| part.item.texture)
+        .map(|texture| engine.assets.textures.get(texture).unwrap().image)
         .collect();
-    assert!(!image_handles.is_empty(), "the contributing WMO must have real texture images");
+    assert!(
+        !image_handles.is_empty(),
+        "the contributing WMO must have real texture images"
+    );
     let ordinary_before_image = render_once(&mut view, &mut engine);
-    let before_image_warmup = view.static_world.stats()["gpu"]["replacement_frames"].as_u64().unwrap();
+    let before_image_warmup = view.static_world.stats()["gpu"]["replacement_frames"]
+        .as_u64()
+        .unwrap();
     view.static_world.set_enabled(true);
     let deadline = Instant::now() + Duration::from_secs(180);
     loop {
         let pixels = render(&mut view, &mut engine);
         submitted(&engine);
-        if view.static_world.stats()["gpu"]["replacement_frames"].as_u64().unwrap() > before_image_warmup {
-            assert_eq!(pixels, ordinary_before_image, "the old image must first warm a real retained draw");
+        if view.static_world.stats()["gpu"]["replacement_frames"]
+            .as_u64()
+            .unwrap()
+            > before_image_warmup
+        {
+            assert_eq!(
+                pixels, ordinary_before_image,
+                "the old image must first warm a real retained draw"
+            );
             break;
         }
-        assert!(Instant::now() < deadline, "retained image-reentry precondition did not warm");
+        assert!(
+            Instant::now() < deadline,
+            "retained image-reentry precondition did not warm"
+        );
     }
     set_wmo_visibility(&mut engine, false);
     let _hidden_before_image = render_once(&mut view, &mut engine);
     for &handle in &image_handles {
-        assert!(engine.assets.images.update(handle, myth::resources::Image::new(
-            1, 1, 1, myth::resources::ImageDimension::D2,
-            myth::resources::PixelFormat::Rgba8Unorm, Some(vec![255, 0, 255, 255]),
-        )).is_some(), "replace the actual same ImageHandle while its WMO is hidden");
+        assert!(
+            engine
+                .assets
+                .images
+                .update(
+                    handle,
+                    myth::resources::Image::new(
+                        1,
+                        1,
+                        1,
+                        myth::resources::ImageDimension::D2,
+                        myth::resources::PixelFormat::Rgba8Unorm,
+                        Some(vec![255, 0, 255, 255]),
+                    )
+                )
+                .is_some(),
+            "replace the actual same ImageHandle while its WMO is hidden"
+        );
     }
     set_wmo_visibility(&mut engine, true);
     // Do not wait for retained readiness: ordinary fallback on this first draw
@@ -1050,25 +1320,42 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     let ordinary_new_control = render_once(&mut view, &mut engine);
     assert_eq!(ordinary_new_image.len(), 96 * 96 * 4);
     assert_eq!(first_image_reentry.len(), ordinary_new_image.len());
-    assert_eq!(ordinary_new_image, ordinary_new_control, "same new-image ordinary control must be exact");
-    assert!(changed(&ordinary_before_image, &ordinary_new_image) > 0,
-        "the replaced image set must contribute actual pixels in this fixed view");
-    assert_eq!(first_image_reentry, ordinary_new_image,
-        "the first submitted re-entry must sample the new same-handle images or use ordinary fallback");
-    assert_eq!(source_identities, identities(&engine), "image replacement must not change source scene owners");
+    assert_eq!(
+        ordinary_new_image, ordinary_new_control,
+        "same new-image ordinary control must be exact"
+    );
+    assert!(
+        changed(&ordinary_before_image, &ordinary_new_image) > 0,
+        "the replaced image set must contribute actual pixels in this fixed view"
+    );
+    assert_eq!(
+        first_image_reentry, ordinary_new_image,
+        "the first submitted re-entry must sample the new same-handle images or use ordinary fallback"
+    );
+    assert_eq!(
+        source_identities,
+        identities(&engine),
+        "image replacement must not change source scene owners"
+    );
     assert_eq!(source_pick, pick(&view, &engine));
     cache_unchanged(&view);
-    assert_eq!([view.seconds, view.wall_seconds, view.scene_clock.get()], clocks);
+    assert_eq!(
+        [view.seconds, view.wall_seconds, view.scene_clock.get()],
+        clocks
+    );
     assert!(source_frame.same_snapshot(&light.frame.snapshot()));
     assert!(source_probes.same_snapshot(&light.probes.snapshot()));
-    eprintln!("[retained-wmo-image-reentry] {}", serde_json::json!({
-        "same_image_handles_replaced":image_handles.len(),"image_replacement_size":[1,1],
-        "ordinary_image_changed_pixels":changed(&ordinary_before_image,&ordinary_new_image),
-        "first_submitted_reentry_changed_pixels":changed(&first_image_reentry,&ordinary_new_image),
-        "ordinary_control_changed_pixels":changed(&ordinary_new_image,&ordinary_new_control),
-        "source_clock":CLOCK,"source_owners_unchanged":true,"collision_cache_unchanged":true,
-        "pick_unchanged":true,"light_snapshots_unchanged":true
-    }));
+    eprintln!(
+        "[retained-wmo-image-reentry] {}",
+        serde_json::json!({
+            "same_image_handles_replaced":image_handles.len(),"image_replacement_size":[1,1],
+            "ordinary_image_changed_pixels":changed(&ordinary_before_image,&ordinary_new_image),
+            "first_submitted_reentry_changed_pixels":changed(&first_image_reentry,&ordinary_new_image),
+            "ordinary_control_changed_pixels":changed(&ordinary_new_image,&ordinary_new_control),
+            "source_clock":CLOCK,"source_owners_unchanged":true,"collision_cache_unchanged":true,
+            "pick_unchanged":true,"light_snapshots_unchanged":true
+        })
+    );
     view.unload(&mut engine);
 }
 
@@ -1541,8 +1828,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
         .expect("actual initial rooms preparation result")
         .unwrap();
     let (source, hulls) = asynchronous.rooms.rebuild_inputs();
-    let replacement_hulls = Arc::new((*hulls).clone());
-    assert!(!Arc::ptr_eq(&replacement_hulls, &hulls));
+    let replacement_hulls = Arc::new(hulls.flatten());
     let replacement_ground = Arc::new(
         menilla_assets::source_wmo_portal::SourceGroundQuery::with_body_hulls(
             source,
@@ -1552,14 +1838,16 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     asynchronous
         .rooms
         .publish_prepared_body_hulls(replacement_hulls, replacement_ground.clone());
+    assert!(!Arc::ptr_eq(&asynchronous.rooms.rebuild_inputs().1, &hulls));
     let (sender, receiver) = mpsc::sync_channel(1);
     sender
         .send(Ok(prepared))
         .unwrap_or_else(|_| panic!("rooms result receiver was dropped"));
     job.rooms = Some(receiver);
-    assert!(!job
-        .tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
-        .unwrap());
+    assert!(
+        !job.tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
+            .unwrap()
+    );
     assert_eq!(job.finishing, 1);
     assert!(job.rooms.is_none() && job.atmosphere.is_none());
     assert!(!job.progress.complete && asynchronous.atmosphere.is_none());
@@ -1598,9 +1886,10 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
         .send(Ok(stale_collision))
         .unwrap_or_else(|_| panic!("collision result receiver was dropped"));
     job.rooms = Some(receiver);
-    assert!(!job
-        .tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
-        .unwrap());
+    assert!(
+        !job.tick_budget(&mut engine, &mut asynchronous, Duration::ZERO)
+            .unwrap()
+    );
     assert_eq!(job.finishing, 1);
     assert!(job.rooms.is_none() && job.atmosphere.is_none() && !job.progress.complete);
     assert_eq!(
@@ -1626,6 +1915,19 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
         accepted_stats.static_camera_builds
     );
     finish(&mut job, &mut asynchronous, &mut engine);
+    #[cfg(feature = "ui")]
+    {
+        let prepared = asynchronous
+            .client_minimap_interior()
+            .expect("initial minimap must match the epoch after static collision publication");
+        let synchronous_minimap = ui::minimap::Interior::from_environment(
+            asynchronous.environment_source(),
+            asynchronous.origin_wow(),
+        )
+        .unwrap();
+        assert!(prepared.evidence()["room_count"].as_u64().unwrap() > 0);
+        assert_eq!(prepared.evidence(), synchronous_minimap.evidence());
+    }
     eprintln!(
         "WORLD_PLACEMENT_PROFILE {}",
         serde_json::json!({
@@ -1836,5 +2138,27 @@ fn installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_wor
         "[world-loading-failure-settled] {}",
         serde_json::json!({"failed_placements":view.failed_placements.len(),"diagnostics":view.stats.load_errors.len(),"world_presentable":view.client_presentable(),"actor_pending":true,"clock":view.seconds})
     );
+    view.unload(&mut engine);
+}
+
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and existing headless world fixture; census only"]
+fn installed_static_m2_prop_eligibility_census() {
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    view.static_world.set_enabled(false);
+    settle_view(&mut view, &mut engine);
+    let chain = Chain::open(&view.options.data).expect("installed read-only source chain");
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let census = view.rooms.static_prop_eligibility_census(scene, &chain, view.origin);
+    assert!(census["counts"]["loaded_wmo_prop_bindings"].as_u64().unwrap() > 0,
+        "the installed world fixture must contain actual MODD bindings: {census}");
+    assert!(census["counts"]["loaded_prop_source_batches"].as_u64().unwrap() > 0,
+        "the installed fixture must enumerate real published M2 batches");
+    assert!(census["counts"]["source_correspondence_proven_bindings"].as_u64().unwrap() > 0,
+        "at least one actual MODD/published/source payload correspondence must be proved: {census}");
+    eprintln!("STATIC_M2_PROP_CENSUS {census}");
     view.unload(&mut engine);
 }
