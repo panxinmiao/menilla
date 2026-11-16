@@ -11,6 +11,7 @@ workspace = true
 [features]
 default = ["dev"]
 dev = ["menilla-app/dev"]
+frame_timeline = ["menilla-app/frame_timeline"]
 
 [dependencies]
 # Only the engine, never a game crate: a world concept that needs the game fails to build here.

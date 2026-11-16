@@ -1,5 +1,6 @@
 //! Live requests reuse initial source preparation and its placement publisher.
 use super::*;
+#[cfg(feature = "frame_timeline")]
 use myth::frame_timeline::{self, FrameKeys};
 use std::collections::VecDeque;
 
@@ -11,12 +12,14 @@ pub struct StreamStats {
 }
 
 // A canceled worker can finish after the main thread has changed its demand.
+#[cfg(feature = "frame_timeline")]
 #[derive(Copy, Clone)]
 struct StreamTrace {
     scene: Option<u32>,
     generation: u64,
 }
 
+#[cfg(feature = "frame_timeline")]
 impl StreamTrace {
     fn new(engine: &Engine, generation: u64) -> Self {
         Self {
@@ -512,6 +515,7 @@ impl ClientWorldStream {
             self.collect_unused(view, tick)?;
             return Ok(());
         }
+        #[cfg(feature = "frame_timeline")]
         let trace = StreamTrace::new(engine, self.generation);
         self.progress.ticks += 1;
         loop {
@@ -568,6 +572,7 @@ impl ClientWorldStream {
                         &engine.assets,
                         locations,
                         &self.cpu_busy,
+                        #[cfg(feature = "frame_timeline")]
                         trace,
                     )?);
                     (true, "request")
@@ -576,9 +581,11 @@ impl ClientWorldStream {
                 // This is the same initial-load placement/individual-MODD loop.
                 // Do not stack another 4ms loop after it in this source frame.
                 let job = self.job.as_mut().unwrap();
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_publish_begin", "source");
                 let result =
                     job.tick_budget(engine, view, SPAWN_BUDGET.saturating_sub(tick.elapsed()));
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_publish_end", "source");
                 result?;
                 self.progress.ready = job.progress.ready;
@@ -609,10 +616,16 @@ impl ClientWorldStream {
                     (true, "tile_source_release")
                 }
             } else {
-                self.environment_step(engine, view, trace)?
+                self.environment_step(
+                    engine,
+                    view,
+                    #[cfg(feature = "frame_timeline")]
+                    trace,
+                )?
             };
             if worked {
                 self.record_step(kind, step);
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_step_completed", kind);
             }
             if !worked || self.progress.complete || tick.elapsed() >= SPAWN_BUDGET {
@@ -690,7 +703,7 @@ impl ClientWorldStream {
         &mut self,
         engine: &mut Engine,
         view: &mut WorldView,
-        trace: StreamTrace,
+        #[cfg(feature = "frame_timeline")] trace: StreamTrace,
     ) -> Result<(bool, &'static str)> {
         match self.phase {
             0 => {
@@ -711,12 +724,14 @@ impl ClientWorldStream {
                 let cancel = self.cancel.clone();
                 let (sender, receiver) = mpsc::sync_channel(1);
                 let permit = SourceWorkerPermit::acquire(&self.cpu_busy)?;
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_requested", "environment");
                 std::thread::Builder::new()
                     .name("menilla-stream-environment".into())
                     .stack_size(8 * 1024 * 1024)
                     .spawn(move || {
                         let _permit = permit;
+                        #[cfg(feature = "frame_timeline")]
                         trace.mark("stream_worker_begin", "environment");
                         let result = (|| {
                             ensure!(!cancel.load(Ordering::Relaxed), "stream demand canceled");
@@ -752,6 +767,7 @@ impl ClientWorldStream {
                         if !cancel.load(Ordering::Relaxed) {
                             let _ = sender.send(result);
                         }
+                        #[cfg(feature = "frame_timeline")]
                         trace.mark("stream_worker_end", "environment");
                     })?;
                 self.residency = Some(receiver);
@@ -929,7 +945,7 @@ impl ClientWorldLoad {
         assets: &myth::assets::AssetServer,
         locations: Vec<(u32, u32)>,
         busy: &Arc<AtomicBool>,
-        trace: StreamTrace,
+        #[cfg(feature = "frame_timeline")] trace: StreamTrace,
     ) -> Result<Self> {
         let (sender, receiver) = mpsc::sync_channel(2);
         let cancel = Arc::new(AtomicBool::new(false));
@@ -948,12 +964,14 @@ impl ClientWorldLoad {
         let layers = std::mem::take(&mut view.layer_cache);
         let shared_source = view.rooms.shared_source_snapshot();
         let permit = SourceWorkerPermit::acquire(busy)?;
+        #[cfg(feature = "frame_timeline")]
         trace.mark("stream_requested", "source");
         std::thread::Builder::new()
             .name("menilla-stream-source".into())
             .stack_size(8 * 1024 * 1024)
             .spawn(move || {
                 let _permit = permit;
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_worker_begin", "source");
                 let result = (|| {
                     // Even an empty-locations eviction job must detach before
@@ -1003,6 +1021,7 @@ impl ClientWorldLoad {
                 if let Err(error) = result {
                     let _ = sender.send(Err(error));
                 }
+                #[cfg(feature = "frame_timeline")]
                 trace.mark("stream_worker_end", "source");
             })?;
         Ok(Self {

@@ -350,6 +350,7 @@ impl ClientWorldLoad {
                             Prepared::TileComplete(_) => "tile_ready",
                             Prepared::Finish(_) => "source_complete",
                         };
+                        #[cfg(feature = "frame_timeline")]
                         myth::frame_timeline::mark(Default::default(), "source_received", kind);
                         self.publish(engine, view, message)?;
                         (true, kind)
@@ -685,8 +686,10 @@ fn send(
     message: Prepared,
 ) -> Result<()> {
     ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
+    #[cfg(feature = "frame_timeline")]
     myth::frame_timeline::mark(Default::default(), "source_send_begin", "");
     let result = sender.send(Ok(message));
+    #[cfg(feature = "frame_timeline")]
     myth::frame_timeline::mark(
         Default::default(),
         "source_send_end",
