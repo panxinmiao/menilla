@@ -413,3 +413,294 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
     assert!(lit_centers.windows(2).all(|v|v[0]>v[1]),"actual Lit pixels must exercise distinct shade bytes: {lit_centers:?}");
     assert!(interior_centers.windows(2).all(|v|v[0]==v[1]),"interior uses the probe slot and ignores the exterior shade byte");
 }
+
+
+// Read the installed ADT, not a generated lookalike. This fixture isolates the
+// native material/geometry ABI; the source factory's whole-model admission and
+// residency contracts are tested by the separate WorldRooms fixture.
+struct NativeCellDepthRead<'a> {
+    buffer: &'a std::sync::Mutex<wgpu::Buffer>,
+    depth: TextureNodeId,
+}
+impl<'a> PassNode<'a> for NativeCellDepthRead<'a> {
+    fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
+        let buffer = self.buffer.lock().unwrap();
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: ctx.get_texture(self.depth), mip_level: 0,
+                origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::DepthOnly,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0, bytes_per_row: Some(1024), rows_per_image: Some(256),
+                },
+            },
+            wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+        );
+    }
+}
+
+fn native_cell_depth_pixels(engine: &Engine, buffer: &std::sync::Mutex<wgpu::Buffer>) -> Vec<f32> {
+    let buffer = buffer.lock().unwrap();
+    let slice = buffer.slice(..);
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    slice.map_async(wgpu::MapMode::Read, move |result| send.send(result).unwrap());
+    engine.renderer.device().unwrap().poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    receive.recv().unwrap().unwrap();
+    let mapped = slice.get_mapped_range();
+    let mut pixels = Vec::with_capacity(256 * 256);
+    for y in 0..256 {
+        for x in 0..256 {
+            let start = y * 1024 + x * 4;
+            pixels.push(f32::from_le_bytes(mapped[start..start + 4].try_into().unwrap()));
+        }
+    }
+    drop(mapped); buffer.unmap(); pixels
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a native GPU; actual two MDDF geometry, native depth/color and warm shared records"]
+fn installed_native_cell_two_mddf_matches_native_color_depth_and_warm_masks() {
+    use crate::model_lighting::{ModelLightHeader, LIGHT_HEADER_ROWS, pack_model_core_rows};
+    use crate::model_material::ShadeSelector;
+    use crate::surface_material::WowSurfaceMaterial;
+    use myth::resources::{Material, RenderableMaterialTrait, ToneMappingMode};
+    use std::collections::{BTreeMap, BTreeSet};
+
+    let mut engine = Engine::new(RendererInitConfig::default(), RendererSettings {
+        path: RenderPath::HighFidelity, gpu_driven: GpuDrivenMode::Off, ..Default::default()
+    });
+    pollster::block_on(engine.init_headless(256, 256, None)).unwrap();
+    let data = std::env::var_os("MYTH_WOW_DATA").map(std::path::PathBuf::from)
+        .or_else(benilla_formats::wow_data).expect("installed read-only Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let (tx, ty) = benilla_formats::world_to_tile(-8949.95, -132.49);
+    let tile = benilla_formats::load_tile_mesh(&mut chain, "Azeroth", tx, ty).unwrap();
+    let mut paths = BTreeMap::<String, Vec<benilla_formats::Doodad>>::new();
+    let mut seen = BTreeSet::new();
+    for doodad in tile.doodads {
+        if seen.insert(doodad.unique_id) { paths.entry(doodad.model.clone()).or_default().push(doodad); }
+    }
+    let mut lights = SourceLightPublisher::new();
+    let mut header = ModelLightHeader { rows: [[0.; 4]; LIGHT_HEADER_ROWS] };
+    pack_model_core_rows(&mut header.rows, [0.24, 0.23, 0.22], [0.15, 0.13, 0.11], -Vec3::Z);
+    lights.publish_frame(&header, Vec3::ZERO, &[]).unwrap();
+    let bindings = lights.bindings();
+    let mut chosen = None;
+    let temporary = engine.scene_manager.create_scene();
+    engine.scene_manager.set_active(temporary);
+    // This is a material ABI fixture, never a production eligibility shortcut.
+    // Keep authored MDDF SRTs, decoded texture, original batch and normal basis.
+    'paths: for (path, doodads) in paths {
+        if doodads.len() < 2 { continue; }
+        let decoded = crate::decode_model(&chain, &path, &[], true).unwrap();
+        let model = crate::publish_decoded_model(&engine.assets, &decoded, Some(bindings.clone())).unwrap();
+        let (root, parts) = model.instantiate_with_parts(engine.scene_manager.get_scene_mut(temporary).unwrap(), &engine.assets).unwrap();
+        for &(batch, node) in parts.batches() {
+            let mesh = engine.scene_manager.active_scene().unwrap().mesh(node).unwrap().clone();
+            let source = model.source_batch_shared(batch).unwrap();
+            let Some(form) = model.source_form_admission(batch) else { continue; };
+            let material = engine.assets.materials.get(mesh.material).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap().clone();
+            let selector = surface.uniforms().sun_scale.x;
+            let shade = if selector == ShadeSelector::Lit.value() { Shade::Lit }
+                else if selector == ShadeSelector::Matte.value() { Shade::Matte }
+                else if selector == ShadeSelector::Shaded.value() { Shade::Shaded } else { continue; };
+            if native_cell_material_key(&source, form, surface.map(), shade, &surface).is_none() { continue; }
+            let mut pairs = Vec::new();
+            for a in 0..doodads.len() { for b in a + 1..doodads.len() {
+                let distance = Vec3::from(doodads[a].position).distance_squared(Vec3::from(doodads[b].position));
+                if distance.is_finite() && distance > 0.01 { pairs.push((distance, a, b)); }
+            }}
+            pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let Some(&(_, a, b)) = pairs.first() else { continue; };
+            chosen = Some((path, [doodads[a].clone(), doodads[b].clone()], model.clone(), mesh,
+                source, surface, shade, batch));
+            engine.scene_manager.active_scene_mut().unwrap().remove_node(root);
+            break 'paths;
+        }
+        engine.scene_manager.active_scene_mut().unwrap().remove_node(root);
+    }
+    let (path, doodads, model, source_mesh, geometry, source, shade, batch) = chosen
+        .expect("the actual ADT must contain two distinct MDDFs with one supported material batch");
+    engine.scene_manager.remove_scene(temporary);
+    assert_ne!(doodads[0].unique_id, doodads[1].unique_id);
+    let transforms = doodads.each_ref().map(|d| PlacementTransform {
+        translation: crate::wow_to_myth(d.position).as_dvec3(),
+        rotation: crate::coords::placement_rotation(d.rotation), scale: Vec3::splat(d.scale),
+    });
+    let settings = source.settings();
+    let items = transforms.iter().enumerate().map(|(index, &transform)| Item {
+        id: index as u64, geometry: geometry.clone(), transform, texture: source.map(), shade,
+        wmo: None, probe_slot: None, selection: None,
+        cutout: settings.alpha_mode == myth::resources::AlphaMode::Mask,
+        two_sided: settings.side == myth::resources::Side::Double,
+    }).collect::<Vec<_>>();
+    let region = Arc::new(bake_region(&items).unwrap());
+    let origin = region.origin;
+    let radius = region.min.abs().max(region.max.abs()).length().max(1.);
+    // View across the authored pair separation, rather than along it. The
+    // original MDDF positions/rotations/scales are never rearranged for a match.
+    let separation = (transforms[1].translation-transforms[0].translation).as_vec3();
+    let across = Vec3::new(separation.x,0.,separation.z).cross(Vec3::Y).normalize_or_zero();
+    let direction = if across.length_squared()>0.5 {across} else {Vec3::Z};
+    let eye = direction*(radius*2.8)+Vec3::Y*(radius*0.2);
+    lights.publish_frame(&header, eye + origin, &[]).unwrap();
+    {
+        let mut u = source.uniforms_mut();
+        u.source_origin = origin.extend(0.); u.source_anchor = Vec4::ZERO;
+        u.source_tag = 64 << 6; u.model_flags.z = 0.;
+        u.instance = Vec4::ONE; u.highlight = Vec4::ZERO;
+    }
+    let mut ordinary = Vec::new();
+    for transform in transforms {
+        let surface = source.clone();
+        surface.uniforms_mut().source_anchor = transform.translation.as_vec3().extend(1.);
+        let material = engine.assets.materials.add(Material::new_custom(surface));
+        let mut mesh = source_mesh.clone(); mesh.material = material;
+        ordinary.push((mesh, transform));
+    }
+    let states = [ItemState { drawn: true, shade_byte: 64, ..Default::default() }; 2];
+    let cell = Arc::new(PublishedNativeCell::publish(&engine.assets, region, source,
+        vec![model], &states).unwrap());
+    let scene_handle = {
+        let scene = engine.scene_manager.create_active();
+        scene.set_background_color(0., 0., 0.);
+        scene.tone_mapping.set_mode(ToneMappingMode::Linear);
+        scene.tone_mapping.set_exposure(1.); scene.tone_mapping.set_gamma(1.);
+        scene.tone_mapping.set_contrast(1.); scene.tone_mapping.set_saturation(1.);
+        scene.tone_mapping.set_film_grain(0.); scene.tone_mapping.set_chromatic_aberration(0.);
+        scene.tone_mapping.set_vignette_intensity(0.); scene.tone_mapping.set_lut_texture(None);
+        scene.bloom.set_enabled(false); scene.ssao.set_enabled(false); scene.ssgi.set_enabled(false);
+        scene.ssr.set_enabled(false); scene.ssss.set_enabled(false);
+        let mut camera = Camera::new_perspective(60., 1., 0.1);
+        camera.aa_mode = AntiAliasingMode::None;
+        let camera = scene.add_camera(camera); scene.active_camera = Some(camera);
+        scene.edit_node(camera).set_position_vec(eye).look_at(Vec3::ZERO);
+        engine.scene_manager.active_handle().unwrap()
+    };
+    let depth = std::sync::Mutex::new(engine.renderer.device().unwrap().create_buffer(&wgpu::BufferDescriptor {
+        label: Some("native-cell actual scene depth"), size: 256 * 1024,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+    }));
+    let frame = |engine: &mut Engine| {
+        let mut pixels = Vec::new();
+        for _ in 0..3 {
+            engine.update(0.);
+            engine.compose_frame().unwrap().add_custom_pass(HookStage::BeforeTransparent, |graph, bb| {
+                graph.add_pass("native-cell observe actual native depth", |builder| {
+                    let input = builder.read_texture(bb.scene_depth.expect("native HF prepass depth"));
+                    builder.mark_side_effect(); (NativeCellDepthRead { buffer: &depth, depth: input }, ())
+                }); bb
+            }).render();
+            assert!(engine.renderer.latest_rdg_diagnostics().is_some_and(|d| d.queue_submitted()));
+            pixels = engine.readback_pixels().unwrap();
+            assert_eq!(pixels.len(),256*256*4,"actual fixed headless extent");
+        }
+        (pixels, native_cell_depth_pixels(engine, &depth))
+    };
+    let material_version = engine.assets.materials.get(cell.mesh().material).unwrap().data.version();
+    let geometry_handle = cell.mesh().geometry;
+    let mut observed = Vec::<(Vec<u8>, Vec<f32>)>::new();
+    let mut mask_facts = Vec::new();
+    let mut observed_rgba_max = 0u8;
+    let mut observed_depth_max = 0f32;
+    eprintln!("NATIVE_CELL_TWO_MDDF_SOURCE {}", serde_json::json!({
+        "path":path,"batch":batch,"mddf_ids":doodads.each_ref().map(|d|d.unique_id),
+        "source_positions":doodads.each_ref().map(|d|d.position),
+        "source_rotations":doodads.each_ref().map(|d|d.rotation),
+        "source_scales":doodads.each_ref().map(|d|d.scale),
+        "origin":origin.to_array(),"eye_scene":eye.to_array(),"radius":radius,"gpu_size":[256,256],
+    }));
+    // Independently isolate each actual member as well as hide the whole cell.
+    // A second member can be legitimately occluded in the both-visible image.
+    let masks = [[true,true],[true,false],[false,true],[false,false],[true,true]];
+    for (iteration, mask) in masks.into_iter().enumerate() {
+        let mut nodes = Vec::new();
+        {
+            let scene = engine.scene_manager.get_scene_mut(scene_handle).unwrap();
+            for (index, (mesh, transform)) in ordinary.iter().enumerate() {
+                let node = scene.add_mesh(mesh.clone());
+                scene.edit_node(node).set_position_vec(transform.translation.as_vec3() - origin)
+                    .set_rotation(transform.rotation).set_scale(transform.scale.x)
+                    .set_visible(mask[index]);
+                nodes.push(node);
+            }
+            assert_eq!(scene.meshes.len(), 2, "ordinary control owns both original Mesh components");
+        }
+        let raw = frame(&mut engine);
+        {
+            let scene = engine.scene_manager.get_scene_mut(scene_handle).unwrap();
+            for node in nodes { scene.remove_node(node); }
+            let node = scene.add_mesh(cell.mesh());
+            scene.edit_node(node).set_position_vec(cell.origin() - origin);
+            nodes = vec![node];
+            assert_eq!(scene.meshes.len(), 1, "one real native Mesh replaces two source draws");
+        }
+        let mut next = states;
+        for (index, draw) in cell.region().draws.iter().enumerate() {
+            next[index].drawn = mask[usize::try_from(draw.id).unwrap()];
+        }
+        let changed = cell.update_states(&next).unwrap();
+        assert_eq!(changed, iteration != 0);
+        let merged = frame(&mut engine);
+        assert_eq!(engine.assets.materials.get(cell.mesh().material).unwrap().data.version(), material_version,
+            "record publication must not need a second material version/dirty flag");
+        assert_eq!(cell.mesh().geometry, geometry_handle, "warm visibility never rebakes geometry");
+        let rgba_max = raw.0.iter().zip(&merged.0).map(|(&a, &b)| a.abs_diff(b)).max().unwrap();
+        let depth_max = raw.1.iter().zip(&merged.1).map(|(&a, &b)| (a - b).abs()).fold(0., f32::max);
+        observed_rgba_max = observed_rgba_max.max(rgba_max);
+        observed_depth_max = observed_depth_max.max(depth_max);
+        let raw_nonblack = raw.0.chunks_exact(4).filter(|p|p[..3].iter().any(|&v|v>0)).count();
+        let native_nonblack = merged.0.chunks_exact(4).filter(|p|p[..3].iter().any(|&v|v>0)).count();
+        let raw_depth_pixels = raw.1.iter().filter(|&&d|d>0.).count();
+        let native_depth_pixels = merged.1.iter().filter(|&&d|d>0.).count();
+        let raw_from_both = observed.first().map(|first|first.0.chunks_exact(4).zip(raw.0.chunks_exact(4))
+            .filter(|(a,b)|a!=b).count());
+        let cell_from_both = observed.first().map(|first|first.0.chunks_exact(4).zip(merged.0.chunks_exact(4))
+            .filter(|(a,b)|a!=b).count());
+        let fact = serde_json::json!({"mask":mask,"raw_nonblack":raw_nonblack,
+            "cell_nonblack":native_nonblack,"raw_depth_pixels":raw_depth_pixels,
+            "cell_depth_pixels":native_depth_pixels,"raw_rgba_changed_from_both":raw_from_both,
+            "cell_rgba_changed_from_both":cell_from_both,"rgba_max":rgba_max,"depth_max":depth_max});
+        eprintln!("NATIVE_CELL_MASK_WITNESS {fact}");
+        mask_facts.push(fact);
+        assert!(rgba_max <= 1, "actual MDDF native/cell RGBA differs: {rgba_max}");
+        assert!(depth_max <= 1e-6, "actual native depth differs: {depth_max}");
+        if mask.iter().any(|&visible|visible) {
+            assert!(raw_depth_pixels>4 && native_depth_pixels>4,
+                "each isolated actual member must contribute observed native depth");
+        } else {
+            assert_eq!(raw_depth_pixels,0,"ordinary hide-all is the real empty-depth oracle");
+            assert_eq!(native_depth_pixels,0,"both shared records must suppress native depth");
+        }
+        observed.push(merged);
+        let scene = engine.scene_manager.get_scene_mut(scene_handle).unwrap();
+        for node in nodes { scene.remove_node(node); }
+    }
+    let background = &observed[3];
+    let mut per_member_changed_pixels = Vec::new();
+    for index in [1usize,2] {
+        let changed = observed[index].0.chunks_exact(4).zip(background.0.chunks_exact(4))
+            .filter(|(a,b)|a!=b).count();
+        let depth_changed = observed[index].1.iter().zip(&background.1)
+            .filter(|(a,b)|a!=b).count();
+        per_member_changed_pixels.push(changed);
+        assert!(changed>4 && depth_changed>4,
+            "each isolated actual member needs a nonempty GPU color/depth witness: member={index} rgba={changed} depth={depth_changed}");
+    }
+    assert_eq!(observed[0],observed[4],"both-visible recovery restores exact actual color and depth");
+    eprintln!("NATIVE_CELL_TWO_MDDF_GPU {}", serde_json::json!({
+        "path": path, "batch": batch, "mddf_ids": doodads.each_ref().map(|d| d.unique_id),
+        "source_positions": doodads.each_ref().map(|d| d.position),
+        "source_rotations": doodads.each_ref().map(|d| d.rotation),
+        "source_scales": doodads.each_ref().map(|d| d.scale), "source_meshes": 2, "cell_meshes": 1,
+        "native_color_max_error": observed_rgba_max, "native_depth_max_error": observed_depth_max,
+        "native_color_max_error_limit": 1, "native_depth_max_error_limit": 1e-6,
+        "per_member_changed_pixels":per_member_changed_pixels,"mask_facts":mask_facts,
+        "material_version_unchanged": true,"geometry_unchanged": true,
+        "warm_mask_recovered": true, "queue_submitted": true,
+        "scope": "actual material/geometry ABI only; whole-model admission and residency are separate"
+    }));
+}

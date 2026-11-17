@@ -29,13 +29,13 @@ pub(super) struct StaticBody {
     pub world: Arc<BodyWorld>,
     pub ground_query: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
 }
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct DynamicBodies {
     pub revision: u64,
     pub ground: Arc<Vec<[Vec3; 3]>>,
     pub records: Vec<GoCollisionRecord>,
 }
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct GoCollisionKey {
     pub guid: u64,
     pub entity: NodeHandle,
@@ -43,6 +43,7 @@ pub(super) struct GoCollisionKey {
     pub model: String,
     pub world: Affine3A,
 }
+#[derive(Clone)]
 pub(super) struct GoCollisionRecord {
     pub key: GoCollisionKey,
     pub shape: Option<BodyShape>,
@@ -89,4 +90,57 @@ impl ClientCollisionCache {
         }
         self.changes.push_back((revision, guid, cause));
     }
+}
+
+/// The same ordered assembly is used by the synchronous fallback and the
+/// residency worker. Shape pins, body IDs and the Binned tree input stay equal.
+pub(super) struct PreparedBodyOverlay {
+    pub geometry: BodyGeometry,
+    pub world: Arc<BodyWorld>,
+    pub ground_query: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
+    pub geometry_clone: Duration,
+    pub prepared_overlay: Duration,
+    pub ground_prepare: Duration,
+}
+pub(super) fn prepare_body_overlay(
+    base: &StaticBody,
+    dynamic: &mut DynamicBodies,
+) -> anyhow::Result<PreparedBodyOverlay> {
+    let started = std::time::Instant::now();
+    let mut geometry = base.geometry.clone();
+    for record in &dynamic.records {
+        if let Some(shape) = &record.shape {
+            geometry.meshes.push(menilla_movement::BodyMesh {
+                source_id: geometry.meshes.len() as u64,
+                audience: menilla_movement::BodyAudience::M2,
+                shape: shape.clone(),
+            });
+        }
+    }
+    let geometry_clone = started.elapsed();
+    let started = std::time::Instant::now();
+    let mut pins = Vec::new();
+    let mut meshes = geometry.meshes[base.geometry.meshes.len()..].iter();
+    for record in &mut dynamic.records {
+        if record.shape.is_some() {
+            let mesh = meshes.next().expect("one source mesh per physical GO");
+            let pin = PreparedBodyShape::for_mesh(mesh, record.body_pin.as_ref())?;
+            record.body_pin = Some(pin.clone());
+            pins.push(pin);
+        }
+    }
+    let world = BodyWorld::with_prepared_appended(
+        &base.world,
+        &geometry.meshes[base.geometry.meshes.len()..],
+        &pins,
+    )?;
+    let prepared_overlay = started.elapsed();
+    let started = std::time::Instant::now();
+    let ground_query = menilla_assets::source_wmo_portal::SourceGroundQuery::with_body_overlay(
+        base.ground_query.clone(), &dynamic.ground,
+    );
+    Ok(PreparedBodyOverlay {
+        geometry, world, ground_query, geometry_clone, prepared_overlay,
+        ground_prepare: started.elapsed(),
+    })
 }

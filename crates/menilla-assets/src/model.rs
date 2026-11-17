@@ -60,6 +60,9 @@ pub struct ModelSourceInfo {
     /// These facts are transported data, not an instance visibility/proof token.
     #[serde(default)]
     pub form_admission: Option<Arc<[crate::static_gx::FormAdmission]>>,
+    /// Full raw ordinary-source classification. Generic/legacy publishers remain false.
+    #[serde(default)]
+    pub source_static_cell: bool,
     #[serde(default)]
     pub portrait: Option<crate::portrait::Anchors>,
     /// M2 GlobalModelFlags & 3: source pitch/pitch+roll dispatch.
@@ -79,6 +82,7 @@ impl ModelSourceInfo {
             // Actors opt in while their existing preparation owns source bytes.
             attachments: None,
             form_admission: None,
+            source_static_cell: false,
             terrain_tilt: (u32::from_le_bytes(
                 bytes
                     .get(0x10..0x14)
@@ -272,6 +276,8 @@ pub struct PublishedModel {
     source_prefab_nodes: Arc<[(usize, usize)]>,
     form_admission: Option<Arc<[crate::static_gx::FormAdmission]>>,
     source_pick_envelopes: Arc<[crate::source_pick::PickEnvelope]>,
+    source_static_cell: bool,
+    source_geometry_epochs: Arc<[(u32,u64,u64,u64,u64)]>,
     pub(super) source_order_ranges: Vec<std::ops::Range<usize>>,
     pub(super) global_bones: Vec<benilla_formats::GlobalSeqBone>,
     pub(super) skeleton: Skeleton,
@@ -288,6 +294,8 @@ pub struct ModelInstanceParts {
     prefab: PrefabHandle,
     lease: Arc<ModelLease>,
     batches: Vec<(usize, NodeHandle)>,
+    logical_meshes: Vec<Mesh>,
+    logical_source_root:Option<NodeHandle>,
 }
 impl ModelInstanceParts {
     pub fn matches(&self, scene: &Scene, root: NodeHandle, model: &PublishedModel) -> bool {
@@ -296,6 +304,11 @@ impl ModelInstanceParts {
     }
     pub fn batches(&self) -> &[(usize, NodeHandle)] { &self.batches }
     pub fn scene_id(&self) -> u32 { self.scene }
+    pub fn logical_mesh(&self, batch: usize) -> Option<&Mesh> {
+        self.batches.iter().position(|(index,_)| *index==batch).and_then(|i|self.logical_meshes.get(i))
+    }
+    pub fn is_logical(&self) -> bool { !self.logical_meshes.is_empty() }
+    pub fn logical_source_root(&self)->Option<NodeHandle> {self.logical_source_root}
 }
 
 impl PublishedModel {
@@ -339,7 +352,7 @@ impl PublishedModel {
                 .map(|node| (batch,node)).context("model instance batch missing")
         }).collect::<Result<Vec<_>>>();
         match batches {
-            Ok(batches) => Ok((root, Some(ModelInstanceParts { scene: scene.id(), root, prefab: self.handle, lease, batches }))),
+            Ok(batches) => Ok((root, Some(ModelInstanceParts { scene: scene.id(), root, prefab: self.handle, lease, batches, logical_meshes: Vec::new(), logical_source_root:None }))),
             Err(error) => { scene.remove_node(root); Err(error) }
         }
     }
@@ -347,7 +360,7 @@ impl PublishedModel {
         -> Result<ModelInstanceParts>
     {
         Ok(ModelInstanceParts { scene: scene.id(), root, prefab: self.handle,
-            lease: self._lease.as_ref().context("model publication lease missing")?.clone(), batches })
+            lease: self._lease.as_ref().context("model publication lease missing")?.clone(), batches, logical_meshes: Vec::new(), logical_source_root:None })
     }
     pub fn source_bone_pivot(&self, index: usize) -> Option<Vec3> {
         self.skeleton
@@ -1072,6 +1085,12 @@ fn read_model_source(
             ModelSourceInfo::from_m2(&bytes)?,
         )
     };
+    source.source_static_cell = !is_wmo && global_bones.is_empty()
+        && source.particles.is_empty() && source.ribbons.is_empty()
+        && source.markers.is_empty() && source.terrain_tilt == 0
+        && skeleton.bones.iter().all(|bone| bone.billboard.is_none() && bone.parent_arm.is_none())
+        && animations.iter().all(|clip| clip.events.is_empty())
+        && animations.iter().filter(|clip|clip.anim_id==idle_animation).all(ModelAnimation::is_rest_pose);
     // This owner has the full decoded world source, before sampling/elision.
     // Reuse its existing parses; generic from_m2/partial publishers stay unknown.
     source.form_admission = Some(prepare_source_form_admission(
@@ -1561,6 +1580,11 @@ fn publish_source_model_with_batches(
         .find(|clip| clip.anim_id == idle_animation)
         .or_else(|| clips.first())
         .map(|clip| clip.sequence);
+    let source_geometry_epochs=source_prefab_nodes.iter().map(|&(_,index)| {
+        let mesh=prefab.nodes[index].mesh.as_ref().context("published source mesh absent")?;
+        assets.geometries.get_entry_with_identity(mesh.geometry)
+            .map(|(geometry,version,identity)|(version,identity,geometry.layout_version(),geometry.structure_version(),geometry.data_version())).context("published source geometry absent")
+    }).collect::<Result<Vec<_>>>()?;
     let source_prefab=Arc::new(prefab);
     let handle = assets.prefabs.add(source_prefab.clone());
     lease.prefab = Some(handle);
@@ -1588,6 +1612,8 @@ fn publish_source_model_with_batches(
         source_prefab_nodes: source_prefab_nodes.into(),
         form_admission,
         source_pick_envelopes,
+        source_static_cell: source.source_static_cell,
+        source_geometry_epochs: source_geometry_epochs.into(),
         source_order_ranges: prepared
             .into_iter()
             .filter_map(|m| m.metadata["appearance"]["attachments"].as_array())
@@ -2249,5 +2275,72 @@ mod source_form_admission_tests {
         assert_eq!(clone.source_form_admission(2),Some(known[2]));
         Arc::make_mut(decoded.source_info.as_mut().unwrap()).form_admission=Some(Arc::from(vec![FormAdmission::default()]));
         assert!(publish_decoded_model(&assets,&decoded,None).unwrap().source_form_admission(0).is_none(), "mismatched partial table does not shift onto drawable indices");
+    }
+}
+
+
+impl PublishedModel {
+    /// Full-source eligibility only. Per-instance source SRT, alpha, geometry,
+    /// current prefab and material checks still belong to the native factory.
+    pub fn source_static_cell_eligible(&self) -> bool {
+        self.source_static_cell && !self.has_rig && self.global_bones.is_empty()
+            && self.equipment_attachments.is_empty() && self.drawable_batches > 0
+            && self.form_admission.as_ref().is_some_and(|facts| facts.len()==self.source_batches.len()
+                && facts.iter().all(|fact| !fact.animated && !fact.sequence_owned && !fact.shared_geometry))
+    }
+    pub fn native_cell_mesh_templates(&self, assets:&AssetServer) -> Option<Vec<(usize,Mesh)>> {
+        if !self.source_static_cell_eligible() {return None}
+        let prefab=assets.prefabs.get(self.handle)?;
+        if !self.prefab_snapshot_matches(&prefab) {return None}
+        if self.source_geometry_epochs.len()!=self.source_prefab_nodes.len() {return None}
+        self.source_prefab_nodes.iter().zip(self.source_geometry_epochs.iter())
+            .map(|(&(batch,index),&expected)| {
+                let mesh=prefab.nodes.get(index)?.mesh.clone()?;
+                let (geometry,version,identity)=assets.geometries.get_entry_with_identity(mesh.geometry)?;
+                ((version,identity,geometry.layout_version(),geometry.structure_version(),geometry.data_version())==expected).then_some((batch,mesh))
+            }).collect()
+    }
+    pub fn native_cell_source_is_current(&self, assets: &AssetServer) -> bool {
+        assets.prefabs.get(self.handle).is_some_and(|prefab| self.prefab_snapshot_matches(&prefab)
+            && self.source_geometry_epochs.len()==self.source_prefab_nodes.len()
+            && self.source_prefab_nodes.iter().zip(self.source_geometry_epochs.iter()).all(|(&(_,index),&expected)| {
+                prefab.nodes.get(index).and_then(|node|node.mesh.as_ref()).is_some_and(|mesh|
+                    assets.geometries.get_entry_with_identity(mesh.geometry).is_some_and(|(geometry,v,id)|
+                        (v,id,geometry.layout_version(),geometry.structure_version(),geometry.data_version())==expected))
+            }))
+    }
+    /// A positively classified native cell creates only hierarchy/pick nodes.
+    /// Original meshes remain call-local templates until consumed by WorldRooms.
+    /// Unknown edited prefabs leave Scene untouched and use the ordinary factory.
+    pub fn instantiate_native_cell_logical(&self, scene: &mut Scene, assets: &AssetServer)
+        -> Result<Option<(NodeHandle, ModelInstanceParts)>>
+    {
+        if !self.source_static_cell_eligible() { return Ok(None); }
+        let Some(prefab)=assets.prefabs.get(self.handle) else { return Ok(None); };
+        if !self.prefab_snapshot_matches(&prefab) || self.native_cell_mesh_templates(assets).is_none() { return Ok(None); }
+        // This first native slice owns exactly one root and direct batch
+        // leaves. The original node map proves the same closed scope later;
+        // an added/reparented child can therefore force an ordinary query.
+        if prefab.nodes.len()!=self.source_prefab_nodes.len()+1 || prefab.root_indices!=[0]
+            || prefab.nodes[0].children_indices.iter().copied().ne(self.source_prefab_nodes.iter().map(|&(_,index)|index))
+            || self.source_prefab_nodes.iter().any(|&(_,index)|!prefab.nodes[index].children_indices.is_empty()) {
+            return Ok(None);
+        }
+        let mut logical=prefab.as_ref().as_ref().clone();
+        let mut templates=Vec::with_capacity(self.source_prefab_nodes.len());
+        for &(_,index) in self.source_prefab_nodes.iter() {
+            let Some(mesh)=logical.nodes.get_mut(index).and_then(|node|node.mesh.take()) else { return Ok(None); };
+            templates.push(mesh);
+        }
+        // The full-source gate excludes hosts. Preserve structural transforms,
+        // names and exact source indices without creating renderable leaves.
+        logical.animations.clear();
+        let (root,nodes)=scene.instantiate_with_node_map(&logical);
+        let batches=self.source_prefab_nodes.iter().map(|&(batch,index)|(batch,nodes[index])).collect();
+        Ok(Some((root,ModelInstanceParts {scene:scene.id(),root,prefab:self.handle,
+            lease:self._lease.as_ref().unwrap().clone(),batches,logical_meshes:templates,logical_source_root:Some(nodes[0])})))
+    }
+    pub fn install_native_cell_fallback_order(&self, scene:&mut Scene, root:NodeHandle, nodes:&[(usize,NodeHandle)]) {
+        crate::source_order_metadata::rebind_ranges_with_nodes(scene,root,self.source_batches(),&self.source_order_ranges,nodes);
     }
 }

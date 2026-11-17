@@ -370,7 +370,7 @@ impl Instance {
             .chain(self.batches.as_deref().unwrap_or(&[]).iter().copied()
                 .filter(|_| owned.is_none()))
             .filter_map(|(batch, node)| {
-                if !visible(scene, node) || !scene.mesh(node).is_some_and(|mesh| mesh.visible) {
+                if !visible(scene, node) || !owned.map_or_else(||scene.mesh(node).is_some_and(|mesh|mesh.visible),|parts|parts.batch_visible(scene,node)) {
                     return None;
                 }
                 let mesh = model.meshes.get(batch)?;
@@ -444,6 +444,7 @@ fn world_palette(
 struct PublishedInstance {
     identity: Weak<benilla_formats::RenderSubmesh>,
     batches: Vec<(usize, NodeHandle)>,
+    native_logical: bool,
 }
 impl PublishedInstance {
     fn attach(
@@ -471,6 +472,7 @@ impl PublishedInstance {
         Self {
             identity: Arc::downgrade(identity),
             batches,
+            native_logical: false,
         }
     }
     fn cast(
@@ -479,6 +481,7 @@ impl PublishedInstance {
         worlds: &mut LiveWorlds<'_>,
         model: &PublishedModel,
         ray: PickRay,
+        owned:Option<crate::interior::BoundPickParts<'_>>,
         #[cfg(any(test, feature = "rdg-profile"))] diagnostics: &Cell<PickEnvelopeDiagnostics>,
     ) -> Option<f32> {
         // Published source batches are WoW-space; Geometry is Myth-space. Borrow
@@ -489,13 +492,13 @@ impl PublishedInstance {
             Vec3::Y.extend(0.),
             Vec4::W,
         );
-        self.batches
-            .iter()
+        owned.into_iter().flat_map(crate::interior::BoundPickParts::batches)
+            .chain(self.batches.iter().copied().filter(|_|owned.is_none()))
             .filter_map(|(batch, node)| {
-                if !visible(scene, *node) || !scene.mesh(*node).is_some_and(|m| m.visible) {
+                if !visible(scene, node) || !owned.map_or_else(||scene.mesh(node).is_some_and(|m|m.visible),|parts|parts.batch_visible(scene,node)) {
                     return None;
                 }
-                let mesh = model.source_batch(*batch)?;
+                let mesh = model.source_batch(batch)?;
                 if !source_pick::occludes_pick(true, mesh.blend) {
                     return None;
                 }
@@ -507,9 +510,9 @@ impl PublishedInstance {
                     indices: &mesh.indices,
                     pivot: Vec3::ZERO,
                 };
-                let envelope = model.source_pick_envelope(*batch);
-                if scene.skin_binding(*node).is_some() {
-                    let palette = world_palette(scene, worlds, *node)?
+                let envelope = model.source_pick_envelope(batch);
+                if scene.skin_binding(node).is_some() {
+                    let palette = world_palette(scene, worlds, node)?
                         .into_iter()
                         .map(|m| m * basis)
                         .collect::<Vec<_>>();
@@ -529,7 +532,7 @@ impl PublishedInstance {
                         false,
                     )
                 } else {
-                    let world = worlds.world(*node)? * Affine3A::from_mat4(basis);
+                    let world = worlds.world(node)? * Affine3A::from_mat4(basis);
                     let rejected = envelope.is_some_and(|bounds| {
                         !bounds.admits_rigid(world, ray.origin, ray.direction, false)
                     });
@@ -716,6 +719,12 @@ impl PickState {
         .into()
     }
 
+    pub(crate) fn pick_source_with_native<'a>(&self, scene:&Scene, ray:PickRay, world:&CollisionWorld,
+        candidates:impl IntoIterator<Item=SourceCandidate<'a>>,
+        prepared:impl Fn(&Candidate<'a>)->Option<&'a [source_pick::PickEnvelope]>,
+        native:NativePickSources<'a,'_>) -> PickOutcome {
+        self.pick_source_impl(scene,ray,world,candidates,std::iter::empty(),std::iter::empty(),prepared,true,Some(native))
+    }
     pub(crate) fn pick_targets_with_native<'a>(
         &self, scene: &Scene, ray: PickRay, world: &CollisionWorld,
         candidates: impl IntoIterator<Item=SourceCandidate<'a>>,
@@ -751,7 +760,7 @@ impl PickState {
             .into_iter()
             .filter(|c| visible(scene, c.geometry.root))
             .collect();
-        let native_active = native.as_ref().is_some_and(|source| candidates.iter().all(|c| {
+        let native_active = !need_world_distance && native.as_ref().is_some_and(|source| candidates.iter().all(|c| {
             (source.parts)(&c.geometry).is_some_and(|parts| parts.identity().is_some() && parts.within_root(scene,c.geometry.root,
                 |node| (source.registered_root)(node) || candidates.iter().any(|other|other.geometry.root==node)))
         }));
@@ -899,6 +908,7 @@ impl PickState {
                 instances,
                 published,
                 model_spheres,
+                native.as_ref(),
                 #[cfg(any(test, feature = "rdg-profile"))]
                 &self.envelope_diagnostics,
             )
@@ -1033,17 +1043,18 @@ impl PickState {
 // One trace for this immutable query. Full picks retain the original eager
 // order; periodic target-only picks invoke it only for an actual lane winner.
 #[allow(clippy::too_many_arguments)]
-fn trace_occlusion(
+fn trace_occlusion<'a>(
     scene: &Scene,
     ray: PickRay,
     world: &CollisionWorld,
     statics: &[StaticModel<'_>],
-    published_statics: &[PublishedStaticModel<'_>],
+    published_statics: &[PublishedStaticModel<'a>],
     roots: &HashSet<NodeHandle>,
     worlds: &mut LiveWorlds<'_>,
     instances: &mut HashMap<NodeHandle, Instance>,
     published: &mut HashMap<NodeHandle, PublishedInstance>,
     model_spheres: &mut HashMap<usize, ModelSphere>,
+    native:Option<&NativePickSources<'a,'_>>,
     #[cfg(any(test, feature = "rdg-profile"))] diagnostics: &Cell<PickEnvelopeDiagnostics>,
 ) -> f32 {
     #[cfg(any(test, feature = "rdg-profile"))]
@@ -1122,11 +1133,23 @@ fn trace_occlusion(
             record_attach(diagnostics, true, true);
             *entry = PublishedInstance::attach(scene, c.root, &identity, roots);
         }
+        let owned=native.and_then(|native|native.published_parts)
+            .and_then(|parts|parts(c.root,c.model))
+            .filter(|parts|parts.within_root(scene,c.root,|node|roots.contains(&node)
+                || native.is_some_and(|native|(native.registered_root)(node))));
+        if entry.native_logical!=owned.is_some() {
+            // Materializing a cell can keep the same root/model allocation,
+            // including a previously mixed physical/logical subtree. Its old
+            // legacy traversal is never a valid negative/partial cache entry.
+            *entry=PublishedInstance::attach(scene,c.root,&identity,roots);
+            entry.native_logical=owned.is_some();
+        }
         if let Some(t) = entry.cast(
             scene,
             worlds,
             c.model,
             ray,
+            owned,
             #[cfg(any(test, feature = "rdg-profile"))]
             diagnostics,
         ) {
@@ -1196,6 +1219,7 @@ fn native_instance<'a>(
 pub(crate) struct NativePickSources<'a,'s> {
     pub parts: &'s dyn Fn(&Candidate<'a>)->Option<crate::interior::BoundPickParts<'a>>,
     pub published: &'s dyn Fn()->Vec<PublishedStaticModel<'a>>,
+    pub published_parts:Option<&'s dyn Fn(NodeHandle,&PublishedModel)->Option<crate::interior::BoundPickParts<'a>>>,
     pub registered_root: &'s dyn Fn(NodeHandle)->bool,
 }
 

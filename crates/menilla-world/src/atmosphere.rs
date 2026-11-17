@@ -19,7 +19,7 @@ use menilla_assets::{
     environment::{
         atmosphere_assets::{EnvironmentAssets, load_environment_assets},
         liquid_assets::load_liquid_assets,
-        liquid_gpu::{PublishedLiquidWorld, SourceLiquidMaterial, publish_world},
+        liquid_gpu::{PreparedLiquidWorld, PublishedLiquidWorld, SourceLiquidMaterial, publish_world},
         sky_assets::load_skybox_assets,
     },
     environment_data::RegionEnvironment,
@@ -64,6 +64,7 @@ fn resident_sky_paths(env: &RegionEnvironment) -> BTreeSet<String> {
 
 pub(crate) struct ResidencyAssets {
     frames: Option<menilla_assets::environment::liquid_assets::LiquidAssets>,
+    prepared_liquid: Option<(PreparedLiquidWorld, Vec<String>)>,
     liquid_definition: Arc<Vec<u8>>,
     paths: BTreeSet<String>,
     sky: Option<menilla_assets::environment::sky_assets::SkyAssets>,
@@ -93,10 +94,24 @@ impl ResidencyAssets {
         };
         Ok(Self {
             frames,
+            prepared_liquid: None,
             liquid_definition,
             paths,
             sky,
         })
+    }
+    /// The existing residency worker owns the CPU resource publication. Its
+    /// scene/source/generation fence still guards the later node attachment.
+    pub(crate) fn prepare_liquids(
+        &mut self, assets: &AssetServer, env: &RegionEnvironment, origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+    ) -> Result<()> {
+        if let Some(frames) = self.frames.take() {
+            let prepared = menilla_assets::environment::liquid_gpu::prepare_world(
+                assets, env, &frames, origin, lights)?;
+            self.prepared_liquid = Some((prepared, frames.missing));
+        }
+        Ok(())
     }
 }
 
@@ -398,6 +413,7 @@ impl Atmosphere {
     ) -> Result<()> {
         let ResidencyAssets {
             frames,
+            prepared_liquid,
             liquid_definition,
             paths,
             sky: sky_data,
@@ -406,7 +422,24 @@ impl Atmosphere {
             .scene_manager
             .active_scene_mut()
             .context("source liquid has no scene")?;
-        if let Some(frames) = frames {
+        if let Some((prepared, missing)) = prepared_liquid {
+            #[cfg(feature = "scene-profile")]
+            let started = profile.as_ref().map(|_| web_time::Instant::now());
+            let replacement = prepared.publish(scene);
+            #[cfg(feature = "scene-profile")]
+            if let (Some(slots), Some(started)) = (profile.as_deref_mut(), started) {
+                slots[2] = Some(started.elapsed());
+            }
+            let old = std::mem::replace(&mut self.liquid, replacement);
+            #[cfg(feature = "scene-profile")]
+            let retired_started = profile.as_ref().map(|_| web_time::Instant::now());
+            old.despawn(scene);
+            #[cfg(feature = "scene-profile")]
+            if let (Some(slots), Some(started)) = (profile.as_deref_mut(), retired_started) {
+                slots[3] = Some(started.elapsed());
+            }
+            self.liquid_missing = missing;
+        } else if let Some(frames) = frames {
             #[cfg(feature = "scene-profile")]
             let replacement = if let Some(slots) = profile.as_deref_mut() {
                 let (world, spans) = env.publish_profiled(

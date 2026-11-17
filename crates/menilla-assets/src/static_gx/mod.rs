@@ -6,6 +6,8 @@ use glam::{DVec3, Quat, Vec3};
 use myth::resources::TextureHandle;
 use std::{ops::Range, sync::Arc};
 
+mod native_cell;
+pub use native_cell::{NativeStaticCellMaterial,PublishedNativeCell,NativeCellMember,NativeCellMaterialKey,native_cell_material_key};
 mod bake;
 mod pass;
 mod pool;

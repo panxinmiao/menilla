@@ -129,9 +129,11 @@ fn worker_detach_matches_fallback_model_indices_and_rejects_intervening_raw_edit
     };
     legacy.remove_tile("not-present.adt");
     assert!(rooms.adopt_owned_source(OwnedRoomSource::prepare(source)));
-    assert_eq!(rooms.models, legacy.models);
-    assert_eq!(rooms.models.get("world/one.wmo"), Some(&0));
-    assert_eq!(rooms.models.get("world/two.wmo"), Some(&1));
+    let model_indices = |rooms: &WorldRooms| rooms.models.iter()
+        .map(|(path, model)| (path.clone(), model.index)).collect::<BTreeMap<_, _>>();
+    assert_eq!(model_indices(&rooms), model_indices(&legacy));
+    assert_eq!(rooms.models.get("world/one.wmo").map(|model| model.index), Some(0));
+    assert_eq!(rooms.models.get("world/two.wmo").map(|model| model.index), Some(1));
     assert_eq!(
         serde_json::to_value(rooms.source()).unwrap(),
         serde_json::to_value(legacy.source()).unwrap()
@@ -147,7 +149,7 @@ fn worker_detach_matches_fallback_model_indices_and_rejects_intervening_raw_edit
         rooms.source().terrain.is_empty(),
         "a stale clone cannot resurrect a retired tile"
     );
-    assert_eq!(rooms.models, legacy.models);
+    assert_eq!(model_indices(&rooms), model_indices(&legacy));
 
     let current = rooms.source_snapshot();
     let equal_but_distinct = Arc::new((*current).clone());

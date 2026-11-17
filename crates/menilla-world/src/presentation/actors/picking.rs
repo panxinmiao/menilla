@@ -316,36 +316,29 @@ impl WorldView {
             }
             actor.pick_model.as_ref()?.envelopes_for(candidate.model)
         };
+        let owned = |candidate: &Candidate<'a>| {
+            let guid=match candidate.key { PickKey::Unit(guid)|PickKey::Object(guid)=>guid };
+            let actor=self.client_actors.actors.get(&guid)?;
+            if actor.root!=Some(candidate.root) || !std::sync::Arc::ptr_eq(actor.decoded.as_ref()?,candidate.model) {
+                return None;
+            }
+            self.rooms.pick_parts_for_decoded(candidate.root,&self.models.get(actor.model_key.as_ref()?)?.model,candidate.model)
+        };
+        let lazy_statics=|| statics().collect();
+        let registered=|root| self.rooms.is_model_root(root);
+        let static_parts=|root,model:&menilla_assets::PublishedModel| self.rooms.logical_pick_parts(root,model);
+        let native=NativePickSources {parts:&owned,published:&lazy_statics,
+            published_parts:Some(&static_parts),registered_root:&registered};
         if need_world_distance {
-            Ok(picking.state.pick_source_with_prepared(
-                scene,
-                ray,
-                picking.world.as_ref().unwrap(),
-                candidates,
-                std::iter::empty(),
-                statics(),
-                prepared,
-            ))
+            // Full press preserves eager world-distance order; native static
+            // capabilities additionally describe non-rendering logical leaves.
+            Ok(picking.state.pick_source_with_native(scene,ray,picking.world.as_ref().unwrap(),
+                candidates,prepared,native))
         } else {
-            let owned = |candidate: &Candidate<'a>| {
-                let guid=match candidate.key { PickKey::Unit(guid)|PickKey::Object(guid)=>guid };
-                let actor=self.client_actors.actors.get(&guid)?;
-                if actor.root!=Some(candidate.root) || !std::sync::Arc::ptr_eq(actor.decoded.as_ref()?,candidate.model) {
-                    return None;
-                }
-                self.rooms.pick_parts_for_decoded(candidate.root,&self.models.get(actor.model_key.as_ref()?)?.model,candidate.model)
-            };
-            let lazy_statics=|| statics().collect();
-            let registered=|root| self.rooms.is_model_root(root);
-            let targets = picking.state.pick_targets_with_native(scene,ray,
-                picking.world.as_ref().unwrap(),candidates,prepared,
-                NativePickSources { parts:&owned,published:&lazy_statics,registered_root:&registered });
-            Ok(PickOutcome {
-                unit: targets.unit,
-                object: targets.object,
-                nearest: targets.nearest,
-                world_distance: None,
-            })
+            let targets=picking.state.pick_targets_with_native(scene,ray,
+                picking.world.as_ref().unwrap(),candidates,prepared,native);
+            Ok(PickOutcome {unit:targets.unit,object:targets.object,
+                nearest:targets.nearest,world_distance:None})
         }
     }
 }

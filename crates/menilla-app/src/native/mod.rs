@@ -1209,6 +1209,7 @@ impl Client {
             let query_admitted =
                 world.client_pick_ready() && !self.session.controller().borrow().world_reload();
             if let Some(ui) = self.session.world_ui.as_mut().filter(|_| query_admitted) {
+                world.prepare_native_cell_queries(engine)?;
                 let retained_pick_world = self.picking.retain_world_query_lease();
                 let _handled = crate::client::world_input::dispatch(
                     &mut ui.script,
@@ -1511,6 +1512,9 @@ impl Client {
         let _ = self.picking.take_world_preparation_timings();
         let pointer_started = Instant::now();
         let looking = self.session.controller().borrow().is_looking();
+        if let Some(world)=self.world.as_mut().filter(|world|world.client_pick_ready()) {
+            world.prepare_native_cell_queries(engine)?;
+        }
         let retained_pick_world = self.picking.retain_world_query_lease();
         let pointer_result = self.pointer.frame(
             engine,
@@ -1917,6 +1921,12 @@ impl AppHandler for NativeClient {
         }
         if client.cover.active || client.presentation_input_held() {
             return true;
+        }
+        if let Some(world)=client.world.as_mut().filter(|world|world.client_pick_ready()) {
+            if let Err(error)=world.prepare_native_cell_queries(engine) {
+                self.fail(error);
+                return true;
+            }
         }
         if let (Some(world), Some(ui)) = (&client.world, &mut client.session.world_ui) {
             let size = engine.size();

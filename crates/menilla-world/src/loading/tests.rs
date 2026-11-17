@@ -1742,6 +1742,7 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
     let mut synchronous = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
     let sync_publication_profile = synchronous.placement_profile();
     let sync_physical = physical_snapshot(&mut synchronous, &engine);
+    let sync_prop_lights = synchronous.rooms.prop_light_snapshot();
     settle_view(&mut synchronous, &mut engine);
     let sync_payload = payload(&synchronous, &engine);
     assert!(!sync_payload.nodes.is_empty() && !sync_payload.images.is_empty());
@@ -1934,6 +1935,18 @@ fn installed_async_world_matches_sync_publication_and_canceled_job_cannot_revive
             "synchronous":sync_publication_profile,"asynchronous":asynchronous.placement_profile()
         })
     );
+    let prop_light_counts = asynchronous.rooms.prepared_prop_light_counts();
+    assert!(prop_light_counts[0] > 0, "real source worker must accept at least one WMO prop-light packet");
+    let prop_light_entries = asynchronous.rooms.prepared_prop_light_entries();
+    assert!(prop_light_entries > 0, "worker acceptance must contain real MODD lighting entries");
+    assert_eq!(asynchronous.rooms.prop_light_snapshot(), sync_prop_lights,
+        "all original MODD indices, SRT bits, room groups and MOLR words must match legacy");
+    let source = asynchronous.wmo_sources.values().next().unwrap().clone();
+    asynchronous.rooms.assert_prop_light_worker_fallbacks(source, &mut asynchronous.chain);
+    eprintln!("WMO_PROP_LIGHT_WORKER {}", serde_json::json!({
+        "accepted":prop_light_counts[0],"fallback":prop_light_counts[1],
+        "accepted_prop_entries":prop_light_entries,
+        "all_fields_bit_equal":true,"unknown_and_edited_raw_fallback":true,"srt_drift_fallback":true,"new_publication_fallback":true}));
     let progress = job.progress();
     drop(job);
     let wait = Instant::now();
@@ -2058,6 +2071,7 @@ fn installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_wor
                     )?;
                     sender.send(Ok(Prepared::Placement {
                         tile: Some(tile),
+                        prepared_prop_lights: None,
                         placement: Placement {
                             wmo: false,
                             id: identity.1,
@@ -2161,4 +2175,284 @@ fn installed_static_m2_prop_eligibility_census() {
         "at least one actual MODD/published/source payload correspondence must be proved: {census}");
     eprintln!("STATIC_M2_PROP_CENSUS {census}");
     view.unload(&mut engine);
+}
+
+
+/// Exercise the real source factory/room/pick owners, rather than hand-building
+/// an already-baked cell. Test-only masking isolates these actual cells' pixels;
+/// unrelated ordinary meshes retain their owners and are restored afterward.
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a native GPU; source native cells, whole-model pixels, queries and fallback"]
+fn installed_native_static_cells_preserve_source_owners_queries_and_policy_fallback() {
+    use crate::runtime::source_picking::{Candidate,NativePickSources,PickKind,PickKey,PickRay,
+        PickState,PublishedStaticModel,SourceCandidate};
+    use menilla_assets::{DecodedModel,static_gx::NativeStaticCellMaterial,surface_material::WowSurfaceMaterial};
+    use myth::resources::{RenderableMaterialTrait,ToneMappingMode};
+    struct Env(std::ffi::OsString);
+    impl Drop for Env { fn drop(&mut self) {
+        if self.0.is_empty() {std::env::remove_var("WOW_NATIVE_STATIC_CELLS");}
+        else {std::env::set_var("WOW_NATIVE_STATIC_CELLS",&self.0);}
+    }}
+    // Installed tests run serially (--test-threads=1). This guard also restores
+    // the caller's opt-in when a source assertion unwinds.
+    let _environment=Env(std::env::var_os("WOW_NATIVE_STATIC_CELLS").unwrap_or_default());
+    std::env::set_var("WOW_NATIVE_STATIC_CELLS","1");
+    let mut engine=Engine::default();
+    pollster::block_on(engine.init_headless(128,128,None)).unwrap();
+    let mut view=WorldView::load_client_at(&mut engine,options(),CLOCK).unwrap();
+    view.static_world.set_enabled(false);
+    settle_view(&mut view,&mut engine);
+    let source_snapshot=|view:&WorldView|view.placements.iter().filter(|((wmo,_),_)|!*wmo)
+        .map(|(&identity,p)|(identity,(p.holders,p.model_keys.clone(),
+            p.source_transform.translation.map(f32::to_bits),
+            p.source_transform.rotation.map(f32::to_bits),p.source_transform.scale.map(f32::to_bits))))
+        .collect::<BTreeMap<_,_>>();
+    let initial_source=source_snapshot(&view);
+    assert!(!initial_source.is_empty(),"fixture needs actual authoritative MDDFs");
+    let logical=|view:&WorldView,engine:&Engine| {
+        let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let mut out=Vec::new();
+        for (&(wmo,id),placement) in &view.placements {
+            if wmo {continue}
+            let model=&view.models[&placement.model_keys[0]].model;
+            if let Some(parts)=view.rooms.pick_parts(placement.root,model) {
+                for &(batch,node) in parts.batches().collect::<Vec<_>>().iter() {
+                    if scene.mesh(node).is_none() {out.push((id,placement.root,model.clone(),batch,node));}
+                }
+            }
+        }
+        out
+    };
+    let before=view.rooms.stats();
+    let logical_before=logical(&view,&engine);
+    let owners=before["native_cell_owners"].as_u64().unwrap();
+    let cross_root_owners=view.rooms.native_cell_cross_root_owners();
+    assert!(cross_root_owners>0,"actual source cells must merge distinct authoritative MDDF roots, not only batches of one model: {before}");
+    let logical_count=before["native_cell_logical_parts"].as_u64().unwrap();
+    assert!(owners>0 && logical_count>owners,
+        "real source batching must reduce Mesh count, not merely toggle a path: {before}");
+    assert_eq!(logical_before.len() as u64,logical_count);
+    for (_,root,model,_,node) in &logical_before {
+        assert!(model.source_static_cell_eligible());
+        assert!(engine.scene_manager.get_scene(view.scene_handle).unwrap().mesh(*node).is_none());
+        assert!(view.placements.values().any(|placement|placement.root==*root));
+    }
+    let anchor=menilla_assets::wow_to_myth(view.options.anchor_wow);
+    let source_visible=logical_before.iter().filter(|entry|view.rooms.native_cell_root_source_visible(
+        engine.scene_manager.get_scene(view.scene_handle).unwrap(),entry.1)).collect::<Vec<_>>();
+    let candidates=if source_visible.is_empty() {logical_before.iter().collect::<Vec<_>>()} else {source_visible.clone()};
+    let (_,root,model,batch,node)=candidates.into_iter().min_by(|a,b| {
+        let source=|root|view.placements.values().find(|p|p.root==root).unwrap().source_transform.translation;
+        Vec3::from(source(a.1)).distance_squared(anchor).total_cmp(&Vec3::from(source(b.1)).distance_squared(anchor))
+    }).unwrap().clone();
+    let world=crate::runtime::source_visibility::live_world(engine.scene_manager.get_scene(view.scene_handle).unwrap(),root).unwrap();
+    let mut low=Vec3::splat(f32::INFINITY);let mut high=Vec3::splat(f32::NEG_INFINITY);
+    for geometry in model.source_batches() {for &position in &geometry.positions {
+        let p=world.transform_point3(menilla_assets::wow_to_myth(position));low=low.min(p);high=high.max(p);
+    }}
+    let center=(low+high)*0.5;let radius=(high-low).length().max(1.);
+    eprintln!("NATIVE_CELL_VISIBILITY_SELECTED {}",serde_json::json!({
+        "path":model.path,"batch":batch,"initial_owners":owners,"cross_root_owners":cross_root_owners,
+        "logical_candidates":logical_before.len(),"source_visible_candidates":source_visible.len(),
+        "world_bounds":[low.to_array(),high.to_array()],"center":center.to_array(),"radius":radius,
+        "witness":view.rooms.native_cell_pixel_witness(engine.scene_manager.get_scene(view.scene_handle).unwrap(),root)}));
+    let eye=center+Vec3::new(0.,radius*0.35,radius*1.8);
+    let camera=Quat::from_mat4(&Mat4::look_at_rh(eye,center,Vec3::Y).inverse());
+    view.set_client_camera(&mut engine,menilla_assets::myth_to_wow(eye+view.origin),camera).unwrap();
+    let deadline=Instant::now()+Duration::from_secs(180);
+    loop {
+        view.update(&mut engine,0.).unwrap();engine.update(0.);
+        if view.atmosphere.as_ref().unwrap().pending_horizon_tiles(eye,view.origin)==0 {break}
+        assert!(Instant::now()<deadline,"actual source camera horizon did not settle");
+    }
+    view.prepare_render(&mut engine).unwrap();
+    // Camera/horizon settling may legitimately change the resident tile set.
+    // Representation assertions below compare the now-settled same residency.
+    let settled_source=source_snapshot(&view);
+    let mesh=model.source_batch_shared(batch).unwrap();
+    let leaf_world=crate::runtime::source_visibility::live_world(engine.scene_manager.get_scene(view.scene_handle).unwrap(),node).unwrap();
+    let (point,normal)=mesh.indices.chunks_exact(3).find_map(|tri| {
+        let a=leaf_world.transform_point3(menilla_assets::wow_to_myth(mesh.positions[tri[0] as usize]));
+        let b=leaf_world.transform_point3(menilla_assets::wow_to_myth(mesh.positions[tri[1] as usize]));
+        let c=leaf_world.transform_point3(menilla_assets::wow_to_myth(mesh.positions[tri[2] as usize]));
+        let n=(b-a).cross(c-a).normalize_or_zero();(n.length_squared()>0.5).then_some(((a+b+c)/3.,n))
+    }).expect("real source triangles");
+    let ray=PickRay {origin:point+normal*2.,direction:-normal};
+    let tangent=normal.any_orthonormal_vector();let up=normal.cross(tangent);
+    let behind=point-normal*3.;
+    let unknown=Arc::new(DecodedModel::static_mesh("unknown-mounted-cell-occlusion",
+        vec![(behind-tangent-up).to_array(),(behind+tangent-up).to_array(),(behind+up).to_array()],
+        vec![normal.to_array();3],vec![[0.,0.];3],vec![0,1,2],vec![255;4],[1,1]).unwrap());
+    let unknown_model=menilla_assets::publish_decoded_model(&engine.assets,&unknown,None).unwrap();
+    let (unknown_root,_)=unknown_model.instantiate_for_runtime(engine.scene_manager.get_scene_mut(view.scene_handle).unwrap(),&engine.assets).unwrap();
+    let empty_world=crate::runtime::camera::collision::CollisionWorld::new(vec![],vec![],vec![]).unwrap();
+    let query_picker=PickState::default();
+    let query=|view:&WorldView,engine:&Engine,mounted:bool| {
+        let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let picker=&query_picker;
+        let candidates=||[SourceCandidate {geometry:Candidate {key:PickKey::Object(0x26),kind:PickKind::Object {interactive:true},root:unknown_root,model:&unknown},mounted,selectable:true}];
+        let parts=|_:&Candidate<'_>|None;
+        let published=||vec![PublishedStaticModel {root,model:&model}];
+        let published_parts=|root,model:&menilla_assets::PublishedModel|view.rooms.logical_pick_parts(root,model);
+        let registered=|root|view.rooms.is_model_root(root);
+        let full=picker.pick_source_with_native(scene,ray,&empty_world,candidates(),|_|None,
+            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+        let diagnostics=picker.envelope_diagnostics();
+        let hover=picker.pick_targets_with_native(scene,ray,&empty_world,candidates(),|_|None,
+            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+        (full,hover,diagnostics)
+    };
+    for mounted in [false,true] {
+        let (full,hover,diagnostics)=query(&view,&engine,mounted);
+        assert!(full.world_distance.is_some_and(|distance|distance<=2.01),"actual logical MDDF must occlude full/press queries");
+        assert!(full.nearest.is_none() && hover.nearest.is_none(),"unknown/mounted target behind source geometry remains occluded");
+        assert_eq!((diagnostics.native_owned_queries,diagnostics.native_owned_fallback),(0,1));
+    }
+    let mut public_picker=crate::presentation::actors::ClientPicking::default();
+    let public_before=view.client_pick_ray(&engine,&mut public_picker,ray,[],|_|None).unwrap();
+    assert!(public_before.world_distance.is_some(),"the public full query must retain its world-distance lane");
+    engine.scene_manager.get_scene_mut(view.scene_handle).unwrap().edit_node(unknown_root).set_visible(false);
+    // Keep source/room/collision owners intact. Only unrelated ordinary GPU
+    // meshes are masked, so actual qualified whole-model contributions cannot
+    // hide behind terrain or a WMO in this material/depth parity control.
+    let ordinary_masks={
+        let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        scene.nodes.iter().filter_map(|(node,_)| {
+            let mesh=scene.mesh(node)?;let material=engine.assets.materials.get(mesh.material)?;
+            material.as_custom::<NativeStaticCellMaterial>().is_none().then_some((node,mesh.visible))
+        }).collect::<Vec<_>>()
+    };
+    {
+        let scene=engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+        for &(node,_) in &ordinary_masks {scene.mesh_mut(node).unwrap().visible=false;}
+        scene.tone_mapping.set_mode(ToneMappingMode::Linear);scene.tone_mapping.set_exposure(1.);
+        scene.tone_mapping.set_gamma(1.);scene.tone_mapping.set_film_grain(0.);
+        scene.tone_mapping.set_chromatic_aberration(0.);scene.tone_mapping.set_vignette_intensity(0.);
+        scene.bloom.set_enabled(false);scene.ssao.set_enabled(false);scene.ssgi.set_enabled(false);
+        scene.ssr.set_enabled(false);scene.ssss.set_enabled(false);
+        if let Some(camera)=scene.active_camera {scene.camera_mut(camera).unwrap().aa_mode=AntiAliasingMode::None;}
+    }
+    let pixel_facts=|pixels:&[u8]| {
+        let unique=pixels.chunks_exact(4).map(|pixel|<[u8;4]>::try_from(pixel).unwrap()).collect::<BTreeSet<_>>();
+        serde_json::json!({"pixels":pixels.len()/4,"nonblack":pixels.chunks_exact(4).filter(|pixel|pixel[..3].iter().any(|byte|*byte!=0)).count(),
+            "unique_rgba":unique.len(),"first_rgba":pixels.get(..4)})
+    };
+    let before_pixels=render(&mut view,&mut engine);
+    eprintln!("NATIVE_CELL_VISIBILITY_BEFORE {}",serde_json::json!({
+        "camera_eye_local":eye.to_array(),"camera_target_local":center.to_array(),"camera_rotation":camera.to_array(),
+        "actual_camera":engine.scene_manager.get_scene(view.scene_handle).unwrap().main_camera_bundle().map(|(transform,camera)|
+            serde_json::json!({"position":transform.position.to_array(),"rotation":transform.rotation.to_array(),"fov":camera.fov(),"aspect":camera.aspect(),"near":camera.near()})),
+        "pixels":pixel_facts(&before_pixels),"witness":view.rooms.native_cell_pixel_witness(engine.scene_manager.get_scene(view.scene_handle).unwrap(),root)}));
+    engine.scene_manager.get_scene_mut(view.scene_handle).unwrap().edit_node(root).set_visible(false);
+    view.update(&mut engine,0.).unwrap();
+    let hidden=render(&mut view,&mut engine);
+    let contribution=changed(&before_pixels,&hidden);
+    eprintln!("NATIVE_CELL_VISIBILITY_HIDDEN {}",serde_json::json!({
+        "changed_pixels":contribution,"required_changed_pixels_gt":4,"pixels":pixel_facts(&hidden),
+        "witness":view.rooms.native_cell_pixel_witness(engine.scene_manager.get_scene(view.scene_handle).unwrap(),root)}));
+    assert!(contribution>4,"the actual source cell model must contribute GPU pixels, not only CPU membership");
+    engine.scene_manager.get_scene_mut(view.scene_handle).unwrap().edit_node(root).set_visible(true);
+    view.update(&mut engine,0.).unwrap();
+    let recovered=render(&mut view,&mut engine);
+    assert_eq!(before_pixels,recovered,"whole-model source root visibility recovers without rebake");
+    let templates=model.native_cell_mesh_templates(&engine.assets).unwrap();
+    let material=templates.iter().find(|(index,_)|*index==batch).unwrap().1.material;
+    let (published,v,id)=engine.assets.materials.get_entry_with_identity(material).unwrap();
+    let surface=published.as_custom::<WowSurfaceMaterial>().unwrap();
+    let uniform_before={let u=surface.uniforms();bytemuck::bytes_of(&*u).to_vec()};
+    let version_before=surface.version();
+    let old=surface.settings().blend_state;
+    assert!(old.is_none() || old==Some(wgpu::BlendState::REPLACE));
+    // Same physical equation, genuinely different policy/version under the same
+    // asset handle: this must invalidate a cell even though UBO bytes match.
+    surface.settings_mut().blend_state=if old.is_none() {Some(wgpu::BlendState::REPLACE)} else {None};
+    assert_ne!(surface.version(),version_before);
+    assert_eq!({let u=surface.uniforms();bytemuck::bytes_of(&*u).to_vec()},uniform_before);
+    let (_,after_v,after_id)=engine.assets.materials.get_entry_with_identity(material).unwrap();
+    assert_eq!((v,id),(after_v,after_id),"same-handle policy edits do not replace the asset generation");
+    view.prepare_native_cell_queries(&mut engine).unwrap();
+    assert!(engine.scene_manager.get_scene(view.scene_handle).unwrap().mesh(node).is_some(),
+        "same-handle policy edit must restore ordinary source meshes before queries");
+    let ordinary=render(&mut view,&mut engine);
+    let max_error=recovered.iter().zip(&ordinary).map(|(&a,&b)|a.abs_diff(b)).max().unwrap();
+    assert!(max_error<=1,"whole actual model cell/ordinary native pixels differ: {max_error}");
+    assert!(engine.renderer.latest_rdg_diagnostics().is_some_and(|d|d.queue_submitted()));
+    {
+        let scene=engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+        for &(node,visible) in &ordinary_masks {if let Some(mesh)=scene.mesh_mut(node) {mesh.visible=visible;}}
+        scene.edit_node(unknown_root).set_visible(true);
+    }
+    let public_after=view.client_pick_ray(&engine,&mut public_picker,ray,[],|_|None).unwrap();
+    assert_eq!(public_after,public_before,"the public full query keeps identical current geometry after material fallback");
+    for mounted in [false,true] {
+        let (full,hover,_)=query(&view,&engine,mounted);
+        let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let legacy=PickState::default().pick_source(scene,ray,&empty_world,
+            [SourceCandidate {geometry:Candidate {key:PickKey::Object(0x26),kind:PickKind::Object {interactive:true},root:unknown_root,model:&unknown},mounted,selectable:true}],[],[PublishedStaticModel {root,model:&model}]);
+        assert_eq!(full,legacy,"fallback uses the exact current ordinary static query oracle");
+        assert_eq!(hover.nearest,legacy.nearest);
+    }
+    let remaining=logical(&view,&engine);
+    let pair=remaining.iter().enumerate().find_map(|(index,a)|remaining.iter().skip(index+1)
+        .find(|b|a.1!=b.1 && a.3==b.3 && a.2.same_publication(&b.2)).map(|b|(a.clone(),b.clone())))
+        .or_else(||remaining.iter().enumerate().find_map(|(index,a)|remaining.iter().skip(index+1)
+            .find(|b|a.1!=b.1).map(|b|(a.clone(),b.clone()))))
+        .expect("the installed fixture must retain two independent actual MDDFs for a registered-owner reparent");
+    let ((a_id,a_root,a_model,a_batch,a_node),(b_id,b_root,b_model,_,_))=pair;
+    let same_source=a_model.same_publication(&b_model);
+    engine.scene_manager.get_scene_mut(view.scene_handle).unwrap().attach(a_node,b_root);
+    view.prepare_native_cell_queries(&mut engine).unwrap();
+    assert_eq!(view.rooms.stats()["native_cell_owners"],0,"losing a closed registered source scope conservatively restores all native cells");
+    assert!(engine.scene_manager.get_scene(view.scene_handle).unwrap().mesh(a_node).is_some(),"a reparented logical source leaf must be materialized before legacy traversal");
+    let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let parts=view.rooms.pick_parts(a_root,&a_model).unwrap();
+    assert!(!parts.within_root(scene,a_root,|root|view.rooms.is_model_root(root)),"reparented parts cannot borrow old ownership");
+    let source=a_model.source_batch_shared(a_batch).unwrap();
+    let current=crate::runtime::source_visibility::live_world(scene,a_node).unwrap();
+    let (hit,normal)=source.indices.chunks_exact(3).find_map(|tri| {
+        let a=current.transform_point3(menilla_assets::wow_to_myth(source.positions[tri[0] as usize]));
+        let b=current.transform_point3(menilla_assets::wow_to_myth(source.positions[tri[1] as usize]));
+        let c=current.transform_point3(menilla_assets::wow_to_myth(source.positions[tri[2] as usize]));
+        let n=(b-a).cross(c-a).normalize_or_zero();(n.length_squared()>0.5).then_some(((a+b+c)/3.,n))
+    }).unwrap();
+    let reparent_ray=PickRay {origin:hit+normal*2.,direction:-normal};
+    let tangent=normal.any_orthonormal_vector();let up=normal.cross(tangent);let behind=hit-normal*3.;
+    let moved_unknown=Arc::new(DecodedModel::static_mesh("registered-owner-reparent-unknown",
+        vec![(behind-tangent-up).to_array(),(behind+tangent-up).to_array(),(behind+up).to_array()],
+        vec![normal.to_array();3],vec![[0.,0.];3],vec![0,1,2],vec![255;4],[1,1]).unwrap());
+    let moved_model=menilla_assets::publish_decoded_model(&engine.assets,&moved_unknown,None).unwrap();
+    let (moved_root,_)=moved_model.instantiate_for_runtime(engine.scene_manager.get_scene_mut(view.scene_handle).unwrap(),&engine.assets).unwrap();
+    let picker=PickState::default();
+    for mounted in [false,true] {
+        let scene=engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let candidate=||[SourceCandidate {geometry:Candidate {key:PickKey::Object(0x27),kind:PickKind::Object {interactive:true},root:moved_root,model:&moved_unknown},mounted,selectable:true}];
+        let parts=|_:&Candidate<'_>|None;
+        let published=||vec![PublishedStaticModel {root:a_root,model:&a_model},PublishedStaticModel {root:b_root,model:&b_model}];
+        let published_parts=|root,model:&menilla_assets::PublishedModel|view.rooms.logical_pick_parts(root,model);
+        let registered=|root|view.rooms.is_model_root(root);
+        let full=picker.pick_source_with_native(scene,reparent_ray,&empty_world,candidate(),|_|None,
+            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+        let hover=picker.pick_targets_with_native(scene,reparent_ray,&empty_world,candidate(),|_|None,
+            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+        let fresh=PickState::default().pick_source(scene,reparent_ray,&empty_world,candidate(),[],published());
+        assert_eq!(full,fresh,"A to registered B must use fresh original full/press traversal");
+        assert_eq!((hover.unit,hover.object,hover.nearest),(fresh.unit,fresh.object,fresh.nearest),"hover must use the same current generic ownership boundaries");
+    }
+    assert_eq!(source_snapshot(&view),settled_source,"UID, source SRT and duplicate-holder ownership are unchanged by renderer representation within the settled residency");
+    {
+        let scene=engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+        for &(node,visible) in &ordinary_masks {if let Some(mesh)=scene.mesh_mut(node) {mesh.visible=visible;}}
+    }
+    let after=view.rooms.stats();
+    eprintln!("NATIVE_CELL_WORLD_GPU {}",serde_json::json!({"initial":before,"after":after,
+        "native_cell_cross_root_owners":cross_root_owners,"actual_mddf_roots":settled_source.len(),"initial_loaded_mddf_roots":initial_source.len(),"duplicate_holder_roots":settled_source.values().filter(|p|p.0>1).count(),
+        "selected_path":model.path,"selected_batch":batch,"model_hidden_changed_pixels":contribution,
+        "whole_model_rgba_max_error":max_error,"whole_model_rgba_max_error_limit":1,
+        "gpu_scope":"actual WorldView qualified cells; unrelated ordinary meshes masked only for this pixel control",
+        "full_query_and_unknown_mounted_fallback":true,"same_handle_policy_fallback":true,
+        "source_srt_uid_holders_unchanged":true,"reparent_fallback":true,"late_gx_disabled":true,
+        "reparent_mddf_ids":[a_id,b_id],"reparent_same_publication":same_source}));
+    let scene_handle=view.scene_handle;
+    view.unload(&mut engine);
+    assert!(engine.scene_manager.get_scene(scene_handle).is_none());
 }

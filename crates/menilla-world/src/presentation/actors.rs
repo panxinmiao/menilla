@@ -9,7 +9,7 @@ mod collision;
 pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use collision::{PreparedStaticCollision, StaticCollisionInputs};
+pub(crate) use collision::{PreparedStaticCollision, PreparedStaticOverlay, StaticCollisionInputs};
 mod combat;
 mod lifecycle;
 mod melee_audio;

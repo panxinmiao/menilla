@@ -9,12 +9,12 @@ use std::sync::Arc;
 mod cache;
 pub(crate) use cache::ClientCollisionCache;
 pub use cache::ClientCollisionStats;
-use cache::{DynamicBodies, GoCollisionKey, GoCollisionRecord, StaticBody};
+use cache::{DynamicBodies, GoCollisionKey, GoCollisionRecord, StaticBody, prepare_body_overlay};
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "collision_prepare.rs"]
 mod prepare;
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) use prepare::{PreparedStaticCollision, StaticCollisionInputs};
+pub(crate) use prepare::{PreparedStaticCollision, PreparedStaticOverlay, StaticCollisionInputs};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "collision_cache_tests.rs"]
 mod tests;
@@ -287,47 +287,16 @@ impl WorldView {
             cache.stats.dynamic_prepare = started.elapsed();
         }
         let base = cache.body.as_ref().unwrap();
+        let overlay = prepare_body_overlay(base, &mut cache.dynamic)?;
+        cache.stats.geometry_clone = overlay.geometry_clone;
+        cache.stats.prepared_overlay = overlay.prepared_overlay;
         let started = std::time::Instant::now();
-        let mut geometry = base.geometry.clone();
-        for record in &cache.dynamic.records {
-            if let Some(shape) = &record.shape {
-                geometry.meshes.push(menilla_movement::BodyMesh {
-                    source_id: geometry.meshes.len() as u64,
-                    audience: menilla_movement::BodyAudience::M2,
-                    shape: shape.clone(),
-                });
-            }
-        }
-        cache.stats.geometry_clone = started.elapsed();
-        let started = std::time::Instant::now();
-        let mut pins = Vec::new();
-        let mut meshes = geometry.meshes[base.geometry.meshes.len()..].iter();
-        for record in &mut cache.dynamic.records {
-            if record.shape.is_some() {
-                let mesh = meshes.next().expect("one source mesh per physical GO");
-                let pin = menilla_movement::collision::PreparedBodyShape::for_mesh(
-                    mesh,
-                    record.body_pin.as_ref(),
-                )?;
-                record.body_pin = Some(pin.clone());
-                pins.push(pin);
-            }
-        }
-        cache.prepared = Some(menilla_movement::BodyWorld::with_prepared_appended(
-            &base.world,
-            &geometry.meshes[base.geometry.meshes.len()..],
-            &pins,
-        )?);
-        cache.stats.prepared_overlay = started.elapsed();
-        let started = std::time::Instant::now();
-        let ground_query =
-            SourceGroundQuery::with_body_overlay(base.ground_query.clone(), &cache.dynamic.ground);
         self.rooms.publish_prepared_body_overlay(
-            base.ground.clone(),
-            cache.dynamic.ground.clone(),
-            ground_query,
+            base.ground.clone(), cache.dynamic.ground.clone(), overlay.ground_query,
         );
-        cache.stats.ground_publication = started.elapsed();
+        cache.stats.ground_publication = overlay.ground_prepare + started.elapsed();
+        cache.prepared = Some(overlay.world);
+        let geometry = overlay.geometry;
         self.collision_ready_revision = Some(self.collision_revision);
         self.client_collision_parts.replace(cache);
         Ok(geometry)

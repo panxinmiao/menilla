@@ -109,6 +109,7 @@ struct RetiredResources {
     _model: Option<ModelEntry>,
     _wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
     _query_bodies: Vec<RetiredBodyQueryData>,
+    _collision_overlay: Option<presentation::actors::PreparedStaticOverlay>,
     _query_camera: Option<crate::runtime::camera::collision::CollisionWorld>,
     #[cfg(test)]
     _drop_probe: Option<retirement_query_tests::DropProbe>,
@@ -360,6 +361,17 @@ impl WorldView {
         } else {
             query_disposition!(Empty)
         }
+    }
+    /// Preserve every stale overlay owner until the existing retirement lane
+    /// disposes it. Queue failure keeps the established synchronous fallback.
+    pub(crate) fn retire_prepared_collision_overlay(
+        &mut self,
+        overlay: presentation::actors::PreparedStaticOverlay,
+    ) -> QueryRetirementResult {
+        self.retire_query_resources(RetiredResources {
+            _collision_overlay: Some(overlay),
+            ..Default::default()
+        })
     }
     /// Move only an already detached immutable Arc through the existing lane.
     /// The empty prepared overlay retains the exact allocation without cloning geometry.
@@ -718,6 +730,9 @@ impl ClientWorldStream {
                     .as_ref()
                     .and_then(|a| a.residency_liquid_definition());
                 let data = view.options.data.clone();
+                let assets = engine.assets.clone();
+                let origin = view.origin;
+                let lights = view.lights.bindings();
                 let generation = self.generation;
                 #[cfg(feature = "ui")]
                 let origin_wow = view.origin_wow();
@@ -746,12 +761,12 @@ impl ClientWorldStream {
                                 )?;
                             let atmosphere = paths
                                 .map(|paths| {
-                                    atmosphere::ResidencyAssets::read(
-                                        &mut chain,
-                                        &source,
-                                        &paths,
+                                    let mut prepared = atmosphere::ResidencyAssets::read(
+                                        &mut chain, &source, &paths,
                                         liquid.as_deref().map(Vec::as_slice),
-                                    )
+                                    )?;
+                                    prepared.prepare_liquids(&assets, &source, origin, lights)?;
+                                    Ok::<_, anyhow::Error>(prepared)
                                 })
                                 .transpose()?;
                             Ok(PreparedResidency {
@@ -1561,8 +1576,8 @@ mod source_placement_metadata_tests {
         // Exercise the actual duplicate-holder early return with different candidate SRT.
         // Complete its reference in the existing tile list, as placement_complete does.
         let path = view.placements[&identity].model_keys[0].clone();
-        assert!(view.begin_placement(&mut engine, false, identity.1, &path,
-            [101., 202., 303.], [1., 2., 3.], 2., 0, 0).unwrap().is_none());
+        assert!(view.begin_placement(&mut engine, None, false, identity.1, &path,
+            [101., 202., 303.], [1., 2., 3.], 2., 0, 0, None).unwrap().is_none());
         view.tiles.get_mut(&referrers[0].0).unwrap().objects.push(identity);
         assert_eq!(view.placements[&identity].holders, original_holders + 1);
         assert_eq!(view.source_placement_transform(identity).map(bits), Some(bits(saved)),

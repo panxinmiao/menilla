@@ -1,5 +1,6 @@
 //! Immutable resident collision preparation for the existing tile demand worker.
-use super::{append_triangles, node_world, StaticBody};
+use super::{append_triangles, node_world, DynamicBodies, StaticBody};
+use super::cache::{PreparedBodyOverlay, prepare_body_overlay};
 use crate::{runtime::camera::collision::CollisionWorld, WorldView};
 use anyhow::{ensure, Context, Result};
 use benilla_formats::{Chain, CollisionMesh};
@@ -29,6 +30,7 @@ pub(crate) struct StaticCollisionInputs {
     origin: Vec3,
     one_object: bool,
     sources: Vec<Source>,
+    dynamic: Option<DynamicBodies>,
 }
 
 pub(crate) struct PreparedStaticCollision {
@@ -39,6 +41,13 @@ pub(crate) struct PreparedStaticCollision {
     camera: Arc<CollisionWorld>,
     body_prepare: Duration,
     camera_prepare: Duration,
+    overlay: Option<PreparedStaticOverlay>,
+}
+/// The original canonical GO owners plus the same ordered Binned assembly.
+/// Kept whole so a stale result can use the existing query-retirement lane.
+pub(crate) struct PreparedStaticOverlay {
+    dynamic: DynamicBodies,
+    prepared: PreparedBodyOverlay,
 }
 
 impl StaticCollisionInputs {
@@ -130,6 +139,11 @@ impl StaticCollisionInputs {
             &camera_faces,
             &body_faces,
         )?);
+        let camera_prepare = started.elapsed();
+        let overlay = self.dynamic.map(|mut dynamic| {
+            let prepared = prepare_body_overlay(&body, &mut dynamic)?;
+            Ok::<_, anyhow::Error>(PreparedStaticOverlay { dynamic, prepared })
+        }).transpose()?;
         Ok(PreparedStaticCollision {
             scene: self.scene,
             epoch: self.epoch,
@@ -137,12 +151,36 @@ impl StaticCollisionInputs {
             body,
             camera,
             body_prepare,
-            camera_prepare: started.elapsed(),
+            camera_prepare,
+            overlay,
         })
     }
 }
 
 impl WorldView {
+    /// Reuse only already prepared GO owners whose complete canonical keys
+    /// still match this scene. Static changes also advance collision_revision,
+    /// so the old aggregate revision alone cannot qualify this snapshot.
+    fn current_go_collision_snapshot(&self, engine: &Engine) -> Option<DynamicBodies> {
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        let cache = self.client_collision_parts.borrow();
+        let mut records = cache.dynamic.records.iter();
+        for (&guid, actor) in &self.client_actors.actors {
+            if actor.kind != benilla_protocol::EntityKind::GameObject { continue; }
+            let (Some(root), Some(model)) = (actor.root, actor.model_key.as_ref()) else { continue; };
+            if !self.models.contains_key(model) { continue; }
+            let Some(world) = node_world(scene, root) else { continue; };
+            let record = records.next()?;
+            if record.key.guid != guid || record.key.entity != actor.entity
+                || record.key.root != root || record.key.model != *model || record.key.world != world
+            { return None; }
+        }
+        if records.next().is_some() { return None; }
+        let mut dynamic = cache.dynamic.clone();
+        dynamic.revision = self.collision_revision;
+        Some(dynamic)
+    }
+
     pub(crate) fn client_static_collision_inputs(
         &self,
         engine: &Engine,
@@ -196,6 +234,7 @@ impl WorldView {
             origin: self.origin,
             one_object: self.map_tiles.is_none(),
             sources,
+            dynamic: self.current_go_collision_snapshot(engine),
         })
     }
 
@@ -203,14 +242,23 @@ impl WorldView {
     /// GO changes remain a separate overlay over this prepared static base.
     pub(crate) fn publish_client_static_collision(
         &mut self,
-        prepared: PreparedStaticCollision,
+        mut prepared: PreparedStaticCollision,
     ) -> bool {
+        let overlay = prepared.overlay.take();
         if prepared.scene != self.scene_handle
             || prepared.epoch != self.client_static_collision_revision
             || !Arc::ptr_eq(&self.rooms.source_snapshot(), &prepared.source)
         {
+            if let Some(overlay) = overlay {
+                self.retire_prepared_collision_overlay(overlay);
+            }
             return false;
         }
+        let (overlay, retired) = match overlay {
+            Some(overlay) if overlay.dynamic.revision == self.collision_revision => (Some(overlay), None),
+            Some(stale) => (None, Some(stale)),
+            None => (None, None),
+        };
         self.collision_revision = self.collision_revision.wrapping_add(1);
         self.client_static_collision_revision =
             self.client_static_collision_revision.wrapping_add(1);
@@ -222,6 +270,27 @@ impl WorldView {
         cache.stats.static_camera_builds += 1;
         cache.stats.static_body_prepare = prepared.body_prepare;
         cache.stats.static_camera_prepare = prepared.camera_prepare;
+        if let Some(mut overlay) = overlay {
+            overlay.dynamic.revision = self.collision_revision;
+            cache.stats.go_camera_piece_reuses += overlay.dynamic.records.len() as u64;
+            cache.stats.geometry_clone = overlay.prepared.geometry_clone;
+            cache.stats.prepared_overlay = overlay.prepared.prepared_overlay;
+            let started = Instant::now();
+            self.rooms.publish_prepared_body_overlay(
+                cache.body.as_ref().unwrap().ground.clone(),
+                overlay.dynamic.ground.clone(),
+                overlay.prepared.ground_query,
+            );
+            cache.stats.ground_publication = overlay.prepared.ground_prepare + started.elapsed();
+            cache.dynamic = overlay.dynamic;
+            cache.prepared = Some(overlay.prepared.world);
+            self.client_collision_cache = Some((self.collision_revision, overlay.prepared.geometry));
+            self.collision_ready_revision = Some(self.collision_revision);
+        }
+        drop(cache);
+        if let Some(retired) = retired {
+            self.retire_prepared_collision_overlay(retired);
+        }
         true
     }
 }

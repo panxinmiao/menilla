@@ -687,18 +687,20 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
     // Drive the real static publication boundary, with another independently
     // prepared resident base. Unchanged GO owners must survive that boundary;
     // the old full body/camera snapshots above remain concurrently live.
-    let republish_static = |view: &mut WorldView, engine: &Engine| {
+    let republish_static = |view: &mut WorldView, engine: &Engine, ready: bool| {
         let inputs = view.client_static_collision_inputs(engine).unwrap();
         let source = view.rooms.source_snapshot();
         let prepared = inputs.prepare(&mut view.chain, source).unwrap();
         assert!(view.publish_client_static_collision(prepared));
-        assert!(view.client_prepared_body_world().is_none());
-        assert!(view.client_ground_query().is_none());
+        assert_eq!(view.client_prepared_body_world().is_some(), ready);
+        assert_eq!(view.client_ground_query().is_some(), ready);
     };
     let before_static = view.client_collision_stats();
-    republish_static(&mut view, &engine);
+    republish_static(&mut view, &engine, true);
+    let published_overlay = view.client_prepared_body_world().unwrap();
     let unchanged = view.client_collision_geometry(&engine).unwrap();
     let unchanged_body = view.client_prepared_body_world().unwrap();
+    assert!(Arc::ptr_eq(&published_overlay, &unchanged_body), "consume the worker publication without rebuilding it");
     let full_unchanged = BodyWorld::new(&unchanged).unwrap();
     let after_static = view.client_collision_stats();
     assert_eq!(
@@ -769,6 +771,40 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
             old_query.cast_camera(start, step, false)
         );
     }
+    // A GO transform can change while the residency worker owns its snapshot.
+    // Publish the valid static base, but never install the stale combined query.
+    let before_stale = view.client_collision_stats();
+    let pending_inputs = view.client_static_collision_inputs(&engine).unwrap();
+    let pending_source = view.rooms.source_snapshot();
+    let pending = pending_inputs.prepare(&mut view.chain, pending_source).unwrap();
+    let entity = view.client_actors.actors[&first].entity;
+    engine.scene_manager.get_scene_mut(view.scene_handle).unwrap()
+        .edit_node(entity).set_scale_xyz(1.125, 0.875, 1.25);
+    view.note_go_collision_change(first, "scale");
+    engine.update(0.);
+    assert!(view.publish_client_static_collision(pending));
+    let after_stale_publication = view.client_collision_stats();
+    // The static base is valid: this extra publication must count once even
+    // though its captured GO overlay is rejected. The fallback below must not
+    // build that already-published static base again.
+    assert_eq!(after_stale_publication.static_body_builds, before_stale.static_body_builds + 1);
+    assert_eq!(after_stale_publication.static_camera_builds, before_stale.static_camera_builds + 1);
+    assert_eq!(after_stale_publication.dynamic_builds, before_stale.dynamic_builds);
+    assert!(view.client_prepared_body_world().is_none());
+    assert!(view.client_ground_query().is_none());
+    let fallback_geometry = view.client_collision_geometry(&engine).unwrap();
+    let after_stale_fallback = view.client_collision_stats();
+    assert_eq!(after_stale_fallback.static_body_builds, after_stale_publication.static_body_builds);
+    assert_eq!(after_stale_fallback.static_camera_builds, after_stale_publication.static_camera_builds);
+    assert_eq!(after_stale_fallback.dynamic_builds, before_stale.dynamic_builds + 1);
+    let fallback = view.client_prepared_body_world().unwrap();
+    let oracle = BodyWorld::new(&fallback_geometry).unwrap();
+    assert_eq!(fallback.fingerprint(), oracle.fingerprint());
+    for axis in probes {
+        let start = center + axis * probe_reach;
+        let step = -axis * probe_reach * 2.;
+        assert_eq!(cast_body(&fallback, start, step), cast_body(&oracle, start, step));
+    }
     // A real same-GUID create with a different display/model at the next
     // static boundary still rebuilds it; the unchanged peer keeps its piece.
     let other_fields =
@@ -788,7 +824,7 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
     .unwrap();
     engine.update(0.);
     let before_model = view.client_collision_stats();
-    republish_static(&mut view, &engine);
+    republish_static(&mut view, &engine, false);
     let changed = view.client_collision_geometry(&engine).unwrap();
     let changed_body = view.client_prepared_body_world().unwrap();
     let full_changed = BodyWorld::new(&changed).unwrap();
@@ -918,8 +954,9 @@ fn installed_resident_collision_bvhs_survive_real_go_create_move_and_remove() {
             .is_some()
     );
     let stats = view.client_collision_stats();
-    assert_eq!(stats.static_body_builds, 3);
-    assert_eq!(stats.static_camera_builds, 3);
+    // Initial base plus unchanged, stale-GO, and model-change publications.
+    assert_eq!(stats.static_body_builds, 4);
+    assert_eq!(stats.static_camera_builds, 4);
     assert_eq!(
         view.client_prepared_body_world().unwrap().fingerprint(),
         base.fingerprint()

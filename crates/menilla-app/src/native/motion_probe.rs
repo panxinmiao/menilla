@@ -537,10 +537,71 @@ fn scene_update_diagnostic(
     }, sample.elapsed_ns))
 }
 
+// Diagnostic-only publication of the same pending hierarchy aggregate used
+// by MT2. This is not a simulation tick or a previous-transform settlement.
+#[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+#[derive(Serialize)]
+struct SceneParallelDiagnostic {
+    scene_id: u32,
+    engine_frame: u64,
+    requested_world_transforms: bool,
+    requested_animation_sampling: bool,
+    parallel_subtree_jobs: usize,
+    visited_nodes: usize,
+    updated_world_matrices: usize,
+    changed_world_matrices: usize,
+    settled_previous_matrices: usize,
+    full_traversal: bool,
+    probe_flush_visited_nodes: usize,
+    probe_flush_updated_world_matrices: usize,
+    probe_flush_changed_world_matrices: usize,
+    probe_flush_settled_previous_matrices: usize,
+    probe_flush_full_traversal: bool,
+}
+
+#[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+fn scene_parallel_diagnostic(engine: &mut Engine, row: Option<&Row>) -> Option<SceneParallelDiagnostic> {
+    let row = row?;
+    if engine.frame_count() != row.engine_frame_before.wrapping_add(1) {
+        return None;
+    }
+    let expected_scene_id = row.scene_parallel_scene_id_before?;
+    let engine_frame = engine.frame_count();
+    let scene = engine.scene_manager.active_scene_mut()?;
+    // Do not attach a different scene's pending history to this native update.
+    if scene.id() != expected_scene_id {
+        return None;
+    }
+    let probe = scene.flush_dirty_world_matrices();
+    let stats = scene.last_transform_update_stats();
+    Some(SceneParallelDiagnostic {
+        scene_id: scene.id(),
+        engine_frame,
+        requested_world_transforms: scene.parallel_world_transforms,
+        requested_animation_sampling: scene.parallel_animation_sampling,
+        parallel_subtree_jobs: stats.parallel_subtree_jobs,
+        visited_nodes: stats.visited_nodes,
+        updated_world_matrices: stats.updated_world_matrices,
+        changed_world_matrices: stats.changed_world_matrices,
+        settled_previous_matrices: stats.settled_previous_matrices,
+        full_traversal: stats.full_traversal,
+        probe_flush_visited_nodes: probe.visited_nodes,
+        probe_flush_updated_world_matrices: probe.updated_world_matrices,
+        probe_flush_changed_world_matrices: probe.changed_world_matrices,
+        probe_flush_settled_previous_matrices: probe.settled_previous_matrices,
+        probe_flush_full_traversal: probe.full_traversal,
+    })
+}
+
 #[derive(Default, Serialize)]
 struct Row {
     #[cfg(feature = "scene-profile")]
     scene_update: Option<SceneUpdateDiagnostic>,
+    #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+    scene_parallel: Option<SceneParallelDiagnostic>,
+    #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+    #[serde(skip)]
+    scene_parallel_scene_id_before: Option<u32>,
     resolution: Option<ResolutionSnapshot>,
     index: u64,
     render_serial: u64,
@@ -1174,6 +1235,11 @@ impl AppHandler for ProbeClient {
                     .as_ref()
                     .map_or(frame.dt, |client| client.virtual_delta),
                 engine_frame_before: frame.frame_count,
+                #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+                scene_parallel_scene_id_before: self.inner.client.as_ref()
+                    .filter(|client| client.world.is_some())
+                    .and_then(|_| engine.scene_manager.active_scene())
+                    .map(|scene| scene.id()),
                 requested_mouse_delta: mouse,
                 external_mouse_delta: external_mouse,
                 ..Default::default()
@@ -1192,6 +1258,8 @@ impl AppHandler for ProbeClient {
         }
         #[cfg(feature = "scene-profile")]
         let scene_update = scene_update_diagnostic(engine, self.pending.as_ref());
+        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+        let scene_parallel = scene_parallel_diagnostic(engine, self.pending.as_ref());
         let previous_attempt = engine
             .renderer
             .latest_rdg_diagnostics()
@@ -1285,6 +1353,8 @@ impl AppHandler for ProbeClient {
         if let Some(mut row) = self.pending.take() {
             #[cfg(feature = "scene-profile")]
             { row.scene_update = scene_update; }
+            #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+            { row.scene_parallel = scene_parallel; }
             row.resolution = Some(surface.resolution);
             row.render_serial = surface.render_serial;
             row.surface_present_serial = surface.surface_present_serial;
@@ -1408,6 +1478,8 @@ impl Drop for ProbeClient {
             "final_audit":self.inner.client.as_ref().map(Client::audit),"rows":self.rows,
             "surface_renders":self.surface_renders});
         output["scene_profile_enabled"] = cfg!(feature = "scene-profile").into();
+        output["scene_parallel_diagnostic_enabled"] = cfg!(all(feature = "scene-profile", feature = "parallel-scene")).into();
+        output["scene_parallel_diagnostic_semantics"] = "Diagnostic-only scene-profile + parallel-scene native probe: after exactly one Engine frame advanced, before NativeClient::render, flush_dirty_world_matrices publishes the active world scene pending aggregate without advancing clocks, callbacks, mixer or previous-transform settlement. Scene id must match the active scene sampled after this Row native update while client.world existed; changed/missing scene or frame mismatch is null. parallel_subtree_jobs counts actual independent transform batches, not worker/thread count; zero is an observed zero only in this window, not evidence the whole app never ran parallel. Animation sampling dispatch is not observed. Aggregate covers work since the preceding pending-aggregate consumption boundary, possibly earlier than this Row; initial/world-change samples can include load work. Probe flush fields distinguish new matrix work performed by this diagnostic. This consumes pending hierarchy statistics, so later RDG hierarchy spans/counts exclude consumed work; diagnostic intervals are not ordinary S/T performance samples. Private UI scenes, earlier consumed aggregates and all-scene/all-flush totals are not covered.".into();
         if config.window_input {
             output["input_source"] = "focused winit physical W events forwarded to the ordinary native client".into();
             output["walk_key_edges"] = serde_json::json!(self.walk_key_edges);

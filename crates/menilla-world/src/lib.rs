@@ -438,6 +438,7 @@ impl WorldView {
         if let Some(global) = global {
             view.spawn_placement(
                 engine,
+                None,
                 true,
                 0,
                 &global.model,
@@ -1333,6 +1334,7 @@ impl WorldView {
         for doodad in tile.doodads {
             match self.spawn_placement(
                 engine,
+                Some(location),
                 false,
                 doodad.unique_id,
                 &doodad.model,
@@ -1349,6 +1351,7 @@ impl WorldView {
         for wmo in tile.wmos {
             match self.spawn_placement(
                 engine,
+                Some(location),
                 true,
                 wmo.unique_id,
                 &wmo.model,
@@ -1381,6 +1384,7 @@ impl WorldView {
     fn spawn_placement(
         &mut self,
         engine: &mut Engine,
+        tile:Option<(u32,u32)>,
         wmo: bool,
         id: u32,
         path: &str,
@@ -1391,7 +1395,7 @@ impl WorldView {
         name_set: u16,
     ) -> Result<()> {
         let Some(mut build) = self.begin_placement(
-            engine, wmo, id, path, at, rotation, scale, doodad_set, name_set,
+            engine, tile, wmo, id, path, at, rotation, scale, doodad_set, name_set, None,
         )?
         else {
             return Ok(());
@@ -1404,6 +1408,7 @@ impl WorldView {
     fn begin_placement(
         &mut self,
         engine: &mut Engine,
+        tile: Option<(u32,u32)>,
         wmo: bool,
         id: u32,
         path: &str,
@@ -1412,6 +1417,7 @@ impl WorldView {
         scale: f32,
         doodad_set: u16,
         name_set: u16,
+        prepared_prop_lights: Option<interior::PreparedWmoPropLights>,
     ) -> Result<Option<PlacementBuild>> {
         let identity = (wmo, id);
         let placement_id = if self.map_tiles.is_none() {
@@ -1423,6 +1429,7 @@ impl WorldView {
             existing.holders += 1;
             return Ok(None);
         }
+        let phase = self.placement_phase();
         // Complete fallible root-table reads before making a visible instance;
         // a bad WMO must not strand an unowned scene root on an error path.
         let mut selected = Vec::new();
@@ -1445,33 +1452,44 @@ impl WorldView {
                 }
             }
         }
+        self.placement_elapsed("root_source_tables", phase);
+        let phase = self.placement_phase();
         if wmo {
             let prepared = self.prepared_wmo(path)?;
-            self.rooms
-                .load_prepared_wmo(&prepared, placement_id, name_set, at, rotation, scale)?;
+            if let Some(lights)=prepared_prop_lights {
+                self.rooms.load_prepared_wmo_with_prop_lights(&prepared,placement_id,name_set,at,rotation,scale,lights)?;
+            } else {
+                self.rooms.load_prepared_wmo(&prepared,placement_id,name_set,at,rotation,scale)?;
+            }
         }
+        self.placement_elapsed("root_room_prop_lights", phase);
+        let phase = self.placement_phase();
         let key = path.to_ascii_lowercase();
         self.model(engine, path, &key, &[], true)?;
+        self.placement_elapsed("root_model_registration", phase);
+        let phase = self.placement_phase();
         let scene = engine
             .scene_manager
             .active_scene_mut()
             .context("viewer scene is no longer active")?;
-        let (root, instance_parts) = self.models[&key]
-            .model
-            .instantiate_for_runtime(scene, &engine.assets)?;
+        let cell_root=if !wmo {
+            self.rooms.instantiate_native_cell_model(scene,&engine.assets,&self.models[&key].model,
+                tile,at,rotation,scale,self.origin,self.lights.bindings())?
+        } else {None};
+        let (root, instance_parts) = if let Some(root)=cell_root {(root,None)} else {
+            self.models[&key].model.instantiate_for_runtime(scene,&engine.assets)?
+        };
         scene
             .edit_node(root)
             .set_position_vec(wow_to_myth(at) - self.origin)
             .set_rotation(coords::placement_rotation(rotation))
             .set_scale(scale);
-        self.attach_runtime_with_parts(
-            scene,
-            &engine.assets,
-            root,
-            &key,
-            ModelAnimationKind::PlacedDoodad,
-            instance_parts,
-        )?;
+        self.placement_elapsed("root_instantiate", phase);
+        let phase = self.placement_phase();
+        if cell_root.is_none() {
+            self.attach_runtime_with_parts(scene,&engine.assets,root,&key,
+                ModelAnimationKind::PlacedDoodad,instance_parts)?;
+        }
         if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
             self.models[&key]
                 .model
@@ -1491,6 +1509,8 @@ impl WorldView {
                 });
             }
         }
+        self.placement_elapsed("root_runtime", phase);
+        let phase = self.placement_phase();
         if wmo {
             self.rooms.bind_model(
                 scene,
@@ -1501,6 +1521,7 @@ impl WorldView {
                 None,
             )?;
         }
+        self.placement_elapsed("root_room_bind", phase);
         let colliders = if wmo {
             Vec::new()
         } else {
@@ -1949,4 +1970,16 @@ fn map_ids(chain: &Chain) -> Result<Vec<u32>> {
             _ => None,
         })
         .collect())
+}
+
+
+impl WorldView {
+    /// Native input owns &mut Engine before borrowing readonly query inputs.
+    /// Restore unsupported edited logical cells first, so a legacy fallback
+    /// never observes a meshless source root or an old empty traversal cache.
+    pub fn prepare_native_cell_queries(&mut self,engine:&mut Engine)->Result<()> {
+        if !self.rooms.has_native_cells() {return Ok(())}
+        let scene=engine.scene_manager.get_scene_mut(self.scene_handle).context("native cell query scene removed")?;
+        self.rooms.restore_native_cells_before_queries(scene,self.origin)
+    }
 }

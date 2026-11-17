@@ -37,6 +37,7 @@ use std::{
 };
 use web_time::Instant;
 mod audio;
+mod native_cells;
 mod constant_visibility;
 mod visibility_reuse;
 use constant_visibility::ConstantVisibilityMemo;
@@ -206,6 +207,8 @@ struct Part {
     bound: Option<Aabb>,
     constant: Option<ConstantPart>,
     last_published: Option<PartGate>,
+    logical: Option<Box<native_cells::LogicalCellPart>>,
+    native_material: Option<native_cells::NativeMaterialLease>,
 }
 
 /// Actual WMO group leaves and the already-published source verdict. Their
@@ -389,6 +392,47 @@ impl BodyHullPublication {
     }
 }
 
+// Existing source-model index with cold provenance, not a second lookup/cache.
+// Weak ownership does not extend the resident WMO parse/byte lifetime.
+struct RoomWmoModel {
+    index: u32,
+    prepared_owner: Option<std::sync::Weak<menilla_assets::scene::PreparedWmo>>,
+}
+
+/// CPU-only result owned by the existing source FIFO until its placement lands.
+pub(crate) struct PreparedWmoPropLights {
+    source: Arc<menilla_assets::scene::PreparedWmo>,
+    placement: WmoPlacement,
+    entries: Vec<(usize, Arc<source_world_lights::StaticPropLight>)>,
+}
+impl PreparedWmoPropLights {
+    pub(crate) fn prepare(
+        source: Arc<menilla_assets::scene::PreparedWmo>,
+        id: PlacementId, name_set: u16, at: [f32; 3], rotation: [f32; 3], scale: f32,
+    ) -> Result<Self> {
+        Self::from_placement(source, WmoPlacement {
+            id, model: 0, name_set,
+            transform: environment_extract::source_transform(at, rotation, scale),
+        })
+    }
+    fn from_placement(source: Arc<menilla_assets::scene::PreparedWmo>, placement: WmoPlacement) -> Result<Self> {
+        let prepared = PreparedWmoLighting::new(&source.environment)?;
+        let entries = (0..source.environment.doodads.len()).filter_map(|index| {
+            prepared.doodad(&placement, index).map(|light| (index, Arc::new(light)))
+        }).collect();
+        Ok(Self { source, placement, entries })
+    }
+    fn matches(&self, source: &Arc<menilla_assets::scene::PreparedWmo>, placement: &WmoPlacement) -> bool {
+        let a = &self.placement.transform;
+        let b = &placement.transform;
+        Arc::ptr_eq(&self.source, source)
+            && self.placement.id == placement.id && self.placement.name_set == placement.name_set
+            && a.translation.map(f32::to_bits) == b.translation.map(f32::to_bits)
+            && a.rotation.map(f32::to_bits) == b.rotation.map(f32::to_bits)
+            && a.scale.map(f32::to_bits) == b.scale.map(f32::to_bits)
+    }
+}
+
 #[derive(Default)]
 pub struct WorldRooms {
     raw: RegionEnvironment,
@@ -398,11 +442,18 @@ pub struct WorldRooms {
     query: Option<CameraQuery>,
     generation: u32,
     forgotten: BTreeSet<PlacementId>,
-    models: BTreeMap<String, u32>,
+    models: BTreeMap<String, RoomWmoModel>,
+    #[cfg(test)]
+    prepared_prop_light_accepts: usize,
+    #[cfg(test)]
+    prepared_prop_light_fallbacks: usize,
+    #[cfg(test)]
+    prepared_prop_light_entries: usize,
     bindings: Vec<ModelBinding>,
     binding_indices: BTreeMap<NodeHandle, usize>,
     // Cold membership only, in the original binding order. Admission stays live.
     retained_wmo_indices: Vec<(NodeHandle, usize)>,
+    native_cells: Vec<native_cells::NativeCell>,
     terrain: Vec<TerrainBinding>,
     point_lights: Vec<WorldPointLight>,
     wmo_lights: Vec<source_world_lights::PlacedPointLight>,
@@ -467,6 +518,12 @@ impl<'a> BoundPickParts<'a> {
     pub(crate) fn batches(self) -> impl Iterator<Item=(usize,NodeHandle)> + 'a {
         self.parts.iter().map(|part| (part.batch,part.node))
     }
+    pub(crate) fn batch_visible(self, scene:&Scene, node:NodeHandle) -> bool {
+        self.parts.iter().find(|part|part.node==node).is_some_and(|part| {
+            if let Some(logical)=&part.logical { scene.mesh(node).is_none() && logical.mesh.visible }
+            else { scene.mesh(node).is_some_and(|mesh|mesh.visible) }
+        })
+    }
     pub(crate) fn identity(self) -> Option<std::sync::Weak<()>> { self.owner.map(|owner|Arc::downgrade(&owner.identity)) }
     pub(crate) fn within_root(self, scene: &Scene, root: NodeHandle,
         foreign: impl Fn(NodeHandle)->bool) -> bool {
@@ -500,6 +557,9 @@ impl WorldRooms {
         decoded: &Arc<menilla_assets::DecodedModel>) -> Option<BoundPickParts<'_>> {
         let owner=self.binding(root)?.pick_owner.as_ref()?;
         owner.decoded.ptr_eq(&Arc::downgrade(decoded)).then(||self.pick_parts(root,model)).flatten()
+    }
+    pub(crate) fn logical_pick_parts(&self, root:NodeHandle,model:&PublishedModel)->Option<BoundPickParts<'_>> {
+        self.binding(root)?.parts.iter().any(|part|part.logical.is_some()).then(||self.pick_parts(root,model)).flatten()
     }
     pub(crate) fn pick_parts(&self, root: NodeHandle, model: &PublishedModel) -> Option<BoundPickParts<'_>> {
         let binding = self.binding(root)?;
@@ -601,13 +661,17 @@ impl WorldRooms {
         }
     }
     fn reindex_source_models(&mut self) {
-        self.models = self
-            .raw
-            .wmo_models
-            .iter()
-            .enumerate()
-            .map(|(i, model)| (model.source_path.to_ascii_lowercase(), i as u32))
-            .collect();
+        // The two callers only detach/adopt an exact clone of the current raw
+        // source. Preserve known provenance at the same model index; unknown
+        // host/raw input never acquires proof merely from a matching path.
+        let mut previous = std::mem::take(&mut self.models);
+        self.models = self.raw.wmo_models.iter().enumerate().map(|(i, model)| {
+            let key = model.source_path.to_ascii_lowercase();
+            let prepared_owner = previous.remove(&key)
+                .filter(|entry| entry.index == i as u32)
+                .and_then(|entry| entry.prepared_owner);
+            (key, RoomWmoModel { index: i as u32, prepared_owner })
+        }).collect();
     }
     pub(crate) fn clear_frame(&mut self) {
         self.frame = None;
@@ -638,45 +702,153 @@ impl WorldRooms {
         self.frame.as_ref()
     }
     pub fn load_prepared_wmo(
-        &mut self,
-        source: &menilla_assets::scene::PreparedWmo,
-        id: PlacementId,
-        name_set: u16,
-        at: [f32; 3],
-        rotation: [f32; 3],
-        scale: f32,
+        &mut self, source: &menilla_assets::scene::PreparedWmo, id: PlacementId,
+        name_set: u16, at: [f32; 3], rotation: [f32; 3], scale: f32,
+    ) -> Result<()> {
+        self.load_prepared_wmo_impl(source, None, id, name_set, at, rotation, scale, None)
+    }
+    pub(crate) fn load_prepared_wmo_with_prop_lights(
+        &mut self, source: &Arc<menilla_assets::scene::PreparedWmo>, id: PlacementId,
+        name_set: u16, at: [f32; 3], rotation: [f32; 3], scale: f32,
+        prepared: PreparedWmoPropLights,
+    ) -> Result<()> {
+        self.load_prepared_wmo_impl(source.as_ref(), Some(source), id, name_set, at, rotation, scale, Some(prepared))
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn load_prepared_wmo_impl(
+        &mut self, source: &menilla_assets::scene::PreparedWmo,
+        source_owner: Option<&Arc<menilla_assets::scene::PreparedWmo>>, id: PlacementId,
+        name_set: u16, at: [f32; 3], rotation: [f32; 3], scale: f32,
+        prepared: Option<PreparedWmoPropLights>,
     ) -> Result<()> {
         self.own_source();
         if self.raw.wmo_placements.iter().any(|p| p.id == id) {
             return Ok(());
         }
         let key = source.source.to_ascii_lowercase();
-        let model = if let Some(index) = self.models.get(&key) {
-            *index
+        let (model, same_owner) = if let Some(entry) = self.models.get(&key) {
+            let same = source_owner.zip(entry.prepared_owner.as_ref())
+                .and_then(|(current, old)| old.upgrade().map(|old| Arc::ptr_eq(current, &old)))
+                .unwrap_or(false);
+            (entry.index, same)
         } else {
             for group_path in &source.missing_groups {
                 environment_extract::missing_group(&mut self.raw, group_path.clone());
             }
             let index = self.raw.wmo_models.len() as u32;
             self.raw.wmo_models.push(source.environment.clone());
-            self.models.insert(key, index);
-            index
+            self.models.insert(key, RoomWmoModel {
+                index, prepared_owner: source_owner.map(Arc::downgrade),
+            });
+            (index, source_owner.is_some())
         };
         self.raw.wmo_placements.push(WmoPlacement {
-            id,
-            model,
-            name_set,
+            id, model, name_set,
             transform: environment_extract::source_transform(at, rotation, scale),
         });
         let placement = self.raw.wmo_placements.last().unwrap();
-        let model = &self.raw.wmo_models[placement.model as usize];
-        let prepared = PreparedWmoLighting::new(model)?;
-        for index in 0..model.doodads.len() {
-            if let Some(prop) = prepared.doodad(placement, index) {
-                self.prop_lights.insert((id, index), Arc::new(prop));
+        let supplied = prepared.is_some();
+        let prepared = prepared.filter(|candidate| same_owner
+            && source_owner.is_some_and(|owner| candidate.matches(owner, placement)));
+        if let Some(prepared) = prepared {
+            #[cfg(test)]
+            {
+                self.prepared_prop_light_accepts += 1;
+                self.prepared_prop_light_entries += prepared.entries.len();
+            }
+            // Already computed world transforms/MOLR lists move into the same
+            // resident map, in original MODD index order. No scene/GPU work.
+            for (index, light) in prepared.entries {
+                self.prop_lights.insert((id, index), light);
+            }
+        } else {
+            #[cfg(test)]
+            { self.prepared_prop_light_fallbacks += usize::from(supplied); }
+            #[cfg(not(test))]
+            let _ = supplied;
+            let model = &self.raw.wmo_models[placement.model as usize];
+            let prepared = PreparedWmoLighting::new(model)?;
+            for index in 0..model.doodads.len() {
+                if let Some(prop) = prepared.doodad(placement, index) {
+                    self.prop_lights.insert((id, index), Arc::new(prop));
+                }
             }
         }
         Ok(())
+    }
+    #[cfg(test)]
+    pub(crate) fn prepared_prop_light_counts(&self) -> [usize; 2] {
+        [self.prepared_prop_light_accepts, self.prepared_prop_light_fallbacks]
+    }
+    #[cfg(test)]
+    pub(crate) fn prepared_prop_light_entries(&self) -> usize {
+        self.prepared_prop_light_entries
+    }
+    #[cfg(test)]
+    pub(crate) fn prop_light_snapshot(&self) -> serde_json::Value {
+        serde_json::Value::Array(self.prop_lights.iter().map(|(&(placement, index), light)| {
+            let light_word = match &light.light {
+                PropLight::Exterior => serde_json::json!({"kind":"exterior"}),
+                PropLight::Interior { ambient, diffuse, lights } => serde_json::json!({
+                    "kind":"interior", "ambient":ambient.map(f32::to_bits), "diffuse":diffuse.map(f32::to_bits),
+                    "lights":lights.iter().map(|l| serde_json::json!({"pos":l.pos.to_array().map(f32::to_bits),
+                        "color":l.color_i.map(f32::to_bits), "start":l.atten_start.to_bits(), "end":l.atten_end.to_bits()})).collect::<Vec<_>>()
+                }),
+            };
+            serde_json::json!({"key":[placement.0,index as u64], "placement":light.placement.0,
+                "index":light.doodad_index,"model":light.model_path,
+                "translation":light.world.translation.map(f32::to_bits),"rotation":light.world.rotation.map(f32::to_bits),
+                "scale":light.world.scale.map(f32::to_bits),"groups":light.groups.as_ref(),
+                "room":light.room.as_ref().map(|r|serde_json::json!({"instance":r.instance.0,"groups":r.groups.as_ref()})),
+                "light":light_word})
+        }).collect())
+    }
+    #[cfg(test)]
+    pub(crate) fn assert_prop_light_worker_fallbacks(&self, source: Arc<menilla_assets::scene::PreparedWmo>, chain: &mut Chain) {
+        // Actual source payload, reused in fresh local room owners. Unknown raw
+        // and an edited same-path raw model must both retain the legacy result.
+        let at = [1., 2., 3.];
+        let rotation = [17., 23., 41.];
+        for edited in [false, true] {
+            let mut model = source.environment.clone();
+            if edited { model.wmo_id ^= 1; }
+            let raw = RegionEnvironment { wmo_models: vec![model], ..Default::default() };
+            let mut legacy = WorldRooms { raw: raw.clone(), ..Default::default() };
+            let mut unknown = WorldRooms { raw, ..Default::default() };
+            legacy.reindex_source_models(); unknown.reindex_source_models();
+            let id = PlacementId(0x7fff_ffff_ffff_ff00 + u64::from(edited));
+            legacy.load_prepared_wmo(&source, id, 0, at, rotation, 1.25).unwrap();
+            let prepared = PreparedWmoPropLights::prepare(source.clone(), id, 0, at, rotation, 1.25).unwrap();
+            unknown.load_prepared_wmo_with_prop_lights(&source, id, 0, at, rotation, 1.25, prepared).unwrap();
+            assert_eq!(unknown.prepared_prop_light_counts(), [0, 1]);
+            assert_eq!(unknown.prop_light_snapshot(), legacy.prop_light_snapshot());
+        }
+        // Known publication but a changed requested SRT still rejects the old packet.
+        let id = PlacementId(0x7fff_ffff_ffff_ff10);
+        let prepared = PreparedWmoPropLights::prepare(source.clone(), id, 0, at, rotation, 1.25).unwrap();
+        let mut changed = WorldRooms::default();
+        changed.load_prepared_wmo_with_prop_lights(&source, id, 0, [9., 2., 3.], rotation, 1.25, prepared).unwrap();
+        assert_eq!(changed.prepared_prop_light_counts(), [0, 1]);
+        let mut legacy = WorldRooms::default();
+        legacy.load_prepared_wmo(&source, id, 0, [9., 2., 3.], rotation, 1.25).unwrap();
+        assert_eq!(changed.prop_light_snapshot(), legacy.prop_light_snapshot());
+        // A separately parsed same-path source is not the original raw owner.
+        // This is real installed data, not a matching-name fabricated proof.
+        let replacement = Arc::new(menilla_assets::scene::PreparedWmo::read_permissive(chain, &source.source).unwrap());
+        assert!(!Arc::ptr_eq(&source, &replacement));
+        let mut known = WorldRooms::default();
+        let first = PlacementId(0x7fff_ffff_ffff_ff20);
+        let prepared = PreparedWmoPropLights::prepare(source.clone(), first, 0, at, rotation, 1.25).unwrap();
+        known.load_prepared_wmo_with_prop_lights(&source, first, 0, at, rotation, 1.25, prepared).unwrap();
+        assert_eq!(known.prepared_prop_light_counts(), [1, 0]);
+        let mut legacy = WorldRooms::default();
+        legacy.load_prepared_wmo(&source, first, 0, at, rotation, 1.25).unwrap();
+        let second = PlacementId(0x7fff_ffff_ffff_ff21);
+        let prepared = PreparedWmoPropLights::prepare(replacement.clone(), second, 0, at, rotation, 1.25).unwrap();
+        known.load_prepared_wmo_with_prop_lights(&replacement, second, 0, at, rotation, 1.25, prepared).unwrap();
+        legacy.load_prepared_wmo(&replacement, second, 0, at, rotation, 1.25).unwrap();
+        assert_eq!(known.prepared_prop_light_counts(), [1, 1]);
+        assert_eq!(known.prop_light_snapshot(), legacy.prop_light_snapshot());
     }
     pub fn add_tile(&mut self, source: &str, chunks: &[ChunkMesh]) {
         self.own_source();
@@ -815,7 +987,7 @@ impl WorldRooms {
             self.refresh_retained_wmo_index(root);
             return Ok(0);
         }
-        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref().map(ModelInstanceParts::batches));
+        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref());
         anyhow::ensure!(exact.as_ref().is_none_or(|exact|exact.batches().len()==parts.len()), "native room leaves missing");
         let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
             PartGate::default();
@@ -922,7 +1094,7 @@ impl WorldRooms {
         &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
         model: &PublishedModel, exact: Option<ModelInstanceParts>,
     ) -> Result<()> {
-        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref().map(ModelInstanceParts::batches));
+        let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref());
         anyhow::ensure!(exact.as_ref().is_none_or(|exact|exact.batches().len()==parts.len()), "native room leaves missing");
         let index = *self
             .binding_indices
@@ -1488,6 +1660,9 @@ impl WorldRooms {
         serde_json::json!({"placements":self.source().wmo_placements.len(),"source_models":self.source().wmo_models.len(),
             "terrain_chunks":self.source().terrain.len(),"model_bindings":self.bindings.len(),
             "terrain_nodes":self.terrain.iter().map(|t|t.nodes.len()).sum::<usize>(),
+            "native_cell_owners":self.native_cells.len(),
+            "native_cell_roots":self.bindings.iter().filter(|binding|binding.parts.iter().any(|part|part.logical.is_some())).count(),
+            "native_cell_logical_parts":self.bindings.iter().flat_map(|binding|&binding.parts).filter(|part|part.logical.is_some()).count(),
             "camera_room":self.frame.as_ref().and_then(|f|f.claim).map(|c|[c.room.instance.0,u64::from(c.room.group)]),
             "visible_groups":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.visible).filter(|v|**v).count()),
             "liquid_visited":self.frame.as_ref().map_or(0,|f|f.placements.iter().flat_map(|p|&p.liquid_visited).filter(|v|**v).count()),
@@ -1896,6 +2071,14 @@ impl WorldRooms {
                         steady_interior_prop,
                         ..common
                     };
+                    if part.logical.is_some() {
+                        let visible = part.constant.as_ref().is_some_and(|c|c.visible && c.alpha>0.) && gate.visible;
+                        if scene.node(part.node).is_some_and(|node|node.visible!=visible) {
+                            scene.edit_node(part.node).set_visible(visible);
+                        }
+                        part.last_published=Some(*gate);
+                        continue;
+                    }
                     if let Some(assets) = &binding.early_assets {
                         // Missing materials retry, and another owner's leaf hide
                         // is reasserted even under an otherwise still scene.
@@ -2041,6 +2224,7 @@ impl WorldRooms {
         if let Some(t) = phase {
             profile.times[4] += t.elapsed();
         }
+        self.update_native_cells(scene, origin)?;
         self.publication_profile = counting.then_some(profile);
         Ok(())
     }
@@ -2311,13 +2495,13 @@ fn model_parts(
     assets: &AssetServer,
     root: NodeHandle,
     model: &PublishedModel,
-    exact: Option<&[(usize, NodeHandle)]>,
+    exact: Option<&ModelInstanceParts>,
 ) -> (bool, Vec<Part>) {
     let constant_materials = menilla_assets::placed_model_constant_publication(scene, root)
         .unwrap_or_else(|| !model.has_rig && !model.has_material_animation());
     let mut parts = Vec::new();
     let legacy;
-    let nodes = if let Some(exact) = exact { exact } else {
+    let nodes = if let Some(exact) = exact { exact.batches() } else {
         let mut found = Vec::new();
         let mut pending = vec![root];
         while let Some(node) = pending.pop() {
@@ -2330,7 +2514,8 @@ fn model_parts(
         &legacy
     };
     for &(index,node) in nodes {
-        let Some(mesh) = scene.mesh(node) else {
+        let logical_mesh = exact.and_then(|parts|parts.logical_mesh(index));
+        let Some(mesh) = scene.mesh(node).or(logical_mesh) else {
             continue;
         };
         let Some(source) = model.source_batch_shared(index) else {
@@ -2390,6 +2575,8 @@ fn model_parts(
             bound,
             constant,
             last_published: None,
+            logical: logical_mesh.cloned().map(|mesh|Box::new(native_cells::LogicalCellPart { mesh, parent:exact.unwrap().logical_source_root().unwrap() })),
+            native_material: None,
         });
     }
     (constant_materials, parts)

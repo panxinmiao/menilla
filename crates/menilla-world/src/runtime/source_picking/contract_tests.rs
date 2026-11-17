@@ -1207,7 +1207,7 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     let native = PickState::default();
     let query = |scene: &Scene| native.pick_targets_with_native(
         scene, ray, &world, [candidate()], |_| None,
-        NativePickSources { parts: &parts, published: &statics, registered_root: &registered },
+        NativePickSources { parts: &parts, published: &statics, published_parts:None, registered_root: &registered },
     );
     // Fresh legacy traversal is the current-Scene oracle: its persistent
     // cache intentionally has no topology stamp for a same-roots reparent.
@@ -1225,7 +1225,7 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     wrong_candidate.mounted = true;
     let rejected_owner = native.pick_targets_with_native(
         &scene, ray, &world, [wrong_candidate], |_| None,
-        NativePickSources { parts: &parts, published: &statics, registered_root: &registered },
+        NativePickSources { parts: &parts, published: &statics, published_parts:None, registered_root: &registered },
     );
     assert_eq!(rejected_owner, old_query(&scene));
     assert_eq!(provider_calls.get(), 1, "a different decoded allocation must use the legacy ownership path");
@@ -1290,7 +1290,7 @@ fn native_missing_parts_keeps_legacy_current_pose_visibility_and_unload() {
     let legacy = PickState::default();
     let query = |scene: &Scene| native.pick_targets_with_native(
         scene, ray, &world, candidates(), |_| None,
-        NativePickSources { parts: &missing, published: &statics, registered_root: &registered },
+        NativePickSources { parts: &missing, published: &statics, published_parts:None, registered_root: &registered },
     );
     let old_query = |scene: &Scene| legacy.pick_targets_with_prepared(
         scene, ray, &world, candidates(), [], [], |_| None,
@@ -1339,7 +1339,7 @@ fn native_same_source_handoff_refreshes_the_actual_material_reader() {
         let registered = |root| rooms.is_model_root(root);
         let statics = || Vec::<PublishedStaticModel<'_>>::new();
         picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-            NativePickSources { parts: &parts, published: &statics, registered_root: &registered })
+            NativePickSources { parts: &parts, published: &statics, published_parts:None, registered_root: &registered })
     };
     assert_eq!(first.nearest.unwrap().key, PickKey::Object(1));
     let old_after_first = old_calls.load(Ordering::Relaxed);
@@ -1358,7 +1358,7 @@ fn native_same_source_handoff_refreshes_the_actual_material_reader() {
         let registered = |root| rooms.is_model_root(root);
         let statics = || Vec::<PublishedStaticModel<'_>>::new();
         picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-            NativePickSources { parts: &parts, published: &statics, registered_root: &registered })
+            NativePickSources { parts: &parts, published: &statics, published_parts:None, registered_root: &registered })
     };
     assert_eq!(second, first);
     assert!(new_calls.load(Ordering::Relaxed) > 0, "the replaced actual reader must be sampled");
@@ -1395,7 +1395,7 @@ fn native_edited_prefab_keeps_runtime_creation_and_legacy_picking() {
     let candidate = || source(root, &decoded, 1, PickKind::Object { interactive: true }, true);
     let picker = PickState::default();
     let native = picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-        NativePickSources { parts: &parts, published: &statics, registered_root: &registered });
+        NativePickSources { parts: &parts, published: &statics, published_parts:None, registered_root: &registered });
     let legacy = PickState::default().pick_targets_with_prepared(&scene, ray, &world, [candidate()], [], [], |_| None);
     assert_eq!(native, legacy);
     assert_eq!(native.nearest.unwrap().key, PickKey::Object(1));

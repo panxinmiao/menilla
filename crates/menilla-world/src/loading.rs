@@ -122,6 +122,7 @@ enum Prepared {
     Placement {
         tile: Option<(u32, u32)>,
         placement: Placement,
+        prepared_prop_lights: Option<interior::PreparedWmoPropLights>,
     },
     TileComplete((u32, u32)),
     Finish(LayerCache),
@@ -489,9 +490,10 @@ impl ClientWorldLoad {
             Prepared::FailedModel { key, error } => {
                 view.model_failures.insert(key, error);
             }
-            Prepared::Placement { tile, placement: p } => {
+            Prepared::Placement { tile, placement: p, prepared_prop_lights } => {
                 match view.begin_placement(
                     engine,
+                    tile,
                     p.wmo,
                     p.id,
                     &p.path,
@@ -500,6 +502,7 @@ impl ClientWorldLoad {
                     p.scale,
                     p.doodad_set,
                     p.name_set,
+                    prepared_prop_lights,
                 ) {
                     Ok(Some(build)) => {
                         if build.children.is_empty() {
@@ -781,9 +784,10 @@ fn prepare_resources(
         Prepared::Plan(tiles.len() + identities.len()),
     )?;
     let mut seen = BTreeSet::new();
-    let mut dependencies = |p: &Placement, chain: &mut Chain| -> Result<()> {
+    let global_placement = global.is_some();
+    let mut dependencies = |p: &Placement, chain: &mut Chain| -> Result<Option<interior::PreparedWmoPropLights>> {
         if !seen.insert(p.identity()) {
-            return Ok(());
+            return Ok(None);
         }
         prepare_model(
             sender,
@@ -822,16 +826,26 @@ fn prepare_resources(
                 }
             }
         }
-        Ok(())
+        // Failure/unknown inputs keep the original main-thread path;
+        // optional source errors are still reported at the same binder.
+        Ok(if p.wmo {
+            wmos.get(&p.path.to_ascii_lowercase()).cloned().and_then(|source| {
+                let id = if global_placement {
+                    menilla_assets::environment_extract::GLOBAL_PLACEMENT
+                } else { PlacementId(u64::from(p.id)) };
+                interior::PreparedWmoPropLights::prepare(source, id, p.name_set, p.at, p.rotation, p.scale).ok()
+            })
+        } else { None })
     };
     if let Some(p) = global {
-        dependencies(&p, chain)?;
+        let prepared_prop_lights = dependencies(&p, chain)?;
         send(
             sender,
             cancel,
             Prepared::Placement {
                 tile: None,
                 placement: p,
+                prepared_prop_lights,
             },
         )?;
     }
@@ -875,25 +889,27 @@ fn prepare_resources(
         )?;
         for d in tile.doodads {
             let p = Placement::doodad(&d);
-            dependencies(&p, chain)?;
+            let prepared_prop_lights = dependencies(&p, chain)?;
             send(
                 sender,
                 cancel,
                 Prepared::Placement {
                     tile: Some(location),
                     placement: p,
+                    prepared_prop_lights,
                 },
             )?;
         }
         for w in tile.wmos {
             let p = Placement::wmo(&w);
-            dependencies(&p, chain)?;
+            let prepared_prop_lights = dependencies(&p, chain)?;
             send(
                 sender,
                 cancel,
                 Prepared::Placement {
                     tile: Some(location),
                     placement: p,
+                    prepared_prop_lights,
                 },
             )?;
         }

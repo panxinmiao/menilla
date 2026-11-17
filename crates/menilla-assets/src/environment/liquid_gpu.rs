@@ -179,6 +179,58 @@ pub struct PublishedLiquidWorld {
     pub skipped_frame_sets: usize,
     lease: LiquidLease,
 }
+/// CPU resources prepared without a Scene. Dropping a canceled publication
+/// releases its resources without leaving any scene nodes behind.
+pub struct PreparedLiquidWorld {
+    surfaces: Vec<PreparedLiquidSurface>,
+    skipped_frame_sets: usize,
+    origin: Vec3,
+    lease: LiquidLease,
+}
+struct PreparedLiquidSurface {
+    mesh: Mesh,
+    room: Option<(PlacementId, u16)>,
+    world_from_local: Affine3A,
+    bound: Aabb,
+}
+impl PreparedLiquidWorld {
+    /// Only source-ordered node attachment runs on the scene owner. Resource
+    /// construction and texture packing have already finished on the worker.
+    pub fn publish(self, scene: &mut Scene) -> PublishedLiquidWorld {
+        let root = scene.create_node_with_name("source_liquid_world");
+        scene.push_root_node(root);
+        let mut surfaces = Vec::with_capacity(self.surfaces.len());
+        for surface in self.surfaces {
+            let material = surface.mesh.material;
+            let node = scene.add_mesh_to_parent(surface.mesh, root);
+            let (scale, rotation, translation) = surface.world_from_local.to_scale_rotation_translation();
+            scene.edit_node(node)
+                .set_position_vec(translation - self.origin)
+                .set_rotation(rotation)
+                .set_scale_xyz(scale.x, scale.y, scale.z)
+                .set_visible(false)
+                .set_shadows(false, false);
+            surfaces.push(LiquidSurface {
+                node, material, room: surface.room,
+                world_from_local: surface.world_from_local, bound: surface.bound,
+            });
+        }
+        PublishedLiquidWorld { root, surfaces,
+            skipped_frame_sets: self.skipped_frame_sets, lease: self.lease }
+    }
+}
+
+/// Prepare an owned liquid publication using the same raw-source validation as
+/// publish_world. No Scene, GPU submission, clock or callback is accessed.
+pub fn prepare_world(
+    assets: &AssetServer, environment: &RegionEnvironment, frames: &LiquidAssets,
+    origin: Vec3, lights: Arc<SourceLightBindings>,
+) -> Result<PreparedLiquidWorld> {
+    prepare_world_impl(assets, LiquidEnvironment::Raw(environment), frames, origin, lights,
+        #[cfg(feature = "scene-profile")] None,
+    )
+}
+
 struct LiquidLease {
     geometries: Weak<AssetStorage<GeometryHandle, Geometry>>,
     materials: Weak<AssetStorage<MaterialHandle, Material>>,
@@ -355,14 +407,31 @@ fn mark_publication_phase(
 }
 
 fn publish_world_impl(
+    assets: &AssetServer, scene: &mut Scene, environment: LiquidEnvironment<'_>,
+    frames: &LiquidAssets, origin: Vec3, lights: Arc<SourceLightBindings>,
+    #[cfg(feature = "scene-profile")] mut profile: Option<&mut [std::time::Duration; 3]>,
+) -> Result<PublishedLiquidWorld> {
+    let prepared = prepare_world_impl(assets, environment, frames, origin, lights,
+        #[cfg(feature = "scene-profile")] profile.as_deref_mut(),
+    )?;
+    #[cfg(feature = "scene-profile")]
+    let started = profile.as_ref().map(|_| web_time::Instant::now());
+    let world = prepared.publish(scene);
+    #[cfg(feature = "scene-profile")]
+    if let (Some(slots), Some(started)) = (profile, started) {
+        slots[2] += started.elapsed();
+    }
+    Ok(world)
+}
+
+fn prepare_world_impl(
     assets: &AssetServer,
-    scene: &mut Scene,
     environment: LiquidEnvironment<'_>,
     frames: &LiquidAssets,
     origin: Vec3,
     lights: Arc<SourceLightBindings>,
     #[cfg(feature = "scene-profile")] mut profile: Option<&mut [std::time::Duration; 3]>,
-) -> Result<PublishedLiquidWorld> {
+) -> Result<PreparedLiquidWorld> {
     #[cfg(feature = "scene-profile")]
     let mut phase = profile.as_ref().map(|_| web_time::Instant::now());
     let environment = environment.checked_source()?;
@@ -403,15 +472,8 @@ fn publish_world_impl(
         lease.texture_ids.push(texture);
         textures.insert(f.kind, (texture, f.array.layers));
     }
-    let root = scene.create_node_with_name("source_liquid_world");
-    // create_node_with_name allocates an unattached node; the root registration
-    // is required for scene traversal and origin-relative child transforms.
-    scene.push_root_node(root);
-    let mut out = PublishedLiquidWorld {
-        root,
-        surfaces: vec![],
-        skipped_frame_sets: 0,
-        lease,
+    let mut out = PreparedLiquidWorld {
+        surfaces: vec![], skipped_frame_sets: 0, origin, lease,
     };
     let mut add = |lq: &LiquidMesh,
                    transform: Affine3A,
@@ -471,19 +533,8 @@ fn publish_world_impl(
         geometry.set_indices_u32(&lq.indices);
         let geometry = assets.geometries.add(geometry);
         out.lease.geometry_ids.push(geometry);
-        let node = scene.add_mesh_to_parent(Mesh::new(geometry, mat), root);
-        let (scale, rotation, translation) = transform.to_scale_rotation_translation();
-        scene
-            .edit_node(node)
-            .set_position_vec(translation - origin)
-            .set_rotation(rotation)
-            .set_scale_xyz(scale.x, scale.y, scale.z)
-            .set_visible(false)
-            .set_shadows(false, false);
-        out.surfaces.push(LiquidSurface {
-            node,
-            material: mat,
-            room,
+        out.surfaces.push(PreparedLiquidSurface {
+            mesh: Mesh::new(geometry, mat), room,
             world_from_local: transform,
             bound: Aabb::from_min_max(min, max),
         });
@@ -577,6 +628,32 @@ mod prepared_publication_tests {
             }}],
             ..Default::default()
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn canceled_worker_liquid_preparation_releases_only_its_owned_resources() {
+        let assets = AssetServer::new();
+        let other = assets.geometries.add(Geometry::new());
+        let worker_assets = assets.clone();
+        let prepared = std::thread::spawn(move || {
+            prepare_world(&worker_assets, &source(), &frames(), Vec3::ZERO,
+                SourceLightPublisher::new().bindings()).unwrap()
+        }).join().unwrap();
+        assert_eq!(prepared.surfaces.len(), 1, "a real surface must own actual resources");
+        let geometry = prepared.lease.geometry_ids[0];
+        let material = prepared.lease.material_ids[0];
+        let texture = prepared.lease.texture_ids[0];
+        let image = prepared.lease.image_ids[0];
+        assert!(assets.geometries.get(geometry).is_some());
+        // Cancel before attaching to any Scene. This is the streaming retarget
+        // boundary; no host callback is needed to remove a hidden partial tree.
+        drop(prepared);
+        assert!(assets.geometries.get(geometry).is_none());
+        assert!(assets.materials.get(material).is_none());
+        assert!(assets.textures.get(texture).is_none());
+        assert!(assets.images.get(image).is_none());
+        assert!(assets.geometries.get(other).is_some(), "unrelated resources must survive");
     }
 
     #[test]
@@ -731,7 +808,7 @@ mod prepared_publication_tests {
         let trusted = {
             let scene = engine.scene_manager.active_scene_mut().unwrap();
             let world = publish_prepared_world(&engine.assets, scene, &prepared, &frames,
-                Vec3::ZERO, bindings).unwrap();
+                Vec3::ZERO, bindings.clone()).unwrap();
             enable(&world, &engine.assets, scene);
             world
         };
@@ -740,6 +817,22 @@ mod prepared_publication_tests {
             "reusing the environment owner must preserve the complete visible-water frame");
         trusted.despawn(engine.scene_manager.active_scene_mut().unwrap());
         assert_eq!(render(&mut engine), background, "prepared water retirement must clear pixels");
+        let worker_assets = engine.assets.clone();
+        let worker = std::thread::spawn(move || {
+            prepare_world(&worker_assets, &source(), &self::frames(), Vec3::ZERO,
+                bindings).unwrap()
+        }).join().unwrap();
+        let worker_world = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            let world = worker.publish(scene);
+            enable(&world, &engine.assets, scene);
+            world
+        };
+        assert_eq!(render(&mut engine), raw_pixels,
+            "worker resource preparation and main-thread attachment must preserve visible water");
+        worker_world.despawn(engine.scene_manager.active_scene_mut().unwrap());
+        assert_eq!(render(&mut engine), background,
+            "worker prepared resource retirement must clear the complete frame");
         eprintln!("LIQUID_PREPARED_PIXELS_OBSERVED kind=Still changed_pixels={changed} exact_rgba=true queue_submitted=true");
     }
 }
