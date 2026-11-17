@@ -25,6 +25,8 @@ scene-profile = ["myth/scene_bench_support", "menilla-assets/scene-profile"]
 # Render Graph CPU/GPU diagnostics; this also compiles Myth scene timers.
 rdg-profile = ["myth/rdg_bench_support"]
 frame_timeline = ["myth/frame_timeline"]
+# Native scene kernels only; source callbacks and the compositor keep their order.
+parallel-scene = ["myth/parallel_transforms", "myth/parallel_animation"]
 ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys"]
 audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]

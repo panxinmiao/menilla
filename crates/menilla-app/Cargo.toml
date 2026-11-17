@@ -23,6 +23,7 @@ dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
 native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys"]
 rdg-profile = ["myth/rdg_bench_support", "menilla-world/rdg-profile"]
 frame_timeline = ["menilla-world/frame_timeline"]
+parallel-scene = ["menilla-world/parallel-scene"]
 # Opt-in CPU scene sections and sparse callback-class samples; no renderer semantics.
 scene-profile = ["myth/scene_bench_support", "menilla-world/scene-profile"]
 

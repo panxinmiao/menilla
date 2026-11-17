@@ -12,6 +12,7 @@ workspace = true
 default = ["dev"]
 dev = ["menilla-app/dev"]
 frame_timeline = ["menilla-app/frame_timeline"]
+parallel-scene = ["menilla-app/parallel-scene"]
 
 [dependencies]
 menilla-app = { path = "../menilla-app", default-features = false, features = ["native-client"] }

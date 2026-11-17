@@ -335,6 +335,10 @@ impl WorldView {
             .scene_manager
             .get_scene_mut(scene_handle)
             .expect("new world scene");
+        #[cfg(all(feature = "parallel-scene", not(target_arch = "wasm32")))]
+        {
+            scene.parallel_world_transforms = true;
+        }
         let camera = camera::ViewCamera::new(scene, aspect);
         let origin = wow_to_myth(options.anchor_wow);
         let last_tile =

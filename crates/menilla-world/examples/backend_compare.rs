@@ -55,6 +55,38 @@ mod native {
         std::env::var(name).as_deref() == Ok("1")
     }
 
+    // MT2 comparison only. This changes Scene's execution flags once after load;
+    // it does not alter source clocks, App ordering, animation admission or dt.
+    fn configure_scene_parallel(engine: &mut Engine) -> Result<&'static str> {
+        let requested = std::env::var("MENILLA_COMPARE_SCENE_PARALLEL")
+            .unwrap_or_else(|_| if cfg!(feature = "parallel-scene") {
+                "transforms".into()
+            } else {
+                "serial".into()
+            });
+        let mode = match requested.as_str() {
+            "serial" => "serial",
+            "transforms" => "transforms",
+            "all" => "all",
+            _ => anyhow::bail!("MENILLA_COMPARE_SCENE_PARALLEL must be serial|transforms|all"),
+        };
+        #[cfg(feature = "parallel-scene")]
+        {
+            let scene = engine.scene_manager.active_scene_mut()
+                .context("comparison active world Scene")?;
+            scene.parallel_world_transforms = mode != "serial";
+            scene.parallel_animation_sampling = mode == "all";
+        }
+        #[cfg(not(feature = "parallel-scene"))]
+        {
+            let _ = engine;
+            ensure!(mode == "serial", "non-serial comparison requires parallel-scene");
+        }
+        println!("MENILLA_COMPARE_SCENE_PARALLEL feature={} mode={mode}",
+            cfg!(feature = "parallel-scene"));
+        Ok(mode)
+    }
+
     fn gpu_interval() -> Result<u64> {
         std::env::var("MENILLA_RENDER_GPU_INTERVAL").map_or(Ok(0), |value| {
             value
@@ -500,6 +532,10 @@ mod native {
         callback_samples: Vec<Value>,
         #[cfg(feature = "scene-profile")]
         skeleton_samples: Vec<Value>,
+        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+        hierarchy_samples: Vec<Value>,
+        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+        hierarchy_parallel_subtree_jobs: u64,
         last_scene: Value,
         last_model_counts: Value,
     }
@@ -603,6 +639,15 @@ mod native {
                 }
             }
         }
+        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+        fn record_hierarchy(&mut self, sample: Option<Value>) {
+            if let Some(sample) = sample {
+                self.hierarchy_parallel_subtree_jobs += sample["parallel_subtree_jobs"]
+                    .as_u64().expect("hierarchy jobs counter");
+                self.last_scene["hierarchy_after_engine_update"] = sample.clone();
+                self.hierarchy_samples.push(sample);
+            }
+        }
         fn report(&self) -> Value {
             #[allow(unused_mut)]
             let mut report = json!({"scene_requested":self.scene,"world_requested":self.world,"sample_frames":self.frames,
@@ -613,6 +658,15 @@ mod native {
             #[cfg(feature = "scene-profile")]
             {
                 report["skeleton_samples"] = json!(self.skeleton_samples);
+                #[cfg(feature = "parallel-scene")]
+                {
+                    report["hierarchy_after_engine_update"] = json!({
+                        "sample_count":self.hierarchy_samples.len(),
+                        "parallel_subtree_jobs_sum":self.hierarchy_parallel_subtree_jobs,
+                        "samples":self.hierarchy_samples,
+                        "scope":"Diagnostic-only active-world pending hierarchy aggregate after Engine update and before prepare_render/compose. An explicit no-settlement flush publishes existing pending work; probe_flush_visited_nodes/changed_world_matrices identify any new work done by that probe. Counts subtree batches, not threads. Earlier extraction flushes may already have consumed work; not an all-scenes/all-flushes total. Absent without both scene-profile and parallel-scene."
+                    });
+                }
                 report["raw_scene_milliseconds"] = json!(self
                     .timings
                     .iter()
@@ -644,6 +698,7 @@ mod native {
     }
     struct Compare {
         world: WorldView,
+        scene_parallel_mode: &'static str,
         started: Instant,
         previous_tick: Instant,
         update_done: Instant,
@@ -743,6 +798,11 @@ mod native {
             "timing_contract":"frame intervals include scheduling/present; phase values are wall spans, not summed process CPU. Previous frame phases align to its following interval. Engine span includes runner overhead.",
             "readback":{"ppm":ppm,"width":image.width,"height":image.height,"pixel_format":format!("{:?}",image.pixel_format),"color_space":format!("{:?}",image.color_space),"pixels_differing_from_first":nonuniform,"timing":"requested after 600 intervals; capture/encode excluded; normal clocks continue"},
             "residency_contract":"report the measured world and resident tile counts",
+            "scene_parallel":{"feature_compiled":cfg!(feature="parallel-scene"),
+                "selected_mode":self.scene_parallel_mode,
+                "world_transforms_requested":self.scene_parallel_mode!="serial",
+                "animation_sampling_requested":self.scene_parallel_mode=="all",
+                "scope":"Initial active world Scene only; no frame pipeline. Sparse or ineligible transform work may take serial fallback. Actual dispatch requires the independent scene-profile hierarchy counter."},
             "scene_section_timers_compiled":cfg!(any(feature="scene-profile",feature="rdg-profile")),
             "rdg_profile_compiled":cfg!(feature="rdg-profile"),
             "diagnostic_build":cfg!(any(feature="scene-profile",feature="rdg-profile")),
@@ -788,6 +848,8 @@ mod native {
                 0.,
             )
             .expect("comparison world load");
+            let scene_parallel_mode = configure_scene_parallel(engine)
+                .expect("comparison Scene execution mode");
             world.set_source_environment_config(SourceEnvironmentConfig {
                 farclip: 350.,
                 ..Default::default()
@@ -810,6 +872,7 @@ mod native {
             });
             Self {
                 world,
+                scene_parallel_mode,
                 started,
                 previous_tick: Instant::now(),
                 update_done: Instant::now(),
@@ -849,6 +912,10 @@ mod native {
                         callback_samples: Vec::new(),
                         #[cfg(feature = "scene-profile")]
                         skeleton_samples: Vec::new(),
+                        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+                        hierarchy_samples: Vec::new(),
+                        #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+                        hierarchy_parallel_subtree_jobs: 0,
                         last_scene: Value::Null,
                         last_model_counts: Value::Null,
                     })
@@ -917,6 +984,29 @@ mod native {
                 return;
             }
             let engine_ms = self.update_done.elapsed().as_secs_f64() * 1000.;
+            // The final clean behavior refresh replaces the last single-flush
+            // sample. Publish pending work without a simulation/settlement tick.
+            #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+            let hierarchy_engine_frame = engine.frame_count();
+            #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+            let hierarchy_after_engine_update = self.diagnostics.as_ref()
+                .filter(|diagnostics| diagnostics.scene)
+                .and_then(|_| engine.scene_manager.active_scene_mut())
+                .map(|scene| {
+                    let probe = scene.flush_dirty_world_matrices();
+                    let stats = scene.last_transform_update_stats();
+                    json!({"engine_frame":hierarchy_engine_frame,"scene_id":scene.id(),
+                        "probe_flush_visited_nodes":probe.visited_nodes,
+                        "probe_flush_changed_world_matrices":probe.changed_world_matrices,
+                        "probe_flush_updated_world_matrices":probe.updated_world_matrices,
+                        "probe_flush_settled_previous_matrices":probe.settled_previous_matrices,
+                        "probe_flush_full_traversal":probe.full_traversal,
+                        "parallel_subtree_jobs":stats.parallel_subtree_jobs,
+                        "visited_nodes":stats.visited_nodes,
+                        "changed_world_matrices":stats.changed_world_matrices,
+                        "settled_previous_matrices":stats.settled_previous_matrices,
+                        "full_traversal":stats.full_traversal})
+                });
             let started = Instant::now();
             self.world
                 .prepare_render(engine)
@@ -995,6 +1085,8 @@ mod native {
                 });
                 if let Some(diagnostics) = &mut self.diagnostics {
                     diagnostics.sample(&self.world, engine);
+                    #[cfg(all(feature = "scene-profile", feature = "parallel-scene"))]
+                    diagnostics.record_hierarchy(hierarchy_after_engine_update);
                 }
             } else if self.world.client_presentable()
                 && self.world.stream_load_progress().is_none_or(|p| p.complete)
