@@ -13,12 +13,33 @@ pub struct ActorModelFrame {
     pub movement_flags: u32,
     pub source_driven: bool,
 }
+pub struct MountModelFrame {
+    pub model: ActorModelFrame,
+    pub display_scale: f32,
+}
 #[derive(Default)]
 pub struct ActorModelAudioEvents {
     pub sounds: Vec<CastAnimationEvent>,
     pub vocals: Vec<CastAnimationEvent>,
     pub footsteps: Vec<CastAnimationEvent>,
     pub shakes: Vec<CastAnimationEvent>,
+}
+impl ActorModelAudioEvents {
+    fn drain(pose: &crate::runtime::actor_pose::ActorPoseHandle) -> Self {
+        Self {
+            sounds: pose.drain_sound_events(),
+            vocals: pose.drain_vocal_events(),
+            footsteps: pose.drain_footstep_events(),
+            shakes: pose.drain_model_shake_events(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.sounds.is_empty()
+            && self.vocals.is_empty()
+            && self.footsteps.is_empty()
+            && self.shakes.is_empty()
+    }
 }
 /// Only the source underfoot fields survive the decoded tile's publication.
 /// No render meshes, terrain copies, MPQ reopens or independent surface rule.
@@ -131,15 +152,62 @@ impl WorldView {
         &self,
         entity: NodeHandle,
     ) -> ActorModelAudioEvents {
-        let Some(pose) = self.actor_entity(entity).and_then(|a| a.pose.as_ref()) else {
-            return Default::default();
-        };
-        ActorModelAudioEvents {
-            sounds: pose.drain_sound_events(),
-            vocals: pose.drain_vocal_events(),
-            footsteps: pose.drain_footstep_events(),
-            shakes: pose.drain_model_shake_events(),
+        self.actor_entity(entity)
+            .and_then(|a| a.pose.as_ref())
+            .map_or_else(ActorModelAudioEvents::default, ActorModelAudioEvents::drain)
+    }
+
+    pub fn drain_client_mount_model_audio_events(
+        &self,
+        rider: NodeHandle,
+    ) -> Option<(NodeHandle, ActorModelAudioEvents)> {
+        let mount = self.actor_entity(rider)?.mount.visual.as_ref()?;
+        Some((
+            mount.root,
+            ActorModelAudioEvents::drain(mount.pose.as_ref()?),
+        ))
+    }
+
+    pub fn client_mount_model_frame(
+        &self,
+        engine: &Engine,
+        rider: NodeHandle,
+    ) -> Option<MountModelFrame> {
+        let actor = self.actor_entity(rider)?;
+        let mount = actor.mount.visual.as_ref()?;
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        let origin = crate::runtime::source_visibility::live_world(scene, mount.root)?
+            .translation
+            .into();
+        Some(MountModelFrame {
+            model: ActorModelFrame {
+                entity: mount.root,
+                root: Some(mount.root),
+                kind: EntityKind::Unit,
+                owner: actor.owner,
+                display: Some(actor.mount.display),
+                origin,
+                movement_flags: actor.last_frame.map_or(0, |f| f.movement.flags),
+                source_driven: mount.pose.is_some(),
+            },
+            display_scale: mount.scale,
+        })
+    }
+
+    pub fn client_mount_source_attachment_point(
+        &self,
+        engine: &Engine,
+        rider: NodeHandle,
+        root: NodeHandle,
+        tag: u16,
+    ) -> Option<Vec3> {
+        let mount = self.actor_entity(rider)?.mount.visual.as_ref()?;
+        if mount.root != root {
+            return None;
         }
+        let &(bone, offset) = mount.endpoints.as_ref()?.attachments.get(&tag)?;
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        menilla_assets::source_attachments::bone_point(scene, root, bone, offset)
     }
     pub fn client_actor_model_event_point(
         &self,
@@ -177,5 +245,16 @@ impl WorldView {
         let origin =
             Vec3::from(self.client_actor_entity_world(engine, entity)?.translation) + self.origin;
         self.rooms.unit_audio_environment(actor.root?, origin)
+    }
+
+    pub fn client_mount_audio_environment(
+        &self,
+        engine: &Engine,
+        root: NodeHandle,
+    ) -> Option<menilla_assets::source_wmo_portal::AudioEnvironmentFrame> {
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        let world = crate::runtime::source_visibility::live_world(scene, root)?;
+        let origin = Vec3::from(world.translation) + self.origin;
+        self.rooms.unit_audio_environment(root, origin)
     }
 }

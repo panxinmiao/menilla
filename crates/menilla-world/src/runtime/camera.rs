@@ -143,6 +143,7 @@ pub struct CameraRig {
     terrain_tilt: TerrainTilt,
     head_bob: HeadBob,
     subject: SubjectState,
+    scope_fov_scale: Option<f32>,
     clipped: bool,
     self_fade_alpha: f32,
     zoom_limit: f32,
@@ -172,6 +173,7 @@ impl Default for CameraRig {
             terrain_tilt: Default::default(),
             head_bob: Default::default(),
             subject: Default::default(),
+            scope_fov_scale: None,
             clipped: false,
             self_fade_alpha: 1.,
             zoom_limit: 15.,
@@ -280,6 +282,7 @@ impl CameraRig {
         self.terrain_tilt = TerrainTilt::default();
         self.head_bob = HeadBob::default();
         self.subject.scoped = false;
+        self.scope_fov_scale = None;
     }
     /// A real source freelook entry/leave stops the existing yaw/bias flights.
     /// Native applies this once for each changed controller camera-mode epoch.
@@ -448,13 +451,14 @@ impl CameraRig {
 
     fn update_followed_subject(
         &mut self,
-        subject: CameraSubject,
+        mut subject: CameraSubject,
         dt: f32,
         collide: &impl CameraCollision,
         remote: bool,
     ) -> CameraPose {
         // Reject invalid host time at the boundary; do not cap valid long frames.
         let dt = if dt.is_finite() && dt >= 0. { dt } else { 0. };
+        subject.movement.scoped |= self.scope_fov_scale.is_some();
         self.subject = subject.movement;
         self.step_view_channels(dt);
         let live = self.pivot.advance(subject.pivot_height, dt);
@@ -525,7 +529,8 @@ impl CameraRig {
             Quat::from_euler(EulerRot::YXZ, view_yaw, arm_pitch + bias, 0.)
         };
         let pivot = subject.feet + Vec3::Y * height;
-        let seat = pivot - (arm_rotation * Vec3::NEG_Z) * self.distance;
+        let orbit = if subject.movement.scoped { 0. } else { self.distance };
+        let seat = pivot - (arm_rotation * Vec3::NEG_Z) * orbit;
         let boom = seat - head;
         let len = boom.length().max(1e-3);
         let hit = collide.cast_camera(head, boom, self.options.water_collision);
@@ -561,7 +566,7 @@ impl CameraRig {
             target: eye + rotation * Vec3::NEG_Z,
             rotation,
             pivot,
-            fov_y_degrees: FOV_Y_DEGREES,
+            fov_y_degrees: FOV_Y_DEGREES * self.scope_fov_scale(),
             clipped: self.clipped,
         }
     }

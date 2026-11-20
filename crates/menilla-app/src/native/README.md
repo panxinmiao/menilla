@@ -82,7 +82,8 @@ same deck frame. A matching transfer announcement displays the source route
 while the destination loads.
 
 On the current map, a loaded ship WMO plays the timetable's phase on its
-authored animated children. A leg change after that first phase shows the old
+authored animated children. Its default-set MODDs carry authored models,
+deck-relative collision and interior or exterior light. A leg change after that first phase shows the old
 leg's route for the actual local rider. Cross-map samples leave the last model
 pose alone. Grounded remote passenger splines trace against the current hull
 after deck composition and keep their path in deck coordinates.
@@ -105,7 +106,9 @@ allocation. Far sight takes its own camera focus and collision origin. World
 cinematics use the installed shot paths, black transition, source narration and
 the same present/stream loop. Their camera owns the focus while a shot plays.
 The saved-view keys and Lua verbs use the same world camera, with five
-CVar-backed slots, zoom, keyboard axes and yaw flip.
+CVar-backed slots, zoom, keyboard axes and yaw flip. The roster identity
+selects the guarded per-character distance and pitch file. The local
+spyglass aura changes that camera's projection and selects first person.
 
 Native Glue plays the installation's pre-rendered AVI through stock MovieFrame.
 Decoded frames and captions use the native UI compositor, while the movie
@@ -167,8 +170,7 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-static ship WMO doodads, floating unit names, per-character camera files,
-scoped views and full mouse modes
+floating-name chat-bubble suppression and the optimistic local AFK mirror, and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.

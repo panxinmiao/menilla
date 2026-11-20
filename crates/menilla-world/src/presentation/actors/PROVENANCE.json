@@ -19,19 +19,19 @@
     "crates/benilla-world/src/weather/mod.rs": "f13322865e527ea7d999140ed5b79cef3ae4f0ba0c695e64a767932939521f6b"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-world/src/presentation/actors/mount.rs": "2a2fd7c4171f5f06c23687440327461c3386bfa188b34b019ace961567b00dd6",
+    "crates/menilla-world/src/presentation/actors/mount.rs": "8fe34b21fd429063570c60e044794ca0387a5c436a7d55362ed18140635437ba",
     "crates/menilla-assets/src/appearance/client.rs": "10bc4fde65940c7fda61d7c80ef31949e7510d292337d426084b1abfa724fc30",
     "crates/menilla-assets/src/client_redress.rs": "fe46ef887c6926a10dc1226f8f05448edf8793bf4e17d1d6b7893ee3c7950464",
     "crates/menilla-assets/src/model_runtime.rs": "f693ae6a988a22a05ecb140bd7c10bca2620fce87b710dd32be1c3732aa97fab",
-    "crates/menilla-world/src/presentation/actors.rs": "318b59b678da7df7fc12752ea0e2fc58288d8007f6155f459a44c543cd06a855",
+    "crates/menilla-world/src/presentation/actors.rs": "2569ff7226028c59804fb336c09f36120646ece3bb2a6345a698fa0c674b5526",
     "crates/menilla-world/src/presentation/actors/source.rs": "f854f9d8fe1419c55d2c12b19beed015eabe2257a65f7728418313b68c58680f",
-    "crates/menilla-world/src/presentation/actors/world.rs": "8fd36c199043c183c2bef51a9949f62d90d4a52c69adc13252288dec47fe09f8",
-    "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
+    "crates/menilla-world/src/presentation/actors/world.rs": "6c59ff2f5221f34bfad59cca2c6f1f055301a0ebe28887a1bcac7ce36d8ea2bc",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "2379d75bc5037d74ebb4c31db3aa2afa7fca6de06bb95a784914046c65a21440",
     "crates/menilla-world/src/presentation/actors/tests.rs": "985586928e98bd258e557993b87be9724876d1a2b95dcc7dbe2c41429531cf1e",
     "crates/menilla-world/src/presentation/actors/gpu_tests.rs": "fa256ecb27aca924e9aa501233208f78e11d22dc29a3f1c073a7c73498080e5b",
-    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3",
-    "crates/menilla-world/src/lib.rs": "ab64057122aa0abf169f91a5865dc8840853e68487cfbdbdc1415dc5a71c8242",
-    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "3977f7fd56837453c6b3f544d85eaa2343c11400a802305ba5df7ec9ea64addc",
+    "crates/menilla-world/src/interior.rs": "9baeddb7eb667730260d48d6603ad559472aeb5089ad4f2f23801db92ff33199",
+    "crates/menilla-world/src/lib.rs": "7c8c0f0f94fd041a8bdd59e2b2afd9dd3c963e4d08c46578cd5f1bfdf82526a3",
+    "crates/menilla-world/src/runtime/actor_pose/source_driver.rs": "7e2f7c4a91802927d9baef18c8362010a3a67a014507e9a21702239ac1fcfabf",
     "crates/menilla-assets/src/source_order_metadata.rs": "787a281daa724c3c6ebca9f6970eb34481f2b59dc99464409041a4a3e5d83476"
   },
   "ownership": "ObjectWorld owns descriptors, simulation, transport and spline clocks. This adapter borrows those facts at each source synchronous notice.",
@@ -44,7 +44,11 @@
     ],
     "display": "The canonical UNIT_FIELD_MOUNTDISPLAYID has an allocation-scoped model ticket. The live mount uses the CreatureDisplayInfo scale and owns its own model parts and source pose. The stable rider seat reparents to the live attachment-0 bone with reciprocal mount scale. Teardown or swap returns the rider to its unit before removing the old mount.",
     "presentation": "The rider holds Mount (91) while the child drives its locomotion and supported routed requests. Local stationary jump and the remote packet use the same MountSpecial (94) path. Mount parts pick as the rider's GUID and the live visual enables mounted name-point election.",
-    "fixture": "Inspects actual pixels, live attachment-0 movement, animations 0/5/91/94, rider preservation, and stale versus current mount-worker results."
+    "fixture": "Inspects actual pixels, live attachment-0 movement, animations 0/5/91/94, rider preservation, and stale versus current mount-worker results. Also proves the child-only FSD run markers and their real surface sound class, the FD1 flourish event, and stale audio disposal."
+  },
+  "carrier_props": {
+    "source": "crates/benilla-app/src/entities/wmo_props.rs",
+    "fixture": "Tests actual authored default-set prop pixels, cabin probe lifetime, and hulls that move and rotate with the same carrier support GUID."
   },
   "validation": {
     "cpu": "Scale retarget from current shown value and item refusal/entry-to-display resolution.",
@@ -59,7 +63,7 @@
     "Scene::behavior_mut<L>: idle-time typed state rebinding preserves behavior lifecycle."
   ],
   "remaining": [
-    "Terrain-conform, spline pitch/bank, and mount-specific model-event audio and remaining state-animation routes.",
+    "Terrain-conform, spline pitch/bank, visual mount footprints/splashes, and remaining state-animation routes.",
     "SourceBodyState display-base/aura alpha, camera self fade and source appear/despawn visual lifetimes are not connected to network actors.",
     "Full gameobject transient/state/custom animation dispatch; corpse drowned verdict",
     "WorldView uses the assets material host; the full source wow_material_animation/source_equipment/source_render item consumers still need a coherent owner integration.",

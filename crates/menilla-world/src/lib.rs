@@ -1737,6 +1737,7 @@ impl WorldView {
                 })
                 .map(str::to_owned),
         );
+        used.extend(self.client_actors.carrier_model_keys().map(str::to_owned));
         self.models.retain(|key, _| used.contains(key));
         let actors = &self.client_actors;
         self.wmo_sources
@@ -1872,6 +1873,17 @@ impl WorldView {
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
     )> {
+        self.compose_with_name_text(engine, None)
+    }
+
+    pub fn compose_with_name_text<'a>(
+        &'a mut self,
+        engine: &'a mut Engine,
+        name_text: Option<&'a mut menilla_assets::world_text::WorldText>,
+    ) -> Option<(
+        myth::renderer::graph::FrameComposer<'a>,
+        atmosphere::GammaGround,
+    )> {
         self.render_preparation_valid = false;
         let profiling = profile_render_preparation();
         let cohort = {
@@ -1901,6 +1913,7 @@ impl WorldView {
             engine,
             &mut self.static_world.pass,
             cohort,
+            name_text,
         );
         if let Some(started) = started {
             self.render_preparation_phase_times[2] = started.elapsed();

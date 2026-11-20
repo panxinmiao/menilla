@@ -165,15 +165,11 @@ impl WorldView {
         let scene = engine.scene_manager.get_scene(self.scene_handle)?;
         let cache = self.client_collision_parts.borrow();
         let mut records = cache.dynamic.records.iter();
-        for (&guid, actor) in &self.client_actors.actors {
-            if actor.kind != benilla_protocol::EntityKind::GameObject { continue; }
-            let (Some(root), Some(model)) = (actor.root, actor.model_key.as_ref()) else { continue; };
-            if !self.models.contains_key(model) { continue; }
-            let Some(world) = node_world(scene, root) else { continue; };
+        for (key, _) in self.client_go_collision_sources(scene) {
             let record = records.next()?;
-            if record.key.guid != guid || record.key.entity != actor.entity
-                || record.key.root != root || record.key.model != *model || record.key.world != world
-            { return None; }
+            if record.key != key {
+                return None;
+            }
         }
         if records.next().is_some() { return None; }
         let mut dynamic = cache.dynamic.clone();

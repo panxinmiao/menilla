@@ -23,6 +23,9 @@ fn tick(view: &mut WorldView, engine: &mut Engine, input: ActorInput<'_>, moveme
             },
         )
         .unwrap());
+    let entity = view.client_actors.actors[&input.guid].entity;
+    view.scan_client_actor_entity_events(engine, entity)
+        .unwrap();
     view.update(engine, DT).unwrap();
     engine.update(DT);
 }
@@ -219,6 +222,19 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
     }
     assert_eq!(horse_animation(&view), Some(select::STAND));
     assert_eq!(rider_animation(&view), Some(select::MOUNT));
+    let frame = view.client_mount_model_frame(&engine, entity).unwrap();
+    assert_eq!(frame.model.entity, horse);
+    assert_eq!(frame.model.display, Some(HORSE_DISPLAY));
+    assert_eq!(frame.display_scale, scale);
+    assert_eq!(
+        benilla_formats::load_creature_voice_catalog(&mut chain)
+            .unwrap()
+            .for_display(HORSE_DISPLAY)
+            .unwrap()
+            .footstep_class,
+        10,
+        "the installed horse row carries the hoofstep class"
+    );
 
     let full = render(&mut view, &mut engine);
     for &leaf in &leaves {
@@ -270,10 +286,31 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
         ..rest
     };
     let mut distance = 0f32;
+    let mut hoofsteps = 0;
     for _ in 0..20 {
         tick(&mut view, &mut engine, mounted, forward);
         distance = distance.max(attachment_position(&engine).distance(start));
+        let (source, audio) = view.drain_client_mount_model_audio_events(entity).unwrap();
+        assert_eq!(source, horse);
+        assert!(audio
+            .footsteps
+            .iter()
+            .all(|key| key.ident == *b"$FSD" && key.world_point.is_some()));
+        hoofsteps += audio.footsteps.len();
+        assert!(view
+            .drain_client_actor_model_audio_events(entity)
+            .footsteps
+            .is_empty());
+        assert!(view
+            .drain_client_mount_model_audio_events(entity)
+            .unwrap()
+            .1
+            .is_empty());
     }
+    assert!(
+        hoofsteps > 0,
+        "the installed Run keys produce mount hoofsteps"
+    );
     assert_eq!(horse_animation(&view), Some(RUN));
     assert_eq!(rider_animation(&view), Some(select::MOUNT));
     assert!(
@@ -294,6 +331,19 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
     }
     assert_eq!(horse_animation(&view), Some(select::MOUNT_SPECIAL));
     assert_eq!(rider_animation(&view), Some(select::MOUNT));
+    for _ in 0..4 {
+        tick(&mut view, &mut engine, mounted, rest);
+    }
+    let (source, audio) = view.drain_client_mount_model_audio_events(entity).unwrap();
+    assert_eq!(source, horse);
+    assert_eq!(
+        audio
+            .vocals
+            .iter()
+            .filter(|key| key.ident == *b"$FD1")
+            .count(),
+        1
+    );
 
     let mut dismounted_fields = mounted_fields.clone();
     dismounted_fields.merge(ObjectFields::from_pairs(&[(FIELD_UNIT_MOUNTDISPLAYID, 0)]));
@@ -319,6 +369,8 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
         tick(&mut view, &mut engine, dismounted, rest);
     }
     assert!(!view.client_actor_has_mount(RIDER));
+    assert!(view.client_mount_model_frame(&engine, entity).is_none());
+    assert!(view.drain_client_mount_model_audio_events(entity).is_none());
     assert_eq!(view.client_actor_root(RIDER), Some(rider));
     let scene = engine.scene_manager.active_scene().unwrap();
     assert!(scene.node(horse).is_none());

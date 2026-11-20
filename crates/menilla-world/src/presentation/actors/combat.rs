@@ -162,7 +162,14 @@ impl WorldView {
             .get_scene_mut(self.scene_handle)
             .context("client scene removed")?;
         if let Some(mount) = actor.mount.visual.as_mut() {
-            mount.animate(scene, facts, actor.scale.sample(), self.seconds, frame.dt, &mut self.client_actors.rng)?;
+            mount.animate(
+                scene,
+                facts,
+                actor.scale.sample(),
+                self.seconds,
+                frame.dt,
+                &mut self.client_actors.rng,
+            )?;
         }
         let update = driver.sync(
             scene,
@@ -249,15 +256,27 @@ impl WorldView {
         let Some(actor) = self.actor_entity(entity) else {
             return Ok(());
         };
-        let (Some(root), Some(pose)) = (actor.root, actor.pose.as_ref()) else {
+        let body = actor.root.zip(actor.pose.as_ref());
+        let mount = actor
+            .mount
+            .visual
+            .as_ref()
+            .and_then(|mount| Some((mount.root, mount.pose.as_ref()?)));
+        if body.is_none() && mount.is_none() {
             return Ok(());
-        };
+        }
         let scene = engine
             .scene_manager
             .get_scene(self.scene_handle)
             .context("source event scene removed")?;
-        pose.set_source_event_audible(actor.lod.facts.is_some_and(|facts| facts.more_audible));
-        pose.scan_source_events(scene, root)
+        if let Some((root, pose)) = body {
+            pose.set_source_event_audible(actor.lod.facts.is_some_and(|facts| facts.more_audible));
+            pose.scan_source_events(scene, root)?;
+        }
+        if let Some((root, pose)) = mount {
+            pose.scan_mounted_audio_events(scene, root)?;
+        }
+        Ok(())
     }
     pub fn take_client_actor_entity_death_stamp(&mut self, entity: NodeHandle) -> Option<f32> {
         self.actor_entity_mut(entity)?

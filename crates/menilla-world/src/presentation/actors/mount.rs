@@ -1,6 +1,6 @@
 //! Native mount ownership from pinned entities/mount.rs and creature_anim.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{prepare, source, ActorInput, ActorState};
+use super::{lod::RigLod, prepare, source, ActorInput, ActorState};
 use crate::{
     runtime::{
         actor_pose::{ActorPoseHandle, ActorPoseSource, CameraFrame},
@@ -35,9 +35,11 @@ pub(super) struct MountVisual {
     pub key: String,
     pub source: Arc<source::PreparedModel>,
     pub model: PublishedModel,
-    scale: f32,
+    pub scale: f32,
     driver: Option<SourceCreatureAnimation>,
-    pose: Option<ActorPoseHandle>,
+    pub pose: Option<ActorPoseHandle>,
+    pub lod: RigLod,
+    pub endpoints: Option<SourceEndpoints>,
 }
 
 impl MountState {
@@ -63,6 +65,12 @@ impl ActorState {
 }
 
 impl WorldView {
+    /// Mounted voice rows are available only while the synthetic child lives.
+    pub fn client_actor_mount_display(&self, entity: NodeHandle) -> Option<u32> {
+        let actor = self.actor_entity(entity)?;
+        actor.mount.visual.as_ref().map(|_| actor.mount.display)
+    }
+
     pub fn client_actor_entity_has_mount(&self, entity: NodeHandle) -> bool {
         self.actor_entity(entity)
             .is_some_and(|actor| actor.mount.visual.is_some())
@@ -231,6 +239,7 @@ impl WorldView {
         scene.edit_node(root).set_scale(scale);
         let mut driver = None;
         let mut pose = None;
+        let mut endpoints = None;
         let installed = (|| -> Result<Option<NodeHandle>> {
             let exact = parts.is_some();
             self.attach_runtime_with_parts(
@@ -288,7 +297,9 @@ impl WorldView {
                     SourceEndpoints::read(&self.chain.read(&file)?, &rig.skeleton)
                 },
             )?;
-            let Some(&(bone, offset)) = points.attachments.get(&0) else {
+            let attachment = points.attachments.get(&0).copied();
+            endpoints = Some(points);
+            let Some((bone, offset)) = attachment else {
                 return Ok(None);
             };
             let bone_name = format!("m2_bone_{bone}");
@@ -331,6 +342,8 @@ impl WorldView {
             scale,
             driver,
             pose,
+            lod: RigLod::default(),
+            endpoints,
         })
     }
 }

@@ -1,4 +1,4 @@
-//! Native body and camera binding for pinned benilla vplates.rs.
+//! Native bindings for V-key plates and source overhead unit names.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use crate::client::NativeSession;
 use anyhow::Result;
@@ -12,6 +12,8 @@ use myth::{
 };
 use std::collections::BTreeMap;
 
+mod floating;
+
 #[derive(Clone, Copy)]
 struct DrawnBody {
     guid: u64,
@@ -24,9 +26,38 @@ pub(super) struct Nameplates {
     scene: Option<SceneHandle>,
     drawn: Vec<DrawnBody>,
     endpoints: BTreeMap<String, SourceEndpoints>,
+    floating: floating::FloatingNames,
 }
 
 impl Nameplates {
+    pub(super) fn prepare_floating_names(
+        &mut self,
+        engine: &Engine,
+        world: Option<&WorldView>,
+        session: &mut NativeSession,
+        covered: bool,
+        self_faded: bool,
+        time: f64,
+    ) -> Result<()> {
+        self.floating.prepare(
+            engine,
+            world,
+            session,
+            &mut self.endpoints,
+            covered,
+            self_faded,
+            time,
+        )
+    }
+
+    pub(super) fn shows_floating_name(&self, guid: u64) -> bool {
+        self.floating.shows(guid)
+    }
+
+    pub(super) fn floating_text(&mut self) -> Option<&mut menilla_assets::world_text::WorldText> {
+        (!self.floating.pass.vertices.is_empty()).then_some(&mut self.floating.pass)
+    }
+
     /// The plate's SceneDrawn predicate observes the last successful main
     /// render, while its pose and relation are read again for this frame.
     pub(super) fn capture(

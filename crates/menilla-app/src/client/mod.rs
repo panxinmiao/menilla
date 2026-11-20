@@ -62,7 +62,7 @@ mod merchant_host;
 mod merchant_integration_tests;
 pub(crate) mod model_events;
 mod names;
-mod nameplate_facts;
+pub(crate) mod nameplate_facts;
 mod names_store;
 mod names_watch;
 mod npc_session;
@@ -297,6 +297,9 @@ pub struct NativeSession {
     item_lane: Vec<(u64, relation_host::PacketNotice)>,
     names_watch: names_watch::NamesWatch,
     cache_identity: cache_identity::CacheIdentity,
+    camera_pose_file: Option<PathBuf>,
+    login_camera_pitch: Option<f32>,
+    scoped_camera_aura: Option<u32>,
 }
 
 impl NativeSession {
@@ -378,6 +381,7 @@ impl NativeSession {
             account_files: account_files.clone(),
             ui_clock: ui_clock.clone(),
             names: Default::default(),
+            name_guilds: Default::default(),
             reputations: Default::default(),
             group: Default::default(),
             group_view: None,
@@ -477,6 +481,9 @@ impl NativeSession {
             item_lane: Vec::new(),
             names_watch: Default::default(),
             cache_identity: Default::default(),
+            camera_pose_file: None,
+            login_camera_pitch: None,
+            scoped_camera_aura: None,
         };
         session
             .controller()
@@ -645,7 +652,14 @@ impl NativeSession {
         self.shared.borrow().controller.clone()
     }
 
-    fn control_effects(&mut self, effects: Vec<control::ControlEffect>) {
+    fn control_effects(&mut self, mut effects: Vec<control::ControlEffect>) {
+        for effect in &mut effects {
+            if let control::ControlEffect::CameraSeat { pitch, .. } = effect {
+                if pitch.is_some() {
+                    *pitch = self.login_camera_pitch.take().or(*pitch);
+                }
+            }
+        }
         if let Some(ui) = &mut self.world_ui {
             ui.script.host_out(|script| {
                 benilla_ui::script::origin::within(
@@ -747,6 +761,9 @@ impl NativeSession {
         let chat_reader = self.chat_reader.clone();
         let chat_catalogs = self.catalogs.clone();
         let file_identity = self.cache_identity.identity();
+        if !reloading {
+            self.load_character_camera(file_identity.as_ref());
+        }
         let account_data = self.account_data.clone();
         let account_files = self.account_files.clone();
         let reader_shared = self.shared.clone();
@@ -1099,6 +1116,9 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                 .npc_world_leave_without_vm();
         }
+        self.save_character_camera();
+        self.login_camera_pitch = None;
+        self.scoped_camera_aura = None;
         // This source tail also runs when the session never acquired a VM.
         // With a VM, logout listeners and saved variables precede the cleanup.
         self.free_ui_store_callbacks();
@@ -1691,7 +1711,7 @@ impl NativeSession {
                 let SharedState { names, objects, .. } = &mut *shared;
                 names.apply_event(event, objects)
             };
-            let name_handled = name_debts.is_some();
+            let name_handled = name_debts.is_some() || self.floating_name_guild_event(event);
             for debt in name_debts.into_iter().flatten() {
                 if debt.is_notice() {
                     self.name_lane
@@ -1738,6 +1758,7 @@ impl NativeSession {
             if matches!(event, SessionEvent::Disconnected { .. }) {
                 let mut shared = self.shared.borrow_mut();
                 shared.names.clear_pending();
+                shared.name_guilds.clear_pending();
                 shared.names.creature_store_mut().clear_pending();
                 shared.gameobjects.clear_pending();
             }
@@ -2078,6 +2099,7 @@ impl NativeSession {
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().quest_relations_changed = true;
                     self.shared.borrow_mut().objects.arrive(*guid);
+                    self.observe_camera_scope(true);
                     self.shared.borrow().far_sight_field_edge();
                     let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
                     if claimed
@@ -2165,6 +2187,7 @@ impl NativeSession {
                     {
                         let mut shared = self.shared.borrow_mut();
                         shared.names.clear_world_session();
+                        shared.name_guilds = Default::default();
                         shared.names.insert_player(*self_guid, name.clone(), None);
                     }
                     self.account_data.borrow_mut().reset();
@@ -2275,6 +2298,7 @@ impl NativeSession {
                 Default::default()
             }
         };
+        self.observe_camera_scope(false);
         let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
         for handoff in departing_motion {
             bindings.deactivating_motion(handoff, None);

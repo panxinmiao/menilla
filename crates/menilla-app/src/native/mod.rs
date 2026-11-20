@@ -1681,6 +1681,15 @@ impl Client {
             &mut self.session,
             self.cover.active || self.cinematic.playing(),
         )?;
+        let self_faded = self.camera.rig().self_fade_alpha() <= 0.;
+        self.nameplates.prepare_floating_names(
+            engine,
+            self.world.as_ref(),
+            &mut self.session,
+            self.cover.active || self.cinematic.playing(),
+            self_faded,
+            self.virtual_elapsed.as_secs_f64(),
+        )?;
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
                 if let Some((projection, origin)) = text_projection {
@@ -1723,7 +1732,7 @@ impl Client {
             }
             {
                 let compose_started = Instant::now();
-                let composition = world.compose(engine);
+                let composition = world.compose_with_name_text(engine, self.nameplates.floating_text());
                 // Includes atmosphere and depth-copy preparation; source keys
                 // resolve later from physically accepted transparent draws.
                 self.profile
@@ -1840,15 +1849,21 @@ impl Client {
                 world
                     .client_actor_entities()
                     .into_iter()
-                    .filter_map(|actor| {
-                        let transform = world.client_actor_entity_world(engine, actor.entity)?;
-                        Some((
-                            crate::sound::source_channels::SourceSoundOwner {
-                                scene: world.client_actor_scene_handle(),
-                                entity: actor.entity,
-                            },
-                            transform.translation.to_array(),
-                        ))
+                    .flat_map(|actor| {
+                        let source = |entity, position| {
+                            (
+                                crate::sound::source_channels::SourceSoundOwner {
+                                    scene: world.client_actor_scene_handle(),
+                                    entity,
+                                },
+                                position,
+                            )
+                        };
+                        let body = world.client_actor_entity_world(engine, actor.entity)
+                            .map(|transform| source(actor.entity, transform.translation.to_array()));
+                        let mount = world.client_mount_model_frame(engine, actor.entity)
+                            .map(|frame| source(frame.model.entity, frame.model.origin.to_array()));
+                        body.into_iter().chain(mount)
                     })
                     .collect()
             })

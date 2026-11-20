@@ -19,6 +19,7 @@ use std::collections::BTreeMap;
 
 struct Captured {
     actor: ActorEntity,
+    mount: Option<NodeHandle>,
     audio: ActorModelAudioEvents,
     environment: Option<AudioEnvironmentFrame>,
 }
@@ -74,19 +75,25 @@ impl ModelEvents {
     pub fn capture(&mut self, engine: &Engine, world: &WorldView) {
         for actor in world.client_actor_entities() {
             let audio = world.drain_client_actor_model_audio_events(actor.entity);
-            if audio.sounds.is_empty()
-                && audio.footsteps.is_empty()
-                && audio.shakes.is_empty()
-                && audio.vocals.is_empty()
-            {
-                continue;
+            if !audio.is_empty() {
+                self.pending.push(Captured {
+                    actor,
+                    mount: None,
+                    audio,
+                    environment: world.client_actor_audio_environment(engine, actor.entity),
+                });
             }
-            let environment = world.client_actor_audio_environment(engine, actor.entity);
-            self.pending.push(Captured {
-                actor,
-                audio,
-                environment,
-            });
+            if let Some((root, audio)) = world
+                .drain_client_mount_model_audio_events(actor.entity)
+                .filter(|(_, audio)| !audio.is_empty())
+            {
+                self.pending.push(Captured {
+                    actor,
+                    mount: Some(root),
+                    audio,
+                    environment: world.client_mount_audio_environment(engine, root),
+                });
+            }
         }
     }
     pub fn queue_landings(&mut self, landings: Vec<super::hard_landing::Landing>) {
@@ -113,20 +120,31 @@ impl ModelEvents {
             })
             .collect();
         let scene = world.client_actor_scene_handle();
+        let mounts: BTreeMap<_, _> = frames
+            .keys()
+            .filter_map(|&entity| {
+                world
+                    .client_mount_model_frame(engine, entity)
+                    .map(|frame| (entity, frame))
+            })
+            .collect();
         let roots: BTreeMap<_, _> = frames
             .values()
-            .filter_map(|f| f.root.map(|root| (root, f.entity)))
+            .chain(mounts.values().map(|f| &f.model))
+            .filter_map(|f| f.root.map(|root| (root, f)))
             .collect();
         let key = |entity: NodeHandle| format!("unit:{scene:?}:{entity:?}");
-        let mut model_live: Vec<_> = actors.iter().map(|a| key(a.entity)).collect();
+        let mut model_live: Vec<_> = actors
+            .iter()
+            .map(|a| key(a.entity))
+            .chain(mounts.values().map(|f| key(f.model.entity)))
+            .collect();
         let mut model_sounds = vec![];
         let mut shakes = vec![];
         // Keep the old placed-model namespace/book. Only source-driven actor
         // roots use the independent source scanner, never a second mixer event.
         for marker in world.take_model_events() {
-            let actor = roots
-                .get(&marker.root)
-                .and_then(|entity| frames.get(entity));
+            let actor = roots.get(&marker.root).copied();
             if actor.is_some_and(|f| f.source_driven) {
                 continue;
             }
@@ -168,12 +186,23 @@ impl ModelEvents {
         model_live.extend(self.scene_models.values().cloned());
         let mut cues: Vec<BodyCue> = vec![];
         for captured in std::mem::take(&mut self.pending) {
-            let Some(frame) = frames.get(&captured.actor.entity) else {
+            let Some(rider) = frames.get(&captured.actor.entity) else {
                 continue;
             };
-            if frame.owner != captured.actor.owner {
+            if rider.owner != captured.actor.owner {
                 continue;
             }
+            let mount = match captured.mount {
+                Some(root) => {
+                    let Some(mount) = mounts.get(&rider.entity).filter(|f| f.model.entity == root)
+                    else {
+                        continue;
+                    };
+                    Some(mount)
+                }
+                None => None,
+            };
+            let frame = mount.map_or(rider, |mount| &mount.model);
             #[cfg(test)]
             for event in captured
                 .audio
@@ -189,9 +218,13 @@ impl ModelEvents {
                     .or_default() += 1;
             }
             let point = |event: &menilla_world::runtime::actor_pose::CastAnimationEvent| {
-                world
-                    .client_actor_model_event_point(engine, frame.entity, event)
-                    .unwrap_or(frame.origin)
+                if mount.is_some() {
+                    event.world_point.map_or(frame.origin, Vec3::from)
+                } else {
+                    world
+                        .client_actor_model_event_point(engine, frame.entity, event)
+                        .unwrap_or(frame.origin)
+                }
             };
             for event in &captured.audio.sounds {
                 self.markers += 1;
@@ -205,7 +238,17 @@ impl ModelEvents {
             let Some(mut facts) = session.model_event_facts(world, captured.actor) else {
                 continue;
             };
-            if captured.actor.retiring {
+            if let Some(mount) = mount {
+                // Collision and foley are the stepping child's. Hover,
+                // stealth and ghost still belong to the root rider.
+                facts.scale = mount.display_scale;
+                facts.native_display = frame.display;
+                facts.foley_material = None;
+                // The child carries neither SelfPlayer nor emote/hold state.
+                facts.is_self = false;
+                facts.emote_state = 0;
+                facts.strike_sound = None;
+            } else if captured.actor.retiring {
                 facts.strike_sound = frame.owner.and_then(|o| {
                     self.creature
                         .retained_strike(session, o.at_entity(frame.entity))
@@ -217,6 +260,7 @@ impl ModelEvents {
                 session,
                 audio,
                 frame,
+                captured.mount.map(|_| rider.entity),
                 facts,
                 self.tables.as_ref().and_then(|t| t.voices.as_ref()),
                 &captured.audio.vocals,
@@ -225,7 +269,7 @@ impl ModelEvents {
             let unit = matches!(frame.kind, EntityKind::Unit | EntityKind::Player);
             if unit {
                 for event in &captured.audio.shakes {
-                    let display = frame.display.map(|id| menilla_assets::UnitDisplayFacts {
+                    let display = rider.display.map(|id| menilla_assets::UnitDisplayFacts {
                         display_id: id,
                         base_alpha: 1.,
                         footstep_shake: session.catalogs.creatures.footstep_shake(id),

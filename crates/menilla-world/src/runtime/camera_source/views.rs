@@ -185,7 +185,7 @@ impl CameraRig {
     pub fn select_saved_view(&mut self, slot: u8, facing: f32) -> Option<(&'static str, String)> {
         let index = usize::from(slot);
         let pose = *self.views.slots.get(index)?;
-        if self.subject.scoped {
+        if self.scope_fov_scale.is_some() || self.subject.scoped {
             return None;
         }
         let v = &mut self.views;
@@ -243,6 +243,40 @@ impl CameraRig {
             self.smart_pivot.home_saved_view();
         }
         changed.then(|| (ACTIVE_VIEW, index.to_string()))
+    }
+
+    pub fn scope_fov_scale(&self) -> f32 {
+        self.scope_fov_scale.unwrap_or(1.)
+    }
+
+    pub fn scope_active(&self) -> bool {
+        self.scope_fov_scale.is_some()
+    }
+
+    pub fn update_scope_scale(&mut self, scale: f32) {
+        if let Some(current) = &mut self.scope_fov_scale {
+            *current = scale;
+        }
+    }
+
+    /// Scope start seats view 0 instantly; removal or arrival seats view 1.
+    pub fn scope_view_edge(
+        &mut self,
+        facing: f32,
+        scale: Option<f32>,
+    ) -> Option<(&'static str, String)> {
+        self.scope_fov_scale = None;
+        self.subject.scoped = false;
+        let style = std::mem::replace(&mut self.views.style, 2);
+        let write = self.select_saved_view(u8::from(scale.is_none()), facing);
+        self.views.style = style;
+        self.scope_fov_scale = scale;
+        write
+    }
+
+    /// File stores the target boom before collision and the live base pitch.
+    pub fn persistent_pose(&self) -> (f32, f32) {
+        (self.target_distance, -self.pitch.to_degrees())
     }
 
     /// Save target distance and angular targets, independent of collision and flip.

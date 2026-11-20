@@ -47,16 +47,16 @@
     "crates/menilla/src/main.rs"
   ],
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/native/mod.rs": "78123afcf261d1fd3c94db41b00977bea76a576b7e1ab92206a83eb8d24b7adf",
+    "crates/menilla-app/src/native/mod.rs": "3f2c2209a64887057b8c79a6849e6e93b3bbba0c0936eb629a2e7eb40037ce4e",
     "crates/menilla-app/src/native/cover.rs": "4bd90153acf83221525961527b8d4b8119038a92434e0e759b59bb6cafe2c783",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
-    "crates/menilla-app/src/native/camera.rs": "83861a42bcaf40e7041f6e71c816d7ec487feee241cae2448dde91cd6830b24b",
+    "crates/menilla-app/src/native/camera.rs": "4131a863865f77997831bd877de5f88e26ed201553362b8d7e50e8cbd0396b13",
     "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c",
-    "crates/menilla-app/src/client/mod.rs": "a74fb7f9a21726b2f25593df5d390ed83e31a20d90bd78f0950f1db6b10946e5",
+    "crates/menilla-app/src/client/mod.rs": "32282ceceaba9a82540bfcc7a7ece365336687a3b6851c02aa6522887321b742",
     "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
-    "crates/menilla-app/src/client/host.rs": "89814533b2bbb464fb84eb774e36a57adb24163e2489111286c0bcc8ea1b89ba",
+    "crates/menilla-app/src/client/host.rs": "d569df56c43ea953dff084b32efd34e19ac993257a9bbbc316feb9cd1c324e96",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
     "crates/menilla-world/src/ui/input.rs": "a29d60c6bf3498ec8360a8aff60c530519407abacaa66e6c2e7c19a36d212d5e",
     "crates/menilla/Cargo.toml": "615d4fa4813de00509f9ce2cd0cb9f65a75fa249b9aa444a89ec68d824263380",
@@ -97,6 +97,8 @@
     "Talent and pet trainer reset questions use distinct packet-place latches, stock Lua and the source NPC distance. Accept checks current coinage, sends the corresponding command and leaves spell and money updates to their server owners.",
     "Far sight has a separate protocol latch and camera subject. The subject supplies stream focus and collision boom origin. Follow and click-to-move use the canonical mover and live target allocation.",
     "Five saved-view slots use the archived CVar owner and the world CameraRig. Keyboard axes, yaw flip and zoom reach the same rig through stock binding calls.",
+    "Per-character camera files restore the target boom and pitch before the world VM and save on logout, disconnect and quit. The local aura 76 selects the scoped view and updates the actual diagonal FOV. Arrival and ReloadUI clear the scope.",
+    "Transport default-set WMO props share the moving transform, room lighting and authored support hulls of their carrier. Floating unit glyphs use actual body anchors and a depth-tested world pass, with the source melee flash driven by the selected target and committed attack state.",
     "World cinematic cameras resolve the installed path and own their fade, body hold, narration, stream focus and Next/Complete sends. Leaving and reloading release the outgoing presentation.",
     "Native Glue MovieFrame uses the selected installation's source opens, decoded AVI dynamic textures, stock captions and movie audio reports. The runtime covers the Native startup and replay path.",
     "Native V-plates use the last submitted body and current model attachment, canonical descriptors and packet health watchers. Stock selection and interaction own the mouse response.",
@@ -105,10 +107,10 @@
   ],
   "known_incomplete_source_contracts": [
     "Complete loading tips, progress and warm owners remain incomplete.",
-    "The taxi discovery uses its named kit and the no-money reply uses the character's VocalUISounds row. Floating unit names and some packet-place nameplate updates remain incomplete.",
+    "The taxi discovery uses its named kit and the no-money reply uses the character's VocalUISounds row. Floating-name bubble suppression, the optimistic local AFK mirror and some packet-place nameplate updates remain incomplete.",
     "The full source worldport timer also has Cooldowns, Manager/per-map and Rolls legs. The core native leave/object/map path does not bind all of those gameplay owners.",
     "Complete target/selection/field-watch notice lanes, auras and spellbook/action/cast/cooldown owners, combat transaction feeds, inventory/equipment/bank/trade/vendor/loot interactions, quest/gossip/trainers/crafts, groups/raid/pets, and remaining map/minimap/social/chat presentation remain an owner-by-owner migration. Existing partial readers or packet writers do not imply whole-family completion.",
-    "Boat/lift timetables and canonical moving-deck collision use the pinned source transport clock. Carrier phase playback binds to authored animated WMO children. Static ship WMO doodads, special corpse approaches, drunk steering, full posture and body twist, mount footstep and terrain conform, and scoped views remain incomplete. Per-character camera files and browser movie playback are outside these Native bindings.",
+    "Boat/lift timetables and canonical moving-deck collision use the pinned source transport clock. Special corpse approaches, drunk steering, full posture and body twist, mount terrain conform and visual footprint/splash, and browser movie playback remain incomplete.",
     "Read-only installation access and guarded external state paths are implemented; installed MPQ payloads remain user-owned and are never bundled. No real account credentials or external login/world server were used for the recorded channel fixture."
   ],
   "validation": {

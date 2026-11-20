@@ -1,9 +1,15 @@
-//! Transport WMO phase animations. See pinned transport.rs and doodad_anim/mod.rs.
+//! Transport WMO set-0 MODD children and timetable animations.
+//! Pinned Benilla entities/wmo_props.rs and doodad_anim/mod.rs.
+//! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use anyhow::{Context, Result};
-use benilla_formats::{Chain, WmoDoodad};
+use benilla_formats::{Chain, CollisionMesh, WmoDoodad};
 use menilla_assets::{
-    material_animation::ModelAnimationKind, source_creature_animation::AnimRng, DecodedModel,
-    PublishedModel,
+    environment_data::{PlacementId, SourceTransform, WmoPlacement},
+    material_animation::ModelAnimationKind,
+    source_creature_animation::AnimRng,
+    source_prop_light::PropLight,
+    source_world_lights::{PreparedWmoLighting, StaticM2LightInput},
+    DecodedModel, PublishedModel,
 };
 use myth::{
     animation::{ActionHandle, AnimationAction, AnimationMixer, LoopMode},
@@ -11,7 +17,7 @@ use myth::{
 };
 use std::{collections::BTreeMap, sync::Arc};
 
-use crate::{ModelEntry, WorldView};
+use crate::{effects::PreparedModelEffects, ModelEntry, WorldView};
 
 const STAND: u16 = 0;
 const ACCELERATE: u16 = 0xa2;
@@ -19,12 +25,41 @@ const CRUISE: u16 = 0xa3;
 const DECELERATE: u16 = 0xa4;
 
 pub(super) struct PreparedProp {
+    index: usize,
     placement: WmoDoodad,
-    model: Arc<DecodedModel>,
+    source: Arc<PreparedPropModel>,
+    light: Arc<PropLight>,
 }
 
-/// Only the phase-animated children of a ship's default WMO set use this lane.
-/// Decode each candidate source once on the actor preparation worker.
+struct PreparedPropModel {
+    path: String,
+    model: DecodedModel,
+    phase_animated: bool,
+    hull: CollisionMesh,
+    effects: PreparedModelEffects,
+    lighting: Arc<StaticM2LightInput>,
+}
+
+impl PreparedPropModel {
+    fn read(chain: &Chain, path: String) -> Result<Self> {
+        let bytes = chain.read(&path)?;
+        let phase_animated = benilla_formats::parse_m2_animations(&bytes)
+            .iter()
+            .any(|clip| matches!(clip.anim_id, ACCELERATE | CRUISE | DECELERATE));
+        let model = menilla_assets::decode_model(chain, &path, &[], !phase_animated)?;
+        Ok(Self {
+            hull: benilla_formats::parse_m2_collision_hull(&bytes)?,
+            effects: PreparedModelEffects::read(chain, &path, &model)?,
+            lighting: Arc::new(StaticM2LightInput::from_m2(&bytes)?),
+            path,
+            model,
+            phase_animated,
+        })
+    }
+}
+
+/// A transport has no MODF-selected additional set. Decode each set-0 M2
+/// once on the actor preparation worker, then retain each original occurrence.
 pub(super) fn prepare_props(
     chain: &Chain,
     wmo: &menilla_assets::scene::PreparedWmo,
@@ -32,34 +67,52 @@ pub(super) fn prepare_props(
     let Some(set) = wmo.root.doodad_sets().first() else {
         return vec![];
     };
-    let mut prepared = BTreeMap::<String, Option<Arc<DecodedModel>>>::new();
+    let lighting = PreparedWmoLighting::new(&wmo.environment)
+        .inspect_err(|error| log::warn!("transport MODD lighting {}: {error:#}", wmo.source))
+        .ok();
+    // Retain the light recipe in ship-local coordinates until the first
+    // publication has the actual deck pose. This is not a resident map placement.
+    let local = WmoPlacement {
+        id: PlacementId(0),
+        model: 0,
+        name_set: 0,
+        transform: SourceTransform {
+            translation: [0.; 3],
+            rotation: Quat::IDENTITY.to_array(),
+            scale: [1.; 3],
+        },
+    };
+    let mut prepared = BTreeMap::<String, Option<Arc<PreparedPropModel>>>::new();
     wmo.root
         .doodads()
         .iter()
+        .enumerate()
         .skip(set.start as usize)
         .take(set.count as usize)
-        .filter_map(|doodad| {
+        .filter_map(|(index, doodad)| {
             let path = benilla_formats::m2_file_name(&doodad.model)?;
-            let model = prepared
+            let source = prepared
                 .entry(path.to_ascii_lowercase())
                 .or_insert_with(|| {
-                    let bytes = chain.read(&path).ok()?;
-                    let has_phase = benilla_formats::parse_m2_animations(&bytes)
-                        .iter()
-                        .any(|clip| matches!(clip.anim_id, ACCELERATE | CRUISE | DECELERATE));
-                    has_phase
-                        .then(|| {
-                            menilla_assets::decode_model(chain, &path, &[], false)
-                                .ok()
-                                .map(Arc::new)
+                    PreparedPropModel::read(chain, path)
+                        .inspect_err(|error| {
+                            log::warn!("transport MODD {}: {error:#}", doodad.model)
                         })
-                        .flatten()
+                        .ok()
+                        .map(Arc::new)
                 })
                 .as_ref()?
                 .clone();
             Some(PreparedProp {
+                index,
                 placement: doodad.clone(),
-                model,
+                source,
+                light: Arc::new(
+                    lighting
+                        .as_ref()
+                        .and_then(|lighting| lighting.doodad(&local, index))
+                        .map_or(PropLight::Exterior, |prop| prop.light),
+                ),
             })
         })
         .collect()
@@ -70,6 +123,32 @@ pub(super) struct Carrier {
     phase: Option<u16>,
     played: Option<u16>,
     hosts: Vec<Host>,
+    props: Vec<AttachedProp>,
+}
+
+struct AttachedProp {
+    index: usize,
+    node: NodeHandle,
+    key: String,
+    path: String,
+    solid: bool,
+}
+
+impl Carrier {
+    pub(super) fn hulls(&self) -> impl Iterator<Item = (usize, NodeHandle, &str, &str)> {
+        self.props
+            .iter()
+            .filter(|prop| prop.solid)
+            .map(|prop| (prop.index, prop.node, prop.key.as_str(), prop.path.as_str()))
+    }
+}
+
+impl super::ClientActors {
+    pub(crate) fn carrier_model_keys(&self) -> impl Iterator<Item = &str> {
+        self.carriers
+            .values()
+            .flat_map(|carrier| carrier.props.iter().map(|prop| prop.key.as_str()))
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -292,7 +371,10 @@ impl WorldView {
         let mut carrier = Carrier::default();
         for prop in props {
             match self.install_client_carrier_prop(engine, root, prop) {
-                Ok(host) => carrier.hosts.push(host),
+                Ok((prop, host)) => {
+                    carrier.props.push(prop);
+                    carrier.hosts.extend(host);
+                }
                 Err(error) => self.record_error(format!(
                     "transport MODD {}: {error:#}",
                     prop.placement.model
@@ -307,21 +389,22 @@ impl WorldView {
         engine: &mut Engine,
         root: NodeHandle,
         prop: &PreparedProp,
-    ) -> Result<Host> {
-        let key = format!(
-            "transport-modd:{}",
-            prop.placement.model.to_ascii_lowercase()
-        );
+    ) -> Result<(AttachedProp, Option<Host>)> {
+        let prepared = &prop.source;
+        let path = prepared.path.to_ascii_lowercase();
+        let key = format!("transport-modd:{path}");
         if !self.models.contains_key(&key) {
             let model = menilla_assets::publish_decoded_appearance_source(
                 &engine.assets,
                 &key,
-                &prop.model,
+                &prepared.model,
                 self.lights.bindings(),
             )?;
             model.set_source_origin(&engine.assets, self.origin);
-            self.effects.register_model(&self.chain, &model)?;
-            self.rooms.register_m2(&self.chain, &model)?;
+            self.effects
+                .register_prepared_model(&model, &prepared.effects)?;
+            self.rooms
+                .register_prepared_m2(&model.path, prepared.lighting.clone());
             self.models.insert(key.clone(), ModelEntry { model });
         }
         let model = self.models[&key].model.clone();
@@ -346,11 +429,33 @@ impl WorldView {
                 ModelAnimationKind::PlacedDoodad,
                 parts,
             )?;
+            self.rooms.bind_carrier_prop(node, root, prop.light.clone());
+            if !prepared.phase_animated {
+                if let Some(clip) = model
+                    .idle_sequence
+                    .and_then(|sequence| model.clips.iter().find(|clip| clip.sequence == sequence))
+                {
+                    if let Some(action) = scene
+                        .animation_mixers
+                        .get_mut(node)
+                        .and_then(|mixer| mixer.action(&clip.name))
+                    {
+                        action
+                            .set_loop_mode(if clip.looping {
+                                LoopMode::Loop
+                            } else {
+                                LoopMode::Once
+                            })
+                            .play();
+                    }
+                }
+                return Ok(None);
+            }
             let mixer = scene
                 .animation_mixers
                 .get_mut(node)
                 .context("transport MODD has no animation mixer")?;
-            let rig = prop
+            let rig = prepared
                 .model
                 .source_rig
                 .as_ref()
@@ -380,18 +485,33 @@ impl WorldView {
                     replay: (source.min_replay, source.max_replay),
                 });
             }
-            Ok(Host {
+            Ok(Some(Host {
                 node,
                 clips,
                 active: None,
                 fade: None,
                 _lease: model,
-            })
+            }))
         })();
-        if result.is_err() {
+        let host = result.inspect_err(|_: &anyhow::Error| {
             scene.remove_node(node);
+        })?;
+        let solid = !prepared.hull.is_empty();
+        if solid {
+            self.collision_models
+                .entry(path.clone())
+                .or_insert_with(|| prepared.hull.clone());
         }
-        result
+        Ok((
+            AttachedProp {
+                index: prop.index,
+                node,
+                key,
+                path,
+                solid,
+            },
+            host,
+        ))
     }
 }
 
@@ -400,6 +520,205 @@ mod tests {
     use super::*;
     use crate::presentation::actors::{ActorChange, ActorInput, ActorStatus};
     use benilla_protocol::{EntityKind, ObjectFields};
+    use menilla_movement::BodyShape;
+
+    fn visible_mesh_leaves(
+        scene: &Scene,
+        roots: impl IntoIterator<Item = NodeHandle>,
+    ) -> Vec<NodeHandle> {
+        let mut remaining: Vec<_> = roots.into_iter().collect();
+        let mut leaves = Vec::new();
+        while let Some(root) = remaining.pop() {
+            let node = scene.node(root).unwrap();
+            remaining.extend_from_slice(node.children());
+            if node.visible && scene.mesh(root).is_some() {
+                leaves.push(root);
+            }
+        }
+        leaves
+    }
+
+    fn verify_props(
+        view: &mut WorldView,
+        engine: &mut Engine,
+        guid: u64,
+        root: NodeHandle,
+        step: impl Fn(&mut WorldView, &mut Engine, f32),
+    ) {
+        let wmo_path = view
+            .client_actor_model(guid)
+            .unwrap()
+            .path
+            .to_ascii_lowercase();
+        let wmo = &view.wmo_sources[&wmo_path];
+        let set = wmo.root.doodad_sets().first().unwrap();
+        let lighting = PreparedWmoLighting::new(&wmo.environment).unwrap();
+        let props = &view.client_actors.carriers[&root].props;
+        let expected = (set.start..set.start + set.count)
+            .map(|index| index as usize)
+            .filter(|&index| !wmo.root.doodads()[index].model.is_empty())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            props.iter().map(|prop| prop.index).collect::<Vec<_>>(),
+            expected
+        );
+        let scene = engine.scene_manager.active_scene().unwrap();
+        for prop in props {
+            let raw = &wmo.root.doodads()[prop.index];
+            let node = scene.node(prop.node).unwrap();
+            assert_eq!(node.parent(), Some(root));
+            assert_eq!(
+                node.transform.position,
+                menilla_assets::wow_to_myth(raw.position)
+            );
+            assert_eq!(
+                node.transform.rotation,
+                menilla_assets::coords::wow_rotation(raw.orientation)
+            );
+            assert_eq!(node.transform.scale, Vec3::splat(raw.scale));
+        }
+        let solid = props.iter().find(|prop| prop.solid).unwrap();
+        let solid_node = solid.node;
+        let solid_path = solid.path.clone();
+        let interior = props
+            .iter()
+            .find(|prop| {
+                matches!(
+                    lighting.base(prop.index),
+                    Some(menilla_assets::source_world_lights::DoodadBase::Interior(_))
+                )
+            })
+            .expect("a stock ship has cabin furniture")
+            .node;
+        let prop_nodes: Vec<_> = props.iter().map(|prop| prop.node).collect();
+        let solid_count = props.iter().filter(|prop| prop.solid).count();
+        let mut ship = view.options.anchor_wow;
+        ship[2] += 80.;
+        let mut projected = None;
+        let probe_key = format!("menilla-model-{interior:?}");
+        let mut probe_slot = None;
+        for yaw in [0., 0.45] {
+            ship[0] += 8.;
+            view.update_client_transport_pose(
+                engine,
+                guid,
+                ship,
+                Quat::from_rotation_z(yaw).to_array(),
+            )
+            .unwrap();
+            step(view, engine, 0.05);
+            let slot = view
+                .lights
+                .probe_slot(&probe_key)
+                .expect("cabin prop has a live probe slot");
+            assert_eq!(
+                *probe_slot.get_or_insert(slot),
+                slot,
+                "the baked cabin probe follows its instance"
+            );
+            let geometry = view.client_collision_geometry(engine).unwrap();
+            let supports = geometry
+                .meshes
+                .iter()
+                .filter(|mesh| view.client_transport_for_support(mesh.source_id) == Some(guid))
+                .collect::<Vec<_>>();
+            assert_eq!(supports.len(), solid_count + 1);
+            let BodyShape::Triangles(tris) = &supports[1].shape else {
+                panic!("ship cargo must use its authored triangle hull");
+            };
+            let hull = &view.collision_models[&solid_path];
+            let scene = engine.scene_manager.active_scene().unwrap();
+            let frame = scene.world_transform(solid_node).unwrap();
+            let wanted = hull.indices[..3].iter().map(|&index| {
+                frame.transform_point3(menilla_assets::wow_to_myth(hull.positions[index as usize]))
+            });
+            for (&actual, wanted) in tris[0].iter().zip(wanted) {
+                assert!(
+                    Vec3::from(actual).abs_diff_eq(wanted, 0.002),
+                    "authored hull must move and rotate with its MODD"
+                );
+            }
+            let point = Vec3::from(tris[0][0]);
+            if let Some(previous) = projected.replace(point) {
+                assert!(point.distance(previous) > 1.);
+            }
+        }
+        let reference = projected.unwrap() + view.origin;
+        let eye = reference + Vec3::new(3., 2., 4.);
+        let camera = view.camera.node;
+        let rotation = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            scene
+                .edit_node(camera)
+                .set_position_vec(eye - view.origin)
+                .look_at(reference - view.origin);
+            scene
+                .camera_mut(camera)
+                .unwrap()
+                .set_aa_mode(myth::resources::AntiAliasingMode::None);
+            scene.node(camera).unwrap().transform.rotation
+        };
+        view.set_client_camera(engine, menilla_assets::myth_to_wow(eye), rotation)
+            .unwrap();
+        step(view, engine, 0.05);
+        let leaves = {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            let deck_leaves = visible_mesh_leaves(
+                scene,
+                scene
+                    .node(root)
+                    .unwrap()
+                    .children()
+                    .iter()
+                    .copied()
+                    .filter(|node| !prop_nodes.contains(node)),
+            );
+            for leaf in deck_leaves {
+                scene.edit_node(leaf).set_visible(false);
+            }
+            visible_mesh_leaves(scene, prop_nodes)
+        };
+        assert!(!leaves.is_empty());
+        let render = |view: &mut WorldView, engine: &mut Engine| {
+            view.prepare_render(engine).unwrap();
+            view.compose(engine).unwrap().0.render();
+            engine.readback_pixels().unwrap()
+        };
+        let with_props = render(view, engine);
+        for leaf in leaves {
+            engine
+                .scene_manager
+                .active_scene_mut()
+                .unwrap()
+                .edit_node(leaf)
+                .set_visible(false);
+        }
+        let control = render(view, engine);
+        assert!(
+            with_props
+                .chunks_exact(4)
+                .zip(control.chunks_exact(4))
+                .filter(|(with, without)| with != without)
+                .count()
+                > 8,
+            "the device must render the installed ship MODDs"
+        );
+
+        assert!(view.remove_client_actor(engine, guid));
+        step(view, engine, 0.05);
+        let geometry = view.client_collision_geometry(engine).unwrap();
+        assert!(geometry
+            .meshes
+            .iter()
+            .all(|mesh| view.client_transport_for_support(mesh.source_id) != Some(guid)));
+        assert!(engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .node(solid_node)
+            .is_none());
+        assert!(view.lights.probe_slot(&probe_key).is_none());
+    }
 
     #[test]
     #[ignore = "requires installed read-only WoW MPQs and a headless GPU; stock ship sails"]
@@ -504,7 +823,10 @@ mod tests {
             .unwrap());
         step(&mut view, &mut engine, 0.05);
         let (_, finish) = playing(&view, &engine, ACCELERATE);
-        assert!(finish > finish_again, "a fresh clock reapplies the current phase");
+        assert!(
+            finish > finish_again,
+            "a fresh clock reapplies the current phase"
+        );
 
         let remaining = finish - view.seconds as f32 + 0.01;
         step(&mut view, &mut engine, remaining);
@@ -517,5 +839,6 @@ mod tests {
         let remaining = finish - view.seconds as f32 + 0.01;
         step(&mut view, &mut engine, remaining);
         playing(&view, &engine, STAND);
+        verify_props(&mut view, &mut engine, guid, root, step);
     }
 }

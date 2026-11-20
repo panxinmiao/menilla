@@ -1,16 +1,55 @@
 //! Live V-plate descriptor and relation reads from pinned vplates/gate.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{host::SharedState, names, query_cache::Ask, NativeSession};
-use benilla_protocol::messages::ObjectType;
+use benilla_protocol::{messages::ObjectType, SessionEvent};
+use benilla_ui::script::RankTitle;
+use menilla_session::ClientCommand;
 use menilla_world::{
     presentation::actors::ClientProjection,
+    runtime::source_target_ring::{ring_variant, PlayerPath, SelectorInput},
     ui::nameplates::{NameplateUnit, NameplateView},
 };
 use myth::math::Vec3;
 
+#[derive(Clone, Copy)]
+pub(crate) struct FloatingNameOptions {
+    pub player: bool,
+    pub npc: bool,
+    pub own: bool,
+    pub guild: bool,
+    pub rank: bool,
+}
+
+pub(crate) struct FloatingName<'a> {
+    pub guid: u64,
+    pub allocation: u64,
+    pub name: &'a str,
+    pub detail: Option<&'a str>,
+    pub flags: u32,
+    pub rank: Option<RankTitle>,
+    pub color: [f32; 3],
+}
+
+impl FloatingNameOptions {
+    fn allows(self, owner: bool, faded: bool, targeted: bool, player: bool, dead: bool) -> bool {
+        if owner {
+            self.own && !faded
+        } else if targeted {
+            true
+        } else if player {
+            self.player
+        } else {
+            self.npc && !dead
+        }
+    }
+}
+
 fn camera_unit(shared: &SharedState) -> Option<(u64, [f32; 3])> {
     let (guid, _) = shared.camera_subject()?;
-    let record = shared.objects.object(guid).filter(|record| record.is_unit())?;
+    let record = shared
+        .objects
+        .object(guid)
+        .filter(|record| record.is_unit())?;
     Some((guid, record.pose()?.position))
 }
 
@@ -24,6 +63,125 @@ fn displayed_level(level: u32, drunk: u8, can_attack: bool) -> u32 {
 }
 
 impl NativeSession {
+    /// CGUnit OnUpdate (0x607f60): target, the player's live melee word,
+    /// and the ordinary CanAttack relation elect the one pulsing unit.
+    pub(crate) fn floating_name_flash_target(&self) -> Option<u64> {
+        let shared = self.shared.borrow();
+        let target = shared.selection.guid?;
+        if !shared.attack.engaged(shared.objects.self_guid()?) {
+            return None;
+        }
+        let relations = shared.relations(&self.catalogs);
+        let (me, unit) = (relations.me()?, relations.unit(target)?);
+        relations.get().can_attack(&me, &unit).then_some(target)
+    }
+
+    pub(super) fn floating_name_guild_event(&self, event: &SessionEvent) -> bool {
+        let SessionEvent::GuildQueryResponse(answer) = event else {
+            return false;
+        };
+        let mut shared = self.shared.borrow_mut();
+        if answer.name.is_empty() {
+            shared.name_guilds.refuse(answer.guild_id);
+        } else {
+            shared
+                .name_guilds
+                .insert(answer.guild_id, answer.name.clone());
+        }
+        true
+    }
+
+    /// Source ShouldShowName (0x6070a0). The native caller supplies actual
+    /// body visibility and the current V-key widget gate.
+    pub(crate) fn for_each_floating_name(
+        &self,
+        options: FloatingNameOptions,
+        self_faded: bool,
+        mut admitted: impl FnMut(u64, u64) -> bool,
+        mut emit: impl FnMut(FloatingName<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let shared = self.shared.borrow();
+        let self_guid = shared.objects.self_guid();
+        let relations = shared.relations(&self.catalogs);
+        let me = relations.me();
+        let rel = relations.get();
+        for (guid, record) in shared
+            .objects
+            .objects()
+            .filter(|(_, object)| object.is_unit())
+        {
+            let fields = &record.fields;
+            let is_self = self_guid == Some(guid);
+            let is_player = fields.object_type() == Some(ObjectType::Player);
+            let dead = fields.unit_is_dead();
+            let targeted = shared.selection.guid == Some(guid);
+            if !super::relations::is_selectable(Some(fields), self_guid)
+                || fields.unit_is_ghost_visual()
+                || !options.allows(is_self, self_faded, targeted, is_player, dead)
+                || !admitted(guid, record.allocation)
+            {
+                continue;
+            }
+            let Some(name) = shared.names.resolve_unit(guid, Some(fields), Ask::Read) else {
+                continue;
+            };
+            let detail = if is_player {
+                options
+                    .guild
+                    .then(|| fields.player_guild_id())
+                    .and_then(|guild_id| {
+                        shared
+                            .name_guilds
+                            .read(guild_id, Ask::New(&shared.commands), |commands| {
+                                let _ = commands.send(ClientCommand::GuildQuery { guild_id });
+                            })
+                            .map(String::as_str)
+                    })
+            } else {
+                fields
+                    .object_entry()
+                    .and_then(|entry| shared.names.creature_subname(entry))
+                    .filter(|line| !line.trim().is_empty())
+            };
+            let unit = relations.unit_of(guid, fields);
+            let selector = if is_player {
+                SelectorInput::Player(PlayerPath {
+                    attacks_us: me.as_ref().is_some_and(|me| rel.can_attack(&unit, me)),
+                    attackable: me.as_ref().is_some_and(|me| rel.can_attack(me, &unit)),
+                    pvp: rel.is_pvp(&unit),
+                    in_party: rel.in_party(guid),
+                })
+            } else {
+                SelectorInput::Npc {
+                    rank: me.as_ref().map_or(3, |me| rel.reaction(&unit, me)),
+                    dead,
+                }
+            };
+            emit(FloatingName {
+                guid,
+                allocation: record.allocation,
+                name,
+                detail,
+                flags: if is_player {
+                    fields.player_flags() & 0x0e
+                } else {
+                    0
+                },
+                rank: (is_player && options.rank).then(|| RankTitle {
+                    rank: fields.player_pvp_rank().unwrap_or(0),
+                    team: fields
+                        .unit_race()
+                        .and_then(|race| self.catalogs.race_teams.get(&race))
+                        .copied()
+                        .unwrap_or(-1),
+                    female: fields.unit_gender() == Some(1),
+                }),
+                color: ring_variant(selector).color(),
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn nameplate_draw_candidates(&self) -> Vec<(u64, u64)> {
         let shared = self.shared.borrow();
         let Some((centre, at)) = camera_unit(&shared) else {

@@ -74,12 +74,23 @@ impl ViewCamera {
         near: f32,
         mark_cut: bool,
     ) -> Result<()> {
+        self.set_follow_lens_with_zoom(scene, aspect, near, mark_cut, 1.)
+    }
+
+    pub fn set_follow_lens_with_zoom(
+        &self,
+        scene: &mut Scene,
+        aspect: f32,
+        near: f32,
+        mark_cut: bool,
+        fov_scale: f32,
+    ) -> Result<()> {
         let camera = scene
             .camera_mut(self.node)
             .context("client camera removed")?;
         // The source follow camera has a 90-degree diagonal FOV. Keep its
         // identity and history across ordinary motion; a lens edit marks a cut.
-        let fovy = std::f32::consts::FRAC_PI_2 / (aspect * aspect + 1.).sqrt();
+        let fovy = (std::f32::consts::FRAC_PI_2 * fov_scale) / (aspect * aspect + 1.).sqrt();
         let fov = fovy.to_degrees().to_radians();
         if camera.projection_type() != ProjectionType::Perspective {
             camera.set_projection_type(ProjectionType::Perspective);
@@ -195,6 +206,16 @@ mod tests {
             view.prepare(&unchanged, resized_output).unwrap().camera_cut,
             0
         );
+        assert!(view.commit());
+
+        camera
+            .set_follow_lens_with_zoom(&mut scene, 2., 0.2, false, 1. / 6.)
+            .unwrap();
+        let scoped = sample(&mut scene, &camera);
+        assert!((scoped.fov - unchanged.fov / 6.).abs() < 1e-6);
+        assert_eq!(scoped.source_id, unchanged.source_id);
+        assert!(scoped.cut_epoch > unchanged.cut_epoch);
+        assert_eq!(view.prepare(&scoped, resized_output).unwrap().camera_cut, 1);
         assert!(view.commit());
 
         let mut other_scene = Scene::new();

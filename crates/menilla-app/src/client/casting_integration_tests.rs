@@ -72,8 +72,13 @@ pub(super) fn send(h: &tests::Harness, event: SessionEvent) {
     h.events.send(event).unwrap();
 }
 pub(super) fn setup() -> (NativeSession, tests::Harness, Duration) {
+    setup_with_state(None)
+}
+
+pub(super) fn setup_with_state(state_home: Option<PathBuf>) -> (NativeSession, tests::Harness, Duration) {
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
     let mut options = NativeSessionOptions::new(data, (1024, 768));
+    options.state_home = state_home;
     for n in GlueNotice::ALL {
         options.cvars.insert(n.cvar().into(), "1".into());
     }

@@ -62,6 +62,7 @@ pub(super) struct SharedState {
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
     pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
     pub names: super::names::NameCache,
+    pub name_guilds: super::query_cache::QueryCache<u32, String>,
     pub reputations: super::reputations::Reputations,
     pub group: super::group::GroupState,
     pub group_view: Option<super::group::GroupView>,

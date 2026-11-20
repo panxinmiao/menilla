@@ -1045,6 +1045,21 @@ impl WorldView {
             .context("client scene removed")?;
         self.camera.set_follow_lens(scene, aspect, near, mark_cut)
     }
+    /// The actual diagonal FOV changes for a local scope while preserving camera identity.
+    pub fn set_client_scoped_camera_lens(
+        &mut self,
+        engine: &mut Engine,
+        aspect: f32,
+        near: f32,
+        mark_cut: bool,
+        fov_scale: f32,
+    ) -> Result<()> {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        self.camera.set_follow_lens_with_zoom(scene, aspect, near, mark_cut, fov_scale)
+    }
     pub fn client_presentable(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.initial_load.is_some() {

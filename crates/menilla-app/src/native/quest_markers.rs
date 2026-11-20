@@ -11,6 +11,7 @@ impl Client {
             let ui = self.session.world_ui.as_ref().filter(|_| !self.cover.active);
             for input in &mut inputs {
                 input.mounted = world.client_actor_has_mount(input.guid);
+                input.name_shown = ui.is_some() && self.nameplates.shows_floating_name(input.guid);
                 input.vplate_shown = ui.is_some_and(|ui| ui.shows_nameplate(input.guid));
             }
             world.update_client_quest_markers(
@@ -227,7 +228,7 @@ mod tests {
             question_pixels > 24,
             "actual ? M2 must reach GPU pixels ({question_pixels})"
         );
-        input.name_shown = true; // Controlled real-owner input; native names remain unbound.
+        input.name_shown = true; // Supply the raise predicate directly in this isolated fixture.
         view.update_client_quest_markers(&mut engine, &mut markers, &[input], 1.)
             .unwrap();
         let raised = render(&mut engine);
@@ -237,8 +238,7 @@ mod tests {
         std::fs::write(out.join("marker-gpu.json"),serde_json::to_vec_pretty(&json!({
             "scope":"installed source M2s, actual actor bone, native GPU; no socket/OS input/live quest acceptance",
             "bang_pixels":bang_pixels,"question_pixels":question_pixels,"raised_pixels":raised_pixels,
-            "exclamation":first,"question":question_facts,"raised":raised_facts,
-            "native_unbound":["floating unit names"]})).unwrap()).unwrap();
+            "exclamation":first,"question":question_facts,"raised":raised_facts})).unwrap()).unwrap();
         assert_eq!(raised_facts["instances"][0]["animation"], 190);
         assert_eq!(
             raised_facts["instances"][0]["imported_palette_writers"], 0,

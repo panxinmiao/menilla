@@ -60,6 +60,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     // A simple creature row has authored textures. A playable Human display
     // on an NPC has no CreatureDisplayInfoExtra bake to resolve.
     const WOLF_DISPLAY: u32 = 903;
+    const WOLF_ENTRY: u32 = 69;
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(512, 384, None)).unwrap();
     let mut client = Client::with_session(
@@ -121,6 +122,8 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         ];
         if guid == 0x42 {
             fields.push((194, 2 << 24));
+        } else {
+            fields.push((3, WOLF_ENTRY));
         }
         send(SessionEvent::ObjectCreate {
             guid,
@@ -137,6 +140,19 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
             fields: ObjectFields::from_pairs(&fields).into_created(object_type),
         });
     }
+    send(SessionEvent::CreatureName {
+        entry: WOLF_ENTRY,
+        name: Some("Frost Wolf".into()),
+        subname: Some("Scout".into()),
+        creature_type: Some(1),
+        pet_family: 1,
+        rank: 0,
+        type_flags: 0,
+        pet_spell_list: 0,
+        display_id: WOLF_DISPLAY,
+        civilian: false,
+        racial_leader: false,
+    });
     send(SessionEvent::ObjectUpdateEnd);
     let deadline = Instant::now() + Duration::from_secs(120);
     while client.cover.active
@@ -160,6 +176,45 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
             .hosted(&mut ui.host, |script| script.run(lua))
             .unwrap();
     };
+    assert!(!client.nameplates.shows_floating_name(ENEMY));
+    let without_name = engine.renderer.readback_pixels().unwrap();
+    run(&mut client, "SetCVar('UnitNameNPC', '1')");
+    client.render(&mut engine).unwrap();
+    assert!(client.nameplates.shows_floating_name(ENEMY));
+    let glyphs = &client.nameplates.floating.pass.vertices;
+    assert!(
+        glyphs.len() >= 72,
+        "the actual name and subtitle both produce glyphs"
+    );
+    let mut bounds = [511., 383., 0., 0.];
+    for vertex in glyphs {
+        let [x, y, _, w] = vertex.clip;
+        let x = (x / w + 1.) * 256.;
+        let y = (1. - y / w) * 192.;
+        bounds[0] = f32::min(bounds[0], x);
+        bounds[1] = f32::min(bounds[1], y);
+        bounds[2] = f32::max(bounds[2], x);
+        bounds[3] = f32::max(bounds[3], y);
+    }
+    let with_name = engine.renderer.readback_pixels().unwrap();
+    let changed = with_name
+        .chunks_exact(4)
+        .zip(without_name.chunks_exact(4))
+        .enumerate()
+        .filter(|(index, (with, without))| {
+            let (x, y) = ((index % 512) as f32, (index / 512) as f32);
+            x >= bounds[0].floor()
+                && x <= bounds[2].ceil()
+                && y >= bounds[1].floor()
+                && y <= bounds[3].ceil()
+                && with[0] > without[0].saturating_add(25)
+        })
+        .count();
+    assert!(
+        changed > 3,
+        "world name glyph pixels were absent: {bounds:?}"
+    );
+
     run(&mut client, "ShowNameplates()");
     step(&mut client, &mut engine);
     assert!(
@@ -176,6 +231,10 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         );
         step(&mut client, &mut engine);
     }
+    assert!(
+        !client.nameplates.shows_floating_name(ENEMY),
+        "the live V-key widget replaces the floating name"
+    );
     assert!(client
         .nameplates
         .drawn
@@ -208,6 +267,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     run(&mut client, "HideNameplates()");
     step(&mut client, &mut engine);
     assert_eq!(visible_bar(&client), None);
+    assert!(client.nameplates.shows_floating_name(ENEMY));
     run(&mut client, "ShowNameplates()");
     step(&mut client, &mut engine);
     step(&mut client, &mut engine);
@@ -215,4 +275,5 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     send(SessionEvent::ObjectDestroyed(ENEMY));
     step(&mut client, &mut engine);
     assert_eq!(visible_bar(&client), None);
+    assert!(!client.nameplates.shows_floating_name(ENEMY));
 }

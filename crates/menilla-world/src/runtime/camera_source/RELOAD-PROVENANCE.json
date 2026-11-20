@@ -3,7 +3,7 @@
   "upstream": "https://github.com/samwhosung/benilla",
   "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Only CameraRig::rebuild_ui_camera and its native FollowCamera::reload_ui binding. The existing camera channel/seat kernel keeps its own separately recorded provenance.",
+  "scope": "Pinned per-character pose persistence, camera rebuild, and local scoped FOV/selected-view edges through NativeSession. Existing camera channels keep their separate mechanism provenance.",
   "source_sha256_lf": {
     "crates/benilla-app/src/player/camera_saved.rs": "3745b27b1637b3556a74d22777a929be164438ff6a1ade68474fc9fe69d1f10c",
     "crates/benilla-app/src/player/camera.rs": "ddf5b6b14cffae22068355b3daf929c9ae1d3ca2ea424e1cdfb3d51f6bf7c1cd",
@@ -15,9 +15,10 @@
     "The source helper does not rewrite the retained clipping/fade result, numeric CVar settings or target-distance/pitch values; the new seat updates derived clipping/fade normally. FollowCamera retains the same world collision snapshot and followed GUID across this UI-only edge, avoiding a spurious subject-change reset.",
     "The native controller releases its camera primary/look session separately at the source reload boundary. FollowCamera drops only its consumed look epoch. Camera shake clear is a separate source interface-load owner; it must not clear active spell/model FX or audio."
   ],
-  "remaining_owners": [
-    "Spyglass/scoped-view start and end still need their source spell owner.",
-    "Native per-character camera file persistence is not added by this in-memory UI reload rebuild."
+  "native_pose_and_scope": [
+    "Restore the guarded profile camera file from the pending roster identity before stock FrameXML runs and carry its pitch into the first actual mover seize. Save target distance and base pitch after session exit listeners and once on quit. The source format stores no yaw.",
+    "The local active player's effective aura slots match spell effect aura 76 and read that effect's MiscValue. Start and end select first or third person immediately and alter the actual view's diagonal FOV. A remote aura never controls the local camera. A standing aura at arrival or ReloadUI waits for a new aura edge.",
+    "The pinned comparison does not restart a scope on a display-only morph under the same aura."
   ],
   "validation": {
     "selector": "runtime::camera::tests::ui_reload_rebuilds_at_saved_targets_and_the_same_raw_player_aim",

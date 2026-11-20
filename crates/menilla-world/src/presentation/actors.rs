@@ -18,7 +18,7 @@ mod model_events;
 mod nameplates;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub use lifecycle::{ActorEntity, RetiredActorFrame};
-pub use model_events::{ActorModelAudioEvents, ActorModelFrame};
+pub use model_events::{ActorModelAudioEvents, ActorModelFrame, MountModelFrame};
 mod locomotion;
 mod lod;
 mod mount;

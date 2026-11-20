@@ -18,6 +18,107 @@ fn login_camera(cvars: &Cvars) -> CameraRig {
 }
 
 impl NativeSession {
+    /// The pinned camera_saved reader runs before the first FrameXML listener.
+    /// The first mover seat also needs the restored pitch instead of LOGIN_PITCH.
+    pub(super) fn load_character_camera(&mut self, identity: Option<&(String, String)>) {
+        let Some((realm, character)) = identity else {
+            return;
+        };
+        self.camera_pose_file = self.store.camera_pose_path(realm, character);
+        let (distance, pitch) = self
+            .camera_pose_file
+            .as_deref()
+            .map_or((None, None), |path| {
+                let read =
+                    self.store
+                        .guard(path)
+                        .and_then(|()| match std::fs::read_to_string(path) {
+                            Ok(text) => Ok(parse_pose(&text)),
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                Ok((None, None))
+                            }
+                            Err(error) => Err(error.into()),
+                        });
+                read.unwrap_or_else(|error| {
+                    log::warn!("camera pose: cannot read {}: {error:#}", path.display());
+                    (None, None)
+                })
+            });
+        let shared = self.shared.borrow();
+        let mut rig = login_camera(&shared.cvars);
+        rig.set_orbit_degrees(
+            0.,
+            pitch.unwrap_or(0.5_f32.to_degrees()),
+            distance.unwrap_or(15.),
+        );
+        self.login_camera_pitch = pitch.map(|degrees| -degrees.to_radians());
+        *shared.camera.borrow_mut() = rig;
+    }
+
+    pub(super) fn save_character_camera(&mut self) {
+        let Some(path) = self.camera_pose_file.take() else {
+            return;
+        };
+        let (distance, pitch) = self.shared.borrow().camera.borrow().persistent_pose();
+        let text = format!("cameraDistance {distance:.6}\ncameraPitch {pitch:.6}\n");
+        if let Err(error) = self.store.write_camera_pose(&path, &text) {
+            log::warn!("camera pose: cannot write {}: {error:#}", path.display());
+        }
+    }
+
+    /// Benilla's local aura 76 is independent of server-controlled far sight.
+    /// A standing aura at arrival ends the scope, then waits for a new edge.
+    pub(super) fn observe_camera_scope(&mut self, arrived: bool) {
+        let mut shared = self.shared.borrow_mut();
+        let player = shared
+            .objects
+            .active_player()
+            .and_then(|guid| shared.objects.object(guid));
+        let aura = player
+            .zip(self.catalogs.spells.as_ref())
+            .and_then(|(player, spells)| {
+                player.fields.unit_auras().find_map(|slot| {
+                    let spell = spells.catalog.get(slot.spell_id)?;
+                    let effect = spell
+                        .effect_apply_aura
+                        .iter()
+                        .position(|&aura| aura == 76)?;
+                    Some((slot.spell_id, spell.effect_misc_value[effect] as f32))
+                })
+            })
+            .filter(|&(_, degrees)| degrees > 0.);
+        let id = aura.map(|(id, _)| id);
+        let previous = std::mem::replace(&mut self.scoped_camera_aura, id);
+        let facing = player
+            .and_then(|player| player.pose())
+            .map_or(0., |pose| pose.orientation);
+        let write = {
+            let mut rig = shared.camera.borrow_mut();
+            if arrived {
+                if aura.is_none() && !rig.scope_active() {
+                    return;
+                }
+                rig.scope_view_edge(facing, None)
+            } else {
+                if id == previous || (id.is_none() && !rig.scope_active()) {
+                    return;
+                }
+                let scale = aura.map(|(_, degrees)| degrees / 90.);
+                if let Some(scale) = scale.filter(|_| rig.scope_active()) {
+                    rig.update_scope_scale(scale);
+                    return;
+                }
+                rig.scope_view_edge(facing, scale)
+            }
+        };
+        if let Some((name, value)) = write {
+            shared.cvars.set(name, &value);
+            if let Some(ui) = &mut self.world_ui {
+                shared.sync_cvars(&mut ui.script);
+            }
+        }
+    }
+
     pub(crate) fn camera_rig(&self) -> Rc<RefCell<CameraRig>> {
         self.shared.borrow().camera.clone()
     }
@@ -40,6 +141,29 @@ impl NativeSession {
         camera.rebuild_ui_camera(facing);
         camera.seed_saved_views(&|name| shared.cvars.get(name).map(str::to_owned));
     }
+}
+
+fn parse_pose(text: &str) -> (Option<f32>, Option<f32>) {
+    let (mut distance, mut pitch) = (None, None);
+    for line in text.lines() {
+        let mut words = line.split_whitespace();
+        let Some(key) = words.next() else {
+            continue;
+        };
+        let Some(value) = words
+            .next()
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite())
+        else {
+            continue;
+        };
+        if key.eq_ignore_ascii_case("cameraDistance") {
+            distance = Some(value.clamp(0., 50.));
+        } else if key.eq_ignore_ascii_case("cameraPitch") {
+            pitch = Some(value.clamp(-89., 89.));
+        }
+    }
+    (distance, pitch)
 }
 
 impl ClientHost {
@@ -118,6 +242,10 @@ impl ClientHost {
         true
     }
 }
+
+#[cfg(test)]
+#[path = "camera_control/session_tests.rs"]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {

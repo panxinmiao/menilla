@@ -190,6 +190,7 @@ impl FollowCamera {
         } else {
             rig.update_subject(subject, dt, collision)
         };
+        let fov_scale = rig.scope_fov_scale();
         drop(rig);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
@@ -203,7 +204,7 @@ impl FollowCamera {
         // benilla-world/view.rs uses a diagonal FOV for the followed camera.
         let (w, h) = engine.size();
         let aspect = w as f32 / h.max(1) as f32;
-        world.set_client_follow_camera_lens(engine, aspect, near, self.pending_cut)?;
+        world.set_client_scoped_camera_lens(engine, aspect, near, self.pending_cut, fov_scale)?;
         self.pending_cut = false;
         Ok(())
     }

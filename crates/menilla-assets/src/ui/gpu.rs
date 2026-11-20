@@ -88,6 +88,16 @@ pub struct RenderData {
     submitted: u64,
 }
 impl RenderData {
+    /// The same glyph sheet sampled by world name geometry. Stock UI graph
+    /// preparation still publishes all of its pending glyph cells once.
+    pub fn world_font_texture(&mut self, device: &wgpu::Device) -> wgpu::Texture {
+        self.gpu
+            .get_or_insert_with(|| Gpu::new(device))
+            .ensure_font_atlas(device)
+            ._texture
+            .clone()
+    }
+
     pub fn set_movie_view(&mut self, texture: usize, view: Option<wgpu::TextureView>) {
         if let Some(view) = view {
             self.movie_views.insert(texture, view);

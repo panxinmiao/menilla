@@ -4,14 +4,9 @@ use super::super::source_text::{CellUpload, SHEET_SIZE};
 use super::{Gpu, GpuTexture};
 use myth::renderer::graph::core::PrepareContext;
 impl Gpu {
-    pub(super) fn publish_font_cells(
-        &mut self,
-        ctx: &mut PrepareContext<'_>,
-        cells: &mut Vec<CellUpload>,
-        needed: bool,
-    ) {
-        if self.font_atlas.is_none() && (needed || !cells.is_empty()) {
-            let texture = ctx.device.create_texture(&wgpu::TextureDescriptor {
+    pub(super) fn ensure_font_atlas(&mut self, device: &wgpu::Device) -> &GpuTexture {
+        self.font_atlas.get_or_insert_with(|| {
+            let texture = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("Source WoW font atlas"),
                 size: wgpu::Extent3d {
                     width: SHEET_SIZE,
@@ -28,7 +23,7 @@ impl Gpu {
                 view_formats: &[],
             });
             let view = texture.create_view(&Default::default());
-            let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("Source WoW font atlas group"),
                 layout: &self.texture_layout,
                 entries: &[
@@ -42,14 +37,23 @@ impl Gpu {
                     },
                 ],
             });
-            self.font_atlas = Some(GpuTexture {
+            GpuTexture {
                 _texture: texture,
                 group,
-            });
-        }
-        let Some(atlas) = &self.font_atlas else {
+            }
+        })
+    }
+
+    pub(super) fn publish_font_cells(
+        &mut self,
+        ctx: &mut PrepareContext<'_>,
+        cells: &mut Vec<CellUpload>,
+        needed: bool,
+    ) {
+        if !needed && cells.is_empty() {
             return;
-        };
+        }
+        let atlas = self.ensure_font_atlas(ctx.device);
         for cell in cells.drain(..) {
             ctx.queue_writes.write_texture(
                 wgpu::TexelCopyTextureInfo {

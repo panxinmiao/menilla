@@ -179,6 +179,7 @@ impl CreatureAudio {
         session: &NativeSession,
         audio: &mut ViewerAudio,
         frame: &ActorModelFrame,
+        mount_rider: Option<NodeHandle>,
         facts: ModelEventFacts,
         voices: Option<&CreatureVoiceCatalog>,
         events: &[CastAnimationEvent],
@@ -191,12 +192,22 @@ impl CreatureAudio {
             self.markers += 1;
             match &event.ident {
                 b"$CSD" => {
-                    match world.client_actor_source_attachment_point(
-                        engine,
-                        frame.entity,
-                        17,
-                        &mut self.attachments,
-                    ) {
+                    let point = if let Some(rider) = mount_rider {
+                        Ok(world.client_mount_source_attachment_point(
+                            engine,
+                            rider,
+                            frame.entity,
+                            17,
+                        ))
+                    } else {
+                        world.client_actor_source_attachment_point(
+                            engine,
+                            frame.entity,
+                            17,
+                            &mut self.attachments,
+                        )
+                    };
+                    match point {
                         Ok(Some(at)) => self.emote(audio, source(world, frame), event.data, at),
                         Ok(None) => self.emote(
                             audio,
@@ -305,7 +316,11 @@ impl CreatureAudio {
                     {
                         continue;
                     }
-                    self.one_shot(audio, voice.map_or(0, |v| v.alert), frame.origin);
+                    let alert = world
+                        .client_actor_mount_display(frame.entity)
+                        .or(frame.display)
+                        .and_then(|id| voices?.for_display(id));
+                    self.one_shot(audio, alert.map_or(0, |v| v.alert), frame.origin);
                 }
                 CreaturePacket::TextEmote {
                     text_id, ignored, ..
@@ -352,8 +367,9 @@ impl CreatureAudio {
             // 0x623800: missing raw health is zero. Retained living Entities keep
             // their real loop until actual deletion, not GUID unindexing.
             let desired = if facts.health.unwrap_or(0) > 0 && !facts.reads_dead {
-                frame
-                    .display
+                world
+                    .client_actor_mount_display(frame.entity)
+                    .or(frame.display)
                     .and_then(|id| voices?.for_display(id))
                     .map_or(0, |v| v.loop_sound)
             } else {

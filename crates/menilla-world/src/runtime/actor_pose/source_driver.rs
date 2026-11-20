@@ -480,6 +480,21 @@ impl ActorPoseHandle {
     /// driver pass and before EntityVisuals can replace its body. This never
     /// advances a mixer, source clock, pose, or a second event cursor.
     pub fn scan_source_events(&self, scene: &Scene, root: NodeHandle) -> Result<()> {
+        self.scan_source_event_tracks(scene, root, true)
+    }
+
+    /// Synthetic mounts contribute their own sound and shake keys. Combat,
+    /// death/loot, missile and visual footplant readers still own the unit.
+    pub(crate) fn scan_mounted_audio_events(&self, scene: &Scene, root: NodeHandle) -> Result<()> {
+        self.scan_source_event_tracks(scene, root, false)
+    }
+
+    fn scan_source_event_tracks(
+        &self,
+        scene: &Scene,
+        root: NodeHandle,
+        body_events: bool,
+    ) -> Result<()> {
         let mut state = self.state.lock().expect("actor pose state poisoned");
         let Some(mut source) = state.source_driver.take() else {
             return Ok(());
@@ -526,8 +541,19 @@ impl ActorPoseHandle {
                 // One independent source AnimSoundEvent reader. In particular
                 // $DTH is meaningful after death; accepted-attack/audio gates
                 // below must not swallow it or steal another reader's keys.
-                source.model_markers.extend(markers.iter().cloned());
-                source.melee_markers.extend(markers.iter().cloned());
+                if body_events {
+                    source.model_markers.extend(markers.iter().cloned());
+                    source.melee_markers.extend(markers.iter().cloned());
+                    source.footplants.extend(
+                        markers
+                            .iter()
+                            .filter(|event| {
+                                crate::runtime::source_model_shakes::footfall_side(&event.ident)
+                                    .is_some()
+                            })
+                            .cloned(),
+                    );
+                }
                 // Every unit vocal arm is an independent AnimSoundEvent reader,
                 // including keys on a dead body and without an accepted attack.
                 source.vocals.extend(
@@ -556,17 +582,7 @@ impl ActorPoseHandle {
                         .filter(|e| benilla_formats::doodad_animation::sound_event(e.ident))
                         .cloned(),
                 );
-                // Visual feet/death are independent; $DTH survives the
-                // attack/alive gate and is never fabricated from $FSD.
-                source.footplants.extend(
-                    markers
-                        .iter()
-                        .filter(|event| {
-                            crate::runtime::source_model_shakes::footfall_side(&event.ident)
-                                .is_some()
-                        })
-                        .cloned(),
-                );
+                // $DTH and visual shakes survive the attack/alive gate.
                 source.model_shakes.extend(
                     markers
                         .iter()
@@ -583,7 +599,7 @@ impl ActorPoseHandle {
                         .filter(|event| event.ident == *b"$FSD")
                         .cloned(),
                 );
-                if state.alive {
+                if body_events && state.alive {
                     source.audio.extend(
                         markers
                             .iter()

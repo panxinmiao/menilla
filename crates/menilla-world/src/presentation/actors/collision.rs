@@ -231,7 +231,7 @@ impl WorldView {
             let mut shapes = Vec::new();
             let mut ground = Vec::new();
             for (node, path) in placed {
-                if let Some(shape) = self.client_physical_shape(engine, node, &path, &mut ground)? {
+                if let Some(shape) = self.client_physical_shape(engine, node, &path, false, &mut ground)? {
                     shapes.push(shape);
                 }
             }
@@ -268,50 +268,21 @@ impl WorldView {
                 revision: self.collision_revision,
                 ..Default::default()
             };
-            let actors = self
-                .client_actors
-                .actors
-                .iter()
-                .filter(|(_, a)| a.kind == benilla_protocol::EntityKind::GameObject)
-                .filter_map(|(&guid, actor)| {
-                    Some((
-                        guid,
-                        actor.entity,
-                        actor.root?,
-                        actor.model_key.as_ref()?.clone(),
-                        self.models
-                            .get(actor.model_key.as_ref()?)?
-                            .model
-                            .path
-                            .clone(),
-                    ))
-                })
-                .collect::<Vec<_>>();
+            let scene = engine
+                .scene_manager
+                .get_scene(self.scene_handle)
+                .context("GO collision scene removed")?;
+            let sources = self.client_go_collision_sources(scene);
             let mut ground = Vec::new();
-            // Both the canonical actor book and this record list are GUID ordered.
-            // A root generation, model or exact placed affine change re-prepares
-            // only that owner; departed records simply leave the publication.
-            for (guid, entity, node, model, path) in actors {
-                let scene = engine
-                    .scene_manager
-                    .get_scene(self.scene_handle)
-                    .context("GO collision scene removed")?;
-                let Some(world) = node_world(scene, node) else {
-                    continue;
-                };
-                let key = GoCollisionKey {
-                    guid,
-                    entity,
-                    root: node,
-                    model,
-                    world,
-                };
-                while previous.peek().is_some_and(|record| record.key.guid < guid) {
+            // The body precedes its solid MODD occurrences in the same GO.
+            // Generations, source model and actual affine still govern reuse.
+            for (key, path) in sources {
+                while previous.peek().is_some_and(|record| record.key.order() < key.order()) {
                     previous.next();
                 }
                 let old = if previous
                     .peek()
-                    .is_some_and(|record| record.key.guid == guid)
+                    .is_some_and(|record| record.key.order() == key.order())
                 {
                     previous.next()
                 } else {
@@ -322,7 +293,9 @@ impl WorldView {
                     record
                 } else {
                     let mut go_ground = Vec::new();
-                    let shape = self.client_physical_shape(engine, node, &path, &mut go_ground)?;
+                    let shape = self.client_physical_shape(
+                        engine, key.root, &path, key.part != 0, &mut go_ground,
+                    )?;
                     let path_key = path.to_ascii_lowercase();
                     let mesh = if path_key.ends_with(".wmo") {
                         &self
@@ -336,7 +309,7 @@ impl WorldView {
                             .context("GO physical hull not prepared")?
                     };
                     let mut camera = Vec::new();
-                    append_triangles(mesh, world, &mut camera);
+                    append_triangles(mesh, key.world, &mut camera);
                     let body = go_ground
                         .iter()
                         .map(|triangle| triangle.map(|p| p - self.origin))
@@ -378,11 +351,49 @@ impl WorldView {
         Ok(geometry)
     }
 
+    fn client_go_collision_sources(&self, scene: &Scene) -> Vec<(GoCollisionKey, String)> {
+        let mut sources = Vec::new();
+        for (&guid, actor) in &self.client_actors.actors {
+            if actor.kind != benilla_protocol::EntityKind::GameObject {
+                continue;
+            }
+            let (Some(root), Some(model)) = (actor.root, actor.model_key.as_ref()) else {
+                continue;
+            };
+            let (Some(world), Some(entry)) = (node_world(scene, root), self.models.get(model)) else {
+                continue;
+            };
+            sources.push((
+                GoCollisionKey { guid, part: 0, entity: actor.entity, root, model: model.clone(), world },
+                entry.model.path.clone(),
+            ));
+            if let Some(carrier) = self.client_actors.carriers.get(&root) {
+                for (index, prop, key, path) in carrier.hulls() {
+                    if let Some(world) = node_world(scene, prop) {
+                        sources.push((
+                            GoCollisionKey {
+                                guid,
+                                part: index + 1,
+                                entity: actor.entity,
+                                root: prop,
+                                model: key.to_owned(),
+                                world,
+                            },
+                            path.to_owned(),
+                        ));
+                    }
+                }
+            }
+        }
+        sources
+    }
+
     fn client_physical_shape(
         &mut self,
         engine: &Engine,
         node: NodeHandle,
         path: &str,
+        carrier_prop: bool,
         ground: &mut Vec<[Vec3; 3]>,
     ) -> Result<Option<BodyShape>> {
         let scene = engine
@@ -431,7 +442,7 @@ impl WorldView {
                 .iter()
                 .map(|triangle| triangle.map(|p| Vec3::from(p) + self.origin)),
         );
-        Ok(Some(if wmo {
+        Ok(Some(if wmo || carrier_prop {
             BodyShape::Triangles(triangles.into())
         } else {
             BodyShape::ConvexHull(points.into())

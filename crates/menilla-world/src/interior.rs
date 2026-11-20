@@ -13,7 +13,7 @@ use menilla_assets::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
     },
     source_light_gpu::SourceLightPublisher,
-    source_prop_light::{interior_light_up, PropLight},
+    source_prop_light::{interior_light_up, PropLight, PropLobeLight},
     source_wmo_portal::{
         body::{BodyVisibilityFrame, UnitRoomClaim},
         visibility::{ExteriorGate, PieceLane, VisibilityFrame},
@@ -310,12 +310,18 @@ struct PropFrame {
     world: Option<Affine3A>,
     light_up: Option<[f32; 3]>,
 }
+struct CarrierPropLight {
+    deck: NodeHandle,
+    recipe: Arc<PropLight>,
+    outdoor_shade: Option<u8>,
+}
 // These owners are used on entity classification, retained WMO preparation,
 // or changes to a binding. Keep them with its boxed source model.
 struct ModelBindingResources {
     model: PublishedModel,
     light: EntityLightState,
     retained: RwLock<Option<RetainedWmoCache>>,
+    carrier_prop: Option<CarrierPropLight>,
 }
 struct ModelBinding {
     root: NodeHandle,
@@ -1033,6 +1039,7 @@ impl WorldRooms {
                 model: model.clone(),
                 light: EntityLightState::default(),
                 retained: RwLock::new(None),
+                carrier_prop: None,
             }),
             has_authored_bounds: model.authored_bounds.is_some(),
             has_lit_emitters: model.particle_emitters.iter().any(|p| p.lit),
@@ -1452,6 +1459,21 @@ impl WorldRooms {
     ) {
         self.bind_doodad(root, placement, source_index);
     }
+    pub(crate) fn bind_carrier_prop(
+        &mut self,
+        root: NodeHandle,
+        deck: NodeHandle,
+        recipe: Arc<PropLight>,
+    ) {
+        if let Some(binding) = self.binding_mut(root) {
+            binding.resources.carrier_prop = Some(CarrierPropLight {
+                deck,
+                recipe,
+                outdoor_shade: None,
+            });
+            binding.writer_memo.invalidate();
+        }
+    }
     pub fn bind_terrain(&mut self, scene: &Scene, assets: &AssetServer, root: NodeHandle) {
         let mut pending = vec![root];
         let mut nodes = Vec::new();
@@ -1807,6 +1829,7 @@ impl WorldRooms {
             let mut committed = None;
             let mut applied = None;
             let mut slot = None;
+            let mut placed_shade = None;
             let mut own_fog = false;
             let mut entity_visible = true;
             #[cfg(feature = "scene-profile")]
@@ -1953,6 +1976,44 @@ impl WorldRooms {
                     });
                 }
             }
+            if let Some(prop) = &mut binding.resources.carrier_prop {
+                match prop.recipe.as_ref() {
+                    PropLight::Exterior => {
+                        // A placed deck prop samples its own footprint once, just
+                        // like the transport queue's source ground-shade resolve.
+                        placed_shade = Some(*prop.outdoor_shade.get_or_insert_with(|| {
+                            if environment
+                                .sample_ground_shadow(absolute.translation.into())
+                                .unwrap_or(false)
+                            {
+                                u8::MAX
+                            } else {
+                                binding.ground.byte()
+                            }
+                        }));
+                        applied = Some(AppliedLaw::Exterior);
+                    }
+                    PropLight::Interior { ambient, diffuse, lights: lobes } => {
+                        slot = *binding.static_probe_slot.get_or_insert_with(|| {
+                            let deck = scene.world_transform(prop.deck)?;
+                            let world_lobes = lobes
+                                .iter()
+                                .map(|light| PropLobeLight {
+                                    pos: deck.transform_point3(light.pos) + origin,
+                                    color_i: light.color_i,
+                                    atten_start: light.atten_start,
+                                    atten_end: light.atten_end,
+                                })
+                                .collect::<Vec<_>>();
+                            let probe = menilla_assets::source_prop_light::fold_interior_probe(
+                                *ambient, *diffuse, world_center, &world_lobes,
+                            );
+                            lights.replace_static_probe(&binding.probe_key, probe)
+                        });
+                        applied = Some(slot.map_or(AppliedLaw::Exterior, AppliedLaw::Bake));
+                    }
+                }
+            }
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 4);
             if !binding.entity && applied.is_none() && binding.has_authored_bounds {
@@ -1985,13 +2046,15 @@ impl WorldRooms {
                     AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
                     AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
                 }),
-                shade_byte: binding.ground.byte(),
+                shade_byte: placed_shade.unwrap_or_else(|| binding.ground.byte()),
                 body_alpha: binding.body_alpha,
                 body_tint: binding.body_tint,
                 despawn: binding.despawn_alpha.is_some(),
                 despawn_constant: None,
                 placed: !binding.entity,
-                steady_interior_prop: !binding.entity && binding.prop.is_some() && slot.is_some(),
+                steady_interior_prop: !binding.entity
+                    && (binding.prop.is_some() || binding.resources.carrier_prop.is_some())
+                    && slot.is_some(),
             };
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 6);

@@ -40,10 +40,17 @@ pub(super) struct DynamicBodies {
 #[derive(Clone, PartialEq)]
 pub(super) struct GoCollisionKey {
     pub guid: u64,
+    /// Zero is the GameObject's body. Its authored MODD indices follow it.
+    pub part: usize,
     pub entity: NodeHandle,
     pub root: NodeHandle,
     pub model: String,
     pub world: Affine3A,
+}
+impl GoCollisionKey {
+    pub fn order(&self) -> (u64, usize) {
+        (self.guid, self.part)
+    }
 }
 #[derive(Clone)]
 pub(super) struct GoCollisionRecord {

@@ -1,7 +1,7 @@
 //! Pinned631 creature_anim/lod.rs: park pose work, preserving animation clocks.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::ActorFacingFrame;
-use crate::{WorldView, runtime::source_visibility::live_world};
+use crate::{runtime::source_visibility::live_world, WorldView};
 use anyhow::{Context, Result};
 use menilla_assets::source_wmo_portal::Frustum;
 use myth::prelude::*;
@@ -69,33 +69,53 @@ impl WorldView {
         };
         let frustum = Frustum::from_clip_from_world(&vp);
         let flags = switches();
+        let rig_visible =
+            |scene: &Scene, root, model: Option<&menilla_assets::DecodedModel>, embodied| {
+                let world = live_world(scene, root)?;
+                scene.animation_mixers.get(root)?;
+                let scale = world.to_scale_rotation_translation().0.max_element();
+                let radius = model
+                    .and_then(|m| m.source_info.as_ref())
+                    .and_then(|s| s.bounds)
+                    .map_or(6., |b| b.ring_footprint * scale * 2. + 4.);
+                Some(
+                    flags.disabled
+                        || embodied
+                        || (!flags.park_all
+                            && sphere_visible(&frustum, world.translation.into(), radius)
+                            && (flags.no_room || self.rooms.actor_room_pvs_visible(root))),
+                )
+            };
         for actor in self.client_actors.actors.values_mut().chain(
             self.client_actors
                 .retired
                 .values_mut()
                 .map(|r| &mut r.actor),
         ) {
-            let (Some(root), Some(facts)) = (actor.root, actor.lod.facts) else {
+            let Some(facts) = actor.lod.facts else {
                 continue;
             };
-            let Some(world) = live_world(scene, root) else {
-                continue;
-            };
-            if scene.animation_mixers.get(root).is_none() {
-                continue;
+            if let Some(mount) = &mut actor.mount.visual {
+                let visible = rig_visible(
+                    scene,
+                    mount.root,
+                    Some(&mount.source.decoded),
+                    facts.embodied,
+                );
+                if let (Some(pose), Some(visible)) = (&mount.pose, visible) {
+                    let parked = mount.lod.update(visible, self.seconds);
+                    self.rooms.set_actor_pose_admitted(mount.root, !parked);
+                    // A synthetic mount has no creature-template ObjectStore.
+                    pose.set_source_lod(parked, false);
+                }
             }
-            let scale = world.to_scale_rotation_translation().0.max_element();
-            let radius = actor
-                .decoded
-                .as_ref()
-                .and_then(|m| m.source_info.as_ref())
-                .and_then(|s| s.bounds)
-                .map_or(6., |b| b.ring_footprint * scale * 2. + 4.);
-            let visible = flags.disabled
-                || facts.embodied
-                || (!flags.park_all
-                    && sphere_visible(&frustum, world.translation.into(), radius)
-                    && (flags.no_room || self.rooms.actor_room_pvs_visible(root)));
+            let Some(root) = actor.root else {
+                continue;
+            };
+            let Some(visible) = rig_visible(scene, root, actor.decoded.as_deref(), facts.embodied)
+            else {
+                continue;
+            };
             let parked = actor.lod.update(visible, self.seconds);
             self.rooms.set_actor_pose_admitted(root, !parked);
             if let Some(pose) = &actor.pose {

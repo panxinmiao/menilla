@@ -851,6 +851,7 @@ impl Atmosphere {
                 .as_ref()
                 .expect("prepare source atmosphere graph"),
             None,
+            None,
         )
     }
 
@@ -870,7 +871,7 @@ impl Atmosphere {
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        self.compose_optional(effects, engine, None, None)
+        self.compose_optional(effects, engine, None, None, None)
     }
 
     pub(crate) fn compose_retained<'a>(
@@ -879,8 +880,9 @@ impl Atmosphere {
         engine: &'a mut Engine,
         retained: &'a mut menilla_assets::static_gx::StaticGxPass,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+        name_text: Option<&'a mut menilla_assets::world_text::WorldText>,
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        self.compose_optional(effects, engine, Some(retained), cohort)
+        self.compose_optional(effects, engine, Some(retained), cohort, name_text)
     }
 
     fn compose_optional<'a>(
@@ -889,6 +891,7 @@ impl Atmosphere {
         engine: &'a mut Engine,
         retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+        name_text: Option<&'a mut menilla_assets::world_text::WorldText>,
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
         ffx::configure_source_view(engine);
         self.prepare(engine);
@@ -944,6 +947,7 @@ impl Atmosphere {
                     frame,
                     decode,
                     Some(output),
+                    name_text,
                 )
             });
         let composer = match (retained, cohort) {
@@ -1030,6 +1034,7 @@ fn wire_complete_world<'a>(
     frame: FfxFrame,
     decode: &'a TemplateFullscreenPass,
     output: Option<GammaGround>,
+    name_text: Option<&'a mut menilla_assets::world_text::WorldText>,
 ) -> GraphBlackboard {
     let Some(mut color) = bb.scene_color else {
         return bb;
@@ -1050,6 +1055,14 @@ fn wire_complete_world<'a>(
         (color, depth) = pass
             .wire_gamma_hdr_with_depth(graph, color, depth)
             .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));
+    }
+    if let Some(name_text) = name_text {
+        let names = name_text.wire(graph, GraphBlackboard {
+            scene_color: Some(color),
+            scene_depth: depth,
+            ..bb
+        });
+        color = names.scene_color.expect("world name color retained");
     }
     let source = SourceGammaScene::checked(
         graph,

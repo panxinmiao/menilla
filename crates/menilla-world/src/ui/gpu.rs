@@ -3,6 +3,10 @@ use super::{StockUi, UiHost};
 pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
+    pub fn world_font_texture(&mut self, engine: &myth::prelude::Engine) -> Option<wgpu::Texture> {
+        Some(self.render.world_font_texture(engine.renderer.device()?))
+    }
+
     /// The native cursor is an output-owned overlay, appended only after the
     /// actual wire-time source publication. None explicitly clears its owner.
     pub fn set_host_pointer_draw(&mut self, draw: Option<super::Draw>) {

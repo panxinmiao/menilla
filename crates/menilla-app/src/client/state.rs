@@ -61,9 +61,52 @@ fn within(path: &Path, root: &Path) -> bool {
     path == root || path.starts_with(&(root + std::path::MAIN_SEPARATOR_STR))
 }
 
+fn character_key(realm: &str, character: &str) -> String {
+    fn token(text: &str) -> String {
+        if text.is_empty() {
+            return "unknown".into();
+        }
+        text.chars()
+            .map(|c| if c.is_alphanumeric() { c } else { '_' })
+            .collect()
+    }
+    format!("{}-{}", token(realm), token(character))
+}
+
 impl StateStore {
     pub(super) fn home(&self) -> Option<&Path> {
         self.home.as_deref()
+    }
+
+    pub(super) fn camera_pose_path(&self, realm: &str, character: &str) -> Option<PathBuf> {
+        Some(
+            self.home
+                .as_ref()?
+                .join("camera")
+                .join(format!("{}.txt", character_key(realm, character))),
+        )
+    }
+
+    pub(super) fn write_camera_pose(&self, path: &Path, body: &str) -> Result<()> {
+        let parent = path.parent().context("camera state path has no parent")?;
+        let tmp = path.with_extension(format!("txt.{:016x}.tmp", rand::random::<u64>()));
+        self.guard(path)?;
+        self.guard(&tmp)?;
+        std::fs::create_dir_all(parent)?;
+        self.guard(path)?;
+        self.guard(&tmp)?;
+        let mut file = std::fs::File::options().write(true).create_new(true).open(&tmp)?;
+        let result = (|| -> Result<()> {
+            file.write_all(body.as_bytes())?;
+            file.sync_all()?;
+            drop(file);
+            std::fs::rename(&tmp, path)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        result
     }
 
     pub fn new(data: &Path, home: Option<PathBuf>) -> Result<Self> {
@@ -237,18 +280,7 @@ impl StateStore {
         let Some(home) = &self.home else {
             return Ok(());
         };
-        let token = |text: &str| -> String {
-            let token: String = text
-                .chars()
-                .map(|c| if c.is_alphanumeric() { c } else { '_' })
-                .collect();
-            if token.is_empty() {
-                "unknown".into()
-            } else {
-                token
-            }
-        };
-        let key = |name: &str| format!("{}-{}", token(realm), token(name));
+        let key = |name: &str| character_key(realm, name);
         let pairs: Vec<_> = [
             ("addon-state", ".txt"),
             ("macros", ".txt"),
