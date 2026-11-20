@@ -274,8 +274,8 @@ pub struct NetHandles {
 
 /// Spawns the read thread with its park and cycle loop, and the one long-lived write thread.
 pub fn spawn_net(connect: bool) -> NetHandles {
-    // The outbound opcode trace (tag `out`), armed before any thread can send.
-    if trace::enabled_for("out") {
+    // Arm the socket-write observer before any thread can send.
+    if trace::enabled_for("out") || trace::enabled_for("combat") {
         benilla_protocol::observe_sends(wire_trace::trace_out);
     }
     let (events_tx, events_rx) = crossbeam_channel::unbounded();

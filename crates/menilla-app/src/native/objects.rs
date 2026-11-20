@@ -8,6 +8,8 @@ use menilla_world::{
     WorldView,
 };
 use myth::prelude::Engine;
+#[path = "objects/combat_trace.rs"]
+mod combat_trace;
 #[path = "objects/retiring.rs"]
 mod retiring;
 #[cfg(feature = "test-support")]
@@ -491,6 +493,9 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        if let Some(ui) = ui.as_ref() {
+            combat_trace::packet(event, &ui.host, self.world.as_ref(), self.engine);
+        }
         self.transports.observe(event);
         self.zone_audio.weather(event);
         if let Some(world) = self.world.as_ref() {
@@ -581,6 +586,7 @@ impl WorldHost for Presentation<'_> {
             self.transports.destroyed(guid);
         }
         if let Some(ui) = ui.as_ref() {
+            combat_trace::notice(notice, &ui.host, self.world.as_ref());
             self.portraits.observe_object(notice, &ui.host.objects());
         }
         if let Some(motion) = self.motion.as_ref() {

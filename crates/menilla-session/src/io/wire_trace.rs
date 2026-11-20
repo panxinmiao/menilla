@@ -169,15 +169,67 @@ pub(super) fn dropped(cmd: &crate::ClientCommand) -> String {
     }
 }
 
-/// The hook [`super::spawn_net`] installs for the `out` tag: one line per client packet written
-/// to the world socket, whichever session or writer sent it, right after the write.
+/// The hook [`super::spawn_net`] installs for completed writes to the world socket.
 pub(super) fn trace_out(opcode: u16, body: &[u8]) {
-    super::trace::line("out", &out_line(opcode, body));
+    if super::trace::enabled_for("out") {
+        super::trace::line("out", &out_line(opcode, body));
+    }
+    if super::trace::enabled_for("combat") {
+        if let Some(line) = combat_out_line(opcode, body) {
+            super::trace::line("combat", &line);
+        }
+    }
+}
+
+fn combat_out_line(opcode: u16, body: &[u8]) -> Option<String> {
+    use self::opcode::*;
+    const HEARTHSTONE: u32 = 8690;
+    // MovementInfo's directional, turn, pitch, jump and falling flags.
+    const MOTION: u32 = 0x0000_60ff;
+    match opcode {
+        CMSG_CANCEL_CAST if body == HEARTHSTONE.to_le_bytes() => {
+            Some(format!("client_wrote CMSG_CANCEL_CAST spell={HEARTHSTONE}"))
+        }
+        MSG_MOVE_HEARTBEAT if u32::from_le_bytes(body.get(..4)?.try_into().ok()?) & MOTION != 0 => {
+            Some(format!("client_wrote {}", name(opcode)))
+        }
+        MSG_MOVE_START_FORWARD
+        | MSG_MOVE_START_BACKWARD
+        | MSG_MOVE_STOP
+        | MSG_MOVE_START_STRAFE_LEFT
+        | MSG_MOVE_START_STRAFE_RIGHT
+        | MSG_MOVE_STOP_STRAFE
+        | MSG_MOVE_JUMP
+        | MSG_MOVE_FALL_LAND
+        | MSG_MOVE_START_SWIM
+        | MSG_MOVE_STOP_SWIM => Some(format!("client_wrote {}", name(opcode))),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn combat_trace_names_cast_stops_and_movement_without_payloads() {
+        let cancel = combat_out_line(opcode::CMSG_CANCEL_CAST, &8690_u32.to_le_bytes());
+        assert_eq!(
+            cancel.as_deref(),
+            Some("client_wrote CMSG_CANCEL_CAST spell=8690")
+        );
+        assert_eq!(
+            combat_out_line(opcode::CMSG_CANCEL_CAST, &133_u32.to_le_bytes()),
+            None
+        );
+        let mut movement = [0xff; 28];
+        movement[..4].copy_from_slice(&1_u32.to_le_bytes());
+        let moving = combat_out_line(opcode::MSG_MOVE_HEARTBEAT, &movement);
+        assert_eq!(moving.as_deref(), Some("client_wrote MSG_MOVE_HEARTBEAT"));
+        movement[..4].fill(0);
+        assert_eq!(combat_out_line(opcode::MSG_MOVE_HEARTBEAT, &movement), None);
+        assert_eq!(combat_out_line(opcode::CMSG_MESSAGECHAT, &movement), None);
+    }
 
     /// A traced packet's line carries its name, its length and its bytes, after the fields every
     /// earlier trace had.

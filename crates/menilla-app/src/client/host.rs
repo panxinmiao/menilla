@@ -261,6 +261,15 @@ impl ClientHost {
         std::cell::Ref::map(self.shared.borrow(), |state| &state.objects)
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn cached_combat_creature_name(&self, entry: u32) -> Option<String> {
+        self.shared
+            .borrow()
+            .names
+            .resolve_creature(entry, 0, super::query_cache::Ask::Read)
+            .map(str::to_owned)
+    }
+
     pub(super) fn new(shared: Rc<RefCell<SharedState>>, catalogs: Rc<ClientCatalogs>) -> Self {
         Self {
             shared,

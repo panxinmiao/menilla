@@ -302,6 +302,12 @@ pub(super) fn prepare(
         let source = menilla_assets::model_prepare::M2Source::read(&bytes)?;
         let directory = file.rsplit_once('\\').map_or("", |(dir, _)| dir);
         let mut meshes = benilla_formats::parse_m2_render_submeshes(&bytes, directory, skins)?;
+        // Benilla's part_materials keeps the shared material when this display
+        // has no character appearance. Ordinary creature batches can still
+        // carry character texture slots (e.g. the GnomeSpiderTank pilot).
+        for mesh in &mut meshes {
+            mesh.char_slot = None;
+        }
         let body_batches = (0..meshes.len()).collect::<Vec<_>>();
         let attached = if let Some(held) = request.held {
             menilla_assets::appearance::virtual_items::append_source_slots(

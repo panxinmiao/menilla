@@ -145,6 +145,14 @@ Stockade exterior map0 points, Ragefire exterior map1 point, and the reported
 character's read-only homebind. `MENILLA_TRANSFER_GLOBAL_WMO=1` appends the
 separate Stockade interior path; the handbook itself only teleports outside.
 
+Set `WOW_MOVE_TRACE_TAGS=combat` alone to investigate lingering combat or a
+Hearthstone interruption. The trace records the player's server combat-bit
+edges, incoming melee and spell sources, Hearthstone cast verdicts, and
+client socket writes for movement and Hearthstone cancellation. NPC sources
+carry the template ID, cached creature name, display and model attachment
+state. The trace omits player identities, coordinates for player movement
+and chat. Camera line of sight requires a separate visual check.
+
 Far same-map reloads now retain the last presented frame and defer source input
 records until release. While resident collision publication is in flight, hover
 keeps its last shown facts and world presses wait for a usable snapshot. The

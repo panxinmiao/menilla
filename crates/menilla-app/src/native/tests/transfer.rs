@@ -850,6 +850,9 @@ fn installed_native_ratchet_booty_bay_worldport_waits_for_fresh_deck_sample() {
     capture(&client, &mut engine, "transport-booty-bay");
 }
 
+#[path = "gnomeregan_pack.rs"]
+mod gnomeregan_pack;
+
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_world_session;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
