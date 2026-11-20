@@ -729,7 +729,7 @@ impl Client {
                     self.camera.rig.turn_yaw(delta)
                 }
                 HostAction::Control(ControlEffect::CameraSeat { facing, pitch }) => {
-                    self.camera.rig.seat_source_angles(facing, pitch)
+                    self.camera.seat_source_angles(facing, pitch)
                 }
                 HostAction::Control(ControlEffect::WorldFocus { position, .. }) => {
                     if let Some(world) = &mut self.world {
@@ -866,9 +866,7 @@ impl Client {
                     .map(String::as_str)
                     .unwrap_or("no actual world")
             );
-            self.camera
-                .rig
-                .seat_source_angles(destination.orientation, None);
+            self.camera.seat_source_angles(destination.orientation, None);
             self.cover.snapped = true;
             self.spell_fx.rebind_bank();
             self.fx_waiting_for_world = false;

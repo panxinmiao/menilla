@@ -15,6 +15,7 @@ pub(super) struct FollowCamera {
     pub rig: CameraRig,
     collision: Option<(u64, CollisionWorld)>,
     followed: Option<u64>,
+    pending_cut: bool,
     look_epoch: u64,
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     frame_timings: [Duration; 3],
@@ -29,6 +30,7 @@ impl Default for FollowCamera {
             rig,
             collision: None,
             followed: None,
+            pending_cut: false,
             look_epoch: 0,
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             frame_timings: [Duration::ZERO; 3],
@@ -56,12 +58,18 @@ impl FollowCamera {
     pub fn world_loaded(&mut self) -> Option<CollisionWorld> {
         // Different worlds may reuse the same numeric geometry revision.
         // The wire handler already seats yaw; pitch and zoom remain live.
+        self.pending_cut = true;
         self.collision.take().map(|(_, query)| query)
+    }
+    pub fn seat_source_angles(&mut self, facing: f32, pitch: Option<f32>) {
+        self.rig.seat_source_angles(facing, pitch);
+        self.pending_cut = true;
     }
     /// UI_Init replaces only the camera, retaining the actual world/body and
     /// collision snapshot. `facing` is the canonical local player's wire aim.
     pub fn reload_ui(&mut self, facing: f32) {
         self.rig.rebuild_ui_camera(facing);
+        self.pending_cut = true;
         // The new camera's look session is empty, as is the controller's
         // release_ui_primaries session. Keep the same followed body: forcing a
         // subject change would seed a different first-frame follow descriptor.
@@ -93,6 +101,7 @@ impl FollowCamera {
         if self.followed != Some(guid) {
             self.rig.reset_source_follow();
             self.followed = Some(guid);
+            self.pending_cut = true;
         }
         let revision = world.client_collision_revision();
         if self
@@ -173,13 +182,11 @@ impl FollowCamera {
             menilla_assets::myth_to_wow(camera_pose.eye + origin),
             camera_pose.rotation,
         )?;
-        // benilla-world/view.rs uses a diagonal FOV, not the standalone viewer's lens.
+        // benilla-world/view.rs uses a diagonal FOV for the followed camera.
         let (w, h) = engine.size();
         let aspect = w as f32 / h.max(1) as f32;
-        let fovy = std::f32::consts::FRAC_PI_2 / (aspect * aspect + 1.).sqrt();
-        let mut lens = Camera::new_perspective(fovy.to_degrees(), aspect, near);
-        lens.set_far(3000.);
-        world.set_client_camera_lens(engine, lens)?;
+        world.set_client_follow_camera_lens(engine, aspect, near, self.pending_cut)?;
+        self.pending_cut = false;
         Ok(())
     }
 }

@@ -952,6 +952,20 @@ impl WorldView {
             .set_camera(self.camera.node, camera);
         Ok(())
     }
+    /// Updates the source follow camera without replacing its identity.
+    pub fn set_client_follow_camera_lens(
+        &mut self,
+        engine: &mut Engine,
+        aspect: f32,
+        near: f32,
+        mark_cut: bool,
+    ) -> Result<()> {
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        self.camera.set_follow_lens(scene, aspect, near, mark_cut)
+    }
     pub fn client_presentable(&self) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         if self.initial_load.is_some() {
