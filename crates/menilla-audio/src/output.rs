@@ -16,11 +16,13 @@ pub(crate) struct Settings {
     pub sample_rate: u32,
     #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
     pub mix_ahead_ms: u32,
+    #[cfg(all(windows, feature = "device"))]
+    pub stereo_output: bool,
 }
 
 pub(crate) struct Output {
     #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
-    pending: Option<(cpal::Device, cpal::SupportedStreamConfig)>,
+    pending: Option<(cpal::Device, cpal::StreamConfig, cpal::SampleFormat)>,
     #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
     stream: Option<cpal::Stream>,
     #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
@@ -66,17 +68,25 @@ impl Backend for Output {
                 let device = cpal::default_host()
                     .default_output_device()
                     .ok_or_else(|| AudioError::Device("no default output device".into()))?;
-                let config = device
+                let supported = device
                     .default_output_config()
                     .map_err(|e| AudioError::Device(e.to_string()))?;
-                result.sample_rate = config.sample_rate();
+                #[allow(unused_mut)]
+                let (mut config, mut format) = (supported.config(), supported.sample_format());
+                #[cfg(windows)]
+                if settings.stereo_output {
+                    config.channels = 2;
+                    config.sample_rate = 44_100;
+                    format = cpal::SampleFormat::F32;
+                }
+                result.sample_rate = config.sample_rate;
                 result.device_name = Some(
                     device
                         .id()
                         .map(|id| id.to_string())
                         .unwrap_or_else(|_| "default".into()),
                 );
-                result.pending = Some((device, config));
+                result.pending = Some((device, config, format));
             }
             #[cfg(any(not(feature = "device"), target_arch = "wasm32"))]
             return Err(AudioError::Device(
@@ -89,10 +99,9 @@ impl Backend for Output {
 
     fn start(&mut self, renderer: Renderer) -> Result<(), AudioError> {
         #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
-        if let Some((device, supported)) = self.pending.take() {
+        if let Some((device, config, format)) = self.pending.take() {
             use cpal::{SampleFormat, traits::StreamTrait};
-            let config = supported.config();
-            let (stream, worker) = match supported.sample_format() {
+            let (stream, worker) = match format {
                 SampleFormat::F32 => build::<f32>(&device, &config, renderer, self),
                 SampleFormat::F64 => build::<f64>(&device, &config, renderer, self),
                 SampleFormat::I16 => build::<i16>(&device, &config, renderer, self),

@@ -115,6 +115,12 @@ Decoded frames and captions use the native UI compositor, while the movie
 clock receives playback progress from the audio owner. The startup policy and
 manual replay both use the Glue lifecycle.
 
+On Windows, `WOW_AUDIO_STEREO=1` requests a 44.1 kHz stereo WASAPI shared
+stream on the current output endpoint. The installed intro has a 44.1 kHz
+stereo track, so Kira can play it at its original sample rate and Windows
+converts the shared stream to the endpoint format. If the stream cannot be
+opened, Native retries the endpoint's default format.
+
 The stock V and Shift-V health bars read the last submitted view's actual
 body, then resolve current descriptors and the posed model name point. The
 existing FrameXML bindings, selection and targeting owners consume their input.

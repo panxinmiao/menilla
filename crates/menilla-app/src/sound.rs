@@ -96,10 +96,8 @@ impl ViewerAudio {
         };
         let engine = if std::env::var("WOW_NOSOUND").as_deref() == Ok("1") {
             AudioEngine::silent(config)
-        } else if let Some(ms) = mix_ahead_ms {
-            AudioEngine::default_or_silent_with_mix_ahead(config, ms)
         } else {
-            AudioEngine::default_or_silent(config)
+            open_native_audio(config, mix_ahead_ms)
         };
         Ok(Self {
             chain,
@@ -311,5 +309,22 @@ impl ViewerAudio {
     }
     pub fn stats(&self) -> AudioStats {
         self.engine.stats()
+    }
+}
+
+fn open_native_audio(config: AudioConfig, mix_ahead_ms: Option<u32>) -> AudioEngine {
+    #[cfg(windows)]
+    if std::env::var("WOW_AUDIO_STEREO").as_deref() == Ok("1") {
+        match AudioEngine::new_with_stereo_output(config.clone(), mix_ahead_ms) {
+            Ok(engine) => {
+                log::info!("opened Windows shared audio at 44.1 kHz stereo");
+                return engine;
+            }
+            Err(error) => log::warn!("44.1 kHz stereo output unavailable ({error}); using default"),
+        }
+    }
+    match mix_ahead_ms {
+        Some(ms) => AudioEngine::default_or_silent_with_mix_ahead(config, ms),
+        None => AudioEngine::default_or_silent(config),
     }
 }

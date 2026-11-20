@@ -345,19 +345,29 @@ impl AudioEngine {
         {
             #[cfg(target_arch = "wasm32")]
             {
-                let mut engine = Self::create(config.clone(), false, mix_ahead_ms)?;
+                let mut engine = Self::create(config.clone(), false, mix_ahead_ms, false)?;
                 engine.remote = Some(web_remote::Remote::new(config)?);
                 return Ok(engine);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Self::create(config, true, mix_ahead_ms)
+            Self::create(config, true, mix_ahead_ms, false)
         }
+    }
+
+    /// Request a stereo 44.1 kHz shared stream on the default Windows endpoint.
+    /// WASAPI converts it to the endpoint format without changing system settings.
+    #[cfg(windows)]
+    pub fn new_with_stereo_output(
+        config: AudioConfig,
+        mix_ahead_ms: Option<u32>,
+    ) -> Result<Self, AudioError> {
+        Self::create(config, true, mix_ahead_ms.unwrap_or(DEFAULT_MIX_AHEAD_MS), true)
     }
 
     pub fn silent(config: AudioConfig) -> Self {
         // Normalize caller-provided capacities exactly as device creation does;
         // this path has no fallible OS operation or game resource dependency.
-        Self::create(config, false, DEFAULT_MIX_AHEAD_MS)
+        Self::create(config, false, DEFAULT_MIX_AHEAD_MS, false)
             .expect("offline mixer resources are reserved at creation")
     }
 
@@ -378,7 +388,12 @@ impl AudioEngine {
         }
     }
 
-    fn create(mut config: AudioConfig, device: bool, _mix_ahead_ms: u32) -> Result<Self, AudioError> {
+    fn create(
+        mut config: AudioConfig,
+        device: bool,
+        _mix_ahead_ms: u32,
+        _windows_stereo_output: bool,
+    ) -> Result<Self, AudioError> {
         config.max_voices = config.max_voices.clamp(1, 512);
         config.max_clips = config.max_clips.max(1);
         config.sample_rate = config.sample_rate.clamp(8000, 192000);
@@ -392,6 +407,8 @@ impl AudioEngine {
                 sample_rate: config.sample_rate,
                 #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
                 mix_ahead_ms: _mix_ahead_ms,
+                #[cfg(all(windows, feature = "device"))]
+                stereo_output: _windows_stereo_output,
             },
             capacities: Capacities {
                 sub_track_capacity: Bus::ALL.len(),
