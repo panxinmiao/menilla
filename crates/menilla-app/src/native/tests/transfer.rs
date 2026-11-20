@@ -1,6 +1,7 @@
 //! Actual installed-map regressions on the existing channels-only native fixture.
 use super::*;
 use crate::client::tests::Harness;
+use myth::renderer::graph::core::RdgRenderWorldSnapshot;
 const EQUIPMENT: [u32; 2] = [6116, 55];
 fn committed_equipment(world: &WorldView) -> bool {
     world
@@ -1053,6 +1054,7 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
                 .position,
         )
     };
+    let motion_phases = std::env::var("MENILLA_TEST_MOTION_PHASES").as_deref() == Ok("1");
     let before_walk = position(&client);
     let ui = client.session.world_ui.as_mut().unwrap();
     assert!(ui
@@ -1061,6 +1063,7 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
             .execute_binding("MOVEFORWARD", true))
         .unwrap());
     let mut frames = Vec::with_capacity(60);
+    let mut render_work = motion_phases.then(|| Vec::with_capacity(60));
     for _ in 0..60 {
         let before = client.frames;
         let started = Instant::now();
@@ -1080,6 +1083,9 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
             model_publication_ms,
             f64::from(moved),
         ]);
+        if let Some(render_work) = &mut render_work {
+            render_work.push(render_world_snapshot(&engine));
+        }
     }
     let distance = (position(&client) - before_walk).truncate().length();
     let ui = client.session.world_ui.as_mut().unwrap();
@@ -1109,6 +1115,7 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
         serde_json::json!({
             "columns": ["frame_ms", "client_update_ms", "engine_update_ms", "render_submit_ms", "model_publication_ms", "distance_yd"],
             "samples": frames,
+            "render_work": render_work.as_deref().map(render_world_rows),
             "walk_yd": distance,
             "wire_started": started,
             "wire_stopped": stopped,
@@ -1118,6 +1125,111 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
         distance > 1. && started && stopped,
         "the landing trace must walk"
     );
+    if motion_phases {
+        record_resident_motion_phases(&mut client, &mut engine, &mut elapsed);
+    }
+}
+
+fn render_world_snapshot(engine: &Engine) -> Option<RdgRenderWorldSnapshot> {
+    engine
+        .renderer
+        .latest_rdg_diagnostics()
+        .map(|frame| frame.render_world())
+}
+
+fn render_world_rows(snapshots: &[Option<RdgRenderWorldSnapshot>]) -> Vec<serde_json::Value> {
+    snapshots
+        .iter()
+        .map(|snapshot| {
+            snapshot.map_or(serde_json::Value::Null, |world| {
+                serde_json::json!({
+                    "rebuild":world.rebuild_reason().map(|reason| format!("{reason:?}")),
+                    "examined":world.render_items_examined(),
+                    "rebuilt":world.render_items_rebuilt(),
+                    "mutations":world.mutation_count(),
+                    "hierarchy_nodes_visited":world.hierarchy_nodes_visited(),
+                })
+            })
+        })
+        .collect()
+}
+
+fn record_resident_motion_phases(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration) {
+    let pose = |client: &Client| client.session.objects().object(0x42).unwrap().pose().unwrap();
+    for (phase, walking, turning) in [
+        ("stand", false, false),
+        ("resident_walk", true, false),
+        ("turn", false, true),
+    ] {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        if walking {
+            // Follow the proven outbound segment back after the scene settles.
+            assert!(ui
+                .script
+                .hosted(&mut ui.host, |s| s.execute_binding("MOVEBACKWARD", true))
+                .unwrap());
+        }
+        if turning {
+            ui.script
+                .hosted(&mut ui.host, |s| s.run("MouselookStart()"))
+                .unwrap();
+        }
+        let before = pose(client);
+        let samples = if walking { 60 } else { 120 };
+        let mut frames = Vec::with_capacity(samples);
+        let mut render_work = Vec::with_capacity(samples);
+        for frame in 0..(30 + samples) {
+            if turning {
+                engine.input.inject_relative_mouse_motion(1.0, 0.0);
+            }
+            let start = Instant::now();
+            let timing = step_observed(client, engine, elapsed);
+            if frame >= 30 {
+                frames.push([
+                    start.elapsed().as_secs_f64() * 1000.,
+                    timing.native_update_ms,
+                    timing.engine_update_ms,
+                    timing.render_submit_ms,
+                    client.world.as_ref().unwrap().update_timings()[2]
+                        .1
+                        .as_secs_f64()
+                        * 1000.,
+                ]);
+                render_work.push(render_world_snapshot(engine));
+            }
+        }
+        let after = pose(client);
+        let distance = (Vec3::from_array(after.position) - Vec3::from_array(before.position))
+            .truncate()
+            .length();
+        let yaw_delta = after.orientation - before.orientation;
+        let yaw_traveled = yaw_delta.sin().atan2(yaw_delta.cos()).abs();
+        let ui = client.session.world_ui.as_mut().unwrap();
+        if walking {
+            assert!(distance > 1.0, "stock MOVEBACKWARD must move the actor");
+            assert!(ui
+                .script
+                .hosted(&mut ui.host, |s| s.execute_binding("MOVEBACKWARD", false))
+                .unwrap());
+        }
+        if turning {
+            assert!(yaw_traveled > 0.05, "stock mouselook must turn the actor");
+            ui.script
+                .hosted(&mut ui.host, |s| s.run("MouselookStop()"))
+                .unwrap();
+        }
+        eprintln!(
+            "NATIVE_RESIDENT_MOTION {}",
+            serde_json::json!({
+                "phase": phase,
+                "columns": ["frame_ms", "client_update_ms", "engine_update_ms", "render_submit_ms", "model_publication_ms"],
+                "samples": frames,
+                "render_work": render_world_rows(&render_work),
+                "yaw_delta_rad": yaw_traveled,
+                "walk_yd": distance,
+            })
+        );
+    }
 }
 
 pub(super) fn exercise(
