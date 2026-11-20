@@ -416,6 +416,12 @@ impl WorldView {
             .as_ref()
             .map_or(0, |stream| stream.generation)
     }
+    /// The room worker still depends on the walking hulls it captured.
+    pub fn stream_environment_preparing(&self) -> bool {
+        self.stream_load
+            .as_ref()
+            .is_some_and(|stream| matches!(stream.phase, 1 | 2))
+    }
     pub fn stream_load_stats(&self) -> Option<&StreamStats> {
         self.stream_load.as_ref().map(|stream| &stream.stats)
     }
@@ -1036,6 +1042,7 @@ impl ClientWorldLoad {
                         models,
                         wmos,
                         layers,
+                        false,
                     )
                 })();
                 if let Err(error) = result {
@@ -1052,6 +1059,7 @@ impl ClientWorldLoad {
             counted: BTreeSet::new(),
             finishing: 0,
             pending_placement: None,
+            pending_doodads: None,
             rooms: None,
             atmosphere: None,
             started: Instant::now(),

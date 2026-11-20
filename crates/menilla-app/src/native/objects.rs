@@ -254,8 +254,12 @@ impl WorldHost for Presentation<'_> {
                     format_args!("position={focus:?}"),
                 );
             }
+            // VMaNGOS sends all map transports, including distant ships. Their
+            // pose publication can continue while the room worker owns a hull
+            // snapshot; refreshing their collision here would invalidate it.
             if resident_deck
                 && !self.loading
+                && (ridden.is_some() || !world.stream_environment_preparing())
                 && self
                     .motion
                     .as_ref()

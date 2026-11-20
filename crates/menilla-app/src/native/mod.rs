@@ -1277,6 +1277,9 @@ impl Client {
             // at the next frame's camera seat, without advancing clocks twice.
             let world_started = Instant::now();
             self.cinematic.apply_camera(engine, world)?;
+            let stream_was_pending = world
+                .stream_load_progress()
+                .is_some_and(|progress| !progress.complete);
             world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
             self.profile.record("world_update", world_started.elapsed());
             for (name, duration) in world.update_timings() {
@@ -1336,6 +1339,21 @@ impl Client {
                 Self::finish_pick_world_retirement(
                     Some(&mut *world), &self.picking, retained_pick_world, &mut self.profile,
                 );
+            }
+            if stream_was_pending
+                && world
+                    .stream_load_progress()
+                    .is_some_and(|progress| progress.complete)
+                && self
+                    .motion
+                    .as_ref()
+                    .is_none_or(|motion| motion.revision() != world.client_collision_revision())
+            {
+                // Install the completed stream's collision before the next input step.
+                let collision_started = Instant::now();
+                objects::refresh_motion_world(engine, world, &mut self.motion, &catalogs)?;
+                self.profile
+                    .record("walking_collision_rebuild", collision_started.elapsed());
             }
             self.session.controller().borrow_mut().settle_after_stream(
                 &self.session.objects(),

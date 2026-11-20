@@ -216,7 +216,7 @@ fn same_map(
     harness: &Harness,
     destination: Destination,
     counter: u32,
-) {
+) -> usize {
     phase(client, "begin-near", destination);
     // The original failure required a real cursor: a cursor-less fixture never
     // entered the hover picker while streaming replaced its resident snapshot.
@@ -233,6 +233,7 @@ fn same_map(
     let old_allocation = client.session.objects().object(0x42).unwrap().allocation;
     let old_entity = client.world.as_ref().unwrap().client_actor_entity(0x42);
     harness.commands.try_iter().for_each(drop);
+    let started = Instant::now();
     harness
         .events
         .send(SessionEvent::Teleport {
@@ -266,15 +267,24 @@ fn same_map(
         old_entity
     );
     assert_eq!(harness.commands.try_iter().filter(|c| matches!(c, menilla_session::ClientCommand::TeleportAck { guid: 0x42, counter: n } if *n == counter)).count(), 1);
-    let deadline = Instant::now() + Duration::from_secs(180);
+    let deadline = started + Duration::from_secs(180);
     let mut guarded_partial = 0;
+    let mut first_submit = None;
     loop {
         let world = client.world.as_ref().unwrap();
         let facts = world.client_load_facts();
+        if client.frames > shown_frames && first_submit.is_none() {
+            first_submit = Some((started.elapsed().as_millis(), facts.presentable));
+        }
         if world.residency_key() == tile
             && facts.presentable
             && !client.session.controller().borrow().settling()
         {
+            assert_eq!(
+                client.motion.as_ref().map(|motion| motion.revision()),
+                Some(world.client_collision_revision()),
+                "the first ready frame must publish the destination's walking collision"
+            );
             break;
         }
         assert!(
@@ -312,10 +322,6 @@ fn same_map(
         }
         step(client, engine, elapsed);
     }
-    assert!(
-        guarded_partial > 0,
-        "the actual destination exercised partially published resident geometry"
-    );
     // The first revealed frame admits a fresh current-camera/current-publication query.
     step(client, engine, elapsed);
     assert!(client.world.as_ref().unwrap().client_pick_ready());
@@ -325,8 +331,17 @@ fn same_map(
         destination.label
     );
     bound_body(client, engine);
+    assert!(client.frames > shown_frames);
+    let (first_submit_ms, first_submit_ready) =
+        first_submit.unwrap_or_else(|| (started.elapsed().as_millis(), true));
+    eprintln!(
+        "NATIVE_NEAR_TIMING {} first_submit_ms={first_submit_ms} first_submit_ready={first_submit_ready} ready_ms={}",
+        destination.label,
+        started.elapsed().as_millis()
+    );
     phase(client, "ready-near", destination);
     capture(client, engine, destination.label);
+    guarded_partial
 }
 fn worldport(
     client: &mut Client,
@@ -337,6 +352,7 @@ fn worldport(
     destination: Destination,
 ) {
     phase(client, "begin-worldport", destination);
+    let started = Instant::now();
     let old_allocation = client.session.objects().object(0x42).unwrap().allocation;
     let old_scene = engine.scene_manager.active_handle();
     harness.commands.try_iter().for_each(drop);
@@ -377,6 +393,7 @@ fn worldport(
         client.session.objects().object(0x42).is_none(),
         "ACK must not wait for the server's following self-create"
     );
+    let ack_elapsed = started.elapsed();
     phase(client, "ack-before-create", destination);
     let mut create = template.clone();
     if let SessionEvent::ObjectCreate {
@@ -405,6 +422,12 @@ fn worldport(
     });
     // Dismissal follows submission of the last cover; render the first revealed world.
     step(client, engine, elapsed);
+    eprintln!(
+        "NATIVE_WORLDPORT_TIMING {} ack_ms={:.1} first_world_frame_ms={:.1}",
+        destination.label,
+        1000. * ack_elapsed.as_secs_f64(),
+        1000. * started.elapsed().as_secs_f64(),
+    );
     assert!(client.session.objects().object(0x42).unwrap().allocation > old_allocation);
     bound_body(client, engine);
     equipped_ready(client, engine, harness);
@@ -827,6 +850,209 @@ fn installed_native_ratchet_booty_bay_worldport_waits_for_fresh_deck_sample() {
     capture(&client, &mut engine, "transport-booty-bay");
 }
 
+fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
+    use crate::client::world_input::pointer::tests::source_world_session;
+    use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
+
+    let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
+    let (session, harness) = source_world_session(data.clone(), (512, 384));
+    let display = session.catalogs.create.body_display(1, 0).unwrap();
+    let options = Options {
+        data: Some(data),
+        state: None,
+        host: None,
+        size: "512x384".into(),
+        fullscreen: false,
+        silent: true,
+        capture: None,
+        seconds: 1.,
+        check: 1.,
+    };
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(512, 384, None)).unwrap();
+    let mut client = Client::with_session(&mut engine, &options, session).unwrap();
+    let mut elapsed = client.session.ui_frame().elapsed;
+    let send = |event| harness.events.send(event).unwrap();
+    send(SessionEvent::Worldport {
+        map_id: start.map,
+        position: start.position,
+        orientation: start.orientation,
+        needs_ack: false,
+    });
+    let create = SessionEvent::ObjectCreate {
+        guid: 0x42,
+        kind: EntityKind::Player,
+        display_id: Some(display),
+        position: start.position,
+        orientation: start.orientation,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[
+            (2, 0x19),
+            (4, 1f32.to_bits()),
+            (22, 100),
+            (28, 100),
+            (34, 1),
+            (35, 1),
+            (36, 0x0101),
+            (131, display),
+            (132, display),
+            (194, 2 << 24),
+        ])
+        .into_created(ObjectType::Player),
+    };
+    send(create.clone());
+    send(SessionEvent::ObjectUpdateEnd);
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        start.label,
+        |client| {
+            client.session.arrived()
+                && !client.cover.active
+                && !client.session.controller().borrow().settling()
+                && client.world.as_ref().is_some_and(|world| {
+                    world.client_presentable() && world.client_actor_root(0x42).is_some()
+                })
+        },
+    );
+    (client, engine, elapsed, harness, create)
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; channels only"]
+fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
+    use menilla_session::{ClientCommand, MoveKind};
+
+    // GmToolEntrances.h: source-map destination of entrance trigger 523,
+    // outside the instance. The real server issues a near teleport on map 0.
+    let destination = Destination {
+        map: 0,
+        position: [-4858.97, 770.207, 241.805],
+        orientation: 4.71239,
+        label: "gm-gnomeregan-back-exterior",
+    };
+    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture(Destination {
+        map: 0,
+        position: [-8949.95, -132.493, 83.5312],
+        orientation: 0.,
+        label: "Elwynn before local teleport",
+    });
+    let transfer_start = Instant::now();
+    same_map(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        &harness,
+        destination,
+        523,
+    );
+    let ready_seconds = transfer_start.elapsed().as_secs_f32();
+
+    let position = |client: &Client| {
+        client
+            .session
+            .objects()
+            .object(0x42)
+            .unwrap()
+            .pose()
+            .unwrap()
+            .position
+    };
+    let before = position(&client);
+    let ground = client
+        .world
+        .as_ref()
+        .unwrap()
+        .client_ground_height(destination.position);
+    assert!(Vec3::from_array(before).distance(Vec3::from_array(destination.position)) < 3.);
+    harness.commands.try_iter().for_each(drop);
+    // The server faces the player away from the trigger. Walk back toward
+    // it for two yards at most, staying outside its 12-yard radius.
+    for (pressed, frames) in [(true, 10), (false, 1)] {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        ui.script
+            .hosted(&mut ui.host, |s| s.execute_binding("MOVEBACKWARD", pressed))
+            .unwrap();
+        for _ in 0..frames {
+            step(&mut client, &mut engine, &mut elapsed);
+        }
+    }
+    let after = position(&client);
+    let delta = Vec3::from_array(after) - Vec3::from_array(before);
+    eprintln!(
+        "GNOMEREGAN_NEAR_WALK ready_seconds={ready_seconds:.3} ground={ground:?} before={before:?} after={after:?}"
+    );
+    assert!(
+        delta.y > 0.25 && delta.z.abs() < 2.,
+        "back entrance motion: {delta:?}"
+    );
+    let moves: Vec<_> = harness
+        .commands
+        .try_iter()
+        .filter_map(|command| match command {
+            ClientCommand::Move { kind, .. } => Some(kind),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        moves.contains(&MoveKind::StartBackward) && moves.contains(&MoveKind::Stop),
+        "{moves:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; channels only"]
+fn installed_native_hearth_worldport_reveals_bound_destination() {
+    let (mut client, mut engine, mut elapsed, harness, mut create) =
+        transfer_fixture(Destination {
+            map: 1,
+            position: [1814.99, -4419.23, -18.8151],
+            orientation: 1.91986,
+            label: "Kalimdor before hearth worldport",
+        });
+    equip_before_worldport(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        &harness,
+        &mut create,
+    );
+    worldport(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        &harness,
+        &create,
+        Destination {
+            map: 0,
+            position: [-8949.95, -132.493, 83.5312],
+            orientation: 1.25,
+            label: "hearth-cross-map-homebind",
+        },
+    );
+    let mut submission_ms = [0.0; 60];
+    for frame_ms in &mut submission_ms {
+        let before = client.frames;
+        let started = Instant::now();
+        step(&mut client, &mut engine, &mut elapsed);
+        assert_eq!(client.frames, before + 1);
+        *frame_ms = started.elapsed().as_secs_f64() * 1000.0;
+    }
+    submission_ms.sort_unstable_by(f64::total_cmp);
+    eprintln!(
+        "NATIVE_POST_HEARTH_SUBMIT frames=60 median_ms={:.2} p95_ms={:.2} max_ms={:.2}",
+        (submission_ms[29] + submission_ms[30]) * 0.5,
+        submission_ms[56],
+        submission_ms[59]
+    );
+}
+
 pub(super) fn exercise(
     client: &mut Client,
     engine: &mut Engine,
@@ -856,7 +1082,10 @@ pub(super) fn exercise(
             },
         ),
     ] {
-        same_map(client, engine, elapsed, harness, destination, counter);
+        assert!(
+            same_map(client, engine, elapsed, harness, destination, counter) > 0,
+            "the actual destination exercised partially published resident geometry"
+        );
     }
     worldport(
         client,

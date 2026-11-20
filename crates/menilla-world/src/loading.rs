@@ -124,8 +124,27 @@ enum Prepared {
         placement: Placement,
         prepared_prop_lights: Option<interior::PreparedWmoPropLights>,
     },
+    ReadyDoodads {
+        tile: (u32, u32),
+        placements: Vec<Placement>,
+    },
     TileComplete((u32, u32)),
     Finish(LayerCache),
+}
+impl Prepared {
+    fn publication_kind(&self) -> &'static str {
+        match self {
+            Self::OwnedSource(_) => "source_detach",
+            Self::Plan(_) => "plan",
+            Self::Terrain { .. } => "terrain_scene",
+            Self::Model { .. } => "model_registration",
+            Self::FailedTile { .. } | Self::FailedModel { .. } => "failed_asset",
+            Self::Placement { .. } => "placement_root",
+            Self::ReadyDoodads { .. } => "m2_placement_batch",
+            Self::TileComplete(_) => "tile_ready",
+            Self::Finish(_) => "source_complete",
+        }
+    }
 }
 
 /// One initial source/body epoch: reject the whole result before either owner publishes.
@@ -176,6 +195,7 @@ pub struct ClientWorldLoad {
     counted: BTreeSet<(bool, u32)>,
     finishing: u8,
     pending_placement: Option<(Option<(u32, u32)>, Placement, PlacementBuild)>,
+    pending_doodads: Option<((u32, u32), std::vec::IntoIter<Placement>)>,
     rooms: Option<Receiver<Result<PreparedInitialRooms>>>,
     atmosphere: Option<
         Receiver<
@@ -302,6 +322,7 @@ impl ClientWorldLoad {
             counted: BTreeSet::new(),
             finishing: 0,
             pending_placement: None,
+            pending_doodads: None,
             rooms: None,
             atmosphere: None,
             started: Instant::now(),
@@ -366,30 +387,15 @@ impl ClientWorldLoad {
                 };
                 (self.finish_step(engine, view)?, kind)
             } else {
-                match self.receiver.try_recv() {
-                    Ok(message) => {
-                        let message = message?;
-                        let kind = match &message {
-                            Prepared::OwnedSource(_) => "source_detach",
-                            Prepared::Plan(_) => "plan",
-                            Prepared::Terrain { .. } => "terrain_scene",
-                            Prepared::Model { .. } => "model_registration",
-                            Prepared::FailedTile { .. } | Prepared::FailedModel { .. } => {
-                                "failed_asset"
-                            }
-                            Prepared::Placement { .. } => "placement_root",
-                            Prepared::TileComplete(_) => "tile_ready",
-                            Prepared::Finish(_) => "source_complete",
-                        };
+                match self.receive_prepared()? {
+                    Some(message) => {
+                        let kind = message.publication_kind();
                         #[cfg(feature = "frame_timeline")]
                         myth::frame_timeline::mark(Default::default(), "source_received", kind);
                         self.publish(engine, view, message)?;
                         (true, kind)
                     }
-                    Err(TryRecvError::Empty) => (false, "waiting"),
-                    Err(TryRecvError::Disconnected) => {
-                        anyhow::bail!("source world worker ended before completion")
-                    }
+                    None => (false, "waiting"),
                 }
             };
             if worked {
@@ -414,6 +420,31 @@ impl ClientWorldLoad {
         }
         Ok(self.progress.complete)
     }
+    fn receive_prepared(&mut self) -> Result<Option<Prepared>> {
+        loop {
+            if let Some((tile, placements)) = &mut self.pending_doodads {
+                if let Some(placement) = placements.next() {
+                    return Ok(Some(Prepared::Placement {
+                        tile: Some(*tile),
+                        placement,
+                        prepared_prop_lights: None,
+                    }));
+                }
+                self.pending_doodads = None;
+            }
+            match self.receiver.try_recv() {
+                Ok(Ok(Prepared::ReadyDoodads { tile, placements })) => {
+                    self.pending_doodads = Some((tile, placements.into_iter()));
+                }
+                Ok(message) => return message.map(Some),
+                Err(TryRecvError::Empty) => return Ok(None),
+                Err(TryRecvError::Disconnected) => {
+                    anyhow::bail!("source world worker ended before completion")
+                }
+            }
+        }
+    }
+
     fn publish(
         &mut self,
         engine: &mut Engine,
@@ -560,6 +591,7 @@ impl ClientWorldLoad {
                     Err(error) => return Err(error),
                 }
             }
+            Prepared::ReadyDoodads { .. } => unreachable!("expanded by the receiver"),
             Prepared::Finish(cache) => {
                 view.layer_cache = cache;
                 self.finishing = 1;
@@ -779,7 +811,71 @@ fn prepare(
         BTreeSet::new(),
         BTreeMap::new(),
         LayerCache::default(),
+        true, // Batch covered initial/worldport publication, not live streaming.
     )
+}
+
+// Keep the 2-slot resource FIFO and the host time budget. Only consecutive
+// ready MDDF descriptors share a message, and no batch crosses a tile.
+const DOODADS_PER_MESSAGE: usize = 16;
+
+struct SourcePublisher<'a> {
+    sender: &'a SyncSender<Result<Prepared>>,
+    cancel: &'a AtomicBool,
+    doodads: Option<((u32, u32), Vec<Placement>)>,
+    #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+    send_profile: Option<BTreeMap<&'static str, PublicationStepTotals>>,
+}
+impl<'a> SourcePublisher<'a> {
+    fn new(sender: &'a SyncSender<Result<Prepared>>, cancel: &'a AtomicBool) -> Self {
+        Self {
+            sender,
+            cancel,
+            doodads: None,
+            #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+            send_profile: std::env::var("MENILLA_PROFILE")
+                .is_ok_and(|value| value == "1")
+                .then(BTreeMap::new),
+        }
+    }
+
+    fn send_doodad(&mut self, tile: (u32, u32), placement: Placement) -> Result<()> {
+        debug_assert!(!placement.wmo);
+        let (batch_tile, placements) = self
+            .doodads
+            .get_or_insert_with(|| (tile, Vec::with_capacity(DOODADS_PER_MESSAGE)));
+        debug_assert_eq!(*batch_tile, tile);
+        placements.push(placement);
+        if placements.len() >= DOODADS_PER_MESSAGE {
+            self.flush_doodads()?;
+        }
+        Ok(())
+    }
+
+    fn flush_doodads(&mut self) -> Result<()> {
+        if let Some((tile, placements)) = self.doodads.take() {
+            self.send(Prepared::ReadyDoodads { tile, placements })?;
+        }
+        Ok(())
+    }
+
+    fn send(&mut self, message: Prepared) -> Result<()> {
+        #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+        let timed = self.send_profile.as_mut().map(|totals| {
+            let kind = match &message {
+                Prepared::Placement { placement, .. } if !placement.wmo => "m2_placement",
+                Prepared::Placement { .. } => "wmo_placement",
+                _ => message.publication_kind(),
+            };
+            (totals, kind, Instant::now())
+        });
+        let result = send(self.sender, self.cancel, message);
+        #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+        if let Some((totals, kind, started)) = timed {
+            record_publication_step(totals, kind, started.elapsed().as_secs_f64() * 1000.);
+        }
+        result
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -796,7 +892,12 @@ fn prepare_resources(
     mut models: BTreeSet<String>,
     mut wmos: BTreeMap<String, Arc<menilla_assets::scene::PreparedWmo>>,
     mut layers: LayerCache,
+    batch_doodads: bool,
 ) -> Result<()> {
+    let mut publisher = SourcePublisher::new(sender, cancel);
+    #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+    let profile_started = publisher.send_profile.as_ref().map(|_| Instant::now());
+    let tile_count = tiles.len();
     let mut identities = BTreeSet::new();
     if let Some(p) = &global {
         identities.insert(p.identity());
@@ -808,20 +909,15 @@ fn prepare_resources(
         identities.extend(tile.doodads.iter().map(|d| (false, d.unique_id)));
         identities.extend(tile.wmos.iter().map(|w| (true, w.unique_id)));
     }
-    send(
-        sender,
-        cancel,
-        Prepared::Plan(tiles.len() + identities.len()),
-    )?;
+    publisher.send(Prepared::Plan(tile_count + identities.len()))?;
     let mut seen = BTreeSet::new();
     let global_placement = global.is_some();
-    let mut dependencies = |p: &Placement, chain: &mut Chain| -> Result<Option<interior::PreparedWmoPropLights>> {
+    let mut dependencies = |publisher: &mut SourcePublisher<'_>, p: &Placement, chain: &mut Chain| -> Result<Option<interior::PreparedWmoPropLights>> {
         if !seen.insert(p.identity()) {
             return Ok(None);
         }
         prepare_model(
-            sender,
-            cancel,
+            publisher,
             chain,
             assets,
             lights,
@@ -838,8 +934,7 @@ fn prepare_resources(
                     for i in set.start..set.start.saturating_add(set.count) {
                         if let Some(d) = wmo.root.doodads().get(i as usize) {
                             prepare_model(
-                                sender,
-                                cancel,
+                                publisher,
                                 chain,
                                 assets,
                                 lights,
@@ -868,29 +963,21 @@ fn prepare_resources(
         } else { None })
     };
     if let Some(p) = global {
-        let prepared_prop_lights = dependencies(&p, chain)?;
-        send(
-            sender,
-            cancel,
-            Prepared::Placement {
-                tile: None,
-                placement: p,
-                prepared_prop_lights,
-            },
-        )?;
+        let prepared_prop_lights = dependencies(&mut publisher, &p, chain)?;
+        publisher.send(Prepared::Placement {
+            tile: None,
+            placement: p,
+            prepared_prop_lights,
+        })?;
     }
     for (location, tile) in tiles {
         let tile = match tile {
             Ok(tile) => tile,
             Err(error) => {
-                send(
-                    sender,
-                    cancel,
-                    Prepared::FailedTile {
-                        location,
-                        error: format!("ADT {location:?}: {error:#}"),
-                    },
-                )?;
+                publisher.send(Prepared::FailedTile {
+                    location,
+                    error: format!("ADT {location:?}: {error:#}"),
+                })?;
                 continue;
             }
         };
@@ -907,50 +994,60 @@ fn prepare_resources(
             lights.clone(),
             &mut layers,
         )?;
-        send(
-            sender,
-            cancel,
-            Prepared::Terrain {
-                location,
-                source,
-                chunks: tile.chunks,
-                terrain,
-            },
-        )?;
+        publisher.send(Prepared::Terrain {
+            location,
+            source,
+            chunks: tile.chunks,
+            terrain,
+        })?;
         for d in tile.doodads {
             let p = Placement::doodad(&d);
-            let prepared_prop_lights = dependencies(&p, chain)?;
-            send(
-                sender,
-                cancel,
-                Prepared::Placement {
+            let prepared_prop_lights = dependencies(&mut publisher, &p, chain)?;
+            if batch_doodads {
+                debug_assert!(prepared_prop_lights.is_none());
+                publisher.send_doodad(location, p)?;
+            } else {
+                publisher.send(Prepared::Placement {
                     tile: Some(location),
                     placement: p,
                     prepared_prop_lights,
-                },
-            )?;
+                })?;
+            }
         }
+        publisher.flush_doodads()?;
         for w in tile.wmos {
             let p = Placement::wmo(&w);
-            let prepared_prop_lights = dependencies(&p, chain)?;
-            send(
-                sender,
-                cancel,
-                Prepared::Placement {
-                    tile: Some(location),
-                    placement: p,
-                    prepared_prop_lights,
-                },
-            )?;
+            let prepared_prop_lights = dependencies(&mut publisher, &p, chain)?;
+            publisher.send(Prepared::Placement {
+                tile: Some(location),
+                placement: p,
+                prepared_prop_lights,
+            })?;
         }
-        send(sender, cancel, Prepared::TileComplete(location))?;
+        publisher.send(Prepared::TileComplete(location))?;
     }
-    send(sender, cancel, Prepared::Finish(layers))
+    publisher.send(Prepared::Finish(layers))?;
+    #[cfg(any(test, feature = "test-support", feature = "rdg-profile"))]
+    if let Some((totals, started)) = publisher.send_profile.zip(profile_started) {
+        // Time inside send includes synchronization and scheduling; it excludes
+        // decoding and upload preparation performed before creating a message.
+        eprintln!(
+            "MENILLA_SOURCE_PUBLICATION {}",
+            serde_json::json!({
+                "map": options.map,
+                "tile_count": tile_count,
+                "global_wmo": global_placement,
+                "batched_doodads": batch_doodads,
+                "prepare_resources_ms": started.elapsed().as_secs_f64() * 1000.,
+                "sender_ms_by_kind": totals,
+            })
+        );
+    }
+    Ok(())
 }
 #[allow(clippy::too_many_arguments)]
 fn prepare_model(
-    sender: &SyncSender<Result<Prepared>>,
-    cancel: &AtomicBool,
+    publisher: &mut SourcePublisher<'_>,
     chain: &mut Chain,
     assets: &myth::assets::AssetServer,
     lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
@@ -963,7 +1060,10 @@ fn prepare_model(
     if !models.insert(key.clone()) {
         return Ok(());
     }
-    ensure!(!cancel.load(Ordering::Relaxed), "source demand canceled");
+    ensure!(!publisher.cancel.load(Ordering::Relaxed), "source demand canceled");
+    // A new dependency never overtakes a ready descriptor or strands a batch
+    // behind its potentially slow decode.
+    publisher.flush_doodads()?;
     let prepared = if key.ends_with(".wmo") {
         menilla_assets::scene::PreparedWmo::read_permissive(chain, path)
             .map(Arc::new)
@@ -1021,7 +1121,7 @@ fn prepare_model(
             error: format!("{error:#}"),
         },
     };
-    send(sender, cancel, message)
+    publisher.send(message)
 }
 
 #[cfg(test)]

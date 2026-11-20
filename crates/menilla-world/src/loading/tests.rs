@@ -2059,8 +2059,7 @@ fn installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_wor
                     // prepare_model's real missing-MPQ path sends FailedModel;
                     // no synthetic success/failure flag stands in for the read.
                     prepare_model(
-                        &sender,
-                        &cancel,
+                        &mut SourcePublisher::new(&sender, &cancel),
                         &mut chain,
                         &assets,
                         &lights,
