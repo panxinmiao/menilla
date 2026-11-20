@@ -566,6 +566,11 @@ impl NativeSession {
         ui.set_external_glue_scene(true);
         ui.script.set_glue_screen_name(key);
         ui.script.hosted(&mut ui.host, |script| {
+            // The stock caption texture overlaps the decoded movie at wide aspects.
+            // Keep it as the caption's layout anchor; the stock font already has an outline.
+            script.run(
+                "if MovieFrameSubtitleArea then MovieFrameSubtitleArea:SetAlpha(0) end",
+            )?;
             script.fire_glue_signal(GlueSignal::Screen(key));
             if skip_startup {
                 script.run("if MovieFrame and MovieFrame:IsVisible() then MovieFrame:Hide() end")?;
