@@ -117,6 +117,11 @@ impl RenderableMaterialTrait for WowSurfaceMaterial {
     fn share_material_binding_snapshot(&self) -> bool {
         self.lights.is_some()
     }
+    fn supports_extracted_rendering(&self) -> bool {
+        // The uniforms and texture slots belong to the material publication.
+        // Source lighting adds only read-only, owned SharedBuffer snapshots.
+        true
+    }
     fn supports_forward_opaque_depth(&self) -> bool {
         // Both passes use the same surface function for visibility and alpha testing.
         true

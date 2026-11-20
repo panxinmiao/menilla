@@ -459,6 +459,73 @@ fn native_cell_depth_pixels(engine: &Engine, buffer: &std::sync::Mutex<wgpu::Buf
     drop(mapped); buffer.unmap(); pixels
 }
 
+fn fixture_camera_sample(scene: &Scene) -> myth::scene::CameraSample {
+    let camera = scene.active_camera.unwrap();
+    scene
+        .camera(camera)
+        .unwrap()
+        .sample_for_world(&scene.world_transform(camera).unwrap())
+        .unwrap()
+}
+
+fn extracted_opaque_frame(
+    engine: &mut Engine,
+    view: &mut myth::renderer::ViewInstance,
+    depth: &std::sync::Mutex<wgpu::Buffer>,
+    after_extract: impl FnOnce(),
+) -> (Vec<u8>, Vec<f32>) {
+    let time = engine.frame_time();
+    let extracted = {
+        let frame = engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .publish_frame();
+        let sample = fixture_camera_sample(frame.scene());
+        engine
+            .renderer
+            .extract_view(&frame, view, &sample, &engine.assets, time)
+            .expect("extract the actual opaque WowSurface material and its published assets")
+    };
+    after_extract();
+    let output = extracted
+        .add_custom_pass(HookStage::BeforeTransparent, move |graph, bb| {
+            graph.add_pass("read extracted opaque depth", |builder| {
+                let input = builder.read_texture(bb.scene_depth.expect("extracted HF depth"));
+                builder.mark_side_effect();
+                (NativeCellDepthRead { buffer: depth, depth: input }, ())
+            });
+            bb
+        })
+        .render_with_output();
+    assert!(output.is_some(), "the extracted view must submit its own frame");
+    (
+        engine.readback_pixels().unwrap(),
+        native_cell_depth_pixels(engine, depth),
+    )
+}
+
+fn assert_extracted_opaque_pixels(
+    actual: &(Vec<u8>, Vec<f32>),
+    expected: &(Vec<u8>, Vec<f32>),
+    label: &str,
+) {
+    assert_eq!(actual.0.len(), expected.0.len());
+    assert_eq!(actual.1.len(), expected.1.len());
+    let rgba_diff = actual.0.iter().zip(&expected.0).filter(|(a, b)| a != b).count();
+    let depth_diff = actual
+        .1
+        .iter()
+        .zip(&expected.1)
+        .filter(|(a, b)| a.to_bits() != b.to_bits())
+        .count();
+    assert_eq!(
+        (rgba_diff, depth_diff),
+        (0, 0),
+        "{label} must match ordinary rendering"
+    );
+}
+
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a native GPU; actual two MDDF geometry, native depth/color and warm shared records"]
 fn installed_native_cell_two_mddf_matches_native_color_depth_and_warm_masks() {
@@ -503,6 +570,9 @@ fn installed_native_cell_two_mddf_matches_native_color_depth_and_warm_masks() {
             let Some(form) = model.source_form_admission(batch) else { continue; };
             let material = engine.assets.materials.get(mesh.material).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap().clone();
+            if surface.map().is_none() || surface.uniforms().model_flags.w > 0.5 {
+                continue;
+            }
             let selector = surface.uniforms().sun_scale.x;
             let shade = if selector == ShadeSelector::Lit.value() { Shade::Lit }
                 else if selector == ShadeSelector::Matte.value() { Shade::Matte }
@@ -630,6 +700,82 @@ fn installed_native_cell_two_mddf_matches_native_color_depth_and_warm_masks() {
             assert_eq!(scene.meshes.len(), 2, "ordinary control owns both original Mesh components");
         }
         let raw = frame(&mut engine);
+        if iteration == 0 {
+            // Two actual M2 placements still use their ordinary material and
+            // shader. Only the frame's shared lighting generation changes.
+            let mut detached = myth::renderer::ViewInstance::new();
+            let mut bright = header;
+            pack_model_core_rows(
+                &mut bright.rows,
+                [0.72, 0.55, 0.41],
+                [0.08, 0.04, 0.02],
+                -Vec3::Z,
+            );
+            let frozen = extracted_opaque_frame(&mut engine, &mut detached, &depth, || {
+                lights.publish_frame(&bright, eye + origin, &[]).unwrap();
+            });
+            assert_extracted_opaque_pixels(&frozen, &raw, "retained old lighting generation");
+
+            let relit = frame(&mut engine);
+            let relit_count = raw
+                .0
+                .chunks_exact(4)
+                .zip(relit.0.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
+            assert!(relit_count > 4, "the real M2 must visibly use the new light rows");
+            let extracted_relit = extracted_opaque_frame(&mut engine, &mut detached, &depth, || {});
+            assert_extracted_opaque_pixels(&extracted_relit, &relit, "observed new lighting generation");
+            eprintln!(
+                "WOW_SURFACE_EXTRACTED_OPAQUE_MATCH relit_pixels={relit_count} rgba_pixels={} depth_pixels={}",
+                raw.0.len() / 4,
+                raw.1.len(),
+            );
+
+            // A batch must reject two generations of the same source buffer:
+            // its views can submit in any order and share one GPU binding.
+            let mut sibling = myth::renderer::ViewInstance::new();
+            let serial = detached.submission_serial();
+            let time = engine.frame_time();
+            let publication = engine
+                .scene_manager
+                .active_scene_mut()
+                .unwrap()
+                .publish_frame();
+            let sample = fixture_camera_sample(publication.scene());
+            let mixed = std::iter::once((&mut detached, &sample)).chain(std::iter::once_with(|| {
+                lights.publish_frame(&header, eye + origin, &[]).unwrap();
+                (&mut sibling, &sample)
+            }));
+            let err = engine
+                .renderer
+                .extract_views(&publication, mixed, &engine.assets, time)
+                .err()
+                .expect("views selecting mixed light generations must be rejected");
+            assert!(
+                err.to_string()
+                    .contains("conflicting shared storage generations")
+            );
+            assert_eq!(
+                (detached.submission_serial(), sibling.submission_serial()),
+                (serial, 0)
+            );
+            engine
+                .renderer
+                .extract_views(
+                    &publication,
+                    [(&mut detached, &sample), (&mut sibling, &sample)],
+                    &engine.assets,
+                    time,
+                )
+                .expect("same-generation retry after abandoned batch")
+                .render();
+            assert_eq!(
+                (detached.submission_serial(), sibling.submission_serial()),
+                (serial + 1, 1)
+            );
+            eprintln!("WOW_SURFACE_EXTRACTED_MIXED_LIGHT_GENERATIONS rejected_and_retried");
+        }
         {
             let scene = engine.scene_manager.get_scene_mut(scene_handle).unwrap();
             for node in nodes { scene.remove_node(node); }
