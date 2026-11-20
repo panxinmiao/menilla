@@ -46,6 +46,7 @@ pub(super) struct Gpu {
     premultiplied: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     character_group: Option<wgpu::BindGroup>,
     glue_group: Option<wgpu::BindGroup>,
+    movie_groups: HashMap<usize, wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
     player_group: Option<wgpu::BindGroup>,
     portrait_groups: Vec<Option<wgpu::BindGroup>>,
@@ -72,6 +73,8 @@ pub struct RenderData {
     character_preview_dirty: bool,
     glue_scene: Option<wgpu::TextureView>,
     glue_scene_dirty: bool,
+    movie_views: HashMap<usize, wgpu::TextureView>,
+    movie_views_dirty: bool,
     target_portrait: Option<wgpu::TextureView>,
     target_portrait_dirty: bool,
     player_portrait: Option<wgpu::TextureView>,
@@ -85,6 +88,15 @@ pub struct RenderData {
     submitted: u64,
 }
 impl RenderData {
+    pub fn set_movie_view(&mut self, texture: usize, view: Option<wgpu::TextureView>) {
+        if let Some(view) = view {
+            self.movie_views.insert(texture, view);
+        } else {
+            self.movie_views.remove(&texture);
+        }
+        self.movie_views_dirty = true;
+    }
+
     /// Host supplies the ordered draws and their authored minimap mask; the shared graph owns GPU work.
     pub fn publish_frame(
         &mut self,
@@ -428,6 +440,12 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 .as_ref()
                 .map(|view| map_group(ctx.device, gpu, view));
             self.pass.glue_scene_dirty = false;
+        }
+        if self.pass.movie_views_dirty {
+            gpu.movie_groups = self.pass.movie_views.iter().map(|(&id, view)| {
+                (id, map_group(ctx.device, gpu, view))
+            }).collect();
+            self.pass.movie_views_dirty = false;
         }
         if self.pass.character_preview_dirty
             || (self.pass.character_preview.is_some() && gpu.character_group.is_none())
@@ -819,6 +837,9 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         continue;
                     };
                     group
+                } else if (super::MOVIE_TEXTURE_BASE..super::MOVIE_TEXTURE_LIMIT).contains(&d.texture) {
+                    let Some(group) = gpu.movie_groups.get(&d.texture) else { continue; };
+                    group
                 } else if d.texture == super::FONT_ATLAS_TEXTURE {
                     &gpu.font_atlas
                         .as_ref()
@@ -983,6 +1004,7 @@ impl Gpu {
             premultiplied: HashMap::new(),
             character_group: None,
             glue_group: None,
+            movie_groups: HashMap::new(),
             target_group: None,
             player_group: None,
             portrait_groups: Vec::new(),

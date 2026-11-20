@@ -32,6 +32,7 @@ pub mod gpu;
 mod input;
 pub mod minimap;
 mod pane_scene;
+mod movie;
 mod timings;
 pub use crate::presentation::preview;
 pub use input::ClipboardRequest;
@@ -141,6 +142,7 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     ui_auto_scale_cache: Option<(u32, u32)>,
     model_cache: HashMap<String, Option<Arc<source_models::Model>>>,
     pane_scenes: HashMap<benilla_ui::widget::FrameHandle, pane_scene::PaneScene>,
+    movie_images: movie::Images,
     model_requests: Vec<source_models::Request>,
     portrait_requests: Vec<String>,
     portrait_sources: HashMap<String, portraits::PortraitSource>,
@@ -547,6 +549,7 @@ impl<H: UiHost> StockUi<H> {
             ui_auto_scale_cache: None,
             model_cache: HashMap::from([(benilla_ui::widget::model_key(COOLDOWN), Some(model))]),
             pane_scenes: HashMap::new(),
+            movie_images: Default::default(),
             model_requests: vec![],
             portrait_requests: Vec::new(),
             portrait_sources: HashMap::new(),
@@ -1089,6 +1092,7 @@ return names[1], cooldown:GetName()
         samples
     }
     pub fn prepare_render(&mut self, engine: &myth::prelude::Engine) {
+        self.movie_images.sync(&self.script, &mut self.render, &engine.renderer);
         self.rebuild();
         let panes = self.script.visible_model_panes();
         self.render.external_model_views = self

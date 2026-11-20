@@ -133,6 +133,7 @@ struct Arm {
     delay: f32,
     elapsed: f32,
     memo: (f32, f32),
+    view: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -186,6 +187,9 @@ impl SourceFollow {
                 self.config.yaw_speed = value;
             }
         }
+        if let Some(value) = get("cameraCustomViewSmoothing").and_then(|v| v.parse::<f32>().ok()) {
+            self.config.custom_view_smoothing = value != 0.;
+        }
     }
 
     pub(super) fn tracking_style(&self) -> Style {
@@ -220,9 +224,59 @@ impl SourceFollow {
         self.cancel();
     }
 
-    fn cancel(&mut self) {
+    pub(super) fn cancel(&mut self) {
         if self.arm.take().is_some() {
             self.cancellations += 1;
+        }
+    }
+
+    pub(super) fn set_view_customised(&mut self, customised: bool) {
+        self.config.view_customised = customised;
+    }
+
+    pub(super) fn arm_view(&mut self, offset: f32, to: f32, rate: f32) -> Option<f32> {
+        let from = to + super::wrap_angle(offset - to);
+        let gap = (to - from).abs();
+        if gap < EPS {
+            return None;
+        }
+        let duration = gap / rate.to_radians().max(EPS);
+        self.arm = Some(Arm {
+            from,
+            to,
+            duration,
+            delay: 0.,
+            elapsed: 0.,
+            memo: (0., 1.),
+            view: true,
+        });
+        Some(duration)
+    }
+
+    pub(super) fn set_duration(&mut self, duration: f32) {
+        if let Some(arm) = &mut self.arm {
+            arm.duration = duration;
+        }
+    }
+
+    pub(super) fn move_target(&mut self, step: f32) -> bool {
+        if let Some(arm) = &mut self.arm {
+            arm.to += step;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn target_offset(&self) -> Option<f32> {
+        self.arm.map(|arm| arm.to)
+    }
+
+    pub(super) fn advance_view(&mut self, dt: f32) -> Option<f32> {
+        if self.arm.is_some_and(|arm| arm.view) {
+            self.advance_arm(self.input.facing, dt)
+        } else {
+            None
         }
     }
 
@@ -232,6 +286,13 @@ impl SourceFollow {
         let input = self.input;
         let previous = self.last_command.replace(input.command);
         if !input.enabled || !input.facing.is_finite() || !yaw.is_finite() || input.look_held {
+            if !input.look_held
+                && input.facing.is_finite()
+                && yaw.is_finite()
+                && self.arm.is_some_and(|arm| arm.view)
+            {
+                return self.advance_view(dt);
+            }
             self.cancel();
             self.state = classify(input.command, false);
             return None;
@@ -244,13 +305,17 @@ impl SourceFollow {
             self.state = classify(input.command, stopping);
             self.arm(input, yaw);
         }
+        self.advance_arm(input.facing, dt)
+    }
+
+    fn advance_arm(&mut self, facing: f32, dt: f32) -> Option<f32> {
         let arm = self.arm.as_mut()?;
         arm.elapsed += dt;
         let time = arm.elapsed - arm.delay;
         if time < 0. {
             return None;
         }
-        let phase = time / arm.duration;
+        let phase = time / arm.duration.max(f32::EPSILON);
         let offset = if phase >= 1. {
             let target = arm.to;
             self.arm = None;
@@ -259,7 +324,7 @@ impl SourceFollow {
             let weight = (1. - (std::f32::consts::PI * phase).cos()) * 0.5;
             arm.from + (arm.to - arm.from) * weight
         };
-        Some(super::wrap_angle(input.facing + offset))
+        Some(super::wrap_angle(facing + offset))
     }
 
     fn arm(&mut self, input: CameraFollowInput, yaw: f32) {
@@ -296,6 +361,7 @@ impl SourceFollow {
             delay,
             elapsed: 0.,
             memo: (delay, factor),
+            view: false,
         });
         self.arms += 1;
     }

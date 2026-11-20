@@ -21,6 +21,7 @@ pub use lifecycle::{ActorEntity, RetiredActorFrame};
 pub use model_events::{ActorModelAudioEvents, ActorModelFrame};
 mod locomotion;
 mod lod;
+mod mount;
 pub use locomotion::{ActorFacingFrame, ActorFacingReport};
 pub mod picking;
 pub mod quest_markers;
@@ -141,6 +142,7 @@ pub(crate) struct ActorState {
     entity_intents: lifecycle::EntityIntents,
     prepare_revision: u64,
     preparing: Option<prepare::Demand>,
+    mount: mount::MountState,
 }
 pub(crate) struct ClientActors {
     sound_terrain: model_events::SoundTerrain,
@@ -178,7 +180,7 @@ impl ClientActors {
     pub(crate) fn pending(&self) -> usize {
         self.actors
             .values()
-            .filter(|a| matches!(a.status, ActorStatus::PendingItems(_)) || a.preparing.is_some())
+            .filter(|a| matches!(a.status, ActorStatus::PendingItems(_)) || a.preparing.is_some() || a.mount.preparing.is_some())
             .count()
     }
     pub(crate) fn cache_item(&mut self, entry: u32, item: &ItemInfo) {

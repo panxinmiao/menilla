@@ -116,6 +116,8 @@ pub struct AnimDriver {
     was_falling: bool,
     last_vertical_speed: f32,
     jump_arc: bool,
+    mounted_rider: bool,
+    mount_body: bool,
     state_kit_pin: Option<u16>,
     state_recompute: Option<u16>,
     /// The host's existing source Time.elapsed_secs(), never a local dt sum.
@@ -144,6 +146,8 @@ impl Default for AnimDriver {
             was_falling: false,
             last_vertical_speed: 0.,
             jump_arc: false,
+            mounted_rider: false,
+            mount_body: false,
             state_kit_pin: None,
             state_recompute: None,
             frame_time: 0.,
@@ -153,6 +157,19 @@ impl Default for AnimDriver {
     }
 }
 impl AnimDriver {
+    pub fn set_mounted_rider(&mut self, mounted: bool) {
+        if std::mem::replace(&mut self.mounted_rider, mounted) != mounted {
+            self.mode = Mode::Gait;
+            self.gait = None;
+            self.gait_pinned = false;
+            self.base_lock = Default::default();
+        }
+    }
+
+    pub fn set_mount_body(&mut self) {
+        self.mount_body = true;
+    }
+
     pub fn set_source_time(&mut self, now: f32) {
         self.frame_time = now;
     }

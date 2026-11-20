@@ -10,13 +10,13 @@
     "crates/benilla-app/src/player/scoped_view.rs": "d7cd95b91392e0a480b2f7ba242f564a893f15869940150ffd52fc21ab2086f1"
   },
   "contracts": [
-    "The source reload rebuild_camera restores pitch from the saved-view pitch target, yaw from Player::facing raw aim (not model_yaw or a render offset), distance and collision_distance from target_distance. The native unblended pitch is already the stored target; a view-blend owner is not fabricated.",
+    "The source reload rebuild_camera restores pitch from the saved-view pitch target, yaw from Player::facing raw aim (not model_yaw or a render offset), distance and collision_distance from target_distance. The native saved-view adapter restores the target of an in-flight pitch blend and reseeds its archived slots from the CVar registry.",
     "CameraControl::new_camera clears its look/view-axis/flip/blend/scoped/follow/pivot/smart-pivot/terrain-tilt/head-bob state. The implemented CameraRig subset clears its corresponding runtime channels and cached follow input. SourceFollow's sticky/last-command/flight runtime is destroyed while CVar configuration survives.",
     "The source helper does not rewrite the retained clipping/fade result, numeric CVar settings or target-distance/pitch values; the new seat updates derived clipping/fade normally. FollowCamera retains the same world collision snapshot and followed GUID across this UI-only edge, avoiding a spurious subject-change reset.",
     "The native controller releases its camera primary/look session separately at the source reload boundary. FollowCamera drops only its consumed look epoch. Camera shake clear is a separate source interface-load owner; it must not clear active spell/model FX or audio."
   ],
   "remaining_owners": [
-    "The native camera has no five saved CameraViews table, timed pitch/view blend, view-axis, flip-yaw or spyglass/scoped-view owner. Existing per-frame sync_cvars re-reads supported numeric settings without a memo but does not implement those source mechanisms.",
+    "Spyglass/scoped-view start and end still need their source spell owner.",
     "Native per-character camera file persistence is not added by this in-memory UI reload rebuild."
   ],
   "validation": {

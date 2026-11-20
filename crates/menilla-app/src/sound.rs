@@ -192,6 +192,28 @@ impl ViewerAudio {
         Ok(())
     }
 
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn start_glue_movie_audio(&mut self, mp3: Vec<u8>) -> Result<Option<VoiceId>> {
+        if !self.source_config.enabled || !self.engine.status().device_active {
+            return Ok(None);
+        }
+        let stream = PreparedStream::from_bytes(mp3.into())?;
+        Ok(Some(self.engine.play_stream(stream, Playback {
+            bus: Bus::Uncategorized,
+            ..Default::default()
+        })?))
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn glue_movie_audio_seconds(&self, voice: VoiceId) -> Option<f64> {
+        self.engine.voice_playback_seconds(voice)
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn stop_glue_movie_audio(&mut self, voice: VoiceId) {
+        self.engine.stop_voice_fade(voice, Duration::ZERO);
+    }
+
     pub fn set_listener(&mut self, position: [f32; 3], orientation: [f32; 4]) {
         self.listener = position.into();
         self.engine.set_listener(position, orientation);

@@ -1,0 +1,419 @@
+use super::*;
+use crate::presentation::actors::{ActorChange, ActorMotionFrame, ActorStatus};
+use benilla_protocol::{field::FIELD_UNIT_MOUNTDISPLAYID, EntityKind, ObjectFields};
+use menilla_assets::source_creature_animation::move_flags;
+use myth::resources::AntiAliasingMode;
+
+const RIDER: u64 = 0x42;
+const HORSE_DISPLAY: u32 = 2404;
+const RUN: u16 = 5;
+const DT: f32 = 0.05;
+
+fn tick(view: &mut WorldView, engine: &mut Engine, input: ActorInput<'_>, movement: MovementState) {
+    view.set_client_clock(view.seconds + f64::from(DT)).unwrap();
+    assert!(view
+        .animate_client_actor(
+            engine,
+            input,
+            ActorMotionFrame {
+                movement,
+                walk_speed: select::DEFAULT_WALK_SPEED,
+                dt: DT,
+                facing: None,
+            },
+        )
+        .unwrap());
+    view.update(engine, DT).unwrap();
+    engine.update(DT);
+}
+
+fn sampled_animation(pose: &ActorPoseHandle, model: &PublishedModel) -> Option<u16> {
+    let (sequence, _) = pose.material_sequence()?;
+    model
+        .clips
+        .iter()
+        .find(|clip| clip.sequence == sequence)
+        .map(|clip| clip.anim_id)
+}
+
+fn horse_animation(view: &WorldView) -> Option<u16> {
+    let visual = view.client_actors.actors[&RIDER]
+        .mount
+        .visual
+        .as_ref()
+        .unwrap();
+    sampled_animation(visual.pose.as_ref().unwrap(), &visual.model)
+}
+
+fn rider_animation(view: &WorldView) -> Option<u16> {
+    let actor = &view.client_actors.actors[&RIDER];
+    sampled_animation(
+        actor.pose.as_ref().unwrap(),
+        view.client_actor_model(RIDER).unwrap(),
+    )
+}
+
+fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
+    view.prepare_render(engine).unwrap();
+    view.compose(engine).unwrap().0.render();
+    engine.readback_pixels().unwrap()
+}
+
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU"]
+fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body() {
+    let data = benilla_formats::wow_data().expect("installed WoW Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let human_male = benilla_formats::CharCreateCatalog::load(&mut chain)
+        .unwrap()
+        .body_display(1, 0)
+        .unwrap();
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(128, 128, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    let position = menilla_assets::wow_to_myth(view.options.anchor_wow) + 100. * Vec3::Y;
+    let unmounted_fields = ObjectFields::from_pairs(&[
+        (0, RIDER as u32),
+        (2, 0x19),
+        (4, 1f32.to_bits()),
+        (22, 100),
+        (28, 100),
+        (36, 0x0101),
+        (131, human_male),
+        (132, human_male),
+        (193, 0),
+        (194, 0),
+    ])
+    .into_created(benilla_protocol::messages::ObjectType::Player);
+    let on_foot = ActorInput {
+        guid: RIDER,
+        kind: EntityKind::Player,
+        fields: &unmounted_fields,
+        position_wow: menilla_assets::myth_to_wow(position),
+        orientation: 0.,
+    };
+    view.begin_client_actor_entity(
+        &mut engine,
+        on_foot,
+        crate::effects::client::Owner {
+            guid: RIDER,
+            allocation: 1,
+        },
+    )
+    .unwrap();
+    let ActorStatus::Ready(rider) = view
+        .observe_client_actor(&mut engine, on_foot, ActorChange::Create)
+        .unwrap()
+    else {
+        panic!("installed human rider must publish");
+    };
+    let actor = &view.client_actors.actors[&RIDER];
+    let (entity, body_seat) = (actor.entity, actor.body_seat);
+    assert!(!view.client_actor_has_mount(RIDER));
+
+    let eye = position + Vec3::new(4.5, 3.5, 5.5);
+    let target = position + 1.5 * Vec3::Y;
+    let rotation = {
+        let scene = engine.scene_manager.active_scene_mut().unwrap();
+        scene
+            .edit_node(view.camera.node)
+            .set_position_vec(eye - view.origin)
+            .look_at(target - view.origin);
+        scene
+            .camera_mut(view.camera.node)
+            .unwrap()
+            .set_aa_mode(AntiAliasingMode::None);
+        scene.node(view.camera.node).unwrap().transform.rotation
+    };
+    view.set_client_camera(&mut engine, menilla_assets::myth_to_wow(eye), rotation)
+        .unwrap();
+
+    let mut mounted_fields = unmounted_fields.clone();
+    mounted_fields.merge(ObjectFields::from_pairs(&[(
+        FIELD_UNIT_MOUNTDISPLAYID,
+        HORSE_DISPLAY,
+    )]));
+    let mounted = ActorInput {
+        fields: &mounted_fields,
+        ..on_foot
+    };
+    assert_eq!(mounted.fields.unit_mount_display_id(), HORSE_DISPLAY);
+    assert_eq!(
+        view.observe_client_actor(
+            &mut engine,
+            mounted,
+            ActorChange::Field {
+                index: FIELD_UNIT_MOUNTDISPLAYID,
+                old: 0,
+                new: HORSE_DISPLAY
+            },
+        )
+        .unwrap(),
+        ActorStatus::Ready(rider)
+    );
+    assert!(view.client_actor_has_mount(RIDER));
+
+    let visual = view.client_actors.actors[&RIDER]
+        .mount
+        .visual
+        .as_ref()
+        .unwrap();
+    assert!(visual
+        .model
+        .path
+        .to_ascii_lowercase()
+        .contains("ridinghorse"));
+    let horse = visual.root;
+    let scale = visual.scale;
+    let rig = visual.source.decoded.source_rig.as_ref().unwrap();
+    let file = benilla_formats::m2_file_name(&visual.model.path).unwrap();
+    let endpoints = SourceEndpoints::read(&chain.read(&file).unwrap(), &rig.skeleton).unwrap();
+    let (bone, offset) = endpoints.attachments[&0];
+    let (seat, joint, leaves) = {
+        let scene = engine.scene_manager.active_scene().unwrap();
+        assert_eq!(scene.node(rider).unwrap().parent(), Some(body_seat));
+        assert_eq!(scene.node(horse).unwrap().parent(), Some(entity));
+        let seat = scene.node(body_seat).unwrap().parent().unwrap();
+        assert_eq!(scene.name(seat), Some("source-mount-seat-0"));
+        let seat_node = scene.node(seat).unwrap();
+        assert!(seat_node
+            .transform
+            .position
+            .abs_diff_eq(Vec3::from_array(offset), 1e-6));
+        assert!(seat_node
+            .transform
+            .scale
+            .abs_diff_eq(Vec3::splat(scale.recip()), 1e-6));
+        let joint = seat_node.parent().unwrap();
+        assert_eq!(scene.name(joint), Some(format!("m2_bone_{bone}").as_str()));
+        let mut pending = vec![horse];
+        let mut leaves = Vec::new();
+        while let Some(node) = pending.pop() {
+            // The rider is now part of this tree, but the pixel control changes only horse meshes.
+            if node == body_seat {
+                continue;
+            }
+            let entry = scene.node(node).unwrap();
+            pending.extend_from_slice(entry.children());
+            if scene.mesh(node).is_some() && entry.visible {
+                leaves.push(node);
+            }
+        }
+        assert!(
+            !leaves.is_empty(),
+            "installed riding horse must have drawable meshes"
+        );
+        (seat, joint, leaves)
+    };
+    let rest = MovementState::default();
+    for _ in 0..12 {
+        tick(&mut view, &mut engine, mounted, rest);
+    }
+    assert_eq!(horse_animation(&view), Some(select::STAND));
+    assert_eq!(rider_animation(&view), Some(select::MOUNT));
+
+    let full = render(&mut view, &mut engine);
+    for &leaf in &leaves {
+        engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .edit_node(leaf)
+            .set_visible(false);
+    }
+    let without_horse = render(&mut view, &mut engine);
+    let changed_pixels = full
+        .chunks_exact(4)
+        .zip(without_horse.chunks_exact(4))
+        .filter(|(a, b)| a != b)
+        .count();
+    assert!(
+        changed_pixels > 8,
+        "horse meshes must affect the GPU readback, changed {changed_pixels} pixels"
+    );
+    for leaf in leaves {
+        engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .edit_node(leaf)
+            .set_visible(true);
+    }
+
+    let attachment_position = |engine: &Engine| {
+        let scene = engine.scene_manager.active_scene().unwrap();
+        let expected = scene
+            .world_transform(joint)
+            .unwrap()
+            .transform_point3(Vec3::from_array(offset));
+        let actual = Vec3::from(scene.world_transform(seat).unwrap().translation);
+        let body = Vec3::from(scene.world_transform(body_seat).unwrap().translation);
+        assert!(actual.abs_diff_eq(expected, 1e-3));
+        assert!(
+            body.abs_diff_eq(actual, 1e-3),
+            "same rider body seat must track the live joint"
+        );
+        actual
+    };
+    let start = attachment_position(&engine);
+    let forward = MovementState {
+        speed: 7.,
+        flags: move_flags::FORWARD,
+        ..rest
+    };
+    let mut distance = 0f32;
+    for _ in 0..20 {
+        tick(&mut view, &mut engine, mounted, forward);
+        distance = distance.max(attachment_position(&engine).distance(start));
+    }
+    assert_eq!(horse_animation(&view), Some(RUN));
+    assert_eq!(rider_animation(&view), Some(select::MOUNT));
+    assert!(
+        distance > 0.02,
+        "animated mount seat must carry the unchanged rider root"
+    );
+
+    for _ in 0..12 {
+        tick(&mut view, &mut engine, mounted, rest);
+    }
+    assert_eq!(horse_animation(&view), Some(select::STAND));
+    view.queue_client_mount_flourish(RIDER);
+    for _ in 0..12 {
+        tick(&mut view, &mut engine, mounted, rest);
+        if horse_animation(&view) == Some(select::MOUNT_SPECIAL) {
+            break;
+        }
+    }
+    assert_eq!(horse_animation(&view), Some(select::MOUNT_SPECIAL));
+    assert_eq!(rider_animation(&view), Some(select::MOUNT));
+
+    let mut dismounted_fields = mounted_fields.clone();
+    dismounted_fields.merge(ObjectFields::from_pairs(&[(FIELD_UNIT_MOUNTDISPLAYID, 0)]));
+    let dismounted = ActorInput {
+        fields: &dismounted_fields,
+        ..on_foot
+    };
+    assert_eq!(dismounted.fields.unit_mount_display_id(), 0);
+    assert_eq!(
+        view.observe_client_actor(
+            &mut engine,
+            dismounted,
+            ActorChange::Field {
+                index: FIELD_UNIT_MOUNTDISPLAYID,
+                old: HORSE_DISPLAY,
+                new: 0
+            },
+        )
+        .unwrap(),
+        ActorStatus::Ready(rider)
+    );
+    for _ in 0..12 {
+        tick(&mut view, &mut engine, dismounted, rest);
+    }
+    assert!(!view.client_actor_has_mount(RIDER));
+    assert_eq!(view.client_actor_root(RIDER), Some(rider));
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert!(scene.node(horse).is_none());
+    assert!(scene.node(seat).is_none());
+    assert_eq!(scene.node(body_seat).unwrap().parent(), Some(entity));
+    assert_eq!(scene.node(rider).unwrap().parent(), Some(body_seat));
+    assert_eq!(rider_animation(&view), Some(select::STAND));
+
+    // A different installed horse skin starts cold. Hold its completed worker
+    // result across a dismount and reacquire the same display on the same rider.
+    const CHESTNUT_DISPLAY: u32 = 2405;
+    let mut chestnut_fields = dismounted_fields.clone();
+    chestnut_fields.merge(ObjectFields::from_pairs(&[(
+        FIELD_UNIT_MOUNTDISPLAYID,
+        CHESTNUT_DISPLAY,
+    )]));
+    let chestnut = ActorInput {
+        fields: &chestnut_fields,
+        ..on_foot
+    };
+    let mount_field = |old, new| ActorChange::Field {
+        index: FIELD_UNIT_MOUNTDISPLAYID,
+        old,
+        new,
+    };
+    let take_worker_result = |view: &mut WorldView| {
+        view.client_actors
+            .preparation
+            .as_mut()
+            .unwrap()
+            .receive_for_test()
+    };
+    view.enable_client_actor_preparation().unwrap();
+    assert_eq!(
+        view.observe_client_actor(&mut engine, chestnut, mount_field(0, CHESTNUT_DISPLAY))
+            .unwrap(),
+        ActorStatus::Ready(rider),
+    );
+    assert!(!view.client_actor_has_mount(RIDER));
+    let late = take_worker_result(&mut view);
+    assert!(
+        late.result.is_ok(),
+        "installed chestnut mount source: {:?}",
+        late.result.as_ref().err()
+    );
+    let key = late.ticket.key.clone();
+    assert!(!view.models.contains_key(&key));
+    assert_eq!(
+        view.observe_client_actor(&mut engine, dismounted, mount_field(CHESTNUT_DISPLAY, 0))
+            .unwrap(),
+        ActorStatus::Ready(rider),
+    );
+    assert_eq!(
+        view.observe_client_actor(&mut engine, chestnut, mount_field(0, CHESTNUT_DISPLAY))
+            .unwrap(),
+        ActorStatus::Ready(rider),
+    );
+    assert!(!view.client_actors.accept_prepared(view.scene_handle, late));
+    assert_eq!(view.client_actor_preparation_stats().stale, 1);
+    assert!(!view.client_actors.decoded_cache.contains_key(&key));
+    assert!(view.client_actor_pending_attachments().is_empty());
+    assert!(!view.client_actor_has_mount(RIDER));
+
+    let current = take_worker_result(&mut view);
+    assert!(
+        current.result.is_ok(),
+        "current chestnut mount source: {:?}",
+        current.result.as_ref().err()
+    );
+    assert_eq!(current.ticket.key, key);
+    assert!(view
+        .client_actors
+        .accept_prepared(view.scene_handle, current));
+    assert_eq!(view.client_actor_pending_attachments(), [RIDER]);
+    assert!(!view.client_actor_has_mount(RIDER));
+    view.finish_client_actor_frame(&mut engine, &[chestnut])
+        .unwrap();
+    assert!(view.client_actor_has_mount(RIDER));
+    assert!(view.client_actor_pending_attachments().is_empty());
+    let mounted_actor = &view.client_actors.actors[&RIDER];
+    let mounted_visual = mounted_actor.mount.visual.as_ref().unwrap();
+    assert_eq!(mounted_actor.mount.display, CHESTNUT_DISPLAY);
+    assert_eq!(mounted_visual.key, key);
+    assert_eq!(mounted_actor.root, Some(rider));
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert_eq!(
+        scene.node(mounted_visual.root).unwrap().parent(),
+        Some(entity)
+    );
+    assert_eq!(scene.node(rider).unwrap().parent(), Some(body_seat));
+    let new_seat = scene.node(body_seat).unwrap().parent().unwrap();
+    assert_eq!(scene.name(new_seat), Some("source-mount-seat-0"));
+    let new_joint = scene.node(new_seat).unwrap().parent().unwrap();
+    assert_eq!(
+        scene.name(new_joint),
+        Some(format!("m2_bone_{bone}").as_str())
+    );
+}

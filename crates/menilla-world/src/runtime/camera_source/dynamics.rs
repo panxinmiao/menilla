@@ -138,6 +138,19 @@ impl Default for SmartPivot {
 }
 
 impl SmartPivot {
+    pub(super) fn arm_saved_view(&mut self, speed: f32) -> Option<f32> {
+        self.bias.arm(&Arm::at(0., speed.to_radians()));
+        self.bias.duration()
+    }
+
+    pub(super) fn set_saved_view_duration(&mut self, duration: f32) {
+        self.bias.set_duration(duration);
+    }
+
+    pub(super) fn home_saved_view(&mut self) {
+        self.bias.snap(0.);
+    }
+
     /// Source stop_view_flights keeps the live bias and drops its flight.
     pub(super) fn stop(&mut self) {
         self.bias.snap(self.bias.live());

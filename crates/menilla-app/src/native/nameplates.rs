@@ -98,9 +98,9 @@ impl Nameplates {
                 engine,
                 body.guid,
                 &mut self.endpoints,
-                // Slot 29 requires an attached mount visual. The native
-                // actor owner currently has only the body.
-                Endpoint::NamePoint { mounted: false },
+                Endpoint::NamePoint {
+                    mounted: world.client_actor_has_mount(body.guid),
+                },
                 &policies,
             )? {
                 spots.push((

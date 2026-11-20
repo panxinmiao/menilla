@@ -72,7 +72,7 @@
     "NativeSession composes the same SharedGlueMgr, original protocol events and StockUi<ClientHost>; no additional window, VM interpreter or object/gameplay simulation.",
     "Extract source LoginIntent, account guard, retry/cancellation law, Realmlist normalization and complete CVar row/registry laws without Bevy.",
     "CVar table camera/combat constants are resolved to their identical source string values; locale comes from the actual archive chain.",
-    "The upstream-owned AccountLoginRealmlist XML is byte-copied; stock GlueXML continues to load from read-only user MPQs.",
+    "The upstream-owned AccountLoginRealmlist XML is byte-copied; stock GlueXML continues to load from read-only user MPQs. Its Native MovieFrame reads the selected installation through the source loose/archive policy.",
     "Persist only in explicitly configured state_home, reject canonical installation/ancestor/junction destinations, and keep source atomic config and character-state path rules.",
     "Source login actions remain deferred until captured-generation park requests have left. The application receives real selected roster records and world-owned session packets.",
     "Consume engine-free source world hold/object lifetime core, additive deferred FrameXML factory and direct descriptor live reads; source world segments and remaining owners are recorded in menilla-session/WORLD-PROVENANCE.json.",
@@ -81,7 +81,7 @@
   "remaining": [
     "Complete source gameplay handler/field-watch/lane inventory; native window/launcher and the scoped Myth actor presentation now exist, with precise remaining edges in native/README.md and actors/PROVENANCE.json",
     "Remaining spell/action/aura/window arrival legs, selection/relations, query caches, transport timetables and follow/approach movement; macro/layout VM owners and durable chat channel/write ownership remain absent despite the integrated account-data and binding readers",
-    "Startup movie rendering, source name-filter providers, addon discovery and per-addon saved-variable stores",
+    "Source name-filter providers, addon discovery and per-addon saved-variable stores",
     "Non-session CVar engine callbacks are explicit HostAction requests; accepted values do not prove those engine controls work."
   ],
   "validation": "Installed MPQ test exercises original control/session, deferred actual FrameXML load, real self-create/value events, per-packet borrowed health and shutdown/flat-save order through in-memory channels, with no external login or full native/GPU claim.",

@@ -56,6 +56,8 @@ pub(super) struct SharedState {
     pub logout: super::logout::Logout,
     pub reload_ui: super::ui_reload::ReloadUiPending,
     pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
+    pub camera: Rc<RefCell<menilla_world::runtime::camera::CameraRig>>,
+    pub camera_parked: bool,
     pub account_data: Rc<RefCell<super::account_data::AccountData>>,
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
     pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
@@ -82,6 +84,7 @@ pub(super) struct SharedState {
     pub ui_frame: u32,
     pub gossip: super::gossip::GossipState,
     pub(super) binder: Option<u64>,
+    pub(super) respec: super::respec::Respec,
     pub(super) service_area: Option<u32>,
     pub(super) trainer: super::trainer::TrainerOpen,
     pub(super) taxi: super::taxi::TaxiState,
@@ -270,6 +273,9 @@ impl ClientHost {
 impl CallHost for ClientHost {
     fn apply(&mut self, script: &mut UiScript, call: ScriptCall) -> Option<CallTail> {
         self.inventory_sync_locks(script);
+        if self.camera_view_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
         if self.ui_reload_call(&call) {
             return Some(Box::new(|_| {}));
         }
@@ -283,6 +289,9 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         if self.binder_call(&call) {
+            return Some(Box::new(|_| {}));
+        }
+        if self.respec_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
         if self.trainer_call(script, &call) {
@@ -410,6 +419,9 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::Input(input) = &call {
+            if self.camera_binding(*input) {
+                return Some(Box::new(|_| {}));
+            }
             if matches!(
                 input,
                 benilla_ui::script::BindingInput::Fire(
@@ -660,6 +672,7 @@ impl CallHost for ClientHost {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.gossip_read_live(ask)
             || self.binder_read_live(ask)
+            || self.respec_read_live(ask)
             || self.trainer_read_live(ask)
             || self.taxi_read_live(ask)
             || self.death_read_live(ask)

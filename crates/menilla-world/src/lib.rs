@@ -1732,7 +1732,10 @@ impl WorldView {
             self.client_actors
                 .actors
                 .values()
-                .filter_map(|actor| actor.model_key.clone()),
+                .flat_map(|actor| {
+                    actor.model_key.iter().map(String::as_str).chain(actor.mount_model_key())
+                })
+                .map(str::to_owned),
         );
         self.models.retain(|key, _| used.contains(key));
         let actors = &self.client_actors;

@@ -11,6 +11,76 @@ impl CameraCollision for FractionCollision {
 }
 
 #[test]
+fn timed_saved_view_channels_land_together_and_save_targets_during_motion() {
+    let mut rig = CameraRig::default();
+    rig.set_orbit_degrees(0., 0., 5.);
+    rig.seed_saved_views(&|name| (name == "cameraYawC").then(|| "60.0".to_owned()));
+    rig.set_follow_input(CameraFollowInput {
+        enabled: true,
+        ..Default::default()
+    });
+    assert_eq!(
+        rig.select_saved_view(3, 0.),
+        Some(("cameraView", "3".to_owned()))
+    );
+    let subject = CameraSubject {
+        feet: Vec3::ZERO,
+        pivot_height: Some(2.),
+        movement: Default::default(),
+        nearclip: 0.1,
+        surface_y: None,
+    };
+    let half = (13.88 - 5.) / 8.33 * 0.5;
+    rig.update_subject(subject, half, &FractionCollision(None));
+    assert!((rig.distance - 9.44).abs() < 1e-4);
+    assert!((rig.pitch.to_degrees() + 15.).abs() < 1e-4);
+    assert!((rig.yaw.to_degrees() - 30.).abs() < 1e-4);
+    let mut saved = rig
+        .save_view(2, 0.)
+        .into_iter()
+        .map(|(_, v)| v.parse::<f32>().unwrap());
+    assert!((saved.next().unwrap() - 13.88).abs() < 1e-4);
+    assert!((saved.next().unwrap() - 30.).abs() < 1e-4);
+    assert!((saved.next().unwrap() - 60.).abs() < 1e-4);
+    rig.update_subject(subject, half, &FractionCollision(None));
+    assert!((rig.distance - 13.88).abs() < 1e-4);
+    assert!((rig.pitch.to_degrees() + 30.).abs() < 1e-4);
+    assert!((rig.yaw.to_degrees() - 60.).abs() < 1e-4);
+}
+
+#[test]
+fn camera_view_keyboard_axes_take_source_speed_and_stop_after_the_release_tick() {
+    let mut rig = CameraRig::default();
+    rig.set_orbit_degrees(0., 0., 10.);
+    let subject = CameraSubject {
+        feet: Vec3::ZERO,
+        pivot_height: Some(2.),
+        movement: Default::default(),
+        nearclip: 0.1,
+        surface_y: None,
+    };
+    for axis in [0, 2, 5] {
+        rig.keyboard_camera_axis(axis, true);
+    }
+    rig.update_subject(subject, 0.1, &FractionCollision(None));
+    assert_eq!((rig.distance, rig.pitch, rig.yaw), (10., 0., 0.));
+    rig.update_subject(subject, 0.1, &FractionCollision(None));
+    assert!((rig.distance - 9.167).abs() < 1e-4);
+    assert!((rig.pitch.to_degrees() - 2.25).abs() < 1e-4);
+    assert!((rig.yaw.to_degrees() - 18.).abs() < 1e-4);
+    for axis in [0, 2, 5] {
+        rig.keyboard_camera_axis(axis, false);
+    }
+    rig.update_subject(subject, 0.1, &FractionCollision(None));
+    assert!((rig.distance - 8.334).abs() < 1e-4);
+    assert!((rig.pitch.to_degrees() - 4.5).abs() < 1e-4);
+    assert!((rig.yaw.to_degrees() - 36.).abs() < 1e-4);
+    let ended = (rig.distance, rig.pitch, rig.yaw);
+    rig.update_subject(subject, 0.1, &FractionCollision(None));
+    assert_eq!((rig.distance, rig.pitch, rig.yaw), ended);
+}
+
+#[test]
 fn remote_subject_sweeps_from_its_standing_pivot_and_keeps_orbit_yaw() {
     use std::cell::Cell;
 

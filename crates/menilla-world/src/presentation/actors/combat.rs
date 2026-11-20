@@ -109,6 +109,7 @@ impl WorldView {
             })
             .transpose()?;
         let driver = actor.driver.as_mut().unwrap();
+        driver.set_mounted_rider(input.fields.unit_mount_display_id() != 0);
         if let Some(sheath) = combat.sheath.clone() {
             actor.sheath = Some(sheath);
         }
@@ -117,6 +118,9 @@ impl WorldView {
         let pose = actor.pose.as_ref().unwrap();
         let requested = !combat.requests.is_empty();
         for request in combat.requests {
+            if let Some(mount) = actor.mount.visual.as_mut() {
+                mount.route_request(request);
+            }
             driver.queue_request(request);
         }
         driver.set_aura_state(combat.aura_pin, combat.aura_rate, combat.aura_recompute);
@@ -153,11 +157,15 @@ impl WorldView {
             cast_hold: combat.cast_hold,
         };
         actor.last_frame = Some(facts);
+        let scene = engine
+            .scene_manager
+            .get_scene_mut(self.scene_handle)
+            .context("client scene removed")?;
+        if let Some(mount) = actor.mount.visual.as_mut() {
+            mount.animate(scene, facts, actor.scale.sample(), self.seconds, frame.dt, &mut self.client_actors.rng)?;
+        }
         let update = driver.sync(
-            engine
-                .scene_manager
-                .get_scene_mut(self.scene_handle)
-                .context("client scene removed")?,
+            scene,
             CreatureFrame {
                 entity: input.guid,
                 movement: frame.movement,

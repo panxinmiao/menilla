@@ -10,9 +10,13 @@ use menilla_world::{
 use myth::prelude::*;
 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
 use std::time::{Duration, Instant};
+use std::{
+    cell::{Ref, RefCell, RefMut},
+    rc::Rc,
+};
 
 pub(super) struct FollowCamera {
-    pub rig: CameraRig,
+    rig: Rc<RefCell<CameraRig>>,
     collision: Option<(u64, CollisionWorld)>,
     followed: Option<(u64, u64, bool)>,
     pending_cut: bool,
@@ -20,12 +24,8 @@ pub(super) struct FollowCamera {
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     frame_timings: [Duration; 3],
 }
-impl Default for FollowCamera {
-    fn default() -> Self {
-        let mut rig = CameraRig::default();
-        // setup_player's initial camera. The first actual seizure subsequently
-        // applies LOGIN_PITCH through ControlEffect::CameraSeat.
-        rig.set_orbit_degrees(0., 0.5f32.to_degrees(), 15.);
+impl FollowCamera {
+    pub(super) fn new(rig: Rc<RefCell<CameraRig>>) -> Self {
         Self {
             rig,
             collision: None,
@@ -36,8 +36,12 @@ impl Default for FollowCamera {
             frame_timings: [Duration::ZERO; 3],
         }
     }
-}
-impl FollowCamera {
+    pub(super) fn rig(&self) -> Ref<'_, CameraRig> {
+        self.rig.borrow()
+    }
+    pub(super) fn rig_mut(&self) -> RefMut<'_, CameraRig> {
+        self.rig.borrow_mut()
+    }
     /// Current camera update only; these children are nested in camera_update.
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     pub(super) fn take_frame_timings(&mut self) -> [(&'static str, Duration); 3] {
@@ -51,7 +55,7 @@ impl FollowCamera {
     pub fn sync_look(&mut self, control: &crate::client::control::SelfController) {
         let (epoch, sticky) = control.look_camera_state();
         if self.look_epoch != epoch {
-            self.rig.apply_source_look_edge(sticky);
+            self.rig.borrow_mut().apply_source_look_edge(sticky);
             self.look_epoch = epoch;
         }
     }
@@ -66,13 +70,12 @@ impl FollowCamera {
         self.pending_cut = true;
     }
     pub fn seat_source_angles(&mut self, facing: f32, pitch: Option<f32>) {
-        self.rig.seat_source_angles(facing, pitch);
+        self.rig.borrow_mut().seat_source_angles(facing, pitch);
         self.pending_cut = true;
     }
     /// UI_Init replaces only the camera, retaining the actual world/body and
     /// collision snapshot. `facing` is the canonical local player's wire aim.
-    pub fn reload_ui(&mut self, facing: f32) {
-        self.rig.rebuild_ui_camera(facing);
+    pub fn reload_ui(&mut self) {
         self.pending_cut = true;
         // The new camera's look session is empty, as is the controller's
         // release_ui_primaries session. Keep the same followed body: forcing a
@@ -104,7 +107,7 @@ impl FollowCamera {
         };
         let followed = (guid, record.allocation, remote);
         if self.followed != Some(followed) {
-            self.rig.reset_source_follow();
+            self.rig.borrow_mut().reset_source_follow();
             self.followed = Some(followed);
             self.pending_cut = true;
         }
@@ -139,16 +142,17 @@ impl FollowCamera {
         if self.collision.is_none() {
             return Ok(());
         }
-        self.rig.sync_cvars(&|key| session.cvar(key));
         let controller = session.controller();
         let controller = controller.borrow();
         let command = if remote { 0 } else { controller.command_word() };
         self.sync_look(&controller);
+        let mut rig = self.rig.borrow_mut();
+        rig.sync_cvars(&|key| session.cvar(key));
         let moving = record.animation_motion();
         let origin = menilla_assets::wow_to_myth(world.origin_wow());
         let feet = menilla_assets::wow_to_myth(pose.position) - origin;
-        let near = self.rig.projection_near().unwrap_or(0.1).clamp(0.01, 0.33);
-        self.rig.set_follow_input(CameraFollowInput {
+        let near = rig.projection_near().unwrap_or(0.1).clamp(0.01, 0.33);
+        rig.set_follow_input(CameraFollowInput {
             facing: pose.orientation,
             enabled,
             command,
@@ -182,10 +186,11 @@ impl FollowCamera {
         };
         let collision = &self.collision.as_ref().unwrap().1;
         let camera_pose = if remote {
-            self.rig.update_remote_subject(subject, dt, collision)
+            rig.update_remote_subject(subject, dt, collision)
         } else {
-            self.rig.update_subject(subject, dt, collision)
+            rig.update_subject(subject, dt, collision)
         };
+        drop(rig);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
             self.frame_timings[2] = rig_started.elapsed();

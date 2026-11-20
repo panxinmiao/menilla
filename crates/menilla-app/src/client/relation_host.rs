@@ -40,6 +40,7 @@ pub(super) enum PacketNotice {
     Gossip(benilla_protocol::SessionEvent),
     Taxi(benilla_protocol::SessionEvent),
     Binder(benilla_protocol::SessionEvent),
+    Respec(super::respec::Question),
     Trainer(benilla_protocol::SessionEvent),
     TrainerPass(usize),
     TrainerPet(Box<benilla_protocol::messages::PetSpells>),

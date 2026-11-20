@@ -85,7 +85,7 @@
                 }
                 true
             } else {
-                mount_body.is_none()
+                !mount_body
                     && route_oneshot(id, mv.flags, mv.stand_state) == OneShotRoute::Masked
             };
             // The full-body route reaches bone 0, whose own state `PlayTrack` compares first
@@ -111,7 +111,7 @@
             // cast or spell-ready stance and the request Stand or spell-ready: with the key bone
             // not armed `0x5feb54 je 0x5fe93d` drops the request. A kit's Stand over a melee
             // swing or a ready stance keeps it.
-            if !masked && !key_bone_running && mount_body.is_none() {
+            if !masked && !key_bone_running && !mount_body {
                 if let Some(cur) = armed_id(drv, player, tr, anims) {
                     if select::demotion_drops(cur, id) {
                         if trace::enabled() {

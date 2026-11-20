@@ -13,6 +13,8 @@ mod camera_dynamics;
 mod camera_water;
 #[path = "camera_source/look.rs"]
 mod source_look;
+#[path = "camera_source/views.rs"]
+mod views;
 pub use source_look::LookConfig;
 #[path = "camera_source/collision.rs"]
 pub mod collision;
@@ -133,6 +135,7 @@ pub struct CameraRig {
     target_distance: f32,
     collision_distance: f32,
     source_follow: SourceFollow,
+    views: views::Views,
     follow_input: CameraFollowInput,
     options: CameraOptions,
     pivot: PivotGlide,
@@ -161,6 +164,7 @@ impl Default for CameraRig {
             target_distance: DEFAULT_DISTANCE,
             collision_distance: 0.,
             source_follow: SourceFollow::default(),
+            views: views::Views::default(),
             follow_input: Default::default(),
             options: CameraOptions::default(),
             pivot: Default::default(),
@@ -262,14 +266,12 @@ impl CameraRig {
     /// yaw comes from Player::facing (the raw aim, never a rendered body offset),
     /// and the camera's own return/height/bias/tilt/bob channels start afresh.
     ///
-    /// This backend has no saved-view pitch blend, scope or view-axis owner;
-    /// its unblended pitch is already the stored target. CVar settings and the
-    /// last seat's clipping/fade result are not rewritten by the source helper.
     pub fn rebuild_ui_camera(&mut self, facing: f32) {
         if facing.is_finite() {
             self.yaw = facing;
         }
         self.distance = self.target_distance;
+        self.pitch = self.views.new_camera(self.pitch);
         self.collision_distance = self.target_distance;
         self.source_follow.new_camera();
         self.follow_input = CameraFollowInput::default();
@@ -284,6 +286,7 @@ impl CameraRig {
     pub fn apply_source_look_edge(&mut self, sticky: bool) {
         self.source_follow.look_edge(sticky);
         self.smart_pivot.stop();
+        self.views.cancel_pitch();
     }
     pub fn facing_yaw(&self) -> f32 {
         self.yaw
@@ -347,6 +350,8 @@ impl CameraRig {
                 self.look_invert_pitch,
             );
             let follow = self.source_follow.clone();
+            let mut views = self.views.clone();
+            views.new_camera(0.);
             let projection_near = self.projection_near;
             *self = Self::default();
             self.pivot = pivot;
@@ -360,6 +365,7 @@ impl CameraRig {
             self.look_sensitivity = look.2;
             self.look_invert_pitch = look.3;
             self.source_follow = follow;
+            self.views = views;
             self.source_follow.reset();
             self.projection_near = projection_near;
             return;
@@ -383,6 +389,7 @@ impl CameraRig {
         .rotation([dx, dy]);
         self.yaw += d_yaw;
         if dx != 0. || dy != 0. {
+            self.camera_view_moved();
             if let Some(dp) = self.smart_pivot.route_pitch(
                 d_pitch,
                 d_yaw,
@@ -395,6 +402,7 @@ impl CameraRig {
             }
         }
         if input.zoom_steps.is_finite() && input.zoom_steps != 0. {
+            self.camera_view_moved();
             self.target_distance = (self.target_distance - input.zoom_steps)
                 .max(0.)
                 .min(self.zoom_limit);
@@ -448,9 +456,7 @@ impl CameraRig {
         // Reject invalid host time at the boundary; do not cap valid long frames.
         let dt = if dt.is_finite() && dt >= 0. { dt } else { 0. };
         self.subject = subject.movement;
-        self.target_distance = self.target_distance.min(self.zoom_limit);
-        let step = self.zoom_speed * dt;
-        self.distance += (self.target_distance - self.distance).clamp(-step, step);
+        self.step_view_channels(dt);
         let live = self.pivot.advance(subject.pivot_height, dt);
         let target = self.pivot.channel.probe().1;
         let (band, depth) = camera_water::classify(subject.surface_y, subject.feet.y, target);
@@ -500,19 +506,23 @@ impl CameraRig {
         }
         self.head_bob
             .advance(self.distance, &subject.movement, &self.options, dt);
-        if !remote {
-            if let Some(yaw) = self.source_follow.advance(self.yaw, dt) {
-                self.yaw = yaw;
-            }
+        let yaw = if remote {
+            self.source_follow.advance_view(dt)
+        } else {
+            self.source_follow.advance(self.yaw, dt)
+        };
+        if let Some(yaw) = yaw {
+            self.yaw = yaw;
         }
         let bias = self.smart_pivot.bias();
         let arm_pitch =
             (self.pitch + self.terrain_tilt.pitch()).clamp(-CAM_PITCH_LIMIT, CAM_PITCH_LIMIT);
-        let arm_rotation = Quat::from_euler(EulerRot::YXZ, self.yaw, arm_pitch, 0.);
+        let view_yaw = self.yaw + self.views.flip_yaw;
+        let arm_rotation = Quat::from_euler(EulerRot::YXZ, view_yaw, arm_pitch, 0.);
         let rotation = if bias == 0. {
             arm_rotation
         } else {
-            Quat::from_euler(EulerRot::YXZ, self.yaw, arm_pitch + bias, 0.)
+            Quat::from_euler(EulerRot::YXZ, view_yaw, arm_pitch + bias, 0.)
         };
         let pivot = subject.feet + Vec3::Y * height;
         let seat = pivot - (arm_rotation * Vec3::NEG_Z) * self.distance;

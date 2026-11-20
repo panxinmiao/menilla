@@ -18,6 +18,8 @@ pub struct RetiringDriverFacts {
 /// Actual subsystem ownership around the core lifecycle signal segment.
 /// False reports missing owners; it does not fabricate their state.
 pub trait WorldHost {
+    fn mount_special(&mut self, _guid: u64) {}
+
     /// Actual component handoff before rendering the matching deactivate
     /// notice. Default hosts have no surviving scene Entity and drop it.
     fn deactivating_motion(

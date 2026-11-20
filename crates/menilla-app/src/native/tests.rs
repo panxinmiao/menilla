@@ -17,6 +17,8 @@ mod far_sight_probe;
 mod world_text_probe;
 #[path = "tests/cinematic.rs"]
 mod cinematic_probe;
+#[path = "tests/movie.rs"]
+mod movie_probe;
 #[path = "world_time.rs"]
 mod world_time_probe;
 
@@ -703,7 +705,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     // NEW_WORLD posts the load. Leave observers see the old player on the
     // next tick, then ACK is released by actual residency before new creation.
     let vm = client.session.world_ui.as_ref().unwrap().script.session();
-    client.camera.rig.set_orbit_degrees(75., 20., 12.);
+    client.camera.rig_mut().set_orbit_degrees(75., 20., 12.);
     {
         let ui = client.session.world_ui.as_mut().unwrap();
         ui.script.run(r#"transfer_leave_count=0 transfer_old_player=false
@@ -736,8 +738,8 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
     assert!(client.cover.active);
     music_probe.covered(&client);
     assert!(client.session.objects().object(0x42).is_none());
-    let port_camera = client.camera.rig.stats();
-    assert!((client.camera.rig.facing_yaw() - 0.75).abs() < 0.0001);
+    let port_camera = client.camera.rig().stats();
+    assert!((client.camera.rig().facing_yaw() - 0.75).abs() < 0.0001);
     assert!((port_camera["pitch_degrees"].as_f64().unwrap() - 20.).abs() < 0.0001);
     assert_eq!(port_camera["target_distance"].as_f64(), Some(12.));
     let mut ack = false;

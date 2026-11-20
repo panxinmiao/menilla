@@ -10,5 +10,15 @@
   "binding": "StockUi::load_glue_with_host uses the existing original GlueXML loader, Lua VM, font metrics, input and GPU renderer with caller-owned prepare/after-files callbacks. FRAMES_LOADED follows after-files as in the original glue build tail. No source Lua is bundled or rewritten.",
   "catalog": "glue_catalog::build ports create_catalog's faction/order/class/customization/name rules from the source Bevy resource adapter to explicit engine-independent DBC catalogs. Source CreatureCatalog model resolution replaces the Bevy Creatures wrapper only.",
   "external_scene": "set_external_glue_scene omits only a source ModelFFX pane identified by UiScript::glue_pane as select/create; native frame input, child controls, scene/camera facts and other model panes are unchanged. The caller composes the source-authored stage and standing actor through presentation::glue.",
+  "native_movie_delta": {
+    "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+    "source_files": [
+      "crates/benilla-app/src/ui_script/movie.rs",
+      "crates/benilla-app/src/sound/movie.rs",
+      "crates/benilla-ui/src/script/movieframe.rs"
+    ],
+    "binding": "Stock MovieFrame owns playback, caption state and the start/stop lifecycle. Native Glue supplies the selected archive/loose reader and the movie audio clock. The UI renderer uploads a decoded frame when its run or serial changes and draws it in the stock region.",
+    "boundary": "The installed AVI path is bound on Native Glue. Browser movie playback and hardware audio verification are outside the scope of this binding."
+  },
   "boundary": "No application account, networking, save, character creation policy or game rules. A caller supplies GlueHost and persists accepted intents outside Menilla. MPQ installation remains read-only."
 }

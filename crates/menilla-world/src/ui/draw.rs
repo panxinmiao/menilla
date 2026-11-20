@@ -81,6 +81,19 @@ impl<H: UiHost> StockUi<H> {
             String,
         )>,
     ) {
+        if let QuadContent::Movie { handle } = &q.content {
+            if let Some((texture, bitmap)) = self.movie_images.picture(*handle) {
+                let [width, height] = [self.size.0 as f32, self.size.1 as f32];
+                let aspect = self.source_screen().aspect * 0.75;
+                let top = height * (0.5 - aspect * bitmap.y_top);
+                let bottom = height * (0.5 - aspect * bitmap.y_bottom);
+                self.quad(
+                    [0., top, width, bottom], FULL_UV, [[1.; 4]; 4], texture,
+                    BlendMode::Disable, false, false, [0., 0., width, height],
+                );
+            }
+            return;
+        }
         let Some(rect) = q.rect else { return };
         if q.alpha <= 0. {
             return;
@@ -419,11 +432,6 @@ impl<H: UiHost> StockUi<H> {
                     false,
                     clip,
                 );
-            }
-            QuadContent::Movie { .. } => {
-                if self.missing.insert("MovieFrame decode".into()) {
-                    self.errors.push("MovieFrame picture needs a movie decoder; no synthetic frame was substituted".into());
-                }
             }
             _ => {}
         }

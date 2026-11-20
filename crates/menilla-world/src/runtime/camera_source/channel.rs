@@ -119,6 +119,20 @@ impl SmoothChannel {
         self.flight.is_some()
     }
 
+    pub(super) fn duration(&self) -> Option<f32> {
+        self.flight.map(|flight| flight.duration)
+    }
+
+    pub(super) fn set_duration(&mut self, duration: f32) {
+        if let Some(flight) = &mut self.flight {
+            flight.duration = duration;
+        }
+    }
+
+    pub(super) fn retarget(&mut self, target: f32) {
+        self.to = target;
+    }
+
     /// Sets the channel to `v` with nothing in flight, the reference's hard snap: the water band
     /// crossing writes the pitch's live `[cam+0xf4]` and target `[cam+0x1e0]` directly while
     /// `[cam+0x90] & 1` (`0x50ed13`), and a camera's first height arm snaps (`0x5127d4`).

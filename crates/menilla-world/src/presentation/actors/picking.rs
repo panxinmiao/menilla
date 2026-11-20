@@ -261,9 +261,6 @@ impl WorldView {
             let Some(actor) = self.client_actors.actors.get(&guid) else {
                 continue;
             };
-            let (Some(root), Some(model)) = (actor.root, actor.decoded.as_ref()) else {
-                continue;
-            };
             let Some(fact) = facts(guid).filter(|f| f.admitted) else {
                 continue;
             };
@@ -272,16 +269,25 @@ impl WorldView {
             } else {
                 PickKey::Unit(guid)
             };
-            candidates.push(SourceCandidate {
-                geometry: Candidate {
-                    key,
-                    kind: fact.kind,
-                    root,
-                    model,
-                },
-                mounted: fact.mounted,
-                selectable: fact.selectable,
-            });
+            if let (Some(root), Some(model)) = (actor.root, actor.decoded.as_ref()) {
+                candidates.push(SourceCandidate {
+                    geometry: Candidate { key, kind: fact.kind, root, model },
+                    mounted: fact.mounted || actor.mount.visual.is_some(),
+                    selectable: fact.selectable,
+                });
+            }
+            if let Some(mount) = &actor.mount.visual {
+                candidates.push(SourceCandidate {
+                    geometry: Candidate {
+                        key,
+                        kind: fact.kind,
+                        root: mount.root,
+                        model: &mount.source.decoded,
+                    },
+                    mounted: true,
+                    selectable: fact.selectable,
+                });
+            }
         }
         candidates.extend(additional);
         if !need_world_distance {
@@ -309,8 +315,10 @@ impl WorldView {
                 PickKey::Unit(guid) | PickKey::Object(guid) => guid,
             };
             let actor = self.client_actors.actors.get(&guid)?;
-            // An extra worn/mount root keeps the legacy public fallback;
-            // only this actor's exact published model can borrow its bounds.
+            if let Some(mount) = actor.mount.visual.as_ref().filter(|mount| mount.root == candidate.root) {
+                return mount.source.picking.envelopes_for(candidate.model);
+            }
+            // Externally supplied parts retain their own fallback.
             if actor.root != Some(candidate.root) {
                 return None;
             }
@@ -319,6 +327,11 @@ impl WorldView {
         let owned = |candidate: &Candidate<'a>| {
             let guid=match candidate.key { PickKey::Unit(guid)|PickKey::Object(guid)=>guid };
             let actor=self.client_actors.actors.get(&guid)?;
+            if let Some(mount) = actor.mount.visual.as_ref().filter(|mount| {
+                mount.root == candidate.root && std::sync::Arc::ptr_eq(&mount.source.decoded, candidate.model)
+            }) {
+                return self.rooms.pick_parts_for_decoded(candidate.root, &mount.model, candidate.model);
+            }
             if actor.root!=Some(candidate.root) || !std::sync::Arc::ptr_eq(actor.decoded.as_ref()?,candidate.model) {
                 return None;
             }

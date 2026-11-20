@@ -205,6 +205,7 @@ impl ActorState {
             entity_intents: Default::default(),
             prepare_revision: 0,
             preparing: None,
+            mount: Default::default(),
         }
     }
 }
@@ -432,6 +433,7 @@ impl WorldView {
         actor.pending_display_row = None;
         actor.pending_attach = false;
         actor.preparing = None;
+        actor.mount.preparing = None;
         if actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "remove");
         }
@@ -476,7 +478,7 @@ impl WorldView {
                 .filter(|(entity, retired)| {
                     retired.started.is_none() && scene.node(**entity).is_some()
                 })
-                .map(|(_, retired)| retired.actor.root)
+                .map(|(_, retired)| retired.actor.fade_root())
                 .collect::<Option<Vec<_>>>();
             if let Some(roots) = roots.filter(|roots| roots.len() > 1) {
                 if let Some(inputs) = crate::runtime::wow_material_animation::arm_despawn_batch(
@@ -493,7 +495,7 @@ impl WorldView {
                 return false;
             }
             if retired.started.is_none() {
-                retired.fade = retired.actor.root.and_then(|root| {
+                retired.fade = retired.actor.fade_root().and_then(|root| {
                     armed.remove(&root).or_else(|| {
                         crate::runtime::wow_material_animation::arm_despawn(scene, root, self.seconds)
                     })
@@ -748,6 +750,9 @@ impl WorldView {
                     }
                 }
                 actor.last_frame = Some(facts);
+            }
+            if let Some(mount) = actor.mount.visual.as_mut() {
+                mount.animate(scene, facts, actor.scale.sample(), self.seconds, dt, &mut self.client_actors.rng)?;
             }
             let (Some(driver), Some(pose)) = (actor.driver.as_mut(), actor.pose.as_ref()) else {
                 continue;

@@ -42,6 +42,39 @@ pub(super) struct Request {
     ship: bool,
     display: Option<menilla_assets::UnitDisplayFacts>,
 }
+
+/// Mount models use their own display row, with no inherited rider equipment.
+pub(super) fn mount_request(catalogs: &Catalogs, display: u32) -> Option<(Request, f32)> {
+    let model = catalogs.creatures.model(display)?;
+    let scale = catalogs.creatures.display_scale(display).filter(|scale| scale.is_finite() && *scale > 0.)?;
+    let appearance = model.npc_appearance.as_ref().map(|npc| ClientAppearanceRequest {
+        race: npc.race,
+        sex: npc.sex,
+        skin: npc.skin,
+        face: npc.face,
+        hair_style: npc.hair_style,
+        hair_color: npc.hair_color,
+        facial_hair: npc.facial_hair,
+        baked_body: npc.bake_name.clone(),
+        ..Default::default()
+    });
+    Some((Request {
+        key: format!("client-mount:{display}"),
+        path: model.model_path,
+        skins: model.textures,
+        appearance,
+        held: None,
+        sheath: 0,
+        kind: EntityKind::Unit,
+        ship: false,
+        display: Some(menilla_assets::UnitDisplayFacts {
+            display_id: display,
+            base_alpha: catalogs.creatures.display_base_alpha(display).unwrap_or(1.),
+            footstep_shake: catalogs.creatures.footstep_shake(display),
+            death_thud_shake: catalogs.creatures.death_thud_shake(display),
+        }),
+    }, scale))
+}
 pub(super) struct PreparedModel {
     pub decoded: Arc<DecodedModel>,
     pub picking: Arc<crate::runtime::source_picking::PreparedPickModel>,

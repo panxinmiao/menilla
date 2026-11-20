@@ -40,19 +40,22 @@ pub(super) struct Ticket {
     owner: Option<crate::effects::client::Owner>,
     display: Option<u32>,
     revision: u64,
+    mount: bool,
     pub key: String,
 }
 impl Ticket {
     pub fn matches(&self, scene: SceneHandle, actor: &ActorState) -> bool {
+        let (display, revision, pending) = if self.mount {
+            (Some(actor.mount.display), actor.mount.revision, actor.mount.preparing.as_ref())
+        } else {
+            (actor.pending_display_row.or(actor.display), actor.prepare_revision, actor.preparing.as_ref())
+        };
         self.scene == scene
             && self.entity == actor.entity
             && self.owner == actor.owner
-            && self.display == actor.pending_display_row.or(actor.display)
-            && self.revision == actor.prepare_revision
-            && actor
-                .preparing
-                .as_ref()
-                .is_some_and(|d| d.ticket.key == self.key)
+            && self.display == display
+            && self.revision == revision
+            && pending.is_some_and(|d| d.ticket.key == self.key)
     }
 }
 
@@ -121,6 +124,7 @@ impl Demand {
                 owner: actor.owner,
                 display: actor.pending_display_row.or(actor.display),
                 revision: actor.prepare_revision,
+                mount: false,
                 key,
             },
             work,
@@ -152,6 +156,9 @@ impl Demand {
             Work::Publish(prepared) => Some(prepared.clone()),
             Work::Decode(_) => None,
         }
+    }
+    pub fn has_publication(&self) -> bool {
+        self.publication.is_some()
     }
 }
 impl Drop for Demand {
@@ -304,16 +311,16 @@ impl Drop for ActorPreparation {
 impl super::ClientActors {
     pub(super) fn accept_prepared(&mut self, scene: SceneHandle, finished: Finished) -> bool {
         let worker = self.preparation.as_mut().unwrap();
+        let mount = finished.ticket.mount;
         let Some(actor) = self.actors.get_mut(&finished.ticket.guid).filter(|actor| {
+            let pending = if mount { &actor.mount.preparing } else { &actor.preparing };
             finished.ticket.matches(scene, actor)
-                && actor
-                    .preparing
-                    .as_ref()
-                    .is_some_and(|d| d.context.same(&finished.context))
+                && pending.as_ref().is_some_and(|d| d.context.same(&finished.context))
         }) else {
             worker.stats.stale += 1;
             return false;
         };
+        let pending = if mount { &mut actor.mount.preparing } else { &mut actor.preparing };
         match finished.result {
             Ok(prepared) => {
                 source::cache(
@@ -323,19 +330,49 @@ impl super::ClientActors {
                 );
                 // Keep this one handoff coherent even if another result evicts
                 // its CPU-cache key before the visuals rung consumes it.
-                actor.preparing.as_mut().unwrap().work = Work::Publish(prepared);
-                actor.preparing.as_mut().unwrap().publication = finished.publication;
-                actor.pending_attach = true;
-                self.errors.remove(&finished.ticket.guid);
+                let demand = pending.as_mut().unwrap();
+                demand.work = Work::Publish(prepared);
+                demand.publication = finished.publication;
+                if !mount {
+                    actor.pending_attach = true;
+                    self.errors.remove(&finished.ticket.guid);
+                }
             }
             Err(error) => {
-                actor.preparing = None;
+                *pending = None;
                 worker.stats.failed += 1;
-                self.errors
-                    .insert(finished.ticket.guid, format!("{error:#}"));
+                if mount {
+                    actor.mount.failed = true;
+                    log::warn!("mount display {}: {error:#}", actor.mount.display);
+                } else {
+                    self.errors.insert(finished.ticket.guid, format!("{error:#}"));
+                }
             }
         }
         true
+    }
+    pub(super) fn request_mount(
+        &mut self,
+        scene: SceneHandle,
+        guid: u64,
+        actor: &mut ActorState,
+        key: String,
+        request: source::Request,
+        prepared: Option<Arc<source::PreparedModel>>,
+        context: PublicationContext,
+    ) -> Result<()> {
+        if !actor.mount.preparing.as_ref().is_some_and(|d| {
+            d.ticket.key == key && d.ticket.matches(scene, actor) && d.context.same(&context)
+        }) {
+            let work = prepared.map_or_else(|| Work::Decode(request), Work::Publish);
+            let mut demand = Demand::new(scene, guid, actor, key, work, context);
+            demand.ticket.mount = true;
+            demand.ticket.display = Some(actor.mount.display);
+            demand.ticket.revision = actor.mount.revision;
+            actor.mount.preparing = Some(demand);
+        }
+        self.preparation.as_mut().unwrap().submit(actor.mount.preparing.as_mut().unwrap())?;
+        Ok(())
     }
     pub(super) fn request_prepare(
         &mut self,
@@ -416,10 +453,10 @@ impl crate::WorldView {
                 .accept_prepared(self.scene_handle, finished);
         }
         let worker = self.client_actors.preparation.as_mut().unwrap();
-        for actor in self.client_actors.actors.values_mut() {
-            if let Some(demand) = &mut actor.preparing {
+        'actors: for actor in self.client_actors.actors.values_mut() {
+            for demand in [&mut actor.preparing, &mut actor.mount.preparing].into_iter().flatten() {
                 if !worker.submit(demand)? {
-                    break;
+                    break 'actors;
                 }
             }
         }
@@ -439,11 +476,9 @@ impl crate::WorldView {
             .client_actors
             .actors
             .values()
-            .filter(|a| {
-                a.preparing
-                    .as_ref()
-                    .is_some_and(|d| d.publication.is_none())
-            })
+            .flat_map(|a| [a.preparing.as_ref(), a.mount.preparing.as_ref()])
+            .flatten()
+            .filter(|d| d.publication.is_none())
             .count();
         stats
     }
@@ -451,6 +486,7 @@ impl crate::WorldView {
         self.client_actors.preparation = None;
         for actor in self.client_actors.actors.values_mut() {
             actor.preparing = None;
+            actor.mount.preparing = None;
         }
     }
 }

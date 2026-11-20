@@ -8,10 +8,10 @@ impl Client {
     pub(super) fn update_quest_markers(&mut self, engine: &mut Engine) -> Result<()> {
         if let Some(world) = &mut self.world {
             let mut inputs = self.session.quest_marker_inputs();
-            if let Some(ui) = self.session.world_ui.as_ref().filter(|_| !self.cover.active) {
-                for input in &mut inputs {
-                    input.vplate_shown = ui.shows_nameplate(input.guid);
-                }
+            let ui = self.session.world_ui.as_ref().filter(|_| !self.cover.active);
+            for input in &mut inputs {
+                input.mounted = world.client_actor_has_mount(input.guid);
+                input.vplate_shown = ui.is_some_and(|ui| ui.shows_nameplate(input.guid));
             }
             world.update_client_quest_markers(
                 engine,
@@ -238,7 +238,7 @@ mod tests {
             "scope":"installed source M2s, actual actor bone, native GPU; no socket/OS input/live quest acceptance",
             "bang_pixels":bang_pixels,"question_pixels":question_pixels,"raised_pixels":raised_pixels,
             "exclamation":first,"question":question_facts,"raised":raised_facts,
-            "native_unbound":["floating unit names","mount visual owner"]})).unwrap()).unwrap();
+            "native_unbound":["floating unit names"]})).unwrap()).unwrap();
         assert_eq!(raised_facts["instances"][0]["animation"], 190);
         assert_eq!(
             raised_facts["instances"][0]["imported_palette_writers"], 0,

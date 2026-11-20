@@ -32,10 +32,14 @@ fn service_distance(objects: &ObjectWorld, npc: u64) -> Option<f32> {
     )
 }
 
-fn in_reach(objects: &ObjectWorld, npc: u64) -> bool {
+pub(super) fn in_reach(objects: &ObjectWorld, npc: u64) -> bool {
     // Opening and confirming pass NaN; the stock dialog's poll refuses it.
     service_distance(objects, npc)
         .is_some_and(|d| d.partial_cmp(&SERVICE_RANGE_SQ) != Some(std::cmp::Ordering::Greater))
+}
+
+pub(super) fn polled(objects: &ObjectWorld, npc: u64) -> bool {
+    service_distance(objects, npc).is_some_and(|d| d <= SERVICE_RANGE_SQ)
 }
 
 impl NativeSession {
@@ -51,8 +55,7 @@ impl ClientHost {
             Some(
                 shared
                     .binder
-                    .and_then(|guid| service_distance(&shared.objects, guid))
-                    .is_some_and(|d| d <= SERVICE_RANGE_SQ),
+                    .is_some_and(|guid| polled(&shared.objects, guid)),
             )
         })
     }

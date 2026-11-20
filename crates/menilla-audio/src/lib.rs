@@ -904,6 +904,19 @@ impl AudioEngine {
             .is_some_and(|v| v.handle.state() != PlaybackState::Stopped)
     }
 
+    /// The native backend's playback clock, independent of the host's frames.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn voice_playback_seconds(&self, id: VoiceId) -> Option<f64> {
+        let voice = self.voices.get(&id)?;
+        if voice.stopping || voice.handle.state() == PlaybackState::Stopped {
+            return None;
+        }
+        Some(match &voice.handle {
+            VoiceHandle::Static(handle) => handle.position(),
+            VoiceHandle::Stream(handle) => handle.position(),
+        })
+    }
+
     /// Streams still admitted for playback, including paused and browser
     /// pending-decode voices. Requested stop fades relinquish admission at once;
     /// `stats().active_streams` counts their resources until actual completion.

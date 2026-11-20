@@ -60,15 +60,15 @@ authored floors remain absent. Loading facts count actual authored desired/resid
 the collision revision; synchronous merge/placement/GX lanes have no fabricated queue work.
 Errors and unresolved actor items keep the scene from claiming presentable.
 
-This node does not finish the entire world entity graph: mounted/display-parent relationships,
-source body-facing/pitch/bank and terrain-conform application, display-base/aura/camera alpha,
+Mounts publish a separate source M2 driven by the rider's movement. The stable rider
+seat follows the live bone at attachment 0 and returns to the unit on dismount. Mounted
+model picks return the rider, and the actual visual enables the mounted name-point.
+
+The original actor publication tracked source body-facing/pitch/bank and terrain-conform application, display-base/aura/camera alpha,
 appear/despawn visual lifetimes, full GO transient/state/custom
 animation dispatch, corpse drowned verdicts, spell/aura/combat visual requests and the complete
 equipment emitter/animation/light graph still need their source consumers connected. GO starts
-at its source rest slot and an unprobed corpse at Dead (including the source fallback). Camera
-cinematic/farsight focus is not supplied by this ordinary controlled-body path. Existing
-source-kernel provenance is retained rather than claiming that a new source pin upgrades all
-of these mechanisms.
+at its source rest slot and an unprobed corpse at Dead (including the source fallback). The individual source-kernel manifests track their own pins.
 The server's TimeSpeed/game-minute owner is also not yet connected: this view still uses its
 configured `minute` (default 720). Virtual animation age and weather real time are separate
 from that remaining time-of-day consumer.

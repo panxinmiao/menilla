@@ -147,6 +147,7 @@ impl NativeSession {
                 .and_then(|r| r.pose())
                 .map_or(0., |p| p.orientation)
         };
+        self.rebuild_camera_view_state(facing);
         bindings.reload_ui_camera(facing);
         self.install_world_seated(Some(carry))?;
         let active = self.shared.borrow().objects.active_player();
@@ -300,6 +301,14 @@ impl NativeSession {
                         } else {
                             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                                 .binder_event(None, &event);
+                        }
+                    }
+                    N::Respec(question) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.respec_event(Some(script), question));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .respec_event(None, question);
                         }
                     }
                     N::Trainer(event) => {

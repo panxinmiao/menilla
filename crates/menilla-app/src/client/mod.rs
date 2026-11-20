@@ -10,6 +10,7 @@ mod aura_host;
 mod auto_move;
 mod auras;
 mod cache_identity;
+mod camera_control;
 mod cast_fail;
 #[cfg(test)]
 mod casting_integration_tests;
@@ -34,6 +35,7 @@ mod game_time;
 mod gameobject_integration_tests;
 mod gameobjects;
 pub mod glue_scene;
+mod glue_movie;
 mod gossip;
 mod gossip_host;
 mod group;
@@ -84,6 +86,7 @@ pub mod realmlist;
 mod relation_host;
 mod relation_watch;
 mod relations;
+mod respec;
 mod reputation_host;
 mod reputations;
 mod selection;
@@ -149,18 +152,18 @@ pub use world::motion::BodyMotionWorld;
 pub use world::motion::control;
 pub use world::{RetiringDriverFacts, WorldHost};
 
-/// The caller chooses the real source screen. Startup movie presentation remains
-/// a separate application capability; this session bootstrap never fabricates it.
+/// An explicit screen or the source movie-CVar boot selection for Native.
 #[derive(Clone, Copy, Debug, Default)]
 pub enum GlueScreen {
     #[default]
     Login,
     CharSelect,
+    Startup,
 }
 impl GlueScreen {
     fn key(self) -> &'static str {
         match self {
-            Self::Login => "login",
+            Self::Login | Self::Startup => "login",
             Self::CharSelect => "charselect",
         }
     }
@@ -257,6 +260,7 @@ pub struct NativeSession {
     pub state: ClientState,
     pub io: NetHandles,
     chain: Arc<Chain>,
+    movie_source: Rc<benilla_formats::LooseIndex>,
     shared: Rc<RefCell<SharedState>>,
     policy: LoginPolicy,
     store: StateStore,
@@ -355,6 +359,7 @@ impl NativeSession {
         );
         manager.set_pin(options.pin);
         let ui_clock = Rc::new(RefCell::new(clock::UiClock::default()));
+        let camera = camera_control::new_camera(&cvars);
         let shared = Rc::new(RefCell::new(SharedState {
             cvars,
             realmlist,
@@ -367,6 +372,8 @@ impl NativeSession {
             reload_ui: Default::default(),
             death: Default::default(),
             controller: Default::default(),
+            camera,
+            camera_parked: false,
             account_data: account_data.clone(),
             account_files: account_files.clone(),
             ui_clock: ui_clock.clone(),
@@ -392,6 +399,7 @@ impl NativeSession {
             ui_frame: 0,
             gossip: Default::default(),
             binder: None,
+            respec: Default::default(),
             service_area: None,
             trainer: Default::default(),
             taxi: Default::default(),
@@ -427,11 +435,12 @@ impl NativeSession {
             manager,
             catalogs,
             state: match options.initial_screen {
-                GlueScreen::Login => ClientState::Login,
+                GlueScreen::Login | GlueScreen::Startup => ClientState::Login,
                 GlueScreen::CharSelect => ClientState::CharSelect,
             },
             io: handles,
             chain: Arc::new(chain),
+            movie_source: glue_movie::loose_source(&options.data),
             shared,
             policy: LoginPolicy::new(options.environment),
             store,
@@ -478,12 +487,25 @@ impl NativeSession {
     }
 
     fn install_glue(&mut self, screen: GlueScreen) -> Result<()> {
+        let startup_movie = matches!(screen, GlueScreen::Startup) && self.cvar("movie")
+            .is_some_and(|value| benilla_ui::script::s_str_to_int(&value) == 1);
+        let key = if startup_movie {
+            self.shared.borrow_mut().cvars.set("movie", "0");
+            "movie"
+        } else {
+            screen.key()
+        };
+        let environment = self.policy.environment();
+        let skip_startup = startup_movie && (environment.unattended || environment.capture)
+            && std::env::var("WOW_PLAY_MOVIE").as_deref() != Ok("1");
         let ui_clock = self.ui_clock.clone();
         let atlas = source_text::load_chain(self.chain.clone())?;
         let shared = self.shared.clone();
         let manager = self.manager.clone();
         let catalogs = self.catalogs.clone();
         let addon_reply = self.addon_reply.clone();
+        let movie_chain = self.chain.clone();
+        let movie_source = self.movie_source.clone();
         let mut ui = StockUi::load_glue_with_external_scene(
             self.chain.clone(),
             self.size.0 as f32,
@@ -491,6 +513,7 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, _| {
+                glue_movie::bind_reader(script, movie_chain, movie_source);
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 script.set_client_region(catalogs.region as i32);
@@ -530,10 +553,14 @@ impl NativeSession {
             },
         )?;
         ui.set_external_glue_scene(true);
-        ui.script.set_glue_screen_name(screen.key());
+        ui.script.set_glue_screen_name(key);
         ui.script.hosted(&mut ui.host, |script| {
-            script.fire_glue_signal(GlueSignal::Screen(screen.key()))
-        });
+            script.fire_glue_signal(GlueSignal::Screen(key));
+            if skip_startup {
+                script.run("if MovieFrame and MovieFrame:IsVisible() then MovieFrame:Hide() end")?;
+            }
+            Ok::<_, anyhow::Error>(())
+        })?;
         ui.rebuild();
         self.glue = Some(ui);
         Ok(())
@@ -957,6 +984,7 @@ impl NativeSession {
         {
             let mut shared = self.shared.borrow_mut();
             shared.binder = None;
+            shared.respec = Default::default();
             shared.trainer.reset_world();
         }
         if let Some(ui) = self.world_ui.as_mut() {
@@ -1091,6 +1119,7 @@ impl NativeSession {
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
         shared.binder = None;
+        shared.respec = Default::default();
         shared.service_area = None;
         shared.trainer.clear_session();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
@@ -1577,6 +1606,13 @@ impl NativeSession {
                     relation_host::PacketNotice::Binder(event.clone()),
                 ));
             }
+            let respec = respec::Question::from_packet(event);
+            if let Some(question) = respec {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::Respec(question),
+                ));
+            }
             let trainer_handled = trainer::handles(event);
             if trainer_handled {
                 self.item_lane.push((
@@ -1629,6 +1665,7 @@ impl NativeSession {
                 shared.auto_loot.0 = false;
                 shared.gossip.clear_session();
                 shared.binder = None;
+                shared.respec = Default::default();
                 shared.service_area = None;
                 shared.trainer.clear_session();
                 shared.taxi = Default::default();
@@ -1824,6 +1861,12 @@ impl NativeSession {
                 _ => {}
             }
             let far_sight_handled = self.shared.borrow().far_sight_event(event);
+            if let SessionEvent::MountSpecial { guid } = event {
+                let objects = self.objects();
+                if objects.self_guid() != Some(*guid) && objects.object(*guid).is_some() {
+                    bindings.mount_special(*guid);
+                }
+            }
             let control_output = self.controller().borrow_mut().observe(event);
             let control_handled = control_output.handled;
             self.control_effects(control_output.effects);
@@ -1858,6 +1901,7 @@ impl NativeSession {
                 && !gossip_handled
                 && !taxi_handled
                 && !binder_handled
+                && respec.is_none()
                 && !trainer_handled
                 && trainer_passes == 0
                 && !quest_log_handled
@@ -1872,6 +1916,7 @@ impl NativeSession {
                     event,
                     SessionEvent::Connected { .. }
                         | SessionEvent::CinematicTriggered { .. }
+                        | SessionEvent::MountSpecial { .. }
                         | SessionEvent::LogoutResponse { .. }
                         | SessionEvent::LogoutCancelled
                         | SessionEvent::LoggedOut

@@ -96,15 +96,28 @@ The stock trainer add-on loads from the installation on demand. Training
 requests use the live NPC, skills and spellbook. Innkeeper confirmations use
 the actual interaction distance and the server commits the binding.
 Character error messages use the installed race and gender voice table.
+Talent and pet resets share the source interaction range and use separate
+stock confirmation frames. The current purse gates outgoing commands. Spell
+and money changes land through the ordinary server streams.
 
 Follow and click-to-move use the canonical world mover and the current target
 allocation. Far sight takes its own camera focus and collision origin. World
 cinematics use the installed shot paths, black transition, source narration and
 the same present/stream loop. Their camera owns the focus while a shot plays.
+The saved-view keys and Lua verbs use the same world camera, with five
+CVar-backed slots, zoom, keyboard axes and yaw flip.
+
+Native Glue plays the installation's pre-rendered AVI through stock MovieFrame.
+Decoded frames and captions use the native UI compositor, while the movie
+clock receives playback progress from the audio owner. The startup policy and
+manual replay both use the Glue lifecycle.
 
 The stock V and Shift-V health bars read the last submitted view's actual
 body, then resolve current descriptors and the posed model name point. The
 existing FrameXML bindings, selection and targeting owners consume their input.
+Mounted actors render a separate M2 and retain the existing rider at the
+mount's animated attachment 0. The geometry and current model anchors feed
+picking, nameplates, combat text and quest markers.
 
 AreaTrigger.dbc entry checks follow the controlled input commit. The live
 movement heartbeat precedes CMSG_AREATRIGGER; dungeon admission and any resulting
@@ -154,9 +167,8 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-pre-rendered login movies, static ship WMO doodads,
-floating unit names and nameplate attachment points on mounted bodies,
-saved cameras and full mouse modes
+static ship WMO doodads, floating unit names, per-character camera files,
+scoped views and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.

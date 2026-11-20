@@ -80,6 +80,7 @@ impl WorldView {
                 entity_intents: Default::default(),
                 prepare_revision: 0,
                 preparing: None,
+                mount: Default::default(),
             }
         };
         if matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd) {
@@ -331,6 +332,9 @@ impl WorldView {
                     self.note_go_collision_change(input.guid, cause);
                 }
             }
+            if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
+                self.observe_client_mount(engine, input, &mut actor);
+            }
             Ok(actor.status.clone())
         });
         match &result {
@@ -376,7 +380,7 @@ impl WorldView {
         self.client_actors
             .actors
             .iter()
-            .filter_map(|(&guid, actor)| actor.pending_attach.then_some(guid))
+            .filter_map(|(&guid, actor)| (actor.pending_attach || actor.mount.ready_to_attach()).then_some(guid))
             .collect()
     }
     /// End the old body after its one driver pass. Missing items leave no old
@@ -396,7 +400,7 @@ impl WorldView {
                 .client_actors
                 .actors
                 .get(&input.guid)
-                .is_some_and(|actor| actor.pending_display || actor.pending_attach)
+                .is_some_and(|actor| actor.pending_display || actor.pending_attach || actor.mount.ready_to_attach())
             {
                 self.observe_client_actor(engine, *input, ActorChange::Refresh)?;
             }

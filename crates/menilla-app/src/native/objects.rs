@@ -205,6 +205,12 @@ impl control::DeckContacts for DeckContacts<'_> {
 }
 
 impl WorldHost for Presentation<'_> {
+    fn mount_special(&mut self, guid: u64) {
+        if let Some(world) = self.world.as_mut() {
+            world.queue_client_mount_flourish(guid);
+        }
+    }
+
     fn transport_frame(
         &mut self,
         objects: &mut ObjectWorld,
@@ -350,8 +356,8 @@ impl WorldHost for Presentation<'_> {
         self.cinematic.abandon_for_ui_reload(self.audio);
         *self.minimap_environment = None;
     }
-    fn reload_ui_camera(&mut self, facing: f32) {
-        self.camera.reload_ui(facing);
+    fn reload_ui_camera(&mut self, _facing: f32) {
+        self.camera.reload_ui();
         self.spell_consequences.clear_camera_shakes();
     }
     fn ui_reloaded(&mut self, ui: &mut StockUi<ClientHost>) {

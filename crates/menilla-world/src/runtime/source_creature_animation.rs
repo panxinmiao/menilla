@@ -88,6 +88,14 @@ pub struct SourceCreatureAnimation {
 }
 
 impl SourceCreatureAnimation {
+    pub fn set_mounted_rider(&mut self, mounted: bool) {
+        self.driver.set_mounted_rider(mounted);
+    }
+
+    pub fn set_mount_body(&mut self) {
+        self.driver.set_mount_body();
+    }
+
     pub fn set_sheath(&mut self, input: Option<source::SheathInput>) {
         self.sheath = input;
     }

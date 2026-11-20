@@ -45,9 +45,10 @@ for model facts does not create a scene or count as a visible render request.
 `new_glue` opens a separate original GlueXML VM for front-end tools. A session
 server is not part of the world viewer: external verbs are recorded in diagnostics
 as unavailable requests, without replacing the Lua functions. Perspective file
-panes with custom lights/fog, and movie decoding, report explicit
-render gaps when requested. Read `errors()` and `diagnostics()`; a successful TOC
-walk alone is not a rendering or interaction acceptance result.
+panes with custom lights/fog and standalone movie previews report explicit render
+gaps. Native Glue supplies the installation's movie reader and audio clock.
+The compositor places decoded movie frames in the stock MovieFrame region.
+Use `errors()` and `diagnostics()` to check the rendering and interaction paths.
 
 `probe_models` is an explicit injected validation mode. It opens the original
 CharacterFrame and moves existing stock AutoCast/Cooldown widgets into view with

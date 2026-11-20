@@ -17,7 +17,7 @@
     "public impact request value; source driver phase and entry gates preserved"
   ],
   "host": "SourceCreatureAnimation::queue_wound; victim impact facts, source spell flinch, no HP-delta inference",
-  "known_boundary": "Mounted input remains false because this game has no mounted-play route; unavailable CreatureTemplate/no-wound flag follows original false lookup. Source itself lacks attached-spell-effect gate.",
+  "known_boundary": "The native rider supplies mount status from the canonical descriptor. Unavailable CreatureTemplate/no-wound flag follows original false lookup. Source itself lacks attached-spell-effect gate.",
   "host_source_files": [
     {
       "path": "crates/benilla-app/src/creature_anim/driver.rs",

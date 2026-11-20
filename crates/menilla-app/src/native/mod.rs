@@ -10,6 +10,7 @@ mod hard_landing;
 mod hold;
 mod melee_audio;
 mod model_events;
+mod movie;
 #[cfg(feature = "test-support")]
 mod motion_probe;
 #[cfg(feature = "test-support")]
@@ -105,6 +106,7 @@ impl Options {
     }
     fn session(&self) -> Result<NativeSessionOptions> {
         let mut options = NativeSessionOptions::new(self.data()?, self.size()?);
+        options.initial_screen = crate::client::GlueScreen::Startup;
         if self.capture.is_some() || self.check > 0. {
             options.environment = Environment {
                 capture: true,
@@ -237,6 +239,7 @@ struct Client {
     session: NativeSession,
     glue: GlueSceneRenderer,
     audio: ViewerAudio,
+    movie_audio: movie::Tracks,
     cover: cover::Cover,
     cinematic: cinematic::Cinematic,
     maps: MapCatalog,
@@ -371,10 +374,13 @@ impl Client {
         let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
         let cinematic = cinematic::Cinematic::new(&mut chain);
         let transports = transport_state::Transports::load(&mut chain);
+        let camera = camera::FollowCamera::new(session.camera_rig());
+        session.park_camera_controls(options.capture.is_some());
         Ok(Self {
             session,
             glue,
             audio: ViewerAudio::from_chain_at(chain, &options.data()?)?,
+            movie_audio: Default::default(),
             cover,
             cinematic,
             maps,
@@ -398,7 +404,7 @@ impl Client {
             transports,
             motion: None,
             minimap_environment: None,
-            camera: Default::default(),
+            camera,
             picking: Default::default(),
             quest_markers: Default::default(),
             nameplates: Default::default(),
@@ -560,6 +566,7 @@ impl Client {
         self.profile.record("frame_interval", real_delta);
         self.virtual_elapsed += Duration::from_secs_f32(dt);
         self.virtual_delta = dt;
+        self.movie_audio.feed(self.session.glue.as_mut().map(|ui| &mut ui.script), &mut self.audio, focused);
         self.portraits.deliver_pending(&mut self.session);
         if let Some(ui) = self.session.active_ui_mut() {
             self.pointer.seat_ui(ui);
@@ -607,12 +614,12 @@ impl Client {
                 .session
                 .active_ui_mut()
                 .map_or(0, |ui| ui.take_world_wheel());
-            self.camera.rig.sync_cvars(&|key| self.session.cvar(key));
+            self.camera.rig_mut().sync_cvars(&|key| self.session.cvar(key));
             if let Some(ui) = &mut self.session.world_ui {
                 // Source releases inside UI run before the look session has
                 // charged this frame; they read its raw requested travel.
                 let travel = if focused && !input_held {
-                    self.camera.rig.click_travel(mouse_motion.to_array())
+                    self.camera.rig().click_travel(mouse_motion.to_array())
                 } else {
                     [0.; 2]
                 };
@@ -626,7 +633,7 @@ impl Client {
             }
             if enabled {
                 self.camera
-                    .rig
+                    .rig_mut()
                     .apply_input(menilla_world::runtime::camera::CameraInput {
                         drag_pixels: delta.to_array(),
                         zoom_steps: wheel as f32,
@@ -635,8 +642,8 @@ impl Client {
             }
             if enabled && ((right && delta != Vec2::ZERO) || both_rise) {
                 crate::client::control::MouseHandoff {
-                    facing: Some(self.camera.rig.facing_yaw()),
-                    pitch: Some(self.camera.rig.movement_pitch()),
+                    facing: Some(self.camera.rig().facing_yaw()),
+                    pitch: Some(self.camera.rig().movement_pitch()),
                 }
             } else {
                 Default::default()
@@ -738,7 +745,7 @@ impl Client {
         };
         if let Some(ui) = &mut self.session.world_ui {
             ui.host
-                .charge_click_travel(self.camera.rig.click_travel(click_motion.to_array()));
+                .charge_click_travel(self.camera.rig().click_travel(click_motion.to_array()));
             ui.host
                 .seat_click_context(crate::client::world_input::ClickContext {
                     now: self.virtual_elapsed.as_secs_f32(),
@@ -800,8 +807,13 @@ impl Client {
                         }
                     }
                 }
+                HostAction::Control(ControlEffect::MountFlourish { guid }) => {
+                    if let Some(world) = self.world.as_mut() {
+                        world.queue_client_mount_flourish(guid);
+                    }
+                }
                 HostAction::Control(ControlEffect::CameraTurn { delta }) => {
-                    self.camera.rig.turn_yaw(delta)
+                    self.camera.rig_mut().turn_yaw(delta)
                 }
                 HostAction::Control(ControlEffect::CameraSeat { facing, pitch }) => {
                     self.camera.seat_source_angles(facing, pitch)
@@ -913,7 +925,7 @@ impl Client {
                             world.retire_camera_query_data(previous);
                         }
                     }
-                    self.camera = Default::default();
+                    self.camera = camera::FollowCamera::new(self.session.reset_camera_rig());
                     self.item_asks.clear();
                     self.cover.dismiss();
                     self.resident_gx_prewarm_completed_scene = None;
@@ -1886,7 +1898,7 @@ impl Client {
             "zone_audio_facts":self.zone_audio.diagnostics(),
             "source_channels":self.audio.source_channels_diagnostics(),
             "glue":self.glue.diagnostics(),"ui":self.session.glue.as_ref().or(self.session.world_ui.as_ref()).map(|u|u.diagnostics()),
-            "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig.stats()),
+            "world":self.world.as_ref().map(|w|w.client_progress()),"camera":self.world.as_ref().map(|_|self.camera.rig().stats()),
             "spell_fx":self.spell_fx.diagnostics(),
             "spell_fx_waiting_for_world":self.fx_waiting_for_world,
             "spell_consequences":self.spell_consequences.diagnostics(),
@@ -2051,7 +2063,7 @@ impl AppHandler for NativeClient {
             let travel = if native(window).has_focus() {
                 client
                     .camera
-                    .rig
+                    .rig()
                     .click_travel(engine.input.relative_mouse_delta().to_array())
             } else {
                 [0.; 2]

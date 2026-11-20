@@ -88,9 +88,11 @@ pub fn run_ground_frame_with_sheath(
     }
     let airborne_frozen =
         falling && (mv.flags & move_flags::FALLING_FAR != 0 || mv.vertical_speed != 0.0);
-    let special = select::current_special(&mv, drv.jump_arc);
-    let mounted = sheath.is_some_and(|(input, _)| input.mounted);
-    let mount_body: Option<()> = None;
+    let mounted = drv.mounted_rider || sheath.is_some_and(|(input, _)| input.mounted);
+    let special = (!mounted)
+        .then(|| select::current_special(&mv, drv.jump_arc))
+        .flatten();
+    let mount_body = drv.mount_body;
     let pending_recompute = drv.state_recompute.take();
     let kit_pin = drv
         .state_kit_pin

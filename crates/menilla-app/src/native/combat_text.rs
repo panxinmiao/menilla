@@ -183,9 +183,9 @@ impl CombatTextBindings {
                 engine,
                 receipt.target.guid,
                 &mut self.endpoints,
-                // Current actor publication has no attached mount/seat graph.
-                // A descriptor alone cannot elect the source MountChild slot29.
-                Endpoint::NamePoint { mounted: false },
+                Endpoint::NamePoint {
+                    mounted: world.client_actor_has_mount(receipt.target.guid),
+                },
                 &BTreeMap::new(),
             ) {
                 Ok(Some(frame)) => frame.attachment.w_axis.truncate(),
@@ -239,7 +239,9 @@ impl CombatTextBindings {
                 engine,
                 entity,
                 &mut self.endpoints,
-                Endpoint::NamePoint { mounted: false },
+                Endpoint::NamePoint {
+                    mounted: world.client_actor_entity_has_mount(entity),
+                },
                 &BTreeMap::new(),
             ) {
                 Ok(Some(frame)) => frame.attachment.w_axis.truncate(),
