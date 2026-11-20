@@ -11,7 +11,9 @@ use glam::{Vec3, Vec4};
 use myth::{
     assets::{AssetServer, AssetStorage, Prefab, PrefabNode, SharedPrefab},
     resources::{
-        material::{MaterialPublicationGate, MaterialSettings},
+        material::{
+            MaterialPublicationGate, MaterialSettings, SharedStorageMaterialBindingSnapshot,
+        },
         myth_material,
         texture::TextureSource,
         Attribute, BufferRef, ColorSpace, Geometry, GeometryHandle, Image, ImageDimension,
@@ -79,6 +81,11 @@ impl MaterialTrait for SourceTerrainMaterial {
     }
 }
 impl RenderableMaterialTrait for SourceTerrainMaterial {
+    fn supports_extracted_rendering(&self) -> bool {
+        // The tile owns its array texture handles and primary uniform. The
+        // per-view lighting binding refers to one read-only shared generation.
+        true
+    }
     fn supports_forward_opaque_depth(&self) -> bool {
         // Both passes compute coverage with terrain_surface.
         true
@@ -133,6 +140,12 @@ impl RenderableMaterialTrait for SourceTerrainMaterial {
     }
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
+    }
+    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
+        Some(SharedStorageMaterialBindingSnapshot::new(
+            self.base.canonical_binding_stamp()?,
+            [self.lights.frame.snapshot()],
+        ))
     }
 }
 
@@ -366,6 +379,9 @@ fn mip_major_bytes(source: &TerrainArray) -> Vec<u8> {
     }
     bytes
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_tests;
 
 #[cfg(test)]
 mod tests {
