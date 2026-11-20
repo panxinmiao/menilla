@@ -51,10 +51,10 @@
     "crates/menilla-app/src/native/cover.rs": "4bd90153acf83221525961527b8d4b8119038a92434e0e759b59bb6cafe2c783",
     "crates/menilla-app/src/native/objects.rs": "c05553cbee1495b62de3a5ef26379e76c13f2d318e03cdddf6de0e941d672708",
     "crates/menilla-app/src/native/camera.rs": "4131a863865f77997831bd877de5f88e26ed201553362b8d7e50e8cbd0396b13",
-    "crates/menilla-app/src/native/tests.rs": "a283469c2fdf59b80465a2cfd424f08d7b3bf9819dca458c272864603ab0d82a",
+    "crates/menilla-app/src/native/tests.rs": "03df479df464c8d5be27e0a40501aec41b5cd9c1a50490c07a7291f635277598",
     "crates/menilla-app/src/client/clock.rs": "7308129aaf0d8cc93d86bcdf7d67824707066b0cc836e49c4d273bd34b989aab",
     "crates/menilla-world/src/ui/mod.rs": "39558bfb5050f8743346eafdf7d7f1a41f76f29fa632d4c6fe99fd844841668c",
-    "crates/menilla-app/src/client/mod.rs": "32282ceceaba9a82540bfcc7a7ece365336687a3b6851c02aa6522887321b742",
+    "crates/menilla-app/src/client/mod.rs": "5130f09feae2f79723c98362b473ab5effeb5fc2bd5e21efa48b15871e86775c",
     "crates/menilla-app/src/client/tests.rs": "7779e41ee69bdbcbe223d9ed43bdf12c0edab86fe3ec51953e10f6fbbe3f42e9",
     "crates/menilla-app/src/client/host.rs": "d569df56c43ea953dff084b32efd34e19ac993257a9bbbc316feb9cd1c324e96",
     "crates/menilla-app/src/client/logout.rs": "1838cccbadeead26a7f6c3ca397f5b5c6d9762a92f27add3ee78c1187ef25e2e",
@@ -107,10 +107,10 @@
   ],
   "known_incomplete_source_contracts": [
     "Complete loading tips, progress and warm owners remain incomplete.",
-    "The taxi discovery uses its named kit and the no-money reply uses the character's VocalUISounds row. Floating-name bubble suppression, the optimistic local AFK mirror and some packet-place nameplate updates remain incomplete.",
+    "The taxi discovery uses its named kit and the no-money reply uses the character's VocalUISounds row. Floating names now yield to an actual visible speech bubble. The optimistic local AFK mirror and some packet-place nameplate updates remain incomplete.",
     "The full source worldport timer also has Cooldowns, Manager/per-map and Rolls legs. The core native leave/object/map path does not bind all of those gameplay owners.",
     "Complete target/selection/field-watch notice lanes, auras and spellbook/action/cast/cooldown owners, combat transaction feeds, inventory/equipment/bank/trade/vendor/loot interactions, quest/gossip/trainers/crafts, groups/raid/pets, and remaining map/minimap/social/chat presentation remain an owner-by-owner migration. Existing partial readers or packet writers do not imply whole-family completion.",
-    "Boat/lift timetables and canonical moving-deck collision use the pinned source transport clock. Special corpse approaches, drunk steering, full posture and body twist, mount terrain conform and visual footprint/splash, and browser movie playback remain incomplete.",
+    "Boat/lift timetables and canonical moving-deck collision use the pinned source transport clock. Mounted conform seats the rider on the same slope carrier. Drunk steering, full posture and body twist, visual footprint/splash and browser movie playback remain incomplete.",
     "Read-only installation access and guarded external state paths are implemented; installed MPQ payloads remain user-owned and are never bundled. No real account credentials or external login/world server were used for the recorded channel fixture."
   ],
   "validation": {

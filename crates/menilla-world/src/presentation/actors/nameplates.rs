@@ -4,6 +4,13 @@ use crate::WorldView;
 use myth::{assets::AssetServer, prelude::*, scene::Frustum};
 
 impl WorldView {
+    /// Static Stand box at the displayed scale, latched per chat line.
+    pub fn client_chat_bubble_height(&self, guid: u64) -> Option<f32> {
+        let actor = self.client_actors.actors.get(&guid)?;
+        let bounds = self.client_actor_model(guid)?.authored_bounds?;
+        Some(bounds.stand_box_z * actor.scale.sample())
+    }
+
     /// Called after a submitted main view. The result identifies the current
     /// allocation's actual loaded body, with a visible mesh in that frustum.
     pub fn client_nameplate_drawn_body(

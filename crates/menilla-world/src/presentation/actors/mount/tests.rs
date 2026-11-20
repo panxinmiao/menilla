@@ -62,6 +62,87 @@ fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
     engine.readback_pixels().unwrap()
 }
 
+fn check_installed_slope(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    rider: ActorInput<'_>,
+    entity: NodeHandle,
+    horse: NodeHandle,
+    seat: NodeHandle,
+) {
+    let mount = view.client_actors.actors[&rider.guid]
+        .mount
+        .visual
+        .as_ref()
+        .unwrap();
+    assert_eq!(
+        mount
+            .source
+            .decoded
+            .source_info
+            .as_ref()
+            .unwrap()
+            .terrain_tilt,
+        1
+    );
+    let carrier = mount.conform.as_ref().unwrap().carrier();
+    let query = view.rooms.ground_query().unwrap();
+    let probe = menilla_assets::wow_to_myth(view.options.anchor_wow) + 20. * Vec3::Y;
+    let (sample, ground) = (-12..=12)
+        .flat_map(|z| (-12..=12).map(move |x| probe + Vec3::new(4. * x as f32, 0., 4. * z as f32)))
+        .find_map(|at| {
+            let hit = query.cast_decal_hit(at, 50.)?;
+            (0.4..=0.98).contains(&hit.normal.y).then_some((at, hit))
+        })
+        .expect("actual Elwynn terrain around the probe includes a walkable slope");
+    let n = ground.normal;
+    let yaw = n.x.atan2(n.z);
+    let feet = Vec3::new(sample.x, ground.height + 0.05, sample.z);
+    let rider_on_slope = ActorInput {
+        position_wow: menilla_assets::myth_to_wow(feet),
+        orientation: yaw,
+        ..rider
+    };
+    view.update_client_actor_pose(engine, rider_on_slope)
+        .unwrap();
+    // A parked host retains the rendered stance. Its first awake step seeds
+    // at the real slope instead of interpolating in from the earlier air pose.
+    view.client_actors
+        .actors
+        .get_mut(&rider.guid)
+        .unwrap()
+        .lod
+        .parked = true;
+    tick(view, engine, rider_on_slope, MovementState::default());
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert!(
+        scene
+            .node(carrier)
+            .unwrap()
+            .transform
+            .rotation
+            .angle_between(Quat::IDENTITY)
+            < 1e-4
+    );
+    view.client_actors
+        .actors
+        .get_mut(&rider.guid)
+        .unwrap()
+        .lod
+        .parked = false;
+    tick(view, engine, rider_on_slope, MovementState::default());
+    let scene = engine.scene_manager.active_scene().unwrap();
+    let up_in_yaw_frame = Quat::from_rotation_y(yaw).inverse() * n;
+    let expected = Quat::from_rotation_x(up_in_yaw_frame.z.atan2(up_in_yaw_frame.y));
+    let rotation = |node| scene.node(node).unwrap().transform.rotation;
+    assert!(rotation(carrier).angle_between(expected) < 1e-3);
+    assert!(rotation(carrier).angle_between(Quat::IDENTITY) > 0.1);
+    assert!(rotation(entity).abs_diff_eq(Quat::from_rotation_y(yaw), 1e-5));
+    assert!(rotation(horse).angle_between(Quat::IDENTITY) < 1e-4);
+    let ancestors = std::iter::successors(Some(seat), |&node| scene.node(node)?.parent());
+    assert!(ancestors.into_iter().any(|node| node == carrier));
+}
+
 #[test]
 #[ignore = "requires installed read-only WoW MPQs and a headless GPU"]
 fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body() {
@@ -344,6 +425,8 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
             .count(),
         1
     );
+
+    check_installed_slope(&mut view, &mut engine, mounted, entity, horse, seat);
 
     let mut dismounted_fields = mounted_fields.clone();
     dismounted_fields.merge(ObjectFields::from_pairs(&[(FIELD_UNIT_MOUNTDISPLAYID, 0)]));

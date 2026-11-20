@@ -25,6 +25,15 @@ fn observe_socket_send(opcode: u16, _body: &[u8]) {
         .or_default() += 1;
 }
 
+pub(crate) fn observe_live_sends() {
+    SENT.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    benilla_protocol::observe_sends(observe_socket_send);
+}
+
+pub(crate) fn count_live_sends(opcode: u16) -> u64 {
+    SENT.lock().unwrap_or_else(|e| e.into_inner()).get(&opcode).copied().unwrap_or(0)
+}
+
 fn wire_counts() -> BTreeMap<String, u64> {
     let sent = SENT.lock().unwrap_or_else(|e| e.into_inner());
     [
@@ -703,65 +712,38 @@ fn private_string<'a>(identity: &'a Value, key: &str) -> Result<&'a str> {
         .context("private identity field missing")
 }
 
-#[test]
-#[ignore = "requires real local cloned server, installed MPQs and MENILLA_LIVE_IDENTITY; changes only its disposable fixture"]
-fn installed_live_local_service_workflow() {
-    let identity_path = PathBuf::from(
-        std::env::var_os("MENILLA_LIVE_IDENTITY")
-            .expect("MENILLA_LIVE_IDENTITY is required; missing environment is not a pass"),
-    );
-    let base = identity_path
-        .parent()
-        .and_then(Path::parent)
-        .expect("identity must be in the clone private directory");
-    let profile = base.join("client-profile");
-    let identity: Value =
-        serde_json::from_slice(&fs::read(&identity_path).expect("read private clone identity"))
-            .expect("private identity JSON");
-    let declaration = fs::read_to_string(profile.join(".probe-identity"))
-        .expect("profile must declare its dedicated identity");
-    let declared = policy::DeclaredIdentity::parse(&declaration)
-        .expect("profile identity declaration is incomplete");
-    let user = private_string(&identity, "username").expect("private username missing");
-    let password = private_string(&identity, "password").expect("private password missing");
-    let character = private_string(&identity, "character")
-        .expect("private character missing")
-        .to_owned();
-    assert!(
-        declared.user == user && declared.character == character,
+/// The existing P8 fixture identity may only dial its own loopback realm.
+/// Give a rendered smoke run a fresh profile without copying credentials into it.
+pub(crate) fn isolated_live_client_options(
+    identity_path: &Path,
+    data: PathBuf,
+    profile: PathBuf,
+    size: (u32, u32),
+) -> Result<(NativeSessionOptions, String, u64)> {
+    let identity: Value = serde_json::from_slice(&fs::read(identity_path).context("read private clone identity")?)
+        .context("private identity JSON")?;
+    let base = identity_path.parent().and_then(Path::parent).context("clone private directory")?;
+    let declaration = fs::read_to_string(base.join("client-profile/.probe-identity"))
+        .context("dedicated clone identity declaration")?;
+    let declared = policy::DeclaredIdentity::parse(&declaration).context("incomplete identity declaration")?;
+    let user = private_string(&identity, "username")?;
+    let password = private_string(&identity, "password")?;
+    let character = private_string(&identity, "character")?.to_owned();
+    ensure!(
+        declared.user == user
+            && declared.character == character
+            && declaration.lines().any(|line| line.strip_prefix("WOW_PASS=") == Some(password)),
         "profile/private identity mismatch"
     );
-    assert!(
-        declaration
-            .lines()
-            .any(|line| line.strip_prefix("WOW_PASS=") == Some(password)),
-        "profile/private secret mismatch"
-    );
-    assert!(
+    ensure!(
         identity["auth_host"] == "127.0.0.1"
             && identity["auth_port"] == 37241
             && identity["world_port"] == 8087,
         "fixture must use only isolated loopback endpoints"
     );
-    let fixture: Value = serde_json::from_slice(
-        &fs::read(base.join("state/fixture.json")).expect("fixture metadata missing"),
-    )
-    .expect("fixture metadata JSON");
-    let expected_guid = identity["character_guid"]
-        .as_u64()
-        .expect("fixture character GUID missing");
-    assert!(
-        expected_guid == 17 && fixture["character_guid"] == expected_guid,
-        "unexpected disposable character"
-    );
-    let vendor = fixture["npc"]["protocol_guid"]
-        .as_u64()
-        .expect("actual vendor metadata missing");
-    let data = PathBuf::from(
-        std::env::var_os("MYTH_WOW_DATA")
-            .expect("MYTH_WOW_DATA must name read-only installed MPQs"),
-    );
-    let mut options = NativeSessionOptions::new(data, (1024, 768));
+    let expected_guid = identity["character_guid"].as_u64().context("fixture character GUID missing")?;
+    ensure!(expected_guid == 17, "unexpected disposable character");
+    let mut options = NativeSessionOptions::new(data, size);
     options.state_home = Some(profile);
     options.environment = Environment {
         credentials: Some(policy::Credentials {
@@ -778,8 +760,36 @@ fn installed_live_local_service_workflow() {
     for notice in GlueNotice::ALL {
         options.cvars.insert(notice.cvar().into(), "1".into());
     }
-    SENT.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    benilla_protocol::observe_sends(observe_socket_send);
+    Ok((options, character, expected_guid))
+}
+
+#[test]
+#[ignore = "requires real local cloned server, installed MPQs and MENILLA_LIVE_IDENTITY; changes only its disposable fixture"]
+fn installed_live_local_service_workflow() {
+    let identity_path = PathBuf::from(
+        std::env::var_os("MENILLA_LIVE_IDENTITY")
+            .expect("MENILLA_LIVE_IDENTITY is required; missing environment is not a pass"),
+    );
+    let base = identity_path
+        .parent()
+        .and_then(Path::parent)
+        .expect("identity must be in the clone private directory");
+    let profile = base.join("client-profile");
+    let fixture: Value = serde_json::from_slice(
+        &fs::read(base.join("state/fixture.json")).expect("fixture metadata missing"),
+    )
+    .expect("fixture metadata JSON");
+    let vendor = fixture["npc"]["protocol_guid"]
+        .as_u64()
+        .expect("actual vendor metadata missing");
+    let data = PathBuf::from(
+        std::env::var_os("MYTH_WOW_DATA")
+            .expect("MYTH_WOW_DATA must name read-only installed MPQs"),
+    );
+    let (options, character, expected_guid) =
+        isolated_live_client_options(&identity_path, data, profile, (1024, 768)).expect("isolated clone identity");
+    assert_eq!(fixture["character_guid"], expected_guid, "unexpected disposable character");
+    observe_live_sends();
     let session =
         NativeSession::connect(options).expect("create actual socket-backed native session");
     let now = Instant::now();

@@ -1092,7 +1092,7 @@ impl WorldView {
         self.update_phase_times[2] = phase.elapsed();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let actor_lod_started = Instant::now();
-        self.update_client_actor_lod(engine)?;
+        self.update_client_actor_lod(engine, dt)?;
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
             self.diagnostic_update_phase_times[2] = actor_lod_started.elapsed();

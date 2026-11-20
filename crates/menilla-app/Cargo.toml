@@ -20,7 +20,7 @@ workspace = true
 test-support = ["menilla-assets/test-support", "menilla-world/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
-native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys"]
+native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys", "dep:regex", "dep:fancy-regex"]
 rdg-profile = ["myth/rdg_bench_support", "menilla-world/rdg-profile"]
 frame_timeline = ["menilla-world/frame_timeline"]
 parallel-scene = ["menilla-world/parallel-scene"]
@@ -52,8 +52,10 @@ menilla-session = { path = "../menilla-session", optional = true }
 menilla-movement = { path = "../menilla-movement", optional = true }
 benilla-protocol = { path = "../benilla-protocol", optional = true }
 crossbeam-channel = { version = "0.5", optional = true }
+fancy-regex = { version = "0.18", default-features = false, features = ["std", "unicode", "perf"], optional = true }
 md-5 = { version = "0.10.6", optional = true }
 rand = { version = "0.8", optional = true }
+regex = { version = "1", optional = true }
 toml = { version = "0.8", optional = true }
 
 # Typed Windows CCD ABI; version already locked by the existing dependency graph.

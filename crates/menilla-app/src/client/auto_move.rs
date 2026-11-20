@@ -247,6 +247,8 @@ impl ClientHost {
                         && squared_distance(me, o).is_some_and(|d| d.is_nan() || d <= 30.864)
                 }
                 ApproachVerb::Loot => {
+                    // 0x60fa41 looks up Unit/Player only. A separate corpse
+                    // object can be walked to but its mode-6 replay sends nothing.
                     let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g))
                     else {
                         return;
@@ -262,6 +264,7 @@ impl ClientHost {
                             || squared_distance(me, o).is_some_and(|d| d <= reach * reach))
                 }
                 ApproachVerb::Use => true,
+                ApproachVerb::Skin => true,
             }
         };
         if !ready {
@@ -269,13 +272,33 @@ impl ClientHost {
         }
         match verb {
             ApproachVerb::Talk => self.talk_ladder_here(script, target),
-            ApproachVerb::Loot => self.send_unit_loot_here(target),
+            ApproachVerb::Loot => self.send_loot_here(target),
             ApproachVerb::Use => self.use_gameobject_here(script, target, true),
+            ApproachVerb::Skin => {
+                let spell = {
+                    let s = self.shared.borrow();
+                    let learned = &s.action_state.learned;
+                    let kind = s
+                        .objects
+                        .object(target.guid)
+                        .and_then(|o| o.fields.created_as());
+                    use benilla_protocol::messages::ObjectType;
+                    match kind {
+                        Some(ObjectType::Corpse | ObjectType::Player) => learned.skin_player_corpse,
+                        Some(ObjectType::Unit) => learned.skinning,
+                        _ => None,
+                    }
+                };
+                if let Some(spell) = spell {
+                    // Arrival uses the VM to run the cast but has no auto-loot store.
+                    self.body_cast_here(script, spell, target, true);
+                }
+            }
         }
         script.signal_point(self);
     }
 
-    pub(super) fn send_unit_loot_here(&mut self, object: ObjectRef) {
+    pub(super) fn send_loot_here(&mut self, object: ObjectRef) {
         let mut s = self.shared.borrow_mut();
         if s.objects
             .object(object.guid)
@@ -292,7 +315,7 @@ impl ClientHost {
     }
 }
 
-fn squared_distance(
+pub(super) fn squared_distance(
     a: &menilla_session::world::ObjectRecord,
     b: &menilla_session::world::ObjectRecord,
 ) -> Option<f32> {
@@ -303,7 +326,7 @@ fn squared_distance(
     )
 }
 
-fn can_auto_interact(s: &SharedState) -> bool {
+pub(super) fn can_auto_interact(s: &SharedState) -> bool {
     s.cvars.flag("AutoInteract").unwrap_or(false)
         && !s.objects.control_lost
         && s.objects.active_player().is_some_and(|player| {

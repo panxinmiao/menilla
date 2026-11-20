@@ -42,24 +42,37 @@ impl TerrainConform {
         self.carrier
     }
     pub fn detach(self, scene: &mut Scene, root: NodeHandle) {
-        let children = scene
-            .node(self.carrier)
-            .map_or_else(Vec::new, |node| node.children().to_vec());
+        let Some(carrier) = scene.node(self.carrier) else {
+            return;
+        };
+        let parent = carrier.parent().unwrap_or(root);
+        let children = carrier.children().to_vec();
         for bone in children {
-            scene.attach(bone, root);
+            scene.attach(bone, parent);
         }
         scene.remove_node(self.carrier);
     }
     /// Root bones alone move under the carrier; root yaw, collider and Core
     /// state retain their host. Source actors have a structural model root.
     pub fn attach(scene: &mut Scene, root: NodeHandle, mode: u8) -> Result<Self> {
-        let bones = scene
+        let rig = scene
             .animation_mixers
             .get(root)
             .context("conform actor rig missing")?
-            .rig()
+            .rig();
+        // The imported mixer's binding also lists named mesh and structural
+        // nodes, including the virtual prefab root. Only real M2 joints tilt.
+        let bones: Vec<_> = rig
             .bones
-            .clone();
+            .iter()
+            .copied()
+            .filter(|&node| {
+                scene
+                    .name(node)
+                    .and_then(|name| name.strip_prefix("m2_bone_"))
+                    .is_some_and(|index| index.parse::<usize>().is_ok())
+            })
+            .collect();
         let top: Vec<_> = bones
             .iter()
             .copied()
@@ -70,15 +83,18 @@ impl TerrainConform {
                     .is_none_or(|parent| !bones.contains(&parent))
             })
             .collect();
-        ensure!(!top.is_empty(), "conform actor has no root bones");
+        let parent = top
+            .first()
+            .and_then(|&bone| scene.node(bone)?.parent())
+            .context("conform actor has no attached root bones")?;
         ensure!(
             top.iter()
-                .all(|&bone| scene.node(bone).and_then(|node| node.parent()) == Some(root)),
-            "conform root bone has a non-unit structural parent"
+                .all(|&bone| scene.node(bone).and_then(|node| node.parent()) == Some(parent)),
+            "conform root bones have different structural parents"
         );
         let carrier = scene.add_node(Node::new());
         scene.set_name(carrier, "source_terrain_conform");
-        scene.attach(carrier, root);
+        scene.attach(carrier, parent);
         for bone in top {
             scene.attach(bone, carrier);
         }

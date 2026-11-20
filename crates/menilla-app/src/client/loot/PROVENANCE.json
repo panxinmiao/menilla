@@ -27,15 +27,15 @@
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/loot.rs": "b9ceb1708ce878468468058e20255bf0101ab81f9be97400b770699a226a98c5",
-    "crates/menilla-app/src/client/loot_host.rs": "94c2705897329486831f6a4c51a3a291b704d9ee55b128cc94809fea793d5354",
+    "crates/menilla-app/src/client/loot_host.rs": "40945acfc38b427821bb133300c25144d2fcb5caa974abf43256db8bc54a7fc6",
     "crates/menilla-app/src/client/loot/calls.rs": "f5dcac91b9c193834734daf73d1e9ea5199f67f7d8e733e591a819924bf1082e",
-    "crates/menilla-app/src/client/loot/interaction.rs": "31964f8c06f1c718995dfd7b104fe85ba99ac22d19b6566506eb50838a6cbdfd",
+    "crates/menilla-app/src/client/loot/interaction.rs": "54ecf961a1427c9ef1b5669fb54058fdc40f4fb1b7bc60a5741256e8112549c4",
     "crates/menilla-app/src/client/loot/live.rs": "c99d9a7247e299718932c1d88cf268293edc9e93188e62dedc335679dba5e2a0",
     "crates/menilla-app/src/client/loot/push.rs": "5232bd9bf2b447c251ec6338f38ca753b36c345852f7deace12ab90079847465",
     "crates/menilla-app/src/client/loot/tests.rs": "613bb7f69cdd4dfd351078299d41e3e11fbd071c6cd049361ea3590af77f06be",
     "crates/menilla-app/src/client/selection_host.rs": "ae2b127d302805068982ba266152f4a658626756a780ffc20efcd63cbb25f73d",
-    "crates/menilla-app/src/client/selection_click.rs": "8d79c2f9cc1331ab0370fd7fda0814d4defeb9773c77d9afb97f9b81c2e7966e",
-    "crates/menilla-app/src/client/world_input.rs": "0fada08d4ce6bb45c088003963cd6ec690b058aa443b1dd866dbde52da8c2680",
+    "crates/menilla-app/src/client/selection_click.rs": "68f1f096bab4c19cf3cffb86f1e01111be25f4127561824ad92164c2ad8e24dd",
+    "crates/menilla-app/src/client/world_input.rs": "8d51377ad9821f87e7ca55d71a0757f7d2be61f151a13b6af5a5c527064e5c9b",
     "crates/menilla-app/src/client/aura_host.rs": "c114978ca327ec13664ea63d5dc168c4719e70fe4a922805bc4f2416ab944f32",
     "crates/menilla-app/src/client/combat_presentation.rs": "3d79d460d782134e65e5e42d9ae64ab6d8291691446ebc692e34f6ce45204081",
     "crates/menilla-assets/src/source_creature_animation/driver.rs": "9ee36f48217ccb666dff53652341f783a006d1ae5f31687d9b5486c5f56cc1ab",
@@ -78,12 +78,22 @@
   },
   "remaining_boundaries": [
     "P8 now supplies the actual GameObject template/WDB, source strategy/highlight/lock/opener/key routing and NPC basic service ladder; see ../gameobjects/PROVENANCE.json. Special local GO windows, full GO transient animation, CTM and service windows retain their listed boundaries.",
-    "Corpse-object (EntityKind::Corpse) allocation/insignia dispatch, skinning learned-spell interaction, Click-to-Move approach/face/follow handoff, and ground/sky walks remain typed. No invented distance, walk result or Loot success substitutes for these owners.",
+    "Stock 1.12.1 does not learn the corpse insignia latching spell. The corpse click reads that latch like the pinned dispatcher. General spell-cursor corpse binding is separate.",
     "NPC quest-status/latch/tutorial/service ladder beyond the unconditional highest-priority GOSSIP send, response windows, merchant cursor sell and gestures/greetings remain typed. An arbitrary friendly object is never treated as an interactable NPC.",
     "Pickup display-based audio and optional chat file tee are separate actual consumers. Stock UI money/loot events already fire once; ChatFileTee must never replay them.",
     "Full group loot roll dialogs/votes and other item-text/mail/vendor/trainer/quest windows are separate owner nodes. Received row types and master-loot list/give behavior here do not establish those windows.",
     "Historical engine kernel provenance remains at its original revision except the explicit631 LootKneel input/phase change tracked here. Mounted routing and other pre-existing animation capability limits are retained."
   ],
+  "body_interaction": {
+    "sources": [
+      "crates/benilla-app/src/target/click.rs",
+      "crates/benilla-app/src/player/approach.rs",
+      "crates/benilla-app/src/ui_action/drain.rs"
+    ],
+    "corpse": "Actual corpse clicks retain the press allocation, preserve selection and apply SetAutoLoot before checking the held loot target. The explicit corpse reach is 5 yards. The mode-6 arrival remains unit-only as in the pinned dispatcher.",
+    "skin": "The registered Skinning spell enters the actual cast ladder with the clicked allocation and ordinary requirements. Mode 9 walks to 90 percent of melee reach. Arrival uses the current learned spell with no extra auto-loot store.",
+    "fixture": "Checks direct corpse loot, stale click refusal, the learned Skinning spell at arrival after ClearTarget, and the retained auto-loot byte."
+  },
   "p8_gameobjects_delta": {
     "source": "crates/menilla-app/src/client/gameobjects/PROVENANCE.json",
     "scope": "Actual template/strategy GO admission, canonical object press allocation/cursor and source ordinary use/lock/key plus basic NPC service routing; P7 corpse law retained.",

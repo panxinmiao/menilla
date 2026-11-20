@@ -14,7 +14,7 @@ pub(crate) struct ClickPick {
     pub(crate) attack_fork: bool,
     pub(crate) unit: Option<ObjectRef>,
     pub(crate) unit_distance: f32,
-    pub(crate) corpse: Option<u64>,
+    pub(crate) corpse: Option<ObjectRef>,
     pub(crate) refused: bool,
     pub(crate) object: Option<u64>,
     pub(crate) object_ref: Option<ObjectRef>,
@@ -414,7 +414,7 @@ impl ClientHost {
                 // The unit binder is real. Corpse, GO and terrain binders
                 // remain their own source capabilities, with their actual pick.
                 self.click_boundary(ClickBoundary::SpellCursor {
-                    guid: pick.corpse.or(pick.object),
+                    guid: pick.corpse.map(|corpse| corpse.guid).or(pick.object),
                     world_point: pick.world_point,
                 });
             }

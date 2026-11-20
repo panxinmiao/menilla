@@ -18,6 +18,7 @@ mod casting_inventory;
 mod catalogs;
 mod character_stats;
 mod chat;
+pub(crate) mod chat_bubbles;
 pub mod clock;
 mod combat;
 pub(crate) mod combat_fx_input;
@@ -51,7 +52,7 @@ mod item_use_host;
 #[cfg(test)]
 mod item_use_integration_tests;
 #[cfg(test)]
-mod live_service_tests;
+pub(crate) mod live_service_tests;
 mod locomotion;
 mod logout;
 mod loot;
@@ -279,6 +280,7 @@ pub struct NativeSession {
     worldports: Vec<control::WorldDestination>,
     transfer: Option<(u32, Option<u32>)>,
     chat_reader: Rc<RefCell<chat::Reader>>,
+    chat_bubble_inbox: chat_bubbles::Inbox,
     account_data: Rc<RefCell<account_data::AccountData>>,
     account_files: Rc<RefCell<account_data::FileStore>>,
     binding_readers: Rc<RefCell<account_data::BindingReaders>>,
@@ -326,6 +328,7 @@ impl NativeSession {
         )?;
         let mut chain = Chain::open(&options.data).context("open read-only client archives")?;
         let catalogs = Rc::new(ClientCatalogs::load(&mut chain)?);
+        let chat_bubble_inbox = chat_bubbles::Inbox::load(&mut chain);
         let mut cvars = cvars::Cvars::for_locale(chain.locale().index());
         if options.realmlist.pinned_by_env() {
             cvars.own_for_session(realmlist::CVAR_REALMLIST, Some(options.realmlist.address()));
@@ -463,6 +466,7 @@ impl NativeSession {
             worldports: Vec::new(),
             transfer: None,
             chat_reader: Default::default(),
+            chat_bubble_inbox,
             account_data,
             account_files,
             binding_readers: Default::default(),
@@ -948,6 +952,7 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) -> Result<()> {
         self.interface_covered = true;
+        self.chat_bubble_inbox.clear();
         self.death_world_load(destination.map_id);
         self.discard_portrait_updates();
         // Source LeaveWorldUI's cinematic sweep tail always calls the device
@@ -1058,6 +1063,7 @@ impl NativeSession {
 
     fn end_world(&mut self, output: &mut SessionFrame) {
         self.discard_portrait_updates();
+        self.chat_bubble_inbox.clear();
         self.worldports.clear();
         self.transfer = None;
         self.controller().borrow_mut().reset();
@@ -1712,6 +1718,7 @@ impl NativeSession {
                 names.apply_event(event, objects)
             };
             let name_handled = name_debts.is_some() || self.floating_name_guild_event(event);
+            self.observe_chat_bubble(event);
             for debt in name_debts.into_iter().flatten() {
                 if debt.is_notice() {
                     self.name_lane

@@ -19,7 +19,7 @@
     "crates/benilla-app/src/bindings/script_input.rs": "b61107a87f6ff5da7c746e7e0431d8297e5e01efd8b83ddd5cc5ae56fc3ffbc7"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/world/motion/control.rs": "01e5ba5e2501e0a1d8ccb2c7c2b57c713fcd79cd6c1c1b8e7dda605173c2d83d",
+    "crates/menilla-app/src/client/world/motion/control.rs": "b6b44c965220a53dff0e4a2eefa89f536cf3cb5c485a5328e75dc47fb994c314",
     "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a"
   },
   "ownership_and_order": [
@@ -38,10 +38,10 @@
   ],
   "remaining_owners": [
     "Unresolved transport still blocks acknowledgement and destination demand.",
-    "Native follow and ordinary click approaches use the live target allocation and physical mover. Special corpse interactions, drunk steering, complete posture and mount semantics, display-facing filters and body twist still have separate migration work.",
+    "Native follow and click approaches use the live target allocation and physical mover. Approaches paid at the stop hold the owed operation until the mover's source movement word clears. Drunk steering, complete posture and mount semantics, display-facing filters and body twist still have separate migration work.",
     "CancelForInput, AbortCast, AFK, loot, precast and other ControlEffect consumers require their actual subsystem owners. Callers must retain explicit unbound reporting for effects they cannot apply; the mover does not claim success for missing owners.",
     "OS mouse capture and camera handoff use the native owner. Only actual world-owned RMB motion or a both-button rise should supply facing/pitch; an LMB orbit or an idle pointer must not overwrite another facing writer.",
-    "Local channel/physics tests do not replace an actual encrypted server movement, worldport, fear, charge, taxi or possession acceptance run."
+    "The isolated VMaNGOS rendered smoke verifies real walking writes and the saved server position. Live worldport, fear, charge, taxi and possession retain their own acceptance scopes."
   ],
   "validation": {
     "cpu_selector": "client::world::motion::control::tests",

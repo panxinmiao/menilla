@@ -5,6 +5,8 @@ use menilla_session::{CharRequest, ParkRequest};
 
 #[path = "tests/loading.rs"]
 mod loading_probe;
+#[path = "tests/live_realm.rs"]
+mod live_realm_probe;
 #[path = "tests/morph.rs"]
 mod morph_probe;
 #[path = "tests/streaming.rs"]

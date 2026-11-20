@@ -207,6 +207,7 @@ impl FloatingNames {
         covered: bool,
         self_faded: bool,
         time: f64,
+        bubble_is_live: impl Fn(u64) -> bool,
     ) -> Result<()> {
         self.pass.vertices.clear();
         self.presented.clear();
@@ -257,7 +258,8 @@ impl FloatingNames {
             options,
             self_faded,
             |guid, allocation| {
-                !ui.shows_nameplate(guid)
+                !bubble_is_live(guid)
+                    && !ui.shows_nameplate(guid)
                     && world
                         .client_nameplate_drawn_body(engine, guid, allocation, &frustum)
                         .is_some()

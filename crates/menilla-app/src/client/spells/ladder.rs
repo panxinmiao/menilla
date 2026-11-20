@@ -2,6 +2,7 @@
 //! Each stage returns to the real Lua host before the next stage re-reads state.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::super::actions::Spells;
+use super::super::selection::ObjectRef;
 use super::*;
 use benilla_formats::{RangeUnit, SpellDisplay};
 use benilla_protocol::messages::{HeldTargets, UseItemTarget};
@@ -37,7 +38,7 @@ pub(crate) struct CastContext<'a> {
 pub(crate) struct Attempt {
     pub spell_id: u32,
     pub commit: CastCommit,
-    pub object: Option<u64>,
+    bound: Option<BoundCandidate>,
     pub now: Instant,
     pub on_self: bool,
     pub attack_guid: Option<u64>,
@@ -45,6 +46,11 @@ pub(crate) struct Attempt {
     pub fill: u32,
     pub word: u16,
     pub initial: Target,
+}
+#[derive(Clone, Copy, Debug)]
+enum BoundCandidate {
+    GameObject(u64),
+    Body(ObjectRef),
 }
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum CastStage {
@@ -116,6 +122,13 @@ impl CastContext<'_> {
         self.spells.and_then(|s| s.catalog.get(id))
     }
     fn selected(&self, a: Attempt) -> Option<u64> {
+        if let Some(BoundCandidate::Body(body)) = a.bound {
+            return self
+                .objects
+                .object(body.guid)
+                .filter(|record| record.allocation == body.allocation)
+                .map(|_| body.guid);
+        }
         if a.on_self {
             self.caster.guid
         } else {
@@ -134,11 +147,18 @@ impl CastContext<'_> {
     ) -> Target {
         let arm = self.def(a.spell_id);
         let def = self.def(record);
-        let object = a.object.or(match a.commit {
+        let object = match a.bound {
+            Some(BoundCandidate::GameObject(guid)) => Some(guid),
+            _ => None,
+        }
+        .or(match a.commit {
             CastCommit::Item { on_object, .. } => on_object,
             _ => None,
         });
         let selected = self.selected(a).filter(|_| candidate && object.is_none());
+        if candidate && selected.is_none() && matches!(a.bound, Some(BoundCandidate::Body(_))) {
+            return Target::Refused(0x09);
+        }
         if let Some(guid) = object {
             if candidate && binds && (own_word || word & 0x4800 != 0) {
                 return Target::Object(guid);
@@ -203,7 +223,11 @@ impl CastContext<'_> {
                 }
             }
         };
-        if let Some(g) = selected.filter(|_| held && binds) {
+        if let Some(g) = selected.filter(|&guid| {
+            held && binds
+                && (!matches!(a.bound, Some(BoundCandidate::Body(_)))
+                    || self.objects.object(guid).is_some_and(|record| record.is_unit()))
+        }) {
             if let Some(rest) = (self.unit_bind)(def, word, g) {
                 return bound(g, rest);
             }
@@ -301,14 +325,28 @@ impl SpellState {
         commands: &Sender<ClientCommand>,
         now: Instant,
     ) -> Option<CastStage> {
-        self.start_bound_attempt(id, CastCommit::Spell, false, Some(guid), ctx, commands, now)
+        self.start_bound_attempt(
+            id, CastCommit::Spell, false, Some(BoundCandidate::GameObject(guid)), ctx, commands, now,
+        )
+    }
+    pub(crate) fn start_body_attempt(
+        &mut self,
+        id: u32,
+        body: ObjectRef,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        self.start_bound_attempt(
+            id, CastCommit::Spell, false, Some(BoundCandidate::Body(body)), ctx, commands, now,
+        )
     }
     fn start_bound_attempt(
         &mut self,
         id: u32,
         commit: CastCommit,
         on_self: bool,
-        object: Option<u64>,
+        bound: Option<BoundCandidate>,
         ctx: &CastContext<'_>,
         commands: &Sender<ClientCommand>,
         now: Instant,
@@ -374,30 +412,20 @@ impl SpellState {
                 ));
             }
         }
-        let a = Attempt {
+        let mut a = Attempt {
             spell_id: id,
             commit,
-            object,
+            bound,
             now,
             on_self,
-            attack_guid: ctx.selected(Attempt {
-                spell_id: id,
-                commit,
-                object,
-                now,
-                on_self,
-                attack_guid: None,
-                control_lost: ctx.objects.control_lost,
-                fill: 0,
-                word: 0,
-                initial: Target::Implicit,
-            }),
+            attack_guid: None,
             control_lost: ctx.objects.control_lost,
             fill: 0,
             word: def.map_or(0, targeting::cast_target_mask),
             initial: Target::Implicit,
         };
-        if object.is_none()
+        a.attack_guid = ctx.selected(a);
+        if !matches!(bound, Some(BoundCandidate::GameObject(_)))
             && matches!(commit, CastCommit::Spell)
             && def.is_some_and(|d| d.initiates_combat())
             && !ctx.engaged

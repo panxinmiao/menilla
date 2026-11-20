@@ -183,6 +183,7 @@ pub struct SelfController {
     inside_trigger: area_trigger::InsideTrigger,
     inputs: Inputs,
     auto_move: Option<AutoMove>,
+    approach_arrival: Option<(ObjectRef, ApproachVerb)>,
     auto_forward: bool,
     look: look::LookSession,
     pub wire: WireState,
@@ -1978,12 +1979,19 @@ impl SelfController {
         }
         out.committed = objects.commit_controlled(guid, pose, state);
         if out.committed {
-            if let Some((target, verb)) = auto_arrival {
-                out.effects.push(ControlEffect::ApproachArrived {
-                    guid: target.guid,
-                    allocation: target.allocation,
-                    verb,
-                });
+            if auto_arrival.is_some() {
+                self.approach_arrival = auto_arrival;
+            }
+            // 0x60fa20 waits for the committed mover's stop. The pinned
+            // host also drains on the first frame with none of these bits.
+            if self.spell_move_flags(objects) & 0x20ff == 0 {
+                if let Some((target, verb)) = self.approach_arrival.take() {
+                    out.effects.push(ControlEffect::ApproachArrived {
+                        guid: target.guid,
+                        allocation: target.allocation,
+                        verb,
+                    });
+                }
             }
         }
         if out.committed && self.ride != rider {

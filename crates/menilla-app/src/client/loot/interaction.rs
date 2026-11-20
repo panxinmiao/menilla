@@ -1,13 +1,31 @@
 //! Source right-unit dispatcher over the latched canonical allocation.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::super::{
-    control::{ApproachVerb, TALK_STOP},
+    auto_move::{can_auto_interact, squared_distance},
+    control::{ApproachVerb, RANGE_STOP_FRACTION, TALK_STOP},
     host::{self, SharedState},
-    selection::{self, host::Signalled},
+    selection::{self, host::Signalled, ObjectRef},
     selection_click::{ClickBoundary, ClickPick},
     ClientCatalogs, ClientHost, HostAction,
 };
 use super::*;
+use benilla_protocol::messages::ObjectType;
+use menilla_session::world::ObjectRecord;
+
+#[cfg(test)]
+#[path = "interaction_tests.rs"]
+mod tests;
+
+const CORPSE_REACH: f32 = 5.;
+const SKINNABLE: u32 = 0x0400_0000;
+
+fn body_reach(player: &ObjectRecord, body: &ObjectRecord) -> f32 {
+    if body.is_unit() {
+        (player.fields.unit_combat_reach() + body.fields.unit_combat_reach() + 1.333_33).max(5.)
+    } else {
+        CORPSE_REACH
+    }
+}
 
 pub(crate) fn attack_fork(s: &SharedState, catalogs: &ClientCatalogs, guid: u64) -> bool {
     let Some(o) = s.objects.object(guid).filter(|r| r.is_unit()) else {
@@ -30,6 +48,123 @@ impl ClientHost {
                 operation,
             }));
     }
+    fn right_corpse_pick(&mut self, script: &mut UiScript, corpse: ObjectRef, may_cast: bool) {
+        let (mounted, lootable, skin) = {
+            let s = self.shared.borrow();
+            let Some(body) = s.objects.object(corpse.guid).filter(|body| {
+                body.allocation == corpse.allocation
+                    && body.fields.created_as() == Some(ObjectType::Corpse)
+            }) else {
+                return;
+            };
+            let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
+                return;
+            };
+            (
+                me.fields.unit_mount_display_id() != 0,
+                body.fields.corpse_lootable(),
+                s.action_state
+                    .learned
+                    .skin_player_corpse
+                    .filter(|_| body.fields.corpse_pvp_insignia()),
+            )
+        };
+        // The corpse's virtual interact slot 0x5d6bf0 does not select a unit.
+        if !mounted && lootable {
+            self.loot_body_here(script, corpse);
+        } else if let Some(spell) = skin {
+            // As in the pinned comparison, ordinary 1.12.1 spellbooks leave
+            // the insignia latch empty. No release/reclaim is sent on a click.
+            self.skin_body_here(script, corpse, spell, may_cast);
+        }
+    }
+
+    fn loot_body_here(&mut self, script: &mut UiScript, body: ObjectRef) {
+        let (stand, active_mover, walk) = {
+            let s = self.shared.borrow();
+            let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
+                return;
+            };
+            (
+                me.fields.unit_stand_state(),
+                s.objects.mover() == s.objects.active_player(),
+                can_auto_interact(&s),
+            )
+        };
+        if stand != 0 {
+            host::display_key(script, &self.shared, "ERR_LOOT_NOTSTANDING");
+            return;
+        }
+        if active_mover {
+            self.set_loot_interaction_here(script);
+        }
+        // CanLootNow is re-read after the synchronous SetAutoLoot sweep.
+        let (distance, reach) = {
+            let s = self.shared.borrow();
+            let Some(target) = s
+                .objects
+                .object(body.guid)
+                .filter(|r| r.allocation == body.allocation)
+            else {
+                return;
+            };
+            let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
+                return;
+            };
+            let distance = squared_distance(me, target);
+            let reach = body_reach(me, target);
+            if s.loot_latch.0.is_some()
+                || s.controller.borrow().spell_move_flags(&s.objects) & 0x20ff != 0
+                || !(can_auto_interact(&s) || distance.is_some_and(|d| d <= reach * reach))
+            {
+                return;
+            }
+            (distance, reach)
+        };
+        if walk
+            && distance.is_some_and(|d| d > reach * reach)
+            && self.arm_object_approach_here(script, body, ApproachVerb::Loot, reach.sqrt())
+        {
+            return;
+        }
+        self.send_loot_here(body);
+    }
+
+    fn skin_body_here(
+        &mut self,
+        script: &mut UiScript,
+        body: ObjectRef,
+        spell: u32,
+        may_cast: bool,
+    ) {
+        let approach = {
+            let s = self.shared.borrow();
+            let Some(target) = s
+                .objects
+                .object(body.guid)
+                .filter(|r| r.allocation == body.allocation)
+            else {
+                return;
+            };
+            let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
+                return;
+            };
+            let reach = body_reach(me, target);
+            (can_auto_interact(&s)
+                && !squared_distance(me, target).is_some_and(|d| d <= reach * reach))
+            .then_some(RANGE_STOP_FRACTION * reach)
+        };
+        // InteractWithSpell 0x5f05e0 samples Shift now. Its store belongs
+        // after the cast's listeners (or after the movement arm).
+        let byte = self.loot_interaction_byte(script);
+        if let Some(stop) = approach {
+            self.arm_object_approach_here(script, body, ApproachVerb::Skin, stop);
+        } else {
+            self.body_cast_here(script, spell, body, may_cast);
+        }
+        self.set_interaction_loot_byte(script, byte);
+    }
+
     pub(crate) fn right_pick(
         &mut self,
         script: &mut UiScript,
@@ -64,11 +199,8 @@ impl ClientHost {
             }
             return;
         }
-        if pick.corpse.is_some() {
-            self.interaction_boundary(
-                pick.corpse,
-                "corpse-object allocation and insignia dispatcher",
-            );
+        if let Some(corpse) = pick.corpse {
+            self.right_corpse_pick(script, corpse, may_cast);
             return;
         }
         let Some(object) = pick.unit else {
@@ -134,8 +266,10 @@ impl ClientHost {
                 target_fields.unit_is_dead() && !target_fields.unit_dynflag_dead(),
                 target_fields.unit_lootable(),
                 own.unit_mount_display_id() != 0,
-                own.unit_stand_state(),
-                s.objects.mover() == s.objects.active_player(),
+                s.action_state
+                    .learned
+                    .skinning
+                    .filter(|_| target_fields.unit_flags() & SKINNABLE != 0),
                 distance,
                 auto,
                 interacts,
@@ -143,18 +277,7 @@ impl ClientHost {
                 own.is_dead_or_ghost(),
             )
         };
-        let (
-            dead,
-            lootable,
-            mounted,
-            stand,
-            active_mover,
-            distance,
-            auto,
-            interacts,
-            form,
-            own_dead,
-        ) = facts;
+        let (dead, lootable, mounted, skin, distance, auto, interacts, form, own_dead) = facts;
         if pick.attack_fork {
             if own_dead || mounted {
                 self.interaction_boundary(Some(object.guid), "NPC greeting after refused attack");
@@ -170,69 +293,12 @@ impl ClientHost {
         }
         if dead {
             if mounted || !lootable {
-                if self
-                    .shared
-                    .borrow()
-                    .objects
-                    .object(object.guid)
-                    .is_some_and(|r| r.fields.unit_flags() & 0x0400_0000 != 0)
-                {
-                    self.interaction_boundary(
-                        Some(object.guid),
-                        "skinning known-spell/interaction cast",
-                    );
+                if let Some(spell) = skin {
+                    self.skin_body_here(script, object, spell, may_cast);
                 }
-                return;
+            } else {
+                self.loot_body_here(script, object);
             }
-            if stand != 0 {
-                host::display_key(script, &self.shared, "ERR_LOOT_NOTSTANDING");
-                return;
-            }
-            if active_mover {
-                self.set_loot_interaction_here(script);
-            }
-            // CanLootNow is re-read after SetAutoLoot's synchronous sweep listeners.
-            let (latched, moving, distance, reach, auto) = {
-                let s = self.shared.borrow();
-                let Some(target) = s
-                    .objects
-                    .object(object.guid)
-                    .filter(|r| r.allocation == object.allocation)
-                else {
-                    return;
-                };
-                let Some(me) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
-                    return;
-                };
-                let distance = me.pose().zip(target.pose()).map(|(a, b)| {
-                    a.position
-                        .into_iter()
-                        .zip(b.position)
-                        .map(|(a, b)| (a - b) * (a - b))
-                        .sum::<f32>()
-                });
-                let reach =
-                    (target.fields.unit_combat_reach() + me.fields.unit_combat_reach() + 1.333_33)
-                        .max(5.);
-                let moving = s.controller.borrow().spell_move_flags(&s.objects) & 0x20ff != 0;
-                let auto = s.cvars.flag("AutoInteract").unwrap_or(false)
-                    && me.fields.unit_health().unwrap_or(0) > 0
-                    && s.objects
-                        .mover()
-                        .is_none_or(|g| Some(g) == s.objects.active_player())
-                    && !s.objects.control_lost;
-                (s.loot_latch.0.is_some(), moving, distance, reach, auto)
-            };
-            if latched || moving || !(auto || distance.is_some_and(|d| d <= reach * reach)) {
-                return;
-            }
-            if auto
-                && distance.is_some_and(|d| d > reach * reach)
-                && self.arm_object_approach_here(script, object, ApproachVerb::Loot, reach.sqrt())
-            {
-                return;
-            }
-            self.send_unit_loot_here(object);
             return;
         }
         if !interacts {

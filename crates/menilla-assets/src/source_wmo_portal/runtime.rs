@@ -516,6 +516,9 @@ pub struct SourceGroundQuery {
     raw: Arc<RegionEnvironment>,
     terrain: super::terrain::TerrainIndex,
     triangles: Vec<[[f32; 3]; 3]>,
+    // ADT is indexed separately. Only the original WMO walking prefix
+    // receives decals. Physical M2 and moving-object overlays follow it.
+    decal_triangles: usize,
     grid: Option<ColumnGrid>,
     // Preserve model/group/placement identity for the entity-outdoors query;
     // transformed flattened body hulls cannot answer a MOGP flag predicate.
@@ -610,6 +613,7 @@ impl SourceGroundQuery {
                 }));
             }
         }
+        let decal_triangles = triangles.len();
         triangles.extend(body_hulls.iter().map(|tri| tri.map(render_to_wow)));
         let grid = ColumnGrid::build(triangles.len(), |i| {
             let tri = triangles[i];
@@ -628,6 +632,7 @@ impl SourceGroundQuery {
             raw,
             terrain,
             triangles,
+            decal_triangles,
             grid,
             placement_models,
             placement_instances,
@@ -667,6 +672,7 @@ impl SourceGroundQuery {
             base: Some(base),
             terrain: super::terrain::TerrainIndex::new(&[]),
             triangles,
+            decal_triangles: 0,
             grid,
             placement_models: Vec::new(),
             placement_instances: Vec::new(),
@@ -711,6 +717,17 @@ impl SourceGroundQuery {
         self.cast_hit(origin, max_drop).map(|hit| hit.height)
     }
     pub fn cast_hit(&self, origin: Vec3, max_drop: f32) -> Option<GroundHit> {
+        self.cast_hit_in::<true>(origin, max_drop)
+    }
+    /// A vertical ray in the terrain/WMO decal receiver audience used by
+    /// pinned entities/conform.rs. Doodad and dynamic body hulls cannot vote.
+    pub fn cast_decal_hit(&self, origin: Vec3, max_drop: f32) -> Option<GroundHit> {
+        if let Some(base) = &self.base {
+            return base.cast_decal_hit(origin, max_drop);
+        }
+        self.cast_hit_in::<false>(origin, max_drop)
+    }
+    fn cast_hit_in<const BODY: bool>(&self, origin: Vec3, max_drop: f32) -> Option<GroundHit> {
         if !origin.is_finite() || max_drop.is_nan() || max_drop < 0. {
             return None;
         }
@@ -725,6 +742,9 @@ impl SourceGroundQuery {
                 .map(|(height, normal)| GroundHit { height, normal }),
         };
         let mut consider = |i: usize| {
+            if !BODY && i >= self.decal_triangles {
+                return;
+            }
             if let Some((height, normal)) =
                 super::terrain::triangle_sample(&self.triangles[i], wow).filter(|hit| valid(hit.0))
             {
@@ -859,6 +879,13 @@ mod host_tests {
             with_m2.cast_down(wow_to_render([-0.25, -0.25, 3.5]), 20.),
             Some(3.)
         );
+        assert_eq!(with_m2.cast_decal_hit(at, 20.).unwrap().height, 3.);
+        let overlay = SourceGroundQuery::with_body_overlay(
+            Arc::new(with_m2),
+            &[hull[0].map(|p| p + Vec3::Y * 0.5)],
+        );
+        assert_eq!(overlay.cast_down(at, 20.), Some(4.5));
+        assert_eq!(overlay.cast_decal_hit(at, 20.).unwrap().height, 3.);
         let backface = [[hull[0][0], hull[0][2], hull[0][1]]];
         assert_eq!(
             SourceGroundQuery::with_body_hulls(Arc::new(input), &backface).cast_down(at, 20.),

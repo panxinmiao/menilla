@@ -10,6 +10,7 @@ struct Switches {
     disabled: bool,
     park_all: bool,
     no_room: bool,
+    no_mount_tilt: bool,
 }
 fn switches() -> Switches {
     static FLAGS: std::sync::OnceLock<Switches> = std::sync::OnceLock::new();
@@ -17,6 +18,7 @@ fn switches() -> Switches {
         disabled: std::env::var_os("WOW_NO_ANIM_LOD").is_some(),
         park_all: std::env::var_os("WOW_ANIM_PARK_ALL").is_some(),
         no_room: std::env::var_os("WOW_NO_ROOM_LOD").is_some(),
+        no_mount_tilt: std::env::var_os("WOW_NO_MOUNT_TILT").is_some(),
     })
 }
 
@@ -53,7 +55,7 @@ fn sphere_visible(frustum: &Frustum, center: Vec3, radius: f32) -> bool {
 impl WorldView {
     /// Same-frame room query/publication has settled; runs before the single
     /// Engine animation update. No native UI/frame or additional clock owner.
-    pub(crate) fn update_client_actor_lod(&mut self, engine: &mut Engine) -> Result<()> {
+    pub(crate) fn update_client_actor_lod(&mut self, engine: &mut Engine, dt: f32) -> Result<()> {
         let scene = engine
             .scene_manager
             .get_scene_mut(self.scene_handle)
@@ -69,6 +71,9 @@ impl WorldView {
         };
         let frustum = Frustum::from_clip_from_world(&vp);
         let flags = switches();
+        let ground = (!flags.no_mount_tilt)
+            .then(|| self.rooms.ground_query())
+            .flatten();
         let rig_visible =
             |scene: &Scene, root, model: Option<&menilla_assets::DecodedModel>, embodied| {
                 let world = live_world(scene, root)?;
@@ -92,47 +97,52 @@ impl WorldView {
                 .values_mut()
                 .map(|r| &mut r.actor),
         ) {
-            let Some(facts) = actor.lod.facts else {
-                continue;
-            };
-            if let Some(mount) = &mut actor.mount.visual {
-                let visible = rig_visible(
-                    scene,
-                    mount.root,
-                    Some(&mount.source.decoded),
-                    facts.embodied,
-                );
-                if let (Some(pose), Some(visible)) = (&mount.pose, visible) {
-                    let parked = mount.lod.update(visible, self.seconds);
-                    self.rooms.set_actor_pose_admitted(mount.root, !parked);
-                    // A synthetic mount has no creature-template ObjectStore.
-                    pose.set_source_lod(parked, false);
+            if let Some(facts) = actor.lod.facts {
+                if let Some(mount) = &mut actor.mount.visual {
+                    let visible = rig_visible(
+                        scene,
+                        mount.root,
+                        Some(&mount.source.decoded),
+                        facts.embodied,
+                    );
+                    if let (Some(pose), Some(visible)) = (&mount.pose, visible) {
+                        let parked = mount.lod.update(visible, self.seconds);
+                        self.rooms.set_actor_pose_admitted(mount.root, !parked);
+                        // A synthetic mount has no creature-template ObjectStore.
+                        pose.set_source_lod(parked, false);
+                    }
+                }
+                if let Some((root, visible)) = actor.root.and_then(|root| {
+                    rig_visible(scene, root, actor.decoded.as_deref(), facts.embodied)
+                        .map(|visible| (root, visible))
+                }) {
+                    let parked = actor.lod.update(visible, self.seconds);
+                    self.rooms.set_actor_pose_admitted(root, !parked);
+                    let evaluate_imported_pose = match &actor.pose {
+                        Some(pose) => {
+                            pose.set_source_lod(parked, facts.more_audible);
+                            // Its imported mixer remains clock-only even while awake.
+                            false
+                        }
+                        // Driverless GameObject rigs use the actual imported sampler.
+                        None => !parked,
+                    };
+                    scene
+                        .animation_mixers
+                        .get_mut(root)
+                        .unwrap()
+                        .set_pose_evaluation_enabled(evaluate_imported_pose);
                 }
             }
-            let Some(root) = actor.root else {
-                continue;
-            };
-            let Some(visible) = rig_visible(scene, root, actor.decoded.as_deref(), facts.embodied)
-            else {
-                continue;
-            };
-            let parked = actor.lod.update(visible, self.seconds);
-            self.rooms.set_actor_pose_admitted(root, !parked);
-            if let Some(pose) = &actor.pose {
-                // Its imported mixer remains clock-only even while awake.
-                scene
-                    .animation_mixers
-                    .get_mut(root)
-                    .unwrap()
-                    .set_pose_evaluation_enabled(false);
-                pose.set_source_lod(parked, facts.more_audible);
-            } else {
-                // Driverless GameObject rigs use the actual imported sampler.
-                scene
-                    .animation_mixers
-                    .get_mut(root)
-                    .unwrap()
-                    .set_pose_evaluation_enabled(!parked);
+            if let (Some(mount), Some(ground)) = (&mut actor.mount.visual, ground.as_deref()) {
+                mount.conform_to_ground(
+                    scene,
+                    actor.entity,
+                    ground,
+                    self.origin,
+                    dt,
+                    actor.lod.parked,
+                )?;
             }
         }
         Ok(())

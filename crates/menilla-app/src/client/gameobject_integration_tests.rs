@@ -86,7 +86,7 @@ fn loot(guid: u64, loot_type: u8) -> SessionEvent {
     }
 }
 
-struct ClickMoveFloor {
+pub(super) struct ClickMoveFloor {
     controller: std::rc::Rc<std::cell::RefCell<control::SelfController>>,
     world: world::motion::BodyMotionWorld,
     now: Duration,
@@ -119,7 +119,17 @@ impl WorldHost for ClickMoveFloor {
     }
 }
 impl ClickMoveFloor {
-    fn advance(&mut self, session: &mut NativeSession, frames: usize) {
+    pub(super) fn new(session: &NativeSession, now: Duration) -> Self {
+        Self {
+            controller: session.controller(),
+            world: world::motion::BodyMotionWorld::test_geometry(
+                menilla_movement::BodyGeometry::flat_floor(64.),
+            ),
+            now,
+        }
+    }
+
+    pub(super) fn advance(&mut self, session: &mut NativeSession, frames: usize) {
         for _ in 0..frames {
             self.now += Duration::from_millis(16);
             let frame = session.pump_with_world_host(self.now, 0.016, self).unwrap();
@@ -132,13 +142,7 @@ impl ClickMoveFloor {
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); source pick harness and swept floor"]
 fn installed_go_click_to_move_arrives_and_manual_press_cancels_the_pending_use() {
     let (mut s, h, t) = setup();
-    let mut floor = ClickMoveFloor {
-        controller: s.controller(),
-        world: world::motion::BodyMotionWorld::test_geometry(
-            menilla_movement::BodyGeometry::flat_floor(64.),
-        ),
-        now: t,
-    };
+    let mut floor = ClickMoveFloor::new(&s, t);
     lua::<()>(&mut s, "SetCVar('AutoInteract', '1')");
     let mut chest = create();
     if let SessionEvent::ObjectCreate { position, .. } = &mut chest {
@@ -198,13 +202,7 @@ fn installed_go_click_to_move_arrives_and_manual_press_cancels_the_pending_use()
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and swept floor"]
 fn installed_follow_signals_before_lua_continues_and_stops_at_manual_input() {
     let (mut s, h, t) = setup();
-    let mut floor = ClickMoveFloor {
-        controller: s.controller(),
-        world: world::motion::BodyMotionWorld::test_geometry(
-            menilla_movement::BodyGeometry::flat_floor(64.),
-        ),
-        now: t,
-    };
+    let mut floor = ClickMoveFloor::new(&s, t);
     let peer = 0x43;
     let faction = s
         .shared

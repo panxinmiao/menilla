@@ -117,6 +117,22 @@ impl ClientHost {
             .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
     }
+    /// InteractWithSpell runs the ordinary attempt with the press's body.
+    pub(super) fn body_cast_here(
+        &mut self,
+        script: &mut UiScript,
+        spell_id: u32,
+        body: super::selection::ObjectRef,
+        may_cast: bool,
+    ) {
+        let mut mark = self.report_mark();
+        let stage = self
+            .with_spell_context(may_cast, |state, ctx, commands| {
+                state.start_body_attempt(spell_id, body, ctx, commands, Instant::now())
+            })
+            .flatten();
+        self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
     /// The source object was admitted by the press's word/lock picker. This
     /// cursor arm has no second range/lock gate; the server owns its refusal.
     pub(super) fn bind_gameobject_cursor_here(

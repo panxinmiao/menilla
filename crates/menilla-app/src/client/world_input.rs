@@ -316,7 +316,12 @@ fn dispatch_trace(
             pick.unit_distance = hit.distance;
             pick.refused = hit.refused;
             match hit.kind {
-                PickKind::Corpse { .. } => pick.corpse = Some(guid),
+                PickKind::Corpse { .. } => {
+                    pick.corpse = shared
+                        .objects
+                        .object(guid)
+                        .map(|o| selection::ObjectRef::of(guid, o));
+                }
                 _ if !hit.refused => {
                     pick.attack_fork = super::loot::attack_fork(shared, &catalogs, guid);
                     pick.unit = shared

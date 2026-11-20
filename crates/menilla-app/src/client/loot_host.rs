@@ -114,10 +114,14 @@ impl ClientHost {
         })
     }
     pub(crate) fn set_loot_interaction_here(&mut self, script: &mut UiScript) {
-        self.with_loot(script, |steps, script| {
-            let byte = interaction_byte(&steps.cfg, script.shift_key_down());
-            steps.set_auto_loot(script, byte);
-        });
+        let byte = self.loot_interaction_byte(script);
+        self.set_interaction_loot_byte(script, byte);
+    }
+    pub(super) fn loot_interaction_byte(&self, script: &UiScript) -> bool {
+        interaction_byte(&LootConfig::from_cvars(&self.shared.borrow().cvars), script.shift_key_down())
+    }
+    pub(super) fn set_interaction_loot_byte(&mut self, script: &mut UiScript, byte: bool) {
+        self.with_loot(script, |steps, script| steps.set_auto_loot(script, byte));
         self.finish_loot_then(script, 0);
     }
     pub(crate) fn loot_read_live(&mut self, ask: &mut LiveAsk<'_>) -> bool {

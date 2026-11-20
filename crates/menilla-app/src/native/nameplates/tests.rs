@@ -50,6 +50,29 @@ fn visible_bar(client: &Client) -> Option<f64> {
         .unwrap()
 }
 
+fn visible_bubble_text(client: &Client) -> Option<String> {
+    client
+        .session
+        .world_ui
+        .as_ref()?
+        .script
+        .eval(
+            "for _, frame in ipairs({WorldFrame:GetChildren()}) do
+                local backdrop = frame:GetBackdrop()
+                if frame:IsShown() and backdrop and backdrop.bgFile
+                    and string.find(backdrop.bgFile, 'ChatBubble%-Background') then
+                    for _, region in ipairs({frame:GetRegions()}) do
+                        if region:GetObjectType() == 'FontString' then
+                            return region:GetText()
+                        end
+                    end
+                end
+            end
+            return nil",
+        )
+        .unwrap()
+}
+
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA, stock FrameXML and a headless GPU"]
 fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() {
@@ -215,6 +238,78 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         "world name glyph pixels were absent: {bounds:?}"
     );
 
+    let say = |text: &str| {
+        send(SessionEvent::Chat(
+            benilla_protocol::messages::ChatMessage {
+                chat_type: benilla_protocol::messages::CHAT_MSG_MONSTER_SAY,
+                language: 0,
+                sender_guid: ENEMY,
+                target_guid: 0x42,
+                sender_name: Some("Frost Wolf".into()),
+                channel: None,
+                text: text.into(),
+                chat_tag: 0,
+            },
+        ));
+    };
+    say("Frost scouts report");
+    for _ in 0..9 {
+        step(&mut client, &mut engine);
+    }
+    assert!(client.nameplates.shows_chat_bubble(ENEMY));
+    assert_eq!(
+        visible_bubble_text(&client).as_deref(),
+        Some("Frost scouts report")
+    );
+    assert_eq!(
+        client
+            .session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .chat_bubble_pool_len(),
+        1
+    );
+    assert!(!client.nameplates.shows_floating_name(ENEMY));
+    let with_bubble = engine.renderer.readback_pixels().unwrap();
+    say("Keep watch");
+    for _ in 0..9 {
+        step(&mut client, &mut engine);
+    }
+    assert_eq!(visible_bubble_text(&client).as_deref(), Some("Keep watch"));
+    let replaced = engine.renderer.readback_pixels().unwrap();
+    assert!(
+        with_bubble
+            .chunks_exact(4)
+            .zip(replaced.chunks_exact(4))
+            .filter(|(a, b)| a[0].abs_diff(b[0]) > 40)
+            .count()
+            > 15,
+        "changing the real bubble should change its painted pixels"
+    );
+    assert_eq!(
+        client
+            .session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .chat_bubble_pool_len(),
+        1
+    );
+    let mut frames = 0;
+    while !client.nameplates.shows_floating_name(ENEMY) {
+        assert!(
+            frames < 150,
+            "the name should return after the bubble expires"
+        );
+        step(&mut client, &mut engine);
+        frames += 1;
+    }
+    assert!(!client.nameplates.shows_chat_bubble(ENEMY));
+    assert_eq!(visible_bubble_text(&client), None);
+
     run(&mut client, "ShowNameplates()");
     step(&mut client, &mut engine);
     assert!(
@@ -240,6 +335,12 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         .drawn
         .iter()
         .any(|body| body.guid == ENEMY));
+    say("Blocked by the existing plate");
+    for _ in 0..9 {
+        step(&mut client, &mut engine);
+    }
+    assert!(!client.nameplates.shows_chat_bubble(ENEMY));
+    assert_eq!(visible_bubble_text(&client), None);
     assert!(engine
         .renderer
         .latest_rdg_diagnostics()

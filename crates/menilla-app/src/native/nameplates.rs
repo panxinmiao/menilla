@@ -12,6 +12,7 @@ use myth::{
 };
 use std::collections::BTreeMap;
 
+mod bubbles;
 mod floating;
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,7 @@ pub(super) struct Nameplates {
     drawn: Vec<DrawnBody>,
     endpoints: BTreeMap<String, SourceEndpoints>,
     floating: floating::FloatingNames,
+    bubbles: bubbles::Bubbles,
 }
 
 impl Nameplates {
@@ -39,6 +41,7 @@ impl Nameplates {
         self_faded: bool,
         time: f64,
     ) -> Result<()> {
+        self.bubbles.sync(engine, world, session, covered, time);
         self.floating.prepare(
             engine,
             world,
@@ -47,7 +50,13 @@ impl Nameplates {
             covered,
             self_faded,
             time,
+            |guid| self.bubbles.has_live(guid),
         )
+    }
+
+    #[cfg(test)]
+    pub(super) fn shows_chat_bubble(&self, guid: u64) -> bool {
+        self.bubbles.shows(guid)
     }
 
     pub(super) fn shows_floating_name(&self, guid: u64) -> bool {
@@ -67,6 +76,7 @@ impl Nameplates {
         session: &NativeSession,
         covered: bool,
     ) {
+        self.bubbles.capture(engine, world, session, covered);
         self.drawn.clear();
         self.scene = None;
         let Some(world) = world.filter(|_| !covered && enabled(session)) else {

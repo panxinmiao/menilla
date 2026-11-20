@@ -22,6 +22,7 @@ pub enum ApproachVerb {
     Talk,
     Loot,
     Use,
+    Skin,
 }
 
 #[derive(Clone, Copy)]
@@ -57,7 +58,8 @@ impl Toward {
                 let record = live(objects, object)?;
                 if record.is_unit()
                     && (record.fields.unit_flags() & 0x0010_0000 != 0
-                        || (verb != ApproachVerb::Loot && record.fields.unit_is_dead()))
+                        || (record.fields.unit_is_dead()
+                            && !matches!(verb, ApproachVerb::Loot | ApproachVerb::Skin)))
                 {
                     return None;
                 }
