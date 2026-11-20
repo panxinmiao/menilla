@@ -1,0 +1,481 @@
+//! Compare the live and independently extracted views of six streamed ADTs at
+//! the MT1 camera. Both consumers draw the same terrain projection and use the
+//! original terrain shader, asset handles, and current source lighting.
+
+#[cfg(not(target_arch = "wasm32"))]
+mod native {
+    use anyhow::{ensure, Context, Result};
+    use menilla_assets::source_terrain::SourceTerrainMaterial;
+    use menilla_world::{ViewOptions, WorldView};
+    use myth::{
+        prelude::*,
+        renderer::{
+            graph::core::{
+                ExecuteContext, GraphBlackboard, HookStage, PassNode, RenderGraph, TextureNodeId,
+            },
+            GpuDrivenMode, RenderPath, Renderer, RendererInitConfig, RendererSettings,
+            ViewInstance,
+        },
+        resources::{AntiAliasingMode, ToneMappingMode},
+    };
+    use serde_json::json;
+    use std::{
+        fs::File,
+        path::PathBuf,
+        sync::mpsc,
+        time::{Duration, Instant},
+    };
+
+    const EYE: [f32; 3] = [-8980., -160., 110.];
+    const LOOK: [f32; 3] = [-8949.95, -132.49, 84.];
+    const WIDTH: u32 = 960;
+    const HEIGHT: u32 = 640;
+    const ROW_BYTES: u32 = WIDTH * 4;
+    const IMAGE_BYTES: usize = (ROW_BYTES * HEIGHT) as usize;
+    const FRAMES: u32 = 8;
+    const DT: f32 = 1. / 60.;
+    const INITIAL_LOAD_TIMEOUT: Duration = Duration::from_secs(180);
+    const TERRAIN_CELLS: usize = 96;
+
+    struct CopyDepth<'a> {
+        target: &'a wgpu::Buffer,
+        source: TextureNodeId,
+    }
+
+    impl PassNode<'_> for CopyDepth<'_> {
+        fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
+            let texture = ctx.get_texture(self.source);
+            assert_eq!(texture.format(), wgpu::TextureFormat::Depth32Float);
+            encoder.copy_texture_to_buffer(
+                wgpu::TexelCopyTextureInfo {
+                    texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::DepthOnly,
+                },
+                wgpu::TexelCopyBufferInfo {
+                    buffer: self.target,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(ROW_BYTES),
+                        rows_per_image: Some(HEIGHT),
+                    },
+                },
+                wgpu::Extent3d {
+                    width: WIDTH,
+                    height: HEIGHT,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+    }
+
+    fn depth_witness<'a>(
+        target: &'a wgpu::Buffer,
+    ) -> impl FnOnce(&mut RenderGraph<'a>, GraphBlackboard) -> GraphBlackboard + 'a {
+        move |graph, bb| {
+            graph.add_pass("six streamed ADT depth witness", |builder| {
+                let source = builder.read_texture(bb.scene_depth.expect("opaque ADT scene depth"));
+                builder.mark_side_effect();
+                (CopyDepth { source, target }, ())
+            });
+            bb
+        }
+    }
+
+    fn depth_buffer(renderer: &Renderer) -> Result<wgpu::Buffer> {
+        Ok(renderer
+            .device()
+            .context("missing Vulkan device")?
+            .create_buffer(&wgpu::BufferDescriptor {
+                label: Some("six streamed ADT depth readback"),
+                size: IMAGE_BYTES as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            }))
+    }
+
+    fn read_attachments(
+        renderer: &mut Renderer,
+        depth: &wgpu::Buffer,
+    ) -> Result<(Vec<u8>, Vec<u8>)> {
+        let rgba = renderer.readback_pixels()?;
+        let slice = depth.slice(..);
+        let (sender, receiver) = mpsc::sync_channel(1);
+        slice.map_async(wgpu::MapMode::Read, move |status| {
+            let _ = sender.send(status);
+        });
+        renderer
+            .device()
+            .context("missing Vulkan device")?
+            .poll(wgpu::PollType::wait_indefinitely())?;
+        receiver.recv()??;
+        let bytes = slice.get_mapped_range().to_vec();
+        depth.unmap();
+        ensure!(
+            rgba.len() == IMAGE_BYTES && bytes.len() == IMAGE_BYTES,
+            "attachment extent drifted"
+        );
+        Ok((rgba, bytes))
+    }
+
+    fn terrain_handles(engine: &Engine) -> Result<Vec<NodeHandle>> {
+        let scene = engine
+            .scene_manager
+            .active_scene()
+            .context("no streamed world")?;
+        let handles = scene
+            .nodes()
+            .keys()
+            .filter(|&handle| {
+                scene
+                    .mesh(handle)
+                    .and_then(|mesh| engine.assets.materials.get(mesh.material))
+                    .is_some_and(|material| material.as_custom::<SourceTerrainMaterial>().is_some())
+            })
+            .collect::<Vec<_>>();
+        ensure!(
+            handles.len() == TERRAIN_CELLS,
+            "expected {TERRAIN_CELLS} streamed terrain cells, found {}",
+            handles.len()
+        );
+        Ok(handles)
+    }
+
+    fn sync_cells(
+        source: &Scene,
+        terrain: &mut Scene,
+        pairs: &[(NodeHandle, NodeHandle)],
+    ) -> Result<()> {
+        for &(src, dst) in pairs {
+            let source_mesh = source.mesh(src).context("terrain mesh retired")?;
+            let projected = terrain
+                .mesh(dst)
+                .context("terrain projection lost its mesh")?;
+            ensure!(
+                source_mesh.geometry == projected.geometry
+                    && source_mesh.material == projected.material,
+                "streamed terrain changed assets within the fixed cohort"
+            );
+            if source_mesh.visible != projected.visible {
+                terrain
+                    .mesh_mut(dst)
+                    .context("terrain projection lost its mesh")?
+                    .visible = source_mesh.visible;
+            }
+            terrain
+                .edit_node(dst)
+                .set_visible(source.node(src).context("terrain node retired")?.visible);
+            let world = source
+                .world_transform(src)
+                .context("terrain world transform missing")?;
+            ensure!(world.is_finite(), "invalid terrain world transform");
+            terrain.set_node_local_affine_override(dst, Some(world));
+        }
+        Ok(())
+    }
+
+    fn advance(world: &mut WorldView, engine: &mut Engine, tick: u32) -> Result<()> {
+        let delta = if tick == 0 { 0. } else { DT };
+        world.set_client_clock(f64::from(tick) / 60.)?;
+        world.update(engine, delta)?;
+        engine.update(delta);
+        if world
+            .stream_load_progress()
+            .is_none_or(|progress| progress.complete)
+            && !world.client_presentable()
+        {
+            world.client_collision_geometry(engine)?;
+        }
+        world.prepare_render(engine)?;
+        Ok(())
+    }
+
+    pub fn run() -> Result<()> {
+        let mut args = std::env::args_os().skip(1);
+        let usage = "usage: serial_terrain_snapshot <Data directory> <new report.json>";
+        let data = PathBuf::from(args.next().context(usage)?).canonicalize()?;
+        let output = PathBuf::from(args.next().context(usage)?);
+        ensure!(args.next().is_none() && data.is_dir(), "{usage}");
+        let parent = output
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| ".".as_ref());
+        let output = parent
+            .canonicalize()?
+            .join(output.file_name().context(usage)?);
+        ensure!(
+            !output.starts_with(data.parent().unwrap_or(&data)),
+            "report must be outside the game installation"
+        );
+
+        let init = || RendererInitConfig {
+            backends: Some(wgpu::Backends::VULKAN),
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        };
+        let settings = || RendererSettings {
+            path: RenderPath::HighFidelity,
+            gpu_driven: GpuDrivenMode::Off,
+            ..Default::default()
+        };
+        let mut engine = Engine::new(init(), settings());
+        pollster::block_on(engine.init_headless(WIDTH, HEIGHT, None))?;
+
+        let (mut world, mut load) = WorldView::begin_client_load_at_with_farclip(
+            &mut engine,
+            ViewOptions {
+                data,
+                anchor_wow: EYE,
+                minute: 720,
+                ..Default::default()
+            },
+            0.,
+            350.,
+        )?;
+        let deadline = Instant::now() + INITIAL_LOAD_TIMEOUT;
+        while !load.tick(&mut engine, &mut world)? {
+            ensure!(
+                Instant::now() < deadline,
+                "initial terrain stream timed out"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        drop(load);
+
+        let aspect = WIDTH as f32 / HEIGHT as f32;
+        let fovy = std::f32::consts::FRAC_PI_2 / (aspect * aspect + 1.).sqrt();
+        let mut lens = Camera::new_perspective(fovy.to_degrees(), aspect, 0.1);
+        lens.set_far(3000.);
+        lens.set_aa_mode(AntiAliasingMode::None);
+        world.set_client_camera_lens(&mut engine, lens)?;
+        let mut camera = Transform::default();
+        camera.position = menilla_assets::wow_to_myth(EYE);
+        camera.look_at(menilla_assets::wow_to_myth(LOOK), Vec3::Y);
+        world.set_client_focus(EYE)?;
+        world.set_client_camera(&mut engine, EYE, camera.rotation)?;
+
+        let deadline = Instant::now() + INITIAL_LOAD_TIMEOUT;
+        loop {
+            advance(&mut world, &mut engine, 0)?;
+            if world.client_presentable()
+                && world
+                    .stream_load_progress()
+                    .is_none_or(|progress| progress.complete)
+            {
+                break;
+            }
+            ensure!(Instant::now() < deadline, "six-tile world did not settle");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let resident = world.residency_diagnostics()["resident"].clone();
+        ensure!(
+            resident.as_array().is_some_and(|tiles| tiles.len() == 6)
+                && world.stats().tiles == 6
+                && world.stats().terrain_chunks == 1536,
+            "expected six resident ADTs and 1536 source chunks, found {resident}"
+        );
+        let census = json!({
+            "tiles": world.stats().tiles,
+            "terrain_chunks": world.stats().terrain_chunks,
+            "wmos": world.stats().wmos,
+            "doodads": world.stats().doodads,
+            "models": world.stats().models,
+        });
+        let handles = terrain_handles(&engine)?;
+        let mut terrain = Scene::new();
+        terrain.set_background_color(0., 0., 0.);
+        terrain.tone_mapping.set_mode(ToneMappingMode::Linear);
+        terrain.tone_mapping.set_film_grain(0.);
+        terrain.bloom.set_enabled(false);
+        terrain.ssao.set_enabled(false);
+        terrain.ssgi.set_enabled(false);
+        terrain.ssr.set_enabled(false);
+        terrain.ssss.set_enabled(false);
+        let source = engine
+            .scene_manager
+            .active_scene()
+            .context("no streamed world")?;
+        let cells = handles
+            .iter()
+            .map(|&handle| {
+                let node = terrain.add_node(Node::new());
+                terrain.set_mesh(
+                    node,
+                    source.mesh(handle).context("terrain mesh retired")?.clone(),
+                );
+                Ok((handle, node))
+            })
+            .collect::<Result<Vec<_>>>()?;
+
+        let mut extracted_renderer = Renderer::new(init(), settings());
+        pollster::block_on(extracted_renderer.init_headless(WIDTH, HEIGHT, None))?;
+        let adapter = engine
+            .renderer
+            .wgpu_ctx()
+            .and_then(|ctx| ctx.adapter_info())
+            .cloned()
+            .context("no reference adapter")?;
+        let extracted_adapter = extracted_renderer
+            .wgpu_ctx()
+            .and_then(|ctx| ctx.adapter_info())
+            .cloned()
+            .context("no extracted adapter")?;
+        ensure!(
+            adapter.backend == wgpu::Backend::Vulkan && adapter == extracted_adapter,
+            "the two consumers must use the same native Vulkan adapter"
+        );
+        let reference_depth = depth_buffer(&engine.renderer)?;
+        let extracted_depth = depth_buffer(&extracted_renderer)?;
+        let (mut reference_view, mut extracted_view) = (ViewInstance::new(), ViewInstance::new());
+        let mut rows = Vec::with_capacity(FRAMES as usize);
+        advance(&mut world, &mut engine, 1)?;
+
+        for tick in 1..=FRAMES {
+            ensure!(
+                terrain_handles(&engine)? == handles,
+                "six-tile terrain cohort changed"
+            );
+            let source = engine
+                .scene_manager
+                .active_scene()
+                .context("no streamed world")?;
+            sync_cells(source, &mut terrain, &cells)?;
+            let camera = source.active_camera.context("no streamed camera")?;
+            let sample = source
+                .camera(camera)
+                .and_then(|camera_component| {
+                    camera_component.sample_for_world(&source.world_transform(camera)?)
+                })
+                .context("invalid streamed camera sample")?;
+            let time = engine.frame_time();
+
+            let (publication, snapshot) = {
+                let frame = terrain.publish_frame();
+                engine
+                    .renderer
+                    .begin_view(&frame, &mut reference_view, &sample, &engine.assets, time)
+                    .context("ordinary ADT view unavailable")?
+                    .add_custom_pass(
+                        HookStage::BeforeTransparent,
+                        depth_witness(&reference_depth),
+                    )
+                    .render();
+                ensure!(
+                    engine
+                        .renderer
+                        .latest_rdg_diagnostics()
+                        .is_some_and(|outcome| outcome.queue_submitted()),
+                    "ordinary ADT submission failed"
+                );
+                let snapshot = extracted_renderer.extract_view(
+                    &frame,
+                    &mut extracted_view,
+                    &sample,
+                    &engine.assets,
+                    time,
+                )?;
+                (frame.id(), snapshot)
+            };
+            let reference = read_attachments(&mut engine.renderer, &reference_depth)?;
+            // The detached consumer still draws N after the ordinary source
+            // world and its assets have advanced to N+1.
+            if tick < FRAMES {
+                advance(&mut world, &mut engine, tick + 1)?;
+            }
+            snapshot
+                .add_custom_pass(
+                    HookStage::BeforeTransparent,
+                    depth_witness(&extracted_depth),
+                )
+                .render_with_output()
+                .context("extracted ADT submission failed")?;
+            let extracted = read_attachments(&mut extracted_renderer, &extracted_depth)?;
+
+            let differing_pixels = |a: &[u8], b: &[u8]| {
+                a.chunks_exact(4)
+                    .zip(b.chunks_exact(4))
+                    .filter(|(x, y)| x != y)
+                    .count()
+            };
+            let rgba_diff = differing_pixels(&reference.0, &extracted.0);
+            let depth_diff = differing_pixels(&reference.1, &extracted.1);
+            ensure!(
+                rgba_diff == 0 && depth_diff == 0,
+                "tick {tick}: {rgba_diff} RGBA8 and {depth_diff} Depth32Float pixels differed"
+            );
+            let coverage = reference
+                .1
+                .chunks_exact(4)
+                .filter(|bytes| {
+                    f32::from_le_bytes((*bytes).try_into().expect("four depth bytes")) > 0.
+                })
+                .count();
+            let colored = reference
+                .0
+                .chunks_exact(4)
+                .filter(|rgba| rgba[..3] != [0, 0, 0])
+                .count();
+            ensure!(
+                coverage > 0 && colored > 0,
+                "tick {tick}: terrain did not contribute color and depth"
+            );
+            ensure!(
+                reference_view.submission_serial() == u64::from(tick)
+                    && extracted_view.submission_serial() == u64::from(tick),
+                "tick {tick}: lost the ordered ADT view submission"
+            );
+            rows.push(json!({
+                "source_tick": time.frame_count,
+                "source_seconds": f64::from(tick) / 60.,
+                "scene": publication.scene_id(),
+                "publication": publication.publication(),
+                "submission": extracted_view.submission_serial(),
+                "producer_advanced_before_extracted_submission": tick < FRAMES,
+                "rgba8_diff_pixels": rgba_diff,
+                "depth32float_diff_pixels": depth_diff,
+                "nonblack_rgb_pixels": colored,
+                "positive_reverse_z_pixels": coverage,
+            }));
+        }
+        ensure!(
+            world.residency_diagnostics()["resident"] == resident,
+            "resident ADT set changed"
+        );
+        ensure!(
+            world.stats().load_errors.is_empty(),
+            "source load reported errors"
+        );
+
+        let report = json!({
+            "scope": "Rigid wow/terrain_source cells only, with isolated neutral scene globals",
+            "backend": "Vulkan",
+            "adapter": adapter.name,
+            "adapter_driver": adapter.driver_info,
+            "size": [WIDTH, HEIGHT],
+            "camera_eye_wow": EYE,
+            "camera_look_wow": LOOK,
+            "resident": resident,
+            "full_source_world_census": census,
+            "projected_terrain_cells": cells.len(),
+            "frames": rows,
+        });
+        let file = File::create_new(&output)?;
+        serde_json::to_writer_pretty(file, &report)?;
+        println!(
+            "Verified {FRAMES} streamed ADT frames at {} × {}. {}",
+            WIDTH,
+            HEIGHT,
+            output.display()
+        );
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() -> anyhow::Result<()> {
+    native::run()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}
