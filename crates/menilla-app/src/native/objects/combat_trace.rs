@@ -3,7 +3,7 @@ use crate::client::ClientHost;
 use benilla_protocol::{field::FIELD_UNIT_FLAGS, guid, messages::PeriodicTick, SessionEvent};
 use menilla_assets::trace;
 use menilla_session::world::ObjectNotice;
-use menilla_world::WorldView;
+use menilla_world::{presentation::actors::ActorCombatReport, WorldView};
 use myth::prelude::Engine;
 
 const TAG: &str = "combat";
@@ -49,7 +49,7 @@ pub(super) fn packet(
     let Some(me) = objects.active_player() else {
         return;
     };
-    if let Some(line) = hearthstone_line(event, me) {
+    if let Some(line) = hearthstone_line(event, me).or_else(|| own_attack_line(event, me)) {
         trace::line(TAG, &line);
         return;
     }
@@ -112,6 +112,43 @@ pub(super) fn packet(
     );
 }
 
+fn own_attack_line(event: &SessionEvent, me: u64) -> Option<String> {
+    let creature = |guid| guid::entry(guid).filter(|_| guid::high(guid) == guid::HIGH_UNIT);
+    match event {
+        SessionEvent::AttackStart { attacker, victim } if *attacker == me => Some(format!(
+            "player_attack_start victim_entry={:?}", creature(*victim)
+        )),
+        SessionEvent::AttackStop { attacker, victim } if *attacker == me => Some(format!(
+            "player_attack_stop victim_entry={:?}", creature(*victim)
+        )),
+        SessionEvent::AttackerState(hit) if hit.attacker == me => Some(format!(
+            "player_melee victim_entry={:?} damage={} hit_info={:#x} victim_state={} melee_spell={}",
+            creature(hit.victim), hit.damage, hit.hit_info, hit.victim_state, hit.melee_spell_id
+        )),
+        SessionEvent::SpellGo { caster, spell_id, hits, misses, .. } if *caster == me => Some(format!(
+            "player_spell_go spell={spell_id} hit_count={} miss_count={}", hits.len(), misses.len()
+        )),
+        _ => None,
+    }
+}
+
+pub(in crate::native) fn animation(requests: &str, report: Option<&ActorCombatReport>) {
+    if let Some(report) = report {
+        trace::line(
+            TAG,
+            &format!(
+                "player_animation requests={requests} accepted={:?} live={:?} serial={}",
+                report.accepted_one_shot, report.live_one_shot, report.animation_start_serial
+            ),
+        );
+    } else {
+        trace::line(
+            TAG,
+            &format!("player_animation requests={requests} driver=missing"),
+        );
+    }
+}
+
 fn hearthstone_line(event: &SessionEvent, me: u64) -> Option<String> {
     match event {
         SessionEvent::SpellStart {
@@ -169,8 +206,37 @@ mod tests {
     use super::*;
     use benilla_protocol::{
         events::decode,
-        messages::{opcode, parse_server},
+        messages::{opcode, parse_server, AttackerState},
     };
+
+    #[test]
+    fn player_hit_trace_keeps_the_animation_flags_without_player_identities() {
+        let me = 42;
+        let npc = 0xf130_0018_5900_0001;
+        let hit = |victim| {
+            SessionEvent::AttackerState(AttackerState {
+                attacker: me,
+                victim,
+                hit_info: 0x10002,
+                damage: 900,
+                victim_state: 1,
+                absorb: 0,
+                resist: 0,
+                blocked: 0,
+                melee_spell_id: 25286,
+                school: 0,
+            })
+        };
+        assert_eq!(
+            own_attack_line(&hit(npc), me).as_deref(),
+            Some("player_melee victim_entry=Some(6233) damage=900 hit_info=0x10002 victim_state=1 melee_spell=25286")
+        );
+        assert_eq!(
+            own_attack_line(&hit(567), me).as_deref(),
+            Some("player_melee victim_entry=None damage=900 hit_info=0x10002 victim_state=1 melee_spell=25286")
+        );
+        assert_eq!(own_attack_line(&hit(npc), me + 1), None);
+    }
 
     #[test]
     fn hearthstone_interrupted_result_and_stop_decode_as_distinct_events() {

@@ -121,6 +121,11 @@ stereo track, so Kira can play it at its original sample rate and Windows
 converts the shared stream to the endpoint format. If the stream cannot be
 opened, Native retries the endpoint's default format.
 
+For intermittent movie audio faults, set `WOW_MOVE_TRACE` to a new local
+file and `WOW_MOVE_TRACE_TAGS=movie_audio`. The trace pairs the movie playhead
+with the Windows output frame, underrun and error counters once per second.
+It records timing and status only.
+
 The stock V and Shift-V health bars read the last submitted view's actual
 body, then resolve current descriptors and the posed model name point. The
 existing FrameXML bindings, selection and targeting owners consume their input.
@@ -156,8 +161,10 @@ Hearthstone interruption. The trace records the player's server combat-bit
 edges, incoming melee and spell sources, Hearthstone cast verdicts, and
 client socket writes for movement and Hearthstone cancellation. NPC sources
 carry the template ID, cached creature name, display and model attachment
-state. The trace omits player identities, coordinates for player movement
-and chat. Camera line of sight requires a separate visual check.
+state. The player's attack messages are paired with the animation driver's
+accepted clip. The trace also identifies whether an in-progress refusal
+came from the client or the server. It omits player identities, coordinates
+for player movement and chat.
 
 Far same-map reloads now retain the last presented frame and defer source input
 records until release. While resident collision publication is in flight, hover

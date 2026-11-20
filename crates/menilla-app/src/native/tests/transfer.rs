@@ -852,6 +852,8 @@ fn installed_native_ratchet_booty_bay_worldport_waits_for_fresh_deck_sample() {
 
 #[path = "gnomeregan_pack.rs"]
 mod gnomeregan_pack;
+#[path = "lethal_swing.rs"]
+mod lethal_swing;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_world_session;

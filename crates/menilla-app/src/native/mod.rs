@@ -1084,13 +1084,19 @@ impl Client {
                 }
             }
             let objects = self.session.objects();
+            let self_guid = objects.active_player();
             let mut actors: Vec<_> = objects.objects().collect();
             actors.sort_by_key(|(_, object)| object.listed);
             for (guid, object) in actors {
                 if let Some(input) = objects::input(guid, object) {
                     world.update_client_actor_pose(engine, input)?;
                     let moving = object.animation_motion();
-                    world.animate_client_actor_combat(
+                    let combat = combat_frames.remove(&guid).unwrap_or_default();
+                    let traced_requests = (Some(guid) == self_guid
+                        && !combat.requests.is_empty()
+                        && menilla_assets::trace::enabled_for("combat"))
+                    .then(|| format!("{:?}", combat.requests));
+                    let report = world.animate_client_actor_combat(
                         engine,
                         input,
                         menilla_world::presentation::actors::ActorMotionFrame {
@@ -1106,8 +1112,11 @@ impl Client {
                             dt,
                             facing: self.session.actor_facing_frame(guid),
                         },
-                        combat_frames.remove(&guid).unwrap_or_default(),
+                        combat,
                     )?;
+                    if let Some(requests) = traced_requests.as_deref() {
+                        objects::combat_trace::animation(requests, report.as_ref());
+                    }
                 }
             }
             drop(objects);
@@ -1471,6 +1480,7 @@ impl Client {
             self.cover.active,
         );
         self.audio.update(dt);
+        self.movie_audio.trace_playback(&self.audio, focused);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         self.profile
             .record("native_update_tail", update_tail_started.elapsed());

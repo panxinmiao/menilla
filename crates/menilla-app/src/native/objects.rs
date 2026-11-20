@@ -9,7 +9,7 @@ use menilla_world::{
 };
 use myth::prelude::Engine;
 #[path = "objects/combat_trace.rs"]
-mod combat_trace;
+pub(super) mod combat_trace;
 #[path = "objects/retiring.rs"]
 mod retiring;
 #[cfg(feature = "test-support")]
