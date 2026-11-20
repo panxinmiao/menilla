@@ -164,6 +164,7 @@ impl Remote {
                 sample_rate,
                 stream_errors: 0,
                 output_frames: 0,
+                output_underrun_frames: 0,
             },
         })
     }

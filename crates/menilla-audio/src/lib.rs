@@ -6,6 +6,8 @@ mod web_remote;
 #[cfg(target_arch = "wasm32")]
 pub mod web_worker;
 
+const DEFAULT_MIX_AHEAD_MS: u32 = 50;
+
 #[cfg(not(target_arch = "wasm32"))]
 use kira::sound::{
     FromFileError,
@@ -205,6 +207,9 @@ pub struct AudioStatus {
     pub sample_rate: u32,
     pub stream_errors: u64,
     pub output_frames: u64,
+    /// Device frames replaced with silence because the mix ring ran empty.
+    #[serde(default)]
+    pub output_underrun_frames: u64,
 }
 #[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct AudioStats {
@@ -333,26 +338,37 @@ impl AudioEngine {
     /// Try the default output device. Call `default_or_silent` for non-fatal
     /// startup; explicit `new` preserves the device error for acceptance tools.
     pub fn new(config: AudioConfig) -> Result<Self, AudioError> {
+        Self::new_with_mix_ahead(config, DEFAULT_MIX_AHEAD_MS)
+    }
+
+    fn new_with_mix_ahead(config: AudioConfig, mix_ahead_ms: u32) -> Result<Self, AudioError> {
         {
             #[cfg(target_arch = "wasm32")]
             {
-                let mut engine = Self::create(config.clone(), false)?;
+                let mut engine = Self::create(config.clone(), false, mix_ahead_ms)?;
                 engine.remote = Some(web_remote::Remote::new(config)?);
                 return Ok(engine);
             }
             #[cfg(not(target_arch = "wasm32"))]
-            Self::create(config, true)
+            Self::create(config, true, mix_ahead_ms)
         }
     }
 
     pub fn silent(config: AudioConfig) -> Self {
         // Normalize caller-provided capacities exactly as device creation does;
         // this path has no fallible OS operation or game resource dependency.
-        Self::create(config, false).expect("offline mixer resources are reserved at creation")
+        Self::create(config, false, DEFAULT_MIX_AHEAD_MS)
+            .expect("offline mixer resources are reserved at creation")
     }
 
     pub fn default_or_silent(config: AudioConfig) -> Self {
-        match Self::new(config.clone()) {
+        Self::default_or_silent_with_mix_ahead(config, DEFAULT_MIX_AHEAD_MS)
+    }
+
+    /// Choose the native device's PCM lead at startup. Offline and web
+    /// playback retain their existing timelines.
+    pub fn default_or_silent_with_mix_ahead(config: AudioConfig, mix_ahead_ms: u32) -> Self {
+        match Self::new_with_mix_ahead(config.clone(), mix_ahead_ms) {
             Ok(engine) => engine,
             Err(error) => {
                 let mut engine = Self::silent(config);
@@ -362,7 +378,7 @@ impl AudioEngine {
         }
     }
 
-    fn create(mut config: AudioConfig, device: bool) -> Result<Self, AudioError> {
+    fn create(mut config: AudioConfig, device: bool, _mix_ahead_ms: u32) -> Result<Self, AudioError> {
         config.max_voices = config.max_voices.clamp(1, 512);
         config.max_clips = config.max_clips.max(1);
         config.sample_rate = config.sample_rate.clamp(8000, 192000);
@@ -374,6 +390,8 @@ impl AudioEngine {
             backend_settings: output::Settings {
                 device,
                 sample_rate: config.sample_rate,
+                #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+                mix_ahead_ms: _mix_ahead_ms,
             },
             capacities: Capacities {
                 sub_track_capacity: Bus::ALL.len(),
@@ -417,6 +435,7 @@ impl AudioEngine {
             sample_rate: backend.sample_rate,
             stream_errors: 0,
             output_frames: 0,
+            output_underrun_frames: 0,
         };
         Ok(Self {
             #[cfg(target_arch = "wasm32")]
@@ -1083,6 +1102,7 @@ impl AudioEngine {
         self.status.device_active = backend.device_active();
         self.status.stream_errors = backend.errors.load(Ordering::Relaxed);
         self.status.output_frames = backend.frames.load(Ordering::Relaxed);
+        self.status.output_underrun_frames = backend.underrun_frames.load(Ordering::Relaxed);
     }
     fn reap(&mut self) {
         let previous = self.voices.len();

@@ -1,5 +1,8 @@
 //! Thin device boundary. Kira owns mixing/decoding; CPAL only receives PCM.
 //! The offline path uses the identical mixer without opening any device.
+#[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+mod mix_ahead;
+
 use crate::AudioError;
 use kira::backend::{Backend, Renderer};
 use std::sync::{
@@ -11,6 +14,8 @@ use std::sync::{
 pub(crate) struct Settings {
     pub device: bool,
     pub sample_rate: u32,
+    #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+    pub mix_ahead_ms: u32,
 }
 
 pub(crate) struct Output {
@@ -18,11 +23,16 @@ pub(crate) struct Output {
     pending: Option<(cpal::Device, cpal::SupportedStreamConfig)>,
     #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
     stream: Option<cpal::Stream>,
+    #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+    mix_worker: Option<mix_ahead::Worker>,
+    #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+    mix_ahead_ms: u32,
     renderer: Option<Renderer>,
     pub sample_rate: u32,
     pub device_name: Option<String>,
     pub errors: Arc<AtomicU64>,
     pub frames: Arc<AtomicU64>,
+    pub underrun_frames: Arc<AtomicU64>,
     block_frames: usize,
 }
 
@@ -37,11 +47,16 @@ impl Backend for Output {
             pending: None,
             #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
             stream: None,
+            #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+            mix_worker: None,
+            #[cfg(all(feature = "device", not(target_arch = "wasm32")))]
+            mix_ahead_ms: settings.mix_ahead_ms.clamp(10, 1000),
             renderer: None,
             sample_rate: settings.sample_rate,
             device_name: None,
             errors: Arc::new(AtomicU64::new(0)),
             frames: Arc::new(AtomicU64::new(0)),
+            underrun_frames: Arc::new(AtomicU64::new(0)),
             block_frames,
         };
         if settings.device {
@@ -77,7 +92,7 @@ impl Backend for Output {
         if let Some((device, supported)) = self.pending.take() {
             use cpal::{SampleFormat, traits::StreamTrait};
             let config = supported.config();
-            let stream = match supported.sample_format() {
+            let (stream, worker) = match supported.sample_format() {
                 SampleFormat::F32 => build::<f32>(&device, &config, renderer, self),
                 SampleFormat::F64 => build::<f64>(&device, &config, renderer, self),
                 SampleFormat::I16 => build::<i16>(&device, &config, renderer, self),
@@ -94,6 +109,7 @@ impl Backend for Output {
                 .play()
                 .map_err(|e| AudioError::Device(e.to_string()))?;
             self.stream = Some(stream);
+            self.mix_worker = Some(worker);
             return Ok(());
         }
         self.renderer = Some(renderer);
@@ -150,35 +166,39 @@ impl Output {
 fn build<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
-    mut renderer: Renderer,
+    renderer: Renderer,
     output: &Output,
-) -> Result<cpal::Stream, AudioError>
+) -> Result<(cpal::Stream, mix_ahead::Worker), AudioError>
 where
     T: cpal::SizedSample + cpal::FromSample<f32>,
 {
     use cpal::traits::DeviceTrait;
-    let channels = config.channels;
-    let mut scratch = vec![0.0_f32; output.block_frames * channels as usize];
+    let channels = usize::from(config.channels);
+    let (worker, mut reader) = mix_ahead::start(
+        renderer,
+        config.channels,
+        output.block_frames,
+        output.sample_rate,
+        output.mix_ahead_ms,
+    )?;
     let errors = output.errors.clone();
     let frames = output.frames.clone();
-    device
+    let underrun_frames = output.underrun_frames.clone();
+    let stream = device
         .build_output_stream(
             config,
             move |data: &mut [T], _| {
-                renderer.on_start_processing();
-                for chunk in data.chunks_mut(scratch.len()) {
-                    let pcm = &mut scratch[..chunk.len()];
-                    renderer.process(pcm, channels);
-                    for (destination, source) in chunk.iter_mut().zip(pcm.iter()) {
-                        *destination = T::from_sample(*source);
-                    }
+                let missing_frames = reader.copy_into(data) / channels;
+                if missing_frames != 0 {
+                    underrun_frames.fetch_add(missing_frames as u64, Ordering::Relaxed);
                 }
-                frames.fetch_add((data.len() / channels as usize) as u64, Ordering::Relaxed);
+                frames.fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
             },
             move |_| {
                 errors.fetch_add(1, Ordering::Relaxed);
             },
             None,
         )
-        .map_err(|e| AudioError::Device(e.to_string()))
+        .map_err(|e| AudioError::Device(e.to_string()))?;
+    Ok((stream, worker))
 }

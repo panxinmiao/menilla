@@ -375,11 +375,16 @@ impl Client {
         let cinematic = cinematic::Cinematic::new(&mut chain);
         let transports = transport_state::Transports::load(&mut chain);
         let camera = camera::FollowCamera::new(session.camera_rig());
+        let audio = ViewerAudio::from_chain_at_with_sound_buffer(
+            chain,
+            &options.data()?,
+            session.cvar("SoundBufferSize").as_deref(),
+        )?;
         session.park_camera_controls(options.capture.is_some());
         Ok(Self {
             session,
             glue,
-            audio: ViewerAudio::from_chain_at(chain, &options.data()?)?,
+            audio,
             movie_audio: Default::default(),
             cover,
             cinematic,

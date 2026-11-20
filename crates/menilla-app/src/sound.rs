@@ -46,19 +46,38 @@ pub struct ViewerAudio {
 
 impl ViewerAudio {
     pub fn open(data: &Path) -> Result<Self> {
-        Self::from_chain_source(Chain::open(data)?, glue::GlueStreamSource::for_data(data))
+        Self::from_chain_source(
+            Chain::open(data)?,
+            glue::GlueStreamSource::for_data(data),
+            None,
+        )
     }
 
     pub fn from_chain(chain: Chain) -> Result<Self> {
-        Self::from_chain_source(chain, glue::GlueStreamSource::install())
+        Self::from_chain_source(chain, glue::GlueStreamSource::install(), None)
     }
     /// Bind loose sound opens to an explicit --data installation as well.
     pub fn from_chain_at(chain: Chain, data: &Path) -> Result<Self> {
-        Self::from_chain_source(chain, glue::GlueStreamSource::for_data(data))
+        Self::from_chain_source(chain, glue::GlueStreamSource::for_data(data), None)
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn from_chain_at_with_sound_buffer(
+        chain: Chain,
+        data: &Path,
+        size_ms: Option<&str>,
+    ) -> Result<Self> {
+        // Pinned Benilla's mixer latches SoundBufferSize in ms when opening the device.
+        let mix_ahead_ms = size_ms
+            .and_then(|value| value.trim().parse::<f64>().ok())
+            .filter(|ms| ms.is_finite())
+            .map(|ms| ms.round().clamp(10.0, 1000.0) as u32);
+        Self::from_chain_source(chain, glue::GlueStreamSource::for_data(data), mix_ahead_ms)
     }
     fn from_chain_source(
         mut chain: Chain,
         source: stream_source::SharedStreamSource,
+        mix_ahead_ms: Option<u32>,
     ) -> Result<Self> {
         let catalog = benilla_formats::load_sound_kit_catalog(&mut chain)?;
         let areas = benilla_formats::load_area_sound_catalog(&mut chain)
@@ -77,6 +96,8 @@ impl ViewerAudio {
         };
         let engine = if std::env::var("WOW_NOSOUND").as_deref() == Ok("1") {
             AudioEngine::silent(config)
+        } else if let Some(ms) = mix_ahead_ms {
+            AudioEngine::default_or_silent_with_mix_ahead(config, ms)
         } else {
             AudioEngine::default_or_silent(config)
         };
