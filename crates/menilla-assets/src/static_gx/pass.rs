@@ -34,16 +34,74 @@ pub struct GxView {
     pub eye_absolute: Vec3,
     pub mip_bias: f32,
 }
+#[derive(Clone)]
 pub struct FrameRegion {
     pub key: u64,
     pub region: Arc<Region>,
     /// Exact source verdicts, in region.draws order, including hidden items.
     pub states: Vec<ItemState>,
 }
+
+/// Owned source inputs for one static GX view and its resident region set.
+/// The renderer selects texture generations when publishing the matching view.
+/// Cloning duplicates frame state and shares immutable bakes and light bytes.
+#[derive(Clone)]
+pub struct StaticGxFrame {
+    frame: Frame,
+    region_keys: HashSet<u64>,
+}
+
+impl StaticGxFrame {
+    /// Capture after publishing source lights, before advancing the world.
+    pub fn new(
+        view: GxView,
+        regions: Vec<FrameRegion>,
+        lights: &SourceLightBindings,
+    ) -> Result<Self> {
+        ensure!(
+            view.clip_from_view.is_finite()
+                && view.view_from_world.is_finite()
+                && view.eye_absolute.is_finite()
+                && view.mip_bias.is_finite(),
+            "invalid retained source view"
+        );
+        let mut region_keys = HashSet::new();
+        let mut active_indices = Vec::new();
+        for (index, region) in regions.iter().enumerate() {
+            ensure!(
+                region_keys.insert(region.key) && region.states.len() == region.region.draws.len(),
+                "retained region identity/state mismatch"
+            );
+            let mut active = false;
+            ensure!(
+                region.states.iter().all(|state| {
+                    active |= state.drawn;
+                    state.probe_slot < 8192
+                }),
+                "retained source probe slot outside table"
+            );
+            if active {
+                active_indices.push(index);
+            }
+        }
+        Ok(Self {
+            frame: Frame {
+                view,
+                regions,
+                active_indices,
+                frame_light: lights.frame.snapshot(),
+                probe_light: lights.probes.snapshot(),
+            },
+            region_keys,
+        })
+    }
+}
+
+#[derive(Clone)]
 struct Frame {
     view: GxView,
     regions: Vec<FrameRegion>,
-    // Feature-owned frame data; inactive regions still retain residency.
+    // Inactive regions still retain residency.
     active_indices: Vec<usize>,
     frame_light: SharedBufferSnapshot,
     probe_light: SharedBufferSnapshot,
@@ -162,39 +220,20 @@ impl StaticGxPass {
         regions: Vec<FrameRegion>,
         lights: Arc<SourceLightBindings>,
     ) -> Result<()> {
-        ensure!(
-            view.clip_from_view.is_finite()
-                && view.view_from_world.is_finite()
-                && view.eye_absolute.is_finite()
-                && view.mip_bias.is_finite(),
-            "invalid retained source view"
-        );
-        let mut keys = HashSet::new();
-        let mut active_indices = Vec::new();
-        for (index, r) in regions.iter().enumerate() {
-            ensure!(
-                keys.insert(r.key) && r.states.len() == r.region.draws.len(),
-                "retained region identity/state mismatch"
-            );
-            let mut active = false;
-            ensure!(
-                r.states.iter().all(|s| {
-                    active |= s.drawn;
-                    s.probe_slot < 8192
-                }),
-                "retained source probe slot outside table"
-            );
-            if active {
-                active_indices.push(index);
-            }
-        }
+        self.install_frame(StaticGxFrame::new(view, regions, &lights)?);
+        Ok(())
+    }
+
+    /// Install the packet on the renderer that owns this pass and its GPU cache.
+    pub fn install_frame(&mut self, published: StaticGxFrame) {
+        let StaticGxFrame { frame, region_keys } = published;
         if let Some(gpu) = &mut self.gpu {
-            gpu.regions.retain(|key, _| keys.contains(key));
+            gpu.regions.retain(|key, _| region_keys.contains(key));
             // Source render.rs resets its shared arrays when all published
             // populations are empty. Tile retirement alone keeps slots until
             // that boundary; an empty publication must release them even if
             // no subsequent render node is wired for this frame.
-            if keys.is_empty() {
+            if region_keys.is_empty() {
                 gpu.pool = Pool::default();
                 gpu.current_regions.clear();
                 gpu.prepared_region_keys.clear();
@@ -202,14 +241,7 @@ impl StaticGxPass {
                 gpu.copies.clear();
             }
         }
-        self.frame = Some(Frame {
-            view,
-            regions,
-            active_indices,
-            frame_light: lights.frame.snapshot(),
-            probe_light: lights.probes.snapshot(),
-        });
-        Ok(())
+        self.frame = Some(frame);
     }
 
     /// Wire only at BeforeOpaque. An unready/unsupported attempt never confirms

@@ -408,11 +408,25 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
             if interior {interior_centers.push(raw[center..center+4].to_vec());}
             let clip={let scene=engine.scene_manager.active_scene_mut().unwrap();
                 scene.camera(camera).unwrap().unjittered_view_projection_for_world(&glam::Affine3A::IDENTITY).unwrap()};
-            pass.set_frame(GxView {clip_from_view:clip,view_from_world:Mat4::IDENTITY,
-                eye_absolute:Vec3::ZERO,mip_bias:0.},
-                vec![FrameRegion {key:1,region:region.clone(),states:vec![ItemState {
-                    drawn:true,interior_fog:false,probe_slot:if interior {probe}else{0},shade_byte:record_byte,
-                }]}],bindings.clone()).unwrap();
+            let view = GxView {
+                clip_from_view: clip,
+                view_from_world: Mat4::IDENTITY,
+                eye_absolute: Vec3::ZERO,
+                mip_bias: 0.,
+            };
+            let frame_regions = || {
+                vec![FrameRegion {
+                    key: 1,
+                    region: region.clone(),
+                    states: vec![ItemState {
+                        drawn: true,
+                        interior_fog: false,
+                        probe_slot: if interior { probe } else { 0 },
+                        shade_byte: record_byte,
+                    }],
+                }]
+            };
+            pass.set_frame(view, frame_regions(), bindings.clone()).unwrap();
             let before=pass.replacement_frames;
             let mut retained=Vec::new();for _ in 0..3 {retained=retained_frame(&mut engine,&mut pass);}
             assert!(pass.replacement_frames>before,"raw fallback alone is not retained parity");
@@ -427,6 +441,8 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
                         .with_depth_only_ownership()
                 };
                 let assets = engine.assets.clone();
+                let old_gx = StaticGxFrame::new(view, frame_regions(), &bindings).unwrap();
+                pass.install_frame(old_gx.clone());
                 let live_cohort = cohort();
                 let ticket = live_cohort.id();
                 let before = pass.replacement_frames;
@@ -465,29 +481,53 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
                 };
                 let frozen_cohort = cohort();
                 let ticket = frozen_cohort.id();
+                let mut new_header = header;
+                pack_model_core_rows(
+                    &mut new_header.rows,
+                    [0.32, 0.26, 0.20],
+                    [0.08, 0.06, 0.04],
+                    -Vec3::Z,
+                );
+                lights.publish_frame(&new_header, Vec3::ZERO, &[]).unwrap();
+                let relit_gx = StaticGxFrame::new(view, frame_regions(), &bindings).unwrap();
                 assets.images.update(image, Image::solid_color([64, 128, 255, 255])).unwrap();
+
+                // Move the old CPU packet through an OS thread before a fresh
+                // pass receives it. It must not read the newer light or albedo.
+                let transferred = std::thread::spawn(move || old_gx).join().unwrap();
+                let mut snapshot_pass = StaticGxPass::default();
+                snapshot_pass.install_frame(transferred);
                 let submitted = extracted
                     .with_opaque_draw_replacement(frozen_cohort)
                     .add_custom_pass_with_depth(
                         HookStage::BeforeOpaque,
                         HookDepthRequirement::OpaqueDepthAttachment,
-                        |graph, bb| pass.wire_extracted(graph, bb, ticket),
+                        |graph, bb| snapshot_pass.wire_extracted(graph, bb, ticket),
                     )
                     .add_custom_pass(HookStage::BeforeTransparent, |graph, bb| {
                         capture_fixture_depth(graph, bb, &depth, 32)
                     })
                     .render_with_output();
                 assert!(submitted.is_some(), "detached GX view did not submit");
-                assert_eq!(pass.replacement_frames, before + 2, "detached GX must claim the real draw");
+                assert_eq!(snapshot_pass.replacement_frames, 1, "detached GX must claim the real draw");
                 let frozen = (
                     engine.readback_pixels().unwrap(),
                     native_cell_depth_pixels(&engine, &depth, 32),
                 );
                 assert_extracted_opaque_pixels(&frozen, &live, "retained GX hook on an extracted view");
 
-                let next = retained_frame(&mut engine, &mut pass);
-                assert_eq!(pass.replacement_frames, before + 3);
-                assert_ne!(next, live.0, "the new texture generation must reach the next GX frame");
+                assets.images.update(image, Image::solid_color(original_texel)).unwrap();
+                snapshot_pass.install_frame(relit_gx);
+                let relit = retained_frame(&mut engine, &mut snapshot_pass);
+                assert_eq!(snapshot_pass.replacement_frames, 2);
+                assert_ne!(relit, live.0, "the new light must reach the next GX frame");
+
+                lights.publish_frame(&header, Vec3::ZERO, &[]).unwrap();
+                assets.images.update(image, Image::solid_color([64, 128, 255, 255])).unwrap();
+                pass.set_frame(view, frame_regions(), bindings.clone()).unwrap();
+                let retextured = retained_frame(&mut engine, &mut pass);
+                assert_eq!(pass.replacement_frames, before + 2);
+                assert_ne!(retextured, live.0, "the new texture must reach the next GX frame");
                 assets.images.update(image, Image::solid_color(original_texel)).unwrap();
             }
             let uploaded=*first_uploads.get_or_insert(pass.geometry_uploads);

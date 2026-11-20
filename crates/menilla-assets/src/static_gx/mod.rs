@@ -12,7 +12,7 @@ mod bake;
 mod pass;
 mod pool;
 pub use bake::bake_region;
-pub use pass::{FrameRegion, GxView, ResidentPrewarmStatus, StaticGxPass};
+pub use pass::{FrameRegion, GxView, ResidentPrewarmStatus, StaticGxFrame, StaticGxPass};
 
 /// Source cell size and dirty quiet/age windows. Region lifetimes are world-owned.
 pub const CELL_SIZE: f32 = 533.333_3 / 4.;
