@@ -15,6 +15,9 @@ pub mod loading;
 pub mod presentation;
 mod residency;
 pub mod runtime;
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[doc(hidden)]
+pub mod snapshot_fixture;
 pub mod sound;
 mod static_world;
 #[cfg(feature = "ui")]

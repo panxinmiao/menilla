@@ -1,20 +1,23 @@
-//! Compare the live and independently extracted views of six streamed ADTs at
-//! the MT1 camera. Both consumers draw the same terrain projection and use the
-//! original terrain shader, asset handles, and current source lighting.
+//! Compare the ordinary and independently extracted views of six streamed ADTs.
+//! With test-support, --mixed adds admitted WMO GX and rigid source transparency.
+
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[path = "snapshot_support/mixed.rs"]
+mod mixed;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use anyhow::{ensure, Context, Result};
+    use anyhow::{Context, Result, ensure};
     use menilla_assets::source_terrain::SourceTerrainMaterial;
     use menilla_world::{ViewOptions, WorldView};
     use myth::{
         prelude::*,
         renderer::{
+            GpuDrivenMode, RenderPath, Renderer, RendererInitConfig, RendererSettings,
+            ViewInstance,
             graph::core::{
                 ExecuteContext, GraphBlackboard, HookStage, PassNode, RenderGraph, TextureNodeId,
             },
-            GpuDrivenMode, RenderPath, Renderer, RendererInitConfig, RendererSettings,
-            ViewInstance,
         },
         resources::{AntiAliasingMode, ToneMappingMode},
     };
@@ -75,7 +78,7 @@ mod native {
     ) -> impl FnOnce(&mut RenderGraph<'a>, GraphBlackboard) -> GraphBlackboard + 'a {
         move |graph, bb| {
             graph.add_pass("six streamed ADT depth witness", |builder| {
-                let source = builder.read_texture(bb.scene_depth.expect("opaque ADT scene depth"));
+                let source = builder.read_texture(bb.scene_depth.expect("projected scene depth"));
                 builder.mark_side_effect();
                 (CopyDepth { source, target }, ())
             });
@@ -191,11 +194,27 @@ mod native {
         Ok(())
     }
 
+    fn differing_pixels(a: &[u8], b: &[u8]) -> usize {
+        a.chunks_exact(4)
+            .zip(b.chunks_exact(4))
+            .filter(|(x, y)| x != y)
+            .count()
+    }
+
     pub fn run() -> Result<()> {
         let mut args = std::env::args_os().skip(1);
-        let usage = "usage: serial_terrain_snapshot <Data directory> <new report.json>";
+        let usage = "usage: serial_terrain_snapshot <Data directory> <new report.json> [--mixed]";
         let data = PathBuf::from(args.next().context(usage)?).canonicalize()?;
         let output = PathBuf::from(args.next().context(usage)?);
+        let mixed_requested = match args.next() {
+            None => false,
+            Some(flag) if flag == "--mixed" => true,
+            _ => anyhow::bail!("{usage}"),
+        };
+        ensure!(
+            !mixed_requested || cfg!(feature = "test-support"),
+            "--mixed requires test-support"
+        );
         ensure!(args.next().is_none() && data.is_dir(), "{usage}");
         let parent = output
             .parent()
@@ -307,6 +326,10 @@ mod native {
                 Ok((handle, node))
             })
             .collect::<Result<Vec<_>>>()?;
+        #[cfg(feature = "test-support")]
+        let mut mixed = mixed_requested
+            .then(|| super::mixed::Mixed::install(&world, source, &engine.assets, &mut terrain))
+            .transpose()?;
 
         let mut extracted_renderer = Renderer::new(init(), settings());
         pollster::block_on(extracted_renderer.init_headless(WIDTH, HEIGHT, None))?;
@@ -329,6 +352,8 @@ mod native {
         let extracted_depth = depth_buffer(&extracted_renderer)?;
         let (mut reference_view, mut extracted_view) = (ViewInstance::new(), ViewInstance::new());
         let mut rows = Vec::with_capacity(FRAMES as usize);
+        #[cfg(feature = "test-support")]
+        let mut translucent_visible_pixels = None;
         advance(&mut world, &mut engine, 1)?;
 
         for tick in 1..=FRAMES {
@@ -341,23 +366,50 @@ mod native {
                 .active_scene()
                 .context("no streamed world")?;
             sync_cells(source, &mut terrain, &cells)?;
+            #[cfg(feature = "test-support")]
+            let gx = mixed
+                .as_mut()
+                .map(|mix| mix.prepare(&world, source, &engine.assets, &mut terrain))
+                .transpose()?;
             let camera = source.active_camera.context("no streamed camera")?;
+            let camera_world = source
+                .world_transform(camera)
+                .context("invalid streamed camera pose")?;
             let sample = source
                 .camera(camera)
-                .and_then(|camera_component| {
-                    camera_component.sample_for_world(&source.world_transform(camera)?)
-                })
+                .and_then(|camera_component| camera_component.sample_for_world(&camera_world))
                 .context("invalid streamed camera sample")?;
             let time = engine.frame_time();
+            #[cfg(feature = "test-support")]
+            let frozen_order;
 
             let (publication, snapshot) = {
                 let frame = terrain.publish_frame();
-                engine
+                #[cfg(feature = "test-support")]
+                {
+                    frozen_order = mixed
+                        .as_ref()
+                        .map(|mix| mix.freeze_order(&frame, camera_world))
+                        .transpose()?;
+                }
+                let ordinary = engine
                     .renderer
                     .begin_view(&frame, &mut reference_view, &sample, &engine.assets, time)
-                    .context("ordinary ADT view unavailable")?
+                    .context("ordinary projected view unavailable")?;
+                #[cfg(feature = "test-support")]
+                let ordinary = match (mixed.as_mut(), gx.as_ref()) {
+                    (Some(mix), Some(gx)) => mix.wire_live(
+                        ordinary,
+                        gx,
+                        frame.id().scene_id(),
+                        &engine.assets,
+                        camera_world,
+                    )?,
+                    _ => ordinary,
+                };
+                ordinary
                     .add_custom_pass(
-                        HookStage::BeforeTransparent,
+                        HookStage::BeforePostProcess,
                         depth_witness(&reference_depth),
                     )
                     .render();
@@ -383,21 +435,26 @@ mod native {
             if tick < FRAMES {
                 advance(&mut world, &mut engine, tick + 1)?;
             }
+            #[cfg(feature = "test-support")]
+            let ordered = std::cell::Cell::new(0);
+            #[cfg(feature = "test-support")]
+            let ablation_gx = (tick == FRAMES).then(|| gx.clone()).flatten();
+            #[cfg(feature = "test-support")]
+            let snapshot = match (mixed.as_mut(), gx, frozen_order) {
+                (Some(mix), Some(gx), Some(order)) => {
+                    mix.wire_extracted(snapshot, gx, publication.scene_id(), order, &ordered)?
+                }
+                _ => snapshot,
+            };
             snapshot
                 .add_custom_pass(
-                    HookStage::BeforeTransparent,
+                    HookStage::BeforePostProcess,
                     depth_witness(&extracted_depth),
                 )
                 .render_with_output()
                 .context("extracted ADT submission failed")?;
             let extracted = read_attachments(&mut extracted_renderer, &extracted_depth)?;
 
-            let differing_pixels = |a: &[u8], b: &[u8]| {
-                a.chunks_exact(4)
-                    .zip(b.chunks_exact(4))
-                    .filter(|(x, y)| x != y)
-                    .count()
-            };
             let rgba_diff = differing_pixels(&reference.0, &extracted.0);
             let depth_diff = differing_pixels(&reference.1, &extracted.1);
             ensure!(
@@ -425,7 +482,7 @@ mod native {
                     && extracted_view.submission_serial() == u64::from(tick),
                 "tick {tick}: lost the ordered ADT view submission"
             );
-            rows.push(json!({
+            let row = json!({
                 "source_tick": time.frame_count,
                 "source_seconds": f64::from(tick) / 60.,
                 "scene": publication.scene_id(),
@@ -436,7 +493,45 @@ mod native {
                 "depth32float_diff_pixels": depth_diff,
                 "nonblack_rgb_pixels": colored,
                 "positive_reverse_z_pixels": coverage,
-            }));
+            });
+            #[cfg(feature = "test-support")]
+            let row = if let Some(mix) = &mixed {
+                let mut row = row;
+                row["mixed"] = mix.evidence(tick, ordered.get())?;
+                row
+            } else {
+                row
+            };
+            rows.push(row);
+            #[cfg(feature = "test-support")]
+            if let (Some(mix), Some(gx)) = (mixed.as_mut(), ablation_gx) {
+                mix.hide_translucent(&mut terrain, &engine.assets);
+                let mut ablation = ViewInstance::new();
+                let frame = terrain.publish_frame();
+                let view = engine
+                    .renderer
+                    .begin_view(&frame, &mut ablation, &sample, &engine.assets, time)
+                    .context("transparency ablation view unavailable")?;
+                mix.wire_live(
+                    view,
+                    &gx,
+                    frame.id().scene_id(),
+                    &engine.assets,
+                    camera_world,
+                )?
+                .render();
+                ensure!(
+                    ablation.submission_serial() == 1,
+                    "transparency ablation did not submit"
+                );
+                let pixels = engine.renderer.readback_pixels()?;
+                let changed = differing_pixels(&reference.0, &pixels);
+                ensure!(
+                    changed > 0,
+                    "source transparency did not contribute visible pixels"
+                );
+                translucent_visible_pixels = Some(changed);
+            }
         }
         ensure!(
             world.residency_diagnostics()["resident"] == resident,
@@ -448,7 +543,11 @@ mod native {
         );
 
         let report = json!({
-            "scope": "Rigid wow/terrain_source cells only, with isolated neutral scene globals",
+            "scope": if mixed_requested {
+                "Streamed rigid terrain, admitted retained WMO and independent rigid M2 source-order batches; neutral globals"
+            } else {
+                "Rigid wow/terrain_source cells only, with isolated neutral scene globals"
+            },
             "backend": "Vulkan",
             "adapter": adapter.name,
             "adapter_driver": adapter.driver_info,
@@ -460,6 +559,14 @@ mod native {
             "projected_terrain_cells": cells.len(),
             "frames": rows,
         });
+        #[cfg(feature = "test-support")]
+        let report = {
+            let mut report = report;
+            if let Some(changed) = translucent_visible_pixels {
+                report["rgba8_pixels_changed_when_transparency_hidden"] = json!(changed);
+            }
+            report
+        };
         let file = File::create_new(&output)?;
         serde_json::to_writer_pretty(file, &report)?;
         println!(
