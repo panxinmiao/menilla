@@ -308,6 +308,142 @@ fn transfer_pending_drops_cursor_before_aborting_unanswered_cast() {
 
 #[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
+fn installed_bound_target_death_releases_the_next_action_before_deselect() {
+    const FIREBALL: u32 = 133;
+    const PRESENCE_OF_MIND: u32 = 12043;
+    let (mut session, harness, mut elapsed) = setup();
+    let other = ENEMY + 1;
+    let faction = session
+        .shared
+        .borrow()
+        .objects
+        .object(ENEMY)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    send(
+        &harness,
+        SessionEvent::SpellLearned {
+            spell_id: PRESENCE_OF_MIND,
+        },
+    );
+    pump(&mut session, &mut elapsed);
+    let followup = session
+        .catalogs
+        .spells
+        .as_ref()
+        .unwrap()
+        .catalog
+        .get(PRESENCE_OF_MIND)
+        .unwrap();
+    assert_eq!(followup.start_recovery_category, 0);
+    session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .script
+        .lua()
+        .globals()
+        .set("DEATH_TEST_FOLLOWUP", followup.name.clone())
+        .unwrap();
+    lua::<()>(
+        &mut session,
+        "TargetByName('Cast target',true);UseAction(1);CastSpellByName(DEATH_TEST_FOLLOWUP,true)",
+    );
+    let sent = harness.commands.try_iter().collect::<Vec<_>>();
+    assert!(sent.iter().any(|c| matches!(
+        c,
+        ClientCommand::CastSpell {
+            spell_id: FIREBALL,
+            target: Some(ENEMY),
+        }
+    )));
+    assert!(!sent.iter().any(|c| matches!(
+        c,
+        ClientCommand::CastSpell {
+            spell_id: PRESENCE_OF_MIND,
+            ..
+        }
+    )));
+    assert_eq!(
+        session.shared.borrow().spell_state.pending.record_target(),
+        Some(ENEMY),
+        "the actual cast has the enemy bound"
+    );
+    lua::<()>(
+        &mut session,
+        r#"
+            local f=CreateFrame('Frame')
+            f:RegisterEvent('SPELLCAST_FAILED')
+            f:SetScript('OnEvent',function() RandomRoll(1,1) end)
+        "#,
+    );
+    send(&harness, create(other, faction, [12., 0., 0.]));
+    send(&harness, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut elapsed);
+    let notify_death = |h: &tests::Harness, guid| {
+        send(
+            h,
+            SessionEvent::ObjectValues {
+                guid,
+                fields: ObjectFields::from_pairs(&[(22, 0)]),
+            },
+        );
+        send(h, SessionEvent::ObjectUpdateEnd);
+    };
+    notify_death(&harness, other);
+    pump(&mut session, &mut elapsed);
+    assert_eq!(
+        session.shared.borrow().spell_state.pending.current(),
+        Some(FIREBALL)
+    );
+    assert!(!harness
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::CancelCast { .. })));
+
+    notify_death(&harness, ENEMY);
+    pump(&mut session, &mut elapsed);
+    let sent = harness
+        .commands
+        .try_iter()
+        .filter(|c| {
+            matches!(
+                c,
+                ClientCommand::CancelCast { .. }
+                    | ClientCommand::RandomRoll { .. }
+                    | ClientCommand::SetSelection { guid: 0 }
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                ClientCommand::CancelCast { spell_id: FIREBALL },
+                ClientCommand::RandomRoll { .. },
+                ClientCommand::SetSelection { guid: 0 },
+            ]
+        ),
+        "{sent:?}"
+    );
+    assert!(session.shared.borrow().spell_state.slot().is_none());
+    assert_eq!(lua::<u32>(&mut session, "return CAST_TRACE.failed"), 1);
+
+    // No cast verdict has arrived. The real off-GCD spell reaches the wire.
+    lua::<()>(&mut session, "CastSpellByName(DEATH_TEST_FOLLOWUP,true)");
+    assert!(harness.commands.try_iter().any(|c| matches!(
+        c,
+        ClientCommand::CastSpell {
+            spell_id: PRESENCE_OF_MIND,
+            ..
+        }
+    )));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
 fn installed_mage_action_cast_server_result_cooldown_and_attack_use_real_owners() {
     let (mut s, h, mut t) = setup();
     let usable: bool = lua(

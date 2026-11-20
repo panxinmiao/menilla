@@ -236,9 +236,7 @@ pub(crate) fn go_player_refusal(u: &GoUse) -> Option<PlayerRefusal> {
             return Some(PlayerRefusal::Mounted);
         }
         let barred = u.forms.is_some_and(|forms| {
-            forms
-                .get(&u32::from(me.unit_shapeshift_form()))
-                .is_some_and(|f| f.flags & 8 == 0)
+            super::super::npc_session::form_bars_interaction(forms, me.unit_shapeshift_form())
         });
         if barred {
             return Some(PlayerRefusal::Shapeshifted);

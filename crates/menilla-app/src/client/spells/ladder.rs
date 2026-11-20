@@ -284,6 +284,12 @@ impl SpellState {
         at_arm: bool,
         commands: &Sender<ClientCommand>,
     ) -> CastStage {
+        if reason == 0x61 && menilla_assets::trace::enabled_for("combat") {
+            menilla_assets::trace::line(
+                "combat",
+                &format!("local_cast_in_progress spell={id} slot={:?}", self.slot()),
+            );
+        }
         if self.auto_repeat.0 == Some(id) && reason != 0x17 {
             self.cancel_repeat_on(ctx.caster.guid, commands);
         }

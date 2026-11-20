@@ -1,7 +1,18 @@
 //! Pinned631 SetInteractNPC/release/dispatch over the canonical NPC GUID cell.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{ClientHost, HostAction};
+use benilla_formats::ShapeshiftForm;
 use benilla_ui::script::UiScript;
+use std::collections::HashMap;
+
+/// Pinned Benilla `form_bars_interaction`: IsShapeShifted (0x60e9f0) excludes stances.
+/// A nonzero form with a known row permits interaction when its 0x8 flag is present.
+pub(super) fn form_bars_interaction(forms: &HashMap<u32, ShapeshiftForm>, form: u8) -> bool {
+    form != 0
+        && forms
+            .get(&u32::from(form))
+            .is_some_and(|row| !row.is_stance() && !row.allows_interaction())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NpcVocal {
@@ -49,6 +60,13 @@ pub(super) fn field_notice(
 }
 
 impl ClientHost {
+    pub(super) fn form_bars_npc_interaction(&self, form: u8) -> bool {
+        self.catalogs
+            .spells
+            .as_ref()
+            .is_some_and(|spells| form_bars_interaction(&spells.forms, form))
+    }
+
     /// Register before writing the opener's own cell. A swap closes the first
     /// old holder without goodbye, even when the new GUID is the same.
     pub(super) fn register_interaction_here(&mut self, script: &mut UiScript, guid: u64) {
@@ -276,6 +294,7 @@ impl ClientHost {
                 &commands,
             );
         }
+        self.cancel_cast_bound_to_dead_unit(guid, None);
     }
     pub(super) fn register_interaction_without_vm(&mut self, guid: u64) {
         let before = self.shared.borrow().interaction_guid;
@@ -303,14 +322,7 @@ impl ClientHost {
                 }
             }
             FieldEffect::Form(form) => {
-                let barred = form != 0
-                    && self
-                        .catalogs
-                        .spells
-                        .as_ref()
-                        .and_then(|s| s.forms.get(&u32::from(form)))
-                        .is_some_and(|r| !r.is_stance() && !r.allows_interaction());
-                if barred {
+                if self.form_bars_npc_interaction(form) {
                     self.release_latch_here(script, true);
                 }
             }
@@ -334,14 +346,7 @@ impl ClientHost {
                 }
             }
             FieldEffect::Form(form) => {
-                let barred = form != 0
-                    && self
-                        .catalogs
-                        .spells
-                        .as_ref()
-                        .and_then(|s| s.forms.get(&u32::from(form)))
-                        .is_some_and(|r| !r.is_stance() && !r.allows_interaction());
-                if barred {
+                if self.form_bars_npc_interaction(form) {
                     let latched = self.shared.borrow().interaction_guid;
                     if let Some(guid) = latched {
                         self.shared

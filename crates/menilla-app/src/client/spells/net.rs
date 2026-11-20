@@ -186,6 +186,16 @@ impl SpellState {
                 reason,
                 arg,
             } => {
+                if !success && *reason == Some(0x61) && menilla_assets::trace::enabled_for("combat")
+                {
+                    menilla_assets::trace::line(
+                        "combat",
+                        &format!(
+                            "server_cast_in_progress spell={spell_id} slot={:?}",
+                            self.slot()
+                        ),
+                    );
+                }
                 if !success {
                     if *reason == Some(0x3c)
                         && *arg == Some(0)

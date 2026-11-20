@@ -270,6 +270,39 @@ impl ClientHost {
             self.run_cast_stage(script, Some(stage), &mut mark, true);
         }
     }
+    /// OnDied (0x6058c7–0x6058e0) checks the bound record before deselecting the
+    /// dying unit. A cast targeting another unit keeps its server-owned result.
+    pub(super) fn cancel_cast_bound_to_dead_unit(
+        &mut self,
+        guid: u64,
+        script: Option<&mut UiScript>,
+    ) {
+        let mut mark = {
+            let mut s = self.shared.borrow_mut();
+            if s.spell_state.slot().is_none() || s.spell_state.pending.record_target() != Some(guid)
+            {
+                return;
+            }
+            let mark = s.spell_state.effect_mark();
+            let me = s.objects.active_player();
+            let commands = s.commands.clone();
+            s.spell_state.cancel_reaping(
+                true,
+                true,
+                0x65, // SPELL_FAILED_TARGETS_DEAD
+                self.catalogs.spells.as_ref().map(|s| &s.catalog),
+                me,
+                &commands,
+            );
+            if script.is_none() {
+                s.spell_state.take_effects_since(mark);
+            }
+            mark
+        };
+        if let Some(script) = script {
+            self.flush_spell_since(script, &mut mark);
+        }
+    }
     pub(super) fn spell_call(&mut self, script: &mut UiScript, call: &ScriptCall) -> bool {
         match *call {
             ScriptCall::CastSpell {

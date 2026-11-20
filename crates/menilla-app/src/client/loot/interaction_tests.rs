@@ -4,7 +4,10 @@ use crate::client::{
     gameobject_integration_tests::ClickMoveFloor,
     NativeSession,
 };
-use benilla_protocol::{guid, EntityKind};
+use benilla_protocol::{
+    field::{FIELD_UNIT_BYTES_1, FIELD_UNIT_LEVEL, FIELD_UNIT_NPC_FLAGS},
+    guid, EntityKind,
+};
 
 const BONES: u64 = 0xF000_0000_0000_0571;
 const SKINNING: u32 = 8613;
@@ -15,6 +18,138 @@ fn click(session: &mut NativeSession, pick: ClickPick) {
     ui.script
         .host_out(|script| ui.host.right_pick(script, pick, false, true));
     assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); merchant click and swept-floor approach"]
+fn installed_merchant_interaction_allows_warrior_stances_and_rechecks_form_on_arrival() {
+    let (mut session, transport, at) = setup();
+    let mut floor = ClickMoveFloor::new(&session, at);
+    let faction = session
+        .shared
+        .borrow()
+        .objects
+        .object(ME)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    let values = |guid, fields: &[(u16, u32)]| SessionEvent::ObjectValues {
+        guid,
+        fields: ObjectFields::from_pairs(fields),
+    };
+    let set_form = |form: u8| {
+        send(
+            &transport,
+            values(ME, &[(FIELD_UNIT_BYTES_1, u32::from(form) << 16)]),
+        );
+        send(&transport, SessionEvent::ObjectUpdateEnd);
+    };
+    let move_merchant = |x| {
+        send(
+            &transport,
+            SessionEvent::ObjectMove {
+                guid: ENEMY,
+                position: [x, 0., 0.],
+                orientation: 0.,
+            },
+        );
+        send(&transport, SessionEvent::ObjectUpdateEnd);
+    };
+    send(
+        &transport,
+        values(ME, &[(FIELD_UNIT_LEVEL, 70), (36, 0x0100_0101)]),
+    ); // Human Warrior, rage
+    send(
+        &transport,
+        values(ENEMY, &[(35, faction), (FIELD_UNIT_NPC_FLAGS, 4)]),
+    );
+    move_merchant(3.);
+    floor.advance(&mut session, 3);
+    let vendor = {
+        let s = session.shared.borrow();
+        ObjectRef::of(ENEMY, s.objects.object(ENEMY).unwrap())
+    };
+    let open = |session: &mut NativeSession| {
+        click(
+            session,
+            ClickPick {
+                unit: Some(vendor),
+                ..Default::default()
+            },
+        )
+    };
+    let requests = || {
+        transport
+            .commands
+            .try_iter()
+            .filter(|cmd| matches!(cmd, ClientCommand::ListInventory { guid: ENEMY }))
+            .count()
+    };
+    let refusal = |session: &mut NativeSession| {
+        lua::<bool>(
+            session,
+            "return MerchantFormError == ERR_CANT_INTERACT_SHAPESHIFTED",
+        )
+    };
+    lua::<()>(
+        &mut session,
+        r#"
+        local f = CreateFrame('Frame')
+        f:RegisterEvent('UI_ERROR_MESSAGE')
+        f:SetScript('OnEvent', function() MerchantFormError = arg1 end)
+    "#,
+    );
+    requests();
+    for (form, allows_talk) in [(0, true), (17, true), (18, true), (19, true), (1, false)] {
+        set_form(form);
+        floor.advance(&mut session, 1);
+        lua::<()>(&mut session, "MerchantFormError = nil");
+        open(&mut session);
+        assert_eq!(requests(), usize::from(allows_talk), "form {form}");
+        assert_eq!(refusal(&mut session), !allows_talk, "form {form}");
+    }
+
+    lua::<()>(
+        &mut session,
+        "SetCVar('AutoInteract', '1'); MerchantFormError = nil",
+    );
+    for (merchant_x, arrival_form, allows_talk) in [(18., 19, true), (34., 1, false)] {
+        set_form(17);
+        move_merchant(merchant_x);
+        floor.advance(&mut session, 1);
+        open(&mut session);
+        assert_eq!(
+            requests(),
+            0,
+            "the distant merchant should wait for arrival"
+        );
+        set_form(arrival_form);
+        floor.advance(&mut session, 180);
+        let player_x = session
+            .shared
+            .borrow()
+            .objects
+            .object(ME)
+            .unwrap()
+            .pose()
+            .unwrap()
+            .position[0];
+        assert!(
+            (merchant_x - player_x).abs() < 5.5556,
+            "player stopped at {player_x}"
+        );
+        assert_eq!(
+            requests(),
+            usize::from(allows_talk),
+            "arrival form {arrival_form}"
+        );
+        assert_eq!(
+            refusal(&mut session),
+            !allows_talk,
+            "arrival form {arrival_form}"
+        );
+    }
 }
 
 #[test]

@@ -310,13 +310,7 @@ impl ClientHost {
                 }));
             return;
         }
-        let barred = self
-            .catalogs
-            .spells
-            .as_ref()
-            .and_then(|s| s.forms.get(&u32::from(form)))
-            .is_some_and(|f| f.flags & 8 == 0);
-        if barred {
+        if self.form_bars_npc_interaction(form) {
             host::display_key(script, &self.shared, "ERR_CANT_INTERACT_SHAPESHIFTED");
             return;
         }

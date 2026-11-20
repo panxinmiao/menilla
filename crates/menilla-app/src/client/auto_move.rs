@@ -227,17 +227,7 @@ impl ClientHost {
                     else {
                         return;
                     };
-                    if self
-                        .catalogs
-                        .spells
-                        .as_ref()
-                        .and_then(|spells| {
-                            spells
-                                .forms
-                                .get(&u32::from(me.fields.unit_shapeshift_form()))
-                        })
-                        .is_some_and(|form| form.flags & 8 == 0)
-                    {
+                    if self.form_bars_npc_interaction(me.fields.unit_shapeshift_form()) {
                         drop(s);
                         host::display_key(script, &self.shared, "ERR_CANT_INTERACT_SHAPESHIFTED");
                         return;

@@ -222,6 +222,27 @@ fn player_gate_preserves_door_first_then_dead_and_lock_row_mount_bypass() {
         Some(PlayerRefusal::Mounted)
     );
     assert_eq!(strategy::go_player_refusal(&use_at(true)), None);
+    let forms = [(1, 0x70), (17, 0x7)]
+        .into_iter()
+        .map(|(id, flags)| {
+            (
+                id,
+                benilla_formats::ShapeshiftForm {
+                    flags,
+                    ..Default::default()
+                },
+            )
+        })
+        .collect();
+    for (form, expected) in [(1, Some(PlayerRefusal::Shapeshifted)), (17, None)] {
+        let player = ObjectFields::from_pairs(&[(2, 0x19), (22, 100), (138, form << 16)]);
+        let input = GoUse {
+            me: &player,
+            forms: Some(&forms),
+            ..use_at(false)
+        };
+        assert_eq!(strategy::go_player_refusal(&input), expected);
+    }
     let dead = ObjectFields::from_pairs(&[(2, 0x19), (22, 0)]);
     let door = test_typed_fields(8, 0);
     let mut cache = GameObjectTemplates::default();

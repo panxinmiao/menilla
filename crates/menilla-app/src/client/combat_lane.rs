@@ -756,6 +756,7 @@ impl ClientHost {
                 if own {
                     self.death_signal_here(script);
                 }
+                self.cancel_cast_bound_to_dead_unit(guid, Some(script));
                 self.died_selection(script, guid);
             }
             N::Shapeshift => {
