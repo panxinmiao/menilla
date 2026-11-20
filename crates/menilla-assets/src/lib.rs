@@ -24,8 +24,10 @@ pub mod source_wmo_portal;
 pub mod source_world_lights;
 pub use model_runtime::{
     EquipmentVisibility, InstanceAdmission, MaterialAnimationSnapshot, SharedSceneClock,
+    SourceDespawnWrites,
     arm_source_despawn_nodes, equipment_visibility, material_animation_snapshots,
-    placed_model_constant_publication, set_source_highlight_nodes, source_despawn_constant_alphas,
+    placed_model_constant_publication, prepare_source_despawns, set_source_highlight_nodes,
+    source_despawn_constant_alphas,
     source_teardown_fade_alpha,
 };
 pub mod model_lighting;

@@ -80,6 +80,7 @@ struct Snapshot {
     fx_ages: [Vec<f32>; 2],
     material_alphas: [Vec<f32>; 2],
     constant_alphas: [Vec<f32>; 2],
+    paired_fade_alphas: Vec<[Vec<f32>; 2]>,
     retired_elapsed: f64,
     retained_nodes: [usize; 2],
 }
@@ -292,6 +293,7 @@ fn run(individual: bool) -> Snapshot {
         );
     }
     let mut previous = 0.;
+    let mut paired_fade_alphas = Vec::new();
     for at in [0.25, 0.5, 1., 1.25, 2.25, 2.5] {
         let dt = (at - previous) as f32;
         view.set_client_clock(START + at).unwrap();
@@ -318,6 +320,22 @@ fn run(individual: bool) -> Snapshot {
         ];
         let fx_before = [fx_ages(&view, &all_nodes[2]), fx_ages(&view, &all_nodes[3])];
         view.update_at(&mut engine, dt, at).unwrap();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        if at == 0.5 {
+            let (_, elapsed) = view
+                .diagnostic_update_timings()
+                .into_iter()
+                .find(|(name, _)| *name == "world_retired_arm")
+                .unwrap();
+            assert_eq!(view.client_actors.retired.len(), 2);
+            for actor in view.client_actors.retired.values() {
+                assert_eq!(actor.retirement_snapshot(view.seconds), (0., 1.));
+            }
+            eprintln!(
+                "RETIREMENT_ARM roots=2 individual={individual} ns={}",
+                elapsed.as_nanos(),
+            );
+        }
         if at == 2.25 {
             assert!(entities.iter().all(|&node| engine
                 .scene_manager
@@ -371,6 +389,12 @@ fn run(individual: bool) -> Snapshot {
             }
         }
         engine.update(dt);
+        if (0.5..2.5).contains(&at) {
+            paired_fade_alphas.push([
+                source_alpha(&engine, &all_nodes[0]),
+                source_alpha(&engine, &all_nodes[1]),
+            ]);
+        }
         if at == 0.25 {
             for index in 0..2 {
                 view.bind_retiring_actor_store(
@@ -489,6 +513,7 @@ fn run(individual: bool) -> Snapshot {
             source_alpha(&engine, &prop_nodes[2]),
             source_alpha(&engine, &prop_nodes[3]),
         ],
+        paired_fade_alphas,
         retained_nodes: [all_nodes[2].len(), all_nodes[3].len()],
         retired_elapsed,
     }
@@ -505,6 +530,11 @@ fn installed_retirement_forest_matches_individual_pose_fx_material_and_gpu_resul
     assert_eq!(batch.fx_ages, individual.fx_ages);
     assert_eq!(batch.material_alphas, individual.material_alphas);
     assert_eq!(batch.constant_alphas, individual.constant_alphas);
+    assert_eq!(batch.paired_fade_alphas, individual.paired_fade_alphas);
+    assert!(batch
+        .paired_fade_alphas
+        .iter()
+        .all(|roots| roots.iter().all(|alphas| !alphas.is_empty())));
     assert_eq!(batch.retired_elapsed, individual.retired_elapsed);
     assert!(!batch.constant_alphas[0].is_empty());
     assert_ne!(

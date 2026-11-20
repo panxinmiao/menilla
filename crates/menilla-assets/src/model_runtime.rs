@@ -642,17 +642,47 @@ pub fn arm_source_despawn_nodes(
     descendants: &BTreeSet<NodeHandle>,
     now: f64,
 ) -> BTreeSet<NodeHandle> {
-    let mut leases = Vec::new();
     let mut nodes = BTreeSet::new();
+    let writes = prepare_source_despawns(scene, std::slice::from_mut(&mut nodes), now, |root| {
+        descendants.contains(&root).then_some(0)
+    });
+    writes.apply(scene);
+    nodes
+}
+
+/// Captured changes to actual instance-owned fades. Apply in the same scene
+/// before any edits can change the sampled MeshTag alpha or behavior owners.
+pub struct SourceDespawnWrites(Vec<(String, DespawnMaterials)>);
+
+impl SourceDespawnWrites {
+    pub fn apply(self, scene: &mut Scene) {
+        for (id, fade) in self.0 {
+            if let Some(live) = scene.behavior_mut::<InstanceMaterials>(&id) {
+                live.despawn = Some(fade);
+            }
+        }
+    }
+}
+
+/// Collect actual source fade owners for disjoint root groups in one behavior
+/// traversal. Each matched model root maps to a single output group.
+pub fn prepare_source_despawns(
+    scene: &Scene,
+    groups: &mut [BTreeSet<NodeHandle>],
+    now: f64,
+    owner_group: impl Fn(NodeHandle) -> Option<usize>,
+) -> SourceDespawnWrites {
+    let mut leases = Vec::new();
     for behavior in scene.behavior_instances() {
         let Some(live) =
             (behavior.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()
         else {
             continue;
         };
-        if !descendants.contains(&live.root) {
+        let Some(group) = owner_group(live.root) else {
             continue;
-        }
+        };
+        let nodes = &mut groups[group];
         let mut from = BTreeMap::new();
         for batch in &live.batches {
             let Some(mesh) = scene.mesh(batch.node) else {
@@ -687,12 +717,7 @@ pub fn arm_source_despawn_nodes(
             ));
         }
     }
-    for (id, fade) in leases {
-        if let Some(live) = scene.behavior_mut::<InstanceMaterials>(&id) {
-            live.despawn = Some(fade);
-        }
-    }
-    nodes
+    SourceDespawnWrites(leases)
 }
 
 /// This frame's absolute source alpha for disabled constant leases. The room

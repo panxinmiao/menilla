@@ -468,13 +468,36 @@ impl WorldView {
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let arm_started = web_time::Instant::now();
         let mut expired = Vec::new();
+        let mut armed = std::collections::BTreeMap::new();
+        if BATCH {
+            let roots = self
+                .client_actors
+                .retired
+                .iter()
+                .filter(|(entity, retired)| {
+                    retired.started.is_none() && scene.node(**entity).is_some()
+                })
+                .map(|(_, retired)| retired.actor.root)
+                .collect::<Option<Vec<_>>>();
+            if let Some(roots) = roots.filter(|roots| roots.len() > 1) {
+                if let Some(inputs) = crate::runtime::wow_material_animation::arm_despawn_batch(
+                    scene,
+                    &roots,
+                    self.seconds,
+                ) {
+                    armed.extend(roots.into_iter().zip(inputs));
+                }
+            }
+        }
         self.client_actors.retired.retain(|&entity, retired| {
             if scene.node(entity).is_none() {
                 return false;
             }
             if retired.started.is_none() {
                 retired.fade = retired.actor.root.and_then(|root| {
-                    crate::runtime::wow_material_animation::arm_despawn(scene, root, self.seconds)
+                    armed.remove(&root).or_else(|| {
+                        crate::runtime::wow_material_animation::arm_despawn(scene, root, self.seconds)
+                    })
                 });
                 if retired.fade.is_none() {
                     scene.remove_node(entity);

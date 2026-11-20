@@ -101,25 +101,53 @@ impl DespawnInputs {
 /// Arm only actual already published FadeMaterials parts at/under this body.
 /// Missing or sub-0.01 parts invent no fade; None means immediate source unlink.
 pub fn arm_despawn(scene: &mut Scene, root: NodeHandle, now: f64) -> Option<DespawnInputs> {
-    let mut pending = vec![root];
-    let mut descendants = std::collections::BTreeSet::new();
-    while let Some(node) = pending.pop() {
-        if !descendants.insert(node) {
-            continue;
-        }
-        if let Some(node) = scene.node(node) {
-            pending.extend_from_slice(node.children());
+    arm_despawn_batch(scene, &[root], now)?.pop()
+}
+
+/// Capture both material-owner types once for a batch of retiring roots. A
+/// no-fade or overlapping root keeps the caller on the ordered per-actor path:
+/// immediate unlink can remove other owners and must happen before later reads.
+pub(crate) fn arm_despawn_batch(
+    scene: &mut Scene,
+    roots: &[NodeHandle],
+    now: f64,
+) -> Option<Vec<DespawnInputs>> {
+    let mut owners = HashMap::new();
+    let mut pending = Vec::new();
+    for (group, &root) in roots.iter().enumerate() {
+        pending.push(root);
+        while let Some(node) = pending.pop() {
+            match owners.entry(node) {
+                std::collections::hash_map::Entry::Occupied(owner) => {
+                    if *owner.get() != group {
+                        return None;
+                    }
+                    continue;
+                }
+                std::collections::hash_map::Entry::Vacant(owner) => {
+                    owner.insert(group);
+                }
+            }
+            if let Some(node) = scene.node(node) {
+                pending.extend_from_slice(node.children());
+            }
         }
     }
-    let mut nodes = menilla_assets::arm_source_despawn_nodes(scene, &descendants, now);
+
+    let mut groups = vec![std::collections::BTreeSet::new(); roots.len()];
+    let source = menilla_assets::prepare_source_despawns(scene, &mut groups, now, |root| {
+        owners.get(&root).copied()
+    });
+    let mut legacy = Vec::new();
     for behavior in scene.behavior_instances() {
         let Some(live) = (behavior.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()
         else {
             continue;
         };
-        if !descendants.contains(&live.root) {
+        let Some(&group) = owners.get(&live.root) else {
             continue;
-        }
+        };
+        let nodes = &mut groups[group];
         let bound = live.bound.lock().expect("material instance poisoned");
         let Some(store) = bound.store.upgrade() else {
             continue;
@@ -143,16 +171,25 @@ pub fn arm_despawn(scene: &mut Scene, root: NodeHandle, now: f64) -> Option<Desp
         }
         drop(bound);
         if !from.is_empty() {
-            live.inputs
-                .lock()
-                .expect("material frame inputs poisoned")
-                .despawn = Some(DespawnFrame { started: now, from });
+            legacy.push((live.inputs.clone(), DespawnFrame { started: now, from }));
         }
     }
-    (!nodes.is_empty()).then_some(DespawnInputs {
-        started: now,
-        nodes,
-    })
+    if groups.iter().any(|nodes| nodes.is_empty()) {
+        return None;
+    }
+    source.apply(scene);
+    for (inputs, fade) in legacy {
+        inputs.lock().expect("material frame inputs poisoned").despawn = Some(fade);
+    }
+    Some(
+        groups
+            .into_iter()
+            .map(|nodes| DespawnInputs {
+                started: now,
+                nodes,
+            })
+            .collect(),
+    )
 }
 
 #[derive(Clone)]
@@ -1340,6 +1377,19 @@ mod tests {
                 .w
         };
         assert_eq!(instance_alpha(&scene), 0.5);
+        let empty = scene.create_node();
+        assert!(arm_despawn_batch(&mut scene, &[root, empty], 0.).is_none());
+        assert!(arm_despawn_batch(&mut scene, &[root, mesh], 0.).is_none());
+        for entry in scene.behavior_instances() {
+            if let Some(live) = (entry.logic() as &dyn std::any::Any).downcast_ref::<LiveMaterials>()
+            {
+                assert!(
+                    live.inputs.lock().unwrap().despawn.is_none(),
+                    "fallback must not leave the root partially armed",
+                );
+            }
+        }
+        scene.remove_node(empty);
         let armed = arm_despawn(&mut scene, root, 0.).unwrap();
         assert!(armed.nodes.contains(&mesh));
         scene.update(&Input::default(), 0.);
