@@ -4,6 +4,11 @@ use super::*;
 use myth::frame_timeline::{self, FrameKeys};
 use std::collections::VecDeque;
 
+// One forest removal also walks the scene's root and behavior registries.
+// Coalesce small placement subtrees so a busy tile retirement does fewer
+// full walks. Terrain and WMO parents keep their individual boundaries.
+const PLACEMENT_RELEASE_BATCH: usize = 32;
+
 #[derive(Clone, Debug, Default, serde::Serialize)]
 pub struct StreamStats {
     pub generation: u64,
@@ -302,7 +307,7 @@ impl RootRelease {
             return (true, "model_subtree_release");
         };
         let limit = if matches!(kind, "modd_subtree_release" | "m2_subtree_release") {
-            8
+            PLACEMENT_RELEASE_BATCH
         } else {
             1
         };
@@ -676,7 +681,7 @@ impl ClientWorldStream {
     fn release_placement(&mut self, view: &mut WorldView) -> Result<()> {
         let release = self.releasing.as_mut().unwrap();
         let mut roots = VecDeque::new();
-        for _ in 0..8 {
+        for _ in 0..PLACEMENT_RELEASE_BATCH {
             let Some(&next) = release.objects.front() else {
                 break;
             };
