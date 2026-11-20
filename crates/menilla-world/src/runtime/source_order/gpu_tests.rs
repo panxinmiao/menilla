@@ -200,6 +200,103 @@ fn blue_after_red(pixel: [u8; 4]) {
 
 #[test]
 #[ignore = "requires a native GPU adapter"]
+fn frozen_source_order_matches_live_transparency_after_world_edit() {
+    for use_depth_prime in [false, true] {
+        assert_frozen_source_order_pixels(use_depth_prime);
+    }
+}
+
+fn assert_frozen_source_order_pixels(use_depth_prime: bool) {
+    let mut fixture = Fixture::new(use_depth_prime);
+    fixture.engine.renderer.set_gpu_driven_mode(GpuDrivenMode::Off);
+    if use_depth_prime {
+        fixture
+            .engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .edit_node(fixture.blue)
+            .set_visible(false);
+    }
+    let mut order = SourceOrder::default();
+    let center = fixture.source(&mut order);
+    if use_depth_prime {
+        assert!(
+            center[0] > 30 && center[2] < 5,
+            "visible primed surface: {center:?}"
+        );
+        assert_eq!(order.depth_primes(), 1);
+        let twin = order.primes.twin(fixture.red).unwrap();
+        assert_eq!(order.last_order(), &[(twin, true), (fixture.red, false)]);
+    } else {
+        red_after_blue(center);
+        assert_eq!(
+            order.last_order(),
+            &[(fixture.blue, false), (fixture.red, false)]
+        );
+    }
+    let reference = fixture.engine.readback_pixels().unwrap();
+
+    let mut view = myth::renderer::ViewInstance::new();
+    let applied_count = std::cell::Cell::new(0);
+    let report_count = &applied_count;
+    let camera_world = fixture.camera_world;
+    let engine = &mut fixture.engine;
+    order.prepare_scene(
+        engine.scene_manager.active_scene_mut().unwrap(),
+        &engine.assets,
+    );
+    let time = engine.frame_time();
+    let extracted = {
+        let publication = engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .publish_frame();
+        let scene = publication.scene();
+        let sample = scene
+            .camera(scene.active_camera.unwrap())
+            .unwrap()
+            .sample_for_world(&camera_world)
+            .unwrap();
+        let frozen = order.freeze(&publication, camera_world).unwrap();
+        engine
+            .renderer
+            .extract_view(&publication, &mut view, &sample, &engine.assets, time)
+            .unwrap()
+            .with_transparent_order_provider(move |accepted| {
+                let cohort = frozen.resolve(accepted.frame, accepted.draws).unwrap();
+                report_count.set(cohort.len());
+                cohort
+            })
+    };
+    engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.red)
+        .set_visible(false);
+    if use_depth_prime {
+        order.prepare_scene(
+            engine.scene_manager.active_scene_mut().unwrap(),
+            &engine.assets,
+        );
+        assert_eq!(order.depth_primes(), 0);
+    }
+    assert!(extracted.render_with_output().is_some());
+    assert_eq!(
+        applied_count.get(),
+        2,
+        "both source meshes must reach the sealed draw order"
+    );
+    assert!(
+        engine.readback_pixels().unwrap() == reference,
+        "the extracted view must preserve the live RGBA blend of its committed source order",
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
 fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
     let mut fixture = Fixture::new(false);
     let mut world = SourceOrder::default();

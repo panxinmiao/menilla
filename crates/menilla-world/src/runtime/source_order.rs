@@ -7,10 +7,10 @@ use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
     prelude::*,
     renderer::{
-        TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderEntry,
-        TransparentOrderView,
+        TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderDraw,
+        TransparentOrderEntry, TransparentOrderView,
     },
-    scene::NodeVisibilityCursor,
+    scene::{NodeVisibilityCursor, SceneFrame, SceneFrameId},
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use smallvec::SmallVec;
@@ -80,7 +80,7 @@ struct Key {
     fill_copy: bool,
     instance: u64,
     band: f32,
-    merge: f32,
+    view_depth: f32,
     draw: TransparentDrawIdentity,
 }
 impl Key {
@@ -92,6 +92,53 @@ impl Key {
             fill_copy: self.fill_copy,
             instance: self.instance,
         }
+    }
+
+    fn entry(self) -> TransparentOrderEntry {
+        TransparentOrderEntry {
+            draw: self.draw,
+            merge_depth: self.view_depth + self.band,
+        }
+    }
+}
+
+/// Per-view source keys owned by the exact scene publication they describe.
+pub struct FrozenSourceOrder {
+    frame_id: SceneFrameId,
+    keys: Vec<Key>,
+}
+
+impl FrozenSourceOrder {
+    /// Apply accepted pipeline facts after physical draw preparation.
+    pub fn resolve(
+        &self,
+        frame_id: SceneFrameId,
+        draws: &[TransparentOrderDraw],
+    ) -> anyhow::Result<TransparentOrderCohort> {
+        anyhow::ensure!(
+            frame_id == self.frame_id,
+            "source-order publication mismatch"
+        );
+        let entries = self
+            .sorted_keys(draws)
+            .into_iter()
+            .map(Key::entry)
+            .collect();
+        Ok(TransparentOrderCohort::new(frame_id.scene_id(), entries)?)
+    }
+
+    fn sorted_keys(&self, draws: &[TransparentOrderDraw]) -> Vec<Key> {
+        let accepted = accepted_bands(draws);
+        let mut keys: Vec<_> = self
+            .keys
+            .iter()
+            .filter_map(|&key| {
+                let band = *accepted.get(&key.draw)?;
+                Some(Key { band, ..key })
+            })
+            .collect();
+        sort_keys(&mut keys);
+        keys
     }
 }
 impl SourceOrder {
@@ -296,6 +343,33 @@ impl SourceOrder {
         self.leaf_visibility_cursor = Some(cursor);
     }
 
+    /// Capture owned per-view order inputs. Call `prepare_scene` before
+    /// publishing, after the last edits to source sorting metadata. Draw
+    /// eligibility and sort bias are resolved at submission.
+    pub fn freeze(
+        &self,
+        frame: &SceneFrame<'_>,
+        camera_world: Affine3A,
+    ) -> anyhow::Result<FrozenSourceOrder> {
+        let scene = frame.scene();
+        // The metadata generation is global; another scene can advance it
+        // independently while this scene's prepared catalog stays coherent.
+        anyhow::ensure!(
+            self.catalog_revision
+                .is_some_and(|(id, structure, access, _, count)| {
+                    id == scene.id()
+                        && structure == scene.behavior_structure_revision()
+                        && access == scene.behavior_access_revision()
+                        && count == scene.behavior_instances().len()
+                }),
+            "prepare source order before publishing the scene"
+        );
+        Ok(FrozenSourceOrder {
+            frame_id: frame.id(),
+            keys: self.capture_keys(scene, camera_world, |_| Some(0.), 0..self.catalog.len()),
+        })
+    }
+
     /// Resolve only this view's physically accepted transparent identities.
     /// Pipeline facts come from the same sealed recipe as its draw commands.
     pub fn visible_order(
@@ -304,12 +378,7 @@ impl SourceOrder {
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         let probe = profile_order().then(Instant::now);
-        let accepted: HashMap<_, _> = view
-            .draws
-            .iter()
-            .filter(|draw| matches!(draw.alpha_mode, AlphaMode::Blend | AlphaMode::BlendMask))
-            .map(|draw| (draw.draw, draw.transparent_sort_bias.unwrap_or(0.)))
-            .collect();
+        let accepted = accepted_bands(view.draws);
         let mut rows = Vec::new();
         for draw in accepted.keys() {
             if let Some(ordinals) = self.catalog_rows.get(&draw.node) {
@@ -369,10 +438,28 @@ impl SourceOrder {
         &mut self,
         scene: &Scene,
         camera_world: Affine3A,
-        mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
+        band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
         mut probe: Option<Instant>,
         rows: &[usize],
     ) -> TransparentOrderCohort {
+        let mut keys = self.capture_keys(scene, camera_world, band_for, rows.iter().copied());
+        record_phase(&mut probe, &mut self.phase_times[3]);
+        sort_keys(&mut keys);
+        self.last = keys.iter().map(|k| (k.draw.node, k.fill_copy)).collect();
+        let cohort =
+            TransparentOrderCohort::new(scene.id(), keys.into_iter().map(Key::entry).collect())
+                .expect("finite source view and distinct M2 mesh leaves");
+        record_phase(&mut probe, &mut self.phase_times[4]);
+        cohort
+    }
+
+    fn capture_keys(
+        &self,
+        scene: &Scene,
+        camera_world: Affine3A,
+        mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
+        rows: impl IntoIterator<Item = usize>,
+    ) -> Vec<Key> {
         let eye = Vec3::from(camera_world.translation);
         let view = camera_world.inverse();
         let squared = |p: Vec3| {
@@ -383,7 +470,7 @@ impl SourceOrder {
         // Only this view shares a root's resolved key. Duplicate bindings can
         // give the same root different parents, so both are part of the key.
         let mut roots = HashMap::default();
-        for &row in rows {
+        for row in rows {
             let (root, parent, batch) = self.catalog[row];
             if !(scene.node(batch.node).is_some_and(|node| node.visible)
                 && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible))
@@ -470,31 +557,29 @@ impl SourceOrder {
                     fill_copy: copy,
                     instance: batch.instance,
                     band,
-                    merge: view_depth + band,
+                    view_depth,
                     draw,
                 });
             }
         }
-        record_phase(&mut probe, &mut self.phase_times[3]);
-        keys.sort_by(|a, b| {
-            a.band
-                .total_cmp(&b.band)
-                .then_with(|| transparent_cmp(&a.element(), &b.element()))
-        });
-        self.last = keys.iter().map(|k| (k.draw.node, k.fill_copy)).collect();
-        let cohort = TransparentOrderCohort::new(
-            scene.id(),
-            keys.into_iter()
-                .map(|key| TransparentOrderEntry {
-                    draw: key.draw,
-                    merge_depth: key.merge,
-                })
-                .collect(),
-        )
-        .expect("finite source view and distinct M2 mesh leaves");
-        record_phase(&mut probe, &mut self.phase_times[4]);
-        cohort
+        keys
     }
+}
+
+fn accepted_bands(draws: &[TransparentOrderDraw]) -> HashMap<TransparentDrawIdentity, f32> {
+    draws
+        .iter()
+        .filter(|draw| matches!(draw.alpha_mode, AlphaMode::Blend | AlphaMode::BlendMask))
+        .map(|draw| (draw.draw, draw.transparent_sort_bias.unwrap_or(0.)))
+        .collect()
+}
+
+fn sort_keys(keys: &mut [Key]) {
+    keys.sort_by(|a, b| {
+        a.band
+            .total_cmp(&b.band)
+            .then_with(|| transparent_cmp(&a.element(), &b.element()))
+    });
 }
 
 fn profile_order() -> bool {
@@ -522,3 +607,5 @@ fn record_phase(probe: &mut Option<Instant>, elapsed: &mut Duration) {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_tests;
+#[cfg(test)]
+mod tests;

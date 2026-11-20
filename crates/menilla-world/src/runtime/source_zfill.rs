@@ -28,6 +28,9 @@ impl MaterialTrait for DepthPrimeMaterial {
     }
 }
 impl RenderableMaterialTrait for DepthPrimeMaterial {
+    fn supports_extracted_rendering(&self) -> bool {
+        self.source.as_renderable().supports_extracted_rendering()
+    }
     fn shader_name(&self) -> &'static str {
         self.source.as_renderable().shader_name()
     }

@@ -1,0 +1,126 @@
+use super::*;
+use menilla_assets::{
+    source_order_metadata::set_no_depth_fill, surface_material::WowSurfaceMaterial,
+};
+use myth::scene::{BehaviorMetadata, BehaviorOwner};
+
+fn accepted_draw(scene: &Scene, node: NodeHandle) -> TransparentOrderDraw {
+    let mesh = scene.mesh(node).unwrap();
+    TransparentOrderDraw {
+        draw: TransparentDrawIdentity {
+            node,
+            geometry: mesh.geometry,
+            material: mesh.material,
+        },
+        alpha_mode: AlphaMode::Blend,
+        transparent_sort_bias: None,
+    }
+}
+
+#[test]
+fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
+    let assets = AssetServer::new();
+    let mut scene = Scene::new();
+    let geometry = assets.geometries.add(Geometry::new_plane(1., 1.));
+    let surface = WowSurfaceMaterial::default();
+    surface.set_instance(Vec4::new(1., 1., 1., 0.5));
+    surface.settings_mut().alpha_mode = AlphaMode::Blend;
+    let material = assets.materials.add(Material::new_custom(surface));
+    let mut add_batch = |name: &str, depth: f32, primes_depth: bool| {
+        let root = scene.add_node(Node::new());
+        scene.edit_node(root).set_position(0., 0., depth);
+        let node = scene.add_mesh_to_parent(Mesh::new(geometry, material), root);
+        let mut metadata = BehaviorMetadata::new(name);
+        metadata.owner = BehaviorOwner::Node(root);
+        scene
+            .add_behavior(
+                metadata,
+                Bindings::new(
+                    root,
+                    vec![Batch {
+                        node,
+                        order: BatchOrder {
+                            depth_write: primes_depth,
+                            ..Default::default()
+                        },
+                        pivot: Vec3::ZERO,
+                        instance: u64::from(primes_depth),
+                        primes_depth,
+                    }],
+                ),
+            )
+            .unwrap();
+        (root, node)
+    };
+    let (near_root, near) = add_batch("near", -4., false);
+    let (far_root, far) = add_batch("far", -8., true);
+    let mut order = SourceOrder::default();
+    order.prepare_scene(&mut scene, &assets);
+    let twin = order
+        .primes
+        .twin(far)
+        .expect("half-alpha authored depth twin");
+    let view_draws = [near, far, twin].map(|node| accepted_draw(&scene, node));
+    let camera_world = Affine3A::IDENTITY;
+    let camera = Camera::new_perspective(60., 1., 0.1).extract_render_camera();
+    let describe = |keys: Vec<Key>| {
+        keys.into_iter()
+            .map(|key| (key.draw.node, key.fill_copy))
+            .collect::<Vec<_>>()
+    };
+
+    let (frame_id, owned) = {
+        let publication = scene.publish_frame();
+        let owned = order.freeze(&publication, camera_world).unwrap();
+        let live = order.visible_order(
+            TransparentOrderView {
+                scene: publication.scene(),
+                camera: &camera,
+                draws: &view_draws,
+            },
+            camera_world,
+        );
+        assert_eq!(live.len(), 3);
+        assert_eq!(
+            order.last_order(),
+            &[(twin, true), (far, false), (near, false)]
+        );
+        assert_eq!(describe(owned.sorted_keys(&view_draws)), order.last_order());
+        (publication.id(), owned)
+    };
+
+    // New pose and source mode retire the twin and reverse the live order.
+    scene.edit_node(near_root).set_position(0., 0., -12.);
+    set_no_depth_fill(&scene, far_root, true);
+    order.prepare_scene(&mut scene, &assets);
+    assert!(scene.node(twin).is_none());
+    let next_frame = scene.publish_frame();
+    let new_live = order.visible_order(
+        TransparentOrderView {
+            scene: next_frame.scene(),
+            camera: &camera,
+            draws: &view_draws,
+        },
+        camera_world,
+    );
+    assert_eq!(new_live.len(), 2);
+    assert_eq!(order.last_order(), &[(near, false), (far, false)]);
+    assert!(owned.resolve(next_frame.id(), &view_draws).is_err());
+    assert_eq!(owned.resolve(frame_id, &view_draws).unwrap().len(), 3);
+    assert_eq!(
+        describe(owned.sorted_keys(&view_draws)),
+        &[(twin, true), (far, false), (near, false)]
+    );
+
+    // Only physically sealed identities and alpha modes qualify. A changed
+    // stored bias must reorder and shift time-of-merge depth for the old view.
+    let mut biased = view_draws;
+    biased[0].transparent_sort_bias = Some(-2.);
+    let keys = owned.sorted_keys(&biased);
+    assert_eq!(keys[0].draw.node, near);
+    assert_eq!(keys[0].entry().merge_depth.to_bits(), (-6_f32).to_bits());
+    biased[0].alpha_mode = AlphaMode::Opaque;
+    biased[1].draw.geometry = assets.geometries.add(Geometry::new_plane(2., 2.));
+    assert_eq!(describe(owned.sorted_keys(&biased)), &[(twin, true)]);
+    assert_eq!(owned.resolve(frame_id, &biased[..2]).unwrap().len(), 0);
+}
