@@ -1850,6 +1850,7 @@ impl NativeSession {
                         "TRANSFER_PENDING",
                         format_args!("map={map_id} transport={transport_entry:?}"),
                     );
+                    self.drop_cast_and_cursor_for_transfer();
                     self.transfer = Some((*map_id, *transport_entry));
                     self.interface_covered = true;
                 }

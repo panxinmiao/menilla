@@ -9,6 +9,9 @@ use benilla_ui::script::HeldInput;
 use serde_json::{json, Value};
 use std::fs;
 
+#[path = "live_realm_travel.rs"]
+mod travel;
+
 const SIZE: (u32, u32) = (896, 560);
 const WALK: [(&str, HeldInput, u16); 2] = [
     (
@@ -83,6 +86,18 @@ impl LiveRealm {
                 eprintln!("live Native phase passed: {phase}");
                 return Ok(());
             }
+        }
+        if let Some(world) = &self.client.world {
+            self.evidence["timed_out_world"] = json!({
+                "phase": phase,
+                "progress": format!("{:?}", world.stream_load_progress()),
+                "steps": world.stream_load_stats(),
+                "pose": self.client.session.objects().active_player()
+                    .and_then(|guid| self.position(guid))
+                    .map(|pose| pose.to_array()),
+                "static_collision_revision": world.client_static_collision_revision(),
+                "collision_revision": world.client_collision_revision(),
+            });
         }
         anyhow::bail!("timed out at {phase}");
     }
@@ -224,6 +239,19 @@ impl LiveRealm {
             "submitted world frame has no color variation"
         );
         self.evidence["world_frame"] = json!({"dimensions": SIZE, "varies": true});
+
+        match std::env::var("MENILLA_LIVE_TRAVEL").as_deref() {
+            Ok("1") => self.check_travel(guid)?,
+            Ok("hearth") => {
+                ensure!(
+                    self.client.session.controller().borrow().map_id() == Some(90),
+                    "hearth-only replay requires the saved instance position"
+                );
+                self.script::<()>("SendChatMessage('.gm on','SAY')")?;
+                self.check_hearth(guid)?;
+            }
+            _ => {}
+        }
 
         self.phase = "stock_camera_and_move";
         self.script::<()>(

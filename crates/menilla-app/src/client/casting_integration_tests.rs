@@ -234,6 +234,80 @@ fn go(id: u32, target: u64) -> SessionEvent {
 }
 #[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
+fn transfer_pending_drops_cursor_before_aborting_unanswered_cast() {
+    let (mut session, harness, mut elapsed) = setup();
+    // Leave the first cast outstanding and put a different action on the cursor.
+    lua::<()>(&mut session, "UseAction(2,0,true); PickupAction(1)");
+    assert_eq!(
+        session.shared.borrow().spell_state.pending.current(),
+        Some(168)
+    );
+    assert!(
+        session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .cursor_payload()
+            .is_some()
+    );
+    assert!(
+        harness
+            .commands
+            .try_iter()
+            .any(|command| matches!(command, ClientCommand::CastSpell { spell_id: 168, .. }))
+    );
+    lua::<()>(
+        &mut session,
+        r#"
+            TRANSFER_TRACE = {}
+            local frame = CreateFrame("Frame")
+            frame:RegisterEvent("CURSOR_UPDATE")
+            frame:RegisterEvent("SPELLCAST_FAILED")
+            frame:SetScript("OnEvent", function()
+                table.insert(TRANSFER_TRACE, event)
+            end)
+        "#,
+    );
+
+    send(
+        &harness,
+        SessionEvent::TransferPending {
+            map_id: 90,
+            transport_entry: None,
+            from_map: None,
+        },
+    );
+    pump(&mut session, &mut elapsed);
+
+    assert!(
+        session.objects().object(ME).is_some(),
+        "the old object survives the announcement"
+    );
+    assert!(session.shared.borrow().spell_state.slot().is_none());
+    assert!(
+        session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .cursor_payload()
+            .is_none()
+    );
+    let events: String = lua(&mut session, "return table.concat(TRANSFER_TRACE, ',')");
+    assert_eq!(events, "CURSOR_UPDATE,SPELLCAST_FAILED");
+    assert_eq!(
+        harness
+            .commands
+            .try_iter()
+            .filter(|command| matches!(command, ClientCommand::CancelCast { spell_id: 168 }))
+            .count(),
+        1,
+    );
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
 fn installed_mage_action_cast_server_result_cooldown_and_attack_use_real_owners() {
     let (mut s, h, mut t) = setup();
     let usable: bool = lua(

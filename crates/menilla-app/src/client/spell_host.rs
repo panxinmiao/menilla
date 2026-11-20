@@ -839,3 +839,30 @@ impl ClientHost {
         }
     }
 }
+
+impl super::NativeSession {
+    /// Transfer pending calls ClearCursor before CancelCast(1, 1, 0x1c).
+    pub(super) fn drop_cast_and_cursor_for_transfer(&mut self) {
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.hosted(&mut ui.host, UiScript::clear_cursor_payload);
+        }
+        let mut mark = {
+            let mut shared = self.shared.borrow_mut();
+            let mark = shared.spell_state.effect_mark();
+            let player = shared.objects.active_player();
+            let commands = shared.commands.clone();
+            shared.spell_state.cancel_reaping(
+                true,
+                true,
+                0x1c,
+                self.catalogs.spells.as_ref().map(|spells| &spells.catalog),
+                player,
+                &commands,
+            );
+            mark
+        };
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.host_out(|script| ui.host.flush_spell_since(script, &mut mark));
+        }
+    }
+}
