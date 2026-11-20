@@ -1,18 +1,16 @@
 //! Live V-plate descriptor and relation reads from pinned vplates/gate.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{names, query_cache::Ask, NativeSession};
+use super::{host::SharedState, names, query_cache::Ask, NativeSession};
 use benilla_protocol::messages::ObjectType;
-use menilla_session::world::ObjectWorld;
 use menilla_world::{
     presentation::actors::ClientProjection,
     ui::nameplates::{NameplateUnit, NameplateView},
 };
 use myth::math::Vec3;
 
-fn camera_unit(objects: &ObjectWorld) -> Option<(u64, [f32; 3])> {
-    // Same actual follow subject as native FollowCamera.
-    let guid = objects.mover().or(objects.active_player())?;
-    let record = objects.object(guid).filter(|record| record.is_unit())?;
+fn camera_unit(shared: &SharedState) -> Option<(u64, [f32; 3])> {
+    let (guid, _) = shared.camera_subject()?;
+    let record = shared.objects.object(guid).filter(|record| record.is_unit())?;
     Some((guid, record.pose()?.position))
 }
 
@@ -28,7 +26,7 @@ fn displayed_level(level: u32, drunk: u8, can_attack: bool) -> u32 {
 impl NativeSession {
     pub(crate) fn nameplate_draw_candidates(&self) -> Vec<(u64, u64)> {
         let shared = self.shared.borrow();
-        let Some((centre, at)) = camera_unit(&shared.objects) else {
+        let Some((centre, at)) = camera_unit(&shared) else {
             return Vec::new();
         };
         let at = Vec3::from_array(at);
@@ -50,7 +48,7 @@ impl NativeSession {
         unknown: &str,
     ) -> Option<(NameplateView, Vec<NameplateUnit>)> {
         let shared = self.shared.borrow();
-        let (centre, at) = camera_unit(&shared.objects)?;
+        let (centre, at) = camera_unit(&shared)?;
         let relations = shared.relations(&self.catalogs);
         let me = relations.me()?;
         let rel = relations.get();

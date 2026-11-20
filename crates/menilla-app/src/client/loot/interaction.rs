@@ -1,6 +1,7 @@
 //! Source right-unit dispatcher over the latched canonical allocation.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::super::{
+    control::{ApproachVerb, TALK_STOP},
     host::{self, SharedState},
     selection::{self, host::Signalled},
     selection_click::{ClickBoundary, ClickPick},
@@ -36,6 +37,7 @@ impl ClientHost {
         plate: bool,
         may_cast: bool,
     ) {
+        let carried_payload = script.cursor_payload().is_some();
         let charmed = {
             let s = self.shared.borrow();
             s.objects
@@ -70,14 +72,13 @@ impl ClientHost {
             return;
         }
         let Some(object) = pick.unit else {
-            self.interaction_boundary(
-                None,
-                if pick.world_point.is_some() {
-                    "Click-to-Move ground approach"
-                } else {
-                    "Click-to-Move sky approach"
-                },
-            );
+            if !plate {
+                self.arm_click_approach_here(
+                    script,
+                    pick.world_point,
+                    pick.ray.filter(|_| !carried_payload),
+                );
+            }
             return;
         };
         if !self
@@ -159,7 +160,7 @@ impl ClientHost {
                 self.interaction_boundary(Some(object.guid), "NPC greeting after refused attack");
                 return;
             }
-            self.interaction_boundary(Some(object.guid), "melee approach/face");
+            self.arm_attack_approach_here(script, object);
             let mut at = Signalled::capture(self);
             let debt = self.selection_step(may_cast, |c, _, _, _, _, _| {
                 c.owing(|c| c.start_attack(object.guid))
@@ -225,23 +226,13 @@ impl ClientHost {
             if latched || moving || !(auto || distance.is_some_and(|d| d <= reach * reach)) {
                 return;
             }
-            if auto && distance.is_some_and(|d| d > reach * reach) {
-                self.interaction_boundary(Some(object.guid), "loot Click-to-Move approach");
+            if auto
+                && distance.is_some_and(|d| d > reach * reach)
+                && self.arm_object_approach_here(script, object, ApproachVerb::Loot, reach.sqrt())
+            {
                 return;
             }
-            let mut s = self.shared.borrow_mut();
-            if s.objects
-                .object(object.guid)
-                .is_some_and(|r| r.allocation == object.allocation)
-            {
-                if s.commands
-                    .send(ClientCommand::Loot { guid: object.guid })
-                    .is_err()
-                {
-                    s.errors.push("world command owner closed: Loot".into());
-                }
-                s.loot_latch.0 = Some(object.guid);
-            }
+            self.send_unit_loot_here(object);
             return;
         }
         if !interacts {
@@ -265,7 +256,7 @@ impl ClientHost {
         }
         if !distance.is_some_and(|d| d.is_nan() || d <= 30.864) {
             if auto {
-                self.interaction_boundary(Some(object.guid), "NPC Click-to-Move talk approach");
+                self.arm_object_approach_here(script, object, ApproachVerb::Talk, TALK_STOP);
             }
             return;
         }

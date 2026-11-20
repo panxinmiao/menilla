@@ -5,6 +5,15 @@ use benilla_ui::script::{ScriptValue, SessionRequest, UiScript};
 use crossbeam_channel::Sender;
 use menilla_session::ClientCommand;
 
+/// LeaveWorldUI's cinematic sweep edge belongs to the outgoing VM. This
+/// path only publishes the UI event, because teardown sends no completion.
+pub(super) fn leave_cinematic_ui(script: &mut UiScript) {
+    if script.eval::<bool>("return InCinematic() == 1").unwrap_or(false) {
+        script.set_in_cinematic(false);
+        script.fire_event("CINEMATIC_STOP", vec![]);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Logout {
     quitting: bool,

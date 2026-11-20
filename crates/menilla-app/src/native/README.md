@@ -92,6 +92,16 @@ Its Lua getters expose the installed route art, slots and fares, and the take
 verb sends the direct or express command. A discovery sends the original line
 and sound before closing gossip.
 
+The stock trainer add-on loads from the installation on demand. Training
+requests use the live NPC, skills and spellbook. Innkeeper confirmations use
+the actual interaction distance and the server commits the binding.
+Character error messages use the installed race and gender voice table.
+
+Follow and click-to-move use the canonical world mover and the current target
+allocation. Far sight takes its own camera focus and collision origin. World
+cinematics use the installed shot paths, black transition, source narration and
+the same present/stream loop. Their camera owns the focus while a shot plays.
+
 The stock V and Shift-V health bars read the last submitted view's actual
 body, then resolve current descriptors and the posed model name point. The
 existing FrameXML bindings, selection and targeting owners consume their input.
@@ -144,7 +154,7 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-world cinematics and pre-rendered login movies, static ship WMO doodads,
+pre-rendered login movies, static ship WMO doodads,
 floating unit names and nameplate attachment points on mounted bodies,
 saved cameras and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed

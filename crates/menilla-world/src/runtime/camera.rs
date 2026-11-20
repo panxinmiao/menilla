@@ -424,6 +424,27 @@ impl CameraRig {
         dt: f32,
         collide: &impl CameraCollision,
     ) -> CameraPose {
+        self.update_followed_subject(subject, dt, collide, false)
+    }
+
+    /// An observed far-sight subject supplies its own boom origin and does not
+    /// orbit behind the locally steered body's movement.
+    pub fn update_remote_subject(
+        &mut self,
+        subject: CameraSubject,
+        dt: f32,
+        collide: &impl CameraCollision,
+    ) -> CameraPose {
+        self.update_followed_subject(subject, dt, collide, true)
+    }
+
+    fn update_followed_subject(
+        &mut self,
+        subject: CameraSubject,
+        dt: f32,
+        collide: &impl CameraCollision,
+        remote: bool,
+    ) -> CameraPose {
         // Reject invalid host time at the boundary; do not cap valid long frames.
         let dt = if dt.is_finite() && dt >= 0. { dt } else { 0. };
         self.subject = subject.movement;
@@ -439,7 +460,12 @@ impl CameraRig {
             camera_water::corridor_off(live)
         };
         let height = camera_water::pivot_height(&corridor, target, live, 1.);
-        let head = subject.feet + Vec3::Y * SWEEP_HEAD_HEIGHT.max(corridor.floor);
+        let sweep_height = if remote {
+            subject.pivot_height.unwrap_or(1.8)
+        } else {
+            SWEEP_HEAD_HEIGHT
+        };
+        let head = subject.feet + Vec3::Y * sweep_height.max(corridor.floor);
         let ground_probe = || {
             let origin = subject.feet + Vec3::Y * camera_dynamics::PROBE_LIFT;
             let fwd = Quat::from_rotation_y(subject.movement.facing) * Vec3::NEG_Z;
@@ -458,7 +484,11 @@ impl CameraRig {
             ground_probe,
             self.options.terrain_tilt,
             &subject.movement,
-            self.source_follow.smooth_style(),
+            if remote {
+                FollowStyle::Never
+            } else {
+                self.source_follow.smooth_style()
+            },
             &self.options,
             dt,
         );
@@ -470,8 +500,10 @@ impl CameraRig {
         }
         self.head_bob
             .advance(self.distance, &subject.movement, &self.options, dt);
-        if let Some(yaw) = self.source_follow.advance(self.yaw, dt) {
-            self.yaw = yaw;
+        if !remote {
+            if let Some(yaw) = self.source_follow.advance(self.yaw, dt) {
+                self.yaw = yaw;
+            }
         }
         let bias = self.smart_pivot.bias();
         let arm_pitch =
@@ -501,12 +533,19 @@ impl CameraRig {
             self.pitch,
             &subject.movement,
             self.clipped,
-            self.source_follow.tracking_style(),
+            if remote {
+                FollowStyle::Never
+            } else {
+                self.source_follow.tracking_style()
+            },
             &self.options,
             dt,
         );
-        self.self_fade_alpha =
-            self_model_fade_alpha((seated - pivot).length(), subject.nearclip, 1.8315);
+        self.self_fade_alpha = if remote {
+            1.
+        } else {
+            self_model_fade_alpha((seated - pivot).length(), subject.nearclip, 1.8315)
+        };
         CameraPose {
             eye,
             target: eye + rotation * Vec3::NEG_Z,

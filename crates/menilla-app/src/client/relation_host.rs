@@ -8,6 +8,7 @@ use benilla_ui::script::{
 };
 
 pub(super) enum FieldNotice {
+    FarSight(super::far_sight::FarSightNotice),
     Death(super::death::Notice),
     Portrait(u64),
     Name(NameDebt),
@@ -17,6 +18,7 @@ pub(super) enum FieldNotice {
     Inventory(super::inventory::Notice),
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
+    TrainerPass,
     QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
@@ -37,6 +39,10 @@ pub(super) enum PacketNotice {
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
     Taxi(benilla_protocol::SessionEvent),
+    Binder(benilla_protocol::SessionEvent),
+    Trainer(benilla_protocol::SessionEvent),
+    TrainerPass(usize),
+    TrainerPet(Box<benilla_protocol::messages::PetSpells>),
     QuestGiver(benilla_protocol::SessionEvent),
 }
 impl NativeSession {
@@ -47,6 +53,20 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::FarSight(notice) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|script| {
+                        if notice.follow_ended {
+                            ui.host.signal_follow_end(script);
+                        }
+                        if notice.focus_changed {
+                            script.fire_event("PLAYER_FARSIGHT_FOCUS_CHANGED", vec![]);
+                            script.signal_point(&mut ui.host);
+                        }
+                    });
+                }
+                return;
+            }
             FieldNotice::Death(notice) => {
                 self.deliver_death_notice(notice);
                 return;
@@ -78,6 +98,10 @@ impl NativeSession {
                     super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
                         .npc_field_without_vm(n);
                 }
+                return;
+            }
+            FieldNotice::TrainerPass => {
+                self.trainer_state_passes(1);
                 return;
             }
             FieldNotice::Inventory(n) => {

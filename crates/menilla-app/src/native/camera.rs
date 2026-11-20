@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 pub(super) struct FollowCamera {
     pub rig: CameraRig,
     collision: Option<(u64, CollisionWorld)>,
-    followed: Option<u64>,
+    followed: Option<(u64, u64, bool)>,
     pending_cut: bool,
     look_epoch: u64,
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -61,6 +61,10 @@ impl FollowCamera {
         self.pending_cut = true;
         self.collision.take().map(|(_, query)| query)
     }
+    pub(super) fn invalidate_follow_history(&mut self) {
+        self.followed = None;
+        self.pending_cut = true;
+    }
     pub fn seat_source_angles(&mut self, facing: f32, pitch: Option<f32>) {
         self.rig.seat_source_angles(facing, pitch);
         self.pending_cut = true;
@@ -89,7 +93,7 @@ impl FollowCamera {
             self.frame_timings = [Duration::ZERO; 3];
         }
         let objects = session.objects();
-        let Some(guid) = objects.mover().or(objects.active_player()) else {
+        let Some((guid, remote)) = session.camera_subject() else {
             return Ok(());
         };
         let Some(record) = objects.object(guid) else {
@@ -98,9 +102,10 @@ impl FollowCamera {
         let Some(pose) = record.pose() else {
             return Ok(());
         };
-        if self.followed != Some(guid) {
+        let followed = (guid, record.allocation, remote);
+        if self.followed != Some(followed) {
             self.rig.reset_source_follow();
-            self.followed = Some(guid);
+            self.followed = Some(followed);
             self.pending_cut = true;
         }
         let revision = world.client_collision_revision();
@@ -137,7 +142,7 @@ impl FollowCamera {
         self.rig.sync_cvars(&|key| session.cvar(key));
         let controller = session.controller();
         let controller = controller.borrow();
-        let command = controller.command_word();
+        let command = if remote { 0 } else { controller.command_word() };
         self.sync_look(&controller);
         let moving = record.animation_motion();
         let origin = menilla_assets::wow_to_myth(world.origin_wow());
@@ -152,27 +157,35 @@ impl FollowCamera {
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let rig_started = Instant::now();
         // Include the real pivot/water queries used to construct this subject.
-        let camera_pose = self.rig.update_subject(
-            CameraSubject {
-                feet,
-                pivot_height: world.client_camera_pivot(guid, moving.flags & 0x0020_0000 != 0),
-                movement: SubjectState {
-                    move_flags: moving.flags,
-                    taxi: record.fields.unit_flags() & 0x100000 != 0,
-                    mounted: record.fields.unit_mount_display_id() != 0,
-                    facing: pose.orientation,
-                    speed: moving.speed,
-                    command,
-                    track: command & 0x100000 != 0,
-                    fear: command & 0x20000000 != 0,
-                    ..Default::default()
-                },
-                nearclip: near,
-                surface_y: motion.camera_surface(guid, record),
+        let subject = CameraSubject {
+            feet,
+            pivot_height: world
+                .client_camera_pivot(guid, !remote && moving.flags & 0x0020_0000 != 0)
+                .or(remote.then_some(1.8)),
+            movement: SubjectState {
+                move_flags: if remote { 0 } else { moving.flags },
+                taxi: !remote && record.fields.unit_flags() & 0x100000 != 0,
+                mounted: !remote && record.fields.unit_mount_display_id() != 0,
+                facing: pose.orientation,
+                speed: if remote { 0. } else { moving.speed },
+                command,
+                track: command & 0x100000 != 0,
+                fear: command & 0x20000000 != 0,
+                ..Default::default()
             },
-            dt,
-            &self.collision.as_ref().unwrap().1,
-        );
+            nearclip: near,
+            surface_y: if remote {
+                None
+            } else {
+                motion.camera_surface(guid, record)
+            },
+        };
+        let collision = &self.collision.as_ref().unwrap().1;
+        let camera_pose = if remote {
+            self.rig.update_remote_subject(subject, dt, collision)
+        } else {
+            self.rig.update_subject(subject, dt, collision)
+        };
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
             self.frame_timings[2] = rig_started.elapsed();

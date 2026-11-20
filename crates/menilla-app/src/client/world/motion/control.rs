@@ -6,6 +6,7 @@ use super::{
     wire::{self, KnockAck, ModeAck, SpeedAck, WirePose, WireState},
     BodyMotionWorld,
 };
+use crate::client::selection::ObjectRef;
 use benilla_protocol::{MoveMode, SessionEvent, TransportPose};
 use benilla_ui::script::{BindingInput, FiredInput, HeldInput};
 use crossbeam_channel::Sender;
@@ -23,7 +24,11 @@ use menilla_session::{
 use myth::math::{Quat, Vec3 as WowVec3};
 use std::time::Duration;
 mod area_trigger;
+mod auto_move;
 mod look;
+pub use auto_move::ApproachVerb;
+use auto_move::{AutoMove, Toward};
+pub(crate) use auto_move::{RANGE_STOP_FRACTION, TALK_STOP};
 pub use look::LookEdges;
 
 #[derive(Clone, Copy, Debug)]
@@ -83,6 +88,12 @@ pub enum ControlEffect {
     ClearAfk,
     CloseLoot,
     StopAutoMove,
+    AutoFollowEnd,
+    ApproachArrived {
+        guid: u64,
+        allocation: u64,
+        verb: ApproachVerb,
+    },
     PrecastEnd,
     MountFlourish {
         guid: u64,
@@ -171,6 +182,8 @@ impl DeckFrame {
 pub struct SelfController {
     inside_trigger: area_trigger::InsideTrigger,
     inputs: Inputs,
+    auto_move: Option<AutoMove>,
+    auto_forward: bool,
     look: look::LookSession,
     pub wire: WireState,
     mover: MoverState,
@@ -212,6 +225,148 @@ pub struct SelfController {
 impl SelfController {
     pub fn new() -> Self {
         Self::default()
+    }
+    pub(crate) fn cancel_auto_move(&mut self) -> bool {
+        let mode = self.auto_move.take();
+        self.auto_forward = false;
+        if mode.as_ref().is_some_and(|mode| !mode.facing()) {
+            self.inputs.autorun = false;
+        }
+        mode.is_some_and(|mode| mode.follow())
+    }
+
+    fn finish_auto_move(&mut self, effects: &mut Vec<ControlEffect>) {
+        if self.cancel_auto_move() {
+            effects.push(ControlEffect::AutoFollowEnd);
+        }
+    }
+
+    pub(crate) fn arm_follow(&mut self, target: ObjectRef) {
+        self.cancel_auto_move();
+        self.auto_move = Some(AutoMove::Follow {
+            target,
+            moving: false,
+        });
+    }
+
+    pub(crate) fn arm_object_approach(
+        &mut self,
+        objects: &ObjectWorld,
+        sender: &Sender<ClientCommand>,
+        target: ObjectRef,
+        verb: ApproachVerb,
+        stop: f32,
+    ) -> bool {
+        let Some((_, mover)) = self.body(objects) else {
+            return false;
+        };
+        let Some((from, at)) = mover
+            .pose()
+            .zip(auto_move::live(objects, target).and_then(|record| record.pose()))
+        else {
+            return false;
+        };
+        if WowVec3::from_array(from.position).distance_squared(WowVec3::from_array(at.position))
+            >= auto_move::LEASH_SQ
+        {
+            return false;
+        }
+        self.arm_approach(
+            mover,
+            sender,
+            from.position,
+            Toward::Object(target, verb),
+            stop,
+        );
+        true
+    }
+
+    pub(crate) fn arm_click_approach(
+        &mut self,
+        objects: &ObjectWorld,
+        sender: &Sender<ClientCommand>,
+        point: Option<[f32; 3]>,
+        ray: Option<[f32; 3]>,
+    ) {
+        let Some((_, mover)) = self.body(objects) else {
+            return;
+        };
+        let Some(from) = mover.pose() else { return };
+        let (toward, stop) = if let Some(at) = point {
+            (self.approach_point(objects, at, false), 0.5)
+        } else if let Some(sky) = ray.and_then(Toward::sky) {
+            (sky, 0.)
+        } else {
+            return;
+        };
+        self.arm_approach(mover, sender, from.position, toward, stop);
+    }
+
+    pub(crate) fn arm_attack_approach(
+        &mut self,
+        objects: &ObjectWorld,
+        sender: &Sender<ClientCommand>,
+        target: ObjectRef,
+    ) -> Option<bool> {
+        let (_, mover) = self.body(objects)?;
+        let target = auto_move::live(objects, target)?;
+        let (from, at) = mover.pose().zip(target.pose())?;
+        let delta = WowVec3::from_array(at.position) - WowVec3::from_array(from.position);
+        let reach = mover.fields.unit_combat_reach();
+        let melee_offset = 1.333_33;
+        let max_reach = (reach + target.fields.unit_combat_reach() + melee_offset).max(5.);
+        let distance = delta.length_squared();
+        let (toward, stop) = if distance < max_reach * max_reach {
+            (Toward::Facing(delta.y.atan2(delta.x)), 0.)
+        } else if distance >= auto_move::LEASH_SQ {
+            self.cancel_auto_move();
+            return Some(false);
+        } else {
+            let stop = ((reach + reach + melee_offset).max(5.) - melee_offset).sqrt();
+            (self.approach_point(objects, at.position, true), stop)
+        };
+        self.arm_approach(mover, sender, from.position, toward, stop);
+        Some(true)
+    }
+
+    fn approach_point(&self, objects: &ObjectWorld, at: [f32; 3], melee: bool) -> Toward {
+        let anchor = self
+            .ride
+            .and_then(|rider| {
+                objects
+                    .object(rider.transport_guid)
+                    .map(|record| ObjectRef::of(rider.transport_guid, record))
+            })
+            .filter(|deck| Some(deck.allocation) == self.ride_allocation)
+            .and_then(|tag| Some((tag, DeckFrame::armed(objects, tag.guid)?)));
+        let (position, deck) = anchor.map_or((at, None), |(tag, frame)| {
+            let relative = WowVec3::from_array(at) - WowVec3::from_array(frame.pose.position);
+            (
+                (frame.rotation.conjugate() * relative).to_array(),
+                Some(tag),
+            )
+        });
+        Toward::Point {
+            position,
+            deck,
+            melee,
+        }
+    }
+
+    fn arm_approach(
+        &mut self,
+        mover: &menilla_session::world::ObjectRecord,
+        sender: &Sender<ClientCommand>,
+        from: [f32; 3],
+        toward: Toward,
+        stop: f32,
+    ) {
+        self.cancel_auto_move();
+        self.auto_move = Some(AutoMove::approach(toward, stop, from));
+        if self.stand_state(mover.fields.unit_stand_state()) != 0 {
+            self.stand_pending = Some(0);
+            let _ = sender.send(ClientCommand::StandStateChange { state: 0 });
+        }
     }
     pub fn set_unattended(&mut self, unattended: bool) {
         self.unattended = unattended;
@@ -423,6 +578,29 @@ impl SelfController {
         if self.control_lost || self.reseat || self.server_riding || self.mover.settling {
             return out;
         }
+        let stops_auto_move = matches!(
+            input,
+            BindingInput::Start(
+                HeldInput::MoveForward
+                    | HeldInput::MoveBackward
+                    | HeldInput::StrafeLeft
+                    | HeldInput::StrafeRight
+                    | HeldInput::TurnLeft
+                    | HeldInput::TurnRight
+            )
+        ) || (cancel
+            && matches!(
+                input,
+                BindingInput::Start(HeldInput::TurnOrAction | HeldInput::CameraOrSelectOrMove)
+                    | BindingInput::Fire(FiredInput::ToggleAutoRun)
+            ));
+        if stops_auto_move {
+            let autorun = self.inputs.autorun;
+            self.finish_auto_move(&mut out.effects);
+            if matches!(input, BindingInput::Fire(FiredInput::ToggleAutoRun)) {
+                self.inputs.autorun = autorun;
+            }
+        }
         let Some((guid, record)) = self.body(objects) else {
             return out;
         };
@@ -451,9 +629,6 @@ impl SelfController {
         if jumping && moves || !jumping && started {
             if self.foreign.is_none() {
                 out.effects.push(ControlEffect::CloseLoot);
-            }
-            if !jumping {
-                out.effects.push(ControlEffect::StopAutoMove);
             }
         }
         if !jumping {
@@ -529,6 +704,15 @@ impl SelfController {
                 self.self_guid = Some(*self_guid);
             }
             SessionEvent::ClientControl { mover, allow_move } => {
+                let current = self.foreign.or(self.self_guid);
+                if current == Some(*mover) && !allow_move
+                    || current.is_some()
+                        && *allow_move
+                        && (*mover == self.self_guid.unwrap_or_default() || self.foreign.is_none())
+                        && current != Some(*mover)
+                {
+                    self.finish_auto_move(&mut out.effects);
+                }
                 self.inbox.controls.push((*mover, *allow_move));
                 if self.self_guid == Some(*mover) && self.own_control_lost == *allow_move {
                     self.own_control_lost = !*allow_move;
@@ -546,10 +730,28 @@ impl SelfController {
                 counter,
                 position,
                 orientation,
-            } => self
-                .inbox
-                .teleports
-                .push((*guid, *counter, *position, *orientation)),
+            } => {
+                if self.foreign.or(self.self_guid) == Some(*guid) {
+                    self.finish_auto_move(&mut out.effects);
+                }
+                self.inbox
+                    .teleports
+                    .push((*guid, *counter, *position, *orientation));
+            }
+            SessionEvent::ObjectDestroyed(guid)
+                if self.foreign.or(self.self_guid) == Some(*guid) =>
+            {
+                self.finish_auto_move(&mut out.effects);
+                out.handled = false;
+            }
+            SessionEvent::AttackerState(hit) => {
+                if self.foreign.or(self.self_guid) == Some(hit.attacker)
+                    && self.auto_move.as_ref().is_some_and(|mode| !mode.facing())
+                {
+                    self.finish_auto_move(&mut out.effects);
+                }
+                out.handled = false;
+            }
             SessionEvent::UnitMove { guid, .. } if self.self_guid == Some(*guid) => {
                 self.inbox.moves.push(event.clone())
             }
@@ -767,6 +969,7 @@ impl SelfController {
         let forward = i32::from(self.inputs.held(HeldInput::MoveForward))
             + i32::from(both)
             + i32::from(self.inputs.autorun)
+            + i32::from(self.auto_forward)
             - i32::from(self.inputs.held(HeldInput::MoveBackward));
         let side = i32::from(self.inputs.held(HeldInput::StrafeRight))
             - i32::from(self.inputs.held(HeldInput::StrafeLeft))
@@ -801,6 +1004,11 @@ impl SelfController {
             }
         }
         (flags, forward, side)
+    }
+    pub(crate) fn hold_cinematic_world(&mut self, now: f32, reload: bool) {
+        if self.active {
+            self.hold(now, reload);
+        }
     }
     fn hold(&mut self, now: f32, reload: bool) {
         self.mover.settling = true;
@@ -936,6 +1144,9 @@ impl SelfController {
         let fired_jump = std::mem::take(&mut self.inputs.jump);
         let fired_walk = std::mem::take(&mut self.inputs.toggle_walk);
         let mut inbox = std::mem::take(&mut self.inbox);
+        if !inbox.ports.is_empty() {
+            self.finish_auto_move(&mut out.effects);
+        }
         for (guid, allow) in inbox.controls {
             if self.self_guid == Some(guid) {
                 self.control_lost = !allow;
@@ -1245,6 +1456,7 @@ impl SelfController {
             }
         }
         let Some((guid, record)) = self.body(objects) else {
+            self.finish_auto_move(&mut out.effects);
             return out;
         };
         let mut pose = record.pose().unwrap();
@@ -1318,8 +1530,20 @@ impl SelfController {
         let may_turn = !dead && !stun && !(self.foreign.is_none() && far_sight);
         let may_translate =
             !dead && !self.mover.modes.rooted && !(self.foreign.is_none() && far_sight);
-        if input_ticked && !may_translate && !may_turn {
+        if input_ticked && !may_translate && !may_turn && self.auto_move.is_none() {
             out.effects.push(ControlEffect::StopAutoMove);
+        }
+        let taxi = record.fields.unit_flags() & 0x0010_0000 != 0;
+        if dead
+            || self.foreign.is_none() && far_sight
+            || self.mover.modes.rooted && stun
+            || mouse.facing.is_some()
+            || self.control_lost
+            || taxi
+            || self.server_riding
+            || spline.is_some()
+        {
+            self.finish_auto_move(&mut out.effects);
         }
         if self.ride_abort {
             objects.cancel_controlled_path(guid);
@@ -1426,7 +1650,6 @@ impl SelfController {
             self.mover.rest = None;
         }
         let dt = clock.delta.as_secs_f32();
-        let (mut bits, forward, side) = self.commands(may_translate, may_turn);
         let (rmb, _) = self.inputs.mouse();
         if let Some(facing) = mouse.facing.filter(|_| may_turn && stand == 0) {
             // Native supplies this mouse-facing sample before handling the
@@ -1447,6 +1670,33 @@ impl SelfController {
                     swim_back: 2.5,
                     turn_rate: std::f32::consts::PI,
                 });
+        let mut auto_arrival = None;
+        if !self.mover.settling {
+            if let Some(mode) = &mut self.auto_move {
+                let speed =
+                    menilla_session::world::motion::current_speed(&speeds, self.wire.move_flags);
+                let step = mode.step(
+                    &mut pose,
+                    objects,
+                    if mode.follow() { speeds.run } else { speed },
+                    dt,
+                    self.mover.modes.rooted,
+                    self.mover.swimming,
+                );
+                self.auto_forward = step.forward;
+                auto_arrival = step.arrival;
+                if let Some(pitch) = step.pitch {
+                    swim::hand_off_pitch(&mut self.mover, &mut self.swim, pitch);
+                    self.wire.set_pitch_due = true;
+                }
+                if step.finished {
+                    self.finish_auto_move(&mut out.effects);
+                }
+            }
+        } else {
+            self.auto_forward = false;
+        }
+        let (mut bits, forward, side) = self.commands(may_translate, may_turn);
         let turn_rate = if speeds.turn_rate > 0. {
             speeds.turn_rate
         } else {
@@ -1727,6 +1977,15 @@ impl SelfController {
             out.effects.push(ControlEffect::PrecastEnd);
         }
         out.committed = objects.commit_controlled(guid, pose, state);
+        if out.committed {
+            if let Some((target, verb)) = auto_arrival {
+                out.effects.push(ControlEffect::ApproachArrived {
+                    guid: target.guid,
+                    allocation: target.allocation,
+                    verb,
+                });
+            }
+        }
         if out.committed && self.ride != rider {
             objects.set_controlled_rider(guid, self.ride);
         }

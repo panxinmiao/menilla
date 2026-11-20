@@ -130,6 +130,7 @@ pub trait WorldHost {
         &mut self,
         _objects: &mut menilla_session::world::ObjectWorld,
         _commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+        _far_sight: bool,
     ) -> motion::control::ControlOutput {
         Default::default()
     }

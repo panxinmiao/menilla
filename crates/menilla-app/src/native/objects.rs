@@ -91,6 +91,7 @@ pub(super) struct Presentation<'a> {
     pub packet_audio: &'a mut super::packet_audio::PacketAudio,
     pub zone_audio: &'a mut super::zone_audio::ZoneAudioFacts,
     pub audio: &'a mut crate::sound::ViewerAudio,
+    pub cinematic: &'a mut super::cinematic::Cinematic,
     pub camera: &'a mut super::camera::FollowCamera,
     pub minimap_environment: &'a mut Option<(myth::assets::SceneHandle, u64)>,
     pub spell_consequences: &'a mut super::spell_fx_consequences::SpellConsequences,
@@ -346,6 +347,7 @@ impl WorldHost for Presentation<'_> {
     }
     fn ui_shutdown(&mut self) {
         self.portraits.free_store_callbacks();
+        self.cinematic.abandon_for_ui_reload(self.audio);
         *self.minimap_environment = None;
     }
     fn reload_ui_camera(&mut self, facing: f32) {
@@ -413,12 +415,8 @@ impl WorldHost for Presentation<'_> {
         &mut self,
         objects: &mut ObjectWorld,
         commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+        far_sight: bool,
     ) -> control::ControlOutput {
-        let far_sight = objects
-            .active_player()
-            .and_then(|guid| objects.object(guid))
-            .and_then(|r| r.fields.player_farsight())
-            .is_some_and(|g| g != 0);
         let load = self.world.as_ref().map(load_facts);
         let contacts = self
             .world

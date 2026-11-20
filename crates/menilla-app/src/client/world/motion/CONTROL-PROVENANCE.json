@@ -38,7 +38,7 @@
   ],
   "remaining_owners": [
     "Unresolved transport still blocks acknowledgement and destination demand.",
-    "Follow/approach/drunk steering, complete posture and mount semantics, display-facing filters and body twist are not all ported by this core mover.",
+    "Native follow and ordinary click approaches use the live target allocation and physical mover. Special corpse interactions, drunk steering, complete posture and mount semantics, display-facing filters and body twist still have separate migration work.",
     "CancelForInput, AbortCast, AFK, loot, precast and other ControlEffect consumers require their actual subsystem owners. Callers must retain explicit unbound reporting for effects they cannot apply; the mover does not claim success for missing owners.",
     "OS mouse capture and camera handoff use the native owner. Only actual world-owned RMB motion or a both-button rise should supply facing/pitch; an LMB orbit or an idle pointer must not overwrite another facing writer.",
     "Local channel/physics tests do not replace an actual encrypted server movement, worldport, fear, charge, taxi or possession acceptance run."

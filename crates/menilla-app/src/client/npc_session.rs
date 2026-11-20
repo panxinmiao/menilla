@@ -33,7 +33,7 @@ pub(super) fn field_notice(
         _ => return None,
     };
     let (old, new) = notify.edge(index)?;
-    if index == 147 && (old ^ new) & !new & 0xb != 0 {
+    if index == 147 && (old ^ new) & !new & 0x1b != 0 {
         Some((
             (147, false),
             FieldEffect::LostServices(guid, (old ^ new) & !new),
@@ -82,7 +82,7 @@ impl ClientHost {
         true
     }
     /// 0x493310 clears the latch before testing windows in source order.
-    /// Gossip, Quest, and Taxi precede Merchant in the source window order.
+    /// Gossip, Quest, Taxi, and Trainer precede Merchant in the source window order.
     pub(super) fn dispatch_interaction_here(&mut self, script: &mut UiScript) {
         let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
             return;
@@ -100,6 +100,11 @@ impl ClientHost {
         let taxi = self.shared.borrow().taxi.flightmaster() == Some(guid);
         if taxi {
             self.taxi_close_here(script);
+            return;
+        }
+        let trainer = self.shared.borrow().trainer.trainer == Some(guid);
+        if trainer {
+            self.trainer_close_here(script);
             return;
         }
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
@@ -166,6 +171,7 @@ impl ClientHost {
         self.quest_close_here(script, true);
         self.taxi_free_map();
         self.taxi_close_here(script);
+        self.trainer_close_here(script);
         self.merchant_close_here(script);
     }
     pub(super) fn npc_dispatch_without_vm(&mut self) {
@@ -185,6 +191,11 @@ impl ClientHost {
         let taxi = self.shared.borrow().taxi.flightmaster() == Some(guid);
         if taxi {
             self.taxi_close_without_vm();
+            return;
+        }
+        let trainer = self.shared.borrow().trainer.trainer == Some(guid);
+        if trainer {
+            self.trainer_close_without_vm();
             return;
         }
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
@@ -219,6 +230,7 @@ impl ClientHost {
         self.quest_close_without_vm(true);
         self.taxi_free_map();
         self.taxi_close_without_vm();
+        self.trainer_close_without_vm();
         self.merchant_close_without_vm();
     }
     pub(super) fn watch_interaction_without_vm(&mut self) {
@@ -286,6 +298,9 @@ impl ClientHost {
                 if lost & 8 != 0 && self.shared.borrow().taxi.flightmaster() == Some(guid) {
                     self.taxi_close_here(script);
                 }
+                if lost & 16 != 0 && self.shared.borrow().trainer.trainer == Some(guid) {
+                    self.trainer_close_here(script);
+                }
             }
             FieldEffect::Form(form) => {
                 let barred = form != 0
@@ -313,6 +328,9 @@ impl ClientHost {
                 }
                 if lost & 8 != 0 && self.shared.borrow().taxi.flightmaster() == Some(guid) {
                     self.taxi_close_without_vm();
+                }
+                if lost & 16 != 0 && self.shared.borrow().trainer.trainer == Some(guid) {
+                    self.trainer_close_without_vm();
                 }
             }
             FieldEffect::Form(form) => {

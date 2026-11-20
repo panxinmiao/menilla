@@ -27,6 +27,15 @@ impl ClientHost {
                     self.cancel_cast_here(script, true, false)
                 }
                 super::control::ControlEffect::CloseLoot => self.loot_move_here(script),
+                super::control::ControlEffect::StopAutoMove => self.stop_auto_move_here(script),
+                super::control::ControlEffect::AutoFollowEnd => self.signal_follow_end(script),
+                super::control::ControlEffect::ApproachArrived { guid, allocation, verb } => {
+                    self.approach_arrived_here(
+                        script,
+                        super::selection::ObjectRef { guid, allocation },
+                        verb,
+                    );
+                }
                 super::control::ControlEffect::UsableRefresh => {
                     self.refresh_action_usable(script, true)
                 }

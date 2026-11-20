@@ -5,7 +5,9 @@ mod account_data;
 mod action_host;
 mod actions;
 mod attack;
+mod binder;
 mod aura_host;
+mod auto_move;
 mod auras;
 mod cache_identity;
 mod cast_fail;
@@ -26,6 +28,7 @@ mod combat_watch;
 pub mod cvars;
 mod death;
 pub(crate) mod death_loot;
+mod far_sight;
 mod game_time;
 #[cfg(test)]
 mod gameobject_integration_tests;
@@ -102,6 +105,7 @@ mod spells;
 mod state;
 mod tutorial;
 mod taxi;
+mod trainer;
 pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
@@ -387,6 +391,9 @@ impl NativeSession {
             quest_lines: Default::default(),
             ui_frame: 0,
             gossip: Default::default(),
+            binder: None,
+            service_area: None,
+            trainer: Default::default(),
             taxi: Default::default(),
             world_states: Default::default(),
             merchant: Default::default(),
@@ -411,6 +418,7 @@ impl NativeSession {
             hover_guid: None,
             interaction_guid: None,
             errors: Vec::new(),
+            far_sight: Default::default(),
             commands: handles.commands.clone(),
         }));
         let mut session = Self {
@@ -559,6 +567,10 @@ impl NativeSession {
     }
     pub fn objects(&self) -> std::cell::Ref<'_, ObjectWorld> {
         std::cell::Ref::map(self.shared.borrow(), |s| &s.objects)
+    }
+
+    pub(crate) fn cinematic_command(&self, command: menilla_session::ClientCommand) {
+        let _ = self.io.commands.send(command);
     }
 
     pub fn chain(&self) -> Arc<Chain> {
@@ -713,6 +725,7 @@ impl NativeSession {
         let reader_shared = self.shared.clone();
         let binding_readers = self.binding_readers.clone();
         let default_keys = self.account_files.borrow().default_keys();
+        let trainer_chain = self.chain.clone();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             self.shared.borrow_mut().cvars.set_read_only(name, true);
         }
@@ -724,12 +737,14 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, host| {
+                trainer::register_stock_addon(script, trainer_chain);
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 host.seed_inventory_vm(script, reloading);
                 if let Some(carry) = reload {
                     carry.seed(script);
                     host.seed_action_vm(script);
+                    host.trainer_seed_reload(script);
                 }
                 host.seed_quest_log_vm(script);
                 script.set_default_bindings(default_keys);
@@ -938,6 +953,16 @@ impl NativeSession {
                 objects.world_load()
             }
         };
+        self.set_service_area(None);
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.binder = None;
+            shared.trainer.reset_world();
+        }
+        if let Some(ui) = self.world_ui.as_mut() {
+            ui.script.reset_trainer_world_state();
+        }
+        self.shared.borrow().far_sight.free();
         self.shared.borrow_mut().spell_state.world_load();
         self.forget_freed_inventory();
         self.shared.borrow_mut().combat_presentation.world_cut();
@@ -995,6 +1020,7 @@ impl NativeSession {
         // manager before OnExit's sweep/shutdown. ViewLog cannot resurrect the
         // active-player token. Keep the Lua state/identity until its events and
         // saves finish; those are not object-manager state.
+        self.shared.borrow().far_sight.free();
         self.shared.borrow_mut().objects.clear();
         self.forget_freed_inventory();
         {
@@ -1024,6 +1050,7 @@ impl NativeSession {
                     ),
                     || {
                         if self.arrived {
+                            logout::leave_cinematic_ui(script);
                             script.fire_event("PLAYER_LEAVING_WORLD", vec![]);
                         }
                         script.fire_event("PLAYER_LOGOUT", vec![]);
@@ -1063,6 +1090,9 @@ impl NativeSession {
         self.shared.borrow_mut().tutorials.world_leave();
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
+        shared.binder = None;
+        shared.service_area = None;
+        shared.trainer.clear_session();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             shared.cvars.set_read_only(name, false);
         }
@@ -1540,6 +1570,34 @@ impl NativeSession {
                     relation_host::PacketNotice::Taxi(event.clone()),
                 ));
             }
+            let binder_handled = binder::handles(event);
+            if binder_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::Binder(event.clone()),
+                ));
+            }
+            let trainer_handled = trainer::handles(event);
+            if trainer_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::Trainer(event.clone()),
+                ));
+            }
+            let trainer_passes = trainer::state_passes(event, || {
+                self.shared.borrow().objects.active_player().is_some()
+            });
+            if let SessionEvent::PetSpells(pet) = event {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::TrainerPet(pet.clone()),
+                ));
+            } else if trainer_passes != 0 {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::TrainerPass(trainer_passes),
+                ));
+            }
             let inventory_events = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1570,6 +1628,9 @@ impl NativeSession {
                 shared.loot_latch.0 = None;
                 shared.auto_loot.0 = false;
                 shared.gossip.clear_session();
+                shared.binder = None;
+                shared.service_area = None;
+                shared.trainer.clear_session();
                 shared.taxi = Default::default();
                 shared.quest_statuses.clear_session();
                 shared.quest_giver.clear_session();
@@ -1762,6 +1823,7 @@ impl NativeSession {
                 }
                 _ => {}
             }
+            let far_sight_handled = self.shared.borrow().far_sight_event(event);
             let control_output = self.controller().borrow_mut().observe(event);
             let control_handled = control_output.handled;
             self.control_effects(control_output.effects);
@@ -1784,6 +1846,7 @@ impl NativeSession {
             if !handled
                 && notices.is_none()
                 && !control_handled
+                && !far_sight_handled
                 && !name_handled
                 && !reputation_handled
                 && !group_handled
@@ -1794,6 +1857,9 @@ impl NativeSession {
                 && !merchant_handled
                 && !gossip_handled
                 && !taxi_handled
+                && !binder_handled
+                && !trainer_handled
+                && trainer_passes == 0
                 && !quest_log_handled
                 && !quest_giver_handled
                 && !inventory_handled
@@ -1805,6 +1871,7 @@ impl NativeSession {
                 && !matches!(
                     event,
                     SessionEvent::Connected { .. }
+                        | SessionEvent::CinematicTriggered { .. }
                         | SessionEvent::LogoutResponse { .. }
                         | SessionEvent::LogoutCancelled
                         | SessionEvent::LoggedOut
@@ -1855,6 +1922,9 @@ impl NativeSession {
                     self.seat_selection_lifetime();
                 }
                 let mut combat_places = self.combat_object_notice(notice);
+                if let Some((index, notice)) = self.shared.borrow().far_sight_notice(notice) {
+                    combat_places.push(((index, false), relation_host::FieldNotice::FarSight(notice)));
+                }
                 {
                     let s = self.shared.borrow();
                     combat_places.extend(
@@ -1870,6 +1940,10 @@ impl NativeSession {
                 }
                 {
                     let shared = self.shared.borrow();
+                    if let Some((place, passes)) = trainer::field_passes(notice, &shared.objects) {
+                        combat_places
+                            .extend((0..passes).map(|_| (place, relation_host::FieldNotice::TrainerPass)));
+                    }
                     if let Some(n) = merchant::net::field_notice(notice, &shared.objects) {
                         combat_places.push((
                             (n.range, n.object),
@@ -1959,6 +2033,7 @@ impl NativeSession {
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().quest_relations_changed = true;
                     self.shared.borrow_mut().objects.arrive(*guid);
+                    self.shared.borrow().far_sight_field_edge();
                     let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
                     if claimed
                         && self
@@ -2206,6 +2281,13 @@ impl NativeSession {
         }
         let effects = self.shared.borrow_mut().objects.take_motion_effects();
         for effect in effects {
+            if let menilla_session::world::motion::MotionEffect::StopAutoMove { guid } = effect {
+                let current = self.shared.borrow().objects.mover() == Some(guid);
+                if current {
+                    self.control_effects(vec![control::ControlEffect::StopAutoMove]);
+                }
+                continue;
+            }
             if !bindings.motion_effect(&effect, self.world_ui.as_mut()) {
                 output.unbound_motion.push(effect);
             }
@@ -2218,7 +2300,9 @@ impl NativeSession {
         } else {
             let mut shared = self.shared.borrow_mut();
             let commands = shared.commands.clone();
-            bindings.control_frame(&mut shared.objects, &commands)
+            shared.far_sight_validate_camera();
+            let far_sight = shared.far_sight.on();
+            bindings.control_frame(&mut shared.objects, &commands, far_sight)
         };
         self.control_effects(control_output.effects);
         // Source area_trigger runs after Input has committed the pose which

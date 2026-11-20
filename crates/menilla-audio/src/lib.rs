@@ -112,9 +112,11 @@ pub enum Bus {
     Sfx,
     Ambience,
     Music,
+    /// Master gain without a category slider. Hosts may still mute this bus.
+    Uncategorized,
 }
 impl Bus {
-    const ALL: [Self; 4] = [Self::Ui, Self::Sfx, Self::Ambience, Self::Music];
+    const ALL: [Self; 5] = [Self::Ui, Self::Sfx, Self::Ambience, Self::Music, Self::Uncategorized];
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -374,7 +376,7 @@ impl AudioEngine {
                 sample_rate: config.sample_rate,
             },
             capacities: Capacities {
-                sub_track_capacity: 4,
+                sub_track_capacity: Bus::ALL.len(),
                 listener_capacity: 1,
                 ..Default::default()
             },
@@ -392,7 +394,7 @@ impl AudioEngine {
                 },
             )
             .map_err(|e| AudioError::Backend(e.to_string()))?;
-        let mut buses = vec![];
+        let mut buses = Vec::with_capacity(Bus::ALL.len());
         for _ in Bus::ALL {
             buses.push(
                 manager

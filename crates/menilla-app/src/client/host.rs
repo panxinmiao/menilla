@@ -18,6 +18,8 @@ pub enum HostAction {
     Unbound(ScriptCall),
     Control(super::world::motion::control::ControlEffect),
     SoundCue(&'static str),
+    SoundKit(u32),
+    StopCinematic,
     ReactionColour(u64),
     MessageSound(&'static benilla_ui::messages::MessageRecord),
     Attack(super::AttackDebt),
@@ -79,6 +81,9 @@ pub(super) struct SharedState {
     pub quest_lines: super::quest_giver::QuestLines,
     pub ui_frame: u32,
     pub gossip: super::gossip::GossipState,
+    pub(super) binder: Option<u64>,
+    pub(super) service_area: Option<u32>,
+    pub(super) trainer: super::trainer::TrainerOpen,
     pub(super) taxi: super::taxi::TaxiState,
     pub world_states: super::npc_text::WorldStates,
     pub merchant: super::merchant::MerchantOpen,
@@ -103,6 +108,7 @@ pub(super) struct SharedState {
     pub hover_guid: Option<u64>,
     pub interaction_guid: Option<u64>,
     pub errors: Vec<String>,
+    pub(super) far_sight: super::far_sight::FarSight,
     pub commands: crossbeam_channel::Sender<menilla_session::ClientCommand>,
 }
 
@@ -276,6 +282,12 @@ impl CallHost for ClientHost {
         if self.gossip_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
+        if self.binder_call(&call) {
+            return Some(Box::new(|_| {}));
+        }
+        if self.trainer_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
         if self.taxi_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
@@ -318,6 +330,18 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         if self.selection_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Follow(request) = &call {
+            self.follow_here(script, request.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if matches!(call, ScriptCall::Session(benilla_ui::script::SessionRequest::StopCinematic)) {
+            self.shared.borrow_mut().actions.push(HostAction::StopCinematic);
+            return Some(Box::new(|_| {}));
+        }
+        if matches!(call, ScriptCall::OpeningCinematic) {
+            let _ = self.shared.borrow().commands.send(menilla_session::ClientCommand::OpeningCinematic);
             return Some(Box::new(|_| {}));
         }
         if let Some(tail) = self.action_call(script, &call) {
@@ -635,6 +659,8 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.gossip_read_live(ask)
+            || self.binder_read_live(ask)
+            || self.trainer_read_live(ask)
             || self.taxi_read_live(ask)
             || self.death_read_live(ask)
             || self.quest_giver_read_live(ask)

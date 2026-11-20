@@ -14,6 +14,7 @@ pub(crate) mod spell_fx;
 #[cfg(target_arch = "wasm32")]
 pub use menilla_world::sound::browser;
 pub(crate) mod body_events;
+mod error_speech;
 mod model_events;
 pub(crate) mod source_channels;
 pub(crate) mod zone;
@@ -37,6 +38,7 @@ pub struct ViewerAudio {
     volumes: HashMap<VoiceId, f32>,
     applied_gains: Option<menilla_world::sound::host::SoundGains>,
     source_config: menilla_world::sound::host::SourceSoundConfig,
+    error_speech: Option<error_speech::ErrorSpeech>,
     glue: glue::GlueMusic,
     stream_source: stream_source::SharedStreamSource,
     zone: Option<zone::ZoneAudio>,
@@ -61,6 +63,10 @@ impl ViewerAudio {
         let catalog = benilla_formats::load_sound_kit_catalog(&mut chain)?;
         let areas = benilla_formats::load_area_sound_catalog(&mut chain)
             .map_err(|error| log::warn!("area sound catalogs unavailable: {error:#}"))
+            .ok();
+        let error_speech = benilla_formats::load_vocal_ui_sounds(&mut chain)
+            .map(error_speech::ErrorSpeech::new)
+            .map_err(|error| log::warn!("VocalUISounds unavailable: {error:#}"))
             .ok();
         let chain = Arc::new(chain);
         let glue = glue::GlueMusic::new(chain.clone(), source.clone())?;
@@ -90,6 +96,7 @@ impl ViewerAudio {
             volumes: HashMap::new(),
             applied_gains: None,
             source_config: Default::default(),
+            error_speech,
             glue,
             stream_source: source,
             zone,
@@ -194,6 +201,9 @@ impl ViewerAudio {
     /// the source fallback. Source CVars still share the same output policy.
     pub fn sync_source_cvars(&mut self, script: &benilla_ui::script::UiScript, focused: bool) {
         let config = menilla_world::sound::host::SourceSoundConfig::read(script);
+        if self.applied_gains.is_none() || config.enabled != self.source_config.enabled {
+            self.engine.set_bus_volume(Bus::Uncategorized, if config.enabled { 1. } else { 0. });
+        }
         self.source_config = config;
         let gains = config.gains(Default::default(), focused);
         if self.applied_gains == Some(gains) {

@@ -1,6 +1,6 @@
 //! Viewer host publication into the shared Menilla UI renderer.
 use super::{StockUi, UiHost};
-pub use menilla_assets::ui::gpu::{RenderData, WowUiNode, source_models};
+pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
     /// The native cursor is an output-owned overlay, appended only after the
@@ -30,6 +30,39 @@ impl<H: UiHost> StockUi<H> {
         gamma_source: Option<TextureNodeId>,
     ) -> GraphBlackboard {
         self.publish_render_frame();
+        self.render.wire(graph, bb, gamma_source)
+    }
+    /// Solid screen-space overlays over the existing stock UI publication.
+    pub fn wire_with_solid_overlay<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        gamma_source: Option<TextureNodeId>,
+        overlay: &[super::Draw],
+    ) -> GraphBlackboard {
+        if overlay.is_empty() {
+            return self.wire(graph, bb, gamma_source);
+        }
+        let texture = *self
+            .texture_ids
+            .entry("menilla:host-solid".into())
+            .or_insert_with(|| {
+                let index = self.textures.len();
+                self.textures.push(super::TexturePixels {
+                    wrap: false,
+                    width: 1,
+                    height: 1,
+                    rgba: vec![255; 4],
+                });
+                index
+            });
+        self.publish_render_frame();
+        self.render
+            .draws
+            .extend(overlay.iter().cloned().map(|mut draw| {
+                draw.texture = texture;
+                draw
+            }));
         self.render.wire(graph, bb, gamma_source)
     }
     pub fn wire_composite<'a>(

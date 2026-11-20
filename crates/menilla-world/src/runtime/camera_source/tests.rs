@@ -9,6 +9,52 @@ impl CameraCollision for FractionCollision {
         None
     }
 }
+
+#[test]
+fn remote_subject_sweeps_from_its_standing_pivot_and_keeps_orbit_yaw() {
+    use std::cell::Cell;
+
+    #[derive(Default)]
+    struct BoomProbe(Cell<Vec3>);
+    impl CameraCollision for BoomProbe {
+        fn cast_camera(&self, from: Vec3, _: Vec3, _: bool) -> Option<f32> {
+            self.0.set(from);
+            None
+        }
+        fn ray_body(&self, _: Vec3, _: Vec3, _: f32) -> Option<f32> {
+            None
+        }
+    }
+
+    let mut rig = CameraRig::default();
+    rig.set_orbit_degrees(15., 20., 8.);
+    rig.sync_cvars(&|key| (key == "cameraSmoothStyle").then(|| "2".into()));
+    let yaw = rig.facing_yaw();
+    let feet = Vec3::new(73., 21., -48.);
+    let probe = BoomProbe::default();
+    rig.set_follow_input(CameraFollowInput {
+        facing: 1.5,
+        command: follow_cmd::FORWARD,
+        enabled: true,
+        ..Default::default()
+    });
+    let pose = rig.update_remote_subject(
+        CameraSubject {
+            feet,
+            pivot_height: Some(2.5),
+            movement: Default::default(),
+            nearclip: 0.1,
+            surface_y: None,
+        },
+        0.5,
+        &probe,
+    );
+    assert_eq!(probe.0.get(), feet + Vec3::Y * 2.5);
+    assert_eq!(pose.pivot, probe.0.get());
+    assert_eq!(rig.facing_yaw(), yaw);
+    assert_eq!(rig.self_fade_alpha, 1.);
+}
+
 #[test]
 fn independent_source_camera_channels_and_seat_match_810_updates() {
     let data: serde_json::Value = serde_json::from_str(include_str!("reference.json")).unwrap();

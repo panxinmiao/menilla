@@ -32,7 +32,7 @@
     "selector": "native::zone_audio::tests::resident_misses_and_unsettled_same_map_keep_area_but_new_map_or_no_body_clear_it"
   },
   "remaining": [
-    "Native cinematic playback, cinematic/farsight/detached camera identity and their actual music-suppression edge owner remain incomplete. music_suppressed=false states that absent playback owner explicitly; it is not inferred from the VM InCinematic presentation flag and does not claim cinematic parity.",
+    "An actual in-world cinematic now drives music suppression and camera-listener selection. The separately scoped and detached camera modes and Glue movie playback have their own remaining owners.",
     "No physical audio-device or external-server acceptance is established by these fact adapters."
   ],
   "p15_composition_delta": {

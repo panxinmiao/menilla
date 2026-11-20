@@ -89,6 +89,7 @@ impl ZoneAudioFacts {
         maps: &MapCatalog,
         now: f64,
         cover: bool,
+        cinematic: bool,
     ) -> ZoneFrame {
         let objects = session.objects();
         let own = objects
@@ -140,9 +141,7 @@ impl ZoneAudioFacts {
             weather_bed: self.weather_bed,
             area_indoors: environment.is_some_and(|frame| frame.area_interior.is_some()),
             world_hold: cover,
-            // Native cinematic playback has no owner yet. InCinematic's VM
-            // presentation flag cannot substitute for the actual playback edge.
-            music_suppressed: false,
+            music_suppressed: cinematic,
             in_world,
         }
     }
@@ -152,8 +151,7 @@ impl ZoneAudioFacts {
             "map": self.area.map,
             "weather_bed": self.weather_bed,
             "wmo_catalog": self.rooms.is_some(),
-            "failures": self.failures,
-            "cinematic_music_suppression": "unbound: actual cinematic playback owner absent"
+            "failures": self.failures
         })
     }
 }

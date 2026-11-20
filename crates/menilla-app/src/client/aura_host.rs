@@ -197,9 +197,11 @@ impl ClientHost {
                 catalog: self.catalogs.spells.as_ref().map(|s| &s.catalog),
                 commands: &shared.commands,
             }
-            // The shared UpdateFarSight/camera/wire owner is not present in
-            // this node. Unknown keeps a typed debt and cannot pass its gate.
-            .passes_far_sight(spell_id, |_| None, |effect| effects.push(effect))
+            .passes_far_sight(
+                spell_id,
+                |player| Some(shared.far_sight.update(player.farsight, &shared.objects, &shared.commands)),
+                |effect| effects.push(effect),
+            )
         };
         for effect in effects {
             self.aura_effect(script, effect);

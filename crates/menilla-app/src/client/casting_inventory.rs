@@ -36,6 +36,7 @@ pub(crate) enum InventoryWait {
     AutoEquip,
     Ammo,
     Tooltip,
+    Trainer,
     LootRow,
     Push,
     ItemCooldown,

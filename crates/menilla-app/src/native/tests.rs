@@ -11,8 +11,12 @@ mod morph_probe;
 mod streaming_probe;
 #[path = "tests/transfer.rs"]
 mod transfer_probe;
+#[path = "tests/far_sight.rs"]
+mod far_sight_probe;
 #[path = "tests/combat_text.rs"]
 mod world_text_probe;
+#[path = "tests/cinematic.rs"]
+mod cinematic_probe;
 #[path = "world_time.rs"]
 mod world_time_probe;
 

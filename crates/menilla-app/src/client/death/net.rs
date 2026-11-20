@@ -44,7 +44,11 @@ impl ClientHost {
                 catalog: self.catalogs.spells.as_ref().map(|c| &c.catalog),
                 commands: &s.commands,
             }
-            .passes_far_sight(AREA_AURA, |_| None, |effect| effects.push(effect))
+            .passes_far_sight(
+                AREA_AURA,
+                |player| Some(s.far_sight.update(player.farsight, &s.objects, &s.commands)),
+                |effect| effects.push(effect),
+            )
         };
         for effect in effects {
             if let Some(action) = self.aura_effect_book(effect) {

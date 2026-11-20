@@ -2,6 +2,7 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
     ClientHost,
+    control::{ApproachVerb, RANGE_STOP_FRACTION},
     gameobjects::{
         self,
         action::{self, FillArg, GoAction, LockError},
@@ -195,7 +196,7 @@ impl ClientHost {
                 return;
             }
             if !in_reach {
-                self.go_out_of_reach(script, object.guid, ty, walk, stop);
+                self.go_out_of_reach(script, object, ty, walk, stop);
                 return;
             }
             self.interaction_owed(InteractionBoundary::LocalGameObjectWindow {
@@ -212,7 +213,7 @@ impl ClientHost {
                 host::display_key(script, &self.shared, "ERR_USE_DESTROYED")
             }
             GoAction::Use | GoAction::OpenLock(_) | GoAction::OpenByKey(_) if !in_reach => {
-                self.go_out_of_reach(script, object.guid, ty, walk, stop)
+                self.go_out_of_reach(script, object, ty, walk, stop)
             }
             GoAction::Use => {
                 if self
@@ -241,15 +242,12 @@ impl ClientHost {
             GoAction::Refuse(None) => {}
         }
     }
-    fn go_out_of_reach(&self, script: &mut UiScript, guid: u64, ty: i32, walk: bool, range: f32) {
-        if walk && ty != 17 {
-            self.interaction_owed(InteractionBoundary::Approach {
-                guid,
-                type_id: ty,
-                stop: range * 0.9,
-            });
+    fn go_out_of_reach(&mut self, script: &mut UiScript, object: ObjectRef, ty: i32, walk: bool, range: f32) {
+        if walk && ty != 17
+            && self.arm_object_approach_here(script, object, ApproachVerb::Use, range * RANGE_STOP_FRACTION)
+        {
+            return;
         }
-        // The missing CTM owner did not start a walk: retain the source refusal.
         host::display_key(script, &self.shared, "ERR_USE_TOO_FAR");
     }
     /// The caller already paid source form/reach/reclick gates after selection.
@@ -305,16 +303,8 @@ impl ClientHost {
                 let _ = self.shared.borrow().commands.send(command);
                 script.take_cursor_item_for_sale();
             }
-            ServiceAction::TalkToTrainer => {
-                self.interaction_owed(InteractionBoundary::NpcService {
-                    guid: object.guid,
-                    arm: "trainer asked-guid/old-close then TrainerList",
-                })
-            }
-            ServiceAction::AskBinder => self.interaction_owed(InteractionBoundary::NpcService {
-                guid: object.guid,
-                arm: "binder gated CONFIRM_BINDER",
-            }),
+            ServiceAction::TalkToTrainer => self.trainer_talk(script, object.guid),
+            ServiceAction::AskBinder => self.binder_ask(Some(script), object.guid),
             ServiceAction::AskSpiritHealer => self.death_ask_healer_here(script, object.guid),
             ServiceAction::AcquireSpiritGuide => self.death_click_guide_here(script, object.guid),
             ServiceAction::Silent(_) => {}

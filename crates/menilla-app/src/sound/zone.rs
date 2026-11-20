@@ -614,6 +614,21 @@ impl ViewerAudio {
         );
         Some((row.files[picked].0.clone(), row.volume))
     }
+
+    pub(crate) fn start_cinematic_narration(&mut self, kit: u32) -> Result<Option<VoiceId>> {
+        let Some((path, volume)) = self.source_pick_stream(kit) else { return Ok(None); };
+        let bytes = self.stream_source.read(&self.chain, &path)?;
+        let stream = PreparedStream::from_bytes(bytes.into())?;
+        Ok(Some(self.engine.play_stream(stream, Playback {
+            bus: Bus::Uncategorized,
+            volume,
+            ..Default::default()
+        })?))
+    }
+
+    pub(crate) fn stop_cinematic_narration(&mut self, voice: VoiceId) {
+        self.engine.stop_voice_fade(voice, Duration::ZERO);
+    }
     pub(crate) fn source_zone_lua(&mut self, request: MusicRequest, now: f64) {
         if let Some(mut zone) = self.zone.take() {
             zone.lua_request(self, request, now);

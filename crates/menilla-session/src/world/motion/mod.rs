@@ -1062,7 +1062,8 @@ fn reckon(
         speed,
     )
 }
-fn current_speed(s: &MoveSpeeds, flags: u32) -> f32 {
+/// Descriptor speed for the movement direction and modes in a wire flag word.
+pub fn current_speed(s: &MoveSpeeds, flags: u32) -> f32 {
     if flags & move_flags::ANY_MOVE == 0 {
         0.
     } else if flags & move_flags::SWIMMING != 0 {

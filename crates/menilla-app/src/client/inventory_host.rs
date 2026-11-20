@@ -686,6 +686,7 @@ impl ClientHost {
                     script.signal_point(self);
                 }
             }
+            W::Trainer => self.trainer_pass(Some(script)),
             _ => return false,
         }
         self.inventory_sync_locks(script);

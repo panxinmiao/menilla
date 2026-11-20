@@ -82,6 +82,107 @@ fn frame(
     )
 }
 
+fn auto_move_target(world: &mut ObjectWorld, position: [f32; 3]) -> ObjectRef {
+    let mut event = object();
+    if let SessionEvent::ObjectCreate {
+        guid, position: at, ..
+    } = &mut event
+    {
+        *guid = 2;
+        *at = position;
+    }
+    world.apply(&event);
+    ObjectRef::of(2, world.object(2).unwrap())
+}
+
+#[test]
+fn native_auto_follow_releases_at_the_band_and_only_ends_on_the_manual_press() {
+    let (mut c, mut w, tx, rx) = setup();
+    let world = BodyMotionWorld::test_geometry(menilla_movement::BodyGeometry::flat_floor(64.));
+    let target = auto_move_target(&mut w, [12., 0., 0.]);
+    let start = 1.;
+    frame(&mut c, &mut w, Some(&world), &tx, start, Some(loaded()));
+    frame(
+        &mut c,
+        &mut w,
+        Some(&world),
+        &tx,
+        start + 0.02,
+        Some(loaded()),
+    );
+    rx.try_iter().for_each(drop);
+    c.arm_follow(target);
+    for tick in 2..135 {
+        let out = frame(
+            &mut c,
+            &mut w,
+            Some(&world),
+            &tx,
+            start + tick as f32 * 0.016,
+            Some(loaded()),
+        );
+        assert!(!out.effects.contains(&ControlEffect::AutoFollowEnd));
+    }
+    let at = w.object(1).unwrap().pose().unwrap().position[0];
+    assert!((9. ..9.3).contains(&at), "follow arrived at x={at}");
+    assert_eq!(c.wire.move_flags & f::FORWARD, 0);
+    assert!(c.auto_move.is_some());
+    assert!(!c
+        .input(BindingInput::Stop(HeldInput::MoveForward), &w, &tx)
+        .effects
+        .contains(&ControlEffect::AutoFollowEnd));
+    assert!(c
+        .input(BindingInput::Start(HeldInput::TurnLeft), &w, &tx)
+        .effects
+        .contains(&ControlEffect::AutoFollowEnd));
+    assert!(!c
+        .input(BindingInput::Start(HeldInput::TurnLeft), &w, &tx)
+        .effects
+        .contains(&ControlEffect::AutoFollowEnd));
+}
+
+#[test]
+fn native_object_approach_moves_to_the_live_allocation_and_dispatches_once() {
+    let (mut c, mut w, tx, _) = setup();
+    let world = BodyMotionWorld::test_geometry(menilla_movement::BodyGeometry::flat_floor(64.));
+    let target = auto_move_target(&mut w, [11., 0., 0.]);
+    frame(&mut c, &mut w, Some(&world), &tx, 1., Some(loaded()));
+    frame(&mut c, &mut w, Some(&world), &tx, 1.02, Some(loaded()));
+    assert!(c.arm_object_approach(&w, &tx, target, ApproachVerb::Talk, TALK_STOP));
+    let arrived = |out: &ControlOutput| {
+        out.effects.contains(&ControlEffect::ApproachArrived {
+            guid: target.guid,
+            allocation: target.allocation,
+            verb: ApproachVerb::Talk,
+        })
+    };
+    let mut arrivals = 0;
+    for tick in 2..130 {
+        let out = frame(
+            &mut c,
+            &mut w,
+            Some(&world),
+            &tx,
+            1. + tick as f32 * 0.016,
+            Some(loaded()),
+        );
+        arrivals += usize::from(arrived(&out));
+    }
+    assert_eq!(arrivals, 1);
+    let at = w.object(1).unwrap().pose().unwrap().position[0];
+    assert!((8.2..8.5).contains(&at), "NPC approach arrived at x={at}");
+    assert!(c.arm_object_approach(&w, &tx, target, ApproachVerb::Talk, TALK_STOP));
+    w.apply(&SessionEvent::ObjectDestroyed(target.guid));
+    let replacement = auto_move_target(&mut w, [at + 1., 0., 0.]);
+    assert_ne!(replacement, target);
+    let out = frame(&mut c, &mut w, Some(&world), &tx, 3.1, Some(loaded()));
+    assert!(!arrived(&out) && c.auto_move.is_none());
+    assert!(!out
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, ControlEffect::ApproachArrived { .. })));
+}
+
 fn deck_create() -> SessionEvent {
     SessionEvent::ObjectCreate {
         guid: 9,

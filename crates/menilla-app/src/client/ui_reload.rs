@@ -76,8 +76,7 @@ impl NativeSession {
                 });
                 let _ = self.io.commands.send(ClientCommand::CancelTrade);
                 if self.shared.borrow().objects.active_player().is_some() {
-                    // Follow/Click-to-Move has no native owner yet. The hook is
-                    // the source cancel site, not an object-manager reset.
+                    ui.script.host_out(|script| ui.host.stop_auto_move_here(script));
                     bindings.cancel_ui_move_action(&mut ui);
                     if self.arrived {
                         ui.script.host_out(|s| ui.host.loot_leave_here(s));
@@ -88,6 +87,7 @@ impl NativeSession {
                         // The sweep's trade leg repeats the shutdown head send.
                         let _ = self.io.commands.send(ClientCommand::CancelTrade);
                         ui.script.hosted(&mut ui.host, |script| {
+                            super::logout::leave_cinematic_ui(script);
                             script.fire_event("PLAYER_LEAVING_WORLD", vec![])
                         });
                         if !bindings.after_world_leave(&mut ui) {
@@ -292,6 +292,30 @@ impl NativeSession {
                         } else {
                             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                                 .taxi_event(None, &event);
+                        }
+                    }
+                    N::Binder(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.binder_event(Some(script), &event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .binder_event(None, &event);
+                        }
+                    }
+                    N::Trainer(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.trainer_event(Some(script), event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .trainer_event(None, event);
+                        }
+                    }
+                    N::TrainerPass(count) => self.trainer_state_passes(count),
+                    N::TrainerPet(pet) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.trainer_pet_book(Some(script), &pet));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone()).trainer_pet_book(None, &pet);
                         }
                     }
                     N::Inventory(n) => {

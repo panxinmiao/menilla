@@ -115,7 +115,7 @@ impl BodyMotionWorld {
         self.revision
     }
     #[cfg(test)]
-    fn test_geometry(geometry: BodyGeometry) -> Self {
+    pub(crate) fn test_geometry(geometry: BodyGeometry) -> Self {
         let geometry = Arc::new(geometry);
         let body = BodyWorld::shared(&geometry).unwrap();
         Self {

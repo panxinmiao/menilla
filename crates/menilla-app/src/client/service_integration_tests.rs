@@ -2,8 +2,242 @@
 use super::casting_integration_tests::{lua, pump, send, setup, ENEMY, ME};
 use super::inventory_integration_tests::{binding, values};
 use super::*;
-use benilla_protocol::messages::{GossipOption, NpcTextBlock};
+use benilla_protocol::messages::{
+    train_fail, trainer_spell_state, GossipOption, NpcTextBlock, TrainerSpell,
+};
 use menilla_session::ClientCommand;
+
+fn service_npc(s: &NativeSession, h: &tests::Harness, x: f32, flags: u32) {
+    let faction = s
+        .objects()
+        .object(ME)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    send(
+        h,
+        SessionEvent::ObjectMove {
+            guid: ENEMY,
+            position: [x, 0., 0.],
+            orientation: 0.,
+        },
+    );
+    send(h, values(ENEMY, &[(35, faction), (147, flags)]));
+    send(h, SessionEvent::ObjectUpdateEnd);
+}
+
+fn talk_to_service(s: &mut NativeSession) {
+    let target = selection::ObjectRef::of(ENEMY, s.objects().object(ENEMY).unwrap());
+    let ui = s.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|script| ui.host.talk_ladder_here(script, target));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); real stock TrainerUI and packet channels"]
+fn installed_trainer_service_loads_stock_addon_and_only_the_spell_book_changes_the_row() {
+    use gameobjects::npc::flags::TRAINER;
+    const LEARNED: u32 = 1459; // Arcane Intellect, rank 1.
+    let (mut s, h, mut t) = setup();
+    service_npc(&s, &h, 0.5, TRAINER);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    let catalog = &s.catalogs.spells.as_ref().unwrap().catalog;
+    let spell = (1..=30_000)
+        .find(|&id| catalog.learned_spell(id) == Some(LEARNED))
+        .expect("installed Spell.dbc has the Arcane Intellect teaching spell");
+    lua::<()>(
+        &mut s,
+        r#"
+        TRAINER_TEST = {show=0, update=0, close=0}
+        function TrainerTestRow(kind)
+            for i=1,GetNumTrainerServices() do
+                local _,_,status = GetTrainerServiceInfo(i)
+                if status == kind then return i end
+            end
+            return 0
+        end
+        local f = CreateFrame('Frame')
+        for _,e in {'TRAINER_SHOW','TRAINER_UPDATE','TRAINER_CLOSED'} do f:RegisterEvent(e) end
+        f:SetScript('OnEvent', function()
+            if event=='TRAINER_SHOW' then TRAINER_TEST.show=TRAINER_TEST.show+1 end
+            if event=='TRAINER_UPDATE' then TRAINER_TEST.update=TRAINER_TEST.update+1 end
+            if event=='TRAINER_CLOSED' then TRAINER_TEST.close=TRAINER_TEST.close+1 end
+        end)
+        "#,
+    );
+    let list = || SessionEvent::TrainerList {
+        trainer: ENEMY,
+        trainer_type: 0,
+        services: vec![TrainerSpell {
+            spell,
+            state: trainer_spell_state::GREEN,
+            cost: 0,
+            can_learn_primary_prof: false,
+            is_primary_prof_first_rank: false,
+            req_level: 1,
+            req_skill: 0,
+            req_skill_value: 0,
+            req_spells: [0; 3],
+        }],
+        greeting: "Native trainer service fixture".into(),
+    };
+
+    send(&h, list());
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return not IsAddOnLoaded('Blizzard_TrainerUI') and TRAINER_TEST.show==0"
+    ));
+
+    talk_to_service(&mut s);
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::TrainerList { trainer: ENEMY })));
+    send(&h, list());
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return IsAddOnLoaded('Blizzard_TrainerUI')==1 and ClassTrainerFrame:IsVisible() and TRAINER_TEST.show==1"
+    ));
+    let row = lua::<u32>(&mut s, "return TrainerTestRow('available')");
+    assert!(row > 0);
+    binding(&mut s, &format!("BuyTrainerService({row})"));
+    assert!(h.commands.try_iter().any(|c| matches!(
+        c,
+        ClientCommand::TrainerBuySpell { trainer: ENEMY, spell_id } if spell_id == spell
+    )));
+    send(
+        &h,
+        SessionEvent::TrainerBuyFailed {
+            trainer: ENEMY,
+            spell_id: spell,
+            error: train_fail::NOT_ENOUGH_MONEY,
+        },
+    );
+    send(
+        &h,
+        SessionEvent::TrainerBuySucceeded {
+            trainer: ENEMY,
+            spell_id: spell,
+        },
+    );
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<u32>(&mut s, "return TrainerTestRow('available')"),
+        row
+    );
+    let update_count = lua::<u32>(&mut s, "return TRAINER_TEST.update");
+    binding(&mut s, "SetTrainerServiceTypeFilter('used', 1)");
+    send(&h, SessionEvent::SpellLearned { spell_id: LEARNED });
+    pump(&mut s, &mut t);
+    assert_eq!(lua::<u32>(&mut s, "return TrainerTestRow('available')"), 0);
+    assert!(lua::<u32>(&mut s, "return TrainerTestRow('used')") > 0);
+    assert!(lua::<u32>(&mut s, "return TRAINER_TEST.update") > update_count);
+
+    // Losing the service role closes the registered trainer through the NPC owner.
+    service_npc(&s, &h, 0.5, 0);
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return not ClassTrainerFrame:IsVisible() and GetNumTrainerServices()==0 and TRAINER_TEST.close>0"
+    ));
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); real stock bind popup and packet channels"]
+fn installed_binder_gates_stock_accept_on_distance_and_uses_server_bind_point() {
+    use gameobjects::npc::flags::INNKEEPER;
+    const AREA: u32 = 87; // Goldshire.
+    let (mut s, h, mut t) = setup();
+    let area = s
+        .catalogs
+        .areas
+        .name(AREA)
+        .expect("installed area")
+        .to_owned();
+    s.set_service_area(Some(AREA));
+    service_npc(&s, &h, 0.5, INNKEEPER);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(
+        &mut s,
+        r#"
+        BINDER_TEST = {}
+        local f=CreateFrame('Frame')
+        f:RegisterEvent('CONFIRM_BINDER')
+        f:RegisterEvent('CHAT_MSG_SYSTEM')
+        f:SetScript('OnEvent', function()
+            if event=='CONFIRM_BINDER' then BINDER_TEST.area=arg1
+            else BINDER_TEST.result=arg1 end
+        end)
+        "#,
+    );
+
+    talk_to_service(&mut s);
+    assert_eq!(lua::<String>(&mut s, "return BINDER_TEST.area"), area);
+    assert!(lua::<bool>(
+        &mut s,
+        "return StaticPopup1:IsVisible() and CheckBinderDist()==1"
+    ));
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::BinderActivate { .. })));
+
+    service_npc(&s, &h, 10., INNKEEPER);
+    pump(&mut s, &mut t);
+    binding(
+        &mut s,
+        "ConfirmBinder() StaticPopup_OnUpdate(StaticPopup1, 0.1)",
+    );
+    assert!(lua::<bool>(
+        &mut s,
+        "return not StaticPopup1:IsVisible() and CheckBinderDist()==nil"
+    ));
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::BinderActivate { .. })));
+
+    service_npc(&s, &h, 0.5, INNKEEPER);
+    send(&h, SessionEvent::BinderConfirm { binder: ENEMY });
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return StaticPopup1:IsVisible() and CheckBinderDist()==1"
+    ));
+    binding(&mut s, "StaticPopup_OnClick(StaticPopup1, 1)");
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::BinderActivate { binder: ENEMY }))
+            .count(),
+        1
+    );
+
+    send(&h, SessionEvent::BindPoint { area: AREA });
+    send(
+        &h,
+        SessionEvent::PlayerBound {
+            binder: ENEMY,
+            area: AREA,
+        },
+    );
+    t += Duration::from_millis(10);
+    let frame = s.pump(t, 0.01).unwrap();
+    assert!(frame.errors.is_empty(), "{:?}", frame.errors);
+    assert!(frame
+        .actions
+        .iter()
+        .any(|a| matches!(a, HostAction::SoundKit(1141))));
+    assert!(lua::<String>(&mut s, "return BINDER_TEST.result").contains(&area));
+    assert_eq!(lua::<String>(&mut s, "return GetBindLocation()"), area);
+    assert!(lua::<bool>(&mut s, "return CheckBinderDist()==nil"));
+}
+
 fn menu(id: u32, coded: bool) -> SessionEvent {
     SessionEvent::GossipMenu {
         npc: ENEMY,

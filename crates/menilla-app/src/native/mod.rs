@@ -1,5 +1,6 @@
 //! Native Myth window and the same session/presentation loop used by captures.
 mod camera;
+mod cinematic;
 mod combat_fx;
 mod combat_text;
 mod cover;
@@ -237,6 +238,7 @@ struct Client {
     glue: GlueSceneRenderer,
     audio: ViewerAudio,
     cover: cover::Cover,
+    cinematic: cinematic::Cinematic,
     maps: MapCatalog,
     screens: LoadingScreenCatalog,
     empty_scene: SceneHandle,
@@ -367,12 +369,14 @@ impl Client {
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
         let sheath_audio = sheath::SheathAudio::new(&mut chain);
         let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
+        let cinematic = cinematic::Cinematic::new(&mut chain);
         let transports = transport_state::Transports::load(&mut chain);
         Ok(Self {
             session,
             glue,
             audio: ViewerAudio::from_chain_at(chain, &options.data()?)?,
             cover,
+            cinematic,
             maps,
             screens,
             empty_scene,
@@ -499,6 +503,47 @@ impl Client {
         };
         melee || self.spell_fx.action(debt, &self.session)
     }
+    fn publish_cinematic_ui(&mut self, playing: bool) {
+        if let Some(ui) = self.session.world_ui.as_mut() {
+            ui.script.hosted(&mut ui.host, |script| {
+                script.set_in_cinematic(playing);
+                script.fire_event(if playing { "CINEMATIC_START" } else { "CINEMATIC_STOP" }, vec![]);
+            });
+        }
+    }
+
+    fn advance_cinematic(&mut self, dt: f32) {
+        if !self.cinematic.has_frame_work() { return; }
+        let world = self.world.as_ref();
+        let now = self.virtual_elapsed.as_secs_f32();
+        let feet = {
+            let objects = self.session.objects();
+            objects.mover().or(objects.active_player())
+                .and_then(|guid| objects.object(guid)?.pose())
+                .map(|pose| pose.position)
+        };
+        let edges = self.cinematic.frame(&self.session.chain(), cinematic::Frame {
+            now,
+            dt: Duration::from_secs_f32(dt),
+            can_start: self.session.state == ClientState::InWorld
+                && self.session.world_ui.is_some() && !self.cover.active
+                && world.is_some_and(WorldView::client_presentable),
+            eye: world.map(WorldView::camera_wow),
+            feet,
+            load: world.filter(|_| self.cinematic.waits_for_residency()).map(WorldView::client_load_facts),
+        });
+        if edges.started || edges.ended {
+            let controller = self.session.controller();
+            controller.borrow_mut().hold_cinematic_world(now, edges.reload_body);
+            self.publish_cinematic_ui(edges.started);
+        }
+        if edges.ended {
+            self.camera.invalidate_follow_history();
+        }
+        for command in edges.commands { self.session.cinematic_command(command); }
+        self.cinematic.sync_narration(&mut self.audio);
+    }
+
     fn update(
         &mut self,
         engine: &mut Engine,
@@ -546,7 +591,8 @@ impl Client {
             let mut control = controller.borrow_mut();
             let (right, _) = control.primary_buttons();
             let both_rise = control.take_both_button_handoff();
-            let enabled = focused && !self.cover.active && !input_held && self.world.is_some();
+            let enabled = focused && !self.cover.active && !input_held && self.world.is_some()
+                && !self.cinematic.playing();
             self.camera.sync_look(&control);
             let delta = if enabled
                 && self.was_focused
@@ -624,6 +670,7 @@ impl Client {
                 packet_audio: &mut self.packet_audio,
                 zone_audio: &mut self.zone_audio,
                 audio: &mut self.audio,
+                cinematic: &mut self.cinematic,
                 hard_landings: &mut self.hard_landings,
                 transports: &mut self.transports,
                 catalogs: &catalogs,
@@ -731,10 +778,26 @@ impl Client {
                     self.audio
                         .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
                 }
-                HostAction::MessageSound(row) if row.type_tag == 0x44 => {
-                    if let Some(cue) = row.sound {
-                        self.audio
-                            .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                HostAction::SoundKit(kit) => {
+                    self.audio.play_kit(kit)?;
+                }
+                HostAction::MessageSound(row) => {
+                    if usize::from(row.type_tag) == benilla_formats::VOCAL_UI_LINES {
+                        if let Some(cue) = row.sound {
+                            self.audio
+                                .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                        }
+                    } else {
+                        let enabled = self.session.cvar("EnableErrorSpeech")
+                            .is_none_or(|value| benilla_ui::script::record_float(&value) != 0.);
+                        let objects = self.session.objects();
+                        let speaker = objects.active_player().and_then(|guid| {
+                            let unit = objects.object(guid)?;
+                            Some(((guid, unit.allocation, unit.fields.unit_race()?), unit.fields.unit_gender()?))
+                        });
+                        if let Some((owner, sex)) = speaker {
+                            self.audio.source_error_speech(owner, sex, row.type_tag, enabled);
+                        }
                     }
                 }
                 HostAction::Control(ControlEffect::CameraTurn { delta }) => {
@@ -748,6 +811,7 @@ impl Client {
                         world.set_client_focus(position)?;
                     }
                 }
+                HostAction::StopCinematic => self.cinematic.stop(),
                 HostAction::Combat(debt) => {
                     if !self.combat_action(&debt, false) {
                         self.unbound_actions += 1;
@@ -805,6 +869,11 @@ impl Client {
                     // objects or FrameXML VM were torn down by the announcement.
                     self.cover.snapped = true;
                 }
+                SessionEvent::CinematicTriggered { cinematic_id } => {
+                    if self.cinematic.trigger(*cinematic_id) {
+                        self.session.cinematic_command(menilla_session::ClientCommand::CompleteCinematic);
+                    }
+                }
                 SessionEvent::Teleport { guid, .. }
                     if self.session.objects().mover() == Some(*guid) =>
                 {
@@ -813,6 +882,7 @@ impl Client {
                 SessionEvent::Disconnected { .. }
                 | SessionEvent::LoggedOut
                 | SessionEvent::CharacterLoginFailed { .. } => {
+                    self.cinematic.abandon(&mut self.audio);
                     self.loading = None;
                     self.transports.enter_map(None);
                     self.retiring_motions.clear();
@@ -876,6 +946,10 @@ impl Client {
             }
         }
         for destination in frame.world_loads {
+            if self.cinematic.playing() {
+                self.cinematic.abandon(&mut self.audio);
+                self.publish_cinematic_ui(false);
+            }
             if !self.cover.active {
                 self.cover.raise(
                     &self.session.chain(),
@@ -932,6 +1006,7 @@ impl Client {
                 self.loading = None;
             }
         }
+        self.advance_cinematic(dt);
         let landings = self
             .hard_landings
             .prepare(&self.session, &mut self.spell_fx);
@@ -958,17 +1033,12 @@ impl Client {
             for (entity, body) in &body_frames {
                 world.apply_client_spell_entity_body_frame(*entity, body);
             }
-            let objects = self.session.objects();
-            if let Some(body) = objects
-                .mover()
-                .or(objects.active_player())
-                .and_then(|guid| objects.object(guid))
-                .and_then(|r| r.pose())
-                .filter(|_| !self.transports.arrival_pending())
+            if let Some(body) = self.session
+                .camera_focus_pose()
+                .filter(|_| !self.transports.arrival_pending() && !self.cinematic.playing())
             {
                 world.set_client_focus(body.position)?;
             }
-            drop(objects);
             let actor_guids: Vec<_> = self
                 .session
                 .objects()
@@ -1168,7 +1238,7 @@ impl Client {
                         .record("minimap_environment", minimap_started.elapsed());
                 }
             }
-            if let Some(motion) = &self.motion {
+            if let Some(motion) = self.motion.as_ref().filter(|_| !self.cinematic.playing()) {
                 let camera_started = Instant::now();
                 self.camera.update(
                     engine,
@@ -1189,6 +1259,7 @@ impl Client {
             // Streaming may advance the geometry revision here; it is consumed
             // at the next frame's camera seat, without advancing clocks twice.
             let world_started = Instant::now();
+            self.cinematic.apply_camera(engine, world)?;
             world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
             self.profile.record("world_update", world_started.elapsed());
             for (name, duration) in world.update_timings() {
@@ -1226,7 +1297,7 @@ impl Client {
             let world_dispatch_started = Instant::now();
             let query_admitted =
                 world.client_pick_ready() && !self.session.controller().borrow().world_reload();
-            if let Some(ui) = self.session.world_ui.as_mut().filter(|_| query_admitted) {
+            if let Some(ui) = self.session.world_ui.as_mut().filter(|_| query_admitted && !self.cinematic.playing()) {
                 world.prepare_native_cell_queries(engine)?;
                 let retained_pick_world = self.picking.retain_world_query_lease();
                 let _handled = crate::client::world_input::dispatch(
@@ -1291,7 +1362,7 @@ impl Client {
                     position: eye,
                     rotation,
                 },
-                false,
+                self.cinematic.playing(),
             );
             let player_pose = {
                 let objects = self.session.objects();
@@ -1301,6 +1372,7 @@ impl Client {
                     .and_then(|record| record.pose())
             };
             if let Some(pose) = player_pose {
+                let followed_facing = self.session.camera_focus_pose().map_or(pose.orientation, |view| view.orientation);
                 let local = menilla_assets::wow_to_myth(pose.position)
                     - menilla_assets::wow_to_myth(world.origin_wow());
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -1312,7 +1384,7 @@ impl Client {
                 if let (Some(ui), Some(ground)) = (&mut self.session.world_ui, ground) {
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     let minimap_view_started = Instant::now();
-                    ui.set_minimap_view([local.x, local.z], pose.orientation, local, ground);
+                    ui.set_minimap_view([local.x, local.z], followed_facing, local, ground);
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     self.profile
                         .record("native_minimap_view", minimap_view_started.elapsed());
@@ -1449,7 +1521,9 @@ impl Client {
                 &self.maps,
                 self.virtual_elapsed.as_secs_f64(),
                 self.cover.active,
+                self.cinematic.playing(),
             );
+            self.session.set_service_area(zone_frame.location.area);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             self.profile
                 .record("spell_fx/zone_resolve", zone_resolve_started.elapsed());
@@ -1593,7 +1667,7 @@ impl Client {
             engine,
             self.world.as_ref(),
             &mut self.session,
-            self.cover.active,
+            self.cover.active || self.cinematic.playing(),
         )?;
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
@@ -1615,7 +1689,11 @@ impl Client {
                 self.profile.counter("ui_convert_calls", work.convert_calls);
             }
         }
+        let cine_overlay = self.cinematic.overlay(engine.size());
         let cover = &mut self.cover;
+        if cover.active {
+            cover.render.draws.extend_from_slice(&cine_overlay);
+        }
         let ui = self.session.active_ui_mut();
         if let Some(world) = self
             .world
@@ -1645,7 +1723,7 @@ impl Client {
                             if cover.active {
                                 cover.render.wire(graph, bb, gamma.get())
                             } else if let Some(ui) = ui {
-                                ui.wire(graph, bb, gamma.get())
+                                ui.wire_with_solid_overlay(graph, bb, gamma.get(), &cine_overlay)
                             } else {
                                 bb
                             }
@@ -1671,7 +1749,7 @@ impl Client {
                     if cover.active {
                         cover.render.wire(graph, bb, None)
                     } else if let Some(ui) = ui {
-                        ui.wire(graph, bb, None)
+                        ui.wire_with_solid_overlay(graph, bb, None, &cine_overlay)
                     } else {
                         bb
                     }
@@ -1917,6 +1995,7 @@ impl AppHandler for NativeClient {
         };
         if !client.cover.active
             && !self.replaying_input
+            && !client.cinematic.playing()
             && self
                 .deferred_input
                 .push_if_held(client.presentation_input_held(), event)
@@ -1948,6 +2027,12 @@ impl AppHandler for NativeClient {
             self.exit = true;
             if let Err(error) = result {
                 self.fail(error);
+            }
+            return true;
+        }
+        if client.cinematic.playing() {
+            if let Some(ui) = client.session.world_ui.as_mut() {
+                ui.on_event_with(event, f64::from(window.scale_factor()), |_, _, _| false);
             }
             return true;
         }
