@@ -4,17 +4,25 @@
 #[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
 #[path = "snapshot_support/mixed.rs"]
 mod mixed;
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[path = "snapshot_support/pipeline.rs"]
+mod pipeline;
+#[cfg(all(feature = "test-support", not(target_arch = "wasm32")))]
+#[path = "snapshot_support/timing.rs"]
+mod timing;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
+    #[cfg(feature = "test-support")]
+    use super::pipeline::{HarnessMode, OwnedFrame, ParityConsumer, TimingFixture};
     use anyhow::{Context, Result, ensure};
     use menilla_assets::source_terrain::SourceTerrainMaterial;
     use menilla_world::{ViewOptions, WorldView};
     use myth::{
         prelude::*,
         renderer::{
-            GpuDrivenMode, RenderPath, Renderer, RendererInitConfig, RendererSettings,
-            ViewInstance,
+            ExtractedView, GpuDrivenMode, RenderPath, Renderer, RendererInitConfig,
+            RendererSettings, ViewInstance,
             graph::core::{
                 ExecuteContext, GraphBlackboard, HookStage, PassNode, RenderGraph, TextureNodeId,
             },
@@ -31,14 +39,20 @@ mod native {
 
     const EYE: [f32; 3] = [-8980., -160., 110.];
     const LOOK: [f32; 3] = [-8949.95, -132.49, 84.];
-    const WIDTH: u32 = 960;
-    const HEIGHT: u32 = 640;
+    pub(super) const WIDTH: u32 = 960;
+    pub(super) const HEIGHT: u32 = 640;
     const ROW_BYTES: u32 = WIDTH * 4;
     const IMAGE_BYTES: usize = (ROW_BYTES * HEIGHT) as usize;
     const FRAMES: u32 = 8;
     const DT: f32 = 1. / 60.;
     const INITIAL_LOAD_TIMEOUT: Duration = Duration::from_secs(180);
     const TERRAIN_CELLS: usize = 96;
+
+    enum CapturedView<'a> {
+        Borrowed(ExtractedView<'a>),
+        #[cfg(feature = "test-support")]
+        Owned(myth::renderer::OwnedViewSnapshot),
+    }
 
     struct CopyDepth<'a> {
         target: &'a wgpu::Buffer,
@@ -73,7 +87,7 @@ mod native {
         }
     }
 
-    fn depth_witness<'a>(
+    pub(super) fn depth_witness<'a>(
         target: &'a wgpu::Buffer,
     ) -> impl FnOnce(&mut RenderGraph<'a>, GraphBlackboard) -> GraphBlackboard + 'a {
         move |graph, bb| {
@@ -86,7 +100,7 @@ mod native {
         }
     }
 
-    fn depth_buffer(renderer: &Renderer) -> Result<wgpu::Buffer> {
+    pub(super) fn depth_buffer(renderer: &Renderer) -> Result<wgpu::Buffer> {
         Ok(renderer
             .device()
             .context("missing Vulkan device")?
@@ -98,7 +112,7 @@ mod native {
             }))
     }
 
-    fn read_attachments(
+    pub(super) fn read_attachments(
         renderer: &mut Renderer,
         depth: &wgpu::Buffer,
     ) -> Result<(Vec<u8>, Vec<u8>)> {
@@ -145,7 +159,7 @@ mod native {
         Ok(handles)
     }
 
-    fn sync_cells(
+    pub(super) fn sync_cells(
         source: &Scene,
         terrain: &mut Scene,
         pairs: &[(NodeHandle, NodeHandle)],
@@ -178,7 +192,7 @@ mod native {
         Ok(())
     }
 
-    fn advance(world: &mut WorldView, engine: &mut Engine, tick: u32) -> Result<()> {
+    pub(super) fn advance(world: &mut WorldView, engine: &mut Engine, tick: u32) -> Result<()> {
         let delta = if tick == 0 { 0. } else { DT };
         world.set_client_clock(f64::from(tick) / 60.)?;
         world.update(engine, delta)?;
@@ -203,7 +217,8 @@ mod native {
 
     pub fn run() -> Result<()> {
         let mut args = std::env::args_os().skip(1);
-        let usage = "usage: serial_terrain_snapshot <Data directory> <new report.json> [--mixed]";
+        let usage = "usage: serial_terrain_snapshot <Data directory> <new report.json> \
+            [--mixed [--snapshot serial|threaded | --timing live|serial|threaded [warmup samples]]]";
         let data = PathBuf::from(args.next().context(usage)?).canonicalize()?;
         let output = PathBuf::from(args.next().context(usage)?);
         let mixed_requested = match args.next() {
@@ -215,7 +230,11 @@ mod native {
             !mixed_requested || cfg!(feature = "test-support"),
             "--mixed requires test-support"
         );
-        ensure!(args.next().is_none() && data.is_dir(), "{usage}");
+        ensure!(data.is_dir(), "{usage}");
+        #[cfg(feature = "test-support")]
+        let harness_mode = HarnessMode::parse(args, usage)?;
+        #[cfg(not(feature = "test-support"))]
+        ensure!(args.next().is_none(), "{usage}");
         let parent = output
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
@@ -331,21 +350,69 @@ mod native {
             .then(|| super::mixed::Mixed::install(&world, source, &engine.assets, &mut terrain))
             .transpose()?;
 
-        let mut extracted_renderer = Renderer::new(init(), settings());
-        pollster::block_on(extracted_renderer.init_headless(WIDTH, HEIGHT, None))?;
         let adapter = engine
             .renderer
             .wgpu_ctx()
             .and_then(|ctx| ctx.adapter_info())
             .cloned()
             .context("no reference adapter")?;
+        ensure!(
+            adapter.backend == wgpu::Backend::Vulkan,
+            "Vulkan adapter required"
+        );
+        #[cfg(feature = "test-support")]
+        if let HarnessMode::Timing(mode, config) = harness_mode {
+            let mix = mixed.as_mut().context("timing requires --mixed")?;
+            let measurement = TimingFixture {
+                world: &mut world,
+                engine: &mut engine,
+                scene: &mut terrain,
+                cells: &cells,
+                mixed: mix,
+            }
+            .measure(mode, config, init(), settings(), &adapter)?;
+            ensure!(
+                world.residency_diagnostics()["resident"] == resident
+                    && world.stats().load_errors.is_empty(),
+                "the timing workload changed resident tiles or reported load errors"
+            );
+            let report = json!({
+                "scope": "Six-tile projection with retained WMO and rigid source transparency",
+                "backend": "Vulkan",
+                "adapter": adapter.name,
+                "adapter_driver": adapter.driver_info,
+                "size": [WIDTH, HEIGHT],
+                "camera_eye_wow": EYE,
+                "camera_look_wow": LOOK,
+                "resident": resident,
+                "full_source_world_census": census,
+                "projected_terrain_cells": cells.len(),
+                "measurement": measurement,
+            });
+            serde_json::to_writer_pretty(File::create_new(&output)?, &report)?;
+            println!(
+                "Measured {} {} frames. {}",
+                config.samples,
+                mode.as_str(),
+                output.display()
+            );
+            return Ok(());
+        }
+
+        #[cfg(feature = "test-support")]
+        let (mut owned_consumer, mut extractor) = (
+            ParityConsumer::start(harness_mode, init(), settings(), &adapter)?,
+            myth::renderer::OwnedViewExtractor::default(),
+        );
+        let mut extracted_renderer = Renderer::new(init(), settings());
+        pollster::block_on(extracted_renderer.init_headless(WIDTH, HEIGHT, None))?;
         let extracted_adapter = extracted_renderer
             .wgpu_ctx()
             .and_then(|ctx| ctx.adapter_info())
             .cloned()
             .context("no extracted adapter")?;
         ensure!(
-            adapter.backend == wgpu::Backend::Vulkan && adapter == extracted_adapter,
+            adapter == extracted_adapter,
             "the two consumers must use the same native Vulkan adapter"
         );
         let reference_depth = depth_buffer(&engine.renderer)?;
@@ -381,79 +448,132 @@ mod native {
                 .context("invalid streamed camera sample")?;
             let time = engine.frame_time();
             #[cfg(feature = "test-support")]
-            let frozen_order;
-
-            let (publication, snapshot) = {
-                let frame = terrain.publish_frame();
-                #[cfg(feature = "test-support")]
-                {
-                    frozen_order = mixed
-                        .as_ref()
-                        .map(|mix| mix.freeze_order(&frame, camera_world))
-                        .transpose()?;
-                }
-                let ordinary = engine
-                    .renderer
-                    .begin_view(&frame, &mut reference_view, &sample, &engine.assets, time)
-                    .context("ordinary projected view unavailable")?;
-                #[cfg(feature = "test-support")]
-                let ordinary = match (mixed.as_mut(), gx.as_ref()) {
-                    (Some(mix), Some(gx)) => mix.wire_live(
-                        ordinary,
-                        gx,
-                        frame.id().scene_id(),
-                        &engine.assets,
-                        camera_world,
-                    )?,
-                    _ => ordinary,
-                };
-                ordinary
-                    .add_custom_pass(
-                        HookStage::BeforePostProcess,
-                        depth_witness(&reference_depth),
-                    )
-                    .render();
-                ensure!(
-                    engine
-                        .renderer
-                        .latest_rdg_diagnostics()
-                        .is_some_and(|outcome| outcome.queue_submitted()),
-                    "ordinary ADT submission failed"
-                );
-                let snapshot = extracted_renderer.extract_view(
-                    &frame,
-                    &mut extracted_view,
-                    &sample,
-                    &engine.assets,
-                    time,
-                )?;
-                (frame.id(), snapshot)
-            };
-            let reference = read_attachments(&mut engine.renderer, &reference_depth)?;
-            // The detached consumer still draws N after the ordinary source
-            // world and its assets have advanced to N+1.
-            if tick < FRAMES {
-                advance(&mut world, &mut engine, tick + 1)?;
-            }
-            #[cfg(feature = "test-support")]
             let ordered = std::cell::Cell::new(0);
             #[cfg(feature = "test-support")]
             let ablation_gx = (tick == FRAMES).then(|| gx.clone()).flatten();
-            #[cfg(feature = "test-support")]
-            let snapshot = match (mixed.as_mut(), gx, frozen_order) {
-                (Some(mix), Some(gx), Some(order)) => {
-                    mix.wire_extracted(snapshot, gx, publication.scene_id(), order, &ordered)?
+
+            let (publication, reference, extracted_serial, owned_pixels, _gx_evidence) = {
+                #[cfg(feature = "test-support")]
+                let frozen_order;
+                let (publication, snapshot) = {
+                    let frame = terrain.publish_frame();
+                    #[cfg(feature = "test-support")]
+                    {
+                        frozen_order = mixed
+                            .as_ref()
+                            .map(|mix| mix.freeze_order(&frame, camera_world))
+                            .transpose()?;
+                    }
+                    let ordinary = engine
+                        .renderer
+                        .begin_view(&frame, &mut reference_view, &sample, &engine.assets, time)
+                        .context("ordinary projected view unavailable")?;
+                    #[cfg(feature = "test-support")]
+                    let ordinary = match (mixed.as_mut(), gx.as_ref()) {
+                        (Some(mix), Some(gx)) => mix.wire_live(
+                            ordinary,
+                            gx.clone(),
+                            frame.id().scene_id(),
+                            &engine.assets,
+                            camera_world,
+                        )?,
+                        _ => ordinary,
+                    };
+                    ordinary
+                        .add_custom_pass(
+                            HookStage::BeforePostProcess,
+                            depth_witness(&reference_depth),
+                        )
+                        .render();
+                    ensure!(
+                        engine
+                            .renderer
+                            .latest_rdg_diagnostics()
+                            .is_some_and(|outcome| outcome.queue_submitted()),
+                        "ordinary ADT submission failed"
+                    );
+                    #[cfg(feature = "test-support")]
+                    let snapshot = if owned_consumer.is_some() {
+                        CapturedView::Owned(extractor.capture(
+                            &frame,
+                            &sample,
+                            &engine.assets,
+                            time,
+                        )?)
+                    } else {
+                        CapturedView::Borrowed(extracted_renderer.extract_view(
+                            &frame,
+                            &mut extracted_view,
+                            &sample,
+                            &engine.assets,
+                            time,
+                        )?)
+                    };
+                    #[cfg(not(feature = "test-support"))]
+                    let snapshot = CapturedView::Borrowed(extracted_renderer.extract_view(
+                        &frame,
+                        &mut extracted_view,
+                        &sample,
+                        &engine.assets,
+                        time,
+                    )?);
+                    (frame.id(), snapshot)
+                };
+                let reference = read_attachments(&mut engine.renderer, &reference_depth)?;
+                // The detached consumer still draws N after the ordinary source
+                // world and its assets have advanced to N+1.
+                if tick < FRAMES {
+                    advance(&mut world, &mut engine, tick + 1)?;
                 }
-                _ => snapshot,
+                let (serial, owned_pixels, evidence) = match snapshot {
+                    CapturedView::Borrowed(snapshot) => {
+                        #[cfg(feature = "test-support")]
+                        let snapshot = match (mixed.as_mut(), gx, frozen_order) {
+                            (Some(mix), Some(gx), Some(order)) => mix.wire_extracted(
+                                snapshot,
+                                gx,
+                                publication.scene_id(),
+                                order,
+                                &ordered,
+                            )?,
+                            _ => snapshot,
+                        };
+                        let output = snapshot
+                            .add_custom_pass(
+                                HookStage::BeforePostProcess,
+                                depth_witness(&extracted_depth),
+                            )
+                            .render_with_output()
+                            .context("extracted projected view did not submit")?;
+                        (output.submission_serial, None, None::<serde_json::Value>)
+                    }
+                    #[cfg(feature = "test-support")]
+                    CapturedView::Owned(view) => {
+                        let rendered = owned_consumer
+                            .as_mut()
+                            .context("missing owner for the captured view")?
+                            .consume(OwnedFrame {
+                                view,
+                                gx_and_order: gx.zip(frozen_order),
+                                report_gx: true,
+                            })?;
+                        ordered.set(rendered.ordered);
+                        let pixels = rendered
+                            .attachments
+                            .context("owned view needs parity attachments")?;
+                        (
+                            rendered.times.submission_serial,
+                            Some(pixels),
+                            rendered.gx_evidence,
+                        )
+                    }
+                };
+                (publication, reference, serial, owned_pixels, evidence)
             };
-            snapshot
-                .add_custom_pass(
-                    HookStage::BeforePostProcess,
-                    depth_witness(&extracted_depth),
-                )
-                .render_with_output()
-                .context("extracted ADT submission failed")?;
-            let extracted = read_attachments(&mut extracted_renderer, &extracted_depth)?;
+            let extracted = match owned_pixels {
+                Some(pixels) => pixels,
+                None => read_attachments(&mut extracted_renderer, &extracted_depth)?,
+            };
 
             let rgba_diff = differing_pixels(&reference.0, &extracted.0);
             let depth_diff = differing_pixels(&reference.1, &extracted.1);
@@ -479,7 +599,7 @@ mod native {
             );
             ensure!(
                 reference_view.submission_serial() == u64::from(tick)
-                    && extracted_view.submission_serial() == u64::from(tick),
+                    && extracted_serial == u64::from(tick),
                 "tick {tick}: lost the ordered ADT view submission"
             );
             let row = json!({
@@ -487,7 +607,7 @@ mod native {
                 "source_seconds": f64::from(tick) / 60.,
                 "scene": publication.scene_id(),
                 "publication": publication.publication(),
-                "submission": extracted_view.submission_serial(),
+                "submission": extracted_serial,
                 "producer_advanced_before_extracted_submission": tick < FRAMES,
                 "rgba8_diff_pixels": rgba_diff,
                 "depth32float_diff_pixels": depth_diff,
@@ -497,7 +617,10 @@ mod native {
             #[cfg(feature = "test-support")]
             let row = if let Some(mix) = &mixed {
                 let mut row = row;
-                row["mixed"] = mix.evidence(tick, ordered.get())?;
+                row["mixed"] = match &_gx_evidence {
+                    Some(evidence) => mix.evidence_with_extracted(tick, ordered.get(), evidence)?,
+                    None => mix.evidence(tick, ordered.get())?,
+                };
                 row
             } else {
                 row
@@ -514,7 +637,7 @@ mod native {
                     .context("transparency ablation view unavailable")?;
                 mix.wire_live(
                     view,
-                    &gx,
+                    gx,
                     frame.id().scene_id(),
                     &engine.assets,
                     camera_world,
@@ -533,6 +656,10 @@ mod native {
                 translucent_visible_pixels = Some(changed);
             }
         }
+        #[cfg(feature = "test-support")]
+        if let Some(consumer) = owned_consumer {
+            consumer.finish()?;
+        }
         ensure!(
             world.residency_diagnostics()["resident"] == resident,
             "resident ADT set changed"
@@ -542,6 +669,15 @@ mod native {
             "source load reported errors"
         );
 
+        #[cfg(feature = "test-support")]
+        let snapshot_mode = match harness_mode {
+            HarnessMode::Borrowed => "borrowed",
+            HarnessMode::Serial => "serial",
+            HarnessMode::Threaded => "threaded",
+            HarnessMode::Timing(..) => unreachable!("timing owns a separate report"),
+        };
+        #[cfg(not(feature = "test-support"))]
+        let snapshot_mode = "borrowed";
         let report = json!({
             "scope": if mixed_requested {
                 "Streamed rigid terrain, admitted retained WMO and independent rigid M2 source-order batches; neutral globals"
@@ -549,6 +685,7 @@ mod native {
                 "Rigid wow/terrain_source cells only, with isolated neutral scene globals"
             },
             "backend": "Vulkan",
+            "snapshot_mode": snapshot_mode,
             "adapter": adapter.name,
             "adapter_driver": adapter.driver_info,
             "size": [WIDTH, HEIGHT],

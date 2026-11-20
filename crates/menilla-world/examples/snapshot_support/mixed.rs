@@ -199,14 +199,14 @@ impl Mixed {
     pub fn wire_live<'a>(
         &'a mut self,
         composer: FrameComposer<'a>,
-        publication: &GxPublication,
+        publication: GxPublication,
         scene: u32,
         assets: &'a AssetServer,
         camera: Affine3A,
     ) -> Result<FrameComposer<'a>> {
         let cohort = publication.cohort(scene)?;
         let ticket = cohort.id();
-        self.live_gx.install_frame(publication.frame.clone());
+        self.live_gx.install_frame(publication.frame);
         let order = &mut self.order;
         let gx = &mut self.live_gx;
         Ok(composer
@@ -232,6 +232,10 @@ impl Mixed {
 
     pub fn evidence(&self, tick: u32, ordered: usize) -> Result<Value> {
         self.evidence_with_extracted(tick, ordered, &self.extracted_gx.stats())
+    }
+
+    pub fn live_witness(&self) -> (Value, usize) {
+        (self.live_gx.stats(), self.order.last_order().len())
     }
 
     pub fn evidence_with_extracted(
