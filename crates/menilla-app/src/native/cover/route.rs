@@ -25,6 +25,10 @@ impl Tables {
 
     pub(super) fn leaving(&self, path: u32, from_map: u32) -> Option<Route> {
         let leg = self.legs.leg_from(path, from_map)?;
+        self.leg(path, leg)
+    }
+
+    pub(super) fn leg(&self, path: u32, leg: usize) -> Option<Route> {
         self.legs.route(path, leg, &self.splines, |map, x, y| {
             let continent = self.continents.get(map)?;
             // Pinned benilla-world map_proj::world_uv; 0x4a72b0 flips V for the

@@ -39,6 +39,7 @@ pub(super) struct Request {
     held: Option<[VirtualItem; 3]>,
     sheath: u8,
     kind: EntityKind,
+    ship: bool,
     display: Option<menilla_assets::UnitDisplayFacts>,
 }
 pub(super) struct PreparedModel {
@@ -47,6 +48,7 @@ pub(super) struct PreparedModel {
     pub ancillary: Option<PreparedAncillary>,
     /// A WMO's visual, physical and camera faces share one completed source.
     pub wmo: Option<Arc<menilla_assets::scene::PreparedWmo>>,
+    pub ship_props: Option<Vec<super::carrier::PreparedProp>>,
 }
 pub(super) struct PreparedAncillary {
     pub effects: crate::effects::PreparedModelEffects,
@@ -208,7 +210,8 @@ pub(super) fn desired(
     };
     let held = (request.is_none() && input.kind == EntityKind::Unit)
         .then(|| std::array::from_fn(|slot| virtual_item(input.fields, slot as u8)));
-    let candidate = request.as_ref().map_or_else(
+    let ship = input.kind == EntityKind::GameObject && input.fields.gameobject_type_id() == 15;
+    let mut candidate = request.as_ref().map_or_else(
         || {
             held.map_or_else(
                 || format!("client-object:{display}:{path}"),
@@ -217,6 +220,9 @@ pub(super) fn desired(
         },
         |request| format!("client:{display}:{}", client::key(&path, request)),
     );
+    if ship {
+        candidate.push_str(":carrier");
+    }
     if let Some(prepared) = cache.get(&candidate) {
         return Ok(Desired::Model {
             key: candidate,
@@ -231,6 +237,7 @@ pub(super) fn desired(
         held,
         sheath: input.fields.unit_sheath_state().unwrap_or(0),
         kind: input.kind,
+        ship,
         display: matches!(input.kind, EntityKind::Unit | EntityKind::Player).then(|| {
             menilla_assets::UnitDisplayFacts {
                 display_id: display,
@@ -337,6 +344,8 @@ pub(super) fn prepare(
     // The final appearance/equipment streams are immutable from this point.
     // This same source-preparation path runs on the bounded actor worker.
     let decoded = Arc::new(decoded);
+    let ship_props = wmo.as_ref().filter(|_| request.ship)
+        .map(|model| super::carrier::prepare_props(chain, model));
     let picking = Arc::new(crate::runtime::source_picking::PreparedPickModel::new(
         decoded.clone(),
     ));
@@ -345,6 +354,7 @@ pub(super) fn prepare(
         picking,
         ancillary,
         wmo,
+        ship_props,
     }))
 }
 pub(super) fn cache(

@@ -81,6 +81,21 @@ Swimming and landing outside detach it. Movement samples and wire tails use the
 same deck frame. A matching transfer announcement displays the source route
 while the destination loads.
 
+On the current map, a loaded ship WMO plays the timetable's phase on its
+authored animated children. A leg change after that first phase shows the old
+leg's route for the actual local rider. Cross-map samples leave the last model
+pose alone. Grounded remote passenger splines trace against the current hull
+after deck composition and keep their path in deck coordinates.
+
+The stock taxi map consumes the server's known nodes and live flight master.
+Its Lua getters expose the installed route art, slots and fares, and the take
+verb sends the direct or express command. A discovery sends the original line
+and sound before closing gossip.
+
+The stock V and Shift-V health bars read the last submitted view's actual
+body, then resolve current descriptors and the posed model name point. The
+existing FrameXML bindings, selection and targeting owners consume their input.
+
 AreaTrigger.dbc entry checks follow the controlled input commit. The live
 movement heartbeat precedes CMSG_AREATRIGGER; dungeon admission and any resulting
 teleport remain server decisions. The current-volume latch prevents repeated
@@ -129,8 +144,9 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-cinematics, portraits, carrier animations, grounded deck spline correction,
-ship-initiated route screens, saved cameras and full mouse modes
+world cinematics and pre-rendered login movies, static ship WMO doodads,
+floating unit names and nameplate attachment points on mounted bodies,
+saved cameras and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.

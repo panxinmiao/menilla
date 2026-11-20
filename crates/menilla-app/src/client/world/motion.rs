@@ -316,6 +316,12 @@ impl MotionWorld for BodyMotionWorld {
             depth > boundary
         })
     }
+    fn deck_ground(&self, position: [f32; 3]) -> Option<f32> {
+        // Pinned transport::ground_deck_riders uses the body mask, including
+        // the current GO overlay, from 2.5 yd above to 4 yd below the seat.
+        let origin = menilla_assets::wow_to_myth(position) + myth::prelude::Vec3::Y * 2.5;
+        self.ground.as_ref()?.cast_down(origin, 6.5)
+    }
     fn ground(&self, r: &GroundRequest) -> Option<f32> {
         let p = self.local(r.position);
         let xz = [p.x, p.z];
@@ -413,6 +419,29 @@ mod retirement_tests {
                 0.02,
             )
             .expect("actual authored floor remains queryable")
+    }
+
+    #[test]
+    fn deck_ground_uses_one_sided_body_faces_within_the_source_window() {
+        use myth::prelude::Vec3;
+
+        let face = |height| {
+            [
+                Vec3::new(0., height, 0.),
+                Vec3::new(0., height, 1.),
+                Vec3::new(1., height, 0.),
+            ]
+        };
+        let [a, b, c] = face(6.);
+        let mut world = BodyMotionWorld::test_geometry(BodyGeometry::default());
+        world.ground = Some(SourceGroundQuery::with_body_overlay(
+            Arc::new(SourceGroundQuery::new(Arc::default())),
+            &[face(4.), [a, c, b], face(10.)],
+        ));
+        assert_eq!(world.deck_ground([-0.25, -0.25, 5.]), Some(4.));
+        assert_eq!(world.deck_ground([-0.25, -0.25, 12.]), Some(10.));
+        assert_eq!(world.deck_ground([-0.25, -0.25, 14.125]), None);
+        assert_eq!(world.deck_ground([-2., -2., 5.]), None);
     }
 
     #[test]

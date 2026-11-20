@@ -438,6 +438,89 @@ fn deck_create(guid: u64, transport_type: u32, clock: Option<TransportClock>) ->
 }
 
 #[test]
+fn a_grounded_deck_spline_traces_after_carry_and_keeps_the_local_path() {
+    #[derive(Default)]
+    struct DeckGround {
+        probes: std::cell::RefCell<Vec<[f32; 3]>>,
+        floor: std::cell::Cell<Option<f32>>,
+    }
+    impl MotionWorld for DeckGround {
+        fn resolve(&self, step: &MotionStep) -> [f32; 3] {
+            step.proposed
+        }
+        fn deck_ground(&self, position: [f32; 3]) -> Option<f32> {
+            self.probes.borrow_mut().push(position);
+            self.floor.get()
+        }
+    }
+
+    let (mut world, now) = start();
+    let clock = TransportClock {
+        progress_ms: 0,
+        arrived: Some(now),
+    };
+    world.apply_at(&deck_create(9, 15, Some(clock)), now, None);
+    world.apply_at(&create(2, 0), now, None);
+    world.apply_at(&create(3, 0), now, None);
+    let mut walking = path(
+        2,
+        43,
+        vec![[1., 0., 3.], [3., 0., 5.]],
+        MonsterMoveFacing::None,
+    );
+    if let SessionEvent::MonsterMove { transport, .. } = &mut walking {
+        *transport = Some(9);
+    }
+    let mut flying = walking.clone();
+    if let SessionEvent::MonsterMove { guid, flying, .. } = &mut flying {
+        *guid = 3;
+        *flying = true;
+    }
+    world.apply_at(&walking, now, None);
+    world.apply_at(&flying, now, None);
+
+    let ground = DeckGround::default();
+    ground.floor.set(Some(25.));
+    let mut deck = ObjectPose {
+        position: [100., 200., 20.],
+        orientation: std::f32::consts::FRAC_PI_2,
+        pitch: 0.,
+        bank: 0.,
+    };
+    assert!(world.set_transport_pose(9, deck));
+    let elapsed = Duration::from_millis(500);
+    world.advance_motion(now + elapsed, elapsed, Some(&ground));
+    assert_eq!(*ground.probes.borrow(), [[100., 202., 24.]]);
+    let rider = world.object(2).unwrap();
+    let pose = rider.pose().unwrap();
+    assert_eq!(pose.position, [100., 202., 25.]);
+    assert_eq!(pose.orientation, deck.orientation);
+    assert_eq!(rider.motion.rider().unwrap().local_pos, [2., 0., 4.]);
+    assert_eq!(world.object(3).unwrap().pose().unwrap().position[2], 24.);
+
+    // The next frame uses the new deck pose and original local Z. A missing
+    // body hit leaves the composed height at that newly evaluated seat.
+    deck.position = [120., 220., 28.];
+    deck.orientation = 0.;
+    assert!(world.set_transport_pose(9, deck));
+    ground.floor.set(None);
+    let next = Duration::from_millis(750);
+    world.advance_motion(now + next, next - elapsed, Some(&ground));
+    assert_eq!(
+        *ground.probes.borrow(),
+        [[100., 202., 24.], [122.5, 220., 32.5]]
+    );
+    assert_eq!(
+        world.object(2).unwrap().pose().unwrap().position,
+        [122.5, 220., 32.5]
+    );
+    assert_eq!(
+        world.object(2).unwrap().motion.rider().unwrap().local_pos,
+        [2.5, 0., 4.5]
+    );
+}
+
+#[test]
 fn worldport_keeps_the_live_ship_until_a_fresh_clock_and_destination_pose() {
     let (mut world, now) = start();
     let old_clock = TransportClock {
@@ -519,6 +602,17 @@ fn worldport_keeps_the_live_ship_until_a_fresh_clock_and_destination_pose() {
     assert_eq!(world.object(9).unwrap().motion.anchor(), Some(fresh_anchor));
     world.apply_at(&deck_create(9, 15, Some(old_clock)), now, None);
     assert_eq!(world.object(9).unwrap().motion.anchor(), Some(fresh_anchor));
+
+    // A release/reactivation in the packet drain keeps the allocation, fresh
+    // clock and stale-pose barrier. Its handoff cannot authorize the old pose.
+    world.apply_at(&SessionEvent::ObjectsRemoved(vec![9]), now, None);
+    let released = world.released(9).unwrap();
+    assert!(released.motion.transport_awaiting_pose());
+    assert_eq!(released.motion.anchor(), Some(fresh_anchor));
+    world.apply_at(&SessionEvent::ObjectsNear(vec![9]), now, None);
+    let reactivated = world.object(9).unwrap();
+    assert_eq!(reactivated.allocation, allocation);
+    assert!(reactivated.motion.transport_awaiting_pose());
 
     // A timetable sample on another map only arms the drive. It cannot
     // release the retained pose as a ride frame on the destination map.

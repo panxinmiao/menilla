@@ -33,10 +33,11 @@
     "Server rides use the canonical sampled path and actual SourceGroundQuery body hulls: a downward ray from wire height plus 2.5 yards for 6.5 yards, with source water-walk and hover law. Flying or swimming retains wire height; no ray hit retains the server seat. Endpoint correction precedes MoveSplineDone; teleport abort owes no stale spline acknowledgement. Run-mode authors the walk latch only when a ride engages.",
     "BodyMotionWorld shares real resident ADT/WMO/M2 collision, collision-height derivation and per-body liquid subject with camera surface reads. It never substitutes a flat floor when production geometry or residency is missing.",
     "The physical primitives come from menilla-movement, whose PROVENANCE.json retains baseline 03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3. This new source ownership integration does not re-label those older extracted kernels as a complete 6316744 re-port.",
-    "An ordinary world-pose Worldport drops the previous transport seat before subsequent movement reports. The validated carried worldport composes its local seat through the retained deck and ACKs before destination Create, following pinned player/wire_in.rs."
+    "An ordinary world-pose Worldport drops the previous transport seat before subsequent movement reports. The validated carried worldport composes its local seat through the retained deck and ACKs before destination Create, following pinned player/wire_in.rs. Releasing and reactivating the retained object preserves its fresh-pose gate.",
+    "A grounded remote passenger spline traces after composing through the current transport frame, including while its old body fades. It writes world height and keeps the authored deck-local seat. Flying and unsampled motion keep the ordinary carry result."
   ],
   "remaining_owners": [
-    "Grounded rider spline correction and carrier animation remain independent transport owners. Unresolved transport still blocks acknowledgement and destination demand.",
+    "Unresolved transport still blocks acknowledgement and destination demand.",
     "Follow/approach/drunk steering, complete posture and mount semantics, display-facing filters and body twist are not all ported by this core mover.",
     "CancelForInput, AbortCast, AFK, loot, precast and other ControlEffect consumers require their actual subsystem owners. Callers must retain explicit unbound reporting for effects they cannot apply; the mover does not claim success for missing owners.",
     "OS mouse capture and camera handoff use the native owner. Only actual world-owned RMB motion or a both-button rise should supply facing/pitch; an LMB orbit or an idle pointer must not overwrite another facing writer.",

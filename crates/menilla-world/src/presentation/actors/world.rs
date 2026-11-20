@@ -713,6 +713,9 @@ impl WorldView {
         if let Some(previous) = actor.root.replace(root) {
             scene.remove_node(previous);
         }
+        if let Some(props) = &prepared.ship_props {
+            self.install_client_carrier(engine, root, props);
+        }
         actor.model_key = Some(key);
         actor.driver = driver;
         actor.pose = pose;

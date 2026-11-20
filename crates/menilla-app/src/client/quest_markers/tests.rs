@@ -154,6 +154,60 @@ fn a_new_allocation_with_the_same_guid_is_a_create_even_with_identical_service_b
 }
 
 #[test]
+fn taxi_status_packets_require_a_live_flight_master_and_do_not_follow_a_reused_guid() {
+    let (mut objects, mut queries, mut quest) = setup();
+    let answer = SessionEvent::TaxiNodeStatus {
+        guid: NPC,
+        known: false,
+    };
+    assert!(queries.flight_status_event(&objects, &answer));
+    assert!(queries.flight_masters.is_empty());
+
+    apply(
+        &mut objects,
+        &mut queries,
+        create(NPC, EntityKind::Unit, &[(2, 9)]),
+    );
+    assert!(queries.flight_status_event(&objects, &answer));
+    assert!(queries.flight_masters.is_empty());
+    apply(
+        &mut objects,
+        &mut queries,
+        SessionEvent::ObjectValues {
+            guid: NPC,
+            fields: ObjectFields::from_pairs(&[(147, 8)]),
+        },
+    );
+    assert_eq!(
+        taxi_asks(&step(&objects, &mut queries, &mut quest, 0)),
+        [NPC]
+    );
+    assert!(queries.flight_status_event(&objects, &answer));
+    let recorded = &queries.flight_masters[&NPC];
+    assert!(!recorded.known);
+    let old = recorded.allocation;
+
+    apply(
+        &mut objects,
+        &mut queries,
+        SessionEvent::ObjectDestroyed(NPC),
+    );
+    assert!(queries.flight_status_event(&objects, &answer));
+    assert!(queries.flight_masters.is_empty());
+    apply(
+        &mut objects,
+        &mut queries,
+        create(NPC, EntityKind::Unit, &[(2, 9), (147, 8)]),
+    );
+    assert_ne!(objects.object(NPC).unwrap().allocation, old);
+    assert_eq!(
+        taxi_asks(&step(&objects, &mut queries, &mut quest, 0)),
+        [NPC]
+    );
+    assert!(queries.flight_masters.is_empty());
+}
+
+#[test]
 fn a_gameobject_is_asked_only_during_a_sweep_and_its_answer_never_becomes_a_marker() {
     let (mut objects, mut queries, mut statuses) = setup();
     step(&objects, &mut queries, &mut statuses, 0);

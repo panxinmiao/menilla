@@ -710,6 +710,7 @@ impl WorldView {
             self.seconds += f64::from(dt.max(0.));
         }
         self.scene_clock.set(self.seconds);
+        self.tick_client_carrier_animations(engine);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let retired_actors_started = Instant::now();
         self.update_retired_client_actors(engine)?;

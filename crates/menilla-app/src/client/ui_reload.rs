@@ -286,6 +286,14 @@ impl NativeSession {
                                 .gossip_event_without_vm(&event);
                         }
                     }
+                    N::Taxi(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.taxi_event(Some(script), &event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .taxi_event(None, &event);
+                        }
+                    }
                     N::Inventory(n) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script

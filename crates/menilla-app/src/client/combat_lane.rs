@@ -684,10 +684,35 @@ impl ClientHost {
                 event,
                 bridge,
             } => {
-                if !bridge || script.unit_has_field_watchers(guid) {
-                    for token in script.unit_tokens_of(guid) {
-                        script.fire_event(event, vec![ScriptValue::Str(token)]);
+                let signal = |script: &mut UiScript| {
+                    if !bridge || script.unit_has_field_watchers(guid) {
+                        for token in script.unit_tokens_of(guid) {
+                            script.fire_event(event, vec![ScriptValue::Str(token)]);
+                        }
                     }
+                };
+                if bridge && matches!(event, "UNIT_HEALTH" | "UNIT_MAXHEALTH") {
+                    let vital = self
+                        .shared
+                        .borrow()
+                        .objects
+                        .object(guid)
+                        .map(|object| {
+                            (
+                                object.fields.unit_health().unwrap_or(0),
+                                object.fields.unit_max_health().unwrap_or(0),
+                            )
+                        });
+                    script.unit_health_watchers(
+                        guid,
+                        benilla_ui::script::HealthWatch {
+                            bar: vital.map(|(health, max)| (health as i32 as f32, max as i32 as f32)),
+                            tooltip: vital.filter(|_| event == "UNIT_HEALTH"),
+                        },
+                        signal,
+                    );
+                } else {
+                    signal(script);
                 }
                 script.signal_point(self);
             }
@@ -743,6 +768,7 @@ impl ClientHost {
                 script.fire_event("UPDATE_BONUS_ACTIONBAR", vec![]);
                 script.signal_point(self);
             }
+            N::HealthFlash { guid } => script.flash_nameplate(guid),
             // Visual/loot/death windows stay explicit rather than changing HP.
             other => self
                 .shared

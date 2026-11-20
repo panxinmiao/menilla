@@ -68,6 +68,25 @@ pub(super) fn derive_ground(
         m.ground_derived = true;
     }
 }
+
+/// The pinned transport::ground_deck_riders pass replaces only the composed
+/// world height. The next sample still starts from the unchanged local spline.
+pub(super) fn ground_deck_spline(
+    motion: &ObjectMotion,
+    pose: &mut ObjectPose,
+    world: Option<&dyn MotionWorld>,
+) {
+    if motion
+        .spline
+        .as_ref()
+        .is_some_and(|spline| spline.grounded && spline.deck.is_some())
+    {
+        if let Some(z) = world.and_then(|world| world.deck_ground(pose.position)) {
+            pose.position[2] = z;
+        }
+    }
+}
+
 pub(super) fn fire_due(
     guid: u64,
     m: &mut ObjectMotion,

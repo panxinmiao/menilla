@@ -29,7 +29,6 @@ pub enum HostAction {
     Loot(super::loot::LootEffect),
     Inventory(super::inventory_host::InventoryBoundary),
     Merchant(super::merchant_host::MerchantBoundary),
-    Quest(super::quest_query_host::QuestBoundary),
     NpcVocal(super::npc_session::NpcVocal),
     Interaction(super::interaction_host::InteractionBoundary),
     Vital(super::combat_watch::VitalNotice),
@@ -80,6 +79,7 @@ pub(super) struct SharedState {
     pub quest_lines: super::quest_giver::QuestLines,
     pub ui_frame: u32,
     pub gossip: super::gossip::GossipState,
+    pub(super) taxi: super::taxi::TaxiState,
     pub world_states: super::npc_text::WorldStates,
     pub merchant: super::merchant::MerchantOpen,
     pub inventory: super::inventory::Inventory,
@@ -274,6 +274,9 @@ impl CallHost for ClientHost {
             );
         }
         if self.gossip_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if self.taxi_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
         if self.quest_giver_call(script, &call) {
@@ -632,6 +635,7 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.gossip_read_live(ask)
+            || self.taxi_read_live(ask)
             || self.death_read_live(ask)
             || self.quest_giver_read_live(ask)
             || self.quest_log_read_live(ask)

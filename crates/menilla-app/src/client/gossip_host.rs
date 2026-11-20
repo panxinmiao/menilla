@@ -13,6 +13,7 @@ pub(super) fn handles(event: &SessionEvent) -> bool {
         SessionEvent::GossipMenu { .. }
             | SessionEvent::NpcGreeting { .. }
             | SessionEvent::GossipComplete
+            | SessionEvent::NewTaxiPath
     )
 }
 impl ClientHost {
@@ -142,6 +143,14 @@ impl ClientHost {
                 self.gossip_close_here(script);
                 return true;
             }
+            SessionEvent::NewTaxiPath => {
+                // ui_taxi/net.rs: show the source line and sound before closing
+                // the gossip menu. With no open menu the line still fires.
+                super::host::display_key(script, &self.shared, "ERR_NEWTAXIPATH");
+                script.signal_point(self);
+                self.gossip_close_here(script);
+                return true;
+            }
             _ => return false,
         }
         self.show_gossip_drawn(script);
@@ -247,7 +256,7 @@ impl ClientHost {
                     .unwrap_or(0);
                 s.gossip.text_arrived(*text_id, blocks.clone(), gender);
             }
-            SessionEvent::GossipComplete => {
+            SessionEvent::GossipComplete | SessionEvent::NewTaxiPath => {
                 self.gossip_close_without_vm();
                 return true;
             }

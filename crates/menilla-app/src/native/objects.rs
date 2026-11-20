@@ -211,16 +211,34 @@ impl WorldHost for Presentation<'_> {
         now: std::time::Instant,
     ) -> Result<()> {
         if let Some(world) = self.world.as_mut() {
-            let resident_deck =
-                self.transports
-                    .frame(objects, ship_path, now, |guid, pose, rotation| {
-                        world.update_client_transport_pose(
+            let ridden = self.controller.borrow().ridden_transport();
+            let resident_deck = self.transports.frame(
+                objects,
+                ship_path,
+                now,
+                ridden,
+                |guid, pose, rotation, animation| {
+                    let actor = world.update_client_transport_pose(
+                        self.engine,
+                        guid,
+                        pose.position,
+                        rotation,
+                    )?;
+                    let carrier_ready = match animation {
+                        Some(phase) => world.update_client_transport_animation(
                             self.engine,
                             guid,
-                            pose.position,
-                            rotation,
-                        )
-                    })?;
+                            phase.animation.id() as u16,
+                            phase.first,
+                        )?,
+                        None => false,
+                    };
+                    Ok(super::transport_state::DeckPublication {
+                        actor,
+                        carrier_ready,
+                    })
+                },
+            )?;
             if let Some(focus) = self.transports.take_arrival_focus(objects)? {
                 *self.world_load = Some(world.start_client_load(self.engine, focus)?);
                 self.loading = true;

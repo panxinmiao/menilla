@@ -375,3 +375,126 @@ fn installed_standing_and_group_packets_reask_an_unchanged_questgiver() {
         "light reask keeps the current marker until its reply"
     );
 }
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); no socket/account"]
+fn installed_flight_master_packets_publish_marker_and_discovery_feedback_in_order() {
+    use super::casting_integration_tests::ENEMY;
+    let (mut s, h, mut t) = setup();
+    let faction = s
+        .objects()
+        .object(ME)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: ENEMY,
+            position: [0.5, 0., 0.],
+            orientation: 0.,
+        },
+    );
+    send(&h, values(ENEMY, &[(35, faction), (147, 9)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::TaxiNodeStatusQuery { guid: ENEMY }))
+            .count(),
+        1
+    );
+    let marker = |s: &NativeSession| {
+        s.quest_marker_inputs()
+            .into_iter()
+            .find(|marker| marker.guid == ENEMY)
+    };
+    assert!(marker(&s).is_none(), "no marker before an answer");
+    send(
+        &h,
+        SessionEvent::TaxiNodeStatus {
+            guid: ENEMY,
+            known: false,
+        },
+    );
+    pump(&mut s, &mut t);
+    let unknown = marker(&s).unwrap();
+    assert_eq!(unknown.status, None);
+    assert_eq!(
+        unknown.flight_known,
+        Some(false),
+        "a taxi-only NPC supplies the green marker"
+    );
+
+    lua::<()>(
+        &mut s,
+        r#"
+        TAXI_TEST = ''
+        local f = CreateFrame('Frame')
+        f:RegisterEvent('UI_INFO_MESSAGE')
+        f:RegisterEvent('GOSSIP_CLOSED')
+        f:SetScript('OnEvent', function()
+            if event == 'UI_INFO_MESSAGE' and arg1 == ERR_NEWTAXIPATH then
+                TAXI_TEST = TAXI_TEST .. 'I'
+            elseif event == 'GOSSIP_CLOSED' then
+                TAXI_TEST = TAXI_TEST .. 'C'
+            end
+        end)
+    "#,
+    );
+    assert!(lua::<bool>(
+        &mut s,
+        "return type(ERR_NEWTAXIPATH) == 'string' and ERR_NEWTAXIPATH ~= ''"
+    ));
+    send(
+        &h,
+        SessionEvent::GossipMenu {
+            npc: ENEMY,
+            text_id: 9_700_997,
+            options: vec![],
+            quests: vec![],
+        },
+    );
+    pump(&mut s, &mut t);
+    assert_eq!(s.shared.borrow().gossip.npc, Some(ENEMY));
+
+    send(&h, SessionEvent::NewTaxiPath);
+    send(
+        &h,
+        SessionEvent::TaxiNodeStatus {
+            guid: ENEMY,
+            known: true,
+        },
+    );
+    t += Duration::from_millis(10);
+    let discovered = s.pump(t, 0.01).unwrap();
+    assert!(discovered.errors.is_empty(), "{:?}", discovered.errors);
+    // A direct close with the source interaction latch re-enters its own
+    // close core. Both close signals follow the one discovery line.
+    assert_eq!(lua::<String>(&mut s, "return TAXI_TEST"), "ICC");
+    assert_eq!(s.shared.borrow().gossip.npc, None);
+    assert_eq!(
+        discovered
+            .actions
+            .iter()
+            .filter(|action| matches!(action, HostAction::MessageSound(record)
+            if record.key == "ERR_NEWTAXIPATH" && record.sound == Some("TaxiNodeDiscovered")))
+            .count(),
+        1
+    );
+    assert_eq!(marker(&s).unwrap().flight_known, Some(true));
+
+    send(&h, SessionEvent::NewTaxiPath);
+    pump(&mut s, &mut t);
+    assert_eq!(lua::<String>(&mut s, "return TAXI_TEST"), "ICCI");
+
+    send(&h, values(ENEMY, &[(147, 0)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert!(
+        marker(&s).is_none(),
+        "losing the flight-master role clears the answer"
+    );
+}

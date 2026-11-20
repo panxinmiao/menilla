@@ -36,6 +36,7 @@ pub(super) enum PacketNotice {
     LootEvent(benilla_protocol::SessionEvent),
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
+    Taxi(benilla_protocol::SessionEvent),
     QuestGiver(benilla_protocol::SessionEvent),
 }
 impl NativeSession {

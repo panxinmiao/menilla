@@ -1,15 +1,75 @@
 //! Native owner for the live deck rung after packet ingress and before motion.
 use super::transport::{pose_on_map, TransportCatalog, TransportDrive};
 use crate::client::control::{CarriedWorldport, WorldDestination};
-use benilla_formats::Chain;
+use benilla_formats::{Chain, ShipAnim, TransportSample};
 use benilla_protocol::{EntityKind, ObjectFields, SessionEvent};
-use menilla_session::world::{motion::ObjectPose, ObjectWorld};
+use menilla_session::world::{
+    motion::{ObjectPose, TransportAnchor},
+    ObjectWorld,
+};
 use myth::math::{Quat, Vec3};
 use std::{collections::BTreeMap, time::Instant};
 
 enum Deck {
     Lift(TransportDrive),
-    Ship(Option<TransportDrive>),
+    Ship(Ship),
+}
+
+#[derive(Default)]
+struct Ship {
+    drive: Option<TransportDrive>,
+    clock: Option<TransportAnchor>,
+    leg: Option<usize>,
+    animation: Option<ShipAnim>,
+}
+
+impl Ship {
+    fn observe_clock(&mut self, anchor: TransportAnchor) {
+        if self.clock != Some(anchor) {
+            self.clock = Some(anchor);
+            self.leg = None;
+            self.animation = None;
+        }
+    }
+
+    fn observe_leg(
+        &mut self,
+        sample: TransportSample,
+        on_map: bool,
+        carrier_ready: bool,
+    ) -> Option<usize> {
+        let left = self
+            .leg
+            .replace(sample.leg)
+            .filter(|leg| *leg != sample.leg);
+        if !on_map {
+            return None;
+        }
+        // The reference reads the first-animation guard before applying this
+        // frame's phase. An off-map sample changes only the remembered leg.
+        let had_animation = self.animation.is_some();
+        if carrier_ready {
+            self.animation = Some(sample.anim);
+        }
+        left.filter(|_| had_animation)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DeckPublication {
+    pub(super) actor: bool,
+    pub(super) carrier_ready: bool,
+}
+
+pub(super) struct CarrierPhase {
+    pub(super) animation: ShipAnim,
+    pub(super) first: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct TransportDeparture {
+    pub(super) path: u32,
+    pub(super) leg: usize,
 }
 
 #[cfg(test)]
@@ -17,6 +77,49 @@ mod tests {
     use super::*;
     use benilla_protocol::{messages::ObjectType, wire::Vector3d, TransportClock, TransportPose};
     use std::{path::PathBuf, time::Duration};
+
+    #[test]
+    fn ship_departure_uses_the_previous_leg_only_after_a_published_animation() {
+        let at = Instant::now();
+        let mut ship = Ship::default();
+        let sample = |leg, anim| TransportSample {
+            leg,
+            anim,
+            map: 1,
+            pos: [0.; 3],
+            heading: 0.,
+        };
+        ship.observe_clock(TransportAnchor { progress_ms: 0, at });
+        assert_eq!(
+            ship.observe_leg(sample(0, ShipAnim::Stand), true, false),
+            None
+        );
+        assert_eq!(
+            ship.observe_leg(sample(1, ShipAnim::Stand), true, true),
+            None
+        );
+        assert_eq!(
+            ship.observe_leg(sample(2, ShipAnim::Cruise), false, false),
+            None
+        );
+        assert_eq!(ship.animation, Some(ShipAnim::Stand));
+        assert_eq!(
+            ship.observe_leg(sample(3, ShipAnim::Cruise), true, true),
+            Some(2)
+        );
+        assert_eq!(
+            ship.observe_leg(sample(3, ShipAnim::Cruise), true, true),
+            None
+        );
+        ship.observe_clock(TransportAnchor {
+            progress_ms: 100,
+            at,
+        });
+        assert_eq!(
+            ship.observe_leg(sample(4, ShipAnim::Cruise), true, true),
+            None
+        );
+    }
 
     #[test]
     #[ignore = "requires the installed TransportAnimation.dbc"]
@@ -83,11 +186,21 @@ mod tests {
             let now = at + Duration::from_millis(u64::from(clock));
             let mut projected = None;
             assert!(transports
-                .frame(&mut objects, &ship_path, now, |guid, pose, _| {
-                    assert_eq!(guid, 9);
-                    projected = Some(pose);
-                    Ok(true)
-                })
+                .frame(
+                    &mut objects,
+                    &ship_path,
+                    now,
+                    None,
+                    |guid, pose, _, animation| {
+                        assert_eq!(guid, 9);
+                        assert!(animation.is_none(), "lifts have no carrier animation");
+                        projected = Some(pose);
+                        Ok(DeckPublication {
+                            actor: true,
+                            carrier_ready: false,
+                        })
+                    }
+                )
                 .unwrap());
             objects.advance_motion(now, Duration::ZERO, None);
             let deck = objects.object(9).unwrap().pose().unwrap();
@@ -109,7 +222,7 @@ mod tests {
             .unwrap();
         transports.destroyed(9);
         assert!(!transports
-            .frame(&mut objects, &ship_path, at, |_, _, _| {
+            .frame(&mut objects, &ship_path, at, None, |_, _, _, _| {
                 panic!("destroyed deck must not be projected")
             })
             .unwrap());
@@ -121,6 +234,7 @@ pub(super) struct Transports {
     map: Option<u32>,
     decks: BTreeMap<u64, Deck>,
     arrival: Option<TransportArrival>,
+    departure: Option<TransportDeparture>,
 }
 
 struct TransportArrival {
@@ -136,6 +250,7 @@ impl Transports {
             map: None,
             decks: BTreeMap::new(),
             arrival: None,
+            departure: None,
         }
     }
 
@@ -143,6 +258,7 @@ impl Transports {
         self.map = map;
         self.decks.clear();
         self.arrival = None;
+        self.departure = None;
     }
 
     pub(super) fn retained_worldport(
@@ -152,9 +268,10 @@ impl Transports {
         ridden: Option<(u64, u64)>,
     ) -> Option<CarriedWorldport> {
         let (guid, allocation) = ridden?;
-        let Deck::Ship(Some(ship)) = self.decks.get(&guid)? else {
+        let Deck::Ship(ship) = self.decks.get(&guid)? else {
             return None;
         };
+        let ship = ship.drive.as_ref()?;
         let object = objects.object(guid)?;
         if object.allocation != allocation
             || object.motion.anchor().is_none()
@@ -176,6 +293,7 @@ impl Transports {
     pub(super) fn enter_on_deck(&mut self, destination: &WorldDestination, deck: CarriedWorldport) {
         self.map = Some(destination.map_id);
         self.decks.retain(|&guid, _| guid == deck.guid);
+        self.departure = None;
         self.arrival = Some(TransportArrival {
             guid: deck.guid,
             allocation: deck.allocation,
@@ -194,10 +312,14 @@ impl Transports {
         if record.allocation != allocation || record.fields.object_entry() != Some(entry) {
             return None;
         }
-        let Deck::Ship(Some(ship)) = self.decks.get(&guid)? else {
+        let Deck::Ship(ship) = self.decks.get(&guid)? else {
             return None;
         };
-        ship.taxi_path_id()
+        ship.drive.as_ref()?.taxi_path_id()
+    }
+
+    pub(super) fn take_departure(&mut self) -> Option<TransportDeparture> {
+        self.departure.take()
     }
 
     pub(super) fn arrival_pending(&self) -> bool {
@@ -276,7 +398,9 @@ impl Transports {
                 }
             }
             15 => {
-                self.decks.entry(*guid).or_insert(Deck::Ship(None));
+                self.decks
+                    .entry(*guid)
+                    .or_insert_with(|| Deck::Ship(Ship::default()));
             }
             _ => {}
         }
@@ -287,7 +411,13 @@ impl Transports {
         objects: &mut ObjectWorld,
         ship_path: &dyn Fn(&ObjectFields) -> Option<(u32, u32, u32)>,
         now: Instant,
-        mut project: impl FnMut(u64, ObjectPose, [f32; 4]) -> anyhow::Result<bool>,
+        ridden: Option<(u64, u64)>,
+        mut project: impl FnMut(
+            u64,
+            ObjectPose,
+            [f32; 4],
+            Option<CarrierPhase>,
+        ) -> anyhow::Result<DeckPublication>,
     ) -> anyhow::Result<bool> {
         let Some(map) = self.map else {
             return Ok(false);
@@ -302,29 +432,55 @@ impl Transports {
             let Some(anchor) = object.motion.anchor() else {
                 continue;
             };
-            let drive = match (deck, object.fields.gameobject_type_id()) {
-                (Deck::Lift(lift), 11) => lift,
+            let allocation = object.allocation;
+            let (sample, ship) = match (deck, object.fields.gameobject_type_id()) {
+                (Deck::Lift(lift), 11) => (lift.sample_at(anchor, now, map), None),
                 (Deck::Ship(ship), 15) => {
-                    if ship.is_none() {
+                    if ship.drive.is_none() {
                         let Some((path, speed, acceleration)) = ship_path(&object.fields) else {
                             continue;
                         };
-                        *ship = self.catalog.ship(path, speed, acceleration);
+                        ship.drive = self.catalog.ship(path, speed, acceleration);
                     }
-                    let Some(ship) = ship else { continue };
-                    ship
+                    let Some(sample) = ship
+                        .drive
+                        .as_ref()
+                        .map(|drive| drive.sample_at(anchor, now, map))
+                    else {
+                        continue;
+                    };
+                    ship.observe_clock(anchor);
+                    (sample, Some(ship))
                 }
                 _ => continue,
             };
-            if let Some(pose) = pose_on_map(drive.sample_at(anchor, now, map), map) {
+            if let Some(pose) = pose_on_map(sample, map) {
                 let rotation = Quat::from_rotation_z(pose.orientation).to_array();
                 if objects.set_transport_pose_with_rotation(guid, pose, rotation) {
-                    resident_deck |= project(guid, pose, rotation)?;
+                    let animation = ship.as_ref().map(|ship| CarrierPhase {
+                        animation: sample.anim,
+                        first: ship.animation.is_none(),
+                    });
+                    let published = project(guid, pose, rotation, animation)?;
+                    resident_deck |= published.actor;
+                    if let Some(ship) = ship {
+                        let left = ship.observe_leg(sample, true, published.carrier_ready);
+                        if let Some(leg) = left.filter(|_| ridden == Some((guid, allocation))) {
+                            if let Some(path) =
+                                ship.drive.as_ref().and_then(TransportDrive::taxi_path_id)
+                            {
+                                self.departure = Some(TransportDeparture { path, leg });
+                            }
+                        }
+                    }
                 }
             } else {
+                if let Some(ship) = ship {
+                    ship.observe_leg(sample, false, false);
+                }
                 objects.arm_transport(guid);
                 if let Some((pose, rotation)) = objects.armed_transport_frame(guid) {
-                    resident_deck |= project(guid, pose, rotation.to_array())?;
+                    resident_deck |= project(guid, pose, rotation.to_array(), None)?.actor;
                 }
             }
         }

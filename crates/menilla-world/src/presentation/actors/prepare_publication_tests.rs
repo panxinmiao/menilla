@@ -26,6 +26,7 @@ fn source_model() -> Arc<source::PreparedModel> {
         decoded,
         ancillary: None,
         wmo: None,
+        ship_props: None,
     })
 }
 

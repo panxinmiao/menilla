@@ -13,6 +13,7 @@ pub(super) struct Cover {
     pub ready_frames: u32,
     pub snapped: bool,
     pub displayed: f32,
+    art_map: Option<u32>,
     art: Option<usize>,
     border: Option<usize>,
     fill: Option<usize>,
@@ -33,6 +34,7 @@ impl Cover {
             ready_frames: 0,
             snapped: false,
             displayed: 0.,
+            art_map: None,
             art: None,
             border: None,
             fill: None,
@@ -69,17 +71,41 @@ impl Cover {
             return;
         }
         self.route_attempted = true;
-        let Some(geometry) = self
+        let geometry = self
             .routes
             .as_ref()
-            .and_then(|routes| routes.leaving(taxi_path_id, from_map))
-        else {
-            return;
-        };
+            .and_then(|routes| routes.leaving(taxi_path_id, from_map));
+        self.set_transport_route(chain, geometry);
+    }
+
+    pub(super) fn show_transport_leg(
+        &mut self,
+        chain: &Chain,
+        maps: &MapCatalog,
+        screens: &LoadingScreenCatalog,
+        path: u32,
+        leg: usize,
+    ) {
+        // 0x407de0 replaces the active route, or falls back to latched map art.
+        self.raise(chain, maps, screens, self.art_map);
+        self.snapped = true;
+        let geometry = self
+            .routes
+            .as_ref()
+            .and_then(|routes| routes.leg(path, leg));
+        self.route_attempted = true;
+        self.set_transport_route(chain, geometry);
+    }
+
+    fn set_transport_route(&mut self, chain: &Chain, geometry: Option<benilla_formats::Route>) {
+        self.active_route = None;
+        let Some(geometry) = geometry else { return };
         if self.route_textures.is_none() {
             self.route_textures = route::Textures::load(chain, &mut self.textures).ok();
         }
         if let Some(textures) = self.route_textures {
+            self.art_map = None;
+            self.art = None;
             self.active_route = Some(route::ActiveRoute { geometry, textures });
         }
     }
@@ -114,6 +140,7 @@ impl Cover {
         map: Option<u32>,
     ) {
         if !self.active {
+            self.art_map = map;
             self.art = map
                 .and_then(|map| maps.loading_screen_id(map))
                 .and_then(|id| screens.path(id))
@@ -278,13 +305,32 @@ mod tests {
 
         cover.dismiss();
         cover.raise(&chain, &maps, &screens, Some(1));
+        let reverse_texture_count = cover.textures.len();
         cover.show_transport_route(&chain, 241, 0);
         cover.prepare(size, true);
-        assert_eq!(
-            cover.textures.len(),
-            textures_before + 13 + usize::from(cover.art.is_some())
-        );
+        assert_eq!(cover.textures.len(), reverse_texture_count);
         assert_eq!(cover.render.draws[1].texture, textures_before + 1);
         assert!(cover.render.draws[14].corners[0][0] > cover.render.draws[15].corners[0][0]);
+
+        // A ship-tick edge selects its saved leg index and can replace the
+        // pending-transfer route while that same cover is still active.
+        let nodes = benilla_formats::load_taxi_path_nodes(&mut chain).unwrap();
+        let legs = benilla_formats::TaxiLegTable::build(&nodes);
+        cover.show_transport_leg(&chain, &maps, &screens, 241, legs.leg_from(241, 1).unwrap());
+        assert!(cover.active && cover.snapped);
+        cover.prepare(size, true);
+        assert_eq!(cover.render.draws[14].corners[0], ratchet);
+        assert_eq!(cover.render.draws[15].corners[0], booty_bay);
+        cover.show_transport_leg(&chain, &maps, &screens, 241, usize::MAX);
+        assert!(!cover.showing_transport_route());
+        assert!(cover.art.is_none());
+
+        cover.dismiss();
+        cover.raise(&chain, &maps, &screens, Some(0));
+        let previous_art = cover.art;
+        cover.dismiss();
+        cover.show_transport_leg(&chain, &maps, &screens, 241, usize::MAX);
+        assert_eq!(cover.art.is_some(), previous_art.is_some());
+        assert_eq!(cover.art_map, Some(0));
     }
 }

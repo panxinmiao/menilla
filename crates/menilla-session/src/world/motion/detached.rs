@@ -44,6 +44,7 @@ impl MotionHandoff {
             modes: component.modes,
             rider: component.rider,
             anchor: component.anchor,
+            transport_awaiting_pose: component.transport_awaiting_pose,
             pitch: component.pitch,
             bank: component.bank,
             placement_rotation: component.placement_rotation,
@@ -126,6 +127,7 @@ impl DetachedMotion {
         };
         if let Some(world_pose) = m.rider.and_then(deck) {
             pose = world_pose;
+            component::ground_deck_spline(m, &mut pose, world);
         }
         m.pitch = pose.pitch;
         m.bank = pose.bank;

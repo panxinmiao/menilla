@@ -6,6 +6,7 @@ use myth::prelude::*;
 use std::collections::BTreeMap;
 
 mod collision;
+mod carrier;
 pub(crate) use collision::ClientCollisionCache;
 pub use collision::ClientCollisionStats;
 #[cfg(not(target_arch = "wasm32"))]
@@ -14,6 +15,7 @@ mod combat;
 mod lifecycle;
 mod melee_audio;
 mod model_events;
+mod nameplates;
 pub use combat::{ActorCombatFrame, ActorCombatReport};
 pub use lifecycle::{ActorEntity, RetiredActorFrame};
 pub use model_events::{ActorModelAudioEvents, ActorModelFrame};
@@ -143,6 +145,7 @@ pub(crate) struct ActorState {
 pub(crate) struct ClientActors {
     sound_terrain: model_events::SoundTerrain,
     pub(crate) actors: BTreeMap<u64, ActorState>,
+    carriers: BTreeMap<NodeHandle, carrier::Carrier>,
     entity_index: BTreeMap<NodeHandle, u64>,
     retired: BTreeMap<NodeHandle, lifecycle::RetiredActor>,
     catalogs: Option<source::Catalogs>,
@@ -158,6 +161,7 @@ impl Default for ClientActors {
         Self {
             sound_terrain: Default::default(),
             actors: BTreeMap::new(),
+            carriers: BTreeMap::new(),
             entity_index: BTreeMap::new(),
             retired: BTreeMap::new(),
             catalogs: None,

@@ -1,7 +1,7 @@
 //! Pinned631 quest_markers/query: canonical descriptors decide the actual asks.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{gameobjects::npc::QuestStatuses, relations::LiveRelations};
-use benilla_protocol::{EntityKind, ObjectFields};
+use benilla_protocol::{EntityKind, ObjectFields, SessionEvent};
 use menilla_session::{
     world::{ObjectBody, ObjectNotice, ObjectWorld},
     ClientCommand,
@@ -11,8 +11,6 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 mod tests;
 
-/// The green flight-master marker shares the quest marker's source slot. Its
-/// future taxi owner must consume the teardown rather than silently retaining it.
 #[derive(Debug)]
 pub(crate) enum QueryEffect {
     Send(ClientCommand),
@@ -25,8 +23,13 @@ struct AskKey {
     key: Option<u64>,
 }
 
-/// Per-entity judgement and sweep clocks only. ObjectFields and quest statuses
-/// remain in their existing canonical owners.
+struct FlightMasterStatus {
+    allocation: u64,
+    known: bool,
+}
+
+/// Per-allocation ask and flight-master status from the actual packet owners.
+/// ObjectFields and quest statuses remain in their existing canonical owners.
 #[derive(Default)]
 pub(crate) struct Queries {
     me: Option<(u64, u64)>,
@@ -35,6 +38,7 @@ pub(crate) struct Queries {
     my_faction: Option<u32>,
     asks: HashMap<u64, AskKey>,
     changed: HashSet<u64>,
+    flight_masters: HashMap<u64, FlightMasterStatus>,
 }
 
 impl Queries {
@@ -55,14 +59,50 @@ impl Queries {
             }
             ObjectNotice::Allocated(guid) => {
                 self.asks.remove(guid);
+                self.clear_flight_master(*guid);
                 self.changed.insert(*guid);
             }
             ObjectNotice::Destroyed(guid) => {
                 self.asks.remove(guid);
+                self.clear_flight_master(*guid);
                 self.changed.remove(guid);
             }
             _ => {}
         }
+    }
+
+    pub(crate) fn flight_status_event(
+        &mut self,
+        objects: &ObjectWorld,
+        event: &SessionEvent,
+    ) -> bool {
+        let SessionEvent::TaxiNodeStatus { guid, known } = *event else {
+            return false;
+        };
+        // The source answer belongs to the live flight-master entity, never a
+        // future object with the same GUID or another kind of actor.
+        if let Some(record) = objects.object(guid).filter(|record| {
+            matches!(
+                record.body,
+                ObjectBody::World {
+                    kind: EntityKind::Unit,
+                    ..
+                }
+            ) && record.fields.unit_npc_flags() & 0x8 != 0
+        }) {
+            self.flight_masters.insert(
+                guid,
+                FlightMasterStatus {
+                    allocation: record.allocation,
+                    known,
+                },
+            );
+        }
+        true
+    }
+
+    pub(crate) fn clear_flight_master(&mut self, guid: u64) {
+        self.flight_masters.remove(&guid);
     }
 
     /// Update after packet ingress and the VM pass. Epochs come from the actual
@@ -78,6 +118,12 @@ impl Queries {
         relations_changed: bool,
     ) -> Vec<QueryEffect> {
         quest.retain_statuses(|guid| objects.object(guid).is_some());
+        self.flight_masters.retain(|guid, status| {
+            objects
+                .object(*guid)
+                .or_else(|| objects.released(*guid))
+                .is_some_and(|record| record.allocation == status.allocation)
+        });
         self.asks.retain(|guid, old| {
             objects
                 .object(*guid)
@@ -305,26 +351,36 @@ fn self_generation(fields: &ObjectFields) -> u64 {
 }
 
 impl super::NativeSession {
-    /// A borrowed-owner frame input, not a second status cache. Native overhead
-    /// names, V-plates, mount children and taxi status are not bound yet: absent
-    /// visuals select low/18, and an unknown flight state never creates green.
+    /// Quest and flight status share the actual overhead marker. The stock
+    /// renderer gives the quest model priority when both owners have a model.
     pub(crate) fn quest_marker_inputs(
         &self,
     ) -> Vec<menilla_world::presentation::actors::quest_markers::QuestMarkerInput> {
+        use menilla_world::presentation::actors::quest_markers::QuestMarkerInput;
+
         let shared = self.shared.borrow();
-        shared
-            .quest_statuses
-            .statuses()
-            .iter()
-            .filter_map(|(&guid, &status)| {
-                shared.objects.object(guid).filter(|r| r.is_unit())?;
-                Some(
-                    menilla_world::presentation::actors::quest_markers::QuestMarkerInput {
-                        guid,
-                        status: Some(status),
-                        ..Default::default()
-                    },
-                )
+        let quest = shared.quest_statuses.statuses();
+        let flight_masters = &shared.quest_queries.flight_masters;
+        quest
+            .keys()
+            .chain(
+                flight_masters
+                    .keys()
+                    .filter(|&guid| !quest.contains_key(guid)),
+            )
+            .filter_map(|&guid| {
+                let record = shared.objects.object(guid).filter(|r| r.is_unit())?;
+                let flight_known = flight_masters
+                    .get(&guid)
+                    .filter(|status| status.allocation == record.allocation)
+                    .map(|status| status.known);
+                let status = quest.get(&guid).copied();
+                (status.is_some() || flight_known.is_some()).then_some(QuestMarkerInput {
+                    guid,
+                    status,
+                    flight_known,
+                    ..Default::default()
+                })
             })
             .collect()
     }

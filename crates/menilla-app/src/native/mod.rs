@@ -18,6 +18,7 @@ mod pacing;
 mod packet_audio;
 mod pointer;
 mod portraits;
+mod nameplates;
 mod quest_markers;
 mod sheath;
 mod spell_fx;
@@ -261,6 +262,7 @@ struct Client {
     camera: camera::FollowCamera,
     picking: menilla_world::presentation::actors::picking::ClientPicking,
     quest_markers: menilla_world::presentation::actors::quest_markers::QuestMarkerRenderer,
+    nameplates: nameplates::Nameplates,
     spell_fx: spell_fx::SpellFxBindings,
     spell_consequences: spell_fx_consequences::SpellConsequences,
     combat_fx: combat_fx::CombatFxBindings,
@@ -395,6 +397,7 @@ impl Client {
             camera: Default::default(),
             picking: Default::default(),
             quest_markers: Default::default(),
+            nameplates: Default::default(),
             spell_fx: Default::default(),
             spell_consequences: Default::default(),
             combat_fx: Default::default(),
@@ -857,6 +860,19 @@ impl Client {
                     engine.scene_manager.set_active(self.empty_scene);
                 }
                 _ => {}
+            }
+        }
+        if let Some(departure) = self.transports.take_departure() {
+            let chain = self.session.chain();
+            self.cover.show_transport_leg(
+                &chain,
+                &self.maps,
+                &self.screens,
+                departure.path,
+                departure.leg,
+            );
+            if let Some(ui) = self.session.active_ui_mut() {
+                ui.suspend_input();
             }
         }
         for destination in frame.world_loads {
@@ -1573,6 +1589,12 @@ impl Client {
                 .client_camera_projection(engine, engine.size())
                 .map(|camera| (camera.view_projection, world.origin_wow()))
         });
+        self.nameplates.sync(
+            engine,
+            self.world.as_ref(),
+            &mut self.session,
+            self.cover.active,
+        )?;
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
                 if let Some((projection, origin)) = text_projection {
@@ -1670,6 +1692,14 @@ impl Client {
                 .is_some_and(|d| d.queue_submitted())
         {
             self.frames += 1;
+            self.nameplates.capture(
+                engine,
+                self.world.as_ref().filter(|world| {
+                    !self.fx_waiting_for_world && world.initial_load_progress().is_none()
+                }),
+                &self.session,
+                self.cover.active || !pipeline_status.all_ready(),
+            );
             if self.cover.active {
                 self.cover.presented += 1;
                 // A submitted graph may still omit draws whose pipelines are building.

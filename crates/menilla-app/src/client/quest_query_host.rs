@@ -2,14 +2,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
     host::SharedState, quest_markers::QueryEffect, relations::LiveRelations, ClientCatalogs,
-    ClientHost, HostAction,
+    ClientHost,
 };
-
-#[derive(Debug)]
-pub enum QuestBoundary {
-    /// Taxi has not acquired its source FlightMasterStatus cell yet.
-    ClearFlightMaster { guid: u64 },
-}
 
 fn run(s: &mut SharedState, c: &ClientCatalogs, death: bool) {
     let reask = s.quest_statuses.reask_epoch();
@@ -27,7 +21,6 @@ fn run(s: &mut SharedState, c: &ClientCatalogs, death: bool) {
         quest_queries,
         quest_statuses,
         commands,
-        actions,
         ..
     } = s;
     let relations = LiveRelations {
@@ -49,7 +42,7 @@ fn run(s: &mut SharedState, c: &ClientCatalogs, death: bool) {
                 let _ = commands.send(command);
             }
             QueryEffect::ClearFlightMaster { guid } => {
-                actions.push(HostAction::Quest(QuestBoundary::ClearFlightMaster { guid }))
+                quest_queries.clear_flight_master(guid);
             }
         }
     }

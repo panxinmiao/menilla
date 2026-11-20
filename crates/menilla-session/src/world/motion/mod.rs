@@ -87,6 +87,10 @@ pub trait MotionWorld {
     fn ground(&self, _request: &GroundRequest) -> Option<f32> {
         None
     }
+    /// Source body trace beneath a composed deck rider, in absolute WoW coordinates.
+    fn deck_ground(&self, _position: [f32; 3]) -> Option<f32> {
+        None
+    }
 }
 #[derive(Clone, Copy, Debug)]
 pub struct MotionStep {
@@ -951,9 +955,8 @@ impl ObjectWorld {
             component::extrapolate(guid, &mut r.motion, &mut pose, now_ms, delta, world);
             r.write_pose(pose);
         }
-        // Full timetable/moving-deck collision publication is an external owner.
-        // Its real pose may be published before this call with set_transport_pose.
-        self.compose_riders();
+        // The host has already published this frame's deck pose and body faces.
+        self.compose_riders_with_ground(world);
     }
     /// The retired real Entity's deck composes only from an armed actual
     /// transport, exactly like the ordinary frame ladder's rider pass.
@@ -961,15 +964,18 @@ impl ObjectWorld {
         self.deck_pose(rider, true)
     }
     pub fn compose_riders(&mut self) {
+        self.compose_riders_with_ground(None);
+    }
+    fn compose_riders_with_ground(&mut self, world: Option<&dyn MotionWorld>) {
         let poses: Vec<_> = self
             .live
             .iter()
             .filter(|(&g, _)| self.active_mover() != Some(g))
             .filter_map(|(&g, r)| {
-                r.motion
-                    .rider
-                    .and_then(|r| self.deck_pose(r, true))
-                    .map(|p| (g, p))
+                let rider = r.motion.rider?;
+                let mut pose = self.deck_pose(rider, true)?;
+                component::ground_deck_spline(&r.motion, &mut pose, world);
+                Some((g, pose))
             })
             .collect();
         for (g, p) in poses {

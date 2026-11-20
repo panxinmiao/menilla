@@ -306,6 +306,13 @@ impl<H: UiHost> StockUi<H> {
     }
     pub fn reset_nameplates(&mut self) {
         self.host.source_state_mut().world_entry();
+        self.retire_nameplate_widgets();
+    }
+    /// Hide source widgets and hit regions while the scene has no plate feed.
+    /// Only world entry may reset the Lua-owned enable bits.
+    pub fn retire_nameplate_widgets(&mut self) {
+        self.nameplates.states.clear();
+        self.nameplates.rects.clear();
         self.script
             .hosted(&mut self.host, |script| script.retire_nameplates());
     }
@@ -315,6 +322,10 @@ impl<H: UiHost> StockUi<H> {
             self.nameplates
                 .sync(script, bits, view, units, self.size, self.font_dpi)
         });
+    }
+    pub fn shows_nameplate(&self, guid: u64) -> bool {
+        self.host.source_state().plate_bits & (PLATE_BIT_ENEMY | PLATE_BIT_FRIEND) != 0
+            && self.nameplates.states.iter().any(|plate| plate.key == guid)
     }
     pub fn take_nameplate_clicks(&mut self) -> Vec<NamePlateClick> {
         std::mem::take(&mut self.host.source_state_mut().plate_clicks)

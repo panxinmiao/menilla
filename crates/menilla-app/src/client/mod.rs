@@ -57,6 +57,7 @@ mod merchant_host;
 mod merchant_integration_tests;
 pub(crate) mod model_events;
 mod names;
+mod nameplate_facts;
 mod names_store;
 mod names_watch;
 mod npc_session;
@@ -100,6 +101,7 @@ mod spell_host;
 mod spells;
 mod state;
 mod tutorial;
+mod taxi;
 pub(crate) mod unit_fx_receipts;
 mod world;
 pub(crate) mod world_input;
@@ -385,6 +387,7 @@ impl NativeSession {
             quest_lines: Default::default(),
             ui_frame: 0,
             gossip: Default::default(),
+            taxi: Default::default(),
             world_states: Default::default(),
             merchant: Default::default(),
             inventory: Default::default(),
@@ -1097,6 +1100,11 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
     ) {
+        if let (NameDebt::PlateRelease { guid }, Some(ui)) = (debt, &mut self.world_ui) {
+            ui.script
+                .hosted(&mut ui.host, |script| script.release_nameplate(guid));
+            return;
+        }
         if let NameDebt::DialogsAnswered { guid } = debt {
             if self.death_name_answered(guid) {
                 return;
@@ -1499,7 +1507,16 @@ impl NativeSession {
             };
             let combat_handled = self.combat_event(event);
             let gameobjects_handled = self.shared.borrow_mut().gameobjects.event(event);
-            let quest_status_handled = self.shared.borrow_mut().quest_statuses.event(event);
+            let quest_status_handled = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    objects,
+                    quest_statuses,
+                    quest_queries,
+                    ..
+                } = &mut *shared;
+                quest_statuses.event(event) || quest_queries.flight_status_event(objects, event)
+            };
             self.shared.borrow_mut().world_states.event(event);
             let merchant_events = self.shared.borrow_mut().merchant.event(event);
             let merchant_handled = merchant_events.is_some();
@@ -1514,6 +1531,13 @@ impl NativeSession {
                 self.item_lane.push((
                     group::stamp(),
                     relation_host::PacketNotice::Gossip(event.clone()),
+                ));
+            }
+            let taxi_handled = taxi::handles(event);
+            if taxi_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::Taxi(event.clone()),
                 ));
             }
             let inventory_events = {
@@ -1546,6 +1570,7 @@ impl NativeSession {
                 shared.loot_latch.0 = None;
                 shared.auto_loot.0 = false;
                 shared.gossip.clear_session();
+                shared.taxi = Default::default();
                 shared.quest_statuses.clear_session();
                 shared.quest_giver.clear_session();
                 shared.quest_share.clear_session();
@@ -1768,6 +1793,7 @@ impl NativeSession {
                 && !quest_status_handled
                 && !merchant_handled
                 && !gossip_handled
+                && !taxi_handled
                 && !quest_log_handled
                 && !quest_giver_handled
                 && !inventory_handled

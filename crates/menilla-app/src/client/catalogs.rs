@@ -12,6 +12,7 @@ pub struct ClientCatalogs {
     pub emote_sounds: Option<benilla_formats::EmoteSoundCatalog>,
     pub blood: Option<benilla_formats::BloodCatalog>,
     pub merchant: super::merchant::Tables,
+    pub(crate) taxi: Option<super::taxi::TaxiCatalogs>,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
     pub spell_visuals: Option<benilla_formats::SpellVisualCatalog>,
@@ -75,6 +76,13 @@ impl ClientCatalogs {
             emote_sounds: benilla_formats::load_emote_sound_catalog(chain).ok(),
             blood: benilla_formats::load_blood_catalog(chain).ok(),
             merchant: super::merchant::Tables::load(chain),
+            taxi: match super::taxi::TaxiCatalogs::load(chain) {
+                Ok(catalogs) => Some(catalogs),
+                Err(error) => {
+                    log::warn!("ui_taxi: the installed taxi catalogs could not load: {error:#}");
+                    None
+                }
+            },
             inventory: super::inventory::Tables::load(chain),
             item_displays: benilla_formats::load_item_display_catalog(chain).ok(),
             item_sub_classes: benilla_formats::load_item_sub_classes(chain).ok(),

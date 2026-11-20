@@ -7,7 +7,12 @@ impl Client {
     /// After actor pose submission, before the single Engine::update.
     pub(super) fn update_quest_markers(&mut self, engine: &mut Engine) -> Result<()> {
         if let Some(world) = &mut self.world {
-            let inputs = self.session.quest_marker_inputs();
+            let mut inputs = self.session.quest_marker_inputs();
+            if let Some(ui) = self.session.world_ui.as_ref().filter(|_| !self.cover.active) {
+                for input in &mut inputs {
+                    input.vplate_shown = ui.shows_nameplate(input.guid);
+                }
+            }
             world.update_client_quest_markers(
                 engine,
                 &mut self.quest_markers,
@@ -233,7 +238,7 @@ mod tests {
             "scope":"installed source M2s, actual actor bone, native GPU; no socket/OS input/live quest acceptance",
             "bang_pixels":bang_pixels,"question_pixels":question_pixels,"raised_pixels":raised_pixels,
             "exclamation":first,"question":question_facts,"raised":raised_facts,
-            "native_unbound":["overhead names/V-plate owner","mount visual owner","taxi status owner"]})).unwrap()).unwrap();
+            "native_unbound":["floating unit names","mount visual owner"]})).unwrap()).unwrap();
         assert_eq!(raised_facts["instances"][0]["animation"], 190);
         assert_eq!(
             raised_facts["instances"][0]["imported_palette_writers"], 0,
