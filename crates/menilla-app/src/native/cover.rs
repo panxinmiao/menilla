@@ -4,6 +4,11 @@ use anyhow::Result;
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_ui::script::BlendMode;
 use menilla_assets::ui::{Draw, RenderData, TexturePixels, FULL_UV};
+use myth::{
+    assets::SceneHandle,
+    prelude::Engine,
+    renderer::{graph::FrameComposer, view::ViewInstance},
+};
 
 mod route;
 
@@ -207,6 +212,40 @@ impl Cover {
         self.render
             .publish_frame(&draws, &[], &self.textures, None, vec![]);
     }
+}
+
+/// The full-screen cover is opaque. Render its black backdrop without extracting
+/// the previous map or the new, partly published scene beneath it.
+pub(super) fn compose_backdrop<'a>(
+    engine: &'a mut Engine,
+    scene: SceneHandle,
+    view: &'a mut ViewInstance,
+) -> Option<FrameComposer<'a>> {
+    let time = engine.frame_time();
+    let scene = engine.scene_manager.get_scene_mut(scene)?;
+    menilla_world::presentation::SourceGammaPresentation::configure_tone_mapping(scene);
+    let frame = scene.publish_frame();
+    let source = frame.scene();
+    let camera = source.active_camera?;
+    let sample = source
+        .cameras
+        .get(camera)?
+        .sample_for_world(&source.world_transform(camera)?)?;
+    engine
+        .renderer
+        .begin_owned_view(frame, view, &sample, &engine.assets, time)
+}
+
+pub(super) fn uses_backdrop_view() -> bool {
+    #[cfg(test)]
+    {
+        static CONTROL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        // Run the legacy and isolated cover paths from the identical test binary.
+        return *CONTROL
+            .get_or_init(|| std::env::var_os("MENILLA_TEST_DRAW_COVERED_WORLD").is_none());
+    }
+    #[cfg(not(test))]
+    true
 }
 
 fn read_texture(chain: &Chain, path: &str) -> Result<TexturePixels> {

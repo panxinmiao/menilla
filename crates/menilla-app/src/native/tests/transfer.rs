@@ -1036,20 +1036,82 @@ fn installed_native_hearth_worldport_reveals_bound_destination() {
             label: "hearth-cross-map-homebind",
         },
     );
-    let mut submission_ms = [0.0; 60];
-    for frame_ms in &mut submission_ms {
+    let position = |client: &Client| {
+        Vec3::from_array(
+            client
+                .session
+                .objects()
+                .object(0x42)
+                .unwrap()
+                .pose()
+                .unwrap()
+                .position,
+        )
+    };
+    let before_walk = position(&client);
+    let ui = client.session.world_ui.as_mut().unwrap();
+    assert!(ui
+        .script
+        .hosted(&mut ui.host, |script| script
+            .execute_binding("MOVEFORWARD", true))
+        .unwrap());
+    let mut frames = Vec::with_capacity(60);
+    for _ in 0..60 {
         let before = client.frames;
         let started = Instant::now();
-        step(&mut client, &mut engine, &mut elapsed);
+        let timing = step_observed(&mut client, &mut engine, &mut elapsed);
+        let frame_ms = started.elapsed().as_secs_f64() * 1000.;
         assert_eq!(client.frames, before + 1);
-        *frame_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let model_publication_ms = client.world.as_ref().unwrap().update_timings()[2]
+            .1
+            .as_secs_f64()
+            * 1000.;
+        let moved = (position(&client) - before_walk).truncate().length();
+        frames.push([
+            frame_ms,
+            timing.native_update_ms,
+            timing.engine_update_ms,
+            timing.render_submit_ms,
+            model_publication_ms,
+            f64::from(moved),
+        ]);
     }
-    submission_ms.sort_unstable_by(f64::total_cmp);
+    let distance = (position(&client) - before_walk).truncate().length();
+    let ui = client.session.world_ui.as_mut().unwrap();
+    assert!(ui
+        .script
+        .hosted(&mut ui.host, |script| script
+            .execute_binding("MOVEFORWARD", false))
+        .unwrap());
+    step(&mut client, &mut engine, &mut elapsed);
+    let mut started = false;
+    let mut stopped = false;
+    for command in harness.commands.try_iter() {
+        match command {
+            menilla_session::ClientCommand::Move {
+                kind: menilla_session::MoveKind::StartForward,
+                ..
+            } => started = true,
+            menilla_session::ClientCommand::Move {
+                kind: menilla_session::MoveKind::Stop,
+                ..
+            } => stopped = true,
+            _ => {}
+        }
+    }
     eprintln!(
-        "NATIVE_POST_HEARTH_SUBMIT frames=60 median_ms={:.2} p95_ms={:.2} max_ms={:.2}",
-        (submission_ms[29] + submission_ms[30]) * 0.5,
-        submission_ms[56],
-        submission_ms[59]
+        "NATIVE_POST_HEARTH_WALK {}",
+        serde_json::json!({
+            "columns": ["frame_ms", "client_update_ms", "engine_update_ms", "render_submit_ms", "model_publication_ms", "distance_yd"],
+            "samples": frames,
+            "walk_yd": distance,
+            "wire_started": started,
+            "wire_stopped": stopped,
+        })
+    );
+    assert!(
+        distance > 1. && started && stopped,
+        "the landing trace must walk"
     );
 }
 

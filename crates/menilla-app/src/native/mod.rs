@@ -46,7 +46,7 @@ use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::Clipbo
 use myth::{
     assets::SceneHandle,
     prelude::*,
-    renderer::{graph::core::HookStage, pipeline::PipelineCompilationMode},
+    renderer::{graph::core::HookStage, pipeline::PipelineCompilationMode, view::ViewInstance},
 };
 use std::{
     any::Any,
@@ -245,6 +245,7 @@ struct Client {
     maps: MapCatalog,
     screens: LoadingScreenCatalog,
     empty_scene: SceneHandle,
+    cover_view: ViewInstance,
     gamma: SourceGammaPresentation,
     world: Option<WorldView>,
     /// Actual completed initial-cover submission, never a residency prediction.
@@ -391,6 +392,7 @@ impl Client {
             maps,
             screens,
             empty_scene,
+            cover_view: ViewInstance::new(),
             gamma: Default::default(),
             world: None,
             resident_gx_prewarm_completed_scene: None,
@@ -1739,10 +1741,11 @@ impl Client {
             cover.render.draws.extend_from_slice(&cine_overlay);
         }
         let ui = self.session.active_ui_mut();
+        let isolate_cover = cover.active && cover::uses_backdrop_view();
         if let Some(world) = self
             .world
             .as_mut()
-            .filter(|w| w.initial_load_progress().is_none())
+            .filter(|w| w.initial_load_progress().is_none() && (!isolate_cover || cover.snapped))
         {
             if cover.active
                 && cover.snapped
@@ -1786,7 +1789,11 @@ impl Client {
                     self.profile.record(name, duration);
                 }
             }
-        } else if let Some(composer) = self.gamma.compose(engine) {
+        } else if let Some(composer) = if isolate_cover {
+            cover::compose_backdrop(engine, self.empty_scene, &mut self.cover_view)
+        } else {
+            self.gamma.compose(engine)
+        } {
             composed = true;
             composer
                 .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
