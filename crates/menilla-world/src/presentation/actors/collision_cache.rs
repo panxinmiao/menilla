@@ -34,6 +34,8 @@ pub(super) struct DynamicBodies {
     pub revision: u64,
     pub ground: Arc<Vec<[Vec3; 3]>>,
     pub records: Vec<GoCollisionRecord>,
+    /// One canonical GO per appended physical mesh, in its source-ID order.
+    pub support_guids: Arc<[u64]>,
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct GoCollisionKey {
@@ -108,6 +110,7 @@ pub(super) fn prepare_body_overlay(
 ) -> anyhow::Result<PreparedBodyOverlay> {
     let started = std::time::Instant::now();
     let mut geometry = base.geometry.clone();
+    let mut support_guids = Vec::new();
     for record in &dynamic.records {
         if let Some(shape) = &record.shape {
             geometry.meshes.push(menilla_movement::BodyMesh {
@@ -115,8 +118,10 @@ pub(super) fn prepare_body_overlay(
                 audience: menilla_movement::BodyAudience::M2,
                 shape: shape.clone(),
             });
+            support_guids.push(record.key.guid);
         }
     }
+    dynamic.support_guids = support_guids.into();
     let geometry_clone = started.elapsed();
     let started = std::time::Instant::now();
     let mut pins = Vec::new();

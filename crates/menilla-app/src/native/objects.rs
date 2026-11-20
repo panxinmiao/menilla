@@ -1,11 +1,11 @@
 //! Render publication at the source object's synchronous notify place.
-use crate::client::{BodyMotionWorld, ClientCatalogs, ClientHost, WorldHost, control};
+use crate::client::{control, BodyMotionWorld, ClientCatalogs, ClientHost, WorldHost};
 use anyhow::{Context, Result};
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord, ObjectWorld};
 use menilla_world::{
-    WorldView,
     presentation::actors::{ActorChange, ActorInput},
     ui::StockUi,
+    WorldView,
 };
 use myth::prelude::Engine;
 #[path = "objects/retiring.rs"]
@@ -101,6 +101,108 @@ pub(super) struct Presentation<'a> {
     pub world_load: &'a mut Option<menilla_world::loading::ClientWorldLoad>,
     pub virtual_seconds: f64,
 }
+
+struct DeckContacts<'a> {
+    engine: &'a Engine,
+    world: &'a WorldView,
+}
+
+impl Presentation<'_> {
+    fn replace_world(
+        &mut self,
+        destination: &control::WorldDestination,
+        deck: Option<control::CarriedWorldport>,
+        farclip: f32,
+    ) -> Result<()> {
+        let directory = self
+            .maps
+            .directory(destination.map_id)
+            .with_context(|| format!("unknown destination map {}", destination.map_id))?;
+        crate::client::transfer_trace::event(
+            "SCENE_BEGIN",
+            format_args!(
+                "map={} position={:?} carried={} replacing={}",
+                destination.map_id,
+                destination.position,
+                deck.is_some(),
+                self.world.is_some(),
+            ),
+        );
+        self.hard_landings.clear();
+        self.packet_audio.clear();
+        self.audio.source_zone_hold();
+        self.zone_audio.world_loaded(destination.map_id);
+        self.loading = true;
+        self.world_load.take();
+        self.retiring.clear();
+        let mut retired_queries = self.retiring.take_retired_query_data();
+        retired_queries.extend(
+            self.motion
+                .take()
+                .map(BodyMotionWorld::into_retired_query_data),
+        );
+        self.death_loot.clear();
+        if let Some(mut world) = self.world.take() {
+            world.retire_body_query_data(retired_queries);
+            world.unload(self.engine);
+        }
+        self.engine.scene_manager.set_active(self.empty_scene);
+        let options = menilla_world::ViewOptions {
+            data: self.data.to_path_buf(),
+            map: directory.to_owned(),
+            anchor_wow: deck.map_or(destination.position, |deck| deck.scene_origin),
+            ..Default::default()
+        };
+        let (mut world, load) = if let Some(deck) = deck {
+            self.transports.enter_on_deck(destination, deck);
+            let world = WorldView::prepare_client_scene(
+                self.engine,
+                options,
+                self.virtual_seconds,
+                farclip,
+            )?;
+            (world, None)
+        } else {
+            self.transports.enter_map(Some(destination.map_id));
+            let (world, load) = WorldView::begin_client_load_at_with_farclip(
+                self.engine,
+                options,
+                self.virtual_seconds,
+                farclip,
+            )?;
+            (world, Some(load))
+        };
+        if let Err(error) = world.enable_client_actor_preparation() {
+            world.unload(self.engine);
+            self.engine.scene_manager.set_active(self.empty_scene);
+            return Err(error.context("destination actor preparation"));
+        }
+        world.begin_client_actor_frame();
+        *self.world = Some(world);
+        *self.world_load = load;
+        crate::client::transfer_trace::event(
+            "SCENE_CREATED",
+            format_args!(
+                "map={} position={:?} active_scene={:?}",
+                destination.map_id,
+                destination.position,
+                self.engine.scene_manager.active_handle(),
+            ),
+        );
+        Ok(())
+    }
+}
+
+impl control::DeckContacts for DeckContacts<'_> {
+    fn supporting_transport(&self, support: u64) -> Option<u64> {
+        self.world.client_transport_for_support(support)
+    }
+    fn transport_contains(&self, guid: u64, position_wow: [f32; 3]) -> bool {
+        self.world
+            .client_transport_contains(self.engine, guid, position_wow)
+    }
+}
+
 impl WorldHost for Presentation<'_> {
     fn transport_frame(
         &mut self,
@@ -110,14 +212,29 @@ impl WorldHost for Presentation<'_> {
     ) -> Result<()> {
         if let Some(world) = self.world.as_mut() {
             let resident_deck =
-                self.transports.frame(objects, ship_path, now, |guid, pose, rotation| {
-                    world.update_client_transport_pose(self.engine, guid, pose.position, rotation)
-                })?;
+                self.transports
+                    .frame(objects, ship_path, now, |guid, pose, rotation| {
+                        world.update_client_transport_pose(
+                            self.engine,
+                            guid,
+                            pose.position,
+                            rotation,
+                        )
+                    })?;
+            if let Some(focus) = self.transports.take_arrival_focus(objects)? {
+                *self.world_load = Some(world.start_client_load(self.engine, focus)?);
+                self.loading = true;
+                crate::client::transfer_trace::event(
+                    "TRANSPORT_DESTINATION_FOCUS",
+                    format_args!("position={focus:?}"),
+                );
+            }
             if resident_deck
                 && !self.loading
-                && self.motion.as_ref().is_some_and(|motion| {
-                    motion.revision() != world.client_collision_revision()
-                })
+                && self
+                    .motion
+                    .as_ref()
+                    .is_some_and(|motion| motion.revision() != world.client_collision_revision())
             {
                 refresh_motion_world(self.engine, world, self.motion, self.catalogs)?;
             }
@@ -147,8 +264,14 @@ impl WorldHost for Presentation<'_> {
         delta: std::time::Duration,
     ) {
         if let Some(world) = self.world.as_mut() {
-            self.retiring
-                .frame(self.engine, world, objects, now, delta, self.motion.as_ref());
+            self.retiring.frame(
+                self.engine,
+                world,
+                objects,
+                now,
+                delta,
+                self.motion.as_ref(),
+            );
             // All source advances used the newly installed queries above.
             // Only the detached immutable data leaves in this one frame batch.
             let retired_queries = self.retiring.take_retired_query_data();
@@ -220,96 +343,48 @@ impl WorldHost for Presentation<'_> {
         if objects.mover() != Some(guid) {
             return None;
         }
-        self.motion.as_ref()?.caster_outdoors(guid, objects.object(guid)?)
+        self.motion
+            .as_ref()?
+            .caster_outdoors(guid, objects.object(guid)?)
     }
-    fn validate_worldport(&self, destination: &control::WorldDestination) -> Result<()> {
-        if let Some(entry) = destination.transport_entry {
-            anyhow::bail!(
-                "cross-map transport {entry} to map {} needs a retained deck",
-                destination.map_id
-            );
-        }
-        Ok(())
+    fn resolve_carried_worldport(
+        &self,
+        destination: &control::WorldDestination,
+        objects: &ObjectWorld,
+        ridden: Option<(u64, u64)>,
+    ) -> Result<Option<control::CarriedWorldport>> {
+        anyhow::ensure!(
+            destination.position.iter().all(|value| value.is_finite())
+                && destination.orientation.is_finite()
+                && self.maps.directory(destination.map_id).is_some(),
+            "invalid carried worldport destination"
+        );
+        self.transports
+            .retained_worldport(destination, objects, ridden)
+            .map(Some)
+            .with_context(|| format!("no eligible ridden transport to map {}", destination.map_id))
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
         self.world_loaded_with_farclip(destination, 350.);
     }
     fn world_loaded_with_farclip(&mut self, destination: &control::WorldDestination, farclip: f32) {
-        crate::client::transfer_trace::event(
-            "SCENE_BEGIN",
-            format_args!(
-                "map={} position={:?} replacing={}",
-                destination.map_id,
-                destination.position,
-                self.world.is_some()
-            ),
-        );
-        self.hard_landings.clear();
-        self.packet_audio.clear();
-        self.audio.source_zone_hold();
-        self.zone_audio.world_loaded(destination.map_id);
-        self.transports.enter_map(Some(destination.map_id));
-        self.loading = true;
-        // The map cut is the source creation point: later notifications in
-        // this pump must bind to real entities in the destination scene.
-        self.world_load.take();
-        self.retiring.clear();
-        if let Some(world) = self.world.as_mut() {
-            world.retire_body_query_data(self.retiring.take_retired_query_data());
-        } else {
-            drop(self.retiring.take_retired_query_data());
+        if let Err(error) = self.replace_world(destination, None, farclip) {
+            self.errors.push(format!(
+                "destination scene map={} position={:?}: {error:#}",
+                destination.map_id, destination.position
+            ));
         }
-        self.death_loot.clear();
-        if let Some(world) = self.world.take() {
-            world.unload(self.engine);
-        }
-        self.engine.scene_manager.set_active(self.empty_scene);
-        let result = self
-            .maps
-            .directory(destination.map_id)
-            .ok_or_else(|| anyhow::anyhow!("unknown destination map {}", destination.map_id))
-            .and_then(|directory| {
-                WorldView::begin_client_load_at_with_farclip(
-                    self.engine,
-                    menilla_world::ViewOptions {
-                        data: self.data.to_path_buf(),
-                        map: directory.to_owned(),
-                        anchor_wow: destination.position,
-                        ..Default::default()
-                    },
-                    self.virtual_seconds,
-                    farclip,
-                )
-            });
-        match result {
-            Ok((mut world, load)) => {
-                if let Err(error) = world.enable_client_actor_preparation() {
-                    world.unload(self.engine);
-                    self.errors
-                        .push(format!("destination actor preparation: {error:#}"));
-                    return;
-                }
-                world.begin_client_actor_frame();
-                *self.world = Some(world);
-                *self.world_load = Some(load);
-                crate::client::transfer_trace::event(
-                    "SCENE_CREATED",
-                    format_args!(
-                        "map={} position={:?} active_scene={:?}",
-                        destination.map_id,
-                        destination.position,
-                        self.engine.scene_manager.active_handle()
-                    ),
-                );
-            }
-            Err(error) => {
-                self.engine.scene_manager.set_active(self.empty_scene);
-                self.errors.push(format!(
-                    "destination scene map={} position={:?}: {error:#}",
-                    destination.map_id, destination.position
-                ));
-            }
-        }
+    }
+    fn world_loaded_on_transport(
+        &mut self,
+        destination: &control::WorldDestination,
+        deck: control::CarriedWorldport,
+        record: &ObjectRecord,
+        farclip: f32,
+    ) -> Result<()> {
+        self.replace_world(destination, Some(deck), farclip)?;
+        let world = self.world.as_mut().context("missing destination shell")?;
+        publish(world, self.engine, deck.guid, record, ActorChange::Create)
     }
     fn cached_item_template(&mut self, entry: u32, info: &benilla_protocol::ItemInfo) {
         if let Some(world) = self.world.as_mut() {
@@ -318,7 +393,7 @@ impl WorldHost for Presentation<'_> {
     }
     fn control_frame(
         &mut self,
-        objects: &mut menilla_session::world::ObjectWorld,
+        objects: &mut ObjectWorld,
         commands: &crossbeam_channel::Sender<menilla_session::ClientCommand>,
     ) -> control::ControlOutput {
         let far_sight = objects
@@ -327,16 +402,36 @@ impl WorldHost for Presentation<'_> {
             .and_then(|r| r.fields.player_farsight())
             .is_some_and(|g| g != 0);
         let load = self.world.as_ref().map(load_facts);
+        let contacts = self
+            .world
+            .as_ref()
+            .filter(|world| {
+                !self.loading
+                    && self.motion.as_ref().is_some_and(|motion| {
+                        motion.revision() == world.client_collision_revision()
+                    })
+            })
+            .map(|world| DeckContacts {
+                engine: self.engine,
+                world,
+            });
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let control_started = std::time::Instant::now();
-        let out = self.controller.borrow_mut().frame(
+        let out = self.controller.borrow_mut().frame_with_deck_contacts(
             objects,
-            if self.loading { None } else { self.motion.as_ref() },
+            if self.loading {
+                None
+            } else {
+                self.motion.as_ref()
+            },
             commands,
             self.clock,
             self.mouse,
             far_sight,
             load,
+            contacts
+                .as_ref()
+                .map(|contacts| contacts as &dyn control::DeckContacts),
         );
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {

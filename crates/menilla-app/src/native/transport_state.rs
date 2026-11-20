@@ -1,9 +1,10 @@
 //! Native owner for the live deck rung after packet ingress and before motion.
-use super::transport::{TransportCatalog, TransportDrive, pose_on_map};
+use super::transport::{pose_on_map, TransportCatalog, TransportDrive};
+use crate::client::control::{CarriedWorldport, WorldDestination};
 use benilla_formats::Chain;
 use benilla_protocol::{EntityKind, ObjectFields, SessionEvent};
-use menilla_session::world::{ObjectWorld, motion::ObjectPose};
-use myth::math::Quat;
+use menilla_session::world::{motion::ObjectPose, ObjectWorld};
+use myth::math::{Quat, Vec3};
 use std::{collections::BTreeMap, time::Instant};
 
 enum Deck {
@@ -14,7 +15,7 @@ enum Deck {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use benilla_protocol::{TransportClock, TransportPose, messages::ObjectType, wire::Vector3d};
+    use benilla_protocol::{messages::ObjectType, wire::Vector3d, TransportClock, TransportPose};
     use std::{path::PathBuf, time::Duration};
 
     #[test]
@@ -81,15 +82,13 @@ mod tests {
         for (clock, z) in [(0, 300.), (lowest.time_ms, 238.756)] {
             let now = at + Duration::from_millis(u64::from(clock));
             let mut projected = None;
-            assert!(
-                transports
-                    .frame(&mut objects, &ship_path, now, |guid, pose, _| {
-                        assert_eq!(guid, 9);
-                        projected = Some(pose);
-                        Ok(true)
-                    })
-                    .unwrap()
-            );
+            assert!(transports
+                .frame(&mut objects, &ship_path, now, |guid, pose, _| {
+                    assert_eq!(guid, 9);
+                    projected = Some(pose);
+                    Ok(true)
+                })
+                .unwrap());
             objects.advance_motion(now, Duration::ZERO, None);
             let deck = objects.object(9).unwrap().pose().unwrap();
             assert_eq!(Some(deck), projected);
@@ -109,13 +108,11 @@ mod tests {
             .apply_at(&SessionEvent::ObjectDestroyed(9), at, None)
             .unwrap();
         transports.destroyed(9);
-        assert!(
-            !transports
-                .frame(&mut objects, &ship_path, at, |_, _, _| {
-                    panic!("destroyed deck must not be projected")
-                })
-                .unwrap()
-        );
+        assert!(!transports
+            .frame(&mut objects, &ship_path, at, |_, _, _| {
+                panic!("destroyed deck must not be projected")
+            })
+            .unwrap());
     }
 }
 
@@ -123,6 +120,13 @@ pub(super) struct Transports {
     catalog: TransportCatalog,
     map: Option<u32>,
     decks: BTreeMap<u64, Deck>,
+    arrival: Option<TransportArrival>,
+}
+
+struct TransportArrival {
+    guid: u64,
+    allocation: u64,
+    local_pos: [f32; 3],
 }
 
 impl Transports {
@@ -131,12 +135,98 @@ impl Transports {
             catalog: TransportCatalog::load(chain),
             map: None,
             decks: BTreeMap::new(),
+            arrival: None,
         }
     }
 
     pub(super) fn enter_map(&mut self, map: Option<u32>) {
         self.map = map;
         self.decks.clear();
+        self.arrival = None;
+    }
+
+    pub(super) fn retained_worldport(
+        &self,
+        destination: &WorldDestination,
+        objects: &ObjectWorld,
+        ridden: Option<(u64, u64)>,
+    ) -> Option<CarriedWorldport> {
+        let (guid, allocation) = ridden?;
+        let Deck::Ship(Some(ship)) = self.decks.get(&guid)? else {
+            return None;
+        };
+        let object = objects.object(guid)?;
+        if object.allocation != allocation
+            || object.motion.anchor().is_none()
+            || !ship.touches_map(destination.map_id)
+        {
+            return None;
+        }
+        let (deck_pose, rotation) = objects.armed_transport_frame(guid)?;
+        let scene_origin = self.catalog.ship_scene_origin(ship, destination.map_id)?;
+        Some(CarriedWorldport {
+            guid,
+            allocation,
+            deck_pose,
+            rotation: rotation.to_array(),
+            scene_origin,
+        })
+    }
+
+    pub(super) fn enter_on_deck(&mut self, destination: &WorldDestination, deck: CarriedWorldport) {
+        self.map = Some(destination.map_id);
+        self.decks.retain(|&guid, _| guid == deck.guid);
+        self.arrival = Some(TransportArrival {
+            guid: deck.guid,
+            allocation: deck.allocation,
+            local_pos: destination.position,
+        });
+    }
+
+    pub(super) fn ridden_route(
+        &self,
+        objects: &ObjectWorld,
+        ridden: Option<(u64, u64)>,
+        entry: u32,
+    ) -> Option<u32> {
+        let (guid, allocation) = ridden?;
+        let record = objects.object(guid)?;
+        if record.allocation != allocation || record.fields.object_entry() != Some(entry) {
+            return None;
+        }
+        let Deck::Ship(Some(ship)) = self.decks.get(&guid)? else {
+            return None;
+        };
+        ship.taxi_path_id()
+    }
+
+    pub(super) fn arrival_pending(&self) -> bool {
+        self.arrival.is_some()
+    }
+
+    pub(super) fn take_arrival_focus(
+        &mut self,
+        objects: &ObjectWorld,
+    ) -> anyhow::Result<Option<[f32; 3]>> {
+        let Some(arrival) = &self.arrival else {
+            return Ok(None);
+        };
+        anyhow::ensure!(
+            objects
+                .object(arrival.guid)
+                .is_some_and(|r| r.allocation == arrival.allocation),
+            "retained transport disappeared before its destination sample"
+        );
+        // ObjectWorld excludes the old pose even after a new create, until the
+        // timetable actually publishes a sample belonging to this map.
+        let Some((deck, rotation)) = objects.armed_transport_frame(arrival.guid) else {
+            return Ok(None);
+        };
+        let focus = (Vec3::from_array(deck.position)
+            + rotation * Vec3::from_array(arrival.local_pos))
+        .to_array();
+        self.arrival = None;
+        Ok(Some(focus))
     }
 
     pub(super) fn destroyed(&mut self, guid: u64) {
@@ -156,6 +246,15 @@ impl Transports {
         else {
             return;
         };
+        if self
+            .arrival
+            .as_ref()
+            .is_some_and(|arrival| arrival.guid == *guid)
+        {
+            // The canonical object checks the refresh; its original ship drive
+            // stays attached to the retained allocation throughout the cut.
+            return;
+        }
         match fields.gameobject_type_id() {
             11 => {
                 // A held create keeps its canonical clock, but the lift's
@@ -224,6 +323,9 @@ impl Transports {
                 }
             } else {
                 objects.arm_transport(guid);
+                if let Some((pose, rotation)) = objects.armed_transport_frame(guid) {
+                    resident_deck |= project(guid, pose, rotation.to_array())?;
+                }
             }
         }
         Ok(resident_deck)

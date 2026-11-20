@@ -169,14 +169,36 @@ impl ObjectWorld {
     /// the session's self guid and real movement clock resource. The earlier
     /// Sweep leg must run before this call while the old descriptors are live.
     pub fn world_load(&mut self) -> Vec<ObjectNotice> {
+        self.world_load_except(None)
+    }
+    /// Keep the live allocation selected by the ridden ship's timetable owner.
+    /// Its pose survives for the explicit transfer seat, but the ordinary ride
+    /// frame needs a new clock and a destination-map sample before it can resume.
+    /// Invalid identity or an unarmed or unanchored ship leaves the world alone.
+    pub fn world_load_retaining_transport(
+        &mut self,
+        guid: u64,
+        allocation: u64,
+    ) -> Option<Vec<ObjectNotice>> {
+        self.armed_transport_frame(guid)?;
+        let record = self
+            .live
+            .get_mut(&guid)
+            .filter(|record| record.allocation == allocation)
+            .filter(|record| record.fields.gameobject_type_id() == 15)?;
+        record.motion.clear_transport_anchor_for_worldport()?;
+        Some(self.world_load_except(Some(guid)))
+    }
+    fn world_load_except(&mut self, retained: Option<u64>) -> Vec<ObjectNotice> {
         let mut objects: Vec<_> = self
             .live
             .iter()
             .chain(self.released.iter())
             .map(|(&g, r)| (r.listed, g))
+            .filter(|(_, g)| Some(*g) != retained)
             .collect();
         objects.sort_unstable();
-        self.live.clear();
+        self.live.retain(|guid, _| Some(*guid) == retained);
         self.released.clear();
         self.reuse.clear();
         self.pass = UpdatePass::default();

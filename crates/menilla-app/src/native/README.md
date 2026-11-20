@@ -61,19 +61,25 @@ readiness. First consumers reuse those prepared caches and append the current
 game-object overlay through the ordinary query path.
 
 `SMSG_NEW_WORLD` posts a load for the next tick. Leave listeners still read the
-old player before the Objects leg clears it. Map readiness releases the worldport
-ACK before the server's next self-create. The FrameXML VM survives this transfer.
-Cross-map transport entry stops before the old world is torn down. That path
-still needs the retained deck, its destination-map pose, and the corresponding
-worldport acknowledgement.
+old player before the Objects leg clears it, and the FrameXML VM survives the
+transfer. An ordinary worldport releases its ACK after map readiness. A carried
+worldport retains only the live ridden ship whose timetable touches the new map
+and ACKs before the destination Create. The new scene already accepts object
+notices, while terrain demand waits for that ship's fresh clock to sample the
+destination map. The resulting rider position, composed through the real deck,
+sets the initial terrain focus. The loading cover stays up through readiness.
+An unresolved deck stops the cut before the old world is torn down.
 
 Same-map transport GameObjects use the source arrival stamp and cycle progress.
 Type 11 reads TransportAnimation and its create-block lift seed. Type 15 reads
 TaxiPathNode and arms once the existing GameObject template query supplies the
 path tuple. The post-ingress deck pass publishes the canonical pose, model
-orientation, and current collision before rider composition and input. A ship
-on a leg belonging to another map keeps its last world pose. The timetable does not decide local
-boarding, carrier animation, or cross-map route screens.
+orientation, and current collision before rider composition and input. Ground
+contact on an armed deck boards it. The rider stays attached in the air and
+while its feet remain in the authored ship convex volume or lift bounds.
+Swimming and landing outside detach it. Movement samples and wire tails use the
+same deck frame. A matching transfer announcement displays the source route
+while the destination loads.
 
 AreaTrigger.dbc entry checks follow the controlled input commit. The live
 movement heartbeat precedes CMSG_AREATRIGGER; dungeon admission and any resulting
@@ -123,7 +129,8 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-cinematics, portraits, deck boarding and cross-map transport, saved cameras and full mouse modes
+cinematics, portraits, carrier animations, grounded deck spline correction,
+ship-initiated route screens, saved cameras and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.

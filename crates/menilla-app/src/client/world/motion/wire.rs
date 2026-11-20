@@ -644,7 +644,9 @@ fn facing_set_passes(state: &WireState, pose: &WirePose, facing: f32, swimming: 
 /// Sends one flag-less `MSG_MOVE_STOP` when the controller stops driving the avatar (free-fly),
 /// as nothing else would clear the flags observers extrapolate from; a no-op once stopped.
 pub fn park_mover(sender: &Sender<ClientCommand>, state: &mut WireState, pose: WirePose) {
-    if state.move_flags == 0 {
+    // A flagless STOP disembarks a rider on the server. Keep the seat during
+    // a carried worldport or other unticked frame until movement can resume.
+    if state.move_flags == 0 || pose.transport.is_some() {
         return;
     }
     let facing = pose.yaw.rem_euclid(std::f32::consts::TAU);

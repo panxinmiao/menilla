@@ -3,7 +3,9 @@
 use anyhow::Result;
 use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
 use benilla_ui::script::BlendMode;
-use menilla_assets::ui::{Draw, FULL_UV, RenderData, TexturePixels};
+use menilla_assets::ui::{Draw, RenderData, TexturePixels, FULL_UV};
+
+mod route;
 
 pub(super) struct Cover {
     pub active: bool,
@@ -14,6 +16,10 @@ pub(super) struct Cover {
     art: Option<usize>,
     border: Option<usize>,
     fill: Option<usize>,
+    routes: Option<route::Tables>,
+    route_textures: Option<route::Textures>,
+    active_route: Option<route::ActiveRoute>,
+    route_attempted: bool,
     pub render: RenderData,
     textures: Vec<TexturePixels>,
     pointer_textures: std::collections::HashMap<String, usize>,
@@ -30,6 +36,10 @@ impl Cover {
             art: None,
             border: None,
             fill: None,
+            routes: None,
+            route_textures: None,
+            active_route: None,
+            route_attempted: false,
             render: RenderData::default(),
             textures: vec![TexturePixels {
                 wrap: false,
@@ -47,6 +57,38 @@ impl Cover {
             .ok();
         cover
     }
+
+    pub fn load_transport_routes(&mut self, chain: &mut Chain) {
+        self.routes = route::Tables::load(chain).ok();
+    }
+
+    /// Take the leaving leg for the matched, ridden transport's taxi path.
+    /// Call after raising the plain cover, which remains available on failure.
+    pub fn show_transport_route(&mut self, chain: &Chain, taxi_path_id: u32, from_map: u32) {
+        if !self.active || self.route_attempted {
+            return;
+        }
+        self.route_attempted = true;
+        let Some(geometry) = self
+            .routes
+            .as_ref()
+            .and_then(|routes| routes.leaving(taxi_path_id, from_map))
+        else {
+            return;
+        };
+        if self.route_textures.is_none() {
+            self.route_textures = route::Textures::load(chain, &mut self.textures).ok();
+        }
+        if let Some(textures) = self.route_textures {
+            self.active_route = Some(route::ActiveRoute { geometry, textures });
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn showing_transport_route(&self) -> bool {
+        self.active && self.active_route.is_some()
+    }
+
     pub fn append_pointer(
         &mut self,
         pictures: &menilla_world::ui::cursor::stock::StockCursor,
@@ -60,15 +102,8 @@ impl Cover {
         );
     }
     fn texture(&mut self, chain: &Chain, path: &str) -> Result<usize> {
-        let decoded = benilla_blp::decode(&chain.read(path)?)?;
-        let level = &decoded.mips[0];
         let index = self.textures.len();
-        self.textures.push(TexturePixels {
-            wrap: false,
-            width: level.width,
-            height: level.height,
-            rgba: level.rgba.clone(),
-        });
+        self.textures.push(read_texture(chain, path)?);
         Ok(index)
     }
     pub fn raise(
@@ -93,6 +128,8 @@ impl Cover {
     pub fn dismiss(&mut self) {
         self.active = false;
         self.art = None;
+        self.active_route = None;
+        self.route_attempted = false;
         self.presented = 0;
         self.ready_frames = 0;
     }
@@ -112,33 +149,48 @@ impl Cover {
         };
         let (x, y) = ((w - aw) * 0.5, (h - ah) * 0.5);
         let mut draws = vec![quad([0., 0., w, h], 0, size, false)];
-        if let Some(art) = self.art {
-            draws.push(quad([x, y, aw, ah], art, size, false));
-        }
-        if let Some(border) = self.border {
-            draws.push(quad(
-                [x + aw * 0.2, y + ah * 0.9, aw * 0.6, ah * 0.05],
-                border,
-                size,
-                true,
-            ));
-            if let Some(fill) = self.fill.filter(|_| self.displayed > 0.) {
+        if let Some(route) = &self.active_route {
+            route.append_draws(&mut draws, [x, y, aw, ah], size, self.displayed);
+        } else {
+            if let Some(art) = self.art {
+                draws.push(quad([x, y, aw, ah], art, size, false));
+            }
+            if let Some(border) = self.border {
                 draws.push(quad(
-                    [
-                        x + aw * 0.2375,
-                        y + ah * 0.9125,
-                        aw * 0.525 * self.displayed,
-                        ah * 0.025,
-                    ],
-                    fill,
+                    [x + aw * 0.2, y + ah * 0.9, aw * 0.6, ah * 0.05],
+                    border,
                     size,
                     true,
                 ));
+                if let Some(fill) = self.fill.filter(|_| self.displayed > 0.) {
+                    draws.push(quad(
+                        [
+                            x + aw * 0.2375,
+                            y + ah * 0.9125,
+                            aw * 0.525 * self.displayed,
+                            ah * 0.025,
+                        ],
+                        fill,
+                        size,
+                        true,
+                    ));
+                }
             }
         }
         self.render
             .publish_frame(&draws, &[], &self.textures, None, vec![]);
     }
+}
+
+fn read_texture(chain: &Chain, path: &str) -> Result<TexturePixels> {
+    let decoded = benilla_blp::decode(&chain.read(path)?)?;
+    let level = decoded.mips.into_iter().next().expect("BLP mip zero");
+    Ok(TexturePixels {
+        wrap: false,
+        width: level.width,
+        height: level.height,
+        rgba: level.rgba,
+    })
 }
 
 fn quad([x, y, w, h]: [f32; 4], texture: usize, size: (u32, u32), blend: bool) -> Draw {
@@ -156,5 +208,83 @@ fn quad([x, y, w, h]: [f32; 4], texture: usize, size: (u32, u32), blend: bool) -
         desaturated: false,
         clip: [0., 0., size.0 as f32, size.1 as f32],
         circle_rect: None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn installed_transport_cover_draws_stock_route_and_reveals_ribbon() {
+        let data = benilla_formats::wow_data_or_skip!();
+        let mut chain = Chain::open(&data).unwrap();
+        let maps = benilla_formats::load_map_catalog(&mut chain).unwrap();
+        let screens = benilla_formats::load_loading_screens(&mut chain).unwrap();
+        let mut cover = Cover::new(&chain);
+        cover.load_transport_routes(&mut chain);
+        let size = (1600, 900);
+
+        cover.raise(&chain, &maps, &screens, Some(0));
+        cover.prepare(size, true);
+        let plain: Vec<_> = cover.render.draws.iter().map(|draw| draw.texture).collect();
+        cover.show_transport_route(&chain, 241, 30);
+        cover.prepare(size, true);
+        assert_eq!(
+            cover
+                .render
+                .draws
+                .iter()
+                .map(|draw| draw.texture)
+                .collect::<Vec<_>>(),
+            plain,
+            "a map the ship never leaves keeps the plain cover"
+        );
+        cover.dismiss();
+
+        cover.raise(&chain, &maps, &screens, Some(0));
+        let textures_before = cover.textures.len();
+        cover.show_transport_route(&chain, 241, 1);
+        cover.prepare(size, true);
+        let draws = &cover.render.draws;
+        assert_eq!(
+            draws.len(),
+            1 + 12 + 1 + 2,
+            "tiles, first ship, both markers"
+        );
+        assert_eq!(cover.textures.len(), textures_before + 13);
+        for (i, draw) in draws[1..13].iter().enumerate() {
+            assert_eq!(draw.texture, textures_before + i + 1);
+        }
+        assert!(draws[13..]
+            .iter()
+            .all(|draw| draw.texture == textures_before));
+        assert_eq!(draws[12].uv[2], [0.914_062_5, 0.609_375]);
+        assert!((draws[1].corners[0][0] - 200.).abs() < 0.01);
+        assert!((draws[12].corners[2][0] - 1400.).abs() < 0.01);
+        assert!((draws[12].corners[2][1] - 900.).abs() < 0.01);
+        let ratchet = draws[14].corners[0];
+        let booty_bay = draws[15].corners[0];
+        assert!(ratchet[0] < booty_bay[0] && ratchet[1] < booty_bay[1]);
+
+        cover.displayed = 0.5;
+        cover.prepare(size, true);
+        let half = cover.render.draws.len() - 15;
+        assert!(half > 1);
+        cover.displayed = 1.;
+        cover.prepare(size, true);
+        let full = cover.render.draws.len() - 15;
+        assert_eq!(half, full.div_ceil(2));
+
+        cover.dismiss();
+        cover.raise(&chain, &maps, &screens, Some(1));
+        cover.show_transport_route(&chain, 241, 0);
+        cover.prepare(size, true);
+        assert_eq!(
+            cover.textures.len(),
+            textures_before + 13 + usize::from(cover.art.is_some())
+        );
+        assert_eq!(cover.render.draws[1].texture, textures_before + 1);
+        assert!(cover.render.draws[14].corners[0][0] > cover.render.draws[15].corners[0][0]);
     }
 }

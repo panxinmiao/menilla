@@ -167,7 +167,7 @@ fn installed_actual_world_load_cut_keeps_text_and_level_receipts_in_fifo() {
         "the source-accepted input is not sanitized in the canonical registry"
     );
     session.shared.borrow_mut().cvars.set("farclip", "500");
-    session.load_world(destination, &mut probe, &mut frame);
+    session.load_world(destination, None, &mut probe, &mut frame).unwrap();
     assert_eq!(probe.0.len(), 1);
     assert_eq!(
         probe.1,

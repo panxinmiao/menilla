@@ -416,6 +416,417 @@ fn worldport(
     capture(client, engine, destination.label);
 }
 
+const SHIP: u64 = 0xF120_0000_0000_0001;
+const SHIP_ENTRY: u32 = 20808;
+const SHIP_DISPLAY: u32 = 3015;
+
+fn ship_create(sample: benilla_formats::TransportSample, progress: Option<u32>) -> SessionEvent {
+    let [x, y, z, w] = Quat::from_rotation_z(sample.heading).to_array();
+    SessionEvent::ObjectCreate {
+        guid: SHIP,
+        kind: benilla_protocol::EntityKind::GameObject,
+        display_id: Some(SHIP_DISPLAY),
+        position: sample.pos,
+        orientation: sample.heading,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: progress.map(|progress_ms| benilla_protocol::TransportClock {
+            progress_ms,
+            arrived: None,
+        }),
+        transport: None,
+        spline: None,
+        fields: benilla_protocol::ObjectFields::from_pairs(&[
+            (2, 0x21),
+            (3, SHIP_ENTRY),
+            (4, 1f32.to_bits()),
+            (8, SHIP_DISPLAY),
+            (9, 8),
+            (10, x.to_bits()),
+            (11, y.to_bits()),
+            (12, z.to_bits()),
+            (13, w.to_bits()),
+            (14, 1),
+            (21, 15),
+        ])
+        .into_created(benilla_protocol::messages::ObjectType::GameObject),
+    }
+}
+
+fn ship_passenger(display: u32, local: [f32; 3], facing: f32) -> SessionEvent {
+    let [x, y, z] = local;
+    SessionEvent::ObjectCreate {
+        guid: 0x42,
+        kind: benilla_protocol::EntityKind::Player,
+        display_id: Some(display),
+        position: local,
+        orientation: facing,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: Some(benilla_protocol::TransportPose {
+            guid: SHIP,
+            pos: benilla_protocol::wire::Vector3d { x, y, z },
+            orientation: facing,
+        }),
+        spline: None,
+        fields: benilla_protocol::ObjectFields::from_pairs(&[
+            (2, 0x19),
+            (4, 1f32.to_bits()),
+            (22, 100),
+            (28, 100),
+            (34, 1),
+            (36, 0x0101),
+            (131, display),
+            (132, display),
+            (194, 2 << 24),
+        ])
+        .into_created(benilla_protocol::messages::ObjectType::Player),
+    }
+}
+
+fn ship_seat(chain: &mut Chain) -> [f32; 3] {
+    let displays = benilla_formats::load_gameobject_catalog(chain).unwrap();
+    let model = displays.model_path(SHIP_DISPLAY).unwrap();
+    assert!(model.to_ascii_lowercase().ends_with("transportship.wmo"));
+    let ship = menilla_assets::scene::PreparedWmo::read_permissive(chain, model).unwrap();
+    let planes = ship.root.convex_volume();
+    assert!(!planes.is_empty());
+    // A point just above a broad, upward-facing physical face inside the MCVP
+    // hull keeps the self-create on the authored deck while gravity resumes.
+    ship.physical
+        .indices
+        .chunks_exact(3)
+        .filter_map(|face| {
+            let vertex = |i: usize| Vec3::from_array(ship.physical.positions[face[i] as usize]);
+            let (a, b, c) = (vertex(0), vertex(1), vertex(2));
+            let normal = (b - a).cross(c - a);
+            let area = normal.length();
+            let seat = ((a + b + c) / 3. + Vec3::Z * 0.05).to_array();
+            (area > 1e-3
+                && normal.z >= area * 0.95
+                && seat[2] > 0.5
+                && benilla_formats::point_in_convex_volume(planes, seat))
+            .then_some((seat, area))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("a walkable ship face inside the installed hull")
+        .0
+}
+
+fn assert_waiting_for_ship_sample(client: &Client, allocation: u64, map: u32) {
+    assert!(client.transports.arrival_pending());
+    let objects = client.session.objects();
+    let ship = objects.object(SHIP).expect("the same deck remains indexed");
+    assert_eq!(ship.allocation, allocation);
+    assert!(ship.motion.transport_awaiting_pose());
+    assert!(ship.motion.anchor().is_none());
+    assert!(objects.armed_transport_frame(SHIP).is_none());
+    assert!(objects.object(0x42).is_none());
+    let world = client.world.as_ref().expect("destination scene shell");
+    assert_eq!(world.client_map_id(), map);
+    assert!(
+        client.loading.is_none(),
+        "terrain demand has no resolved focus"
+    );
+    assert!(!world.client_load_facts().focus_resident);
+    assert!(!world.client_presentable());
+    assert!(client.cover.active);
+    assert_eq!(client.cover.ready_frames, 0);
+}
+
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; channels only"]
+fn installed_native_ratchet_booty_bay_worldport_waits_for_fresh_deck_sample() {
+    use crate::client::world_input::pointer::tests::source_world_session;
+    use menilla_session::{world::motion::move_flags, ClientCommand};
+
+    const RATCHET_CLOCK: u32 = 70_000;
+    const BOOTY_BAY_CLOCK: u32 = 236_000;
+    const RELATIVE_FACING: f32 = 0.25;
+
+    std::env::set_var("WOW_NOSOUND", "1");
+    let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
+    let mut chain = Chain::open(&data).unwrap();
+    let taxi = benilla_formats::load_taxi_path_nodes(&mut chain).unwrap();
+    let route = benilla_formats::TransportTimetable::build(taxi.path(241).unwrap(), 30, 1).unwrap();
+    assert_eq!(route.period_ms, 350_818);
+    let ratchet = route.sample(RATCHET_CLOCK);
+    let booty_bay = route.sample(BOOTY_BAY_CLOCK);
+    assert_eq!((ratchet.map, booty_bay.map), (1, 0));
+    assert!(!ratchet.moving() && !booty_bay.moving());
+    let local = ship_seat(&mut chain);
+    let carried_position = |sample: benilla_formats::TransportSample| {
+        (Vec3::from_array(sample.pos)
+            + Quat::from_rotation_z(sample.heading) * Vec3::from_array(local))
+        .to_array()
+    };
+    let options = Options {
+        data: Some(data.clone()),
+        state: None,
+        host: None,
+        size: "512x384".into(),
+        fullscreen: false,
+        silent: true,
+        capture: None,
+        seconds: 1.,
+        check: 1.,
+    };
+    // Reuse the actual committed Enter/stock FrameXML seam. Both transfers
+    // below run through Client's real update and renderer submission loop.
+    let (session, harness) = source_world_session(data, (512, 384));
+    let display = session.catalogs.create.body_display(1, 0).unwrap();
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(512, 384, None)).unwrap();
+    let mut client = Client::with_session(&mut engine, &options, session).unwrap();
+    let mut elapsed = client.session.ui_frame().elapsed;
+    let send = |event| harness.events.send(event).unwrap();
+    send(SessionEvent::Worldport {
+        map_id: ratchet.map,
+        position: carried_position(ratchet),
+        orientation: ratchet.heading + RELATIVE_FACING,
+        needs_ack: false,
+    });
+    send(ship_create(ratchet, Some(RATCHET_CLOCK)));
+    send(ship_passenger(display, local, RELATIVE_FACING));
+    send(SessionEvent::ObjectUpdateEnd);
+
+    let mut queried = false;
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "Ratchet deck",
+        |client| {
+            for command in harness.commands.try_iter() {
+                if matches!(
+                    command,
+                    ClientCommand::GameObjectQuery {
+                        entry: SHIP_ENTRY,
+                        guid: SHIP
+                    }
+                ) {
+                    assert!(!std::mem::replace(&mut queried, true));
+                    let mut fields = [0; 24];
+                    fields[..3].copy_from_slice(&[241, 30, 1]);
+                    send(SessionEvent::GameObjectInfo {
+                        entry: SHIP_ENTRY,
+                        type_id: 15,
+                        display_id: SHIP_DISPLAY,
+                        name: "Ratchet and Booty Bay".into(),
+                        data: fields,
+                    });
+                }
+                assert!(!matches!(command, ClientCommand::WorldportAck));
+            }
+            queried
+                && client.session.arrived()
+                && !client.session.controller().borrow().settling()
+                && client.world.as_ref().is_some_and(|world| {
+                    world.client_presentable()
+                        && world.client_actor_root(SHIP).is_some()
+                        && world.client_actor_root(0x42).is_some()
+                })
+                && client
+                    .session
+                    .objects()
+                    .armed_transport_frame(SHIP)
+                    .is_some()
+        },
+    );
+    let (allocation, self_before) = {
+        let objects = client.session.objects();
+        let self_before = objects.object(0x42).unwrap();
+        assert_eq!(self_before.motion.rider().unwrap().transport_guid, SHIP);
+        (
+            objects.object(SHIP).unwrap().allocation,
+            self_before.allocation,
+        )
+    };
+    let source_scene = client.world.as_ref().unwrap().client_actor_scene_handle();
+    let source_pose = client.session.objects().object(0x42).unwrap().pose();
+    {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        ui.script
+            .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", true))
+            .unwrap();
+    }
+    assert!(client
+        .session
+        .controller()
+        .borrow()
+        .held(benilla_ui::script::HeldInput::MoveForward));
+    // The source binding may synchronously send before NEW_WORLD arrives.
+    harness.commands.try_iter().for_each(drop);
+    send(SessionEvent::TransferPending {
+        map_id: booty_bay.map,
+        transport_entry: Some(SHIP_ENTRY),
+        from_map: Some(ratchet.map),
+    });
+    send(SessionEvent::Worldport {
+        map_id: booty_bay.map,
+        position: local,
+        orientation: RELATIVE_FACING,
+        needs_ack: true,
+    });
+    step(&mut client, &mut engine, &mut elapsed);
+    assert!(client.cover.active);
+    assert!(client.cover.showing_transport_route());
+    assert_eq!(
+        client.session.objects().object(0x42).unwrap().allocation,
+        self_before
+    );
+    assert_eq!(
+        client.session.objects().object(0x42).unwrap().pose(),
+        source_pose
+    );
+    let outbound: Vec<_> = harness.commands.try_iter().collect();
+    assert!(
+        !outbound.iter().any(|command| matches!(
+            command,
+            ClientCommand::WorldportAck
+                | ClientCommand::Move {
+                    transport: None,
+                    ..
+                }
+        )),
+        "posted crossing sent {outbound:?}"
+    );
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_waiting_for_ship_sample(&client, allocation, booty_bay.map);
+    assert_ne!(
+        client.world.as_ref().unwrap().client_actor_scene_handle(),
+        source_scene
+    );
+    assert_eq!(
+        take_worldport_acks(&harness),
+        1,
+        "server insertion needs the early ACK"
+    );
+    {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        ui.script
+            .hosted(&mut ui.host, |s| s.execute_binding("MOVEFORWARD", false))
+            .unwrap();
+    }
+
+    // A same-GUID Create without the transport clock cannot enable sampling.
+    send(ship_create(ratchet, None));
+    send(SessionEvent::ObjectUpdateEnd);
+    for _ in 0..3 {
+        step(&mut client, &mut engine, &mut elapsed);
+        assert_waiting_for_ship_sample(&client, allocation, booty_bay.map);
+    }
+    assert_eq!(take_worldport_acks(&harness), 0);
+
+    // The world can recreate the rider before it refreshes the ship's clock.
+    send(ship_passenger(display, local, RELATIVE_FACING));
+    send(SessionEvent::ObjectUpdateEnd);
+    step(&mut client, &mut engine, &mut elapsed);
+    send(SessionEvent::UnitMove {
+        guid: 0x42,
+        position: carried_position(booty_bay),
+        orientation: booty_bay.heading + RELATIVE_FACING,
+        flags: move_flags::ON_TRANSPORT | move_flags::FORWARD,
+        pitch: 0.,
+        time: 100,
+        verb: benilla_protocol::RelayVerb::Pose,
+        fall_time: 0,
+        jump: None,
+        transport: Some(benilla_protocol::TransportPose {
+            guid: SHIP,
+            pos: benilla_protocol::wire::Vector3d {
+                x: local[0],
+                y: local[1],
+                z: local[2],
+            },
+            orientation: RELATIVE_FACING,
+        }),
+    });
+    step(&mut client, &mut engine, &mut elapsed);
+    assert!(client.transports.arrival_pending());
+    assert!(client.loading.is_none());
+    assert!(client.cover.active);
+    assert!(!harness.commands.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::WorldportAck
+            | ClientCommand::Move {
+                transport: None,
+                ..
+            }
+    )));
+
+    send(ship_create(booty_bay, Some(BOOTY_BAY_CLOCK)));
+    send(SessionEvent::ObjectUpdateEnd);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert!(!client.transports.arrival_pending());
+    assert!(
+        client.loading.is_some(),
+        "the destination sample starts actual terrain loading"
+    );
+    assert!(client.cover.active);
+    assert_eq!(client.cover.ready_frames, 0);
+    {
+        let objects = client.session.objects();
+        let ship = objects.object(SHIP).unwrap();
+        assert_eq!(ship.allocation, allocation);
+        assert!(!ship.motion.transport_awaiting_pose());
+        assert_eq!(ship.motion.anchor().unwrap().progress_ms, BOOTY_BAY_CLOCK);
+        assert_eq!(ship.pose().unwrap().position, booty_bay.pos);
+        assert!(objects.object(0x42).unwrap().allocation > self_before);
+    }
+
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "Booty Bay deck",
+        |client| {
+            client.session.arrived()
+                && client.loading.is_none()
+                && !client.cover.active
+                && client.world.as_ref().is_some_and(|world| {
+                    world.client_map_id() == booty_bay.map
+                        && world.client_actor_root(SHIP).is_some()
+                        && world.client_actor_root(0x42).is_some()
+                })
+        },
+    );
+    step(&mut client, &mut engine, &mut elapsed);
+    bound_body(&client, &engine);
+    {
+        let objects = client.session.objects();
+        let myself = objects.object(0x42).unwrap();
+        let ship = objects.object(SHIP).unwrap();
+        let pose = myself.pose().unwrap();
+        assert!(myself.allocation > self_before);
+        assert_eq!(ship.allocation, allocation);
+        assert_eq!(myself.motion.rider().unwrap().transport_guid, SHIP);
+        let expected = carried_position(booty_bay);
+        assert!(Vec3::from_array(pose.position).distance(Vec3::from_array(expected)) < 1.);
+        let world = client.world.as_ref().unwrap();
+        assert!(world.client_transport_contains(&engine, SHIP, pose.position));
+        let (x, y) = benilla_formats::world_to_tile(expected[0], expected[1]);
+        assert_eq!(
+            world.client_load_facts().focus_tile,
+            Some((x as i32, y as i32))
+        );
+    }
+    let mut rider_reported = false;
+    for command in harness.commands.try_iter() {
+        assert!(!matches!(command, ClientCommand::WorldportAck));
+        rider_reported |= matches!(command, ClientCommand::Move { flags, transport: Some(ride), .. }
+            if flags & move_flags::ON_TRANSPORT != 0 && ride.guid == SHIP);
+    }
+    assert!(
+        rider_reported,
+        "resumed movement uses the retained ship's wire tail"
+    );
+    capture(&client, &mut engine, "transport-booty-bay");
+}
+
 pub(super) fn exercise(
     client: &mut Client,
     engine: &mut Engine,

@@ -94,6 +94,24 @@ pub trait WorldHost {
     ) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Resolve the exact ridden deck before clearing source objects.
+    fn resolve_carried_worldport(
+        &self,
+        _destination: &motion::control::WorldDestination,
+        _objects: &ObjectWorld,
+        _ridden: Option<(u64, u64)>,
+    ) -> anyhow::Result<Option<motion::control::CarriedWorldport>> {
+        Ok(None)
+    }
+    fn world_loaded_on_transport(
+        &mut self,
+        _destination: &motion::control::WorldDestination,
+        _deck: motion::control::CarriedWorldport,
+        _record: &menilla_session::world::ObjectRecord,
+        _farclip: f32,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Objects were destroyed and the next map manager was seated.
     fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
     /// Read at the exact map-cut notification from the canonical live CVar

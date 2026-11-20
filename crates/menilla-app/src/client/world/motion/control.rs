@@ -46,6 +46,11 @@ pub struct WorldLoadFacts {
     pub presentable: bool,
     pub counters: [usize; 6],
 }
+/// Deck queries share the publication that supplied the mover's collider IDs.
+pub(crate) trait DeckContacts {
+    fn supporting_transport(&self, support: u64) -> Option<u64>;
+    fn transport_contains(&self, guid: u64, position_wow: [f32; 3]) -> bool;
+}
 #[derive(Clone, Copy, Debug)]
 pub struct WorldDestination {
     pub map_id: u32,
@@ -53,6 +58,16 @@ pub struct WorldDestination {
     pub orientation: f32,
     pub needs_ack: bool,
     pub transport_entry: Option<u32>,
+}
+
+/// The live departure deck, verified against the route before the map cut.
+#[derive(Clone, Copy, Debug)]
+pub struct CarriedWorldport {
+    pub guid: u64,
+    pub allocation: u64,
+    pub deck_pose: ObjectPose,
+    pub rotation: [f32; 4],
+    pub scene_origin: [f32; 3],
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum ControlEffect {
@@ -122,7 +137,7 @@ impl Inputs {
 #[derive(Default)]
 struct Inbox {
     controls: Vec<(u64, bool)>,
-    ports: Vec<WorldDestination>,
+    ports: Vec<(WorldDestination, Option<CarriedWorldport>)>,
     teleports: Vec<(u64, u32, [f32; 3], f32)>,
     moves: Vec<SessionEvent>,
     modes: Vec<ModeAck>,
@@ -136,6 +151,10 @@ struct DeckFrame {
     rotation: Quat,
 }
 impl DeckFrame {
+    fn armed(objects: &ObjectWorld, guid: u64) -> Option<Self> {
+        let (pose, rotation) = objects.armed_transport_frame(guid)?;
+        Some(Self { pose, rotation })
+    }
     fn world_position(self, local: [f32; 3]) -> [f32; 3] {
         (WowVec3::from_array(self.pose.position) + self.rotation * WowVec3::from_array(local))
             .to_array()
@@ -579,7 +598,20 @@ impl SelfController {
     /// Called only by the actual worldport executor after its Objects leg, not
     /// by the raw SMSG_NEW_WORLD packet that merely posts next tick's timer.
     pub fn world_loaded(&mut self, destination: WorldDestination) {
-        self.inbox.ports.push(destination);
+        self.inbox.ports.push((destination, None));
+    }
+    pub(crate) fn carried_world_loaded(
+        &mut self,
+        destination: WorldDestination,
+        deck: CarriedWorldport,
+    ) {
+        self.inbox.ports.push((destination, Some(deck)));
+    }
+    pub(crate) fn ridden_transport(&self) -> Option<(u64, u64)> {
+        if self.foreign.is_some() || self.control_lost {
+            return None;
+        }
+        Some((self.ride?.transport_guid, self.ride_allocation?))
     }
     pub fn object_notice(&mut self, notice: &ObjectNotice) -> ControlOutput {
         match notice {
@@ -619,7 +651,7 @@ impl SelfController {
             return None;
         }
         // The same GUID can be assigned to a fresh allocation after the old
-        // deck deactivates. Only an authoritative new seat may anchor to it.
+        // deck deactivates. A stale seat cannot follow that replacement.
         let allocation = objects.object(guid).and_then(|deck| {
             (deck.fields.object_type() == Some(benilla_protocol::messages::ObjectType::GameObject)
                 && deck.fields.gameobject_flags() & 8 != 0)
@@ -630,8 +662,72 @@ impl SelfController {
             return None;
         }
         self.ride_allocation = allocation;
-        let (pose, rotation) = objects.armed_transport_frame(guid)?;
-        Some(DeckFrame { pose, rotation })
+        DeckFrame::armed(objects, guid)
+    }
+    fn board_transport(&mut self, objects: &ObjectWorld, guid: u64, pose: ObjectPose) -> bool {
+        let Some((deck, record)) = DeckFrame::armed(objects, guid).zip(objects.object(guid)) else {
+            return false;
+        };
+        let mut ride = TransportRider {
+            transport_guid: guid,
+            local_pos: [0.; 3],
+            local_orientation: 0.,
+        };
+        deck.snapshot(&mut ride, pose);
+        self.ride = Some(ride);
+        self.ride_allocation = Some(record.allocation);
+        self.ride_yaw = Some(deck.pose.orientation);
+        true
+    }
+    fn update_transport_attachment(
+        &mut self,
+        objects: &ObjectWorld,
+        contacts: Option<&dyn DeckContacts>,
+        deck: Option<DeckFrame>,
+        carried_pose: ObjectPose,
+        pose: ObjectPose,
+        outcome: &mover::Outcome,
+        swimming: bool,
+    ) {
+        if swimming {
+            self.set_ride(None);
+            return;
+        }
+        if outcome.held {
+            return;
+        }
+        // Pinned player/ride.rs: established ground may board or deboard.
+        // Airborne moves keep the seat even beyond the volume until landing.
+        if let Some(contacts) = contacts.filter(|_| outcome.grounded && !outcome.gated) {
+            match outcome
+                .ground
+                .and_then(|id| contacts.supporting_transport(id))
+            {
+                Some(guid)
+                    if deck.is_some() && self.ride.is_some_and(|r| r.transport_guid == guid) => {}
+                Some(guid) if self.board_transport(objects, guid, pose) => return,
+                _ => {
+                    if let Some(ride) = self.ride {
+                        let aboard = if deck.is_some() {
+                            contacts.transport_contains(ride.transport_guid, pose.position)
+                        } else {
+                            // An unarmed transport still indexed as the exact
+                            // deck allocation holds its server-declared seat.
+                            self.ride_allocation.is_some()
+                        };
+                        if !aboard {
+                            self.set_ride(None);
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+        if pose.position != carried_pose.position || pose.orientation != carried_pose.orientation {
+            if let (Some(deck), Some(ride)) = (deck, self.ride.as_mut()) {
+                deck.snapshot(ride, pose);
+            }
+        }
     }
     fn pitch_bits(&self) -> u32 {
         match self.swim.pitch_keys {
@@ -812,6 +908,20 @@ impl SelfController {
         far_sight: bool,
         load: Option<WorldLoadFacts>,
     ) -> ControlOutput {
+        self.frame_with_deck_contacts(objects, world, sender, clock, mouse, far_sight, load, None)
+    }
+
+    pub(crate) fn frame_with_deck_contacts(
+        &mut self,
+        objects: &mut ObjectWorld,
+        world: Option<&BodyMotionWorld>,
+        sender: &Sender<ClientCommand>,
+        clock: ControlClock,
+        mouse: MouseHandoff,
+        far_sight: bool,
+        load: Option<WorldLoadFacts>,
+        deck_contacts: Option<&dyn DeckContacts>,
+    ) -> ControlOutput {
         let mut out = ControlOutput {
             handled: true,
             ..Default::default()
@@ -865,11 +975,50 @@ impl SelfController {
             }
         }
         objects.control_lost = self.control_lost;
-        for p in inbox.ports {
+        for (p, carried) in inbox.ports {
             self.map_id = Some(p.map_id);
             self.world_reload = false;
             self.wire.move_flags = 0;
             self.mover.airborne_since = None;
+            if let Some(carried) = carried {
+                let deck = DeckFrame {
+                    pose: carried.deck_pose,
+                    rotation: Quat::from_array(carried.rotation),
+                };
+                let ride = TransportRider {
+                    transport_guid: carried.guid,
+                    local_pos: p.position,
+                    local_orientation: p.orientation,
+                };
+                self.set_ride(Some(ride));
+                self.ride_allocation = Some(carried.allocation);
+                self.ride_yaw = Some(deck.pose.orientation);
+                self.blocked_transport = false;
+                self.mover.settling = false;
+                self.world_stale = false;
+                self.owes_worldport_ack = false;
+                let pose = ObjectPose {
+                    position: deck.world_position(ride.local_pos),
+                    orientation: deck.pose.orientation + ride.local_orientation,
+                    pitch: 0.,
+                    bank: 0.,
+                };
+                self.unheld_pose = Some(pose);
+                server_pose = Some(pose);
+                out.effects.push(ControlEffect::CameraSeat {
+                    facing: pose.orientation,
+                    pitch: None,
+                });
+                // The server sends the destination creates only after this ACK.
+                if p.needs_ack {
+                    let _ = sender.send(ClientCommand::WorldportAck);
+                    crate::client::transfer_trace::event(
+                        "WORLDPORT_ACK",
+                        format_args!("map={} retained_deck={:#x}", p.map_id, carried.guid),
+                    );
+                }
+                continue;
+            }
             if let Some(entry) = p.transport_entry {
                 self.blocked_transport = true;
                 self.owes_worldport_ack |= p.needs_ack;
@@ -891,18 +1040,14 @@ impl SelfController {
                 pitch: 0.,
                 bank: 0.,
             };
-            if let Some(g) = self.foreign.or(self.self_guid) {
-                objects.set_controlled_rider(g, None);
-                objects.relocate(g, pose);
-            }
+            // Session's object cut already freed the departing body. Any live
+            // self here belongs to the destination and keeps its Create pose.
             self.unheld_pose = Some(pose);
-            server_pose = Some(pose);
-            if p.transport_entry.is_some() && self.ride.is_some() {
-                out.effects.push(ControlEffect::UnboundTransport {
-                    guid: self.ride.unwrap().transport_guid,
-                });
-            }
-            self.blocked_transport = p.transport_entry.is_some();
+            server_pose = self
+                .body(objects)
+                .and_then(|(_, body)| body.pose())
+                .or(Some(pose));
+            self.blocked_transport = false;
             self.hold(clock.now_secs, false);
             self.owes_worldport_ack |= p.needs_ack;
             out.effects.push(ControlEffect::WorldFocus {
@@ -1518,16 +1663,16 @@ impl SelfController {
             bits &= !(f::TURN_LEFT | f::TURN_RIGHT);
         }
         pose.position = world.wow_position(self.mover.pos);
-        if swimming {
-            self.set_ride(None);
-        } else if let Some(ride) = self.ride.as_mut().filter(|_| !outcome.held) {
-            if let Some(deck) = deck {
-                if pose.position != carried_pose.position
-                    || pose.orientation != carried_pose.orientation
-                {
-                    deck.snapshot(ride, pose);
-                }
-            }
+        self.update_transport_attachment(
+            objects,
+            deck_contacts,
+            deck,
+            carried_pose,
+            pose,
+            &outcome,
+            swimming,
+        );
+        if self.ride.is_some() && !outcome.held {
             bits |= f::ON_TRANSPORT;
         }
         pose.pitch = if swimming && bits & 3 != 0 {

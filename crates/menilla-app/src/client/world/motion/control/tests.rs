@@ -136,6 +136,108 @@ fn place_deck(objects: &mut ObjectWorld, position: [f32; 3], yaw: f32, pitch: f3
     assert!(objects.set_transport_pose_with_rotation(9, pose, rotation.to_array()));
 }
 
+struct DeckContactsFixture {
+    deck_support: Option<u64>,
+    inside: bool,
+    volume_test: std::cell::Cell<Option<(u64, [f32; 3])>>,
+}
+impl DeckContacts for DeckContactsFixture {
+    fn supporting_transport(&self, support: u64) -> Option<u64> {
+        (self.deck_support == Some(support)).then_some(9)
+    }
+
+    fn transport_contains(&self, guid: u64, position_wow: [f32; 3]) -> bool {
+        self.volume_test.set(Some((guid, position_wow)));
+        self.inside
+    }
+}
+
+#[test]
+fn real_ground_contact_boards_and_the_deck_volume_only_controls_grounded_departure() {
+    let (mut c, mut w, tx, rx) = setup();
+    w.apply(&deck_create());
+    place_deck(&mut w, [1., 1., 0.], 0., 0.);
+    let mut floor = menilla_movement::BodyGeometry::flat_floor(64.);
+    floor.meshes[0].source_id = 77;
+    let body = BodyMotionWorld::test_geometry(floor);
+    let mut deck_contacts = DeckContactsFixture {
+        deck_support: Some(77),
+        inside: true,
+        volume_test: Default::default(),
+    };
+    let mut now = 1.;
+    let mut tick = |c: &mut SelfController, w: &mut ObjectWorld, contacts: &DeckContactsFixture| {
+        now += 0.016;
+        c.frame_with_deck_contacts(
+            w,
+            Some(&body),
+            &tx,
+            ControlClock {
+                now_secs: now,
+                delta: Duration::from_millis(16),
+            },
+            MouseHandoff::default(),
+            false,
+            Some(loaded()),
+            Some(contacts),
+        );
+    };
+
+    tick(&mut c, &mut w, &deck_contacts);
+    assert!(c.settling());
+    assert!(c.ride.is_none(), "a held mover has no resolved support yet");
+
+    deck_contacts.deck_support = Some(78);
+    tick(&mut c, &mut w, &deck_contacts);
+    assert!(!c.settling());
+    assert!(c.ride.is_none());
+    assert!(deck_contacts.volume_test.get().is_none());
+
+    deck_contacts.deck_support = Some(77);
+    deck_contacts.inside = false;
+    tick(&mut c, &mut w, &deck_contacts);
+    let seat = w.object(1).unwrap().motion.rider().unwrap();
+    assert!(WowVec3::from_array(seat.local_pos).distance(WowVec3::new(-1., -1., 0.)) < 1e-4);
+    assert!(deck_contacts.volume_test.get().is_none());
+    assert!(rx.try_iter().any(|packet| matches!(packet,
+        ClientCommand::Move { flags, transport: Some(tail), .. }
+            if flags & f::ON_TRANSPORT != 0 && TransportRider::from(&tail) == seat
+    )));
+
+    deck_contacts.deck_support = None;
+    deck_contacts.inside = true;
+    tick(&mut c, &mut w, &deck_contacts);
+    let feet = w.object(1).unwrap().pose().unwrap().position;
+    assert_eq!(deck_contacts.volume_test.get(), Some((9, feet)));
+    assert_eq!(c.ride, Some(seat));
+
+    c.input(BindingInput::Fire(FiredInput::Jump), &w, &tx);
+    tick(&mut c, &mut w, &deck_contacts);
+    assert!(c.mover.airborne_since.is_some());
+    assert!(c.ride.is_some());
+
+    deck_contacts.inside = false;
+    deck_contacts.volume_test.set(None);
+    tick(&mut c, &mut w, &deck_contacts);
+    assert!(c.mover.airborne_since.is_some());
+    assert!(c.ride.is_some());
+    assert!(deck_contacts.volume_test.get().is_none());
+
+    for _ in 0..180 {
+        tick(&mut c, &mut w, &deck_contacts);
+        if c.ride.is_none() {
+            break;
+        }
+    }
+    assert!(c.mover.airborne_since.is_none());
+    assert!(c.ride.is_none());
+    assert!(w.object(1).unwrap().motion.rider().is_none());
+    assert!(rx.try_iter().any(|packet| matches!(packet,
+        ClientCommand::Move { kind: menilla_session::MoveKind::FallLand, flags, transport: None, .. }
+            if flags & f::ON_TRANSPORT == 0
+    )));
+}
+
 #[test]
 fn server_seated_body_carries_with_full_deck_rotation_and_wrapped_camera_turn() {
     use std::f32::consts::{FRAC_PI_2, PI};

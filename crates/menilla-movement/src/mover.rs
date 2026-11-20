@@ -29,6 +29,14 @@ pub struct MoveModes {
     pub feather_fall: bool,
     pub hover: bool,
 }
+/// Cached ground classification for a stationary body.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RestingSupport {
+    position: Vec3,
+    ground: Option<u64>,
+    publication: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MoverState {
     pub pos: Vec3,
@@ -40,7 +48,7 @@ pub struct MoverState {
     pub settling: bool,
     pub airborne_prev: bool,
     pub airborne_since: Option<f32>,
-    pub rest: Option<(Vec3, Option<u64>)>,
+    pub rest: Option<RestingSupport>,
     pub steep_support: bool,
     pub wedged: bool,
     pub wedge_still: u8,
@@ -228,7 +236,10 @@ pub fn step(
         && knockback.is_none()
         && !player.airborne_prev
         && !dives;
-    if let Some((_, ground)) = player.rest.filter(|&(at, _)| idle && at == player.pos) {
+    // A newly published collision world can reuse the same collider ID under a different owner.
+    if let Some(rest) = player.rest.filter(|rest| {
+        idle && rest.position == player.pos && rest.publication == world.publication()
+    }) {
         player.vel_y = 0.0;
         player.horiz_vel = Vec3::ZERO;
         return Outcome {
@@ -237,7 +248,7 @@ pub fn step(
             jumped: false,
             knocked: false,
             air_nudged: false,
-            ground,
+            ground: rest.ground,
             gated: false,
         };
     }
@@ -539,7 +550,11 @@ pub fn step(
     } else {
         None
     };
-    player.rest = (grounded && !held && !jumped && !lifted).then_some((player.pos, ground));
+    player.rest = (grounded && !held && !jumped && !lifted).then_some(RestingSupport {
+        position: player.pos,
+        ground,
+        publication: world.publication(),
+    });
     Outcome {
         held,
         grounded,
@@ -1186,6 +1201,50 @@ mod tests {
         assert_eq!(player.pos.y, 10.);
         assert_eq!(player.vel_y, -2.);
         assert!(!player.fall_far);
+    }
+
+    #[test]
+    fn an_idle_mover_rechecks_support_when_the_collider_id_is_reassigned() {
+        let mut geometry = BodyGeometry::flat_floor(10.);
+        let previous = BodyWorld::new(&geometry).unwrap();
+        geometry.meshes[0].source_id = 1;
+        geometry.meshes.push(BodyMesh {
+            source_id: 0,
+            audience: BodyAudience::WmoWalk,
+            shape: BodyShape::Triangles(
+                vec![[[20., 0., 20.], [20., 0., 22.], [22., 0., 20.]]].into(),
+            ),
+        });
+        let current = BodyWorld::new(&geometry).unwrap();
+        let capsule = Capsule::player();
+        let mut player = MoverState {
+            pos: Vec3::new(0.25, 0., 0.),
+            ..Default::default()
+        };
+        let idle = |player: &mut MoverState, world: &BodyWorld| {
+            step(
+                player,
+                1. / 60.,
+                world,
+                &capsule,
+                false,
+                Vec3::ZERO,
+                7.,
+                false,
+                false,
+                None,
+                None,
+                2.5,
+            )
+        };
+
+        assert_eq!(idle(&mut player, &previous).ground, Some(0));
+        assert!(player.rest.is_some());
+        assert_eq!(idle(&mut player, &previous).ground, Some(0));
+        let resting_position = player.pos;
+        assert_eq!(idle(&mut player, &current).ground, Some(1));
+        assert!(player.pos.distance(resting_position) < 1e-5);
+        assert_eq!(idle(&mut player, &current).ground, Some(1));
     }
 
     #[test]

@@ -355,7 +355,8 @@ impl Client {
         scene.background.set_mode(BackgroundMode::color(0., 0., 0.));
         let empty_scene = engine.scene_manager.active_handle().unwrap();
         let glue = GlueSceneRenderer::new(engine, Chain::open(&options.data()?)?, options.size()?)?;
-        let cover = cover::Cover::new(&session.chain());
+        let mut cover = cover::Cover::new(&session.chain());
+        cover.load_transport_routes(&mut chain);
         let profile = crate::profiling::FrameProfile::default();
         profile.configure_renderer(&mut engine.renderer);
         let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
@@ -594,7 +595,7 @@ impl Client {
         };
         self.was_focused = focused;
         let session_started = Instant::now();
-        let loading = self.loading.is_some();
+        let loading = self.loading.is_some() || self.transports.arrival_pending();
         let catalogs = self.session.catalogs.clone();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let mut control_frame_time = Duration::ZERO;
@@ -777,13 +778,21 @@ impl Client {
                         ui.suspend_input();
                     }
                 }
-                SessionEvent::TransferPending { map_id, .. } => {
+                SessionEvent::TransferPending { map_id, transport_entry, from_map } => {
                     self.cover.raise(
                         &self.session.chain(),
                         &self.maps,
                         &self.screens,
                         Some(*map_id),
                     );
+                    if let (Some(entry), Some(from_map)) = (*transport_entry, *from_map) {
+                        let ridden = self.session.controller().borrow().ridden_transport();
+                        if let Some(path) = self.transports.ridden_route(
+                            &self.session.objects(), ridden, entry,
+                        ) {
+                            self.cover.show_transport_route(&self.session.chain(), path, from_map);
+                        }
+                    }
                     if let Some(ui) = self.session.active_ui_mut() {
                         ui.suspend_input();
                     }
@@ -872,7 +881,9 @@ impl Client {
                     .map(String::as_str)
                     .unwrap_or("no actual world")
             );
-            self.camera.seat_source_angles(destination.orientation, None);
+            if destination.transport_entry.is_none() {
+                self.camera.seat_source_angles(destination.orientation, None);
+            }
             self.cover.snapped = true;
             self.spell_fx.rebind_bank();
             self.fx_waiting_for_world = false;
@@ -937,6 +948,7 @@ impl Client {
                 .or(objects.active_player())
                 .and_then(|guid| objects.object(guid))
                 .and_then(|r| r.pose())
+                .filter(|_| !self.transports.arrival_pending())
             {
                 world.set_client_focus(body.position)?;
             }
@@ -1099,6 +1111,7 @@ impl Client {
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
             let collision_ready = self.loading.is_none()
+                && !self.transports.arrival_pending()
                 && world
                     .stream_load_progress()
                     .is_none_or(|load| load.complete);

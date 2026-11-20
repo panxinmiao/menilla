@@ -133,6 +133,7 @@ pub struct ObjectMotion {
     placement_rotation: Option<[f32; 4]>,
     derived_swimming: bool,
     transport_armed: bool,
+    transport_awaiting_pose: bool,
     render_scale: Option<f32>,
     controlled: Option<AnimationMotion>,
     // Source remote extrapolation's actual applied yaw, not a render-frame diff.
@@ -173,6 +174,15 @@ impl ObjectMotion {
     }
     pub fn anchor(&self) -> Option<TransportAnchor> {
         self.anchor
+    }
+    /// A carried ship must sample the destination map before it can seat riders.
+    pub fn transport_awaiting_pose(&self) -> bool {
+        self.transport_awaiting_pose
+    }
+    pub(super) fn clear_transport_anchor_for_worldport(&mut self) -> Option<()> {
+        self.anchor.take()?;
+        self.transport_awaiting_pose = true;
+        Some(())
     }
     pub fn spline(&self) -> Option<&Spline> {
         self.spline.as_ref()
@@ -317,6 +327,7 @@ impl ObjectWorld {
     pub(super) fn seed_motion(&mut self, guid: u64, event: &SessionEvent, now: Instant) {
         let SessionEvent::ObjectCreate {
             kind,
+            fields,
             mover,
             speeds,
             transport,
@@ -383,9 +394,10 @@ impl ObjectWorld {
         if let Some(s) = speeds {
             motion.speeds = Some(*s);
         }
+        let transport_type = fields.gameobject_type_id();
         if motion.anchor.is_none()
             && *kind == EntityKind::GameObject
-            && matches!(record.fields.gameobject_type_id(), 11 | 15)
+            && (transport_type == 15 || (transport_type == 11 && !motion.transport_awaiting_pose))
         {
             motion.anchor = transport_progress.map(|t| TransportAnchor {
                 progress_ms: t.progress_ms,
@@ -475,7 +487,7 @@ impl ObjectWorld {
         {
             return None;
         }
-        if armed && !deck.motion.transport_armed {
+        if deck.motion.transport_awaiting_pose || (armed && !deck.motion.transport_armed) {
             return None;
         }
         let at = deck.pose()?;
@@ -988,6 +1000,7 @@ impl ObjectWorld {
             return false;
         }
         r.motion.transport_armed = true;
+        r.motion.transport_awaiting_pose = false;
         r.motion.placement_rotation = Some(rotation);
         r.write_pose(pose);
         true

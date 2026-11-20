@@ -1,6 +1,7 @@
 use super::*;
+use crate::world::ObjectNotice;
 use benilla_protocol::messages::ObjectType;
-use benilla_protocol::{MoverState, ObjectFields, RelayVerb};
+use benilla_protocol::{MoverState, ObjectFields, RelayVerb, TransportClock};
 
 fn create(guid: u64, flags: u32) -> SessionEvent {
     SessionEvent::ObjectCreate {
@@ -416,4 +417,168 @@ fn rider_is_seated_by_the_full_deck_quaternion_and_unarmed_decks_do_not_tick_it(
         w.object(2).unwrap().pose().unwrap().position,
         [31., 20., 5.]
     );
+}
+
+fn deck_create(guid: u64, transport_type: u32, clock: Option<TransportClock>) -> SessionEvent {
+    SessionEvent::ObjectCreate {
+        guid,
+        kind: EntityKind::GameObject,
+        display_id: None,
+        position: [10., 20., 3.],
+        orientation: 0.,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: clock,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[(2, 0x21), (9, 8), (21, transport_type)])
+            .into_created(ObjectType::GameObject),
+    }
+}
+
+#[test]
+fn worldport_keeps_the_live_ship_until_a_fresh_clock_and_destination_pose() {
+    let (mut world, now) = start();
+    let old_clock = TransportClock {
+        progress_ms: 200,
+        arrived: Some(now),
+    };
+    world.apply_at(&create(1, 0), now, None);
+    world.apply_at(&deck_create(9, 15, Some(old_clock)), now, None);
+    world.apply_at(&deck_create(10, 15, Some(old_clock)), now, None);
+    world.apply_at(&create(2, 0), now, None);
+    world.apply_at(&SessionEvent::ObjectUpdateEnd, now, None);
+    world.apply_at(&SessionEvent::ObjectsRemoved(vec![2]), now, None);
+    world.claim_mover(1);
+    let allocation = world.object(9).unwrap().allocation;
+    let origin_pose = ObjectPose {
+        position: [200., 100., 25.],
+        orientation: std::f32::consts::FRAC_PI_2,
+        pitch: 0.,
+        bank: 0.,
+    };
+    let rider = TransportRider {
+        transport_guid: 9,
+        local_pos: [1., 0., 2.],
+        local_orientation: 0.25,
+    };
+    assert!(world.set_transport_pose(9, origin_pose));
+    assert!(world.set_transport_pose(10, origin_pose));
+    let (_, origin_rotation) = world.armed_transport_frame(9).unwrap();
+
+    assert_eq!(
+        world.world_load_retaining_transport(9, allocation).unwrap(),
+        [
+            ObjectNotice::Destroyed(1),
+            ObjectNotice::Destroyed(10),
+            ObjectNotice::Destroyed(2)
+        ]
+    );
+    assert_eq!(world.objects().count(), 1);
+    assert!(world.released(2).is_none());
+    assert_eq!(world.self_guid(), Some(1));
+    assert_eq!(world.active_player(), None);
+    assert_eq!(world.mover(), None);
+    let retained = world.object(9).unwrap();
+    assert_eq!(retained.allocation, allocation);
+    assert_eq!(retained.pose(), Some(origin_pose));
+    assert_eq!(
+        retained.motion.placement_rotation(),
+        Some(origin_rotation.to_array())
+    );
+    assert_eq!(retained.motion.anchor(), None);
+    assert!(retained.motion.transport_awaiting_pose());
+    assert!(world.armed_transport_frame(9).is_none());
+    assert!(world.rider_world_pose(rider).is_none());
+    assert!(!world.set_transport_pose(9, origin_pose));
+
+    let arrived = now + Duration::from_millis(100);
+    let now = now + Duration::from_millis(200);
+    let fresh_clock = TransportClock {
+        progress_ms: 900,
+        arrived: Some(arrived),
+    };
+    world.apply_at(&deck_create(9, 15, None), now, None);
+    let mut untyped = deck_create(9, 15, Some(fresh_clock));
+    if let SessionEvent::ObjectCreate { fields, .. } = &mut untyped {
+        *fields = ObjectFields::from_pairs(&[(2, 0x21)]).into_created(ObjectType::GameObject);
+    }
+    world.apply_at(&untyped, now, None);
+    world.apply_at(&deck_create(9, 11, Some(fresh_clock)), now, None);
+    assert_eq!(world.object(9).unwrap().motion.anchor(), None);
+    let notices = world
+        .apply_at(&deck_create(9, 15, Some(fresh_clock)), now, None)
+        .unwrap();
+    assert!(notices.is_empty(), "the reseed is the same live object");
+    assert_eq!(world.object(9).unwrap().allocation, allocation);
+    let fresh_anchor = TransportAnchor {
+        progress_ms: 900,
+        at: arrived,
+    };
+    assert_eq!(world.object(9).unwrap().motion.anchor(), Some(fresh_anchor));
+    world.apply_at(&deck_create(9, 15, Some(old_clock)), now, None);
+    assert_eq!(world.object(9).unwrap().motion.anchor(), Some(fresh_anchor));
+
+    // A timetable sample on another map only arms the drive. It cannot
+    // release the retained pose as a ride frame on the destination map.
+    world.arm_transport(9);
+    assert_eq!(world.object(9).unwrap().pose(), Some(origin_pose));
+    assert!(world.object(9).unwrap().motion.transport_awaiting_pose());
+    assert!(world.armed_transport_frame(9).is_none());
+    assert!(world.rider_world_pose(rider).is_none());
+    let destination_pose = ObjectPose {
+        position: [400., 300., 20.],
+        orientation: 0.,
+        ..origin_pose
+    };
+    assert!(world.set_transport_pose(9, destination_pose));
+    assert!(!world.object(9).unwrap().motion.transport_awaiting_pose());
+    assert_eq!(world.armed_transport_frame(9).unwrap().0, destination_pose);
+    assert_eq!(
+        world.rider_world_pose(rider).unwrap().position,
+        [401., 300., 22.]
+    );
+}
+
+#[test]
+fn worldport_rejects_unarmed_released_and_replaced_ship_allocations() {
+    let (mut world, now) = start();
+    let clock = Some(TransportClock {
+        progress_ms: 0,
+        arrived: Some(now),
+    });
+    world.apply_at(&deck_create(9, 15, clock), now, None);
+    world.apply_at(&deck_create(10, 11, clock), now, None);
+    let ship_allocation = world.object(9).unwrap().allocation;
+    let lift_allocation = world.object(10).unwrap().allocation;
+    assert!(
+        world
+            .world_load_retaining_transport(9, ship_allocation)
+            .is_none()
+    );
+    world.arm_transport(9);
+    world.arm_transport(10);
+    assert!(
+        world
+            .world_load_retaining_transport(10, lift_allocation)
+            .is_none()
+    );
+    world.apply_at(&SessionEvent::ObjectsRemoved(vec![9]), now, None);
+    assert!(
+        world
+            .world_load_retaining_transport(9, ship_allocation)
+            .is_none()
+    );
+    assert_eq!(world.released(9).unwrap().allocation, ship_allocation);
+    world.apply_at(&SessionEvent::ObjectDestroyed(9), now, None);
+    world.apply_at(&deck_create(9, 15, clock), now, None);
+    world.arm_transport(9);
+    assert!(
+        world
+            .world_load_retaining_transport(9, ship_allocation)
+            .is_none()
+    );
+    assert_ne!(world.object(9).unwrap().allocation, ship_allocation);
+    assert_eq!(world.object(10).unwrap().allocation, lift_allocation);
 }

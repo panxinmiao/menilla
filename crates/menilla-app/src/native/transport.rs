@@ -6,9 +6,8 @@
 //! deck collision, passenger movement, animation playback and worldport handling.
 
 use benilla_formats::{
-    Chain, ElevatorKeyframe, ElevatorPaths, ShipAnim, TaxiPathNodes, TransportSample,
-    TransportTimetable, elevator_period_ms, elevator_sample, load_elevator_paths,
-    load_taxi_path_nodes,
+    elevator_period_ms, elevator_sample, load_elevator_paths, load_taxi_path_nodes, Chain,
+    ElevatorKeyframe, ElevatorPaths, ShipAnim, TaxiPathNodes, TransportSample, TransportTimetable,
 };
 use menilla_session::world::motion::{ObjectPose, TransportAnchor};
 use std::{collections::HashMap, sync::Arc, time::Instant};
@@ -65,7 +64,20 @@ impl TransportCatalog {
                 timetable.map(Arc::new)
             })
             .clone()?;
-        Some(TransportDrive(Drive::Taxi(timetable)))
+        Some(TransportDrive(Drive::Taxi(timetable, taxi_path_id)))
+    }
+
+    /// Rebase the destination scene near the authored route without requesting terrain.
+    pub(super) fn ship_scene_origin(&self, drive: &TransportDrive, map: u32) -> Option<[f32; 3]> {
+        let Drive::Taxi(_, path) = drive.0 else {
+            return None;
+        };
+        self.taxi_nodes
+            .as_ref()?
+            .path(path)?
+            .iter()
+            .find(|node| node.map_id == map)
+            .map(|node| node.pos)
     }
 
     /// Seed from the original create pose and wire rotation for this lift.
@@ -90,7 +102,7 @@ impl TransportCatalog {
 pub(super) struct TransportDrive(Drive);
 
 enum Drive {
-    Taxi(Arc<TransportTimetable>),
+    Taxi(Arc<TransportTimetable>, u32),
     Lift(Lift),
 }
 
@@ -119,19 +131,25 @@ impl Lift {
 }
 
 impl TransportDrive {
+    pub(super) fn taxi_path_id(&self) -> Option<u32> {
+        match self.0 {
+            Drive::Taxi(_, path) => Some(path),
+            Drive::Lift(_) => None,
+        }
+    }
+
     pub(super) fn period_ms(&self) -> u32 {
         match &self.0 {
-            Drive::Taxi(timetable) => timetable.period_ms,
+            Drive::Taxi(timetable, _) => timetable.period_ms,
             Drive::Lift(lift) => lift.period_ms,
         }
     }
 
     /// Only ships can retain an existing deck across a worldport. The server
     /// re-sends the destination's lifts, and a lift always samples on the viewer's map.
-    #[cfg(test)]
     pub(super) fn touches_map(&self, map_id: u32) -> bool {
         match &self.0 {
-            Drive::Taxi(timetable) => timetable.touches_map(map_id),
+            Drive::Taxi(timetable, _) => timetable.touches_map(map_id),
             Drive::Lift(_) => false,
         }
     }
@@ -144,7 +162,7 @@ impl TransportDrive {
     ) -> TransportSample {
         let cycle_ms = (anchor.progress(now) % u64::from(self.period_ms().max(1))) as u32;
         match &self.0 {
-            Drive::Taxi(timetable) => timetable.sample(cycle_ms),
+            Drive::Taxi(timetable, _) => timetable.sample(cycle_ms),
             Drive::Lift(lift) => {
                 let (pos, moving) =
                     elevator_sample(&lift.frames, lift.base_pos, lift.rotation, cycle_ms);

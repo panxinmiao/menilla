@@ -213,6 +213,24 @@ impl WorldView {
         virtual_seconds: f64,
         farclip: f32,
     ) -> Result<(Self, ClientWorldLoad)> {
+        let focus = options.anchor_wow;
+        let mut view = Self::prepare_client_scene(engine, options, virtual_seconds, farclip)?;
+        match view.start_client_load(engine, focus) {
+            Ok(load) => Ok((view, load)),
+            Err(error) => {
+                view.unload(engine);
+                Err(error)
+            }
+        }
+    }
+
+    /// Create packet-place owners while the first terrain focus is still pending.
+    pub fn prepare_client_scene(
+        engine: &mut Engine,
+        options: ViewOptions,
+        virtual_seconds: f64,
+        farclip: f32,
+    ) -> Result<Self> {
         ensure!(
             virtual_seconds.is_finite() && virtual_seconds >= 0.,
             "invalid client virtual clock"
@@ -222,21 +240,33 @@ impl WorldView {
             "invalid client farclip"
         );
         let mut view = Self::load_client_kind(engine, options, Some(virtual_seconds), true)?;
-        view.set_client_farclip(farclip)?;
-        match ClientWorldLoad::start(&view, &engine.assets) {
-            Ok(load) => Ok((view, load)),
-            Err(error) => {
-                view.unload(engine);
-                Err(error)
-            }
+        if let Err(error) = view.set_client_farclip(farclip) {
+            view.unload(engine);
+            return Err(error);
         }
+        Ok(view)
+    }
+
+    /// Start initial terrain demand at the actual resolved body position.
+    pub fn start_client_load(
+        &mut self,
+        engine: &Engine,
+        focus_wow: [f32; 3],
+    ) -> Result<ClientWorldLoad> {
+        ensure!(self.initial_load.is_some(), "client scene is not awaiting initial load");
+        self.set_client_focus(focus_wow)?;
+        ClientWorldLoad::start(self, &engine.assets, focus_wow)
     }
     pub fn initial_load_progress(&self) -> Option<LoadProgress> {
         self.initial_load
     }
 }
 impl ClientWorldLoad {
-    fn start(view: &WorldView, assets: &myth::assets::AssetServer) -> Result<Self> {
+    fn start(
+        view: &WorldView,
+        assets: &myth::assets::AssetServer,
+        focus_wow: [f32; 3],
+    ) -> Result<Self> {
         // A bounded FIFO prevents a paused window from retaining an unbounded
         // map's decoded textures. AssetServer clones share its real stores;
         // publications here create CPU resources, never GPU/scene objects.
@@ -244,7 +274,7 @@ impl ClientWorldLoad {
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
         let options = view.options.clone();
-        let locations = view.wanted_tiles(options.anchor_wow);
+        let locations = view.wanted_tiles(focus_wow);
         let assets = assets.clone();
         let lights = view.lights.bindings();
         let origin = view.origin;

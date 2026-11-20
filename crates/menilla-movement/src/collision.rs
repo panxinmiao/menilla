@@ -11,7 +11,10 @@ use parry3d::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 #[cfg(test)]
@@ -160,6 +163,11 @@ pub struct BodyPreparation {
     pub shape_preparation: Duration,
     pub top_level_bvh: Duration,
 }
+fn next_publication() -> u64 {
+    static NEXT_PUBLICATION: AtomicU64 = AtomicU64::new(0);
+    NEXT_PUBLICATION.fetch_add(1, Ordering::Relaxed)
+}
+
 pub struct BodyWorld {
     bodies: Vec<Body>,
     bvh: Bvh,
@@ -168,6 +176,7 @@ pub struct BodyWorld {
     terrain: Option<crate::residency::TerrainResidency>,
     world_origin_wow: [f32; 2],
     fingerprint: u64,
+    publication: u64,
     preparation: BodyPreparation,
 }
 impl BodyWorld {
@@ -262,6 +271,7 @@ impl BodyWorld {
             }),
             world_origin_wow: geometry.world_origin_wow,
             fingerprint,
+            publication: next_publication(),
             preparation,
         })
     }
@@ -321,6 +331,7 @@ impl BodyWorld {
             terrain: base.terrain.clone(),
             world_origin_wow: base.world_origin_wow,
             fingerprint: fingerprint_meshes(base.fingerprint, meshes),
+            publication: next_publication(),
             preparation,
         }))
     }
@@ -388,6 +399,7 @@ impl BodyWorld {
             terrain: base.terrain.clone(),
             world_origin_wow: base.world_origin_wow,
             fingerprint: fingerprint_meshes(base.fingerprint, meshes),
+            publication: next_publication(),
             preparation,
         }))
     }
@@ -396,6 +408,10 @@ impl BodyWorld {
     }
     pub fn fingerprint(&self) -> u64 {
         self.fingerprint
+    }
+    /// Source collider IDs belong to this immutable publication.
+    pub(crate) fn publication(&self) -> u64 {
+        self.publication
     }
     pub fn terrain_resident(&self, min: [f32; 2], max: [f32; 2]) -> bool {
         self.resident

@@ -881,9 +881,10 @@ impl NativeSession {
     fn load_world(
         &mut self,
         destination: control::WorldDestination,
+        carried: Option<control::CarriedWorldport>,
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
-    ) {
+    ) -> Result<()> {
         self.interface_covered = true;
         self.death_world_load(destination.map_id);
         self.discard_portrait_updates();
@@ -894,9 +895,6 @@ impl NativeSession {
         if let Some(ui) = &self.world_ui {
             ui.script.queue_pointer_call(true);
         }
-        // A carried ship needs the timetable/retained-deck owner. Keep this
-        // unsupported transfer explicit; never turn its local coordinates into
-        // invented world coordinates or acknowledge an absent deck.
         let unknown = self
             .world_ui
             .as_ref()
@@ -929,7 +927,13 @@ impl NativeSession {
             attack.clear_units();
             sheaths.clear();
             click.disarm();
-            objects.world_load()
+            if let Some(deck) = carried {
+                objects
+                    .world_load_retaining_transport(deck.guid, deck.allocation)
+                    .context("ridden transport changed before the posted worldport")?
+            } else {
+                objects.world_load()
+            }
         };
         self.shared.borrow_mut().spell_state.world_load();
         self.forget_freed_inventory();
@@ -940,8 +944,16 @@ impl NativeSession {
             bindings.object_notice(notice, self.world_ui.as_mut());
         }
         output.object_notices.extend(notices);
-        self.controller().borrow_mut().world_loaded(destination);
-        bindings.world_loaded_with_farclip(&destination, self.world_farclip());
+        if let Some(deck) = carried {
+            let farclip = self.world_farclip();
+            let objects = self.objects();
+            let record = objects.object(deck.guid).context("retained deck disappeared")?;
+            bindings.world_loaded_on_transport(&destination, deck, record, farclip)?;
+            self.controller().borrow_mut().carried_world_loaded(destination, deck);
+        } else {
+            self.controller().borrow_mut().world_loaded(destination);
+            bindings.world_loaded_with_farclip(&destination, self.world_farclip());
+        }
         {
             // Items::ItemTemplates is process-owned in the source. A fresh
             // WorldView must see completed records before self's CreateHook;
@@ -955,6 +967,20 @@ impl NativeSession {
         }
         self.arrived = false;
         output.world_loads.push(destination);
+        Ok(())
+    }
+
+    fn prepare_worldport(
+        &self,
+        destination: &control::WorldDestination,
+        bindings: &impl WorldHost,
+    ) -> Result<Option<control::CarriedWorldport>> {
+        bindings.validate_worldport(destination)?;
+        if destination.transport_entry.is_none() {
+            return Ok(None);
+        }
+        let ridden = self.controller().borrow().ridden_transport();
+        bindings.resolve_carried_worldport(destination, &self.objects(), ridden)
     }
 
     fn end_world(&mut self, output: &mut SessionFrame) {
@@ -1243,9 +1269,10 @@ impl NativeSession {
         }
         let posted = std::mem::take(&mut self.worldports);
         if !posted.is_empty() {
-            for destination in &posted {
-                bindings.validate_worldport(destination)?;
-            }
+            let posted = posted
+                .into_iter()
+                .map(|destination| Ok((destination, self.prepare_worldport(&destination, bindings)?)))
+                .collect::<Result<Vec<_>>>()?;
             // NEW_WORLD posts a timer: the old objects remain readable through
             // the connection callback and leave sweep at the next tick's head.
             let called_off = self.shared.borrow_mut().logout.set_world(false);
@@ -1286,8 +1313,8 @@ impl NativeSession {
                     .npc_world_leave_without_vm();
             }
             self.arrived = false;
-            for destination in posted {
-                self.load_world(destination, bindings, &mut output);
+            for (destination, carried) in posted {
+                self.load_world(destination, carried, bindings, &mut output)?;
             }
         }
         self.run_pending_ui_reload(bindings, &mut output)?;
@@ -1704,8 +1731,8 @@ impl NativeSession {
                     if *needs_ack {
                         self.worldports.push(destination);
                     } else {
-                        bindings.validate_worldport(&destination)?;
-                        self.load_world(destination, bindings, &mut output);
+                        let carried = self.prepare_worldport(&destination, bindings)?;
+                        self.load_world(destination, carried, bindings, &mut output)?;
                     }
                 }
                 _ => {}
@@ -2157,7 +2184,12 @@ impl NativeSession {
                 output.unbound_motion.push(effect);
             }
         }
-        let control_output = {
+        // The carried NEW_WORLD already owns the seat. An old-map physics
+        // step between ingress and the posted cut could predict a disembark.
+        let carried_port_posted = self.worldports.iter().any(|port| port.transport_entry.is_some());
+        let control_output = if carried_port_posted {
+            Default::default()
+        } else {
             let mut shared = self.shared.borrow_mut();
             let commands = shared.commands.clone();
             bindings.control_frame(&mut shared.objects, &commands)

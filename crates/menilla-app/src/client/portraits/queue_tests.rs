@@ -75,7 +75,7 @@ fn installed_portrait_notice_waits_for_next_frame_idle_drain_and_world_cut_disca
         needs_ack: false,
         transport_entry: None,
     };
-    session.load_world(destination, &mut Bindings, &mut SessionFrame::default());
+    session.load_world(destination, None, &mut Bindings, &mut SessionFrame::default()).unwrap();
     assert!(
         !session
             .name_lane

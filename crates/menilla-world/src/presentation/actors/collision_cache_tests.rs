@@ -43,7 +43,7 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
             let [a, b, c] = triangle.map(|i| vertices[i as usize]);
             let normal = (b - a).cross(c - a);
             let area = normal.length();
-            (area > 1e-3 && normal.y.abs() >= area * 0.95).then_some(((a + b + c) / 3., area))
+            (area > 1e-3 && normal.y >= area * 0.95).then_some(((a + b + c) / 3., area))
         })
         .max_by(|a, b| a.1.total_cmp(&b.1))
         .expect("an authored horizontal physical deck face");
@@ -95,6 +95,29 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
         .client_ground_height(menilla_assets::myth_to_wow(first_query))
         .unwrap();
     assert!((first_floor - (first_query.y - view.origin.y - 0.25)).abs() < 0.26);
+    let cast_deck_support = |view: &WorldView, query: Vec3| {
+        let center = query + Vec3::Y * 2. - view.origin;
+        view.client_prepared_body_world()
+            .unwrap()
+            .cast_mover(
+                &Capsule::player(),
+                BodyVec3::from_array(center.to_array()),
+                BodyVec3::NEG_Y * 2.,
+                0.01,
+            )
+            .expect("physical deck support")
+            .entity
+    };
+    let support = cast_deck_support(&view, first_query);
+    assert_eq!(view.client_transport_for_support(support), Some(guid));
+    assert_eq!(view.client_transport_for_support(0), None);
+    // This point in the ship's authored MCVP volume is above the walking surface.
+    let aboard = first_world + rotation * menilla_assets::wow_to_myth([0., 0., 5.]);
+    let contains = |view: &WorldView, engine: &Engine, point: Vec3| {
+        view.client_transport_contains(engine, guid, menilla_assets::myth_to_wow(point))
+    };
+    assert!(contains(&view, &engine, aboard));
+    assert!(!contains(&view, &engine, aboard + Vec3::Y * 500.));
 
     let eye = first_world + Vec3::new(0.8, 0.85, 1.1) * radius;
     let camera_rotation = {
@@ -172,6 +195,9 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
         .unwrap());
     assert_ne!(view.client_collision_revision(), revision);
     assert!(view.client_ground_query().is_none());
+    assert_eq!(view.client_transport_for_support(support), None);
+    assert!(!contains(&view, &engine, aboard));
+    assert!(contains(&view, &engine, aboard + shift));
     let revision = view.client_collision_revision();
     assert_eq!(
         view.observe_client_actor(&mut engine, input(second), ActorChange::Refresh)
@@ -186,6 +212,8 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
     let second_floor = view
         .client_ground_height(menilla_assets::myth_to_wow(first_query + shift))
         .expect("authored deck at the updated GameObject position");
+    let support = cast_deck_support(&view, first_query + shift);
+    assert_eq!(view.client_transport_for_support(support), Some(guid));
     assert!((second_floor - first_floor - shift.y).abs() < 0.01);
     assert!(view
         .client_ground_height(menilla_assets::myth_to_wow(first_query))
@@ -208,6 +236,88 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
         .unwrap();
     assert_ne!(view.client_collision_revision(), revision);
     assert!(view.client_ground_query().is_none());
+}
+
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU; real Mesa elevator"]
+fn installed_mesa_elevator_uses_its_scaled_m2_header_volume() {
+    use crate::presentation::actors::ActorStatus;
+
+    let data = benilla_formats::wow_data().expect("installed read-only WoW Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let catalog = benilla_formats::load_gameobject_catalog(&mut chain).unwrap();
+    // The Mesa Elevator GO (entry 4170) has GameObjectDisplayInfo display 360.
+    let display = 360;
+    let source = catalog.model_path(display).expect("authored lift display");
+    assert!(source.to_ascii_lowercase().ends_with("elevatorcar.mdx"));
+    let bounds = benilla_formats::load_m2_bounds(&mut chain, source).unwrap();
+
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(128, 128, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    let guid = 0xF110_0000_0000_104A;
+    let scale = 1.5f32;
+    let fields = ObjectFields::from_pairs(&[
+        (2, 0x21),
+        (3, 4170),
+        (4, scale.to_bits()),
+        (8, display),
+        (13, 1f32.to_bits()),
+        (14, 1),
+        (21, 11),
+    ]);
+    let first = view.options.anchor_wow;
+    let rotation = Quat::from_rotation_z(0.65);
+    let sample_point = |at: [f32; 3], local: Vec3| {
+        (Vec3::from_array(at) + rotation * (local * scale)).to_array()
+    };
+    let low = Vec3::from_array(bounds.bbox_min);
+    let high = Vec3::from_array(bounds.bbox_max);
+    let mut near_roof = (low + high) * 0.5;
+    near_roof.z = high.z - 0.25;
+    let inside = sample_point(first, near_roof);
+    let outside = sample_point(first, near_roof + Vec3::Z * 0.5);
+
+    assert!(matches!(
+        view.observe_client_actor(
+            &mut engine,
+            ActorInput {
+                guid,
+                kind: EntityKind::GameObject,
+                fields: &fields,
+                position_wow: first,
+                orientation: 0.,
+            },
+            ActorChange::Create,
+        )
+        .unwrap(),
+        ActorStatus::Ready(_)
+    ));
+    assert!(!view.client_transport_contains(&engine, guid, inside));
+    view.update_client_transport_pose(&mut engine, guid, first, rotation.to_array())
+        .unwrap();
+    assert!(view.client_transport_contains(&engine, guid, inside));
+    assert!(!view.client_transport_contains(&engine, guid, outside));
+
+    let mut second = first;
+    second[2] += 100.;
+    view.update_client_transport_pose(&mut engine, guid, second, rotation.to_array())
+        .unwrap();
+    assert!(!view.client_transport_contains(&engine, guid, inside));
+    assert!(view.client_transport_contains(&engine, guid, sample_point(second, near_roof)));
+    assert!(!view.client_transport_contains(
+        &engine,
+        guid,
+        sample_point(second, near_roof + Vec3::Z * 0.5),
+    ));
 }
 
 /// Reuse the resident-world setup for an optimized, socket-free publication probe.

@@ -27,6 +27,82 @@ impl WorldView {
             .then(|| self.rooms.ground_query())
             .flatten()
     }
+
+    /// Resolve the mover's support ID in the current prepared body publication.
+    /// Only a GO armed by a sampled transport pose can become a ride owner.
+    pub fn client_transport_for_support(&self, source_id: u64) -> Option<u64> {
+        if self.collision_ready_revision != Some(self.collision_revision) {
+            return None;
+        }
+        let cache = self.client_collision_parts.borrow();
+        let static_meshes = cache.body.as_ref()?.geometry.meshes.len();
+        let index = usize::try_from(source_id).ok()?.checked_sub(static_meshes)?;
+        let guid = *cache.dynamic.support_guids.get(index)?;
+        self.client_actors.actors.get(&guid)?.transport_rotation?;
+        Some(guid)
+    }
+
+    /// Does the loaded deck hold these absolute WoW-space feet? A ridden
+    /// WMO uses its MCVP planes and an M2 lift uses its authored header box.
+    pub fn client_transport_contains(
+        &self,
+        engine: &Engine,
+        guid: u64,
+        position_wow: [f32; 3],
+    ) -> bool {
+        let Some(actor) = self.client_actors.actors.get(&guid) else {
+            return false;
+        };
+        let (Some(_), Some(root), Some(model_key)) =
+            (actor.transport_rotation, actor.root, &actor.model_key)
+        else {
+            return false;
+        };
+        let Some((world, model)) = engine
+            .scene_manager
+            .get_scene(self.scene_handle)
+            .and_then(|scene| node_world(scene, root))
+            .zip(self.models.get(model_key).map(|entry| &entry.model))
+        else {
+            return false;
+        };
+        let determinant = world.matrix3.determinant();
+        if !determinant.is_finite()
+            || determinant == 0.
+            || !position_wow.iter().all(|p| p.is_finite())
+        {
+            return false;
+        }
+        let point = menilla_assets::wow_to_myth(position_wow) - self.origin;
+        let local = menilla_assets::myth_to_wow(world.inverse().transform_point3(point));
+        if !local.iter().all(|p| p.is_finite()) {
+            return false;
+        }
+        let path = model.path.to_ascii_lowercase();
+        if path.ends_with(".wmo") {
+            return self.wmo_sources.get(&path).is_some_and(|wmo| {
+                benilla_formats::point_in_convex_volume(wmo.root.convex_volume(), local)
+            });
+        }
+        model.authored_bounds.is_some_and(|bounds| {
+            // 0x670ae2–0x670cc8: the six authored box planes include their faces.
+            let [px, py, pz] = local.map(f64::from);
+            (0..6).all(|i| {
+                let mut n = [0.0f64; 3];
+                n[i / 2] = if i % 2 == 0 { 1.0 } else { -1.0 };
+                let corner = if i % 2 == 0 {
+                    bounds.bbox_max
+                } else {
+                    bounds.bbox_min
+                };
+                let [x, y, z] = corner.map(f64::from);
+                let d = -(n[0] * x + n[1] * y + n[2] * z) as f32;
+                let distance = ((n[0] * px + n[2] * pz) + n[1] * py) + f64::from(d);
+                distance <= 0. || distance.is_nan()
+            })
+        })
+    }
+
     /// Same physical down-query as the world's ground owner; Y is local Myth
     /// space. A missing authored floor remains absent.
     pub fn client_ground_height(&self, position_wow: [f32; 3]) -> Option<f32> {
