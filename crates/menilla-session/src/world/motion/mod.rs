@@ -280,6 +280,15 @@ impl ObjectWorld {
             r.motion.controlled = None;
         }
     }
+    /// Write the active controller's current deck-local pose before a handoff
+    /// can return this unit to the ordinary rider projection.
+    pub fn set_controlled_rider(&mut self, guid: u64, rider: Option<TransportRider>) {
+        if self.mover == Some(guid) {
+            if let Some(record) = self.live.get_mut(&guid).filter(|record| record.is_unit()) {
+                record.motion.rider = rider;
+            }
+        }
+    }
     pub fn cancel_controlled_path(&mut self, guid: u64) {
         if let Some(r) = self.live.get_mut(&guid) {
             r.motion.spline = None;
@@ -446,7 +455,21 @@ impl ObjectWorld {
             * 1000.
     }
     fn deck_pose(&self, rider: TransportRider, armed: bool) -> Option<ObjectPose> {
-        let deck = self.live.get(&rider.transport_guid)?;
+        let (at, q) = self.transport_frame(rider.transport_guid, armed)?;
+        let p = glam::Vec3::from_array(at.position) + q * glam::Vec3::from_array(rider.local_pos);
+        Some(ObjectPose {
+            position: p.to_array(),
+            orientation: rider.local_orientation + at.orientation,
+            pitch: 0.,
+            bank: 0.,
+        })
+    }
+    /// This frame's sampled ride frame, in raw WoW axes.
+    pub fn armed_transport_frame(&self, guid: u64) -> Option<(ObjectPose, glam::Quat)> {
+        self.transport_frame(guid, true)
+    }
+    fn transport_frame(&self, guid: u64, armed: bool) -> Option<(ObjectPose, glam::Quat)> {
+        let deck = self.live.get(&guid)?;
         if deck.fields.object_type() != Some(benilla_protocol::messages::ObjectType::GameObject)
             || deck.fields.gameobject_flags() & 8 == 0
         {
@@ -463,13 +486,7 @@ impl ObjectWorld {
             .placement_rotation
             .map(glam::Quat::from_array)
             .unwrap_or_else(|| glam::Quat::from_rotation_z(at.orientation));
-        let p = glam::Vec3::from_array(at.position) + q * glam::Vec3::from_array(rider.local_pos);
-        Some(ObjectPose {
-            position: p.to_array(),
-            orientation: rider.local_orientation + at.orientation,
-            pitch: 0.,
-            bank: 0.,
-        })
+        Some((at, q))
     }
     pub(super) fn motion_event(
         &mut self,
@@ -950,6 +967,20 @@ impl ObjectWorld {
     /// A real timetable/elevator owner may publish its evaluated transport pose;
     /// this does not make up a route, map, clock or collision body.
     pub fn set_transport_pose(&mut self, guid: u64, pose: ObjectPose) -> bool {
+        self.set_transport_pose_with_rotation(
+            guid,
+            pose,
+            glam::Quat::from_rotation_z(pose.orientation).to_array(),
+        )
+    }
+
+    /// Publish the same unit quaternion (in WoW axes) that positions the visible deck.
+    pub fn set_transport_pose_with_rotation(
+        &mut self,
+        guid: u64,
+        pose: ObjectPose,
+        rotation: [f32; 4],
+    ) -> bool {
         let Some(r) = self.live.get_mut(&guid) else {
             return false;
         };
@@ -957,10 +988,16 @@ impl ObjectWorld {
             return false;
         }
         r.motion.transport_armed = true;
-        r.motion.placement_rotation =
-            Some(glam::Quat::from_rotation_z(pose.orientation).to_array());
+        r.motion.placement_rotation = Some(rotation);
         r.write_pose(pose);
         true
+    }
+
+    /// An armed ship on a different map keeps its create or last sampled pose.
+    pub fn arm_transport(&mut self, guid: u64) {
+        if let Some(record) = self.live.get_mut(&guid).filter(|r| r.motion.anchor.is_some()) {
+            record.motion.transport_armed = true;
+        }
     }
 }
 

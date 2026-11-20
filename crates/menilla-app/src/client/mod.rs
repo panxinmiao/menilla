@@ -1243,6 +1243,9 @@ impl NativeSession {
         }
         let posted = std::mem::take(&mut self.worldports);
         if !posted.is_empty() {
+            for destination in &posted {
+                bindings.validate_worldport(destination)?;
+            }
             // NEW_WORLD posts a timer: the old objects remain readable through
             // the connection callback and leave sweep at the next tick's head.
             let called_off = self.shared.borrow_mut().logout.set_world(false);
@@ -1701,6 +1704,7 @@ impl NativeSession {
                     if *needs_ack {
                         self.worldports.push(destination);
                     } else {
+                        bindings.validate_worldport(&destination)?;
                         self.load_world(destination, bindings, &mut output);
                     }
                 }
@@ -2103,6 +2107,18 @@ impl NativeSession {
             bindings.deactivating_motion(handoff, None);
         }
         let motion_now = std::time::Instant::now();
+        {
+            let mut shared = self.shared.borrow_mut();
+            let SharedState { objects, gameobjects, .. } = &mut *shared;
+            bindings.transport_frame(
+                objects,
+                &|fields| {
+                    let path = gameobjects.of(fields)?.mo_transport?;
+                    Some((path.taxi_path_id, path.move_speed, path.accel_rate))
+                },
+                motion_now,
+            )?;
+        }
         let motion_frame = self
             .shared
             .borrow_mut()

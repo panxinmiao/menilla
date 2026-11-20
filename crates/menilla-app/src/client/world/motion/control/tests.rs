@@ -82,6 +82,185 @@ fn frame(
     )
 }
 
+fn deck_create() -> SessionEvent {
+    SessionEvent::ObjectCreate {
+        guid: 9,
+        kind: EntityKind::GameObject,
+        display_id: None,
+        position: [1., 1., 0.],
+        orientation: 0.,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: Some(benilla_protocol::TransportClock {
+            progress_ms: 200,
+            arrived: None,
+        }),
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[(2, 0x21), (9, 8), (21, 15)])
+            .into_created(ObjectType::GameObject),
+    }
+}
+
+fn player_create_on_deck() -> SessionEvent {
+    let mut create = object();
+    if let SessionEvent::ObjectCreate { transport, .. } = &mut create {
+        *transport = Some(wire::transport_pose(9, [2., 0., 0.], 0.4, 0.));
+    }
+    create
+}
+
+fn setup_seated() -> (
+    SelfController,
+    ObjectWorld,
+    Sender<ClientCommand>,
+    Receiver<ClientCommand>,
+) {
+    let (c, mut w, tx, rx) = setup();
+    w.apply(&SessionEvent::ObjectDestroyed(1));
+    w.apply(&deck_create());
+    w.apply(&player_create_on_deck());
+    w.claim_mover(1);
+    (c, w, tx, rx)
+}
+
+fn place_deck(objects: &mut ObjectWorld, position: [f32; 3], yaw: f32, pitch: f32) {
+    let pose = ObjectPose {
+        position,
+        orientation: yaw,
+        pitch: 0.,
+        bank: 0.,
+    };
+    let rotation = Quat::from_rotation_z(yaw) * Quat::from_rotation_y(pitch);
+    assert!(objects.set_transport_pose_with_rotation(9, pose, rotation.to_array()));
+}
+
+#[test]
+fn server_seated_body_carries_with_full_deck_rotation_and_wrapped_camera_turn() {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    let (mut c, mut w, tx, _) = setup_seated();
+    place_deck(&mut w, [10., 20., 30.], PI - 0.1, FRAC_PI_2);
+    let first = frame(&mut c, &mut w, None, &tx, 1., None);
+    let before = w.object(1).unwrap().pose().unwrap();
+    assert!(WowVec3::from_array(before.position).distance(WowVec3::new(10., 20., 28.)) < 1e-5);
+    assert!(first.effects.iter().any(|effect| matches!(
+        effect,
+        ControlEffect::CameraSeat { facing, .. } if (*facing - (PI + 0.3)).abs() < 1e-5
+    )));
+    c.mover.fall_start_y = before.position[2] + 2.;
+
+    place_deck(&mut w, [11., 22., 35.], -PI + 0.1, FRAC_PI_2);
+    let second = frame(&mut c, &mut w, None, &tx, 2., None);
+    let after = w.object(1).unwrap().pose().unwrap();
+    assert!(WowVec3::from_array(after.position).distance(WowVec3::new(11., 22., 33.)) < 1e-5);
+    assert!((c.mover.fall_start_y - after.position[2] - 2.).abs() < 1e-5);
+    assert!(second.effects.iter().any(|effect| matches!(
+        effect,
+        ControlEffect::CameraTurn { delta } if (*delta - 0.2).abs() < 1e-5
+    )));
+    assert!(!second
+        .effects
+        .iter()
+        .any(|effect| matches!(effect, ControlEffect::UnboundTransport { .. })));
+}
+
+#[test]
+fn deck_relative_movement_tail_tracks_mover_and_clears_on_teleport() {
+    let (mut c, mut w, tx, rx) = setup_seated();
+    place_deck(&mut w, [1., 1., 0.], std::f32::consts::FRAC_PI_2, 0.);
+    frame(&mut c, &mut w, None, &tx, 1., None);
+    let before = w.object(1).unwrap().pose().unwrap();
+    let (x, y) = benilla_formats::world_to_tile(before.position[0], before.position[1]);
+    let mut load = loaded();
+    load.focus_tile = Some((x as i32, y as i32));
+    c.input(BindingInput::Start(HeldInput::MoveForward), &w, &tx);
+    let body = BodyMotionWorld::test_geometry(menilla_movement::BodyGeometry::flat_floor(64.));
+    let report = c.frame(
+        &mut w,
+        Some(&body),
+        &tx,
+        ControlClock {
+            now_secs: 1.016,
+            delta: Duration::from_millis(16),
+        },
+        MouseHandoff {
+            facing: Some(1.2),
+            pitch: None,
+        },
+        false,
+        Some(load),
+    );
+    assert!(report.committed);
+    let record = w.object(1).unwrap();
+    let pose = record.pose().unwrap();
+    let rider = record.motion.rider().unwrap();
+    assert_eq!(c.ride, Some(rider));
+    assert_ne!(rider.local_pos, [2., 0., 0.]);
+    assert!(
+        (rider.local_orientation
+            - (1.2 - std::f32::consts::FRAC_PI_2).rem_euclid(std::f32::consts::TAU))
+        .abs()
+            < 1e-5
+    );
+    assert!(rx.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::Move { flags, pos, transport: Some(tail), .. }
+            if flags & f::ON_TRANSPORT != 0 && pos == pose.position
+                && TransportRider::from(&tail) == rider
+    )));
+
+    c.observe(&SessionEvent::Teleport {
+        guid: 1,
+        counter: 42,
+        position: [0., 0., 6.],
+        orientation: 0.,
+    });
+    frame(&mut c, &mut w, None, &tx, 2., None);
+    assert!(c.ride.is_none());
+    assert!(w.object(1).unwrap().motion.rider().is_none());
+    assert_eq!(w.object(1).unwrap().pose().unwrap().position, [0., 0., 6.]);
+}
+
+#[test]
+fn held_declared_seat_reanchors_from_relay_and_drops_when_the_deck_allocation_changes() {
+    let (mut c, mut w, tx, _) = setup_seated();
+    let provisional = w.object(1).unwrap().pose().unwrap();
+    frame(&mut c, &mut w, None, &tx, 1., None);
+    assert_eq!(w.object(1).unwrap().pose().unwrap(), provisional);
+    assert!(c.ride.is_some());
+    assert!(c.ride_yaw.is_none());
+
+    place_deck(&mut w, [10., 20., 30.], 0., 0.);
+    c.observe(&SessionEvent::UnitMove {
+        guid: 1,
+        position: [10_000.; 3],
+        orientation: 0.7,
+        flags: f::ON_TRANSPORT,
+        pitch: 0.,
+        time: 1_016,
+        verb: benilla_protocol::RelayVerb::Teleport,
+        fall_time: 0,
+        jump: None,
+        transport: Some(wire::transport_pose(9, [3., 0., 2.], 0.7, 0.)),
+    });
+    frame(&mut c, &mut w, None, &tx, 1.016, None);
+    let corrected = w.object(1).unwrap().pose().unwrap();
+    assert!(!c.world_reload);
+    assert_eq!(corrected.position, [13., 20., 32.]);
+
+    let allocation = w.object(9).unwrap().allocation;
+    w.apply(&SessionEvent::ObjectDestroyed(9));
+    w.apply(&deck_create());
+    assert_ne!(w.object(9).unwrap().allocation, allocation);
+    place_deck(&mut w, [40., 50., 60.], 0., 0.);
+    frame(&mut c, &mut w, None, &tx, 1.032, None);
+    assert!(c.ride.is_none());
+    assert!(w.object(1).unwrap().motion.rider().is_none());
+    assert_eq!(w.object(1).unwrap().pose().unwrap(), corrected);
+}
+
 #[test]
 fn physical_falls_report_one_landing_independently_of_the_dust_threshold() {
     // The source body owner emits every landing, including a short drop. The

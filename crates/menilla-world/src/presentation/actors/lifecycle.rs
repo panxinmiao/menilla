@@ -192,6 +192,7 @@ impl ActorState {
             root: None,
             status: ActorStatus::NoDisplay,
             scale: ScaleEase::new(source::scale(input)),
+            transport_rotation: None,
             driver: None,
             sheath: None,
             pose: None,
@@ -219,14 +220,12 @@ impl WorldView {
         input: ActorInput<'_>,
         owner: crate::effects::client::Owner,
     ) -> Result<NodeHandle> {
-        if let Some(actor) = self.client_actors.actors.get(&input.guid) {
-            let entity = actor.entity;
-            self.client_actors
-                .actors
-                .get_mut(&input.guid)
-                .unwrap()
-                .owner = Some(owner);
-            return Ok(entity);
+        if let Some(actor) = self.client_actors.actors.get_mut(&input.guid) {
+            if actor.owner.is_some_and(|previous| previous != owner) {
+                actor.transport_rotation = None;
+            }
+            actor.owner = Some(owner);
+            return Ok(actor.entity);
         }
         let scene = engine
             .scene_manager
@@ -403,7 +402,7 @@ impl WorldView {
         scene
             .edit_node(entity)
             .set_position_vec(menilla_assets::wow_to_myth(position_wow) - self.origin)
-            .set_rotation(super::world::actor_rotation(input));
+            .set_rotation(actor.projected_rotation(input));
         let mut facts = actor.last_frame.unwrap_or(DriverFacts {
             guid,
             movement,

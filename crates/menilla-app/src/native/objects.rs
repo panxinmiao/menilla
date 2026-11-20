@@ -1,7 +1,7 @@
 //! Render publication at the source object's synchronous notify place.
-use crate::client::{ClientHost, WorldHost, control};
-use anyhow::Result;
-use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord};
+use crate::client::{BodyMotionWorld, ClientCatalogs, ClientHost, WorldHost, control};
+use anyhow::{Context, Result};
+use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord, ObjectWorld};
 use menilla_world::{
     WorldView,
     presentation::actors::{ActorChange, ActorInput},
@@ -44,10 +44,38 @@ pub(super) fn load_facts(world: &WorldView) -> control::WorldLoadFacts {
     }
 }
 
+pub(super) fn refresh_motion_world(
+    engine: &mut Engine,
+    world: &mut WorldView,
+    motion: &mut Option<BodyMotionWorld>,
+    catalogs: &std::rc::Rc<ClientCatalogs>,
+) -> Result<()> {
+    let revision = world.client_collision_revision();
+    let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
+    let ground = world
+        .client_ground_query()
+        .context("resident world has no source ground query")?;
+    let updated = BodyMotionWorld::new_with_prepared(
+        geometry,
+        ground,
+        catalogs.clone(),
+        revision,
+        world
+            .client_prepared_body_world()
+            .context("resident collision publication has no prepared body world")?,
+    )?;
+    if let Some(previous) = motion.replace(updated) {
+        world.retire_body_query_data(vec![previous.into_retired_query_data()]);
+    }
+    Ok(())
+}
+
 pub(super) struct Presentation<'a> {
     pub engine: &'a mut Engine,
     pub world: &'a mut Option<WorldView>,
-    pub motion: Option<&'a crate::client::BodyMotionWorld>,
+    pub motion: &'a mut Option<BodyMotionWorld>,
+    pub catalogs: &'a std::rc::Rc<ClientCatalogs>,
+    pub transports: &'a mut super::transport_state::Transports,
     pub errors: &'a mut Vec<String>,
     pub controller: std::rc::Rc<std::cell::RefCell<control::SelfController>>,
     pub clock: control::ControlClock,
@@ -74,6 +102,29 @@ pub(super) struct Presentation<'a> {
     pub virtual_seconds: f64,
 }
 impl WorldHost for Presentation<'_> {
+    fn transport_frame(
+        &mut self,
+        objects: &mut ObjectWorld,
+        ship_path: &dyn Fn(&benilla_protocol::ObjectFields) -> Option<(u32, u32, u32)>,
+        now: std::time::Instant,
+    ) -> Result<()> {
+        if let Some(world) = self.world.as_mut() {
+            let resident_deck =
+                self.transports.frame(objects, ship_path, now, |guid, pose, rotation| {
+                    world.update_client_transport_pose(self.engine, guid, pose.position, rotation)
+                })?;
+            if resident_deck
+                && !self.loading
+                && self.motion.as_ref().is_some_and(|motion| {
+                    motion.revision() != world.client_collision_revision()
+                })
+            {
+                refresh_motion_world(self.engine, world, self.motion, self.catalogs)?;
+            }
+        }
+        Ok(())
+    }
+
     fn deactivating_motion(
         &mut self,
         handoff: menilla_session::world::motion::MotionHandoff,
@@ -82,7 +133,7 @@ impl WorldHost for Presentation<'_> {
         if let Some(world) = self.world.as_mut() {
             if let Err(error) =
                 self.retiring
-                    .capture(self.engine, world, handoff, self.motion, driver)
+                    .capture(self.engine, world, handoff, self.motion.as_ref(), driver)
             {
                 self.errors
                     .push(format!("retiring source component: {error:#}"));
@@ -97,7 +148,7 @@ impl WorldHost for Presentation<'_> {
     ) {
         if let Some(world) = self.world.as_mut() {
             self.retiring
-                .frame(self.engine, world, objects, now, delta, self.motion);
+                .frame(self.engine, world, objects, now, delta, self.motion.as_ref());
             // All source advances used the newly installed queries above.
             // Only the detached immutable data leaves in this one frame batch.
             let retired_queries = self.retiring.take_retired_query_data();
@@ -169,7 +220,16 @@ impl WorldHost for Presentation<'_> {
         if objects.mover() != Some(guid) {
             return None;
         }
-        self.motion?.caster_outdoors(guid, objects.object(guid)?)
+        self.motion.as_ref()?.caster_outdoors(guid, objects.object(guid)?)
+    }
+    fn validate_worldport(&self, destination: &control::WorldDestination) -> Result<()> {
+        if let Some(entry) = destination.transport_entry {
+            anyhow::bail!(
+                "cross-map transport {entry} to map {} needs a retained deck",
+                destination.map_id
+            );
+        }
+        Ok(())
     }
     fn world_loaded(&mut self, destination: &control::WorldDestination) {
         self.world_loaded_with_farclip(destination, 350.);
@@ -188,6 +248,7 @@ impl WorldHost for Presentation<'_> {
         self.packet_audio.clear();
         self.audio.source_zone_hold();
         self.zone_audio.world_loaded(destination.map_id);
+        self.transports.enter_map(Some(destination.map_id));
         self.loading = true;
         // The map cut is the source creation point: later notifications in
         // this pump must bind to real entities in the destination scene.
@@ -270,7 +331,7 @@ impl WorldHost for Presentation<'_> {
         let control_started = std::time::Instant::now();
         let out = self.controller.borrow_mut().frame(
             objects,
-            if self.loading { None } else { self.motion },
+            if self.loading { None } else { self.motion.as_ref() },
             commands,
             self.clock,
             self.mouse,
@@ -309,6 +370,7 @@ impl WorldHost for Presentation<'_> {
         _: bool,
         ui: Option<&mut StockUi<ClientHost>>,
     ) {
+        self.transports.observe(event);
         self.zone_audio.weather(event);
         if let Some(world) = self.world.as_ref() {
             self.packet_audio.capture(world, event);
@@ -389,14 +451,18 @@ impl WorldHost for Presentation<'_> {
     }
     fn motion_world(&self) -> Option<&dyn menilla_session::world::motion::MotionWorld> {
         self.motion
+            .as_ref()
             .filter(|_| !self.loading)
             .map(|motion| motion as &dyn menilla_session::world::motion::MotionWorld)
     }
     fn object_notice(&mut self, notice: &ObjectNotice, ui: Option<&mut StockUi<ClientHost>>) {
+        if let ObjectNotice::Destroyed(guid) = *notice {
+            self.transports.destroyed(guid);
+        }
         if let Some(ui) = ui.as_ref() {
             self.portraits.observe_object(notice, &ui.host.objects());
         }
-        if let Some(motion) = self.motion {
+        if let Some(motion) = self.motion.as_ref() {
             motion.observe(notice);
         }
         let Some(world) = self.world.as_mut() else {

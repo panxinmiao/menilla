@@ -26,6 +26,16 @@ pub trait WorldHost {
         _driver: Option<RetiringDriverFacts>,
     ) {
     }
+    /// After Net, publish live decks before any frame movement or ground casts.
+    /// The query reads the current GameObject template's taxi path, speed and acceleration.
+    fn transport_frame(
+        &mut self,
+        _objects: &mut ObjectWorld,
+        _ship_path: &dyn Fn(&ObjectFields) -> Option<(u32, u32, u32)>,
+        _now: std::time::Instant,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// After all indexed paths and their final facing targets have sampled,
     /// before ground/remote extrapolation. Unindexed real fading entities use
     /// the same kernels and timestamp without seeing next-rung target poses.
@@ -77,6 +87,13 @@ pub trait WorldHost {
     /// UI_Init queued its live-player cascade and releases command/pointer
     /// metadata. The world and all actor Entities stay with their real owners.
     fn ui_reloaded(&mut self, _ui: &mut StockUi<ClientHost>) {}
+    /// Validate a posted destination while the departing objects and Scene still exist.
+    fn validate_worldport(
+        &self,
+        _destination: &motion::control::WorldDestination,
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Objects were destroyed and the next map manager was seated.
     fn world_loaded(&mut self, _destination: &motion::control::WorldDestination) {}
     /// Read at the exact map-cut notification from the canonical live CVar

@@ -20,6 +20,7 @@ use menilla_session::{
     },
     ClientCommand,
 };
+use myth::math::{Quat, Vec3 as WowVec3};
 use std::time::Duration;
 mod area_trigger;
 mod look;
@@ -128,6 +129,25 @@ struct Inbox {
     knock: Option<KnockAck>,
     speeds: Vec<SpeedAck>,
 }
+
+#[derive(Clone, Copy)]
+struct DeckFrame {
+    pose: ObjectPose,
+    rotation: Quat,
+}
+impl DeckFrame {
+    fn world_position(self, local: [f32; 3]) -> [f32; 3] {
+        (WowVec3::from_array(self.pose.position) + self.rotation * WowVec3::from_array(local))
+            .to_array()
+    }
+    fn snapshot(self, ride: &mut TransportRider, pose: ObjectPose) {
+        let offset = WowVec3::from_array(pose.position) - WowVec3::from_array(self.pose.position);
+        ride.local_pos = (self.rotation.conjugate() * offset).to_array();
+        ride.local_orientation =
+            (pose.orientation - self.pose.orientation).rem_euclid(std::f32::consts::TAU);
+    }
+}
+
 #[derive(Default)]
 pub struct SelfController {
     inside_trigger: area_trigger::InsideTrigger,
@@ -161,6 +181,8 @@ pub struct SelfController {
     ride_grounded: bool,
     ride_abort: bool,
     ride: Option<TransportRider>,
+    ride_allocation: Option<u64>,
+    ride_yaw: Option<f32>,
     last_now: f32,
     unheld_pose: Option<ObjectPose>,
     blocked_transport: bool,
@@ -586,6 +608,31 @@ impl SelfController {
             .airborne_since
             .map_or(0, |t| ((self.last_now - t) * 1000.).max(0.) as u32)
     }
+    fn set_ride(&mut self, ride: Option<TransportRider>) {
+        self.ride = ride;
+        self.ride_allocation = None;
+        self.ride_yaw = None;
+    }
+    fn deck_frame(&mut self, objects: &ObjectWorld) -> Option<DeckFrame> {
+        let guid = self.ride?.transport_guid;
+        if self.blocked_transport {
+            return None;
+        }
+        // The same GUID can be assigned to a fresh allocation after the old
+        // deck deactivates. Only an authoritative new seat may anchor to it.
+        let allocation = objects.object(guid).and_then(|deck| {
+            (deck.fields.object_type() == Some(benilla_protocol::messages::ObjectType::GameObject)
+                && deck.fields.gameobject_flags() & 8 != 0)
+                .then_some(deck.allocation)
+        });
+        if self.ride_allocation.is_some() && self.ride_allocation != allocation {
+            self.set_ride(None);
+            return None;
+        }
+        self.ride_allocation = allocation;
+        let (pose, rotation) = objects.armed_transport_frame(guid)?;
+        Some(DeckFrame { pose, rotation })
+    }
     fn pitch_bits(&self) -> u32 {
         match self.swim.pitch_keys {
             Some(true) => f::PITCH_UP,
@@ -730,7 +777,8 @@ impl SelfController {
             menilla_movement::wrap_yaw(pose.orientation - p.orientation)
         });
         if teleport {
-            self.ride = None;
+            self.set_ride(None);
+            objects.set_controlled_rider(guid, None);
             self.ride_abort = true;
             objects.cancel_controlled_path(guid);
             self.wire.move_flags = 0;
@@ -836,7 +884,7 @@ impl SelfController {
             }
             // wire_in::apply_server_moves: an ordinary world pose invalidates
             // the old transport seat before any resumed movement can report it.
-            self.ride = None;
+            self.set_ride(None);
             let pose = ObjectPose {
                 position: p.position,
                 orientation: p.orientation,
@@ -844,6 +892,7 @@ impl SelfController {
                 bank: 0.,
             };
             if let Some(g) = self.foreign.or(self.self_guid) {
+                objects.set_controlled_rider(g, None);
                 objects.relocate(g, pose);
             }
             self.unheld_pose = Some(pose);
@@ -910,6 +959,7 @@ impl SelfController {
                 fall_time,
                 jump,
                 verb,
+                transport,
                 ..
             } = ev
             {
@@ -926,7 +976,7 @@ impl SelfController {
                 let delta = old_pose.map_or(0., |p| {
                     menilla_movement::wrap_yaw(orientation - p.orientation)
                 });
-                let posed = ObjectPose {
+                let mut posed = ObjectPose {
                     position,
                     orientation,
                     pitch: if word & f::SWIMMING != 0 && word & 3 != 0 {
@@ -936,6 +986,39 @@ impl SelfController {
                     },
                     bank: 0.,
                 };
+                let mut distance = old_pose.map(|old| {
+                    WowVec3::from_array(old.position)
+                        .distance_squared(WowVec3::from_array(position))
+                });
+                // A server correction on the current deck re-anchors the seat
+                // before carry. Its matching wire tail stays meaningful even
+                // if the deck's world pose is still on the other side of a seam.
+                if self.foreign.is_none() && !self.reseat && !self.blocked_transport {
+                    let deck = self.deck_frame(objects);
+                    if let Some(ride) = self.ride.as_mut() {
+                        let tail = transport
+                            .as_ref()
+                            .filter(|tail| tail.guid == ride.transport_guid);
+                        if let Some(tail) = tail {
+                            let updated = TransportRider::from(tail);
+                            distance = Some(
+                                WowVec3::from_array(ride.local_pos)
+                                    .distance_squared(WowVec3::from_array(updated.local_pos)),
+                            );
+                            *ride = updated;
+                        }
+                        if let Some(deck) = deck {
+                            if tail.is_some() {
+                                posed.position = deck.world_position(ride.local_pos);
+                                ride.local_orientation = (orientation - deck.pose.orientation)
+                                    .rem_euclid(std::f32::consts::TAU);
+                            } else {
+                                deck.snapshot(ride, posed);
+                            }
+                            self.ride_yaw = Some(deck.pose.orientation);
+                        }
+                    }
+                }
                 server_pose = Some(posed);
                 if !objects.relocate(guid, posed) {
                     self.unheld_pose = Some(posed);
@@ -943,14 +1026,7 @@ impl SelfController {
                 // Bare MSG_MOVE_TELEPORT only reloads when far; it does not
                 // execute the near-ACK snap's pitch/arc/ride teardown.
                 if verb == benilla_protocol::RelayVerb::Teleport
-                    && old_pose.is_some_and(|p| {
-                        p.position
-                            .iter()
-                            .zip(position)
-                            .map(|(a, b)| (*a - b) * (*a - b))
-                            .sum::<f32>()
-                            > 900.
-                    })
+                    && distance.is_some_and(|distance| distance > 900.)
                 {
                     self.hold(clock.now_secs, true);
                 }
@@ -971,7 +1047,7 @@ impl SelfController {
                     self.mover.horiz_vel = jump.map_or(Vec3::ZERO, |j| {
                         Vec3::new(-j.sin_angle * j.xy_speed, 0., -j.cos_angle * j.xy_speed)
                     });
-                    self.mover.fall_start_y = position[2]
+                    self.mover.fall_start_y = posed.position[2]
                         - (self.mover.jump_zspeed * t - 0.5 * menilla_movement::GRAVITY * t * t);
                     self.mover.fall_far = word & f::FALLING_FAR != 0;
                     self.airborne_dirs = word & f::ANY_MOVE;
@@ -1035,24 +1111,60 @@ impl SelfController {
         let mut stopped = record.motion.stopped_spline();
         let walk_speed = record.motion.speeds().map_or(2.5, |s| s.walk);
         let first_seize = !self.active;
-        if first_seize || self.reseat {
+        let reseating = first_seize || self.reseat;
+        if reseating {
             if self.active {
                 self.mover = MoverState::default();
                 self.wire.move_flags = 0;
                 self.inputs.autorun = false;
-                self.ride = None;
                 self.levitating = false;
             } else {
                 self.hold(clock.now_secs, false);
-                out.effects.push(ControlEffect::CameraSeat {
-                    facing: pose.orientation,
-                    pitch: Some(-0.45),
-                });
             }
             self.active = true;
             self.reseat = false;
+            if first_seize || self.ride != rider {
+                self.set_ride(rider);
+            }
+        }
+        if !self.ride_abort && (spline.is_some() || stopped.is_some() || self.server_riding) {
+            // A sampled server path owns its world pose or its deck-local
+            // offset. Adopt the path's seat before handing back to input.
+            if self.ride.map(|r| r.transport_guid) != rider.map(|r| r.transport_guid) {
+                self.set_ride(rider);
+            } else {
+                self.ride = rider;
+            }
+        }
+        let deck = if !self.control_lost && (spline.is_none() || self.ride_abort) {
+            self.deck_frame(objects)
+        } else {
+            None
+        };
+        let mut deck_turn = 0.;
+        if let (Some(deck), Some(ride)) = (deck, self.ride) {
+            let yaw = deck.pose.orientation;
+            let facing = yaw + ride.local_orientation;
+            deck_turn = menilla_movement::wrap_yaw(match self.ride_yaw.replace(yaw) {
+                Some(previous) => yaw - previous,
+                None => facing - pose.orientation,
+            });
+            let previous_height = pose.position[2];
+            pose.position = deck.world_position(ride.local_pos);
+            self.mover.fall_start_y += pose.position[2] - previous_height;
+            pose.orientation = facing;
+        }
+        if first_seize {
+            out.effects.push(ControlEffect::CameraSeat {
+                facing: pose.orientation,
+                pitch: Some(-0.45),
+            });
+        } else if deck_turn != 0. {
+            out.effects
+                .push(ControlEffect::CameraTurn { delta: deck_turn });
+        }
+        if reseating {
             self.wire.last_facing = pose.orientation.rem_euclid(std::f32::consts::TAU);
-            self.ride = rider;
         }
         if !first_seize && !self.post_stream_settle {
             self.release_hold(pose, clock.now_secs, load, sender);
@@ -1138,15 +1250,30 @@ impl SelfController {
                 spline_id: id,
             });
         }
-        if self.control_lost || world.is_none() {
+        let unresolved_ride = self.ride.filter(|_| deck.is_none());
+        if let Some(ride) = unresolved_ride {
+            if !self.blocked_transport {
+                out.effects.push(ControlEffect::UnboundTransport {
+                    guid: ride.transport_guid,
+                });
+            }
+        }
+        let unknown_deck = unresolved_ride.is_some() && self.ride_allocation.is_none();
+        if self.control_lost || world.is_none() || unknown_deck || self.blocked_transport {
             if self.control_lost {
                 objects.clear_controlled(guid);
+            } else if deck.is_some() && world.is_none() {
+                objects.relocate(guid, pose);
+            }
+            if self.ride != rider {
+                objects.set_controlled_rider(guid, self.ride);
             }
             let p = self.wire_pose(pose);
             wire::park_mover(sender, &mut self.wire, p);
             wire::ack_speeds_undriven(sender, &self.wire, p, &inbox.speeds);
             return out;
         }
+        let carried_pose = pose;
         let world = world.unwrap();
         let old_local = self.mover.pos;
         self.mover.pos = world.local_position(pose.position);
@@ -1157,7 +1284,9 @@ impl SelfController {
         let (mut bits, forward, side) = self.commands(may_translate, may_turn);
         let (rmb, _) = self.inputs.mouse();
         if let Some(facing) = mouse.facing.filter(|_| may_turn && stand == 0) {
-            pose.orientation = facing;
+            // Native supplies this mouse-facing sample before handling the
+            // deck's camera turn effect in the same frame.
+            pose.orientation = facing + deck_turn;
         }
         let speeds =
             objects
@@ -1213,8 +1342,9 @@ impl SelfController {
         };
         let mut want_jump = fired_jump && may_translate;
         let record = objects.object(guid).unwrap();
-        let surface = world.camera_surface(guid, record);
-        let height = world.collision_height(guid, record);
+        let request = world.request(guid, record, pose.position);
+        let height = world.height(&request);
+        let surface = world.surface(guid, self.mover.pos, height);
         let swimming = if self.levitating {
             self.mover.swimming
         } else {
@@ -1387,13 +1517,19 @@ impl SelfController {
         if !may_turn {
             bits &= !(f::TURN_LEFT | f::TURN_RIGHT);
         }
-        if self.ride.is_some() && !outcome.held {
-            bits |= f::ON_TRANSPORT;
-            out.effects.push(ControlEffect::UnboundTransport {
-                guid: self.ride.unwrap().transport_guid,
-            });
-        }
         pose.position = world.wow_position(self.mover.pos);
+        if swimming {
+            self.set_ride(None);
+        } else if let Some(ride) = self.ride.as_mut().filter(|_| !outcome.held) {
+            if let Some(deck) = deck {
+                if pose.position != carried_pose.position
+                    || pose.orientation != carried_pose.orientation
+                {
+                    deck.snapshot(ride, pose);
+                }
+            }
+            bits |= f::ON_TRANSPORT;
+        }
         pose.pitch = if swimming && bits & 3 != 0 {
             self.swim.pitch
         } else {
@@ -1446,6 +1582,9 @@ impl SelfController {
             out.effects.push(ControlEffect::PrecastEnd);
         }
         out.committed = objects.commit_controlled(guid, pose, state);
+        if out.committed && self.ride != rider {
+            objects.set_controlled_rider(guid, self.ride);
+        }
         if arc.landed {
             out.hard_landings
                 .push((guid, self.mover.fall_start_y - self.mover.pos.y));

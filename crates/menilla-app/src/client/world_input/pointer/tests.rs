@@ -305,6 +305,13 @@ fn installed_same_frame_worldport_preserves_world_modes_and_actual_leave_show() 
     #[derive(Default)]
     struct LoadObserver(u32);
     impl crate::client::WorldHost for LoadObserver {
+        fn validate_worldport(
+            &self,
+            destination: &crate::client::world::motion::control::WorldDestination,
+        ) -> anyhow::Result<()> {
+            anyhow::ensure!(destination.transport_entry.is_none(), "no retained deck");
+            Ok(())
+        }
         fn world_loaded(&mut self, _: &crate::client::world::motion::control::WorldDestination) {
             self.0 += 1;
         }
@@ -345,5 +352,42 @@ fn installed_same_frame_worldport_preserves_world_modes_and_actual_leave_show() 
             Some(Some(benilla_ui::script::UiCursorMode::Attack))
         ),
         "the new world's supported Lua mode write follows the old leave mode without inventing glue-only globals"
+    );
+
+    let allocation = session.objects().object(0x42).unwrap().allocation;
+    harness.commands.try_iter().for_each(drop);
+    harness
+        .events
+        .send(SessionEvent::TransferPending {
+            map_id: 1,
+            transport_entry: Some(20808),
+            from_map: Some(0),
+        })
+        .unwrap();
+    harness
+        .events
+        .send(SessionEvent::Worldport {
+            map_id: 1,
+            position: [1., 2., 3.],
+            orientation: 0.,
+            needs_ack: true,
+        })
+        .unwrap();
+    session
+        .pump_with_world_host(Duration::from_millis(60), 0.01, &mut observer)
+        .unwrap();
+    let result = session.pump_with_world_host(Duration::from_millis(70), 0.01, &mut observer);
+    assert!(matches!(result, Err(error) if error.to_string() == "no retained deck"));
+    assert_eq!(observer.0, 1, "unresolved deck must not create a scene");
+    assert_eq!(session.objects().object(0x42).unwrap().allocation, allocation);
+    assert!(session.arrived());
+    let script = &session.world_ui.as_ref().unwrap().script;
+    assert_eq!(
+        script.eval::<Vec<String>>("return POINTER_TRANSFER_ORDER").unwrap(),
+        ["PLAYER_LEAVING_WORLD", "PLAYER_ENTERING_WORLD"]
+    );
+    assert!(
+        !harness.commands.try_iter().any(|command|
+            matches!(command, menilla_session::ClientCommand::WorldportAck))
     );
 }

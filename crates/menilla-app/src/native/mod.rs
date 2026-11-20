@@ -22,6 +22,8 @@ mod quest_markers;
 mod sheath;
 mod spell_fx;
 mod spell_fx_consequences;
+mod transport;
+mod transport_state;
 mod unit_fx;
 mod zone_audio;
 
@@ -253,6 +255,7 @@ struct Client {
     sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
     zone_audio: zone_audio::ZoneAudioFacts,
+    transports: transport_state::Transports,
     motion: Option<crate::client::BodyMotionWorld>,
     minimap_environment: Option<(SceneHandle, u64)>,
     camera: camera::FollowCamera,
@@ -361,6 +364,7 @@ impl Client {
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
         let sheath_audio = sheath::SheathAudio::new(&mut chain);
         let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
+        let transports = transport_state::Transports::load(&mut chain);
         Ok(Self {
             session,
             glue,
@@ -384,6 +388,7 @@ impl Client {
             sheath_audio,
             packet_audio: Default::default(),
             zone_audio,
+            transports,
             motion: None,
             minimap_environment: None,
             camera: Default::default(),
@@ -590,6 +595,7 @@ impl Client {
         self.was_focused = focused;
         let session_started = Instant::now();
         let loading = self.loading.is_some();
+        let catalogs = self.session.catalogs.clone();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let mut control_frame_time = Duration::ZERO;
         let frame = self.session.pump_with_ui_frame(
@@ -615,7 +621,9 @@ impl Client {
                 zone_audio: &mut self.zone_audio,
                 audio: &mut self.audio,
                 hard_landings: &mut self.hard_landings,
-                motion: self.motion.as_ref(),
+                transports: &mut self.transports,
+                catalogs: &catalogs,
+                motion: &mut self.motion,
                 errors: &mut self.errors,
                 controller,
                 clock: crate::client::control::ControlClock {
@@ -794,6 +802,7 @@ impl Client {
                 | SessionEvent::LoggedOut
                 | SessionEvent::CharacterLoginFailed { .. } => {
                     self.loading = None;
+                    self.transports.enter_map(None);
                     self.retiring_motions.clear();
                     if let Some(world) = self.world.as_mut() {
                         world.retire_body_query_data(
@@ -852,9 +861,6 @@ impl Client {
                 if let Some(ui) = self.session.active_ui_mut() {
                     ui.suspend_input();
                 }
-            }
-            if destination.transport_entry.is_some() {
-                bail!("cross-map transport needs its retained source timetable/deck owner");
             }
             // The precise WorldHost cut already created the actual scene, so
             // subsequent packet-place creates/binds did not wait for a snapshot.
@@ -1103,22 +1109,7 @@ impl Client {
                     .is_none_or(|motion| motion.revision() != revision)
             {
                 let collision_started = Instant::now();
-                let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
-                let ground = world
-                    .client_ground_query()
-                    .context("resident world has no source ground query")?;
-                let motion = crate::client::BodyMotionWorld::new_with_prepared(
-                    geometry,
-                    ground,
-                    self.session.catalogs.clone(),
-                    revision,
-                    world
-                        .client_prepared_body_world()
-                        .context("resident collision publication has no prepared body world")?,
-                )?;
-                if let Some(previous) = self.motion.replace(motion) {
-                    world.retire_body_query_data(vec![previous.into_retired_query_data()]);
-                }
+                objects::refresh_motion_world(engine, world, &mut self.motion, &catalogs)?;
                 self.profile
                     .record("walking_collision_rebuild", collision_started.elapsed());
             }

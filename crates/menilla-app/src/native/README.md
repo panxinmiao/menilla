@@ -63,8 +63,17 @@ game-object overlay through the ordinary query path.
 `SMSG_NEW_WORLD` posts a load for the next tick. Leave listeners still read the
 old player before the Objects leg clears it. Map readiness releases the worldport
 ACK before the server's next self-create. The FrameXML VM survives this transfer.
-Cross-map transport entry remains blocked without its real retained-deck and
-timetable owner; deck-local positions must never become fabricated map poses.
+Cross-map transport entry stops before the old world is torn down. That path
+still needs the retained deck, its destination-map pose, and the corresponding
+worldport acknowledgement.
+
+Same-map transport GameObjects use the source arrival stamp and cycle progress.
+Type 11 reads TransportAnimation and its create-block lift seed. Type 15 reads
+TaxiPathNode and arms once the existing GameObject template query supplies the
+path tuple. The post-ingress deck pass publishes the canonical pose, model
+orientation, and current collision before rider composition and input. A ship
+on a leg belonging to another map keeps its last world pose. The timetable does not decide local
+boarding, carrier animation, or cross-map route screens.
 
 AreaTrigger.dbc entry checks follow the controlled input commit. The live
 movement heartbeat precedes CMSG_AREATRIGGER; dungeon admission and any resulting
@@ -114,7 +123,7 @@ action, aura and window arrival cascades, selection/picking/relations, inventory
 combat/quest/social handlers, complete query caches, channel ownership, all
 macro/layout VM readers/writers and durable chat channel/write ownership
 (`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-cinematics, portraits, transport timetables, saved cameras and full mouse modes
+cinematics, portraits, deck boarding and cross-map transport, saved cameras and full mouse modes
 still need their actual owners. Per-actor presentation limitations are listed
 in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
 in `client/GLUE-SCENE-PROVENANCE.json`.

@@ -67,6 +67,7 @@ impl WorldView {
                 root: None,
                 status: ActorStatus::NoDisplay,
                 scale: ScaleEase::new(source::scale(input)),
+                transport_rotation: None,
                 driver: None,
                 sheath: None,
                 pose: None,
@@ -182,6 +183,7 @@ impl WorldView {
             }
             desired => Ok(desired),
         });
+        let previous_root = actor.root;
         let result = desired.and_then(|desired| {
             match desired {
                 source::Desired::Empty => {
@@ -291,11 +293,43 @@ impl WorldView {
                     .scene_manager
                     .get_scene_mut(self.scene_handle)
                     .context("client scene removed")?;
+                let position = menilla_assets::wow_to_myth(input.position_wow) - self.origin;
+                let rotation = actor.projected_rotation(input);
+                let scale = actor.scale.sample();
+                // A packet can seat an already attached GO before the normal
+                // frame projection. Its visual transform and the collision
+                // revision must change together; the later identical write
+                // will correctly observe no change.
+                let collision_change =
+                    if actor.kind == EntityKind::GameObject && previous_root.is_some() {
+                        if actor.root.is_none() {
+                            Some("remove")
+                        } else if actor.root == previous_root {
+                            scene.node(root).and_then(|node| {
+                                if node.transform.position != position
+                                    || node.transform.rotation != rotation
+                                {
+                                    Some("move")
+                                } else if node.transform.scale != Vec3::splat(scale) {
+                                    Some("scale")
+                                } else {
+                                    None
+                                }
+                            })
+                        } else {
+                            None // The install already published the replacement's revision.
+                        }
+                    } else {
+                        None
+                    };
                 scene
                     .edit_node(root)
-                    .set_position_vec(menilla_assets::wow_to_myth(input.position_wow) - self.origin)
-                    .set_rotation(actor_rotation(input))
-                    .set_scale(actor.scale.sample());
+                    .set_position_vec(position)
+                    .set_rotation(rotation)
+                    .set_scale(scale);
+                if let Some(cause) = collision_change {
+                    self.note_go_collision_change(input.guid, cause);
+                }
             }
             Ok(actor.status.clone())
         });
@@ -720,13 +754,52 @@ impl WorldView {
             position_wow.iter().all(|v| v.is_finite()) && orientation.is_finite(),
             "nonfinite canonical actor pose"
         );
-        self.write_client_pose(
-            engine,
-            guid,
-            position_wow,
-            Quat::from_rotation_y(orientation),
-        )
+        let rotation = self
+            .client_actors
+            .actors
+            .get(&guid)
+            .and_then(|actor| actor.transport_rotation)
+            .unwrap_or_else(|| Quat::from_rotation_y(orientation));
+        self.write_client_pose(engine, guid, position_wow, rotation)
     }
+
+    /// Project a sampled transport deck onto its existing canonical GO.
+    /// The quaternion uses WoW axes. Only this allocation keeps the timetable
+    /// orientation across later descriptor/rebuild projections; position still
+    /// arrives from the authoritative object pose.
+    pub fn update_client_transport_pose(
+        &mut self,
+        engine: &mut Engine,
+        guid: u64,
+        position_wow: [f32; 3],
+        rotation_wow: [f32; 4],
+    ) -> Result<bool> {
+        let draw_rotation = Quat::from_array(rotation_wow);
+        let magnitude = draw_rotation.length_squared();
+        ensure!(
+            position_wow.iter().all(|value| value.is_finite())
+                && magnitude.is_finite()
+                && magnitude > 1e-10,
+            "nonfinite or degenerate transport pose"
+        );
+        if !self
+            .client_actors
+            .actors
+            .get(&guid)
+            .is_some_and(|actor| actor.kind == EntityKind::GameObject)
+        {
+            return Ok(false);
+        }
+        let rotation = menilla_assets::coords::wow_rotation(rotation_wow);
+        self.write_client_pose(engine, guid, position_wow, rotation)?;
+        self.client_actors
+            .actors
+            .get_mut(&guid)
+            .expect("current transport game object")
+            .transport_rotation = Some(rotation);
+        Ok(true)
+    }
+
     fn write_client_pose(
         &mut self,
         engine: &mut Engine,
@@ -768,12 +841,11 @@ impl WorldView {
             input.position_wow.iter().all(|v| v.is_finite()) && input.orientation.is_finite(),
             "nonfinite actor pose"
         );
-        self.write_client_pose(
-            engine,
-            input.guid,
-            input.position_wow,
-            actor_rotation(input),
-        )
+        let rotation = self.client_actors.actors.get(&input.guid).map_or_else(
+            || actor_rotation(input),
+            |actor| actor.projected_rotation(input),
+        );
+        self.write_client_pose(engine, input.guid, input.position_wow, rotation)
     }
     /// Source player/body driver before the one Engine update; the caller supplies canonical motion.
     pub fn animate_client_actor(
@@ -1139,6 +1211,11 @@ impl WorldView {
         for guid in changed {
             self.note_go_collision_change(guid, "scale");
         }
+    }
+}
+impl ActorState {
+    pub(super) fn projected_rotation(&self, input: ActorInput<'_>) -> Quat {
+        self.transport_rotation.unwrap_or_else(|| actor_rotation(input))
     }
 }
 pub(super) fn actor_rotation(input: ActorInput<'_>) -> Quat {

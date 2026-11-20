@@ -8,6 +8,208 @@ use benilla_protocol::{EntityKind, ObjectFields};
 use menilla_movement::{BodyWorld, Capsule, Vec3 as BodyVec3};
 use std::time::Instant;
 
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU; real transport ship"]
+fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_gameobject() {
+    use crate::presentation::actors::ActorStatus;
+    use myth::resources::AntiAliasingMode;
+
+    let data = benilla_formats::wow_data().expect("installed read-only WoW Data");
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let catalog = benilla_formats::load_gameobject_catalog(&mut chain).unwrap();
+    // GAMEOBJECT_DISPLAYID 3015 is also used by the pinned transport packet fixture.
+    let display = 3015;
+    let source = catalog
+        .model_path(display)
+        .expect("authored transport display");
+    assert!(source.to_ascii_lowercase().ends_with("transportship.wmo"));
+    let ship = menilla_assets::scene::PreparedWmo::read_permissive(&mut chain, source).unwrap();
+    let raw_rotation = Quat::from_rotation_z(0.65).to_array();
+    let rotation = menilla_assets::coords::wow_rotation(raw_rotation);
+    let vertices: Vec<_> = ship
+        .physical
+        .positions
+        .iter()
+        .map(|&vertex| rotation * menilla_assets::wow_to_myth(vertex))
+        .collect();
+    let radius = vertices.iter().map(|p| p.length()).fold(1.0, f32::max);
+    let (deck_point, _) = ship
+        .physical
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .filter_map(|triangle| {
+            let [a, b, c] = triangle.map(|i| vertices[i as usize]);
+            let normal = (b - a).cross(c - a);
+            let area = normal.length();
+            (area > 1e-3 && normal.y.abs() >= area * 0.95).then_some(((a + b + c) / 3., area))
+        })
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("an authored horizontal physical deck face");
+
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(128, 128, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    let mut first = view.options.anchor_wow;
+    first[2] += 200. + radius;
+    let first_world = menilla_assets::wow_to_myth(first);
+    let shift = Vec3::new(4. * radius + 40., 23., 0.);
+    let second = menilla_assets::myth_to_wow(first_world + shift);
+    // The spawn quaternion and sampled yaw intentionally differ.
+    let fields = ObjectFields::from_pairs(&[
+        (2, 0x21),
+        (4, 1f32.to_bits()),
+        (8, display),
+        (13, 1f32.to_bits()),
+        (14, 1),
+    ]);
+    let guid = 0xF120_0000_0000_0001;
+    let input = |position_wow| ActorInput {
+        guid,
+        kind: EntityKind::GameObject,
+        fields: &fields,
+        position_wow,
+        orientation: 0.,
+    };
+    let ActorStatus::Ready(root) = view
+        .observe_client_actor(&mut engine, input(first), ActorChange::Create)
+        .unwrap()
+    else {
+        panic!("transport should use its real GameObject model");
+    };
+    assert!(view
+        .update_client_transport_pose(&mut engine, guid, first, raw_rotation)
+        .unwrap());
+    view.client_collision_geometry(&engine).unwrap();
+    let first_query = first_world + deck_point + Vec3::Y * 0.25;
+    let first_floor = view
+        .client_ground_height(menilla_assets::myth_to_wow(first_query))
+        .unwrap();
+    assert!((first_floor - (first_query.y - view.origin.y - 0.25)).abs() < 0.26);
+
+    let eye = first_world + Vec3::new(0.8, 0.85, 1.1) * radius;
+    let camera_rotation = {
+        let scene = engine.scene_manager.active_scene_mut().unwrap();
+        scene
+            .edit_node(view.camera.node)
+            .set_position_vec(eye - view.origin)
+            .look_at(first_world - view.origin);
+        scene
+            .camera_mut(view.camera.node)
+            .unwrap()
+            .set_aa_mode(AntiAliasingMode::None);
+        scene.node(view.camera.node).unwrap().transform.rotation
+    };
+    view.set_client_camera(
+        &mut engine,
+        menilla_assets::myth_to_wow(eye),
+        camera_rotation,
+    )
+    .unwrap();
+    view.update(&mut engine, 0.).unwrap();
+    engine.update(0.);
+    let leaves: Vec<_> = {
+        let scene = engine.scene_manager.active_scene().unwrap();
+        let mut pending = vec![root];
+        let mut leaves = Vec::new();
+        while let Some(node) = pending.pop() {
+            let entry = scene.node(node).unwrap();
+            pending.extend_from_slice(entry.children());
+            if scene.mesh(node).is_some() {
+                leaves.push((node, entry.visible));
+            }
+        }
+        leaves
+    };
+    assert!(
+        !leaves.is_empty(),
+        "the canonical GameObject supplied real ship geometry"
+    );
+    let render = |view: &mut WorldView, engine: &mut Engine| {
+        view.prepare_render(engine).unwrap();
+        view.compose(engine).unwrap().0.render();
+        engine.readback_pixels().unwrap()
+    };
+    let first_rgba = render(&mut view, &mut engine);
+    for &(node, _) in &leaves {
+        engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .edit_node(node)
+            .set_visible(false);
+    }
+    let hidden_rgba = render(&mut view, &mut engine);
+    assert!(
+        first_rgba
+            .chunks_exact(4)
+            .zip(hidden_rgba.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count()
+            > 8
+    );
+    for &(node, visible) in &leaves {
+        engine
+            .scene_manager
+            .active_scene_mut()
+            .unwrap()
+            .edit_node(node)
+            .set_visible(visible);
+    }
+
+    let revision = view.client_collision_revision();
+    assert!(view
+        .update_client_transport_pose(&mut engine, guid, second, raw_rotation)
+        .unwrap());
+    assert_ne!(view.client_collision_revision(), revision);
+    assert!(view.client_ground_query().is_none());
+    let revision = view.client_collision_revision();
+    assert_eq!(
+        view.observe_client_actor(&mut engine, input(second), ActorChange::Refresh)
+            .unwrap(),
+        ActorStatus::Ready(root),
+    );
+    assert!(view
+        .update_client_actor_pose(&mut engine, input(second))
+        .unwrap());
+    assert_eq!(view.client_collision_revision(), revision);
+    view.client_collision_geometry(&engine).unwrap();
+    let second_floor = view
+        .client_ground_height(menilla_assets::myth_to_wow(first_query + shift))
+        .expect("authored deck at the updated GameObject position");
+    assert!((second_floor - first_floor - shift.y).abs() < 0.01);
+    assert!(view
+        .client_ground_height(menilla_assets::myth_to_wow(first_query))
+        .is_none_or(|height| height < first_floor - 1.));
+
+    let second_rgba = render(&mut view, &mut engine);
+    assert_ne!(second_rgba, first_rgba);
+    let scene = engine.scene_manager.active_scene().unwrap();
+    let (_, rendered_rotation, rendered_position) = scene
+        .world_transform(root)
+        .unwrap()
+        .to_scale_rotation_translation();
+    assert!(rendered_rotation.dot(rotation).abs() > 0.99999);
+    assert!(rendered_position.distance(first_world + shift - view.origin) < 0.01);
+
+    // A descriptor notice may perform a real transform write before the later
+    // identical frame projection. The current collision must already be stale.
+    let third = menilla_assets::myth_to_wow(first_world + shift + Vec3::Y * 3.);
+    view.observe_client_actor(&mut engine, input(third), ActorChange::Refresh)
+        .unwrap();
+    assert_ne!(view.client_collision_revision(), revision);
+    assert!(view.client_ground_query().is_none());
+}
+
 /// Reuse the resident-world setup for an optimized, socket-free publication probe.
 /// Run in separate processes with/without MENILLA_PROFILE: its per-binding probes
 /// have measurable cost and are excluded from the primary before/after comparison.
