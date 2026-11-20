@@ -1,26 +1,26 @@
 //! Persistent source static GX buffers and one opaque-before-main draw node.
 //! Every destructible allocation stays on this Feature, never the graph arena.
-use super::{pool::Pool, ItemState, Region};
+use super::{ItemState, Region, pool::Pool};
 use crate::source_light_gpu::SourceLightBindings;
-use anyhow::{ensure, Result};
+use anyhow::{Result, ensure};
 use glam::{Mat4, Vec3};
 use myth::{
     assets::AssetServer,
     renderer::{
+        OpaqueDrawReplacementId,
         graph::core::{
             AssetTextureRead, AssetTextureVersionKey, ExecuteContext, GraphBlackboard, PassNode,
             PrepareContext, RenderGraph, TextureNodeId,
         },
-        OpaqueDrawReplacementId,
     },
-    resources::{texture::TextureSampler, SharedBufferSnapshot, TextureHandle},
+    resources::{SharedBufferSnapshot, TextureHandle, texture::TextureSampler},
 };
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
     sync::{
-        atomic::{AtomicBool, Ordering},
         Arc,
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -221,7 +221,19 @@ impl StaticGxPass {
         assets: &AssetServer,
         cohort: OpaqueDrawReplacementId,
     ) -> GraphBlackboard {
-        self.wire_impl(graph, bb, assets, Some(cohort))
+        self.wire_impl(graph, bb, Some(assets), Some(cohort))
+    }
+
+    /// Wire replacement from the attempt's selected albedo textures and
+    /// samplers. Every drawn texture must already be a ready graph selection;
+    /// an absent dependency leaves the cohort with ordinary source draws.
+    pub fn wire_extracted<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        bb: GraphBlackboard,
+        cohort: OpaqueDrawReplacementId,
+    ) -> GraphBlackboard {
+        self.wire_impl(graph, bb, None, Some(cohort))
     }
 
     /// A live resource demand with no fabricated opaque draw/replacement.
@@ -234,14 +246,14 @@ impl StaticGxPass {
         if !self.prewarm_requested || self.resident_prewarm_status().completed {
             return bb;
         }
-        self.wire_impl(graph, bb, assets, None)
+        self.wire_impl(graph, bb, Some(assets), None)
     }
 
     fn wire_impl<'a>(
         &'a mut self,
         graph: &mut RenderGraph<'a>,
         bb: GraphBlackboard,
-        assets: &AssetServer,
+        assets: Option<&AssetServer>,
         cohort: Option<OpaqueDrawReplacementId>,
     ) -> GraphBlackboard {
         let Some(frame) = &self.frame else {
@@ -259,14 +271,17 @@ impl StaticGxPass {
                 color_desc.format,
                 wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::Rgba8Unorm
             );
-        if !target_supported && !self.prewarm_requested {
+        let prewarm = assets.is_some() && self.prewarm_requested;
+        if !target_supported && !prewarm {
             return bb;
         }
         let cohort = cohort.filter(|_| target_supported);
-        self.prewarm_format = Some(color_desc.format);
-        self.prewarm_unsupported_target = !target_supported;
+        if assets.is_some() {
+            self.prewarm_format = Some(color_desc.format);
+            self.prewarm_unsupported_target = !target_supported;
+        }
         self.warm_indices.clear();
-        if self.prewarm_requested && target_supported {
+        if prewarm && target_supported {
             self.warm_indices = frame
                 .regions
                 .iter()
@@ -286,20 +301,32 @@ impl StaticGxPass {
             .chain(self.warm_indices.iter().map(|&index| (index, false)))
         {
             let region = &frame.regions[index];
-            for draw in &region.region.draws {
+            for (draw, state) in region.region.draws.iter().zip(&region.states) {
+                if assets.is_none() && !state.drawn {
+                    continue;
+                }
                 if let Some(handle) = draw.texture.filter(|h| seen.insert(*h)) {
-                    let read =
-                        graph.import_texture_asset("source static GX albedo", assets, handle);
-                    let sampler = read.and_then(|r| r.sampler_exact(assets));
-                    let warm_pending = (read.is_some() && sampler.is_none())
-                        || (read.is_none()
-                            && (assets.textures.is_loading(handle)
-                                || assets.textures.get(handle).is_some_and(|texture| {
-                                    assets.images.is_loading(texture.image)
-                                })));
+                    let (read, sampler, warm_pending) = if let Some(assets) = assets {
+                        let read =
+                            graph.import_texture_asset("source static GX albedo", assets, handle);
+                        let sampler = read.and_then(|r| r.sampler_exact(assets));
+                        let warm_pending = (read.is_some() && sampler.is_none())
+                            || (read.is_none()
+                                && (assets.textures.is_loading(handle)
+                                    || assets.textures.get(handle).is_some_and(|texture| {
+                                        assets.images.is_loading(texture.image)
+                                    })));
+                        (read.filter(|_| sampler.is_some()), sampler, warm_pending)
+                    } else {
+                        graph
+                            .import_selected_texture_asset("source static GX albedo", handle)
+                            .map_or((None, None, false), |(read, sampler)| {
+                                (Some(read), Some(sampler), false)
+                            })
+                    };
                     self.imports.push(TextureImport {
                         handle,
-                        read: read.filter(|_| sampler.is_some()),
+                        read,
                         sampler,
                         draw_required,
                         warm_pending,
@@ -312,7 +339,7 @@ impl StaticGxPass {
                 builder.read_texture(color);
                 builder.read_texture(depth);
             }
-            if self.prewarm_requested {
+            if prewarm {
                 builder.mark_side_effect();
             }
             for import in &self.imports {
@@ -336,6 +363,7 @@ impl StaticGxPass {
                     color_format: color_desc.format,
                     cohort,
                     target_supported,
+                    prewarm,
                     ready: false,
                     runs: 0,
                     items: 0,
@@ -382,6 +410,7 @@ struct Node<'a> {
     color_format: wgpu::TextureFormat,
     cohort: Option<OpaqueDrawReplacementId>,
     target_supported: bool,
+    prewarm: bool,
     ready: bool,
     runs: usize,
     items: usize,
@@ -391,7 +420,9 @@ struct Node<'a> {
 impl<'a> PassNode<'a> for Node<'a> {
     fn prepare(&mut self, ctx: &mut PrepareContext<'a>) {
         let frame = self.pass.frame.as_ref().expect("wired source frame");
-        self.pass.prewarm_pending_textures = 0;
+        if self.prewarm {
+            self.pass.prewarm_pending_textures = 0;
+        }
         if !self.target_supported || frame.regions.is_empty() {
             return;
         }
@@ -412,7 +443,9 @@ impl<'a> PassNode<'a> for Node<'a> {
             &self.pass.warm_indices,
             self.cohort.is_some(),
         );
-        self.pass.prewarm_pending_textures = gpu.warm_pending_textures;
+        if self.prewarm {
+            self.pass.prewarm_pending_textures = gpu.warm_pending_textures;
+        }
         self.ready &= policy.is_some();
         self.runs = gpu
             .current_regions
@@ -543,7 +576,7 @@ impl<'a> PassNode<'a> for Node<'a> {
             gpu.last_frame = Some(frame.frame_light.clone());
             gpu.last_probes = Some(frame.probe_light.clone());
         }
-        if self.pass.prewarm_requested {
+        if self.prewarm {
             self.pass.prewarm_submitted = true;
         }
         self.pass.frames_submitted += 1;

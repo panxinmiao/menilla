@@ -296,7 +296,7 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
     use crate::surface_material::WowSurfaceMaterial;
     use myth::renderer::{OpaqueDrawIdentity,OpaqueDrawReplacementCohort};
     use myth::renderer::graph::core::HookDepthRequirement;
-    use myth::resources::ToneMappingMode;
+    use myth::resources::{ToneMappingMode, image::ColorSpace};
 
     let mut engine=Engine::new(RendererInitConfig::default(),RendererSettings {
         path:RenderPath::HighFidelity,gpu_driven:GpuDrivenMode::Off,..Default::default()
@@ -328,6 +328,15 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
     for n in &mut decoded.meshes[0].normals {*n=crate::wow_to_myth(*n).to_array();}
     let published=crate::publish_decoded_model(&engine.assets,&decoded,Some(bindings.clone())).unwrap();
     let ordinary_mesh=engine.assets.prefabs.get(published.handle).unwrap().nodes[1].mesh.clone().unwrap();
+    let original_texel = [255, 240, 220, 255];
+    let image = engine.assets.images.add(Image::solid_color(original_texel));
+    let mut albedo = Texture::new_2d(Some("retained GX snapshot albedo"), image);
+    albedo.copy_source = true;
+    albedo.generate_mipmaps = false;
+    albedo.color_space = ColorSpace::Linear;
+    let texture = engine.assets.textures.add(albedo);
+    engine.assets.materials.get(ordinary_mesh.material).unwrap()
+        .as_custom::<WowSurfaceMaterial>().unwrap().set_map(Some(texture));
     let (scene_id,node,camera)={
         let scene=engine.scene_manager.create_active();
         scene.set_background_color(0.,0.,0.);
@@ -360,6 +369,15 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
         engine.readback_pixels().unwrap()
     };
     let mut pass=StaticGxPass::default();
+    let mut extracted_view = myth::renderer::ViewInstance::new();
+    let depth = std::sync::Mutex::new(engine.renderer.device().unwrap().create_buffer(
+        &wgpu::BufferDescriptor {
+            label: Some("retained GX parity depth"),
+            size: u64::from(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * 32,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        },
+    ));
     let mut lit_centers=Vec::new();let mut interior_centers=Vec::new();
     for (shade,selector,interior) in [
         (Shade::Lit,ShadeSelector::Lit,false),
@@ -369,7 +387,7 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
     ] {
         let region=Arc::new(bake_region(&[Item { id:0,geometry:Arc::new(source.clone()),
             transform:PlacementTransform { translation:DVec3::ZERO,rotation:Quat::IDENTITY,scale:Vec3::ONE },
-            texture:None,shade,wmo:None,probe_slot:interior.then_some(probe),selection:None,
+            texture:Some(texture),shade,wmo:None,probe_slot:interior.then_some(probe),selection:None,
             cutout:false,two_sided:true }]).unwrap());
         let mut first_uploads=None;
         for byte in [0u8,64,128,255] {
@@ -402,6 +420,76 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
             assert_eq!(raw.len(),retained.len());
             let max=raw.iter().zip(&retained).map(|(&a,&b)|a.abs_diff(b)).max().unwrap();
             assert!(max<=1,"shade={shade:?} byte={byte} interior={interior} maxRGBAerror={max}");
+            if shade == Shade::Lit && !interior && byte == 128 {
+                let cohort = || {
+                    OpaqueDrawReplacementCohort::new(scene_id, vec![identity])
+                        .unwrap()
+                        .with_depth_only_ownership()
+                };
+                let assets = engine.assets.clone();
+                let live_cohort = cohort();
+                let ticket = live_cohort.id();
+                let before = pass.replacement_frames;
+                engine
+                    .compose_frame()
+                    .unwrap()
+                    .with_opaque_draw_replacement(live_cohort)
+                    .add_custom_pass_with_depth(
+                        HookStage::BeforeOpaque,
+                        HookDepthRequirement::OpaqueDepthAttachment,
+                        |graph, bb| pass.wire(graph, bb, &assets, ticket),
+                    )
+                    .add_custom_pass(HookStage::BeforeTransparent, |graph, bb| {
+                        capture_fixture_depth(graph, bb, &depth, 32)
+                    })
+                    .render();
+                assert_eq!(pass.replacement_frames, before + 1);
+                let live = (
+                    engine.readback_pixels().unwrap(),
+                    native_cell_depth_pixels(&engine, &depth, 32),
+                );
+                assert!(live.1.iter().any(|&z| z > 0.0), "GX parity must cover visible depth");
+
+                let time = engine.frame_time();
+                let extracted = {
+                    let publication = engine
+                        .scene_manager
+                        .active_scene_mut()
+                        .unwrap()
+                        .publish_frame();
+                    let sample = fixture_camera_sample(publication.scene());
+                    engine
+                        .renderer
+                        .extract_view(&publication, &mut extracted_view, &sample, &assets, time)
+                        .expect("extract the retained GX fallback mesh")
+                };
+                let frozen_cohort = cohort();
+                let ticket = frozen_cohort.id();
+                assets.images.update(image, Image::solid_color([64, 128, 255, 255])).unwrap();
+                let submitted = extracted
+                    .with_opaque_draw_replacement(frozen_cohort)
+                    .add_custom_pass_with_depth(
+                        HookStage::BeforeOpaque,
+                        HookDepthRequirement::OpaqueDepthAttachment,
+                        |graph, bb| pass.wire_extracted(graph, bb, ticket),
+                    )
+                    .add_custom_pass(HookStage::BeforeTransparent, |graph, bb| {
+                        capture_fixture_depth(graph, bb, &depth, 32)
+                    })
+                    .render_with_output();
+                assert!(submitted.is_some(), "detached GX view did not submit");
+                assert_eq!(pass.replacement_frames, before + 2, "detached GX must claim the real draw");
+                let frozen = (
+                    engine.readback_pixels().unwrap(),
+                    native_cell_depth_pixels(&engine, &depth, 32),
+                );
+                assert_extracted_opaque_pixels(&frozen, &live, "retained GX hook on an extracted view");
+
+                let next = retained_frame(&mut engine, &mut pass);
+                assert_eq!(pass.replacement_frames, before + 3);
+                assert_ne!(next, live.0, "the new texture generation must reach the next GX frame");
+                assets.images.update(image, Image::solid_color(original_texel)).unwrap();
+            }
             let uploaded=*first_uploads.get_or_insert(pass.geometry_uploads);
             assert_eq!(pass.geometry_uploads,uploaded,"shade byte changes records without rebaking the same Region Arc");
             let scene=engine.scene_manager.active_scene_mut().unwrap();
@@ -421,6 +509,7 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
 struct NativeCellDepthRead<'a> {
     buffer: &'a std::sync::Mutex<wgpu::Buffer>,
     depth: TextureNodeId,
+    size: u32,
 }
 impl<'a> PassNode<'a> for NativeCellDepthRead<'a> {
     fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
@@ -433,15 +522,35 @@ impl<'a> PassNode<'a> for NativeCellDepthRead<'a> {
             wgpu::TexelCopyBufferInfo {
                 buffer: &buffer,
                 layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0, bytes_per_row: Some(1024), rows_per_image: Some(256),
+                    offset: 0,
+                    bytes_per_row: Some((self.size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT)),
+                    rows_per_image: Some(self.size),
                 },
             },
-            wgpu::Extent3d { width: 256, height: 256, depth_or_array_layers: 1 },
+            wgpu::Extent3d { width: self.size, height: self.size, depth_or_array_layers: 1 },
         );
     }
 }
 
-fn native_cell_depth_pixels(engine: &Engine, buffer: &std::sync::Mutex<wgpu::Buffer>) -> Vec<f32> {
+fn capture_fixture_depth<'a>(
+    graph: &mut RenderGraph<'a>,
+    bb: GraphBlackboard,
+    buffer: &'a std::sync::Mutex<wgpu::Buffer>,
+    size: u32,
+) -> GraphBlackboard {
+    graph.add_pass("read fixture depth", |builder| {
+        let depth = builder.read_texture(bb.scene_depth.expect("fixture scene depth"));
+        builder.mark_side_effect();
+        (NativeCellDepthRead { buffer, depth, size }, ())
+    });
+    bb
+}
+
+fn native_cell_depth_pixels(
+    engine: &Engine,
+    buffer: &std::sync::Mutex<wgpu::Buffer>,
+    size: u32,
+) -> Vec<f32> {
     let buffer = buffer.lock().unwrap();
     let slice = buffer.slice(..);
     let (send, receive) = std::sync::mpsc::sync_channel(1);
@@ -449,10 +558,12 @@ fn native_cell_depth_pixels(engine: &Engine, buffer: &std::sync::Mutex<wgpu::Buf
     engine.renderer.device().unwrap().poll(wgpu::PollType::wait_indefinitely()).unwrap();
     receive.recv().unwrap().unwrap();
     let mapped = slice.get_mapped_range();
-    let mut pixels = Vec::with_capacity(256 * 256);
-    for y in 0..256 {
-        for x in 0..256 {
-            let start = y * 1024 + x * 4;
+    let pitch = (size * 4).next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) as usize;
+    let size = size as usize;
+    let mut pixels = Vec::with_capacity(size * size);
+    for y in 0..size {
+        for x in 0..size {
+            let start = y * pitch + x * 4;
             pixels.push(f32::from_le_bytes(mapped[start..start + 4].try_into().unwrap()));
         }
     }
@@ -490,18 +601,13 @@ fn extracted_opaque_frame(
     after_extract();
     let output = extracted
         .add_custom_pass(HookStage::BeforeTransparent, move |graph, bb| {
-            graph.add_pass("read extracted opaque depth", |builder| {
-                let input = builder.read_texture(bb.scene_depth.expect("extracted HF depth"));
-                builder.mark_side_effect();
-                (NativeCellDepthRead { buffer: depth, depth: input }, ())
-            });
-            bb
+            capture_fixture_depth(graph, bb, depth, 256)
         })
         .render_with_output();
     assert!(output.is_some(), "the extracted view must submit its own frame");
     (
         engine.readback_pixels().unwrap(),
-        native_cell_depth_pixels(engine, depth),
+        native_cell_depth_pixels(engine, depth, 256),
     )
 }
 
@@ -661,14 +767,14 @@ fn installed_native_cell_two_mddf_matches_native_color_depth_and_warm_masks() {
             engine.compose_frame().unwrap().add_custom_pass(HookStage::BeforeTransparent, |graph, bb| {
                 graph.add_pass("native-cell observe actual native depth", |builder| {
                     let input = builder.read_texture(bb.scene_depth.expect("native HF prepass depth"));
-                    builder.mark_side_effect(); (NativeCellDepthRead { buffer: &depth, depth: input }, ())
+                    builder.mark_side_effect(); (NativeCellDepthRead { buffer: &depth, depth: input, size: 256 }, ())
                 }); bb
             }).render();
             assert!(engine.renderer.latest_rdg_diagnostics().is_some_and(|d| d.queue_submitted()));
             pixels = engine.readback_pixels().unwrap();
             assert_eq!(pixels.len(),256*256*4,"actual fixed headless extent");
         }
-        (pixels, native_cell_depth_pixels(engine, &depth))
+        (pixels, native_cell_depth_pixels(engine, &depth, 256))
     };
     let material_version = engine.assets.materials.get(cell.mesh().material).unwrap().data.version();
     let geometry_handle = cell.mesh().geometry;
