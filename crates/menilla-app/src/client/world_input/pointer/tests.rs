@@ -9,8 +9,17 @@ pub(crate) fn source_entry_session(
     data: PathBuf,
     size: (u32, u32),
 ) -> (NativeSession, crate::client::tests::Harness) {
+    source_entry_session_with_state(data, size, None)
+}
+
+pub(crate) fn source_entry_session_with_state(
+    data: PathBuf,
+    size: (u32, u32),
+    state_home: Option<PathBuf>,
+) -> (NativeSession, crate::client::tests::Harness) {
     let mut options = NativeSessionOptions::new(data, size);
-    options.environment.capture = true;
+    options.environment.capture = state_home.is_none();
+    options.state_home = state_home;
     for notice in benilla_ui::script::GlueNotice::ALL {
         options.cvars.insert(notice.cvar().into(), "1".into());
     }

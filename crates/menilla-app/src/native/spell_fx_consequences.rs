@@ -1,4 +1,4 @@
-//! Actual sound, animation and camera presentation of source kit/arrival edges.
+//! Actual sound, animation, combat feedback and camera presentation of source kit/arrival edges.
 use crate::{
     client::NativeSession,
     sound::{
@@ -83,7 +83,7 @@ impl SpellConsequences {
         &mut self,
         engine: &mut Engine,
         world: &mut WorldView,
-        session: &NativeSession,
+        session: &mut NativeSession,
         audio: &mut ViewerAudio,
         combat_text: &mut super::combat_text::CombatTextBindings,
         effects: Vec<C>,
@@ -141,6 +141,14 @@ impl SpellConsequences {
                 );
             }
         }
+        let impact_guid = |owner: RenderOwner| {
+            let entity = owner.entity?;
+            let record = objects.object(owner.guid)?;
+            (record.allocation == owner.allocation
+                && world.client_actor_entity_for_owner(owner.logical()) == Some(entity))
+                .then_some(owner.guid)
+        };
+        let mut missed_arrivals = Vec::new();
         let mut animations = Vec::new();
         let mut model_events = std::mem::take(&mut self.model_events);
         let mut model_live = std::mem::take(&mut self.model_live);
@@ -408,7 +416,15 @@ impl SpellConsequences {
                     target,
                     spell,
                     code,
-                } => combat_text.miss_bound(world, session, *caster, *target, *spell, *code),
+                } => {
+                    combat_text.miss_bound(world, session, *caster, *target, *spell, *code);
+                    // Benilla resolves the Guid on the exact arrival anchor. A
+                    // retired/replaced target cannot emit through a reused GUID.
+                    if let Some(target) = impact_guid(*target) {
+                        let caster = impact_guid(*caster).unwrap_or(0);
+                        missed_arrivals.push((caster, target, *spell, *code));
+                    }
+                }
             }
             // The one canonical presentation owner validates allocation and queues
             // the real driver's animation rung. It never changes health or aura data.
@@ -426,6 +442,9 @@ impl SpellConsequences {
             .and_then(|r| r.pose())
             .map_or(0., |p| p.orientation);
         drop(objects);
+        for (caster, target, spell, code) in missed_arrivals {
+            session.emit_missile_miss(caster, target, spell, code);
+        }
         for effect in animations {
             super::spell_fx::apply_animation(world, session, &effect);
         }

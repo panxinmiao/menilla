@@ -404,6 +404,7 @@ impl Client {
         let glue = GlueSceneRenderer::new(engine, Chain::open(&options.data()?)?, size)?;
         let mut cover = cover::Cover::new(&session.chain());
         cover.load_transport_routes(&mut chain);
+        cover.load_game_tips(&mut chain);
         let profile = crate::profiling::FrameProfile::default();
         profile.configure_renderer(&mut engine.renderer);
         let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
@@ -707,6 +708,7 @@ impl Client {
         };
         self.was_focused = focused;
         let session_started = Instant::now();
+        let mut glue_entry = self.session.state != ClientState::InWorld;
         let loading = self.loading.is_some() || self.transports.arrival_pending();
         let catalogs = self.session.catalogs.clone();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -906,10 +908,25 @@ impl Client {
         }
         for event in &frame.world_events {
             match event {
-                SessionEvent::Connected { .. } => {
-                    let map = self.session.selected_character().map(|c| c.map);
-                    self.cover
-                        .raise(&self.session.chain(), &self.maps, &self.screens, map);
+                SessionEvent::Connected { self_guid, .. } => {
+                    let character = self.session.entry_character(*self_guid);
+                    let new_character = character.is_some_and(|c| c.new_character);
+                    let map = character
+                        .map(|c| c.map)
+                        .or_else(|| self.session.selected_character().map(|c| c.map));
+                    let chain = self.session.chain();
+                    self.cover.raise(&chain, &self.maps, &self.screens, map);
+                    if std::mem::take(&mut glue_entry) {
+                        let enabled = self.session.cvar("showGameTips").is_none_or(|value| {
+                            benilla_ui::script::s_str_to_int(&value) != 0
+                        });
+                        let stored = self.session.cvar("gameTip").map_or(0, |value| {
+                            benilla_ui::script::record_float(&value) as i64
+                        });
+                        if let Some(next) = self.cover.show_entry_tip(chain, enabled, new_character, stored) {
+                            self.session.advance_game_tip(next);
+                        }
+                    }
                     if let Some(ui) = self.session.active_ui_mut() {
                         ui.suspend_input();
                     }
@@ -1690,7 +1707,7 @@ impl Client {
             self.spell_consequences.frame(
                 engine,
                 world,
-                &self.session,
+                &mut self.session,
                 &mut self.audio,
                 &mut self.combat_text,
                 self.spell_fx.take_consequences(),

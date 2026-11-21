@@ -11,6 +11,7 @@ use myth::{
 };
 
 mod route;
+mod tip;
 
 pub(super) struct Cover {
     pub active: bool,
@@ -26,6 +27,7 @@ pub(super) struct Cover {
     route_textures: Option<route::Textures>,
     active_route: Option<route::ActiveRoute>,
     route_attempted: bool,
+    tip: tip::Tip,
     pub render: RenderData,
     textures: Vec<TexturePixels>,
     pointer_textures: std::collections::HashMap<String, usize>,
@@ -47,6 +49,7 @@ impl Cover {
             route_textures: None,
             active_route: None,
             route_attempted: false,
+            tip: tip::Tip::default(),
             render: RenderData::default(),
             textures: vec![TexturePixels {
                 wrap: false,
@@ -67,6 +70,26 @@ impl Cover {
 
     pub fn load_transport_routes(&mut self, chain: &mut Chain) {
         self.routes = route::Tables::load(chain).ok();
+    }
+
+    pub(super) fn load_game_tips(&mut self, chain: &mut Chain) {
+        self.tip.load(chain);
+    }
+
+    /// Only the Connected edge reached from Glue selects a tip.
+    pub(super) fn show_entry_tip(
+        &mut self,
+        chain: std::sync::Arc<Chain>,
+        enabled: bool,
+        new_character: bool,
+        stored: i64,
+    ) -> Option<u32> {
+        self.tip.show(chain, enabled, new_character, stored)
+    }
+
+    #[cfg(test)]
+    pub(super) fn shown_tip(&self) -> Option<&str> {
+        self.tip.shown_text()
     }
 
     /// Take the leaving leg for the matched, ridden transport's taxi path.
@@ -160,6 +183,7 @@ impl Cover {
     pub fn dismiss(&mut self) {
         self.active = false;
         self.art = None;
+        self.tip.clear();
         self.active_route = None;
         self.route_attempted = false;
         self.presented = 0;
@@ -181,12 +205,14 @@ impl Cover {
         };
         let (x, y) = ((w - aw) * 0.5, (h - ah) * 0.5);
         let mut draws = vec![quad([0., 0., w, h], 0, size, false)];
+        let mut font_uploads = Vec::new();
         if let Some(route) = &self.active_route {
             route.append_draws(&mut draws, [x, y, aw, ah], size, self.displayed);
         } else {
             if let Some(art) = self.art {
                 draws.push(quad([x, y, aw, ah], art, size, false));
             }
+            font_uploads = self.tip.append_draws(&mut draws, size, a, [x, y, x + aw, y + ah]);
             if let Some(border) = self.border {
                 draws.push(quad(
                     [x + aw * 0.2, y + ah * 0.9, aw * 0.6, ah * 0.05],
@@ -210,7 +236,7 @@ impl Cover {
             }
         }
         self.render
-            .publish_frame(&draws, &[], &self.textures, None, vec![]);
+            .publish_frame(&draws, &[], &self.textures, None, font_uploads);
     }
 }
 

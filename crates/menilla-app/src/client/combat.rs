@@ -40,7 +40,7 @@ pub(crate) struct UnitCombat {
 }
 
 /// Source combat_log/feedback::wound_descriptor, including the signed amount.
-fn descriptor(amount: u32, flags: u32) -> &'static str {
+pub(super) fn descriptor(amount: u32, flags: u32) -> &'static str {
     let table = if amount as i32 > 0 {
         [
             (0x80, "CRITICAL"),
@@ -54,6 +54,26 @@ fn descriptor(amount: u32, flags: u32) -> &'static str {
         .into_iter()
         .find(|&(bit, _)| flags & bit != 0)
         .map_or("", |(_, s)| s)
+}
+
+pub(super) fn periodic_spells(cvars: &super::cvars::Cvars) -> bool {
+    cvars.flag("CombatLogPeriodicSpells").unwrap_or(true)
+}
+
+/// Missile arrival forwards the original spell miss code to the portrait.
+pub(super) fn spell_miss_feedback(target: u64, code: u8) -> Option<UnitCombat> {
+    let action = *[
+        "NONE", "MISS", "RESIST", "DODGE", "PARRY", "BLOCK", "EVADE", "IMMUNE", "IMMUNE",
+        "DEFLECT", "ABSORB", "REFLECT",
+    ]
+    .get(usize::from(code))?;
+    Some(UnitCombat {
+        guid: target,
+        action,
+        flags: "",
+        amount: 0,
+        school: 0,
+    })
 }
 
 /// Spell damage/heal feedback is immediate at its own packet. Melee feedback

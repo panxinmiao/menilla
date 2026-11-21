@@ -140,7 +140,7 @@ impl CombatTextReceipt {
                     }
                 }
             }
-            SessionEvent::PeriodicAuraLog(s) => {
+            SessionEvent::PeriodicAuraLog(s) if super::combat::periodic_spells(cvars) => {
                 if let (Some(d), Some(source)) = (
                     feedback_spell(spells, s.spell_id),
                     source_class(objects, s.caster),
@@ -479,7 +479,7 @@ mod tests {
     }
     #[test]
     fn periodic_only_damage_and_shield_inverted_roles_keep_exact_emitter_laws() {
-        let (objects, spells, cvars) = setup();
+        let (objects, spells, mut cvars) = setup();
         let event = SessionEvent::PeriodicAuraLog(PeriodicAuraLog {
             caster: 1,
             target: 2,
@@ -514,6 +514,14 @@ mod tests {
             (rows[1].category, &rows[1].text),
             (0, &TextBody::Literal("11".into()))
         );
+        cvars.set("CombatLogPeriodicSpells", "0");
+        assert!(CombatTextReceipt::capture_packet(&event, &objects, Some(&spells), &cvars).is_empty());
+        let mut periodic_hit = spell(1, 133, 2);
+        if let SessionEvent::SpellDamageLog(hit) = &mut periodic_hit {
+            hit.periodic = true;
+        }
+        assert_eq!(CombatTextReceipt::capture_packet(&periodic_hit, &objects, Some(&spells), &cvars).len(), 1);
+
         let rows = CombatTextReceipt::capture_packet(
             &SessionEvent::DamageShield(DamageShield {
                 victim: 3,

@@ -1,9 +1,11 @@
-//! Stock combat chat for swings and direct spells. Source: pinned Benilla
+//! Stock combat chat for swings, direct spells and periodic effects. Source: pinned Benilla
 //! combat_log/chat.rs, combat_log/chat/spell.rs and ui_chat/combat.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
 use benilla_protocol::{
-    messages::{AttackerState, ObjectType, SpellDamageLog, SpellHealLog},
+    messages::{
+        AttackerState, ObjectType, PeriodicAuraLog, PeriodicTick, SpellDamageLog, SpellHealLog,
+    },
     SessionEvent,
 };
 use benilla_ui::{
@@ -12,7 +14,9 @@ use benilla_ui::{
 };
 
 use super::{feed::ChatEvent, ClientCatalogs, NativeSession, SharedState};
-use crate::client::{query_cache::Ask, relations::LiveRelations};
+use crate::client::{
+    combat, query_cache::Ask, relations::LiveRelations, spells::level::skill_line_value,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnitClass {
@@ -107,6 +111,8 @@ enum Report {
     SpellDamage,
     SpellBuff,
     SpellLogMiss,
+    PeriodicDamage,
+    PeriodicBuff,
 }
 
 fn chat_event(source: UnitClass, target: UnitClass, report: Report) -> &'static str {
@@ -116,6 +122,28 @@ fn chat_event(source: UnitClass, target: UnitClass, report: Report) -> &'static 
             "CHAT_MSG_SPELL_DAMAGESHIELDS_ON_SELF"
         } else {
             "CHAT_MSG_SPELL_DAMAGESHIELDS_ON_OTHERS"
+        };
+    }
+    if matches!(report, Report::PeriodicDamage | Report::PeriodicBuff) {
+        macro_rules! periodic_row {
+            ($kind:literal) => {
+                [
+                    concat!("CHAT_MSG_SPELL_PERIODIC_", $kind, "_DAMAGE"),
+                    concat!("CHAT_MSG_SPELL_PERIODIC_", $kind, "_BUFFS"),
+                ]
+            };
+        }
+        let row = match target {
+            Me | MyPet => periodic_row!("SELF"),
+            Party | PartyPet => periodic_row!("PARTY"),
+            FriendlyPlayer | FriendlyPet => periodic_row!("FRIENDLYPLAYER"),
+            HostilePlayer | HostilePet => periodic_row!("HOSTILEPLAYER"),
+            Creature | Unknown => periodic_row!("CREATURE"),
+        };
+        return if matches!(report, Report::PeriodicBuff) {
+            row[1]
+        } else {
+            row[0]
         };
     }
     // The melee and spell selectors share the endpoint matrix (0x626be0, 0x627820).
@@ -239,7 +267,7 @@ struct Line<'a> {
     amount: Option<u32>,
     school: Option<u8>,
     trailers: Trailers,
-    word: Word,
+    word: Option<Word>,
 }
 
 impl<'a> Line<'a> {
@@ -255,7 +283,7 @@ impl<'a> Line<'a> {
             amount: None,
             school: (hit.school != 0).then(|| u8::try_from(hit.school).unwrap_or(u8::MAX)),
             trailers: Trailers::default(),
-            word: Word::bare(word),
+            word: Some(Word::bare(word)),
         };
         if hit.hit_info & 0x10 != 0 {
             return Some(miss("MISSED", "MISS"));
@@ -301,7 +329,7 @@ impl<'a> Line<'a> {
             family,
             report: Report::Hit,
             amount: Some(hit.damage),
-            word,
+            word: Some(word),
             trailers: Trailers {
                 absorb: hit.absorb,
                 resist: hit.resist,
@@ -332,7 +360,7 @@ impl<'a> Line<'a> {
             amount: None,
             school: None,
             trailers: Trailers::default(),
-            word: Word::with(word, spell),
+            word: Some(Word::with(word, spell)),
         })
     }
 
@@ -340,6 +368,7 @@ impl<'a> Line<'a> {
         spell: &'a benilla_formats::SpellDisplay,
         hit: SpellDamageLog,
         split_from_me: bool,
+        periodic_enabled: bool,
     ) -> Option<Self> {
         let name = spell.name.as_str();
         if hit.hit_info & 0x8 != 0 {
@@ -354,17 +383,21 @@ impl<'a> Line<'a> {
                 amount: Some(hit.damage),
                 school: None,
                 trailers: Trailers::default(),
-                word: Word::with("SPLIT_DAMAGE", hit.damage),
+                word: Some(Word::with("SPLIT_DAMAGE", hit.damage)),
             });
         }
         if hit.periodic {
-            return None;
+            return periodic_enabled
+                .then(|| {
+                    Self::periodic_damage(name, hit.damage, hit.school, hit.absorb, hit.resist)
+                })
+                .flatten();
         }
         if hit.damage == 0 {
             let mut line = if hit.absorb != 0 {
                 Self {
                     family: "SPELLLOGABSORB",
-                    word: Word::with("SPELL_ABSORBED", name),
+                    word: Some(Word::with("SPELL_ABSORBED", name)),
                     ..Self::spell_miss(name, 1, Report::SpellDamage)?
                 }
             } else if hit.blocked != 0 {
@@ -398,7 +431,7 @@ impl<'a> Line<'a> {
             spell: Some(name),
             amount: Some(hit.damage),
             school: Some(hit.school),
-            word,
+            word: Some(word),
             trailers: Trailers {
                 absorb: hit.absorb,
                 resist: hit.resist,
@@ -406,6 +439,62 @@ impl<'a> Line<'a> {
                 hit_info: 0,
             },
         })
+    }
+
+    fn periodic_damage(
+        spell: &'a str,
+        damage: u32,
+        school: u8,
+        absorb: u32,
+        resist: i32,
+    ) -> Option<Self> {
+        if damage == 0 {
+            let mut line = if absorb != 0 {
+                Self {
+                    family: "SPELLLOGABSORB",
+                    word: Some(Word::with("SPELL_ABSORBED", spell)),
+                    ..Self::spell_miss(spell, 1, Report::PeriodicDamage)?
+                }
+            } else if resist != 0 {
+                Self::spell_miss(spell, 2, Report::PeriodicDamage)?
+            } else {
+                return None;
+            };
+            line.school = Some(school);
+            return Some(line);
+        }
+        let word = if resist > 0 {
+            Word::pair("RESIST", damage, resist)
+        } else if absorb != 0 {
+            Word::pair("ABSORB", damage, absorb)
+        } else {
+            Word::with("DAMAGE", damage)
+        };
+        Some(Self {
+            family: "PERIODICAURADAMAGE",
+            report: Report::PeriodicDamage,
+            spell: Some(spell),
+            amount: Some(damage),
+            school: Some(school),
+            trailers: Trailers {
+                absorb,
+                resist,
+                ..Trailers::default()
+            },
+            word: Some(word),
+        })
+    }
+
+    fn periodic_heal(spell: &'a str, amount: u32, worded: bool) -> Self {
+        Self {
+            family: "PERIODICAURAHEAL",
+            report: Report::PeriodicBuff,
+            spell: Some(spell),
+            amount: Some(amount),
+            school: None,
+            trailers: Trailers::default(),
+            word: worded.then(|| Word::pair("PERIODIC_HEAL", "", amount)),
+        }
     }
 
     fn heal(spell: &'a str, hit: SpellHealLog) -> Self {
@@ -416,11 +505,11 @@ impl<'a> Line<'a> {
             amount: Some(hit.amount),
             school: None,
             trailers: Trailers::default(),
-            word: Word::pair(
+            word: Some(Word::pair(
                 if hit.critical { "HEAL_CRIT" } else { "HEAL" },
                 "",
                 hit.amount,
-            ),
+            )),
         }
     }
 }
@@ -439,7 +528,116 @@ struct PacketFacts<'a> {
     script: &'a UiScript,
 }
 
+enum Emission {
+    Line(ChatEvent, Option<Word>),
+    Feedback(combat::UnitCombat),
+}
+
+fn short_periodic_heal(row: Option<&benilla_formats::SpellDuration>, level: u32) -> bool {
+    row.is_some_and(|row| {
+        let scaled = (level as i32)
+            .wrapping_mul(row.per_level_ms)
+            .wrapping_add(row.base_ms);
+        scaled.min(row.max_ms) <= 30_000
+    })
+}
+
 impl PacketFacts<'_> {
+    fn held_unit(&self, guid: u64) -> bool {
+        self.state
+            .objects
+            .object(guid)
+            .is_some_and(|object| object.is_unit())
+    }
+
+    fn feedback_spell(&self, id: u32) -> bool {
+        self.catalogs
+            .spells
+            .as_ref()
+            .and_then(|spells| spells.catalog.get(id))
+            .is_some_and(|spell| spell.attributes & 0x100 == 0)
+    }
+
+    fn periodic_heal_worded(&self, spell: &benilla_formats::SpellDisplay) -> bool {
+        let me = self
+            .state
+            .objects
+            .active_player()
+            .and_then(|guid| self.state.objects.object(guid))
+            .map(|record| &record.fields);
+        let (race, class) = me.map_or((0, 0), |fields| {
+            (
+                fields.unit_race().unwrap_or(0),
+                fields.unit_class().unwrap_or(0),
+            )
+        });
+        let skill = self
+            .catalogs
+            .skill_lines
+            .as_ref()
+            .and_then(|lines| lines.spell_to_line(spell.id, race, class))
+            .map_or(0, |line| skill_line_value(me, line));
+        let row = self
+            .catalogs
+            .spells
+            .as_ref()
+            .and_then(|spells| spells.durations.get(spell.duration_index));
+        short_periodic_heal(row, spell.skill_level(skill))
+    }
+
+    // The aura packet gates all presentation up front. Damage and heal send
+    // the portrait feedback before their chat line, even for DO_NOT_DISPLAY.
+    fn periodic_aura(&self, log: &PeriodicAuraLog) -> Vec<Emission> {
+        let mut out = Vec::new();
+        if !combat::periodic_spells(&self.state.cvars) || !self.held_unit(log.target) {
+            return out;
+        }
+        let feedback = self.feedback_spell(log.spell_id);
+        let spell = self.spell(log.spell_id);
+        let worded = spell.is_some_and(|spell| self.periodic_heal_worded(spell));
+        for tick in &log.ticks {
+            let line = match *tick {
+                PeriodicTick::Damage {
+                    amount,
+                    school,
+                    absorb,
+                    resist,
+                } => {
+                    if feedback {
+                        let flags = u32::from(absorb != 0) * 0x20 + u32::from(resist != 0) * 0x40;
+                        out.push(Emission::Feedback(combat::UnitCombat {
+                            guid: log.target,
+                            action: "WOUND",
+                            flags: combat::descriptor(amount, flags),
+                            amount,
+                            school,
+                        }));
+                    }
+                    let school = u8::try_from(school).unwrap_or(u8::MAX);
+                    spell.and_then(|d| {
+                        Line::periodic_damage(&d.name, amount, school, absorb, resist)
+                    })
+                }
+                PeriodicTick::Heal { amount } => {
+                    if feedback {
+                        out.push(Emission::Feedback(combat::UnitCombat {
+                            guid: log.target,
+                            action: "HEAL",
+                            flags: "",
+                            amount,
+                            school: 0,
+                        }));
+                    }
+                    spell.map(|d| Line::periodic_heal(&d.name, amount, worded))
+                }
+                // Benilla has distinct power-gain and power-drain formatters.
+                PeriodicTick::Energize { .. } | PeriodicTick::ManaLeech { .. } => continue,
+            };
+            out.extend(line.and_then(|line| self.compose(log.caster, log.target, line)));
+        }
+        out
+    }
+
     fn spell(&self, id: u32) -> Option<&benilla_formats::SpellDisplay> {
         self.catalogs
             .spells
@@ -504,12 +702,7 @@ impl PacketFacts<'_> {
             })
     }
 
-    fn compose(
-        &self,
-        source: u64,
-        target: u64,
-        mut line: Line<'_>,
-    ) -> Option<(ChatEvent, Option<Word>)> {
+    fn compose(&self, source: u64, target: u64, mut line: Line<'_>) -> Option<Emission> {
         let live = self.state.relations(self.catalogs);
         let a = classify(self.state, &live, source);
         let b = classify(self.state, &live, target);
@@ -545,54 +738,81 @@ impl PacketFacts<'_> {
             }
             None => None,
         };
-        let mut args = Vec::with_capacity(5);
-        if !a_me {
-            args.push(Arg::S(&attacker));
-        }
-        if let Some(spell) = line.spell {
-            args.push(Arg::S(spell));
-        }
-        if !b_me {
-            args.push(Arg::S(&victim));
-        }
-        if let Some(amount) = line.amount {
-            args.push(Arg::D(i64::from(amount)));
-        }
-        if line.family.ends_with("SCHOOL") {
-            args.push(Arg::S(school.as_deref()?));
-        }
+        let subject = (!a_me).then_some(Arg::S(attacker.as_str()));
+        let object = (!b_me).then_some(Arg::S(victim.as_str()));
+        let spell = line.spell.map(Arg::S);
+        let amount = line.amount.map(|amount| Arg::D(i64::from(amount)));
+        let fields = match line.family {
+            "PERIODICAURADAMAGE" => [
+                object,
+                amount,
+                school.as_deref().map(Arg::S),
+                subject,
+                spell,
+            ],
+            "PERIODICAURAHEAL" => [object, amount, subject, spell, None],
+            _ => [
+                subject,
+                spell,
+                object,
+                amount,
+                if line.family.ends_with("SCHOOL") {
+                    school.as_deref().map(Arg::S)
+                } else {
+                    None
+                },
+            ],
+        };
+        let args: Vec<_> = fields.into_iter().flatten().collect();
         let mut text = fill_exact(&template, &args)?;
         line.trailers.append(self.script, &mut text);
-        if matches!(line.word.key, "HEAL" | "HEAL_CRIT") {
-            line.word.data = Some(attacker);
-        }
-        Some((
+        let word = if b_me {
+            line.word.take().map(|mut word| {
+                if matches!(word.key, "HEAL" | "HEAL_CRIT" | "PERIODIC_HEAL") {
+                    word.data = Some(attacker);
+                }
+                word
+            })
+        } else {
+            None
+        };
+        Some(Emission::Line(
             ChatEvent {
                 name: chat_event(a, b, line.report),
                 text,
                 ..Default::default()
             },
-            b_me.then_some(line.word),
+            word,
         ))
     }
 }
 
 impl NativeSession {
-    pub(super) fn observe_combat_chat(&mut self, event: &SessionEvent) {
+    fn capture_combat(
+        &self,
+        compose: impl FnOnce(PacketFacts<'_>) -> Vec<Emission>,
+    ) -> Vec<Emission> {
         let Some(ui) = self
             .world_ui
             .as_ref()
             .filter(|_| self.arrived && !self.interface_covered)
         else {
-            return;
+            return Vec::new();
         };
-        let lines = {
-            let state = self.shared.borrow();
-            let ctx = PacketFacts {
-                state: &state,
-                catalogs: &self.catalogs,
-                script: &ui.script,
-            };
+        let state = self.shared.borrow();
+        compose(PacketFacts {
+            state: &state,
+            catalogs: &self.catalogs,
+            script: &ui.script,
+        })
+    }
+
+    pub(super) fn observe_combat_chat(&mut self, event: &SessionEvent) {
+        let emissions = self.capture_combat(|ctx| {
+            if let SessionEvent::PeriodicAuraLog(log) = event {
+                return ctx.periodic_aura(log);
+            }
+            let state = ctx.state;
             let mut lines = Vec::new();
             let mut push = |source, target, line: Option<Line<'_>>| {
                 if let Some(result) = line.and_then(|line| ctx.compose(source, target, line)) {
@@ -613,8 +833,14 @@ impl NativeSession {
                     push(
                         hit.attacker,
                         hit.target,
-                        ctx.spell(hit.spell_id)
-                            .and_then(|spell| Line::damage(spell, *hit, split_from_me)),
+                        ctx.spell(hit.spell_id).and_then(|spell| {
+                            Line::damage(
+                                spell,
+                                *hit,
+                                split_from_me,
+                                combat::periodic_spells(&state.cvars),
+                            )
+                        }),
                     );
                 }
                 SessionEvent::SpellHealLog(hit) => {
@@ -675,11 +901,44 @@ impl NativeSession {
                 _ => {}
             }
             lines
-        };
-        for (line, word) in lines {
-            self.fire_chat_lines(vec![line]);
-            if let (Some(word), Some(ui)) = (word, &mut self.world_ui) {
-                ui.script.hosted(&mut ui.host, |script| word.fire(script));
+        });
+        self.emit_combat(emissions);
+    }
+
+    /// Projectile feedback comes from the missile's actual arrival, unlike a
+    /// speed-zero cast whose miss is delivered at SPELL_GO packet dispatch.
+    pub(crate) fn emit_missile_miss(&mut self, caster: u64, target: u64, spell_id: u32, code: u8) {
+        let emissions = self.capture_combat(|ctx| {
+            let mut out = Vec::new();
+            if ctx.held_unit(target) {
+                if ctx.feedback_spell(spell_id) {
+                    out.extend(combat::spell_miss_feedback(target, code).map(Emission::Feedback));
+                }
+                out.extend(ctx.spell(spell_id).and_then(|spell| {
+                    let line = Line::spell_miss(&spell.name, code, spell_report(spell))?;
+                    ctx.compose(caster, target, line)
+                }));
+            }
+            out
+        });
+        self.emit_combat(emissions);
+    }
+
+    fn emit_combat(&mut self, emissions: Vec<Emission>) {
+        for emission in emissions {
+            match emission {
+                Emission::Line(line, word) => {
+                    self.fire_chat_lines(vec![line]);
+                    if let (Some(word), Some(ui)) = (word, &mut self.world_ui) {
+                        ui.script.hosted(&mut ui.host, |script| word.fire(script));
+                    }
+                }
+                Emission::Feedback(feedback) => {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script
+                            .hosted(&mut ui.host, |script| combat::fire(script, feedback));
+                    }
+                }
             }
         }
     }

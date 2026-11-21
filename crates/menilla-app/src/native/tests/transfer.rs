@@ -864,18 +864,28 @@ mod tabard;
 mod stable;
 #[path = "world_map.rs"]
 mod world_map;
+#[path = "missile_log.rs"]
+mod missile_log;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
-    use crate::client::world_input::pointer::tests::source_entry_session;
+    transfer_fixture_with_state(start, None)
+}
+
+fn transfer_fixture_with_state(
+    start: Destination,
+    state_home: Option<PathBuf>,
+) -> (Client, Engine, Duration, Harness, SessionEvent) {
+    use crate::client::world_input::pointer::tests::source_entry_session_with_state;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
 
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
     // Let the actual presenter consume entry and its first server position together.
-    let (session, harness) = source_entry_session(data.clone(), (512, 384));
+    let (session, harness) =
+        source_entry_session_with_state(data.clone(), (512, 384), state_home.clone());
     let display = session.catalogs.create.body_display(1, 0).unwrap();
     let options = Options {
         data: Some(data),
-        state: None,
+        state: state_home,
         host: None,
         size: Some("512x384".into()),
         fullscreen: false,

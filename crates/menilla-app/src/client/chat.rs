@@ -1459,6 +1459,7 @@ impl NativeSession {
             }
             SessionEvent::AttackerState(_)
             | SessionEvent::SpellDamageLog(_)
+            | SessionEvent::PeriodicAuraLog(_)
             | SessionEvent::SpellHealLog(_)
             | SessionEvent::SpellLogMiss(_) => {
                 self.observe_combat_chat(event);

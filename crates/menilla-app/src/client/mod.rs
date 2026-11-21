@@ -730,6 +730,15 @@ impl NativeSession {
     pub fn cvar(&self, name: &str) -> Option<String> {
         self.shared.borrow().cvars.get(name).map(str::to_owned)
     }
+    /// The raw selected row, held before the world UI installs its character record.
+    pub(crate) fn entry_character(&self, guid: u64) -> Option<&Character> {
+        self.cache_identity.pending_row().filter(|row| row.guid == guid)
+    }
+
+    pub(crate) fn advance_game_tip(&mut self, next: u32) {
+        self.shared.borrow_mut().cvars.set("gameTip", &next.to_string());
+    }
+
     /// Live accepted source value, with no event/outbox drain or frame snapshot.
     pub fn world_farclip(&self) -> f32 {
         self.shared

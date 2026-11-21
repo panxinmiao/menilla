@@ -2,6 +2,97 @@
 use super::*;
 use crate::client::tests::Harness;
 
+/// A real Connected edge owns the CVar update and text inside the native cover.
+#[test]
+#[ignore = "requires MYTH_WOW_DATA and a headless GPU; channels only"]
+fn installed_native_initial_cover_paints_localized_game_tip() {
+    use crate::client::world_input::pointer::tests::source_entry_session;
+    use menilla_assets::ui::FONT_ATLAS_TEXTURE;
+
+    let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
+    let size = (768, 512);
+    let (mut session, _) = source_entry_session(data.clone(), size);
+    let mut source = Chain::open(&data).unwrap();
+    let catalog = benilla_formats::load_game_tips(&mut source).unwrap();
+    let tip = catalog.get(0).expect("installed GameTips.dbc row");
+    let map = character().map;
+    session.advance_game_tip(catalog.len().try_into().unwrap());
+    let options = Options {
+        data: Some(data),
+        state: None,
+        host: None,
+        size: Some("768x512".into()),
+        fullscreen: false,
+        silent: true,
+        capture: None,
+        seconds: 1.,
+        check: 1.,
+    };
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(size.0, size.1, None)).unwrap();
+    let mut client = Client::with_session(&mut engine, &options, session).unwrap();
+    let mut elapsed = client.session.ui_frame().elapsed;
+    step(&mut client, &mut engine, &mut elapsed);
+    assert!(client.cover.active);
+    assert_eq!(client.cover.shown_tip(), Some(tip));
+    assert_eq!(client.session.cvar("gameTip").as_deref(), Some("1"));
+    let glyph_count = client
+        .cover
+        .render
+        .draws
+        .iter()
+        .filter(|draw| draw.texture == FONT_ATLAS_TEXTURE)
+        .count();
+    assert!(
+        glyph_count > 10,
+        "the captured cover has {glyph_count} glyph quads"
+    );
+    let with_tip = engine.renderer.readback_pixels().unwrap();
+
+    // A second raise while this entry is up keeps the active tip.
+    let chain = client.session.chain();
+    client
+        .cover
+        .raise(&chain, &client.maps, &client.screens, Some(map));
+    assert_eq!(client.cover.shown_tip(), Some(tip));
+
+    // Transfer and transport use the same raise without the glue-tip edge.
+    client.cover.dismiss();
+    client
+        .cover
+        .raise(&chain, &client.maps, &client.screens, Some(map));
+    client.render(&mut engine).unwrap();
+    assert_eq!(client.cover.shown_tip(), None);
+    assert_eq!(client.session.cvar("gameTip").as_deref(), Some("1"));
+    assert!(client
+        .cover
+        .render
+        .draws
+        .iter()
+        .all(|draw| draw.texture != FONT_ATLAS_TEXTURE));
+    let no_tip = engine.renderer.readback_pixels().unwrap();
+    let w = size.0 as usize;
+    let h = size.1 as usize;
+    let changed = (h * 7 / 10..h * 9 / 10)
+        .flat_map(|y| (w / 4..w * 3 / 4).map(move |x| (y * w + x) * 4))
+        .filter(|&i| with_tip[i..i + 3] != no_tip[i..i + 3])
+        .count();
+    assert!(
+        changed > 40,
+        "GameTips rendered only {changed} pixels in its box"
+    );
+
+    // Disabled tips and wire level-0 characters preserve the saved index.
+    let before = client.session.cvar("gameTip");
+    assert_eq!(
+        client.cover.show_entry_tip(chain.clone(), false, false, 1),
+        None
+    );
+    assert_eq!(client.cover.show_entry_tip(chain, true, true, 1), None);
+    assert_eq!(client.cover.shown_tip(), None);
+    assert_eq!(client.session.cvar("gameTip"), before);
+}
+
 pub(super) fn until(
     client: &mut Client,
     engine: &mut Engine,
