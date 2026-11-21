@@ -37,13 +37,17 @@
     "crates/benilla-app/src/combat_log/chat/spell.rs": "0462cebe0c21800381ee092c9a65c3e084f411995f1041ccb33ef10f7c9573b5",
     "crates/benilla-app/src/combat_log/mod.rs": "234b8ced517b5fbecf09df9436bdd2fe9667c5f7ce103229c282f7ca3a5391df",
     "crates/benilla-app/src/combat_log/feedback.rs": "8b9f6882baa0a2eeba31843cfc501fc8ee9a3e2289bca5f95670116231cd8ce0",
-    "crates/benilla-app/src/entities/missile.rs": "e637496e5ada7f24b17e6c9bb84318072fbcafa512664e4aeaf70b4e6d06877b"
+    "crates/benilla-app/src/entities/missile.rs": "e637496e5ada7f24b17e6c9bb84318072fbcafa512664e4aeaf70b4e6d06877b",
+    "crates/benilla-app/src/combat_log/text.rs": "cc01b907f44376de75c80414d416c2851bedb6ac5347762c4b067e7d29008d68",
+    "crates/benilla-app/src/ui_chat/combat/watch.rs": "6b39e8157679c995952e50ee420572bf99aa53f2831bcf6489e699df54c5fa00",
+    "crates/benilla-app/src/ui_action/cast_lines.rs": "19fb588eb0e58380fbd7af10746bd3d2620bdb575397a8b9a6cb02f8a1ff25b9",
+    "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/chat/emote.rs": "159211d1a0e0518dc2840752228e1742db7c63299160ad778134756eed0571c4",
-    "crates/menilla-app/src/client/chat.rs": "4a8798251acfb780c377df87191b578f0edd65154e2e7419368338d2eb3147b8",
+    "crates/menilla-app/src/client/chat.rs": "0f34cdffbda65af9553cbd68d4c092f39fdbf4e6ae73eb128f3f6ed48117b60c",
     "crates/menilla-app/src/client/chat/channels.rs": "337897c11bdb16df295156b8a13a5641d3c513190cd944d883e67fbf144169d6",
-    "crates/menilla-app/src/client/chat/feed.rs": "e0901831253e4d06b3109d335cbb9ad8cbdc984400ac3dccddf5e6b1c673c641",
+    "crates/menilla-app/src/client/chat/feed.rs": "8c92625e895192c7f5f22c1c3fd2be15a7396e8b1e7098243d46a3f373c09591",
     "crates/menilla-app/src/client/chat_bubbles.rs": "859ee24f54d7509809e41a7b81929849db051de5a9a4716d90ba275dfcc4089f",
     "crates/menilla-app/src/client/chat/away.rs": "10c16ddf8f92a44f6bb65072ed4902d2e27f7176098714757e21a95bfb218f92",
     "crates/menilla-app/src/client/chat/broadcast.rs": "6a523bd10fd3d6f66ed739401c9f803454bd42ba9837084172bfd423ef817bff",
@@ -51,13 +55,23 @@
     "crates/menilla-app/src/client/chat_bubbles/filters.rs": "fb492981c6aca105a3ae81c9452e87988535663a4b9c0561f952abda5b8d1b0d",
     "crates/menilla-app/src/client/chat_idle.rs": "17c8ece275b6e6c6227cd2a962655f37abffa7355564e3f9680ccef5e478c688",
     "crates/menilla-app/src/client/chat/logging.rs": "bf54cc6053881af8aaac6f327f814013ffc998efdcac0e407cb6917a6e3b6811",
-    "crates/menilla-app/src/client/chat/combat_events.rs": "8e6294c2ef5ad2bb3c1e72cf76d17b8d73916ef08eebe713d2c354a637f17426",
+    "crates/menilla-app/src/client/chat/combat_events.rs": "3bc0048cfed189ea8b7410a8fff81c598ada0f346444c3cacfd8bac33146d0b0",
     "crates/menilla-app/src/client/combat.rs": "74b22b7c92b4675037913bcb396c5f9a3c91058d98b50d160b612ea00c70cc9e",
     "crates/menilla-app/src/client/combat_text_input.rs": "ee0a6e31b39e089daac96c23b1b228aadea13202c40f8dae8acbc61ff0b668c5",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "9da2d18e32acc88b0b66951cf16f5e5cc98a94fc480cc64e5038a6d4ab22fbe6",
     "crates/menilla-world/src/effects/client.rs": "4ac25a6c01f51191211eb401e59cb6399579e74d1262a88cb19cc9ea7b33cac5",
     "crates/menilla-world/src/effects/client/routing.rs": "0bffd3288e362d28f27a2416a5b3e37e564b2cc9b802262ecaaeaaa4843b8246",
-    "crates/menilla-world/src/effects/release.rs": "83be46fa7cd08350b6df8333b8ae0a7a59a18c04e49441905d414a9de286bb19"
+    "crates/menilla-world/src/effects/release.rs": "83be46fa7cd08350b6df8333b8ae0a7a59a18c04e49441905d414a9de286bb19",
+    "crates/menilla-app/src/client/chat/combat_events/outcomes.rs": "042f8a50db2288b961139e054fa149004f8ae3df5ba46c32029f52b8d5baa399",
+    "crates/menilla-app/src/client/chat/combat_events/power.rs": "678732db9a66cff9d4f4da8e05c383874aeab2b52bc0b7a8ccf1bc6b347c6828",
+    "crates/menilla-app/src/client/chat/combat_events/records.rs": "0e07e49b4884d18ff8e440736b4318ae6d29d58be3e8d393f5b7d5783e7b7332",
+    "crates/menilla-app/src/client/chat/combat_events/watch.rs": "6cf6713c6fcf9c349a67e9eaee5ae6c6578b91202da5f69a645ea67251dd3975",
+    "crates/menilla-app/src/client/casting_inventory.rs": "a2b63d95f789f85afdc9ab4d34a9fc403f8d500fa9176e877b9d853915cdd028",
+    "crates/menilla-app/src/client/combat_lane.rs": "9a6287b7adc48a7cdec8fa87faceb2c3fdcbf797fabb20f176888cc4869147e9",
+    "crates/menilla-app/src/client/relation_host.rs": "810c9ff069eaad9aaa74be41860ef63e79bdeadbdaa87160e191095a90c2de8e",
+    "crates/menilla-app/src/client/reputation_host.rs": "d0d368385661a0d870f34fc5df9c59b71e97816fe9545a81539b6113969e2f1d",
+    "crates/menilla-app/src/client/host.rs": "aedbfa68304ac965c6a52defab5cc09b7c1120918676008d9e3b9c60775e973f",
+    "crates/menilla-app/src/client/spell_host.rs": "97f06f18fea8e4faf69cf0c402abae214d5faff9fba678241c513b70db0b60a4"
   },
   "cause": "Native world startup omitted settings::restore_chat_looks between VARIABLES_LOADED and arm_player_login. The source loader fires UPDATE_CHAT_WINDOWS then the entire UPDATE_CHAT_COLOR registry burst even on a settled missing file; without it stock FloatingChatFrame initialization never replaces its XML background state.",
   "behavior": [
@@ -79,11 +93,17 @@
     "Melee and direct spell results select the original combat chat matrix, localized GlobalStrings template and outcome trailers. The Lua event and the file use the same sentence; target-self combat text follows the event.",
     "Periodic damage and healing use the original GlobalStrings families, the target's class, and the live CombatLogPeriodicSpells CVar. The aura packet's full gate is separate from the periodic SpellDamageLog chat-only gate.",
     "The actual travelling projectile's Miss consequence produces UNIT_COMBAT and then its matching stock combat chat line. Resolve the exact live target allocation, keep a lost caster unresolved, and report reflected legs at their separate arrivals.",
-    "Queued volleys preserve their unit target and missile-attachment sampling through a deferred animation release."
+    "Queued volleys preserve their unit target and missile-attachment sampling through a deferred animation release.",
+    "Direct and periodic power logs keep the source recipient/caster categories, live periodic CVar, drain multiplier, signed scaling and pet happiness gates.",
+    "Resist, immunity, dispel, enchantment and spell execution consume the source log families. Unresolved item names preserve item-answer callback order, and refusals discard affected pending lines.",
+    "Damage shields, environmental hits, party kills, instant kills, XP, honor, durability and reputation use source text and routing. Named XP suppresses the later health-zero row for that allocation.",
+    "Aura adds and fades, increasing stacks, health-zero deaths and pet loyalty run from their descriptor watchers. Cache and field responses keep their packet order.",
+    "Local player spell and ability refusals show their error before firing and writing the localized combat line. Pet refusals and cached-item redisplays remain outside that log."
   ],
   "remaining_boundaries": [
     "Configured state_home starts section 7 pending. The source AccountData owner reconciles server digests and downloads. A server that sends none leaves it pending; it cannot cause an overwrite.",
-    "Other combat-log packet and field families, including periodic power gain and mana leech, remain outside this node."
+    "Native combat chat still uses the arrived and uncovered world-VM gate. Zoning/cover behavior needs a focused source comparison.",
+    "Exploration grants emit the stock text and information toast here. The race-specific discovery SoundEntries cue is still unbound."
   ],
   "validation": {
     "installed_emote_selector": "installed_chat_emotes_use_stock_aliases_and_resolve_authoritative_lines",
@@ -122,7 +142,14 @@
       "installed_combat_log_writes_the_same_localized_lines_as_the_stock_events"
     ],
     "installed_projectile_selector": "installed_native_missile_logs_only_at_live_target_arrival",
-    "installed_periodic_selector": "installed_periodic_combat_log_preserves_packet_specific_gates_and_order"
+    "installed_periodic_selector": "installed_periodic_combat_log_preserves_packet_specific_gates_and_order",
+    "installed_remaining_combat_selectors": [
+      "installed_combat_outcomes_follow_field_and_packet_order",
+      "installed_cast_refusals_report_the_error_before_the_combat_line",
+      "installed_combat_power_log_preserves_recipient_scaling_and_packet_order",
+      "installed_combat_record_outcome_dispel_and_execute_use_stock_templates",
+      "installed_combat_item_log_replays_callbacks_by_kind_and_discards_refusals"
+    ]
   },
   "account_data_owner": "ACCOUNT-DATA-PROVENANCE.json records the actual section-7 MD5/check/download owner and guarded native FileStore. Configured state no longer relies on a permanently unbound Pending placeholder; the session must feed every packet in order and run owed readers at its stamp."
 }

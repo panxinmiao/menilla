@@ -2,7 +2,10 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 //! This owns no inventory simulation or item-use UI: slots, stacks, durability
 //! and ammo are always read from the canonical ObjectWorld at the rung.
-use super::query_cache::{Ask, QueryCache};
+use super::{
+    chat::combat_events::records,
+    query_cache::{Ask, QueryCache},
+};
 use benilla_formats::{ItemSubClassCatalog, SpellDisplay};
 use benilla_protocol::{
     messages::{ItemInfo, ObjectType},
@@ -23,12 +26,14 @@ pub(crate) use walk::{action_count, count_of, stack_counts, InventoryScope};
 pub(crate) struct CastingInventory {
     templates: QueryCache<u32, ItemInfo>,
     callbacks: Mutex<Vec<(u32, InventoryWait)>>,
+    pub(super) combat_log_waits: Mutex<records::Waits>,
     refusal: Mutex<Option<refusal::RefusalWalk>>,
     landed: Vec<InventoryLanded>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InventoryWait {
     CastFailure { spell: u32, reason: u8 },
+    CombatLog(records::ItemLog),
     ActionSlots,
     SetUp(u64),
     Entry(u64),
@@ -116,6 +121,10 @@ impl CastingInventory {
                 )
             });
         self.landed.clear();
+        self.combat_log_waits
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
     }
     /// Source `Items::clear_session`: a dead socket drops even engine callbacks. This is
     /// distinct from interface callback teardown; actual valid templates remain cached.
@@ -126,6 +135,10 @@ impl CastingInventory {
             .unwrap_or_else(|e| e.into_inner())
             .clear();
         self.landed.clear();
+        self.combat_log_waits
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
         self.refusal
             .get_mut()
             .unwrap_or_else(|e| e.into_inner())

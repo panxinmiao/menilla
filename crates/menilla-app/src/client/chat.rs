@@ -21,7 +21,7 @@ mod away;
 #[cfg(test)]
 mod away_tests;
 mod channels;
-mod combat_events;
+pub(super) mod combat_events;
 mod drunk;
 mod emote;
 #[cfg(test)]
@@ -964,6 +964,39 @@ END
     }
 }
 impl ClientHost {
+    pub(super) fn fire_cast_failure_log(
+        &self,
+        script: &mut UiScript,
+        spell: &str,
+        ability: bool,
+        reason: &str,
+    ) {
+        use benilla_ui::{
+            script::origin::{within, Origin},
+            strings::{fill_exact, Arg},
+        };
+        let key = if ability {
+            "SPELLFAILPERFORMSELF"
+        } else {
+            "SPELLFAILCASTSELF"
+        };
+        let template = script.global_text(key);
+        if template.is_empty() {
+            return;
+        }
+        if let Some(text) = fill_exact(&template, &[Arg::S(spell), Arg::S(reason)]) {
+            let event = ChatEvent {
+                name: "CHAT_MSG_SPELL_FAILED_LOCALPLAYER",
+                text,
+                ..Default::default()
+            };
+            within(Origin::Allowed("ui_chat::frames::route"), || {
+                logging::record_event(script, &self.shared, &self.catalogs, &event);
+                event.fire(script);
+            });
+        }
+    }
+
     /// Apply the stock verb inside Lua's call so its slot reads see the same change.
     pub(super) fn channel_here(&mut self, script: &mut UiScript, command: ChannelCommand) {
         let mut full = false;
@@ -1457,7 +1490,26 @@ impl NativeSession {
                 self.chat_error("ERR_CHAT_RESTRICTED", None);
                 return true;
             }
+            SessionEvent::Worldport { .. } => {
+                self.chat_feed.xp_awarded.clear();
+                return false;
+            }
             SessionEvent::AttackerState(_)
+            | SessionEvent::DamageShield(_)
+            | SessionEvent::EnvironmentalDamageLog(_)
+            | SessionEvent::PartyKillLog(_)
+            | SessionEvent::SpellInstaKillLog(_)
+            | SessionEvent::DurabilityDamageDeath
+            | SessionEvent::XpGain(_)
+            | SessionEvent::ExplorationXp(_)
+            | SessionEvent::PvpCredit(_)
+            | SessionEvent::SpellEnergizeLog(_)
+            | SessionEvent::ProcResist(_)
+            | SessionEvent::SpellOrDamageImmune(_)
+            | SessionEvent::SpellDispelLog(_)
+            | SessionEvent::DispelFailed(_)
+            | SessionEvent::EnchantmentLog(_)
+            | SessionEvent::SpellLogExecute(_)
             | SessionEvent::SpellDamageLog(_)
             | SessionEvent::PeriodicAuraLog(_)
             | SessionEvent::SpellHealLog(_)

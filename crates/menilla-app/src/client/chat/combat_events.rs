@@ -18,6 +18,11 @@ use crate::client::{
     combat, query_cache::Ask, relations::LiveRelations, spells::level::skill_line_value,
 };
 
+mod outcomes;
+mod power;
+pub(in crate::client) mod records;
+pub(in crate::client) mod watch;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum UnitClass {
     Me,
@@ -531,6 +536,8 @@ struct PacketFacts<'a> {
 enum Emission {
     Line(ChatEvent, Option<Word>),
     Feedback(combat::UnitCombat),
+    Flash(u64),
+    Info(String),
 }
 
 fn short_periodic_heal(row: Option<&benilla_formats::SpellDuration>, level: u32) -> bool {
@@ -543,6 +550,42 @@ fn short_periodic_heal(row: Option<&benilla_formats::SpellDuration>, level: u32)
 }
 
 impl PacketFacts<'_> {
+    fn class(&self, guid: u64) -> UnitClass {
+        classify(self.state, &self.state.relations(self.catalogs), guid)
+    }
+
+    fn pair(&self, source: u64, target: u64) -> Option<(UnitClass, UnitClass)> {
+        let live = self.state.relations(self.catalogs);
+        let a = classify(self.state, &live, source);
+        let b = classify(self.state, &live, target);
+        (self.state.objects.object(target).is_some()
+            && (a != UnitClass::Unknown || b != UnitClass::Unknown)
+            && (self.in_range(source, a) || self.in_range(target, b)))
+        .then_some((a, b))
+    }
+
+    fn formatted(
+        &self,
+        event: &'static str,
+        key: &str,
+        args: &[Arg<'_>],
+        word: Option<Word>,
+    ) -> Option<Emission> {
+        let template = self.script.global_text(key);
+        if template.is_empty() {
+            return None;
+        }
+        let text = fill_exact(&template, args)?;
+        Some(Emission::Line(
+            ChatEvent {
+                name: event,
+                text,
+                ..Default::default()
+            },
+            word,
+        ))
+    }
+
     fn held_unit(&self, guid: u64) -> bool {
         self.state
             .objects
@@ -631,7 +674,10 @@ impl PacketFacts<'_> {
                     spell.map(|d| Line::periodic_heal(&d.name, amount, worded))
                 }
                 // Benilla has distinct power-gain and power-drain formatters.
-                PeriodicTick::Energize { .. } | PeriodicTick::ManaLeech { .. } => continue,
+                PeriodicTick::Energize { .. } | PeriodicTick::ManaLeech { .. } => {
+                    out.extend(spell.and_then(|spell| self.periodic_power(log, tick, spell)));
+                    continue;
+                }
             };
             out.extend(line.and_then(|line| self.compose(log.caster, log.target, line)));
         }
@@ -648,7 +694,10 @@ impl PacketFacts<'_> {
     }
 
     fn in_range(&self, guid: u64, class: UnitClass) -> bool {
-        let range = class.display_range(self.state);
+        self.in_display_radius(guid, class.display_range(self.state))
+    }
+
+    fn in_display_radius(&self, guid: u64, range: f32) -> bool {
         if range >= 100_000. {
             return true;
         }
@@ -703,15 +752,7 @@ impl PacketFacts<'_> {
     }
 
     fn compose(&self, source: u64, target: u64, mut line: Line<'_>) -> Option<Emission> {
-        let live = self.state.relations(self.catalogs);
-        let a = classify(self.state, &live, source);
-        let b = classify(self.state, &live, target);
-        if (a == UnitClass::Unknown && b == UnitClass::Unknown)
-            || self.state.objects.object(target).is_none()
-            || !(self.in_range(source, a) || self.in_range(target, b))
-        {
-            return None;
-        }
+        let (a, b) = self.pair(source, target)?;
         let a_me = a == UnitClass::Me;
         let b_me = b == UnitClass::Me;
         let key = format!(
@@ -808,6 +849,20 @@ impl NativeSession {
     }
 
     pub(super) fn observe_combat_chat(&mut self, event: &SessionEvent) {
+        if let SessionEvent::XpGain(xp) = event {
+            let state = self.shared.borrow();
+            if xp.kill && state.objects.self_guid() != Some(xp.victim) {
+                if let Some(victim) = state
+                    .objects
+                    .object(xp.victim)
+                    .filter(|victim| victim.is_unit())
+                {
+                    self.chat_feed
+                        .xp_awarded
+                        .insert(xp.victim, victim.allocation);
+                }
+            }
+        }
         let emissions = self.capture_combat(|ctx| {
             if let SessionEvent::PeriodicAuraLog(log) = event {
                 return ctx.periodic_aura(log);
@@ -898,7 +953,33 @@ impl NativeSession {
                         }
                     }
                 }
-                _ => {}
+                SessionEvent::SpellEnergizeLog(log) => lines.extend(ctx.spell_energize(log)),
+                SessionEvent::ProcResist(log) => lines.extend(ctx.record_outcome(log, false)),
+                SessionEvent::SpellOrDamageImmune(log) => {
+                    lines.extend(ctx.record_outcome(log, true))
+                }
+                SessionEvent::SpellDispelLog(log) => lines.extend(ctx.record_dispel(log)),
+                SessionEvent::DispelFailed(log) => lines.extend(ctx.record_dispel_failed(log)),
+                SessionEvent::EnchantmentLog(log) => lines.extend(ctx.record_enchantment(*log)),
+                SessionEvent::SpellLogExecute(log) => {
+                    use benilla_protocol::messages::ExecuteLog;
+                    if matches!(log.effects.as_slice(), [(3, rows)] if rows.is_empty()) {
+                        lines.extend(ctx.record_cast(log.caster, log.spell_id, None));
+                    }
+                    for (effect, rows) in &log.effects {
+                        for row in rows {
+                            lines.extend(match row {
+                                ExecuteLog::PowerDrain { .. } => {
+                                    ctx.execute_power_drain(log.caster, log.spell_id, row)
+                                }
+                                _ => {
+                                    ctx.record_execute_row(log.caster, log.spell_id, *effect, *row)
+                                }
+                            });
+                        }
+                    }
+                }
+                _ => lines.extend(ctx.extra_packet(event)),
             }
             lines
         });
@@ -937,6 +1018,18 @@ impl NativeSession {
                     if let Some(ui) = &mut self.world_ui {
                         ui.script
                             .hosted(&mut ui.host, |script| combat::fire(script, feedback));
+                    }
+                }
+                Emission::Flash(guid) => {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script.flash_nameplate(guid);
+                    }
+                }
+                Emission::Info(text) => {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script.hosted(&mut ui.host, |script| {
+                            script.fire_event("UI_INFO_MESSAGE", vec![ScriptValue::Str(text)])
+                        });
                     }
                 }
             }

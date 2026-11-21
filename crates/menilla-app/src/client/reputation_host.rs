@@ -108,6 +108,12 @@ impl NativeSession {
             ReputationDebt::TutorialReputation => self
                 .reputation_lane
                 .push((super::group::stamp(), ReputationNotice::Tutorial)),
+            ReputationDebt::StandingChange { name, old, standing, .. } => {
+                self.emit_reputation_delta(&name, old, standing);
+            }
+            ReputationDebt::StandingLine { name, rank, female, .. } => {
+                self.emit_reputation_rank(&name, rank, female);
+            }
             ReputationDebt::QuestLogRankMoved => {
                 self.shared.borrow_mut().quest_log.note_faction_rank_move();
             }

@@ -192,6 +192,9 @@ impl NativeSession {
         &mut self,
         n: &ObjectNotice,
     ) -> Vec<((u16, bool), FieldNotice)> {
+        if let ObjectNotice::Destroyed(guid) = n {
+            self.chat_feed.xp_awarded.remove(guid);
+        }
         let mut s = self.shared.borrow_mut();
         let SharedState {
             objects,
@@ -237,6 +240,9 @@ impl NativeSession {
                 .into_iter()
                 .map(|n| ((n.range_start, n.object_watch), FieldNotice::Aura(n.notice))),
         );
+        if let Some((index, line)) = super::chat::combat_events::watch::field_line(n, objects) {
+            out.push(((index, false), FieldNotice::CombatChat(line)));
+        }
         out
     }
     pub(super) fn deliver_combat_notice(&mut self, notice: CombatNotice) {
@@ -286,6 +292,10 @@ impl NativeSession {
             return;
         }
         if let CombatNotice::ItemAnswer(answer) = &notice {
+            if let super::casting_inventory::InventoryWait::CombatLog(kind) = answer.callback {
+                self.combat_log_item_answered(answer.entry, kind, answer.known);
+                return;
+            }
             if answer.callback == super::casting_inventory::InventoryWait::ItemCooldown {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {

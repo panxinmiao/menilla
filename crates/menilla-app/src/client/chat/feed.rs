@@ -117,6 +117,7 @@ pub(super) struct Held {
 
 #[derive(Default)]
 pub(crate) struct Feed {
+    pub(in crate::client) xp_awarded: BTreeMap<u64, u64>,
     held: Vec<Held>,
     rosters: BTreeMap<u32, Roster>,
 }

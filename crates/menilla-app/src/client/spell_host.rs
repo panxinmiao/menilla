@@ -937,18 +937,15 @@ impl ClientHost {
             args,
             &|key| script.lua().globals().get::<String>(key).ok(),
         ) {
-            if !redisplay && def.is_some_and(|d| d.attributes & 0x180 == 0 && !d.name.is_empty()) {
-                self.shared
-                    .borrow_mut()
-                    .actions
-                    .push(HostAction::CastFailureLog {
-                        spell_id: id,
-                        reason,
-                        arg,
-                        text: line.logged().to_owned(),
-                    });
-            }
+            let report = def
+                .filter(|spell| !redisplay && spell.attributes & 0x180 == 0 && !spell.name.is_empty())
+                .map(|spell| {
+                    (spell.name.clone(), spell.attributes & 0x10 != 0, line.logged().to_owned())
+                });
             self.display_cast_text(script, line.key, line.text);
+            if let Some((name, ability, reason)) = report {
+                self.fire_cast_failure_log(script, &name, ability, &reason);
+            }
         }
     }
 }

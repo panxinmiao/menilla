@@ -15,6 +15,7 @@ pub(super) enum FieldNotice {
     Relation(RelationNotice),
     Vital(super::combat_watch::VitalNotice),
     Aura(super::auras::AuraNotice),
+    CombatChat(super::chat::combat_events::watch::FieldLine),
     Inventory(super::inventory::Notice),
     BankBagSlots,
     TradePurse,
@@ -184,7 +185,14 @@ impl NativeSession {
                 }
                 return;
             }
+            FieldNotice::CombatChat(line) => {
+                self.emit_combat_field(line);
+                return;
+            }
             FieldNotice::Vital(n) => {
+                if let super::combat_watch::VitalNotice::Died { guid } = &n {
+                    self.emit_death_line(*guid);
+                }
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_vital(s, n));
                 } else if let super::combat_watch::VitalNotice::Died { guid } = n {
@@ -194,6 +202,9 @@ impl NativeSession {
                 return;
             }
             FieldNotice::Aura(n) => {
+                if let super::auras::AuraNotice::Watch(watch) = &n {
+                    self.emit_aura_lines(watch);
+                }
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_aura(s, n));
                 }

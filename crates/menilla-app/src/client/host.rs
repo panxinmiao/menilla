@@ -37,12 +37,6 @@ pub enum HostAction {
     AuraWatch(super::auras::AuraWatch),
     ActionBoundary(super::actions::ActionBoundary),
     CombatLog(benilla_protocol::SessionEvent),
-    CastFailureLog {
-        spell_id: u32,
-        reason: u8,
-        arg: Option<u32>,
-        text: String,
-    },
 }
 
 pub(super) struct SharedState {
