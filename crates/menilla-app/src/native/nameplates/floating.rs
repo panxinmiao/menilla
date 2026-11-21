@@ -6,7 +6,7 @@ use crate::client::{
 use anyhow::Result;
 use benilla_ui::script::{JustifyH, JustifyV, Outline, RankTitle, UiScript};
 use menilla_assets::{
-    source_attachments::{Endpoint, SourceEndpoints},
+    source_attachments::SourceEndpoints,
     ui::source_text::{layout_text_quads, FontSpec, Justify, Rect, TextSeat, UiFontAtlas},
     world_text::{GlyphVertex, WorldText},
 };
@@ -58,6 +58,7 @@ struct Label {
     flags: u32,
     rank: Option<RankTitle>,
     glyphs: Vec<Glyph>,
+    lines: usize,
     rock: Option<Vec3>,
 }
 
@@ -109,6 +110,7 @@ impl Label {
             flags: name.flags,
             rank: name.rank,
             glyphs: layout(&text, atlas),
+            lines: text.split('\n').count(),
             rock,
         }
     }
@@ -189,7 +191,7 @@ fn layout(text: &str, atlas: &UiFontAtlas) -> Vec<Glyph> {
     glyphs
 }
 
-fn height_scale(height: f32) -> f32 {
+pub(super) fn height_scale(height: f32) -> f32 {
     if height > 4. {
         (height / 4.) * 1.5 * 0.2
     } else {
@@ -252,7 +254,6 @@ impl FloatingNames {
         let right = rows.x_axis.truncate().normalize_or_zero();
         let up = rows.y_axis.truncate().normalize_or_zero();
         let frustum = Frustum::from_matrix(transform);
-        let policies = BTreeMap::new();
         let mut seen = BTreeSet::new();
         session.for_each_floating_name(
             options,
@@ -268,31 +269,12 @@ impl FloatingNames {
                 let Some(entity) = world.client_actor_entity(name.guid) else {
                     return Ok(());
                 };
-                let Some(orientation) = world.client_actor_entity_world(engine, entity) else {
+                let mounted = world.client_actor_has_mount(name.guid);
+                let Some((feet, overhead)) =
+                    super::overhead_anchor(world, engine, name.guid, entity, mounted, endpoints)?
+                else {
                     return Ok(());
                 };
-                let feet = Vec3::from(orientation.translation);
-                let mounted = world.client_actor_has_mount(name.guid);
-                let overhead = world
-                    .client_spell_actor_frame(
-                        engine,
-                        name.guid,
-                        endpoints,
-                        Endpoint::NamePoint { mounted },
-                        &policies,
-                    )?
-                    .map_or_else(
-                        || {
-                            // Pinned OverheadFallback, read the actual authored body bounds.
-                            let frame = world
-                                .client_actor_world_frame(engine, name.guid)
-                                .unwrap_or(orientation);
-                            let (scale, _, body_feet) = frame.to_scale_rotation_translation();
-                            let height = world.client_spell_entity_name_height(entity);
-                            body_feet + Vec3::Y * (scale.y * height * 1.25)
-                        },
-                        |frame| frame.attachment.w_axis.truncate(),
-                    );
                 let key = (name.guid, name.allocation);
                 seen.insert(key);
                 let label = self
@@ -337,6 +319,15 @@ impl FloatingNames {
 
     pub(super) fn shows(&self, guid: u64) -> bool {
         self.presented.contains(&guid)
+    }
+
+    pub(super) fn line_count(&self, guid: u64, allocation: u64) -> Option<usize> {
+        if !self.shows(guid) {
+            return None;
+        }
+        self.labels
+            .get(&(guid, allocation))
+            .map(|label| label.lines)
     }
 }
 

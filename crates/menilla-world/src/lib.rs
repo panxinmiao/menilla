@@ -1884,6 +1884,17 @@ impl WorldView {
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
     )> {
+        self.compose_with_world_labels(engine, [name_text, None])
+    }
+
+    pub fn compose_with_world_labels<'a>(
+        &'a mut self,
+        engine: &'a mut Engine,
+        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+    ) -> Option<(
+        myth::renderer::graph::FrameComposer<'a>,
+        atmosphere::GammaGround,
+    )> {
         self.render_preparation_valid = false;
         let profiling = profile_render_preparation();
         let cohort = {
@@ -1913,7 +1924,7 @@ impl WorldView {
             engine,
             &mut self.static_world.pass,
             cohort,
-            name_text,
+            world_labels,
         );
         if let Some(started) = started {
             self.render_preparation_phase_times[2] = started.elapsed();

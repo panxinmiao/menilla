@@ -239,6 +239,64 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         "world name glyph pixels were absent: {bounds:?}"
     );
 
+    send(SessionEvent::RaidTargetSet {
+        icon: 0,
+        guid: ENEMY,
+    });
+    step(&mut client, &mut engine);
+    let marked = engine.renderer.readback_pixels().unwrap();
+    let marks = &client.nameplates.raid_marks.pass;
+    assert_eq!(marks.vertices.len(), 6);
+    assert_eq!(marks.vertices[0].uv, [0., 0.]);
+    assert!(marks.atlas.is_some(), "read the original raid-target BLP");
+    let pixel = |v: &menilla_assets::world_text::GlyphVertex| {
+        let [x, y, _, w] = v.clip;
+        ((x / w + 1.) * 256., (1. - y / w) * 192.)
+    };
+    let (left, top) = pixel(&marks.vertices[0]);
+    let (right, bottom) = pixel(&marks.vertices[5]);
+    let star_pixels = marked
+        .chunks_exact(4)
+        .zip(with_name.chunks_exact(4))
+        .enumerate()
+        .filter(|(i, (marked, before))| {
+            let (x, y) = ((i % 512) as f32, (i / 512) as f32);
+            x >= left.floor()
+                && x <= right.ceil()
+                && y >= top.floor()
+                && y <= bottom.ceil()
+                && marked[0] > marked[2].saturating_add(40)
+                && marked[1] > marked[2].saturating_add(30)
+                && marked[0].abs_diff(before[0]) > 20
+        })
+        .count();
+    assert!(
+        star_pixels > 10,
+        "colored star absent in projected bounds ({left},{top})-({right},{bottom})"
+    );
+
+    run(&mut client, "SetCVar('UnitNameNPC', '0')");
+    client.render(&mut engine).unwrap();
+    let no_name = &client.nameplates.raid_marks.pass.vertices;
+    assert_eq!(no_name.len(), 6);
+    assert!(
+        pixel(&no_name[5]).1 > bottom + 1.,
+        "the mark drops when its two name lines disappear"
+    );
+    run(&mut client, "SetCVar('UnitNameNPC', '1')");
+
+    send(SessionEvent::RaidTargetList {
+        entries: vec![(7, ENEMY), (1, 0x2044)],
+    });
+    step(&mut client, &mut engine);
+    let marks = &client.nameplates.raid_marks.pass.vertices;
+    assert_eq!(marks.len(), 6, "the unstreamed GUID does not draw a mark");
+    assert_eq!(
+        marks[0].uv,
+        [0.75, 0.25],
+        "skull replaced the previous star"
+    );
+
     let say = |text: &str| {
         send(SessionEvent::Chat(
             benilla_protocol::messages::ChatMessage {
@@ -331,6 +389,10 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         !client.nameplates.shows_floating_name(ENEMY),
         "the live V-key widget replaces the floating name"
     );
+    assert!(
+        client.nameplates.raid_marks.pass.vertices.is_empty(),
+        "the active plate owns the icon"
+    );
     assert!(client
         .nameplates
         .drawn
@@ -370,6 +432,11 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     step(&mut client, &mut engine);
     assert_eq!(visible_bar(&client), None);
     assert!(client.nameplates.shows_floating_name(ENEMY));
+    assert_eq!(
+        client.nameplates.raid_marks.pass.vertices.len(),
+        6,
+        "V toggles the world marker back on"
+    );
     run(&mut client, "ShowNameplates()");
     step(&mut client, &mut engine);
     step(&mut client, &mut engine);
@@ -378,4 +445,5 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     step(&mut client, &mut engine);
     assert_eq!(visible_bar(&client), None);
     assert!(!client.nameplates.shows_floating_name(ENEMY));
+    assert!(client.nameplates.raid_marks.pass.vertices.is_empty());
 }

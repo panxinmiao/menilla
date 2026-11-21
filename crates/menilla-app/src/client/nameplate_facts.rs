@@ -168,6 +168,10 @@ impl NativeSession {
         Ok(())
     }
 
+    pub(crate) fn raid_mark_board(&self) -> [u64; 8] {
+        self.shared.borrow().group.raid_targets
+    }
+
     pub(crate) fn nameplate_draw_candidates(&self) -> Vec<(u64, u64)> {
         let shared = self.shared.borrow();
         let Some((centre, at)) = camera_unit(&shared) else {

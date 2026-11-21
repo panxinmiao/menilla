@@ -1844,7 +1844,7 @@ impl Client {
             }
             {
                 let compose_started = Instant::now();
-                let composition = world.compose_with_name_text(engine, self.nameplates.floating_text());
+                let composition = world.compose_with_world_labels(engine, self.nameplates.world_labels());
                 // Includes atmosphere and depth-copy preparation; source keys
                 // resolve later from physically accepted transparent draws.
                 self.profile

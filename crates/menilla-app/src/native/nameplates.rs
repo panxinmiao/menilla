@@ -7,13 +7,14 @@ use menilla_assets::source_attachments::{Endpoint, SourceEndpoints};
 use menilla_world::{ui::UiHost, WorldView};
 use myth::{
     assets::SceneHandle,
-    prelude::{Engine, NodeHandle},
+    prelude::{Engine, NodeHandle, Vec3},
     scene::Frustum,
 };
 use std::collections::BTreeMap;
 
 mod bubbles;
 mod floating;
+mod raid_marks;
 
 #[derive(Clone, Copy)]
 struct DrawnBody {
@@ -28,6 +29,7 @@ pub(super) struct Nameplates {
     drawn: Vec<DrawnBody>,
     endpoints: BTreeMap<String, SourceEndpoints>,
     floating: floating::FloatingNames,
+    raid_marks: raid_marks::RaidMarks,
     bubbles: bubbles::Bubbles,
 }
 
@@ -51,6 +53,14 @@ impl Nameplates {
             self_faded,
             time,
             |guid| self.bubbles.has_live(guid),
+        )?;
+        self.raid_marks.prepare(
+            engine,
+            world,
+            session,
+            &mut self.endpoints,
+            &self.floating,
+            covered,
         )
     }
 
@@ -63,8 +73,11 @@ impl Nameplates {
         self.floating.shows(guid)
     }
 
-    pub(super) fn floating_text(&mut self) -> Option<&mut menilla_assets::world_text::WorldText> {
-        (!self.floating.pass.vertices.is_empty()).then_some(&mut self.floating.pass)
+    pub(super) fn world_labels(
+        &mut self,
+    ) -> [Option<&mut menilla_assets::world_text::WorldText>; 2] {
+        [&mut self.floating.pass, &mut self.raid_marks.pass]
+            .map(|pass| (!pass.vertices.is_empty()).then_some(pass))
     }
 
     /// The plate's SceneDrawn predicate observes the last successful main
@@ -161,6 +174,41 @@ impl Nameplates {
         }
         Ok(())
     }
+}
+
+/// Source 0x608640: use the current posed name attachment or authored body bounds.
+fn overhead_anchor(
+    world: &WorldView,
+    engine: &Engine,
+    guid: u64,
+    entity: NodeHandle,
+    mounted: bool,
+    endpoints: &mut BTreeMap<String, SourceEndpoints>,
+) -> Result<Option<(Vec3, Vec3)>> {
+    let Some(orientation) = world.client_actor_entity_world(engine, entity) else {
+        return Ok(None);
+    };
+    let feet = Vec3::from(orientation.translation);
+    let point = world
+        .client_spell_actor_frame(
+            engine,
+            guid,
+            endpoints,
+            Endpoint::NamePoint { mounted },
+            &BTreeMap::new(),
+        )?
+        .map_or_else(
+            || {
+                let frame = world
+                    .client_actor_world_frame(engine, guid)
+                    .unwrap_or(orientation);
+                let (scale, _, body_feet) = frame.to_scale_rotation_translation();
+                let height = world.client_spell_entity_name_height(entity);
+                body_feet + Vec3::Y * (scale.y * height * 1.25)
+            },
+            |frame| frame.attachment.w_axis.truncate(),
+        );
+    Ok(Some((feet, point)))
 }
 
 fn enabled(session: &NativeSession) -> bool {
