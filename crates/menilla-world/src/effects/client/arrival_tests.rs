@@ -283,6 +283,72 @@ fn launch(runtime: &mut ClientSpellEffects) {
     runtime.take_consequences();
 }
 #[test]
+fn pending_missile_release_samples_the_live_unit_aim_and_attachment() {
+    let effects = super::super::EffectsRuntime::default();
+    let live = units();
+    for waits_for_marker in [true, false] {
+        let mut r = ClientSpellEffects::default();
+        let mut spell = definition();
+        let visual = Arc::make_mut(&mut spell);
+        visual.missile_attach = Some(13);
+        visual.kits.push(KitDefinition {
+            id: 4,
+            stage: Stage::Cast,
+            animation_id: Some(17),
+            sound: None,
+            shake: None,
+            effects: vec![],
+            char_proc_slots: [None; 4],
+        });
+        let mut cast = go(spell);
+        cast.hits.clear();
+        cast.misses.push((VICTIM, 2, 0));
+        let mut frame = actors();
+        let caster = frame.get_mut(&CASTER).unwrap();
+        caster.release.owner = waits_for_marker.then_some(caster.root);
+        r.go(cast, &frame, &live, 0., &effects, false);
+        assert!(r.flights.is_empty());
+
+        // Render samples a new actor set after the original GO has left the
+        // command queue. The target may have moved before the release marker.
+        let wanted = r.requested_owners(&live);
+        frame.retain(|owner, _| wanted.contains(owner));
+        assert!(r.requested_tags().contains(&13));
+        let eye = Vec3::new(13., 2., 1.);
+        let target = frame
+            .get_mut(&VICTIM)
+            .expect("the pending volley keeps its exact target in the pose sample");
+        target.attachments.insert(13, Mat4::from_translation(eye));
+        if waits_for_marker {
+            frame
+                .get_mut(&CASTER)
+                .unwrap()
+                .release
+                .markers
+                .push(Vec3::ZERO);
+        }
+
+        r.advance_flights(&frame, &live, 0.05, 0.05, &effects);
+        let (&flight, _) = r.flight_inputs.first_key_value().expect("volley launched");
+        assert_eq!(r.flights.get(&flight).unwrap().source.last_target, eye);
+        assert!(r
+            .take_consequences()
+            .iter()
+            .all(|effect| !matches!(effect, Consequence::Miss { .. })));
+        r.advance_flights(&frame, &live, 2., 2., &effects);
+        assert!(r.take_consequences().iter().any(|effect| matches!(
+            effect,
+            Consequence::Miss {
+                caster: CASTER,
+                target: VICTIM,
+                spell: 133,
+                code: 2,
+            }
+        )));
+    }
+}
+
+#[test]
 fn actual_arrival_hands_all_presentation_to_next_prepare_then_models_to_cut_tail() {
     let mut r = ClientSpellEffects::default();
     let effects = super::super::EffectsRuntime::default();

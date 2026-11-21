@@ -947,7 +947,12 @@ impl ClientSpellEffects {
                 .chain(&self.arrival_tail)
                 .map(routing::Arrival::owner),
         );
-        owners.extend(self.release.keys().copied());
+        for (&caster, queue) in &self.release {
+            owners.insert(caster);
+            // The GO command may have been drained before its animation releases
+            // the missile. Sample each pending aim from its current exact owner.
+            owners.extend(queue.payloads().flat_map(routing::Volley::unit_targets));
+        }
         owners.extend(
             units
                 .iter()
@@ -1022,6 +1027,12 @@ impl ClientSpellEffects {
                 .flat_map(|a| a.definition().bindings.iter().map(|b| b.attachment)),
         );
         tags.insert(34);
+        tags.extend(
+            self.release
+                .values()
+                .flat_map(|queue| queue.payloads())
+                .filter_map(routing::Volley::missile_attach),
+        );
         for id in self.flight_inputs.keys() {
             if let Some(tag) = self.flights.get(id).and_then(|f| f.source.target_tag) {
                 tags.insert(tag);

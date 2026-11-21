@@ -21,6 +21,18 @@ pub(super) struct Volley {
     shots: Vec<Aim>,
     path: Option<String>,
 }
+impl Volley {
+    pub(super) fn unit_targets(&self) -> impl Iterator<Item = RenderOwner> + '_ {
+        self.shots.iter().filter_map(|aim| match aim {
+            Aim::Unit { owner, .. } => Some(*owner),
+            Aim::Ground { .. } => None,
+        })
+    }
+
+    pub(super) fn missile_attach(&self) -> Option<u16> {
+        self.go.definition.missile_attach
+    }
+}
 #[derive(Clone)]
 pub(super) struct Impact {
     caster: RenderOwner,

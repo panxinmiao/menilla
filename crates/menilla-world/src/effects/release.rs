@@ -57,6 +57,13 @@ impl<T> ReleaseQueue<T> {
             self.immediate.push((payload, origin));
         }
     }
+    pub(super) fn payloads(&self) -> impl Iterator<Item = &T> {
+        self.pending
+            .iter()
+            .map(|go| &go.payload)
+            .chain(self.immediate.iter().map(|(payload, _)| payload))
+    }
+
     /// Immediate GO first, then the release event, then one-shot-end/timeout.
     /// Any expired entry flushes this caster's entire queue, in GO order. The
     /// source timeout is strictly greater than .25, not greater-or-equal.
