@@ -535,9 +535,9 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
         );
     }
     assert_eq!(traces, 1);
-    assert_eq!(
-        ui.host.shared.borrow().spell_state.targeting.pending(),
-        pending
+    assert!(
+        !ui.host.shared.borrow().spell_state.targeting.active(),
+        "the world-frame right press clears spell targeting even before a picker is ready"
     );
     assert!(ui
         .host
@@ -551,8 +551,6 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
                 selection_click::ClickBoundary::PickerUnavailable
             )
         )));
-    ui.host.shared.borrow_mut().spell_state.targeting.clear();
-
     // A movement release uses the same live host while the picker is absent.
     // No deferred raw record or trace is needed to release a held direction.
     for down in [true, false] {

@@ -29,6 +29,7 @@ pub(crate) use interaction::attack_fork;
 mod host;
 mod live;
 mod push;
+mod roll;
 #[cfg(test)]
 mod tests;
 pub(crate) use calls::{interaction_byte, OpenItem};
@@ -310,6 +311,7 @@ enum Step {
 #[derive(Default)]
 pub(crate) struct LootState {
     window: Window,
+    rolls: roll::LootRolls,
     /// The pushes waiting on their item templates, each queued again at its answer.
     waiting: Vec<PendingReceive>,
     /// The loot lane: what the packets signal that the VM has yet to hear, each stamped where it
@@ -368,6 +370,7 @@ impl LootState {
     pub(crate) fn free_store_callbacks(&mut self) {
         self.name_waits.clear();
         self.waiting.clear();
+        self.rolls.free_store_callbacks();
     }
 
     /// The copier (`0x4c1cb0`) at a response: it ends the session in progress, then fills the
@@ -1285,7 +1288,7 @@ impl LootConfig {
     }
 }
 pub(crate) fn handles_record(wait: InventoryWait) -> bool {
-    matches!(wait, InventoryWait::LootRow | InventoryWait::Push)
+    matches!(wait, InventoryWait::LootRow | InventoryWait::Push | InventoryWait::LootRoll(_))
 }
 pub(crate) fn handles_event(event: &SessionEvent) -> bool {
     matches!(
@@ -1301,6 +1304,8 @@ pub(crate) fn handles_event(event: &SessionEvent) -> bool {
             | SessionEvent::FishNotHooked
             | SessionEvent::FishEscaped
             | SessionEvent::ItemPushResult(_)
+            | SessionEvent::LootStartRoll(_)
+            | SessionEvent::LootRoll(_)
             | SessionEvent::LootAllPassed(_)
             | SessionEvent::LootRollWon(_)
     )

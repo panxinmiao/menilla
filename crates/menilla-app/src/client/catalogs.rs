@@ -28,6 +28,8 @@ pub struct ClientCatalogs {
     pub spell_visuals: Option<benilla_formats::SpellVisualCatalog>,
     pub spell_shakes: Option<menilla_world::runtime::source_camera_shake::ShakeData>,
     pub skill_lines: Option<benilla_formats::SkillLineCatalog>,
+    pub(super) talents: Option<benilla_formats::TalentCatalog>,
+    pub(super) skill_tiers: Option<benilla_formats::SkillTiers>,
     pub item_displays: Option<benilla_formats::ItemDisplayCatalog>,
     pub item_sub_classes: Option<benilla_formats::ItemSubClassCatalog>,
     pub spell_focus: Option<benilla_formats::SpellFocusCatalog>,
@@ -133,6 +135,12 @@ impl ClientCatalogs {
                     None
                 }
             },
+            talents: benilla_formats::load_talent_catalog(chain)
+                .inspect_err(|error| log::warn!("talent catalog: {error:#}"))
+                .ok(),
+            skill_tiers: benilla_formats::load_skill_tiers(chain)
+                .inspect_err(|error| log::warn!("skill tiers: {error:#}"))
+                .ok(),
             skill_lines: match benilla_formats::load_skill_line_catalog(chain) {
                 Ok(catalog) => Some(catalog),
                 Err(error) => {

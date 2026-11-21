@@ -3,7 +3,9 @@
 use super::{ObjectRef, SelectAudience};
 use crate::client::{names::NameCache, query_cache::Ask};
 use benilla_protocol::guid;
-use benilla_ui::script::by_name::{self, Filter, Held, Kinds, Match, RosterEntry, Search};
+use benilla_ui::script::by_name::{
+    self, Filter, Held, Kinds, LiveCandidate, LiveCandidates, Match, RosterEntry, Search,
+};
 /// Which guid families a search accepts, the reference's typemask argument.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NameSearch {
@@ -72,37 +74,7 @@ pub(crate) fn resolve(
     }
     let me = audience.objects().active_player()?;
     let origin = audience.position(me)?;
-    let held: Vec<_> = audience
-        .objects()
-        .objects()
-        .filter_map(|(guid, record)| {
-            let Candidacy::Named(name) = search.candidacy(audience.relations.names, guid) else {
-                return None;
-            };
-            let position = record.pose()?.position;
-            let dist2 = position
-                .into_iter()
-                .zip(origin)
-                .map(|(a, b)| (a - b) * (a - b))
-                .sum();
-            let assistable = filter == Filter::AssistableAlive
-                && audience.relations.unit(guid).is_some_and(|unit| {
-                    audience
-                        .relations
-                        .me()
-                        .is_some_and(|me| audience.relations.get().can_assist(&me, &unit))
-                        && record.fields.unit_health().unwrap_or(0) > 0
-                });
-            Some(Held {
-                id: ObjectRef::of(guid, record),
-                name,
-                guid,
-                dist2,
-                is_player: guid::is_player(guid),
-                assistable_alive: assistable,
-            })
-        })
-        .collect();
+    let held = held_units(audience, origin, search, filter);
     let mut party = Vec::new();
     let mut raid = Vec::new();
     if let Some(group) = audience.group {
@@ -139,6 +111,78 @@ pub(crate) fn resolve(
         name: pick.name.to_string(),
     })
 }
+/// The held object pass shared by native target commands and Lua's by-name bindings.
+fn held_units<'a>(
+    audience: &'a SelectAudience<'_>,
+    origin: [f32; 3],
+    search: NameSearch,
+    filter: Filter,
+) -> impl Iterator<Item = Held<'a, ObjectRef>> + 'a {
+    audience
+        .objects()
+        .objects()
+        .filter_map(move |(guid, record)| {
+            if !record.is_unit() {
+                return None;
+            }
+            let Candidacy::Named(name) = search.candidacy(audience.relations.names, guid) else {
+                return None;
+            };
+            let position = record.pose()?.position;
+            let dist2 = position
+                .into_iter()
+                .zip(origin)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum();
+            let assistable = filter == Filter::AssistableAlive
+                && audience.relations.unit(guid).is_some_and(|unit| {
+                    audience
+                        .relations
+                        .me()
+                        .is_some_and(|me| audience.relations.get().can_assist(&me, &unit))
+                        && record.fields.unit_health().unwrap_or(0) > 0
+                });
+            Some(Held {
+                id: ObjectRef::of(guid, record),
+                name,
+                guid,
+                dist2,
+                is_player: guid::is_player(guid),
+                assistable_alive: assistable,
+            })
+        })
+}
+
+/// The synchronous HeldCandidatesQuery used by raid leader and master-looter verbs.
+pub(crate) fn live_candidates(audience: &SelectAudience<'_>) -> LiveCandidates {
+    let Some(me) = audience.objects().active_player() else {
+        return LiveCandidates::default();
+    };
+    let held = audience
+        .position(me)
+        .into_iter()
+        .flat_map(|origin| {
+            held_units(
+                audience,
+                origin,
+                NameSearch::AnyUnit,
+                Filter::AssistableAlive,
+            )
+        })
+        .map(|unit| LiveCandidate {
+            guid: unit.guid,
+            name: unit.name.to_owned(),
+            dist2: unit.dist2,
+            is_player: unit.is_player,
+            assistable_alive: unit.assistable_alive,
+        })
+        .collect();
+    LiveCandidates {
+        active_player: true,
+        held,
+    }
+}
+
 pub(crate) fn missing_line(name: &str) -> &'static str {
     if name.is_empty() {
         "ERR_GENERIC_NO_TARGET"

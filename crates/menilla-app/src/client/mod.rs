@@ -46,6 +46,7 @@ mod gossip;
 mod gossip_host;
 mod group;
 mod group_host;
+mod pet_host;
 mod player_interaction;
 mod profession_host;
 mod host;
@@ -125,6 +126,8 @@ mod trade_host;
 mod trade_integration_tests;
 mod stable_host;
 mod stock_addons;
+mod talent_host;
+mod world_dialog;
 mod trainer;
 pub(crate) mod unit_fx_receipts;
 pub(crate) mod video;
@@ -462,6 +465,8 @@ impl NativeSession {
             banker: None,
             trade: Default::default(),
             players: Default::default(),
+            summon: Default::default(),
+            pet: Default::default(),
             professions: Default::default(),
             inventory: Default::default(),
             item_use: Default::default(),
@@ -866,6 +871,8 @@ impl NativeSession {
             move |script, host| {
                 stock_addons::register(script, addon_chain);
                 chat::seed_vm(script, &shared.borrow(), &catalogs);
+                group_host::seed_vm(script, &shared.borrow(), &catalogs);
+                talent_host::seed_vm(script, &catalogs);
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 shared.borrow().display.seed_caps(script);
@@ -1046,6 +1053,11 @@ impl NativeSession {
         self.shared.borrow_mut().players.clear();
         self.death_world_load(destination.map_id);
         self.discard_portrait_updates();
+        if self.shared.borrow().objects.active_player().is_some() {
+            for notice in world_dialog::Notice::stop_timers() {
+                self.deliver_world_dialog(notice);
+            }
+        }
         // Source LeaveWorldUI's cinematic sweep tail always calls the device
         // show, after old-world listeners and before the new object packets.
         // Keep it in their pointer FIFO so later supported device calls retain
@@ -1134,6 +1146,7 @@ impl NativeSession {
                 }
             }
         }
+        self.loot_roll_worldport();
         self.arrived = false;
         output.world_loads.push(destination);
         Ok(())
@@ -1291,6 +1304,9 @@ impl NativeSession {
         shared.trade = Default::default();
         shared.interaction_guid = None;
         shared.trainer.clear_session();
+        shared.loot.clear_session();
+        shared.pet = Default::default();
+        shared.summon = Default::default();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             shared.cvars.set_read_only(name, false);
         }
@@ -1592,6 +1608,7 @@ impl NativeSession {
         {
             self.install_world()?;
         }
+        self.loot_roll_frame(ui_frame.elapsed);
         // Duel timers run at the frame head before handling new world packets.
         let duel_tick = self.shared.borrow_mut().players.tick(Duration::from_secs_f32(dt));
         if let (Some(notice), Some(ui)) = (duel_tick, &mut self.world_ui) {
@@ -1750,6 +1767,14 @@ impl NativeSession {
                             commands,
                             true,
                         );
+                        if objects.self_guid() == Some(guid) {
+                            for notice in world_dialog::Notice::stop_timers() {
+                                items.push((
+                                    group::stamp(),
+                                    relation_host::PacketNotice::WorldDialog(notice),
+                                ));
+                            }
+                        }
                         let me = objects
                             .self_guid()
                             .map(|guid| (guid, objects.object(guid).map(|o| &o.fields)));
@@ -1781,10 +1806,7 @@ impl NativeSession {
                 let SharedState {
                     objects, attack, ..
                 } = &mut *shared;
-                if let SessionEvent::PetSpells(spells) = event {
-                    attack.pet_guid(spells.pet_guid);
-                }
-                attack.event(event, objects, |debt| {
+                attack.event(event, objects, elapsed, |debt| {
                     self.attack_lane.push((group::stamp(), debt))
                 })
             };
@@ -1831,6 +1853,14 @@ impl NativeSession {
             }
             let player_notice = player_interaction::Notice::from_packet(event);
             let player_handled = player_notice.is_some();
+            let dialog = world_dialog::Notice::from_packet(event);
+            let dialog_handled = dialog.is_some();
+            if let Some(notice) = dialog {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::WorldDialog(notice),
+                ));
+            }
             if let Some(notice) = player_notice {
                 self.item_lane
                     .push((group::stamp(), relation_host::PacketNotice::PlayerInteraction(notice)));
@@ -1896,10 +1926,11 @@ impl NativeSession {
             let trainer_passes = trainer::state_passes(event, || {
                 self.shared.borrow().objects.active_player().is_some()
             });
-            if let SessionEvent::PetSpells(pet) = event {
+            let pet_handled = pet_host::handles(event);
+            if pet_handled {
                 self.item_lane.push((
                     group::stamp(),
-                    relation_host::PacketNotice::TrainerPet(pet.clone()),
+                    relation_host::PacketNotice::PetEvent(event.clone()),
                 ));
             } else if trainer_passes != 0 {
                 self.item_lane.push((
@@ -1945,6 +1976,7 @@ impl NativeSession {
                 shared.respec = Default::default();
                 shared.service_area = None;
                 shared.trainer.clear_session();
+                shared.pet = Default::default();
                 shared.stable = Default::default();
                 shared.taxi = Default::default();
                 shared.quest_statuses.clear_session();
@@ -2200,6 +2232,8 @@ impl NativeSession {
                 && bank_notice.is_none()
                 && !trade_handled
                 && !player_handled
+                && !dialog_handled
+                && !pet_handled
                 && !battlefield_handled
                 && !guild_handled
                 && !auction_handled
@@ -2295,7 +2329,11 @@ impl NativeSession {
                 }
                 {
                     let shared = self.shared.borrow();
-                    if let Some((place, passes)) = trainer::field_passes(notice, &shared.objects) {
+                    if let Some((place, progression)) =
+                        talent_host::field_notices(notice, &shared.objects)
+                    {
+                        combat_places.extend(progression.into_iter().map(|n| (place, n)));
+                    } else if let Some((place, passes)) = trainer::field_passes(notice, &shared.objects) {
                         combat_places
                             .extend((0..passes).map(|_| (place, relation_host::FieldNotice::TrainerPass)));
                     }
@@ -2754,6 +2792,17 @@ impl NativeSession {
             );
         }
         if let Some(ui) = &mut self.world_ui {
+            let refusal = {
+                let mut shared = self.shared.borrow_mut();
+                let engaged = shared
+                    .objects
+                    .active_player()
+                    .is_some_and(|me| shared.attack.engaged(me));
+                shared.attack.refusal_tick(engaged, elapsed)
+            };
+            if let Some(key) = refusal {
+                ui.script.hosted(&mut ui.host, |s| host::display_key(s, &self.shared, key));
+            }
             ui.script.host_out(|s| ui.host.watch_interaction_here(s));
             ui.script.host_out(|s| ui.host.battlefield_watch(s));
             ui.script.host_out(|s| ui.host.mail_tick(s, dt));

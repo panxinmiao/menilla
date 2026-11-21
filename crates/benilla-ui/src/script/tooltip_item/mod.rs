@@ -862,16 +862,7 @@ pub(super) fn install_methods(lua: &Lua, m: &Table) -> mlua::Result<()> {
             // `is-number` else `Usage: SetLootRollItem(id)` (`0x855650`, `0x53657b`).
             let roll_id = binding_abi::index_arg32(lua, roll_id, "Usage: SetLootRollItem(id)")?;
             let h = frame_handle_of(lua, &this)?;
-            let entry = {
-                let model = lua.app_data_mut::<Model>().expect("model app_data");
-                model
-                    .loot_rolls
-                    .rolls
-                    .iter()
-                    .find(|r| r.roll_id == roll_id)
-                    .cloned()
-                    .filter(|r| r.item_id != 0)
-            };
+            let entry = super::loot_roll::entry(lua, roll_id).filter(|r| r.item_id != 0);
             let Some(entry) = entry else {
                 return Ok(());
             };

@@ -17,14 +17,15 @@
     "crates/benilla-app/src/script_calls/tests/selection.rs": "fc8561f739817b13f1c8257916fd81ddcdcabf416ccbf1d23ec2ac2aeb7755f4",
     "crates/benilla-ui/src/script/unit/by_name.rs": "a0f3414658743c52906af77740e65c91b103697522a431dad7892d096265ef2a",
     "crates/benilla-ui/src/script/host.rs": "94a69dc2978021df0725ea998aa3e2449ea0f54517917c1a626d0b10e9112730",
-    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a"
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
+    "crates/benilla-app/src/ui_unit/live.rs": "25c77c8b707f8cdbb569dc4591bbb849b346a1f96991bbcab5e71a5c1261a3ea"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/selection.rs": "6ba0a30d40f8a444c02bfb088bb010534cc41f1209e6a62541be4c0da8ca156d",
-    "crates/menilla-app/src/client/selection/by_name.rs": "b3699ae164ea6f02176a344be514069e41db4974bf580d9e50eda8ade1d5b6e5",
+    "crates/menilla-app/src/client/selection/by_name.rs": "a5687565e4a9b03c31941addc58869de53fd3d2cb34a8dabcef4ebb9a81a4502",
     "crates/menilla-app/src/client/selection/host.rs": "db7df0bc0afb60e04b7761efa7b294c042c452d2728b09cb894f249e86b6bcd7",
     "crates/menilla-app/src/client/selection/tab.rs": "6f37194861d16666e805606223c7a6a5a0f4a03bf4a2aa0faf656930cfe02211",
-    "crates/menilla-app/src/client/selection/tests.rs": "c0e6ff4dfcaacef9094b87084c70c2fc851ce7a628461c98243e63e22150b5ac",
+    "crates/menilla-app/src/client/selection/tests.rs": "54377dea292fc3e2f04f41492c2a00f3e80a0c595f80f83b28de6dbe685626d0",
     "crates/menilla-app/src/client/selection_integration_tests.rs": "7be52447a9712d4f0e3d8223da92bae2488b1e6887e5f8da196b1a4c3e2d9d9a"
   },
   "preserved_laws": [
@@ -43,7 +44,8 @@
     "core": "Construct SelectCommit over fresh canonical audiences and actual SelectionSeam operations. No trait method supplies a fabricated default latch, loot, cursor or successful cast.",
     "group": "SelectAudience.group is Option<GroupAsOf>, allowing old-raid/phase-specific source cells and records during group signal listeners rather than reading the packet-end final GroupState.",
     "vm": "Capture host::Signalled before core mutation; call host::settle inside CallHost::apply/host_out with no SharedState borrow across Lua. SelectionVm owns reports/tutorial bank, commit_views, usable owner and payment operations.",
-    "input": "selection_click implements ordinary world/plate left selection and the source arm/defer boundary; the native owner supplies a same-record real scene trace, frame clock and requested camera travel. See CLICK-PROVENANCE.json for actual missing click legs."
+    "input": "selection_click implements ordinary world/plate left selection and the source arm/defer boundary; the native owner supplies a same-record real scene trace, frame clock and requested camera travel. See CLICK-PROVENANCE.json for actual missing click legs.",
+    "by_name_live": "Lua HeldCandidatesQuery reads the held object pass from the same canonical by-name search as direct target commands. In the raid and loot method bindings, the Lua resolver still owns its independent party and raid passes."
   },
   "validation": {
     "selectors": [

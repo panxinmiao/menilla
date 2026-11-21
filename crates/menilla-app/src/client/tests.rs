@@ -365,14 +365,15 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     let loaded = pump_clean(&mut session, &mut elapsed);
     assert!(
         matches!(
-            loaded.unbound_events.as_slice(),
+            loaded.world_events.as_slice(),
             [SessionEvent::PlayedTime {
                 total: 12,
                 level: 3
             }]
         ),
-        "unbound world families are reported, never fabricated"
+        "the server reply reached the newly installed UI"
     );
+    assert!(loaded.unbound_events.is_empty());
     assert!(!session.entry_load_pending());
     let ui = session.world_ui.as_mut().unwrap();
     ui.script.hosted(&mut ui.host, |s| s.run(

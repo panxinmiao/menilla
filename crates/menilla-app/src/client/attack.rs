@@ -2,14 +2,14 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 mod cast;
 use super::tutorial::LowVitals;
-use benilla_protocol::{ObjectFields, SessionEvent};
+use benilla_protocol::{AttackSwingError, ObjectFields, SessionEvent};
 pub(crate) use cast::{AttackCast, CastRead, PrecastFacts, UnboundCast};
 use crossbeam_channel::Sender;
 use menilla_session::{
     ClientCommand,
     world::{ObjectNotice, ObjectWorld},
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Engaged(pub(crate) u64);
@@ -46,6 +46,7 @@ pub(crate) struct AttackState {
     pub(crate) stop_word: AttackStopInFlight,
     pub(crate) pet_latch: PetAttackLatch,
     pet_bar_guid: u64,
+    swing_refusal: Option<(&'static str, Duration)>,
 }
 impl AttackState {
     pub(crate) fn attack_target(&self, unit: u64) -> Option<u64> {
@@ -75,6 +76,7 @@ impl AttackState {
     pub(crate) fn clear_units(&mut self) {
         self.attacks.clear();
         self.stop_word = AttackStopInFlight::default();
+        self.swing_refusal = None;
     }
     /// The PetBar owner calls this on the actual SMSG_PET_SPELLS guid store.
     /// Same-pet re-sends keep the latch, a changed guid (zero included) lowers it.
@@ -84,12 +86,24 @@ impl AttackState {
         }
         self.pet_bar_guid = guid;
     }
+    /// The two repeating refusals are due now, then every four seconds
+    /// while the active player still has an attack target (0x5ec950).
+    pub(crate) fn refusal_tick(&mut self, engaged: bool, now: Duration) -> Option<&'static str> {
+        let (key, due) = self.swing_refusal?;
+        if !engaged || now < due {
+            return None;
+        }
+        self.swing_refusal = Some((key, now + Duration::from_secs(4)));
+        Some(key)
+    }
+
     /// Source handlers update only held attackers. A stop flushes pending swing
     /// feedback before its active-player combat edge, through explicit debts.
     pub(crate) fn event(
         &mut self,
         event: &SessionEvent,
         objects: &ObjectWorld,
+        now: Duration,
         mut emit: impl FnMut(AttackDebt),
     ) -> bool {
         match *event {
@@ -117,6 +131,22 @@ impl AttackState {
                         emit(AttackDebt::CombatEdge(false));
                     }
                 }
+            }
+            SessionEvent::AttackSwingError(AttackSwingError::NotInRange) => {
+                self.swing_refusal = Some(("ERR_BADATTACKPOS", now));
+            }
+            SessionEvent::AttackSwingError(AttackSwingError::BadFacing) => {
+                self.swing_refusal = Some(("ERR_BADATTACKFACING", now));
+            }
+            SessionEvent::AttackSwingError(AttackSwingError::DeadOrUnattackable)
+            | SessionEvent::CancelCombat => emit(AttackDebt::ServerStop),
+            SessionEvent::FeignDeathResisted => emit(AttackDebt::Error("ERR_FEIGN_DEATH_RESISTED")),
+            SessionEvent::AttackerState(swing)
+                if objects.active_player() == Some(swing.attacker)
+                    && objects.object(swing.victim).is_some() =>
+            {
+                self.swing_refusal = None;
+                return false; // The combat lane still owns attack presentation.
             }
             _ => return false,
         }
@@ -179,6 +209,8 @@ pub enum AttackDebt {
     StopSwing {
         attacker: u64,
     },
+    ServerStop,
+    Error(&'static str),
     /// The source chat/combat lane fires PLAYER_ENTER/LEAVE_COMBAT here.
     CombatEdge(bool),
     /// LootState/Items close owner is absent: do not invent its source GUID or

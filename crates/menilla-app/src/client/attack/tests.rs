@@ -71,6 +71,7 @@ fn real_attack_packets_commit_held_state_and_stop_feedback_before_combat_edge() 
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |d| debts.push(d),
     );
     assert_eq!(state.attack_target(ME), Some(THEM));
@@ -92,6 +93,7 @@ fn real_attack_packets_commit_held_state_and_stop_feedback_before_combat_edge() 
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |d| debts.push(d),
     );
     assert!(!state.engaged(ME));
@@ -114,6 +116,7 @@ fn real_attack_packets_commit_held_state_and_stop_feedback_before_combat_edge() 
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |d| debts.push(d),
     );
     assert!(debts.is_empty());
@@ -130,6 +133,7 @@ fn fresh_lifetime_and_death_clear_but_release_and_same_pet_resend_keep_source_wo
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |_| {},
     );
     state.stop_word.set(ME);
@@ -145,6 +149,7 @@ fn fresh_lifetime_and_death_clear_but_release_and_same_pet_resend_keep_source_wo
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |_| {},
     );
     state.stop_word.set(ME);
@@ -186,6 +191,7 @@ fn stop_head_early_out_has_no_tutorial_or_cast_work_and_engaged_stop_keeps_attac
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |_| {},
     );
     {
@@ -323,6 +329,7 @@ fn unbound_cast_is_unknown_and_certain_stop_packet_still_leaves_explicit_debts()
             victim: THEM,
         },
         &objects,
+        Duration::ZERO,
         |_| {},
     );
     {

@@ -11,6 +11,8 @@ pub(super) fn register(script: &mut UiScript, chain: Arc<Chain>) {
         "Blizzard_AuctionUI",
         "Blizzard_BattlefieldMinimap",
         "Blizzard_InspectUI",
+        "Blizzard_RaidUI",
+        "Blizzard_TalentUI",
         "Blizzard_CraftUI",
         "Blizzard_TradeSkillUI",
     ]

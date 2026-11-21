@@ -23,6 +23,10 @@ use benilla_ui::script::{
     TradeSkillDifficulty, TradeSkillReagent, TradeSkillRecipe, TradeSkillState,
 };
 
+fn pet_knows(book: &[benilla_protocol::messages::PetActionEntry], spell: u32) -> bool {
+    book.iter().any(|entry| entry.is_spell() && entry.action() == spell)
+}
+
 const PET_TARGET: u32 = 5;
 const ENCHANTING: u32 = 3;
 
@@ -409,7 +413,7 @@ impl<'a> Book<'a> {
             self.me
                 .unit_summon()
                 .and_then(|guid| self.pet_book(guid))
-                .is_some_and(|book| book.contains(&spell) || self.pet_knows_later(spell, book))
+                .is_some_and(|book| pet_knows(book, spell) || self.pet_knows_later(spell, book))
         } else {
             self.shared.action_state.book.spells.contains(&spell)
         };
@@ -420,9 +424,9 @@ impl<'a> Book<'a> {
         }
     }
 
-    fn pet_book(&self, guid: u64) -> Option<&std::collections::BTreeSet<u32>> {
-        let (owner, book) = self.shared.trainer.pet_book.as_ref()?;
-        (*owner == guid && self.shared.objects.object(guid).is_some()).then_some(book)
+    fn pet_book(&self, guid: u64) -> Option<&[benilla_protocol::messages::PetActionEntry]> {
+        self.shared.objects.object(guid)?;
+        self.shared.pet.book_for(guid)
     }
 
     fn pet_ability(
@@ -443,7 +447,7 @@ impl<'a> Book<'a> {
             .find_map(|line| Some((line, *self.lines.line_ability(line, spell)?)))
     }
 
-    fn pet_knows_later(&self, mut spell: u32, known: &std::collections::BTreeSet<u32>) -> bool {
+    fn pet_knows_later(&self, mut spell: u32, known: &[benilla_protocol::messages::PetActionEntry]) -> bool {
         let Some(pet) = self
             .me
             .unit_summon()
@@ -459,7 +463,7 @@ impl<'a> Book<'a> {
                 return false;
             };
             spell = ability.superseded_by;
-            if known.contains(&spell) {
+            if pet_knows(known, spell) {
                 return true;
             }
         }
@@ -467,12 +471,7 @@ impl<'a> Book<'a> {
     }
 
     fn pet_cost(&self, d: &SpellDisplay) -> (u32, i32) {
-        let Some(pet) = self
-            .shared
-            .trainer
-            .pet_book
-            .as_ref()
-            .and_then(|(g, _)| self.shared.objects.object(*g))
+        let Some(pet) = self.shared.objects.object(self.shared.pet.guid())
         else {
             return (0, 0);
         };

@@ -101,6 +101,8 @@ pub(super) struct SharedState {
     pub banker: Option<u64>,
     pub trade: super::trade_host::TradeSession,
     pub(super) players: super::player_interaction::PlayerInteractions,
+    pub(super) summon: super::world_dialog::Summon,
+    pub(super) pet: super::pet_host::PetBar,
     pub(super) professions: super::profession_host::Professions,
     pub merchant: super::merchant::MerchantOpen,
     pub(super) item_text: super::item_text_host::Reader,
@@ -203,13 +205,22 @@ pub(super) fn display_key(
     shared: &Rc<RefCell<SharedState>>,
     key: &'static str,
 ) {
-    use benilla_ui::{messages::MsgKind, script::ScriptValue};
-    let record = benilla_ui::messages::by_key(key);
     let text = script
         .lua()
         .globals()
         .get::<String>(key)
         .unwrap_or_default();
+    display_line(script, shared, key, text);
+}
+
+pub(super) fn display_line(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    key: &'static str,
+    text: String,
+) {
+    use benilla_ui::{messages::MsgKind, script::ScriptValue};
+    let record = benilla_ui::messages::by_key(key);
     if text.is_empty() {
         return;
     }
@@ -319,7 +330,7 @@ impl CallHost for ClientHost {
         if self.binder_call(&call) {
             return Some(Box::new(|_| {}));
         }
-        if self.respec_call(script, &call) {
+        if self.respec_call(script, &call) || self.progression_call(&call) {
             return Some(Box::new(|_| {}));
         }
         if self.trainer_call(script, &call) {
@@ -368,6 +379,7 @@ impl CallHost for ClientHost {
         if matches!(
             &call,
             ScriptCall::Loot(..)
+                | ScriptCall::LootRoll(..)
                 | ScriptCall::RecordAsk(benilla_ui::script::RecordAsk::MasterLootName(..))
         ) {
             return Some(
@@ -539,6 +551,12 @@ impl CallHost for ClientHost {
                         }
                         true
                     }
+                    RecordAsk::Summoner => {
+                        if let Some(guid) = shared.summon.summoner() {
+                            let _ = shared.names.resolve_player(guid, Ask::Event(&shared.commands));
+                        }
+                        true
+                    }
                     RecordAsk::BattlefieldName(guid) => {
                         drop(shared);
                         self.battlefield_request_name(guid);
@@ -577,10 +595,22 @@ impl CallHost for ClientHost {
                 return Some(Box::new(|_| {}));
             }
         }
-        use benilla_ui::script::{GmTicketCall, GmTicketIntent, PartyRequest};
+        if let ScriptCall::Party(request) = &call {
+            self.party_here(script, request.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if matches!(call, ScriptCall::Summon(_)) {
+            self.confirm_summon();
+            return Some(Box::new(|_| {}));
+        }
+        if self.pet_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        use benilla_ui::script::{GmTicketCall, GmTicketIntent};
         use menilla_session::ClientCommand;
         let command = match &call {
             ScriptCall::Pvp(benilla_ui::script::PvpCall::Toggle) => Some(ClientCommand::TogglePvp),
+            ScriptCall::RequestTimePlayed => Some(ClientCommand::PlayedTime),
             ScriptCall::AddonMessage(send) => Some(ClientCommand::AddonMessage {
                 distribution: send.distribution,
                 text: send.text.clone(),
@@ -590,9 +620,6 @@ impl CallHost for ClientHost {
                 min: *min,
                 max: *max,
             }),
-            ScriptCall::Party(PartyRequest::RequestRaidInfo) => {
-                Some(ClientCommand::RequestRaidInfo)
-            }
             ScriptCall::GmTicket(GmTicketCall::Ticket(intent)) => match intent {
                 GmTicketIntent::Ask => Some(ClientCommand::GmTicketGet),
                 GmTicketIntent::AskStatus => Some(ClientCommand::GmTicketSystemStatus),
@@ -759,6 +786,7 @@ impl CallHost for ClientHost {
             || self.gossip_read_live(ask)
             || self.binder_read_live(ask)
             || self.respec_read_live(ask)
+            || self.progression_read_live(ask)
             || self.trainer_read_live(ask)
             || self.taxi_read_live(ask)
             || self.death_read_live(ask)
@@ -777,6 +805,8 @@ impl CallHost for ClientHost {
             || self.aura_read_live(ask)
             || self.loot_read_live(ask)
             || self.player_interaction_live(ask)
+            || self.summon_read_live(ask)
+            || self.pet_read_live(ask)
             || self.battlefield_live(ask)
         {
             return true;
@@ -823,7 +853,12 @@ impl CallHost for ClientHost {
         }) {
             return true;
         }
-        if super::group_host::read_live(&shared, &self.catalogs, None, ask) {
+        if super::group_host::read_live(&shared, &self.catalogs, None, ask)
+            || ask.answer(|_: &benilla_ui::script::by_name::HeldCandidatesQuery| {
+                let audience = super::selection_host::audience(&shared, &self.catalogs);
+                Some(super::selection::by_name::live_candidates(&audience))
+            })
+        {
             return true;
         }
         if ask.answer(|_: &benilla_ui::script::TutorialsEnabledQuery| {

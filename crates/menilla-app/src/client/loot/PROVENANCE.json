@@ -81,7 +81,7 @@
     "Stock 1.12.1 does not learn the corpse insignia latching spell. The corpse click reads that latch like the pinned dispatcher. General spell-cursor corpse binding is separate.",
     "NPC quest-status/latch/tutorial/service ladder beyond the unconditional highest-priority GOSSIP send, response windows, merchant cursor sell and gestures/greetings remain typed. An arbitrary friendly object is never treated as an interactable NPC.",
     "Pickup display-based audio and optional chat file tee are separate actual consumers. Stock UI money/loot events already fire once; ChatFileTee must never replay them.",
-    "Full group loot roll dialogs/votes and other item-text/mail/vendor/trainer/quest windows are separate owner nodes. Received row types and master-loot list/give behavior here do not establish those windows.",
+    "Group loot dialogs and votes have a separate owner (group_roll_delta). Other item-text/mail/vendor/trainer/quest windows are separate owner nodes. Received row types and master-loot list/give behavior here do not establish those windows.",
     "Historical engine kernel provenance remains at its original revision except the explicit631 LootKneel input/phase change tracked here. Mounted routing and other pre-existing animation capability limits are retained."
   ],
   "body_interaction": {
@@ -176,5 +176,12 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "group_roll_delta": {
+    "source": "crates/benilla-app/src/ui_loot_roll.rs",
+    "sha256_lf": "c45fd03cc0e9f1cbd246f5b6813bddbba98540fa72bc4be9a2485549ecc4bda7",
+    "native": "Loot notices and inventory/name callbacks lend the stock VM for starts, cancels and chat. Votes use the actual target and slot. The existing loot window and query caches remain the authoritative owners.",
+    "clock_and_lifecycle": "Native frame elapsed drives the template hold and bar, including deferred promotion. Worldport cancels listed rolls and disconnect resets the session. Result callbacks retain the local id from receipt to avoid cancelling a new roll on a reused world slot.",
+    "shared_binding": "SetLootRollItem previously read only VM fixtures. It now uses the live LootRollQuery through the same getter as the stock roll bindings, with the existing unhosted fallback."
   }
 }

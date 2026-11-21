@@ -280,6 +280,11 @@ impl InputFeed {
                 // An up received by the UI drops a latch without executing it;
                 // a world up executes the command its down actually selected.
                 let reached_ui = consumed || held;
+                if down && !reached_ui && *button == MouseButton::Right {
+                    if let Err(error) = s.world_right_press() {
+                        self.errors.push(format!("world right press: {error}"));
+                    }
+                }
                 let latched = self.mouse_latches.iter().position(|(b, _)| b == button);
                 let token = match button {
                     MouseButton::Left => Some("BUTTON1"),

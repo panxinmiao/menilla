@@ -41,6 +41,7 @@ pub(crate) enum InventoryWait {
     TradeSkillBuild,
     Craft,
     LootRow,
+    LootRoll(u32),
     Push,
     ItemCooldown,
     CooldownQuery,

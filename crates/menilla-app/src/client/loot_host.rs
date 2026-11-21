@@ -88,6 +88,10 @@ impl ClientHost {
             ScriptCall::Loot(call) => {
                 self.with_loot(script, |steps, script| steps.apply(script, *call))
             }
+            ScriptCall::LootRoll(call) => {
+                self.loot_roll_call(script, *call);
+                None
+            }
             ScriptCall::RecordAsk(benilla_ui::script::RecordAsk::MasterLootName(guid)) => {
                 self.with_loot(script, |steps, _| steps.wait_for_name(*guid));
                 None
@@ -125,6 +129,9 @@ impl ClientHost {
         self.finish_loot_then(script, 0);
     }
     pub(crate) fn loot_read_live(&mut self, ask: &mut LiveAsk<'_>) -> bool {
+        if self.loot_roll_read_live(ask) {
+            return true;
+        }
         let s = self.shared.borrow();
         live::LootLive {
             loot: &s.loot,
@@ -145,6 +152,10 @@ impl ClientHost {
         script: &mut UiScript,
         landed: InventoryLanded,
     ) {
+        if matches!(landed.callback, InventoryWait::LootRoll(_)) {
+            self.loot_roll_record(Some(script), landed);
+            return;
+        }
         self.with_loot(script, |steps, _| match landed.callback {
             InventoryWait::LootRow => steps.loot.row_answered(steps.items),
             InventoryWait::Push => steps.loot.push_answered(steps.items, landed.entry),
@@ -241,6 +252,7 @@ impl ClientHost {
         if !handles_event(event) {
             return false;
         }
+        self.loot_roll_packet(Some(script), event);
         match event {
             SessionEvent::LootResponse {
                 guid,
@@ -348,10 +360,10 @@ impl ClientHost {
                 }
             }
             SessionEvent::LootAllPassed(p) => self.with_loot(script, |s, _| {
-                s.loot.roll_resolved(p.looted_target, p.item_slot as u8)
+                resolve_roll_slot(s.loot, p.looted_target, p.item_slot)
             }),
             SessionEvent::LootRollWon(p) => self.with_loot(script, |s, _| {
-                s.loot.roll_resolved(p.looted_target, p.item_slot as u8)
+                resolve_roll_slot(s.loot, p.looted_target, p.item_slot)
             }),
             SessionEvent::ItemPushResult(p) => {
                 let ours = self.shared.borrow().objects.self_guid() == Some(p.player_guid);
@@ -415,6 +427,7 @@ impl ClientHost {
         if !handles_event(event) {
             return false;
         }
+        self.loot_roll_packet(None, event);
         match event {
             SessionEvent::LootResponse {
                 guid,
@@ -500,10 +513,10 @@ impl ClientHost {
                 self.with_loot_absent(|s| s.loot.name_answered(*guid, !name.is_empty()))
             }
             SessionEvent::LootAllPassed(p) => {
-                self.with_loot_absent(|s| s.loot.roll_resolved(p.looted_target, p.item_slot as u8))
+                self.with_loot_absent(|s| resolve_roll_slot(s.loot, p.looted_target, p.item_slot))
             }
             SessionEvent::LootRollWon(p) => {
-                self.with_loot_absent(|s| s.loot.roll_resolved(p.looted_target, p.item_slot as u8))
+                self.with_loot_absent(|s| resolve_roll_slot(s.loot, p.looted_target, p.item_slot))
             }
             SessionEvent::ItemPushResult(p) => {
                 let ours = self.shared.borrow().objects.self_guid() == Some(p.player_guid);
@@ -529,6 +542,10 @@ impl ClientHost {
         true
     }
     pub(crate) fn loot_record_without_vm(&mut self, landed: InventoryLanded) {
+        if matches!(landed.callback, InventoryWait::LootRoll(_)) {
+            self.loot_roll_record(None, landed);
+            return;
+        }
         self.with_loot_absent(|s| match landed.callback {
             InventoryWait::LootRow => s.loot.row_answered(s.items),
             InventoryWait::Push => s.loot.push_answered(s.items, landed.entry),
@@ -849,7 +866,7 @@ fn exchange(s: &mut SharedState) -> bool {
     }
     true
 }
-fn loot_chat(script: &mut UiScript, event: &str, text: String) {
+pub(super) fn loot_chat(script: &mut UiScript, event: &str, text: String) {
     script.fire_event(
         event,
         vec![
@@ -865,4 +882,10 @@ fn loot_chat(script: &mut UiScript, event: &str, text: String) {
             ScriptValue::Int(0),
         ],
     );
+}
+
+fn resolve_roll_slot(loot: &mut LootState, target: u64, slot: u32) {
+    if let Ok(slot) = u8::try_from(slot) {
+        loot.roll_resolved(target, slot);
+    }
 }

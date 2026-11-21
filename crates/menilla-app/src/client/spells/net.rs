@@ -335,6 +335,15 @@ impl SpellState {
             }
             SessionEvent::PetSpells(pet) => {
                 self.pet_guid = pet.pet_guid;
+                self.pet_cooldowns.clear_silent();
+                if pet.pet_guid != 0 {
+                    let pad = CategoryPad::for_list(true, player);
+                    for cooldown in &pet.cooldowns {
+                        self.pet_cooldowns.seed_pet(
+                            cooldown, def(cooldown.spell_id), &self.modifiers, pad, now,
+                        );
+                    }
+                }
                 return false;
             }
             _ => return false,

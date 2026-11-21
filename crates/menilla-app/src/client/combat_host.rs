@@ -1,13 +1,12 @@
 //! Pinned631 script_calls::attack/stop_attack with live canonical selection.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
-    combat, host,
+    ClientHost, combat, host,
     selection::{
         self,
         host::{SelectionVm, Signalled},
     },
     selection_host::audience,
-    ClientHost,
 };
 use benilla_ui::script::{ScriptCall, UiScript};
 
@@ -30,6 +29,13 @@ impl ClientHost {
         }
         self.selection_step(false, |c, _, _, _, _, _| c.stop_save());
         selection::host::at_point(self, script, &mut at);
+    }
+
+    pub(super) fn stop_attack_without_vm(&mut self) {
+        if let Some(stop) = self.selection_step(false, |c, _, _, _, _, _| c.seam.stop_head()) {
+            self.selection_step(false, |c, _, _, _, _, _| c.stop_send(stop));
+            self.selection_step(false, |c, _, _, _, _, _| c.stop_save());
+        }
     }
 
     /// Attack's selection listeners complete before the validator's second

@@ -23,6 +23,7 @@ pub(super) enum FieldNotice {
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
+    Progression(super::talent_host::FieldNotice),
     QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
@@ -49,6 +50,8 @@ pub(super) enum PacketNotice {
     Stable(super::stable_host::Notice),
     Trade(super::trade_host::Notice),
     PlayerInteraction(super::player_interaction::Notice),
+    WorldDialog(super::world_dialog::Notice),
+    PlayedTime { total: u32, level: u32 },
     Social(super::social_host::Step),
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
@@ -61,7 +64,7 @@ pub(super) enum PacketNotice {
     Trainer(benilla_protocol::SessionEvent),
     TrainerPass(usize),
     Professions { trade: bool, craft: bool },
-    TrainerPet(Box<benilla_protocol::messages::PetSpells>),
+    PetEvent(benilla_protocol::SessionEvent),
     QuestGiver(benilla_protocol::SessionEvent),
 }
 impl NativeSession {
@@ -155,6 +158,12 @@ impl NativeSession {
                 }
                 return;
             }
+            FieldNotice::Progression(notice) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.progression_field_here(s, notice));
+                }
+                return;
+            }
             FieldNotice::TrainerPass => {
                 self.trainer_state_passes(1);
                 return;
@@ -208,6 +217,31 @@ impl NativeSession {
                         origin::within(Origin::Allowed("field_watch::call"), || {
                             super::host::trigger_tutorial(s, &self.shared, id)
                         })
+                    });
+                }
+            }
+            RelationNotice::PetAttack(active) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.hosted(&mut ui.host, |s| {
+                        s.fire_event(if active { "PET_ATTACK_START" } else { "PET_ATTACK_STOP" }, vec![]);
+                    });
+                }
+            }
+            RelationNotice::PetNameTimestamp(guid) => {
+                let renamed = {
+                    let mut shared = self.shared.borrow_mut();
+                    let super::SharedState { objects, names, commands, .. } = &mut *shared;
+                    objects.object(guid).is_some_and(|object| {
+                        names.forget_pet(object.fields.unit_pet_number());
+                        names.resolve_unit(guid, Some(&object.fields), super::query_cache::Ask::New(commands));
+                        objects.active_player().is_some_and(|me| {
+                            object.fields.unit_owner(benilla_protocol::OwnerFallback::SummonedBy) == Some(me)
+                        })
+                    })
+                };
+                if let Some(ui) = self.world_ui.as_mut().filter(|_| renamed) {
+                    ui.script.hosted(&mut ui.host, |s| {
+                        s.fire_event("LOCALPLAYER_PET_RENAMED", vec![]);
                     });
                 }
             }

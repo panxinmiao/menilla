@@ -1125,6 +1125,20 @@ impl super::UiScript {
         super::tick::verb(&self.lua, clear_cursor);
     }
 
+    /// World-frame right press (0x492c20), before its mouse binding.
+    pub fn world_right_press(&mut self) -> mlua::Result<()> {
+        if super::action::spell_targeting(&self.lua) {
+            super::calls::submit(&self.lua, super::ScriptCall::SpellStopTargeting)?;
+        }
+        if self.gift_wrap_armed().is_some() {
+            self.clear_cursor_payload();
+        }
+        if self.repair_mode() {
+            self.end_repair_mode();
+        }
+        Ok(())
+    }
+
     /// The world click router's object leg (`0x492ce0`): `ClearCursor(1, 1)` only while a preview
     /// payload is held, `[0xb4b41c]` set, which is a vendor row (mode 5), an item action lifted
     /// off the bar (mode 7) or ammo (mode 9); any other payload stays held.

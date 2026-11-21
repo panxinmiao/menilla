@@ -38,6 +38,15 @@ pub(super) fn system_line(script: &mut UiScript, text: String) {
     .fire(script);
 }
 
+pub(super) fn skill_line(script: &mut UiScript, text: String) {
+    ChatEvent {
+        name: "CHAT_MSG_SKILL",
+        text,
+        ..Default::default()
+    }
+    .fire(script);
+}
+
 #[cfg(test)]
 #[path = "chat_send_tests.rs"]
 mod send_tests;
@@ -1328,6 +1337,13 @@ impl NativeSession {
 
     pub(super) fn observe_chat_event(&mut self, event: &SessionEvent) -> bool {
         let packet = match event {
+            SessionEvent::PlayedTime { total, level } => {
+                self.item_lane.push((
+                    super::group::stamp(),
+                    super::relation_host::PacketNotice::PlayedTime { total: *total, level: *level },
+                ));
+                return true;
+            }
             SessionEvent::Chat(message) => {
                 let shared = self.shared.borrow();
                 let mut message = message.clone();

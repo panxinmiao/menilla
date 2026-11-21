@@ -446,11 +446,11 @@ impl NativeSession {
                             ui.script.host_out(|s| ui.host.profession_packet(s, trade, craft));
                         }
                     }
-                    N::TrainerPet(pet) => {
+                    N::PetEvent(event) => {
                         if let Some(ui) = &mut self.world_ui {
-                            ui.script.host_out(|script| ui.host.trainer_pet_book(Some(script), &pet));
+                            ui.script.host_out(|script| ui.host.pet_event(Some(script), event));
                         } else {
-                            ClientHost::new(self.shared.clone(), self.catalogs.clone()).trainer_pet_book(None, &pet);
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone()).pet_event(None, event);
                         }
                     }
                     N::Inventory(n) => {
@@ -460,6 +460,20 @@ impl NativeSession {
                         }
                     }
                     N::Death(n) => self.deliver_death_notice(n),
+                    N::WorldDialog(notice) => self.deliver_world_dialog(notice),
+                    N::PlayedTime { total, level } => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.hosted(&mut ui.host, |script| {
+                                script.fire_event(
+                                    "TIME_PLAYED_MSG",
+                                    vec![
+                                        benilla_ui::script::ScriptValue::Int(i64::from(total)),
+                                        benilla_ui::script::ScriptValue::Int(i64::from(level)),
+                                    ],
+                                );
+                            });
+                        }
+                    }
                     N::LootEvent(event) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script.host_out(|script| {
@@ -500,13 +514,26 @@ impl NativeSession {
                     }
                     N::Field(n) => self.deliver_field_notice(n, bindings, output),
                     N::Reputation(n) => self.deliver_reputation_notice(n),
-                    N::Attack(debt) => {
-                        if let (AttackDebt::CombatEdge(engaged), Some(ui)) =
-                            (&debt, &mut self.world_ui)
-                        {
+                    N::Attack(AttackDebt::ServerStop) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.stop_attack_here(s));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .stop_attack_without_vm();
+                        }
+                    }
+                    N::Attack(AttackDebt::Error(key)) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.hosted(&mut ui.host, |s| {
+                                super::host::display_key(s, &self.shared, key)
+                            });
+                        }
+                    }
+                    N::Attack(AttackDebt::CombatEdge(engaged)) if self.world_ui.is_some() => {
+                        if let Some(ui) = &mut self.world_ui {
                             ui.script.hosted(&mut ui.host, |s| {
                                 s.fire_event(
-                                    if *engaged {
+                                    if engaged {
                                         "PLAYER_ENTER_COMBAT"
                                     } else {
                                         "PLAYER_LEAVE_COMBAT"
@@ -514,13 +541,13 @@ impl NativeSession {
                                     vec![],
                                 )
                             });
-                        } else {
-                            self.shared
-                                .borrow_mut()
-                                .actions
-                                .push(HostAction::Attack(debt));
                         }
                     }
+                    N::Attack(debt) => self
+                        .shared
+                        .borrow_mut()
+                        .actions
+                        .push(HostAction::Attack(debt)),
                 },
             );
         }
@@ -572,6 +599,7 @@ impl NativeSession {
             ui.script.host_out(|s| ui.host.battlefield_world_enter(Some(s)));
             ui.script.host_out(|s| ui.host.auction_world_enter(s));
             self.shared.borrow_mut().professions.world_enter(&mut ui.script);
+            ui.script.host_out(|s| ui.host.progression_world_enter(s));
             ui.script.host_out(|s| ui.host.stable_world_enter(s));
             let bound = bindings.after_world_enter_events(guid, ui);
             ui.script.host_out(|s| ui.host.death_world_enter_here(s));

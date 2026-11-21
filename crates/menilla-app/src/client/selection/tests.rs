@@ -382,6 +382,7 @@ fn try_cast_attack_tail_keeps_original_guid_and_captured_control_without_selecti
             victim: original,
         },
         &host.objects,
+        std::time::Duration::ZERO,
         |_| {},
     );
     host.objects.control_lost = false;
@@ -404,6 +405,7 @@ fn a_retargeting_listener_nests_and_the_first_swing_goes_at_its_pick() {
             victim: OLD,
         },
         &host.objects,
+        std::time::Duration::ZERO,
         |_| {},
     );
     script.run("HEARD=0 F=CreateFrame('Frame') F:RegisterEvent('PLAYER_TARGET_CHANGED') F:SetScript('OnEvent',function() HEARD=HEARD+1 if not AGAIN then AGAIN=1 TargetByName('Second',true) end end)").unwrap();

@@ -18,7 +18,8 @@
     "crates/benilla-app/src/ui_unit/held.rs": "115e63cf529cd59ed4cbfa0198bce3788ceba890e1eece850e0bac76ef28d43e",
     "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
     "crates/benilla-app/src/net/objects/update.rs": "3734f9f169df15a3fdcd98801a5779d86402d2c8542a67b8e1688f9732994f55",
-    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35"
+    "crates/benilla-app/src/net/session.rs": "87ad9a0a3a6c9b8c03d931313c96958095b7eab57a8ae55cf3c6a5eb73ef3a35",
+    "crates/benilla-app/src/ui_party/calls.rs": "fac7911dd75308910f2e107042416c8731a469ff3b4872444ceb2146d6102dd6"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/group.rs": "a003e7c6c9e94751371d469e1b2b6cf5227f8f3defc4ace06bcc076f8f4df204",
@@ -32,8 +33,10 @@
     "crates/menilla-app/src/client/group/state.rs": "9930ed9444aade5161c72ed150092712d88cfd88462bbb15710284dad3a65fdd",
     "crates/menilla-app/src/client/group/state_tests.rs": "8605fb0a39e41a0a39e796aa1ed21cefe8c88ee9d22e47e52a95374caa5f335a",
     "crates/menilla-app/src/client/group/tests.rs": "e6ff14904898274b07c3c88f2c147b9cb1f6a56b613585bb73c1542561c17a67",
-    "crates/menilla-app/src/client/group_host.rs": "133bdfdc7fd612d61791edadfb511544f9e9c397324c732534ecb8d3b2d60f18",
-    "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d"
+    "crates/menilla-app/src/client/group_host.rs": "01ab64c4b8a7f1631b676a56afed83ce0ac858459f7d054d8ac4e2a7b2675dbb",
+    "crates/menilla-session/src/world/objects.rs": "8b788c91502b41f2a939cec29ad9319c48792d8d84307f18a397d5563f1bd17d",
+    "crates/menilla-app/src/client/group_host/calls.rs": "397a02d95f1e75d11b08d66c021568af887f363ebd26e0b270d7da98fb1863cb",
+    "crates/menilla-app/src/client/group_host/call_tests.rs": "34006ac0f7d9c9ddf5f462a8b363c1ef3afced46348ecf17d8e12fb3af3042be"
   },
   "preserved": [
     "Retain source GroupState members, own_flags, raid rows including the stored self row, slots_emptied, leader/index, loot_stored, stats, raid marks, saved lockouts and ordered Seat/Notice/Row name callbacks. A HashSet is not the canonical group state.",
@@ -47,22 +50,24 @@
     "Hosted delivery performs source basic group signals, raid icon refresh, ready-check engine calls, saved-instance events, tutorial triggering through the existing host owner, actual token flag writes and field signals. Invite sound becomes the real native audio cue action. Invite popup precedes its separate typed DisplayError obligation.",
     "Source pre-deactivate observer runs after a successful play-state hold gate and immediately before removal, so previous removals in the same packet are already visible. Default apply_at/unhold remain no-op observer wrappers; deferred unhold invokes the same observer once. Destroy of an already released object does not deactivate twice.",
     "Group deactivate helpers snapshot the actual live descriptors/pet/name and canonical raw WoW position through source ftol low words, with committed zone supplied explicitly. Stats requests run once per containing table. Source worldport destructor pass walks stored members and snapshots without PARTY_MEMBER_DISABLE.",
-    "Disconnected clears source socket-session group state but preserves process loot_stored and log numbering. Logout/worldport is not an invented group reset; free_store_callbacks remains separate explicit teardown."
+    "Disconnected clears source socket-session group state but preserves process loot_stored and log numbering. Logout/worldport is not an invented group reset; free_store_callbacks remains separate explicit teardown.",
+    "Production party calls issue the pinned messages during Lua execution; held-player uninvites use the cached name, unheld uninvites use GUID, invite-by-unit sends a grouping tutorial flag first, and the server reply remains the sole writer of group state.",
+    "Group result and ready-check messages resolve against the active FrameXML locale. Lockouts use the existing Map.dbc and seed new world VMs from the canonical list."
   ],
   "integration": {
     "event": "GroupState::event(event,objects,names,session_self_guid,commands)->Option<Vec<GroupDebt>>; call after names has filed PlayerName, then publish GroupRoster::of(group) and enqueue returned typed debt at this packet place.",
     "host": "group_host::read_live(shared,catalogs,area,ask), unheld_state(shared,catalogs,guid,player), roster_aura_slots(shared,guid); NativeSession::deliver_group_debt consumes actual bound families and reports false consumers through WorldHost::group_debt / SessionFrame.unbound_group.",
     "deactivate": "ObjectWorld::apply_at_observed(event,now,motion_world,&mut FnMut(&ObjectWorld,u64)); split canonical group/names/objects/commands borrows and call group_host::deactivate_member(...,disable=true) without entering Lua. Take source Disable debt at the original packet place.",
     "worldport": "Before old object-world clear, group_host::deactivate_roster(group,objects,names,committed_zone,unknown_object,commands); snapshot only, no Disable. Root application owns this actual lifecycle call.",
-    "unhold": "Use ObjectWorld::unhold_observed when a real play-state hold ends and an app owner needs deactivate callbacks; ordinary unhold keeps compatibility through a no-op observer."
+    "unhold": "Use ObjectWorld::unhold_observed when a real play-state hold ends and an app owner needs deactivate callbacks; ordinary unhold keeps compatibility through a no-op observer.",
+    "outbound": "ClientHost::party_here consumes the synchronous PartyRequest family; the stock raid addon is registered from the installed archives."
   },
   "boundaries": [
-    "UI message-catalog DisplayError lines, questgiver re-ask, tooltip/plate/portrait consumers and selection Deselect consumption remain typed obligations until the actual corresponding owner accepts them; returning a debt alone is not acceptance.",
+    "Tooltip and other remaining presentation consumers are explicit typed obligations.",
     "Canonical committed area/zone feed is not installed in this node. Raid held-row area can remain None; deactivate committed_zone=None is the source pre-commit zero branch, not evidence that real location/zone transitions are complete.",
-    "The source absent-MapCatalog branch displays map id text for saved-instance names. Loading the real map-name resource remains an application catalog integration boundary.",
     "Group-local monotonic producer stamps preserve order within the group effect stream; the NativeSession packet owner must retain their correct placement among other packet producers. This does not introduce an independent frame replay or claim complete NoticeLane parity.",
-    "Party/raid command send verbs and sandbox echo machinery from source calls.rs are not ported by this state/relations node. Source state/record/query correctness does not imply all group UI commands work.",
-    "No GPU, external server/account, OS-input, performance or full-client-parity acceptance is claimed."
+    "No GPU, external server/account, OS-input, performance or full-client-parity acceptance is claimed.",
+    "The upstream development-only /partytest synthetic group echo is outside the production command path."
   ],
   "validation": {
     "selectors": [

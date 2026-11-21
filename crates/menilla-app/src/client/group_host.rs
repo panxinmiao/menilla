@@ -1,15 +1,69 @@
 //! The source roster's live readers and its actual packet-lane UI consumer.
 use super::{
-    group::{self, GroupAsOf, GroupDebt, GroupEffect, GroupFieldNotice, GroupSignal, GroupView},
-    host::SharedState,
+    group::{
+        self, GroupArg, GroupAsOf, GroupDebt, GroupEffect, GroupFieldNotice, GroupLine,
+        GroupSignal, GroupView,
+    },
+    host::{display_line, SharedState},
     query_cache::Ask,
     ClientCatalogs, HostAction, NativeSession, SessionFrame, WorldHost,
 };
+use benilla_protocol::messages::RaidInstanceEntry;
 use benilla_ui::script::{
     live::LiveAsk, GroupCells, GroupCellsQuery, GroupRow, GroupRows, GroupRowsQuery,
     MemberOrPetQuery, MemberQuery, Membership, RaidMemberInfo, RaidRowQuery, RosterName,
-    RosterNames, RosterNamesQuery, RowQuery, ScriptValue, UnitBase, UnitState,
+    RosterNames, RosterNamesQuery, RowQuery, SavedInstanceInfo, ScriptValue, UiScript, UnitBase,
+    UnitState,
 };
+
+#[cfg(test)]
+mod call_tests;
+mod calls;
+
+/// The installed Map.dbc supplies the localized name. Unknown maps retain their ids.
+fn saved_list(entries: &[RaidInstanceEntry], catalogs: &ClientCatalogs) -> Vec<SavedInstanceInfo> {
+    entries
+        .iter()
+        .map(|e| SavedInstanceInfo {
+            name: catalogs
+                .inventory
+                .maps
+                .as_ref()
+                .and_then(|maps| maps.name(e.map))
+                .map_or_else(|| e.map.to_string(), str::to_owned),
+            instance: e.instance,
+            reset: e.reset,
+        })
+        .collect()
+}
+
+pub(super) fn seed_vm(script: &mut UiScript, shared: &SharedState, catalogs: &ClientCatalogs) {
+    script.set_saved_instances(saved_list(&shared.group.saved_instances, catalogs));
+}
+
+fn line_text(script: &UiScript, line: &GroupLine) -> String {
+    use benilla_ui::strings::{fill, Arg};
+    let words: Vec<_> = line
+        .args
+        .iter()
+        .map(|arg| match arg {
+            GroupArg::Global(key) => script.global_text(key),
+            GroupArg::UnknownObject => script.unknown_object_text(),
+            GroupArg::S(_) | GroupArg::D(_) => String::new(),
+        })
+        .collect();
+    let args: Vec<_> = line
+        .args
+        .iter()
+        .zip(&words)
+        .map(|(arg, word)| match arg {
+            GroupArg::S(text) => Arg::S(text),
+            GroupArg::D(value) => Arg::D(*value),
+            GroupArg::Global(_) | GroupArg::UnknownObject => Arg::S(word),
+        })
+        .collect();
+    fill(&script.global_text(line.key), &args)
+}
 
 fn as_of(shared: &SharedState) -> GroupAsOf<'_> {
     shared
@@ -430,20 +484,14 @@ impl NativeSession {
                                 return true;
                             }
                             InstanceInfo(entries) => {
-                                // The source explicitly uses the map id when no MapCatalog is loaded.
-                                script.set_saved_instances(
-                                    entries
-                                        .iter()
-                                        .map(|e| benilla_ui::script::SavedInstanceInfo {
-                                            name: e.map.to_string(),
-                                            instance: e.instance,
-                                            reset: e.reset,
-                                        })
-                                        .collect(),
-                                );
+                                script.set_saved_instances(saved_list(entries, &self.catalogs));
                                 ("UPDATE_INSTANCE_INFO", vec![])
                             }
-                            Line(_) => return false,
+                            Line(line) => {
+                                let text = line_text(script, line);
+                                display_line(script, &self.shared, line.key, text);
+                                return true;
+                            }
                         };
                         script.fire_event(event, args);
                         true

@@ -1,0 +1,27 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native stock pet-bar and spellbook host, pet commands, cooldowns, menu verbs and named feedback.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_pet/bar.rs": "2e979bd711f09bd718be860a2f5f95c890281d9753af2fb7b33f124481626ff7",
+    "crates/benilla-app/src/ui_pet/drain.rs": "74025b638c0e715a64de08f47a8dc3fe40ac2f74173b6995f6c22c92ad243d1b",
+    "crates/benilla-app/src/ui_pet/live.rs": "c4d6c2a0888b5c8dbd9f2319ff98fd7284a24c7aaff4d3f09da82798081ae1a6",
+    "crates/benilla-app/src/ui_pet/net.rs": "9c2cc2631980e3d2d6e64afc17b6273c0332e04a57d90d1cce57c1b6e6a5464a",
+    "crates/benilla-app/src/ui_pet/steps.rs": "aa66794a59dc248455ea34fa370df56f0d4391a4a4cb0b1543fd8009e851ebe9",
+    "crates/benilla-app/src/ui_pet/unit.rs": "332ea806eee66856dc30e1479ad7152a6e881841a50b9334400c4bf678090c06",
+    "crates/benilla-app/src/ui_pet/usable.rs": "f8142919b5ce90cc76f7d718de19bf6c6101f510c4fcce3d082b7e69c17f368d",
+    "crates/benilla-app/src/ui_pet_book.rs": "d6869abeeceaa269686814966c3f1437f79c88b9962ee8cf54cdb6c5e001fcb0",
+    "crates/benilla-app/src/ui_pet_stats.rs": "79e30c5749d006fbeb236ec044ee6cff4280f21464d0f4a6ca7ce553c0e23649",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab"
+  },
+  "behavior": [
+    "One PetBar stores server slot and book words. The combat-pet bar, trainer, stable and Beast Training consult that same store. The existing pet cooldown list is reseeded and cleared by the real packet before ordered bar and book listeners run.",
+    "Presses take canonical unit ownership/usability, the original attack selection and command modes. Autocast mirrors raw words between book and slots, and drag writes use the stock Lua path's packet batch.",
+    "The pet name timestamp invalidates the cached name and requests the new value. Refusal messages use pet-specific text and leave the player's in-flight cast alone."
+  ],
+  "incomplete": [
+    "The client's non-player-caster TryCast ladder still needs its own caster context and cursor binder. Client-targeted or possessed spells report an explicit boundary instead of borrowing the player's casting requirements and targeting context."
+  ]
+}

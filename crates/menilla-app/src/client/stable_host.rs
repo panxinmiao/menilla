@@ -4,7 +4,7 @@
 use super::{host::SharedState, query_cache::Ask, ClientCatalogs, ClientHost};
 use benilla_protocol::{messages::StabledPet, SessionEvent};
 use benilla_ui::script::{
-    live::LiveAsk, PetStats, PetStatsNow, RecordAsk, ScriptCall, StableCall, StableIntent,
+    live::LiveAsk, PetStats, RecordAsk, ScriptCall, StableCall, StableIntent,
     StablePetSlot, StableQuery, StableState, StableView, UiScript,
 };
 use menilla_session::ClientCommand;
@@ -92,8 +92,8 @@ fn family_of(
     found.unwrap_or_default()
 }
 
-fn controlled_pet(s: &SharedState) -> Option<u64> {
-    let guid = s.trainer.controlled_pet();
+pub(super) fn controlled_pet(s: &SharedState) -> Option<u64> {
+    let guid = s.pet.guid();
     let player = s.objects.object(s.objects.active_player()?)?;
     // The object packet can clear or replace the token before SMSG_PET_SPELLS.
     // Skip old bar stats while the stock window reads the new token's identity.
@@ -155,12 +155,15 @@ fn view(s: &SharedState, c: &ClientCatalogs) -> StableView {
     }
 }
 
-/// The live-slot getters PetStable.lua queries alongside the serialized rows.
-fn pet_stats(s: &SharedState, c: &ClientCatalogs) -> (bool, PetStats) {
-    let Some(pet) = controlled_pet(s).and_then(|guid| s.objects.object(guid)) else {
+/// The shared live stat block for the pet frame and the stable.
+pub(super) fn pet_stats(
+    s: &SharedState,
+    c: &ClientCatalogs,
+    pet: Option<&benilla_protocol::ObjectFields>,
+) -> (bool, PetStats) {
+    let Some(fields) = pet else {
         return (false, PetStats::default());
     };
-    let fields = &pet.fields;
     let (icon, _, food_types) = fields
         .object_entry()
         .map(|entry| family_of(s, c, entry))
@@ -208,7 +211,7 @@ impl ClientHost {
         ask.answer(|q: &StableQuery| {
             let s = self.shared.borrow();
             (s.stable.list == q.list).then(|| view(&s, &self.catalogs))
-        }) || ask.answer(|_: &PetStatsNow| Some(pet_stats(&self.shared.borrow(), &self.catalogs)))
+        })
     }
 
     pub(super) fn stable_call(&mut self, script: &mut UiScript, call: &ScriptCall) -> bool {
@@ -287,7 +290,7 @@ impl ClientHost {
         let dropped = {
             let mut s = self.shared.borrow_mut();
             s.attack.pet_guid(0);
-            s.trainer.drop_controlled_pet()
+            s.pet.drop_guid()
         };
         if let Some(script) = script {
             let dropped = script.drop_pet_bar() || dropped;

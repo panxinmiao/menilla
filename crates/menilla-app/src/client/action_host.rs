@@ -174,9 +174,6 @@ impl ClientHost {
         query: benilla_ui::script::CooldownQuery,
     ) -> Option<Option<benilla_ui::script::CooldownTriple>> {
         use benilla_ui::script::CooldownQuery as Q;
-        if matches!(query, Q::PetSpell(_)) {
-            return None;
-        }
         let shared = self.shared.borrow();
         let clock = shared.ui_clock.borrow().reading();
         let now = std::time::Instant::now();
@@ -235,7 +232,13 @@ impl ClientHost {
                     .and_then(object)
                     .flatten(),
             ),
-            Q::PetSpell(_) => None,
+            Q::PetSpell(id) => Some(
+                shared
+                    .spell_state
+                    .pet_cooldowns
+                    .info(id, 0, spell(id), now)
+                    .ui_triple(clock.anchor, clock.ui_now),
+            ),
         }
     }
 

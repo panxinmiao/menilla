@@ -56,7 +56,10 @@ impl ClientHost {
             views: AuraViews {
                 spells: self.catalogs.spells.as_ref(),
                 book: Some(&shared.action_state.book),
-                pet: None,
+                pet: Some(super::auras::PetBookView {
+                    has_bar: shared.pet.guid() != 0,
+                    spells: &shared.pet.spells.spells,
+                }),
             },
             relations: &relations,
             records: Some(records),

@@ -21,6 +21,8 @@ pub enum RelationNotice {
         event: &'static str,
     },
     Tutorial(u32),
+    PetAttack(bool),
+    PetNameTimestamp(u64),
 }
 
 /// Source RefreshReaction: self/summon/charm, then the active player's sorted
@@ -128,7 +130,17 @@ pub(crate) fn notice(notice: &ObjectNotice, objects: &ObjectWorld) -> Vec<Relati
                     out.push(RelationNotice::Tutorial(super::tutorial::id::PVP_COMBAT));
                 }
             }
+            if flipped & 0x800 != 0 && objects.active_player().is_some_and(|me| {
+                objects.object(guid).is_some_and(|object| {
+                    object.fields.unit_owner(OwnerFallback::SummonedBy) == Some(me)
+                })
+            }) {
+                out.push(RelationNotice::PetAttack(new & 0x800 != 0));
+            }
         }
+    }
+    if index == 140 && notify.edge(index).is_some() {
+        out.push(RelationNotice::PetNameTimestamp(guid));
     }
     if index == 143
         && notify
