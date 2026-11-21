@@ -111,6 +111,7 @@ impl NativeSession {
                 });
             },
         );
+        self.shared.borrow_mut().chat_logs.record_shown_lines(&mut ui.script);
         output.errors.extend(self.interface_files.borrow_mut().save_layout(
             &mut ui.script,
             &mut self.account_files.borrow_mut(),

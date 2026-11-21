@@ -20,7 +20,7 @@ workspace = true
 test-support = ["menilla-assets/test-support", "menilla-world/test-support"]
 default = ["dev"]
 dev = ["menilla-assets/dev", "benilla-formats/dev", "menilla-world/dev"]
-native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys", "dep:regex", "dep:fancy-regex"]
+native-client = ["dep:menilla-session", "dep:benilla-protocol", "dep:crossbeam-channel", "dep:toml", "dep:menilla-movement", "dep:md-5", "dep:rand", "dep:windows-sys", "dep:regex", "dep:fancy-regex", "dep:libc"]
 rdg-profile = ["myth/rdg_bench_support", "menilla-world/rdg-profile"]
 frame_timeline = ["menilla-world/frame_timeline"]
 parallel-scene = ["menilla-world/parallel-scene"]
@@ -58,9 +58,11 @@ rand = { version = "0.8", optional = true }
 regex = { version = "1", optional = true }
 toml = { version = "0.8", optional = true }
 
-# Typed Windows CCD ABI; version already locked by the existing dependency graph.
+[target.'cfg(unix)'.dependencies]
+libc = { version = "0.2", optional = true }
+
 [target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Devices_Display"] }
+windows-sys = { version = "0.61.2", optional = true, features = ["Win32_Devices_Display", "Win32_System_SystemInformation"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "=0.2.122"

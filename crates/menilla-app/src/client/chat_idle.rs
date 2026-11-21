@@ -80,7 +80,7 @@ impl NativeSession {
                 if self.shared.borrow().logout.idle_camp_ready() {
                     ui.script.hosted(&mut ui.host, |script| {
                         if let Ok(text) = script.lua().globals().get::<String>("IDLE_MESSAGE") {
-                            chat::system_line(script, text);
+                            chat::system_line(script, &self.shared, text);
                         }
                         if let Err(error) = script.session_call(SessionRequest::Logout) {
                             log::warn!("idle logout: {error}");

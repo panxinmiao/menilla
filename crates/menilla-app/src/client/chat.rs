@@ -21,18 +21,22 @@ mod away;
 #[cfg(test)]
 mod away_tests;
 mod channels;
+mod combat_events;
 mod drunk;
 mod emote;
 #[cfg(test)]
 mod emote_tests;
 mod feed;
+mod logging;
 
 use channels::zone_bit;
 pub(super) use channels::ChannelState;
 pub(super) use feed::Feed;
 use feed::{ChatEvent, Packet};
+pub(super) use logging::LogFiles;
 
-pub(super) fn system_line(script: &mut UiScript, text: String) {
+pub(super) fn system_line(script: &mut UiScript, shared: &RefCell<SharedState>, text: String) {
+    shared.borrow_mut().chat_logs.record_system_text(script, &text);
     ChatEvent {
         name: "CHAT_MSG_SYSTEM",
         text,
@@ -41,7 +45,8 @@ pub(super) fn system_line(script: &mut UiScript, text: String) {
     .fire(script);
 }
 
-pub(super) fn skill_line(script: &mut UiScript, text: String) {
+pub(super) fn skill_line(script: &mut UiScript, shared: &RefCell<SharedState>, text: String) {
+    shared.borrow_mut().chat_logs.record_system_text(script, &text);
     ChatEvent {
         name: "CHAT_MSG_SKILL",
         text,
@@ -999,12 +1004,13 @@ impl ClientHost {
             let _ = self.shared.borrow().commands.send(send);
         }
         if let Some(text) = list {
-            ChatEvent {
+            let event = ChatEvent {
                 name: "CHAT_MSG_CHANNEL_LIST",
                 text,
                 ..Default::default()
-            }
-            .fire(script);
+            };
+            logging::record_event(script, &self.shared, &self.catalogs, &event);
+            event.fire(script);
             script.signal_point(self);
         }
     }
@@ -1123,6 +1129,7 @@ fn recruitment_plan(shared: &SharedState, catalogs: &ClientCatalogs) -> Recruitm
 }
 
 pub(super) fn seed_vm(script: &mut UiScript, shared: &SharedState, catalogs: &ClientCatalogs) {
+    shared.chat_logs.seed_flags(script);
     if let Some(rows) = &catalogs.chat_languages {
         script.set_language_table(
             rows.names()
@@ -1450,6 +1457,17 @@ impl NativeSession {
                 self.chat_error("ERR_CHAT_RESTRICTED", None);
                 return true;
             }
+            SessionEvent::AttackerState(_)
+            | SessionEvent::SpellDamageLog(_)
+            | SessionEvent::SpellHealLog(_)
+            | SessionEvent::SpellLogMiss(_) => {
+                self.observe_combat_chat(event);
+                return false;
+            }
+            SessionEvent::SpellGo { misses, .. } if !misses.is_empty() => {
+                self.observe_combat_chat(event);
+                return false;
+            }
             _ => return false,
         };
         let ready = self.chat_feed.push(
@@ -1687,6 +1705,7 @@ impl NativeSession {
                 use benilla_ui::script::origin::{within, Origin};
                 within(Origin::Allowed("ui_chat::frames::route"), || {
                     for line in lines {
+                        logging::record_event(script, &self.shared, &self.catalogs, &line);
                         line.fire(script);
                     }
                 });

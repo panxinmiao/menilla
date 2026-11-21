@@ -105,7 +105,7 @@ impl ClientHost {
         }
         drop(s);
         if let Some(line) = failure {
-            line.show(script);
+            line.show(script, &self.shared);
             script.signal_point(self);
         }
     }

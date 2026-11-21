@@ -125,7 +125,7 @@ impl ClientHost {
         };
         if let (Some(script), Some(line)) = (script, line) {
             if let Some(text) = line.text(script, maps) {
-                chat::system_line(script, text);
+                chat::system_line(script, &self.shared, text);
                 script.signal_point(self);
             }
         }

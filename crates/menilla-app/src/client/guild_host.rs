@@ -442,7 +442,7 @@ impl ClientHost {
         };
         match kind {
             MsgKind::Chat => {
-                super::chat::system_line(script, text);
+                super::chat::system_line(script, &self.shared, text);
                 script.signal_point(self);
             }
             MsgKind::Info => {

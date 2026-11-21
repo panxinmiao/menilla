@@ -99,7 +99,7 @@ impl ClientHost {
     }
 
     fn away_echo(&mut self, script: &mut UiScript, line: String) {
-        system_line(script, line);
+        system_line(script, &self.shared, line);
         script.signal_point(self);
     }
 

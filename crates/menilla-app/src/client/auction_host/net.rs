@@ -355,7 +355,7 @@ impl ClientHost {
             if !format.is_empty() {
                 let text =
                     benilla_ui::strings::fill(&format, &[benilla_ui::strings::Arg::S(&item_name)]);
-                crate::client::chat::system_line(script, text);
+                crate::client::chat::system_line(script, &self.shared, text);
                 script.signal_point(self);
             }
         }

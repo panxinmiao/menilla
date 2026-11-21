@@ -636,7 +636,7 @@ impl ClientHost {
         match benilla_ui::messages::by_key(key).map_or(MsgKind::Chat, |r| r.kind) {
             MsgKind::Info => script.fire_event("UI_INFO_MESSAGE", vec![ScriptValue::Str(text)]),
             MsgKind::Error => script.fire_event("UI_ERROR_MESSAGE", vec![ScriptValue::Str(text)]),
-            MsgKind::Chat => system_line(script, text),
+            MsgKind::Chat => system_line(script, &self.shared, text),
         }
         script.signal_point(self);
     }

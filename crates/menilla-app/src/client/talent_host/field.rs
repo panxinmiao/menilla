@@ -141,7 +141,7 @@ impl ClientHost {
             } => {
                 self.rebuild_skill_rows(script);
                 if let Some(line) = self.skill_advance_line(script, skill_id, old, shown) {
-                    chat::skill_line(script, line);
+                    chat::skill_line(script, &self.shared, line);
                     script.signal_point(self);
                 }
             }

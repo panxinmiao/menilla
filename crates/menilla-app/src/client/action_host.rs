@@ -649,12 +649,15 @@ impl ClientHost {
                         .and_then(|t| t.get::<mlua::Function>("format"))
                         .and_then(|f| f.call::<String>((format, arg)));
                     if let Ok(text) = text {
-                        let args = benilla_ui::script::system_chat_args(text);
                         if immediate {
-                            script.fire_event("CHAT_MSG_SYSTEM", args);
+                            super::chat::system_line(script, &self.shared, text);
                             script.signal_point(self);
                         } else {
-                            script.queue_event("CHAT_MSG_SYSTEM", args);
+                            self.shared.borrow_mut().chat_logs.record_system_text(script, &text);
+                            script.queue_event(
+                                "CHAT_MSG_SYSTEM",
+                                benilla_ui::script::system_chat_args(text),
+                            );
                         }
                     }
                 }

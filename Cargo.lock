@@ -4879,6 +4879,7 @@ dependencies = [
  "fancy-regex",
  "image",
  "js-sys",
+ "libc",
  "log",
  "md-5",
  "menilla-assets",

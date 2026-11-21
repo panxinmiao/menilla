@@ -2,7 +2,7 @@
   "repository": "https://github.com/samwhosung/benilla",
   "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Native stock chat channels, ordered packet delivery, defense broadcasts, AFK/DND, idle behavior and structured emotes, with guarded section-7 persistence.",
+  "scope": "Native stock chat channels, ordered packet delivery, defense broadcasts, AFK/DND, idle behavior, structured emotes, and profile chat/combat log files, with guarded section-7 persistence.",
   "source_sha256_lf": {
     "crates/benilla-app/src/creature_anim/emote_anim.rs": "eaea328d5b18d224112f2298c48605e3d27a1245c30e19fcbba0dec9a84da4a6",
     "crates/benilla-app/src/player/posture.rs": "99aa5fb8b47b008739ba9a8aa6ed8d2af5dda102f922f51185fc654cb5ba741c",
@@ -27,19 +27,28 @@
     "crates/benilla-app/src/ui_chat/broadcast.rs": "ff16a8a5881e266468f72b23ff2b053c140b450642ae5a786d2d178ac7ac271b",
     "crates/benilla-app/src/ui_chat/idle.rs": "977ac8437feba46687986864eb26776c121960dbc9859e96ea87514246eec434",
     "crates/benilla-app/src/ui_chat/input/send.rs": "105e5b9fe78561c9ecd4eba44c451706fa53b3282c64ca876ceb86bc63986f4d",
-    "crates/benilla-app/src/ui_chat/input/drunk.rs": "7719ac593fb952714b6bbc4b433fbaf6e3a3e4fd0d664d55f2581c9777d900bf"
+    "crates/benilla-app/src/ui_chat/input/drunk.rs": "7719ac593fb952714b6bbc4b433fbaf6e3a3e4fd0d664d55f2581c9777d900bf",
+    "crates/benilla-app/src/ui_chat/logging.rs": "f0181fd592217cad0a6482622baf8e524b60338dcfec3fe9868d93a7f86d8671",
+    "crates/benilla-app/src/ui_chat/frames.rs": "970a6d407ad4e51dc4f7baf0bed1ffdd9b3420570ec00e80c3bcbcecdb4d88a4",
+    "crates/benilla-app/src/ui_chat/combat.rs": "f69140a1e3ae04490439ef7ec5c985ce20e544ec39f56dcf4e0bdd60803c4d26",
+    "crates/benilla-app/src/ui_chat/combat/families.rs": "c447448c8e9c516ab6780047c22fff116ba10b71a44e5e7a13f1bac4a38bf624",
+    "crates/benilla-app/src/ui_chat/combat/outcome.rs": "1271f7b0f8bfb78ae6164c669ff5c2bfe4d1755fc8267390d303b7598ff42cd6",
+    "crates/benilla-app/src/combat_log/chat.rs": "caefac8c7f8bca66caa8aa8f12c246651b4325785f3c47543242e82d79e4ae48",
+    "crates/benilla-app/src/combat_log/chat/spell.rs": "0462cebe0c21800381ee092c9a65c3e084f411995f1041ccb33ef10f7c9573b5"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/chat/emote.rs": "159211d1a0e0518dc2840752228e1742db7c63299160ad778134756eed0571c4",
-    "crates/menilla-app/src/client/chat.rs": "59b681db4dee5841e4dfba4af9d5d5ab112371adb70832a74d2574a71ffea7f4",
+    "crates/menilla-app/src/client/chat.rs": "bf64b8b71a13c85a033f8c189c45aa011136a324d2dfdee72649b8972da56875",
     "crates/menilla-app/src/client/chat/channels.rs": "337897c11bdb16df295156b8a13a5641d3c513190cd944d883e67fbf144169d6",
     "crates/menilla-app/src/client/chat/feed.rs": "e0901831253e4d06b3109d335cbb9ad8cbdc984400ac3dccddf5e6b1c673c641",
     "crates/menilla-app/src/client/chat_bubbles.rs": "859ee24f54d7509809e41a7b81929849db051de5a9a4716d90ba275dfcc4089f",
-    "crates/menilla-app/src/client/chat/away.rs": "d98a81d9c411dd8a6fe8ab319b56784add566074fb3666c64c61b9897ffef086",
+    "crates/menilla-app/src/client/chat/away.rs": "10c16ddf8f92a44f6bb65072ed4902d2e27f7176098714757e21a95bfb218f92",
     "crates/menilla-app/src/client/chat/broadcast.rs": "6a523bd10fd3d6f66ed739401c9f803454bd42ba9837084172bfd423ef817bff",
     "crates/menilla-app/src/client/chat/drunk.rs": "cef63ea264efbc84010a78713468905aba08d7cb7057863e53ba9fab98769fd6",
     "crates/menilla-app/src/client/chat_bubbles/filters.rs": "fb492981c6aca105a3ae81c9452e87988535663a4b9c0561f952abda5b8d1b0d",
-    "crates/menilla-app/src/client/chat_idle.rs": "e560dd14e4aef9ce6dc5f3ecc1fff3a0885ea6eb3e820deab456912bac84ea1e"
+    "crates/menilla-app/src/client/chat_idle.rs": "17c8ece275b6e6c6227cd2a962655f37abffa7355564e3f9680ccef5e478c688",
+    "crates/menilla-app/src/client/chat/logging.rs": "bf54cc6053881af8aaac6f327f814013ffc998efdcac0e407cb6917a6e3b6811",
+    "crates/menilla-app/src/client/chat/combat_events.rs": "064f463972b888bedd77f96d619513c8fd7315885e3488f1f9a33aca79aec8cf"
   },
   "cause": "Native world startup omitted settings::restore_chat_looks between VARIABLES_LOADED and arm_player_login. The source loader fires UPDATE_CHAT_WINDOWS then the entire UPDATE_CHAT_COLOR registry burst even on a settled missing file; without it stock FloatingChatFrame initialization never replaces its XML background state.",
   "behavior": [
@@ -56,11 +65,13 @@
     "Echo AFK and DND inside their call before the packet. AFK uses a mirror seeded on arrival and reconciled only by AFK, DND or GM flag changes. DND reads the active descriptor. Other eligible chat sends and movement commands share ClearAFK and honor autoClearAFK.",
     "Route server AFK and DND replies through named, sender-filtered stock chat events. DND keeps the source target-token, slur and escape processing of the ordinary send path.",
     "Stock chat aliases and DoEmote use the installed Emotes tables for target, posture and movement rules. Server text echoes compose localized CHAT_MSG_TEXT_EMOTE arguments after name resolution and the social ignore gate. SMSG_EMOTE sends the independent actor request.",
-    "Raw input drives the process idle clock. After five minutes request the permitted posture and default AFK. After thirty minutes use the stock logout owner and its pending/cancel gate."
+    "Raw input drives the process idle clock. After five minutes request the permitted posture and default AFK. After thirty minutes use the stock logout owner and its pending/cancel gate.",
+    "LoggingChat and LoggingCombat synchronously open append-only files under the selected writable profile. The localized chat router tees once per received line, keeping the source local-time prefix, toggle and session lifetimes.",
+    "Melee and direct spell results select the original combat chat matrix, localized GlobalStrings template and outcome trailers. The Lua event and the file use the same sentence; target-self combat text follows the event."
   ],
   "remaining_boundaries": [
     "Configured state_home starts section 7 pending. The source AccountData owner reconciles server digests and downloads. A server that sends none leaves it pending; it cannot cause an overwrite.",
-    "Chat and combat log file writers remain outside this node."
+    "Periodic aura ticks, projectile misses at impact, and other combat-log packet and field families remain outside this node."
   ],
   "validation": {
     "installed_emote_selector": "installed_chat_emotes_use_stock_aliases_and_resolve_authoritative_lines",
@@ -93,7 +104,11 @@
         "installed_afk_movement"
       ],
       "scope": "Installed zh-CN FrameXML/DBC and MemoryNet, with chat consumption, packet ordering, authoritative descriptors, synchronous keys, and controllable idle-clock boundaries."
-    }
+    },
+    "installed_logging_selectors": [
+      "installed_chat_log_slash_toggle_appends_localized_lines_and_closes_on_logout",
+      "installed_combat_log_writes_the_same_localized_lines_as_the_stock_events"
+    ]
   },
   "account_data_owner": "ACCOUNT-DATA-PROVENANCE.json records the actual section-7 MD5/check/download owner and guarded native FileStore. Configured state no longer relies on a permanently unbound Pending placeholder; the session must feed every packet in order and run owed readers at its stamp."
 }

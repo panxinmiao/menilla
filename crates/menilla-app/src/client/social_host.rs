@@ -52,14 +52,14 @@ impl ChatLine {
         Self { key, name: None }
     }
 
-    fn show(self, script: &mut UiScript) {
+    fn show(self, script: &mut UiScript, shared: &std::cell::RefCell<SharedState>) {
         let mut text = script.global_text(self.key);
         if let Some(name) = self.name {
             let args = [benilla_ui::strings::Arg::S(&name); 2];
             text = benilla_ui::strings::fill(&text, &args[..name_pushes(self.key)]);
         }
         if !text.is_empty() {
-            super::chat::system_line(script, text);
+            super::chat::system_line(script, shared, text);
         }
     }
 }
@@ -807,7 +807,7 @@ impl ClientHost {
         match heard {
             Heard::Event(ListEvent::Friends) => script.fire_event("FRIENDLIST_UPDATE", Vec::new()),
             Heard::Event(ListEvent::Ignores) => script.fire_event("IGNORELIST_UPDATE", Vec::new()),
-            Heard::Line(line) => line.show(script),
+            Heard::Line(line) => line.show(script, &self.shared),
             Heard::Who { raw, wire } => {
                 if feed::answer_goes_to_the_frame(script.who_to_ui(), raw) {
                     script.fire_event("WHO_LIST_UPDATE", Vec::new());
@@ -816,7 +816,7 @@ impl ClientHost {
                         script.lua().globals().get::<String>(key).ok()
                     });
                     for line in printed {
-                        super::chat::system_line(script, line);
+                        super::chat::system_line(script, &self.shared, line);
                         script.signal_point(self);
                     }
                 }

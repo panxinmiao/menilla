@@ -450,7 +450,7 @@ impl ClientHost {
     fn duel_line(&mut self, script: &mut UiScript, key: &str, args: &[Arg<'_>]) {
         let text = fill(&script.global_text(key), args);
         if !text.is_empty() {
-            super::chat::system_line(script, text);
+            super::chat::system_line(script, &self.shared, text);
             script.signal_point(self);
         }
     }

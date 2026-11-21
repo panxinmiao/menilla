@@ -430,6 +430,7 @@ impl NativeSession {
                 channels: catalogs.chat_channels.clone(),
                 ..Default::default()
             },
+            chat_logs: chat::LogFiles::new(store.clone()),
             name_guilds: Default::default(),
             guild: Default::default(),
             petitions: Default::default(),
@@ -1298,6 +1299,7 @@ impl NativeSession {
             if let Err(error) = chat::save(&self.shared, &self.chat_reader, &mut ui.script, true) {
                 output.errors.push(format!("save chat settings: {error:#}"));
             }
+            self.shared.borrow_mut().chat_logs.record_shown_lines(&mut ui.script);
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
             if let Err(error) = self.store.write_saved_variables(&ui.script) {
                 output.errors.push(error.to_string());
@@ -1324,6 +1326,7 @@ impl NativeSession {
             }
         }
         self.chat_feed = Default::default();
+        self.shared.borrow_mut().chat_logs.close_all();
         let channels = self.catalogs.chat_channels.clone();
         self.shared.borrow_mut().chat_channels = chat::ChannelState {
             channels,
@@ -2922,6 +2925,7 @@ impl NativeSession {
                 ui.tick_paced(ui_frame.delta);
             }
             self.ui_clock.borrow_mut().finish_tick(&ui.script);
+            self.shared.borrow_mut().chat_logs.record_shown_lines(&mut ui.script);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 output.diagnostic_pump_timings[3] = tick_started.elapsed();

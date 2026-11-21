@@ -67,6 +67,7 @@ pub(super) struct SharedState {
     pub(super) afk: bool,
     pub(super) chat_filters: Rc<super::chat_bubbles::filters::Filters>,
     pub chat_channels: super::chat::ChannelState,
+    pub(super) chat_logs: super::chat::LogFiles,
     pub(super) name_guilds: super::query_cache::QueryCache<u32, benilla_protocol::messages::GuildQueryResponse>,
     pub(super) guild: super::guild_host::Guild,
     pub(super) petitions: super::guild_host::petition::Petitions,
@@ -237,7 +238,7 @@ pub(super) fn display_line(
         MsgKind::Info => "UI_INFO_MESSAGE",
         MsgKind::Error => "UI_ERROR_MESSAGE",
         MsgKind::Chat => {
-            super::chat::system_line(script, text);
+            super::chat::system_line(script, shared, text);
             return;
         }
     };
@@ -588,6 +589,10 @@ impl CallHost for ClientHost {
         }
         if let ScriptCall::Channel(command) = &call {
             self.channel_here(script, command.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Logging { combat } = &call {
+            self.logging_here(script, *combat);
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::DoEmote(request) = &call {

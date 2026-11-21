@@ -559,7 +559,7 @@ impl ClientHost {
         match record.map_or(MsgKind::Error, |r| r.kind) {
             MsgKind::Error => script.fire_event("UI_ERROR_MESSAGE", vec![ScriptValue::Str(text)]),
             MsgKind::Info => script.fire_event("UI_INFO_MESSAGE", vec![ScriptValue::Str(text)]),
-            MsgKind::Chat => super::chat::system_line(script, text),
+            MsgKind::Chat => super::chat::system_line(script, &self.shared, text),
         }
         script.signal_point(self);
     }

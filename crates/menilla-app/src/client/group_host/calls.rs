@@ -161,7 +161,7 @@ impl ClientHost {
             PartyRequest::RequestRaidInfo => ClientCommand::RequestRaidInfo,
             PartyRequest::SystemLine(text) => {
                 drop(state);
-                chat::system_line(script, text);
+                chat::system_line(script, &self.shared, text);
                 return;
             }
         };
