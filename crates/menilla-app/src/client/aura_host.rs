@@ -1,11 +1,22 @@
 //! Actual aura live getters and the synchronous native CancelAura continuation.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
-    ClientHost, HostAction,
     auras::{AuraCancel, AuraClock, AuraLive, AuraViews, CancelEffect, CancelGate},
+    inventory::records::{aura_desc_parts, tooltip_text, TokenCaster},
     selection::host::{self as selection_vm, Signalled},
+    spell_facts::ActualFacts,
+    spells::{self, SpellLevel},
+    ClientHost, HostAction,
 };
-use benilla_ui::script::{AuraCall, AuraListRead, ScriptCall, UiScript, live::LiveAsk};
+use benilla_formats::SpellDisplay;
+use benilla_protocol::ObjectFields;
+use benilla_ui::script::{
+    live::LiveAsk, AuraCall, AuraKey, AuraListRead, AuraTooltipView, AuraViewQuery, ScriptCall,
+    UiScript,
+};
+
+#[cfg(test)]
+mod tests;
 
 /// Typed tails for actual engine owners. EndPrecast's logical word has already
 /// been written; PrecastTail still owes its source loot-close tail. Stop kits
@@ -76,8 +87,56 @@ impl ClientHost {
         self.with_aura_live(|live| live.read(guid, read))
     }
     pub(super) fn aura_read_live(&mut self, ask: &mut LiveAsk<'_>) -> bool {
-        self.with_aura_live(|live| live.answer_live(ask))
+        ask.answer(|q: &AuraViewQuery| self.aura_tooltip(q.0))
+            || self.with_aura_live(|live| live.answer_live(ask))
     }
+
+    /// Pinned Benilla ui_tooltip/spell_view.rs: build during the Lua setter
+    /// from the selected aura's fields, using the active player for caster reads.
+    fn aura_tooltip(&self, key: AuraKey) -> Option<AuraTooltipView> {
+        let spells = self.catalogs.spells.as_ref()?;
+        let display = spells.catalog.get(key.spell_id)?;
+        let shared = self.shared.borrow();
+        let player = shared
+            .objects
+            .active_player()
+            .and_then(|guid| shared.objects.object(guid))
+            .map(|obj| &obj.fields);
+        let facts = ActualFacts::from_state(&shared);
+        let mods = &shared.spell_state.modifiers;
+        let level = |d: &SpellDisplay| facts.level(&self.catalogs, d);
+        let cost = |d: &SpellDisplay| {
+            player.map_or(-1, |fields| {
+                spells::power::power_cost_at(d, fields, SpellLevel::Player(&level), mods)
+            })
+        };
+        let per_second =
+            |d: &SpellDisplay| spells::power::per_second_cost(d, SpellLevel::Player(&level));
+        let home_area = shared
+            .inventory
+            .home_bind
+            .and_then(|area| self.catalogs.inventory.areas.as_ref()?.resolve(area as i32));
+        let description = aura_desc_parts(
+            spells,
+            key,
+            TokenCaster {
+                level: &level,
+                power_cost: &cost,
+                power_per_second: &per_second,
+            },
+            home_area,
+            &|| player.and_then(ObjectFields::unit_gender).unwrap_or(0),
+            mods,
+        )
+        .map(tooltip_text)
+        .unwrap_or_default();
+        Some(AuraTooltipView {
+            name: display.name.clone(),
+            dispel_type: spells.catalog.dispel_label(display).map(str::to_owned),
+            description,
+        })
+    }
+
     pub(super) fn aura_effect_book(&mut self, effect: CancelEffect) -> Option<AuraHostAction> {
         let mut shared = self.shared.borrow_mut();
         let action = match effect {

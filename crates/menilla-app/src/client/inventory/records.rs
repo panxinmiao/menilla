@@ -1,7 +1,8 @@
 //! Pinned631 item template/tooltip view and keyed spell text projection.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use benilla_formats::{ExpandAt, TokenPart};
 use benilla_protocol::ItemInfo;
-use benilla_ui::script::{KeyedArg, TextPart, TooltipText, UseFork};
+use benilla_ui::script::{AuraKey, KeyedArg, TextPart, TooltipText, UseFork};
 /// What the `$`-tokens read of the caster, the active player for an item's lines (the expander's
 /// pet argument is 0, `0x52da24`): its level for a spell, the per-level terms' level
 /// (`TokenContext::level`), and the cost `$c` and the per-second cost `$p` print.
@@ -61,10 +62,71 @@ pub(crate) fn spell_desc_parts(
     home_area: Option<&str>,
     gender: &dyn Fn() -> u8,
     mods: Option<&super::super::spells::SpellModifiers>,
-) -> Option<Vec<benilla_formats::TokenPart>> {
-    let sp = spells?;
+) -> Option<Vec<TokenPart>> {
+    description_parts(
+        spells?,
+        Description::Spell(id),
+        caster,
+        home_area,
+        gender,
+        mods,
+    )
+}
+
+/// AuraDescription expands at the packet's level and count, with effect and
+/// duration modifiers disabled. Other token reads still use the active caster.
+pub(crate) fn aura_desc_parts(
+    spells: &super::super::actions::Spells,
+    key: AuraKey,
+    caster: TokenCaster,
+    home_area: Option<&str>,
+    gender: &dyn Fn() -> u8,
+    mods: &super::super::spells::SpellModifiers,
+) -> Option<Vec<TokenPart>> {
+    description_parts(
+        spells,
+        Description::Aura(key),
+        caster,
+        home_area,
+        gender,
+        Some(mods),
+    )
+}
+
+#[derive(Clone, Copy)]
+enum Description {
+    Spell(u32),
+    Aura(AuraKey),
+}
+
+fn description_parts(
+    sp: &super::super::actions::Spells,
+    kind: Description,
+    caster: TokenCaster,
+    home_area: Option<&str>,
+    gender: &dyn Fn() -> u8,
+    mods: Option<&super::super::spells::SpellModifiers>,
+) -> Option<Vec<TokenPart>> {
+    let id = match kind {
+        Description::Spell(id) => id,
+        Description::Aura(key) => key.spell_id,
+    };
     let d = sp.catalog.get(id)?;
-    let desc = d.description.as_deref().filter(|t| !t.is_empty())?;
+    let (text, at) = match kind {
+        Description::Spell(_) => (d.description.as_deref(), ExpandAt::default()),
+        Description::Aura(key) => (
+            d.aura_description.as_deref(),
+            ExpandAt {
+                level: u32::from(key.level),
+                stack: if d.stack_amount > 1 {
+                    u32::from(key.stack)
+                } else {
+                    1
+                },
+            },
+        ),
+    };
+    let text = text.filter(|s| !s.is_empty())?;
     let ctx = benilla_formats::TokenContext {
         durations: &sp.durations,
         radii: &sp.radii,
@@ -74,19 +136,14 @@ pub(crate) fn spell_desc_parts(
         mods: mods.map(|m| m as &dyn benilla_formats::SpellMods),
         power_cost: caster.power_cost,
         power_per_second: caster.power_per_second,
-        unmodified_points: false,
+        unmodified_points: matches!(kind, Description::Aura(_)),
         gender,
         home_area: &|| home_area,
         // Never read: the parts leave each template to the read where the line shows.
         global: &|_| None,
         printf: &token_printf,
     };
-    Some(benilla_formats::substitute_parts(
-        desc,
-        d,
-        &ctx,
-        benilla_formats::ExpandAt::default(),
-    ))
+    Some(benilla_formats::substitute_parts(text, d, &ctx, at))
 }
 
 /// The active player's `UNIT_FIELD_BYTES_0` byte 2, which `$g`/`$G` branch on (`0x508214`) and
