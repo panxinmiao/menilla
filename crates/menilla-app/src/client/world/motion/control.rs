@@ -463,6 +463,37 @@ impl SelfController {
     pub fn stand_state(&self, descriptor: u8) -> u8 {
         self.stand_pending.unwrap_or(descriptor)
     }
+    /// Change standing posture during a synchronous stock UI call.
+    pub(crate) fn emote_posture(
+        &mut self,
+        fields: &benilla_protocol::ObjectFields,
+        move_flags: u32,
+        precast: bool,
+        state: u8,
+        sender: &Sender<ClientCommand>,
+    ) -> bool {
+        const ON_TAXI: u32 = 0x10_0000;
+        if fields.unit_mount_display_id() != 0
+            || fields.unit_flags() & ON_TAXI != 0
+            || fields.unit_is_dead()
+            || fields.unit_dynflag_dead()
+            || fields.unit_channel_spell() != 0
+            || precast
+            || (state != 0 && move_flags & (f::ANY_MOVE | f::SWIMMING) != 0)
+            || (state == 3 && move_flags & (f::TURN_LEFT | f::TURN_RIGHT) != 0)
+        {
+            return false;
+        }
+        let _ = sender.send(ClientCommand::StandStateChange {
+            state: u32::from(state),
+        });
+        if self.stand_state(fields.unit_stand_state()) == state {
+            return false;
+        }
+        self.stand_pending = Some(state);
+        state != 0
+    }
+
     /// The idle timer uses the active player even when a different body is controlled.
     /// A sit goes through the same pending posture word as a movement stand-up.
     pub(crate) fn sit_after_idle(

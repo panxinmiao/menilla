@@ -527,7 +527,7 @@ impl WorldHost for Presentation<'_> {
                 } => owner(*guid).map(|owner| C::TextEmote {
                     owner,
                     text_id: *text_emote,
-                    ignored: None,
+                    ignored: ui.as_ref().map(|ui| ui.host.text_emote_ignored(*guid)),
                 }),
                 _ => None,
             };

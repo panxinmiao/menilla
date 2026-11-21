@@ -2,8 +2,12 @@
   "repository": "https://github.com/samwhosung/benilla",
   "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Native stock chat channels, ordered packet delivery, defense broadcasts, AFK/DND and idle behavior, with guarded section-7 persistence.",
+  "scope": "Native stock chat channels, ordered packet delivery, defense broadcasts, AFK/DND, idle behavior and structured emotes, with guarded section-7 persistence.",
   "source_sha256_lf": {
+    "crates/benilla-app/src/creature_anim/emote_anim.rs": "eaea328d5b18d224112f2298c48605e3d27a1245c30e19fcbba0dec9a84da4a6",
+    "crates/benilla-app/src/player/posture.rs": "99aa5fb8b47b008739ba9a8aa6ed8d2af5dda102f922f51185fc654cb5ba741c",
+    "crates/benilla-app/src/ui_chat/input/mod.rs": "3120be8122b0b3c6685987fd4ddb146e15bf67c0c1aefcfbe26430bd890478e2",
+    "crates/benilla-app/src/ui_chat/input/emote.rs": "a46a19ad68295eb1121717a95e8d987007f8e20a05022b31389746b4fcb4b350",
     "crates/benilla-app/src/ui_chat/settings.rs": "eba323f2c5edf379c851f31b007ca63891e966c8c719fb1591d450da4b2c8e5b",
     "crates/benilla-app/src/ui_chat/edit.rs": "4bb287b4c719e2fc2456863bb642f410f75c55a706b3868349cc60992ba6d0f8",
     "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2",
@@ -26,9 +30,10 @@
     "crates/benilla-app/src/ui_chat/input/drunk.rs": "7719ac593fb952714b6bbc4b433fbaf6e3a3e4fd0d664d55f2581c9777d900bf"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/chat.rs": "ada9168be6209c14e2de19c732429dc686764a9424009984be889737196e9dd0",
+    "crates/menilla-app/src/client/chat/emote.rs": "159211d1a0e0518dc2840752228e1742db7c63299160ad778134756eed0571c4",
+    "crates/menilla-app/src/client/chat.rs": "59b681db4dee5841e4dfba4af9d5d5ab112371adb70832a74d2574a71ffea7f4",
     "crates/menilla-app/src/client/chat/channels.rs": "337897c11bdb16df295156b8a13a5641d3c513190cd944d883e67fbf144169d6",
-    "crates/menilla-app/src/client/chat/feed.rs": "d043a594c773de4257e4aff1264c7b968e7935a5d51ccaafaf36c0136c3153ce",
+    "crates/menilla-app/src/client/chat/feed.rs": "e0901831253e4d06b3109d335cbb9ad8cbdc984400ac3dccddf5e6b1c673c641",
     "crates/menilla-app/src/client/chat_bubbles.rs": "859ee24f54d7509809e41a7b81929849db051de5a9a4716d90ba275dfcc4089f",
     "crates/menilla-app/src/client/chat/away.rs": "d98a81d9c411dd8a6fe8ab319b56784add566074fb3666c64c61b9897ffef086",
     "crates/menilla-app/src/client/chat/broadcast.rs": "6a523bd10fd3d6f66ed739401c9f803454bd42ba9837084172bfd423ef817bff",
@@ -50,13 +55,15 @@
     "At receipt, route localized area-attack and wire defense text to confirmed DEFENSE channels. Filter local defense by the player's zone and the subject area's parent. The display latch retains the selected channels and the chat sender ABI.",
     "Echo AFK and DND inside their call before the packet. AFK uses a mirror seeded on arrival and reconciled only by AFK, DND or GM flag changes. DND reads the active descriptor. Other eligible chat sends and movement commands share ClearAFK and honor autoClearAFK.",
     "Route server AFK and DND replies through named, sender-filtered stock chat events. DND keeps the source target-token, slur and escape processing of the ordinary send path.",
+    "Stock chat aliases and DoEmote use the installed Emotes tables for target, posture and movement rules. Server text echoes compose localized CHAT_MSG_TEXT_EMOTE arguments after name resolution and the social ignore gate. SMSG_EMOTE sends the independent actor request.",
     "Raw input drives the process idle clock. After five minutes request the permitted posture and default AFK. After thirty minutes use the stock logout owner and its pending/cancel gate."
   ],
   "remaining_boundaries": [
     "Configured state_home starts section 7 pending. The source AccountData owner reconciles server digests and downloads. A server that sends none leaves it pending; it cannot cause an overwrite.",
-    "Source text-emote gestures still require their dedicated owner."
+    "Chat and combat log file writers remain outside this node."
   ],
   "validation": {
+    "installed_emote_selector": "installed_chat_emotes_use_stock_aliases_and_resolve_authoritative_lines",
     "cpu_selector": "client::chat::tests",
     "cases": 3,
     "contracts": [

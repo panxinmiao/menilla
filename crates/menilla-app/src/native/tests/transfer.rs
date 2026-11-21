@@ -862,6 +862,8 @@ mod inspect;
 mod tabard;
 #[path = "stable.rs"]
 mod stable;
+#[path = "world_map.rs"]
+mod world_map;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_entry_session;

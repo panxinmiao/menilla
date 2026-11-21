@@ -6,14 +6,15 @@ use benilla_protocol::{
 };
 use benilla_ui::script::{
     live::LiveAsk, CharacterPoints, LiveReader, ScriptCall, SkillCall, SkillEntry, SkillLinesNow,
-    SkillSlotWords, SkillWords, SkillsState, TalentAt, TalentCall, TalentCount, TalentPrereqView,
-    TalentReq, TalentTabView, TalentTabs, TalentView, UiScript,
+    SkillSlotWords, SkillWords, SkillsState, SpellViewQuery, TalentAt, TalentCall, TalentCount,
+    TalentPrereqView, TalentReq, TalentTabView, TalentTabs, TalentView, UiScript,
 };
 use menilla_session::ClientCommand;
 
 use super::{ClientCatalogs, ClientHost, SharedState};
 
 mod field;
+mod spell_tooltip;
 #[cfg(test)]
 mod tests;
 
@@ -129,6 +130,9 @@ impl ClientHost {
                 points(fields),
             )))
         }) || ask.answer(|_: &CharacterPoints| Some(points(fields)))
+            || ask.answer(|q: &SpellViewQuery| {
+                spell_tooltip::view(q, &shared, &self.catalogs, fields)
+            })
             || ask.answer(|_: &SkillLinesNow| {
                 let fields = fields?;
                 let catalog = self.catalogs.skill_lines.as_ref()?;

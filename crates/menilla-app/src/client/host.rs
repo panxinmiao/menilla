@@ -590,6 +590,10 @@ impl CallHost for ClientHost {
             self.channel_here(script, command.clone());
             return Some(Box::new(|_| {}));
         }
+        if let ScriptCall::DoEmote(request) = &call {
+            self.emote_here(script, request);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::SendChat(send) = &call {
             if self.send_chat_here(script, send.clone()) {
                 return Some(Box::new(|_| {}));

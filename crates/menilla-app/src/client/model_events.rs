@@ -82,8 +82,7 @@ impl NativeSession {
             .and_then(|visual| visual.strike_sound)
     }
     /// Race/sex follows the visible display's override before descriptor values.
-    /// The connected Social ignore owner is still absent; callers must not claim
-    /// full received-text-emote parity until that gate is supplied.
+    /// The packet receiver checks the social ignore list before reaching this resolver.
     pub(crate) fn model_text_emote_kit(
         &self,
         world: &WorldView,

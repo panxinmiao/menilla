@@ -465,6 +465,21 @@ impl CombatPresentation {
         });
         self.entities.retain(|_, entity| alive.contains(entity));
     }
+    pub(crate) fn emote_request(
+        &mut self,
+        objects: &ObjectWorld,
+        guid: u64,
+        anim_id: u16,
+        via_player: bool,
+    ) {
+        if let Some(unit) = self.unit(objects, guid) {
+            unit.requests.push(Request::Emote {
+                anim_id,
+                via_player,
+            });
+        }
+    }
+
     pub(crate) fn melee_request(
         &mut self,
         objects: &ObjectWorld,

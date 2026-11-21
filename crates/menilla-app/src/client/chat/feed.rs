@@ -49,6 +49,11 @@ impl ChatEvent {
 
 pub(super) enum Packet {
     Message(ChatMessage),
+    TextEmote {
+        guid: u64,
+        text_id: u32,
+        target_name: String,
+    },
     DefenseLine { text: String, channel: String },
     Notice {
         byte: u8,
@@ -67,12 +72,12 @@ impl Packet {
     fn needs_display(&self) -> bool {
         match self {
             Self::Message(message) => !message.is_addon(),
-            Self::DefenseLine { .. } => true,
+            Self::DefenseLine { .. } | Self::TextEmote { .. } => true,
             _ => false,
         }
     }
 
-    fn name_guids(&self) -> [u64; 2] {
+    fn name_guids(&self, me: u64) -> [u64; 2] {
         match self {
             Self::Message(message) => {
                 let sender = if message.is_addon()
@@ -97,6 +102,8 @@ impl Packet {
                 _ => [0, 0],
             },
             Self::Roll { guid, .. } => [*guid, 0],
+            Self::TextEmote { guid, .. } if *guid == me => [*guid, 0],
+            Self::TextEmote { guid, .. } => [*guid, me],
             Self::DefenseLine { .. } => [0, 0],
         }
     }
@@ -128,7 +135,13 @@ impl Feed {
         catalogs: &ClientCatalogs,
         display: bool,
     ) -> Option<Held> {
-        let mut waiting = packet.name_guids();
+        // Named text emotes received under a covering screen never reappear.
+        if let Packet::TextEmote { guid, .. } = &packet {
+            if !display && shared.names.resolve_player(*guid, Ask::Read).is_some() {
+                return None;
+            }
+        }
+        let mut waiting = packet.name_guids(shared.objects.self_guid().unwrap_or(0));
         if waiting[1] != 0
             && matches!(packet, Packet::Message(_))
             && macro_subject(shared, catalogs, waiting[1]).is_some()
@@ -174,6 +187,12 @@ impl Feed {
             }
             let macro_wait = line.waiting[1] != 0 && matches!(line.packet, Packet::Message(_));
             let expired = !macro_wait && frame.wrapping_sub(line.deadline) < u32::MAX / 2;
+            if !display
+                && matches!(line.packet, Packet::TextEmote { .. })
+                && (line.waiting[0] == 0 || expired)
+            {
+                continue;
+            }
             if (line.waiting == [0, 0] || expired) && (display || !line.packet.needs_display()) {
                 ready.push(line);
             } else {

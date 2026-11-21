@@ -22,6 +22,9 @@ mod away;
 mod away_tests;
 mod channels;
 mod drunk;
+mod emote;
+#[cfg(test)]
+mod emote_tests;
 mod feed;
 
 use channels::zone_bit;
@@ -1365,6 +1368,29 @@ impl NativeSession {
                 }
                 Packet::Message(message)
             }
+            SessionEvent::Emote { guid, emote_id } => {
+                emote::receive_animation(
+                    self.catalogs.emote_sounds.as_ref(),
+                    &mut self.shared.borrow_mut(),
+                    *guid,
+                    *emote_id,
+                );
+                return true;
+            }
+            SessionEvent::TextEmote {
+                guid,
+                text_emote,
+                target_name,
+            } => {
+                if self.shared.borrow().is_ignored_player(*guid) {
+                    return true;
+                }
+                Packet::TextEmote {
+                    guid: *guid,
+                    text_id: *text_emote,
+                    target_name: target_name.clone(),
+                }
+            }
             SessionEvent::ChannelNotify {
                 notice,
                 channel,
@@ -1473,6 +1499,18 @@ impl NativeSession {
     fn fire_chat_packet(&mut self, line: feed::Held) {
         match line.packet {
             Packet::Message(message) => self.fire_chat_message(message),
+            Packet::TextEmote {
+                guid,
+                text_id,
+                target_name,
+            } => {
+                let event = self.catalogs.emote_texts.as_ref().and_then(|catalog| {
+                    emote::chat_event(catalog, &self.shared.borrow(), guid, text_id, &target_name)
+                });
+                if let Some(event) = event {
+                    self.fire_chat_lines(vec![event]);
+                }
+            }
             Packet::DefenseLine { text, channel } => {
                 let mut event = ChatEvent {
                     name: "CHAT_MSG_CHANNEL",

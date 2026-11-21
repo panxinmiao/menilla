@@ -142,3 +142,74 @@ fn installed_talent_ranks_and_skills_change_only_after_server_updates() {
         ),
     );
 }
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock talent hover against live DBC facts"]
+fn installed_talent_hover_renders_current_and_next_rank_on_first_enter() {
+    const IMPROVED_FIREBALL: u32 = 11_069;
+    let (mut s, h, mut t) = setup();
+    s.set_interface_covered(false);
+    let talent_catalog = s.catalogs.talents.as_ref().unwrap();
+    let (tab, index) = talent_catalog
+        .tabs_for_class(1, 8)
+        .iter()
+        .enumerate()
+        .find_map(|(tab, row)| {
+            talent_catalog
+                .talents_in_tab(row.id)
+                .iter()
+                .position(|talent| talent.ranks[0] == IMPROVED_FIREBALL)
+                .map(|index| (tab + 1, index + 1))
+        })
+        .expect("installed Improved Fireball talent");
+    send(
+        &h,
+        SessionEvent::SpellLearned {
+            spell_id: IMPROVED_FIREBALL,
+        },
+    );
+    send(&h, values(ME, &[(TALENT_POINTS, 1)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+
+    lua::<()>(
+        &mut s,
+        &format!(
+            "ToggleTalentFrame(); assert(TalentFrame:IsVisible()); TalentFrameTab{tab}:Click()"
+        ),
+    );
+    pump(&mut s, &mut t);
+    let name = format!("TalentFrameTalent{index}");
+    let ui = s.world_ui.as_mut().unwrap();
+    ui.script.hosted(&mut ui.host, |script| {
+        script.resolve();
+        let (x, y): (f32, f32) = script.eval(&format!(
+            "assert({name}:IsVisible()); local x,y={name}:GetCenter(); local z={name}:GetEffectiveScale(); return x*z,y*z"
+        )).unwrap();
+        assert_eq!(script.hit_test_name(x, y).as_deref(), Some(name.as_str()));
+        script.mouse_move(x, y);
+    });
+    assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
+    lua::<()>(
+        &mut s,
+        &format!(
+            r#"
+        local name=GetTalentInfo({tab},{index})
+        assert(GameTooltip:IsShown())
+        assert(GameTooltipTextLeft1:GetText()==name)
+        assert(GameTooltipTextLeft2:GetText()==string.format(TOOLTIP_TALENT_RANK,1,5))
+        local current,next
+        for i=3,GameTooltip:NumLines() do
+            local line=getglobal('GameTooltipTextLeft'..i):GetText()
+            if line==TOOLTIP_TALENT_NEXT_RANK then
+                next=getglobal('GameTooltipTextLeft'..(i+1)):GetText()
+                break
+            elseif line and string.find(line,'0.1',1,true) then
+                current=line
+            end
+        end
+        assert(current and string.find(next or '','0.2',1,true),tostring(current)..' / '..tostring(next))
+    "#
+        ),
+    );
+}
