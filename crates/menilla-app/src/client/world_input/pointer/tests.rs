@@ -4,13 +4,11 @@ use benilla_protocol::{ObjectFields, SessionEvent, messages::ObjectType};
 use menilla_world::runtime::source_picking::PickHit;
 use std::path::PathBuf;
 
-/// Actual stock world VM, born through the same committed Enter seam used by
-/// installed selection/casting fixtures. No Glue-only globals are added to it.
-pub(crate) fn source_world_session(
+/// A selected character and its queued connection, before a world host seats the map.
+pub(crate) fn source_entry_session(
     data: PathBuf,
     size: (u32, u32),
 ) -> (NativeSession, crate::client::tests::Harness) {
-    use std::time::Duration;
     let mut options = NativeSessionOptions::new(data, size);
     options.environment.capture = true;
     for notice in benilla_ui::script::GlueNotice::ALL {
@@ -39,6 +37,17 @@ pub(crate) fn source_world_session(
             addon_info: None,
         })
         .unwrap();
+    (session, harness)
+}
+
+/// Actual stock world VM, born through the same committed Enter seam used by
+/// installed selection/casting fixtures. No Glue-only globals are added to it.
+pub(crate) fn source_world_session(
+    data: PathBuf,
+    size: (u32, u32),
+) -> (NativeSession, crate::client::tests::Harness) {
+    use std::time::Duration;
+    let (mut session, harness) = source_entry_session(data, size);
     let connected = session.pump(Duration::from_millis(10), 0.01).unwrap();
     assert!(connected.errors.is_empty(), "{:?}", connected.errors);
     session.entry_cover_presented();

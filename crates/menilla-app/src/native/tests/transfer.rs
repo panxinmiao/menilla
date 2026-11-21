@@ -857,11 +857,12 @@ mod gnomeregan_pack;
 mod lethal_swing;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
-    use crate::client::world_input::pointer::tests::source_world_session;
+    use crate::client::world_input::pointer::tests::source_entry_session;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
 
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
-    let (session, harness) = source_world_session(data.clone(), (512, 384));
+    // Let the actual presenter consume entry and its first server position together.
+    let (session, harness) = source_entry_session(data.clone(), (512, 384));
     let display = session.catalogs.create.body_display(1, 0).unwrap();
     let options = Options {
         data: Some(data),
