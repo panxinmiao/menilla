@@ -425,6 +425,7 @@ impl WorldView {
     /// existing actor, driver and M2 into its real entity's teardown lifetime.
     pub fn retire_client_actor(&mut self, _engine: &mut Engine, guid: u64) -> bool {
         self.client_actors.errors.remove(&guid);
+        self.client_actors.guild_tabards.remove(&guid);
         let Some(mut actor) = self.client_actors.actors.remove(&guid) else {
             return false;
         };

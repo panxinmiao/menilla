@@ -346,7 +346,10 @@ impl<H: UiHost> StockUi<H> {
                 }
             }
             QuadContent::ModelPane { model, .. }
-                if owner == "CharacterModelFrame" || (owner == "InspectModelFrame" && model.is_none()) =>
+                if owner == "CharacterModelFrame"
+                    || (model.is_none()
+                        && (owner == "InspectModelFrame"
+                            || menilla_assets::ui::ServicePreview::for_frame(&owner).is_some())) =>
             {
                 let (texture, ready, reserved) = if owner == "CharacterModelFrame" {
                     self.character_rect = Some(egui::Rect::from_min_max(
@@ -358,6 +361,8 @@ impl<H: UiHost> StockUi<H> {
                         self.render.has_character_preview(),
                         self.character_reserved_fraction,
                     )
+                } else if let Some(pane) = menilla_assets::ui::ServicePreview::for_frame(&owner) {
+                    (pane.texture(), self.render.has_service_preview(pane), 0.0)
                 } else {
                     (
                         menilla_assets::ui::INSPECT_PREVIEW_TEXTURE,
@@ -366,7 +371,19 @@ impl<H: UiHost> StockUi<H> {
                     )
                 };
                 if ready {
-                    let mut preview = character_preview_rect(source_r, reserved);
+                    let (mut preview, uv) = if owner == "PetStableModel" {
+                        (source_r, FULL_UV)
+                    } else {
+                        (
+                            character_preview_rect(source_r, reserved),
+                            [
+                                [preview::CHARACTER_U_MIN, 0.],
+                                [preview::CHARACTER_U_MAX, 0.],
+                                [preview::CHARACTER_U_MAX, 1.],
+                                [preview::CHARACTER_U_MIN, 1.],
+                            ],
+                        )
+                    };
                     preview[0] *= stretch;
                     preview[2] *= stretch;
                     // Insert at the model's original position in the FrameXML
@@ -374,12 +391,7 @@ impl<H: UiHost> StockUi<H> {
                     // consequently remain above the live model.
                     self.quad(
                         preview,
-                        [
-                            [preview::CHARACTER_U_MIN, 0.],
-                            [preview::CHARACTER_U_MAX, 0.],
-                            [preview::CHARACTER_U_MAX, 1.],
-                            [preview::CHARACTER_U_MIN, 1.],
-                        ],
+                        uv,
                         [[1., 1., 1., q.alpha]; 4],
                         texture,
                         BlendMode::Blend,

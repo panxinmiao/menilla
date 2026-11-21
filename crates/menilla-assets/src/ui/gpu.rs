@@ -1,6 +1,6 @@
 //! Ordered quad backend for benilla-ui, adapted from benilla-app/ui_pass.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{Draw, TexturePixels};
+use super::{Draw, ServicePreview, TexturePixels};
 #[path = "gpu_font_atlas.rs"]
 mod font_atlas;
 #[path = "source_models_gpu.rs"]
@@ -49,6 +49,7 @@ pub(super) struct Gpu {
     premultiplied: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     character_group: Option<wgpu::BindGroup>,
     inspect_group: Option<wgpu::BindGroup>,
+    service_groups: [Option<wgpu::BindGroup>; ServicePreview::ALL.len()],
     glue_group: Option<wgpu::BindGroup>,
     movie_groups: HashMap<usize, wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
@@ -77,6 +78,8 @@ pub struct RenderData {
     character_preview_dirty: bool,
     inspect_preview: Option<wgpu::TextureView>,
     inspect_preview_dirty: bool,
+    service_previews: [Option<wgpu::TextureView>; ServicePreview::ALL.len()],
+    service_dirty: [bool; ServicePreview::ALL.len()],
     glue_scene: Option<wgpu::TextureView>,
     glue_scene_dirty: bool,
     movie_views: HashMap<usize, wgpu::TextureView>,
@@ -186,6 +189,16 @@ impl RenderData {
     }
     pub fn has_inspect_preview(&self) -> bool {
         self.inspect_preview.is_some()
+    }
+    pub fn set_service_preview(&mut self, pane: ServicePreview, view: Option<wgpu::TextureView>) {
+        let index = pane as usize;
+        if self.service_previews[index].is_some() || view.is_some() {
+            self.service_previews[index] = view;
+            self.service_dirty[index] = true;
+        }
+    }
+    pub fn has_service_preview(&self, pane: ServicePreview) -> bool {
+        self.service_previews[pane as usize].is_some()
     }
     pub fn submitted_frames(&self) -> u64 {
         self.submitted
@@ -535,6 +548,29 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 })
             });
             self.pass.inspect_preview_dirty = false;
+        }
+        for pane in ServicePreview::ALL {
+            let index = pane as usize;
+            let view = self.pass.service_previews[index].as_ref();
+            if self.pass.service_dirty[index] || (view.is_some() && gpu.service_groups[index].is_none()) {
+                gpu.service_groups[index] = view.map(|view| {
+                    ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                        label: Some("WoW NPC service model pane"),
+                        layout: &gpu.texture_layout,
+                        entries: &[
+                            wgpu::BindGroupEntry {
+                                binding: 0,
+                                resource: wgpu::BindingResource::TextureView(view),
+                            },
+                            wgpu::BindGroupEntry {
+                                binding: 1,
+                                resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+                            },
+                        ],
+                    })
+                });
+                self.pass.service_dirty[index] = false;
+            }
         }
         if self.pass.target_portrait_dirty
             || (self.pass.target_portrait.is_some() && gpu.target_group.is_none())
@@ -943,6 +979,11 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         continue;
                     };
                     group
+                } else if let Some(pane) = ServicePreview::from_texture(d.texture) {
+                    let Some(group) = gpu.service_groups[pane as usize].as_ref() else {
+                        continue;
+                    };
+                    group
                 } else if let Some(slot) = super::portraits::texture_slot(d.texture) {
                     let Some(group) = gpu.portrait_groups.get(slot).and_then(Option::as_ref) else {
                         continue;
@@ -1121,6 +1162,7 @@ impl Gpu {
             premultiplied: HashMap::new(),
             character_group: None,
             inspect_group: None,
+            service_groups: Default::default(),
             glue_group: None,
             movie_groups: HashMap::new(),
             target_group: None,

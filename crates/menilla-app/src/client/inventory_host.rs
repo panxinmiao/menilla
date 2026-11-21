@@ -42,7 +42,7 @@ fn bags<'a>(s: &'a SharedState, c: &'a ClientCatalogs) -> BagReads<'a> {
         rolls: rolls(s, c),
         spells: c.spells.as_ref(),
         names: &s.names,
-        petitions: None,
+        petitions: Some(&s.petitions),
         clock: s.ui_clock.borrow().reading(),
         classes: Some(&c.classes),
         sub_classes: c.item_sub_classes.as_ref(),
@@ -738,13 +738,7 @@ impl ClientHost {
         }
     }
     fn inventory_rebuild(&mut self, script: &mut UiScript) {
-        self.with_inventory_reads(script, |s| {
-            s.rebuild_trade_skill(&mut |_| {});
-            if s.rebuild_craft(&mut |_| {}) {
-                s.fire_event("CRAFT_UPDATE", vec![]);
-            }
-        });
-        script.signal_point(self);
+        self.rebuild_professions(script, true, true, false);
     }
     fn inventory_alerts(&mut self, script: &mut UiScript) {
         self.with_inventory_reads(script, UiScript::recompute_inventory_alerts);

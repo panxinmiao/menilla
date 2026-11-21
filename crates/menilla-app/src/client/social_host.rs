@@ -217,6 +217,10 @@ impl SocialState {
         guid != 0 && self.ignores.contains(&guid)
     }
 
+    pub(super) fn is_friend(&self, guid: u64) -> bool {
+        self.find(guid).is_some()
+    }
+
     /// Signal `event` with the lists as they stand, for the lane to fire in order.
     fn signal(&mut self, event: ListEvent) {
         self.step(Heard::Event(event));

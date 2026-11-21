@@ -40,10 +40,18 @@ pub(super) struct TrainerOpen {
     trainer_type: u32,
     greeting: String,
     known_key: Vec<bool>,
-    pet_book: Option<(u64, BTreeSet<u32>)>,
+    pub(super) pet_book: Option<(u64, BTreeSet<u32>)>,
 }
 
 impl TrainerOpen {
+    pub(super) fn controlled_pet(&self) -> u64 {
+        self.pet_book.as_ref().map_or(0, |(guid, _)| *guid)
+    }
+
+    pub(super) fn drop_controlled_pet(&mut self) -> bool {
+        self.pet_book.take().is_some()
+    }
+
     pub(super) fn reset_world(&mut self) {
         self.trainer = None;
         self.listed = None;
@@ -526,16 +534,12 @@ impl ClientHost {
 
     pub(super) fn trainer_pet_book(
         &mut self,
-        script: Option<&mut UiScript>,
+        mut script: Option<&mut UiScript>,
         pet: &benilla_protocol::messages::PetSpells,
     ) {
         let (changed, trainer) = {
             let mut shared = self.shared.borrow_mut();
-            let before = shared
-                .trainer
-                .pet_book
-                .as_ref()
-                .map_or(0, |(guid, _)| *guid);
+            let before = shared.trainer.controlled_pet();
             shared.trainer.pet_book = (pet.pet_guid != 0).then(|| {
                 (
                     pet.pet_guid,
@@ -553,6 +557,13 @@ impl ClientHost {
             (before != pet.pet_guid, trainer)
         };
         if changed {
+            if let Some(script) = script.as_deref_mut() {
+                script.fire_event(
+                    "UNIT_PET",
+                    vec![benilla_ui::script::ScriptValue::Str("player".into())],
+                );
+                script.signal_point(self);
+            }
             if let Some(trainer) = trainer {
                 if let Some(script) = script {
                     self.trainer_talk(script, trainer);

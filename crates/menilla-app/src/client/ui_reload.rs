@@ -25,6 +25,8 @@ pub(super) struct ReloadCarry {
     raid_selection: u64,
     token_flags: TokenFlagsCarry,
     lfg: benilla_ui::script::LfgStore,
+    guild: benilla_ui::script::GuildCells,
+    trade_skill_repeat_count: u32,
 }
 impl ReloadCarry {
     pub(super) fn seed(self, script: &mut UiScript) {
@@ -34,6 +36,8 @@ impl ReloadCarry {
         script.seed_raid_selection(self.raid_selection);
         script.seat_token_flags(self.token_flags);
         script.seed_lfg_store(self.lfg);
+        script.seed_guild_cells(self.guild);
+        script.seed_trade_skill_repeat_count(self.trade_skill_repeat_count);
     }
 }
 
@@ -141,6 +145,8 @@ impl NativeSession {
             raid_selection: ui.script.take_raid_selection(),
             token_flags: ui.script.take_token_flags(),
             lfg: ui.script.take_lfg_store(),
+            guild: ui.script.take_guild_cells(),
+            trade_skill_repeat_count: ui.script.trade_skill_repeat().1,
         };
         output.errors.extend(ui.errors);
         output.errors.extend(ui.script.errors());
@@ -191,7 +197,10 @@ impl NativeSession {
             shared.loot.free_store_callbacks();
             shared.group.free_store_callbacks();
             shared.trade.free_store_callbacks();
+            shared.battlefield.free_store_callbacks();
             shared.auction.free_callbacks();
+            shared.guild.free_callbacks();
+            shared.stable.free_callbacks();
         }
         self.death_free_store_callbacks();
     }
@@ -267,12 +276,52 @@ impl NativeSession {
                         }
                     }
                     N::Combat(n) => self.deliver_combat_notice(n),
+                    N::Battlefield(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.battlefield_packet(Some(s), event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .battlefield_packet(None, event);
+                        }
+                    }
+                    N::BattlefieldName(guid) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.battlefield_name_answered(Some(s), guid));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .battlefield_name_answered(None, guid);
+                        }
+                    }
+                    N::Guild(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.guild_packet(Some(s), event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .guild_packet(None, event);
+                        }
+                    }
+                    N::PetitionName(guid) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.petition_name_landed(Some(s), guid));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .petition_name_landed(None, guid);
+                        }
+                    }
                     N::Auction(event) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script.host_out(|s| ui.host.auction_packet(Some(s), event));
                         } else {
                             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                                 .auction_packet(None, event);
+                        }
+                    }
+                    N::Stable(notice) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.stable_notice(Some(s), notice));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .stable_notice(None, notice);
                         }
                     }
                     N::Bank(notice) => {
@@ -392,6 +441,11 @@ impl NativeSession {
                         }
                     }
                     N::TrainerPass(count) => self.trainer_state_passes(count),
+                    N::Professions { trade, craft } => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.profession_packet(s, trade, craft));
+                        }
+                    }
                     N::TrainerPet(pet) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script.host_out(|script| ui.host.trainer_pet_book(Some(script), &pet));
@@ -513,8 +567,12 @@ impl NativeSession {
             ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
             ui.script.host_out(|s| ui.host.merchant_world_enter(s));
             ui.script.host_out(|s| ui.host.trade_world_enter(s));
+            ui.script.host_out(|s| ui.host.pet_world_enter(Some(s)));
             ui.script.host_out(|s| ui.host.mail_world_enter(Some(s)));
+            ui.script.host_out(|s| ui.host.battlefield_world_enter(Some(s)));
             ui.script.host_out(|s| ui.host.auction_world_enter(s));
+            self.shared.borrow_mut().professions.world_enter(&mut ui.script);
+            ui.script.host_out(|s| ui.host.stable_world_enter(s));
             let bound = bindings.after_world_enter_events(guid, ui);
             ui.script.host_out(|s| ui.host.death_world_enter_here(s));
             ui.script.host_out(|s| {

@@ -153,6 +153,9 @@ pub(crate) fn notice(notice: &ObjectNotice, objects: &ObjectWorld) -> Vec<Relati
         }
     }
     if kind == ObjectType::Player {
+        if fired(6..8) || fired(8..10) {
+            out.push(RelationNotice::Signal { guid, event: "UNIT_PET" });
+        }
         // The object bridge watches the entire public visible equipment block once.
         let first = benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR;
         if bridged && fired(first..first + 19 * 12) {

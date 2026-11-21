@@ -145,6 +145,7 @@ fn an_instant_sends_past_the_arm_and_only_then_arms_its_gcd() {
         None,
         &tx,
         now,
+        false,
         &|_, _| false,
     );
     assert!(state.slot().is_none());
@@ -668,6 +669,7 @@ fn cached_item_go_uses_the_real_item_mask_for_items_and_containers() {
             Some(&items),
             &tx,
             now,
+            false,
             &|_, _| false,
         );
         assert!(
@@ -728,6 +730,7 @@ fn item_go_template_callback_uses_original_go_time_and_real_item_spell_block() {
         Some(&items),
         &tx,
         now,
+        false,
         &|_, _| false,
     );
     assert!(matches!(

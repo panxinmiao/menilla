@@ -300,6 +300,9 @@ impl ClientHost {
         };
         let (arm, action, me) = action;
         match action {
+            ServiceAction::Send(ClientCommand::TabardVendorActivate { npc }) => {
+                self.activate_tabard_vendor(script, npc);
+            }
             ServiceAction::Send(command) => {
                 let _ = self.shared.borrow().commands.send(command);
             }

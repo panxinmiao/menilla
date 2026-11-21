@@ -47,6 +47,7 @@ mod gossip_host;
 mod group;
 mod group_host;
 mod player_interaction;
+mod profession_host;
 mod host;
 mod interaction_host;
 mod inventory;
@@ -113,6 +114,7 @@ pub(crate) use spell_fx_body::SpellBodyState;
 pub(crate) mod spell_fx_input;
 mod spell_fx_receipts;
 mod social_host;
+mod guild_host;
 mod spell_host;
 mod spells;
 mod state;
@@ -121,6 +123,7 @@ mod taxi;
 mod trade_host;
 #[cfg(test)]
 mod trade_integration_tests;
+mod stable_host;
 mod stock_addons;
 mod trainer;
 pub(crate) mod unit_fx_receipts;
@@ -403,7 +406,7 @@ impl NativeSession {
             objects: ObjectWorld::default(),
             player_record: None,
             player_character: None,
-            positions: Default::default(),
+            battlefield: Default::default(),
             logout: Default::default(),
             reload_ui: Default::default(),
             death: Default::default(),
@@ -419,6 +422,9 @@ impl NativeSession {
                 ..Default::default()
             },
             name_guilds: Default::default(),
+            guild: Default::default(),
+            petitions: Default::default(),
+            tabard: Default::default(),
             reputations: Default::default(),
             group: Default::default(),
             group_view: None,
@@ -448,6 +454,7 @@ impl NativeSession {
             merchant: Default::default(),
             mail: Default::default(),
             auction: Default::default(),
+            stable: Default::default(),
             item_text: Default::default(),
             social: Default::default(),
             afk: false,
@@ -455,6 +462,7 @@ impl NativeSession {
             banker: None,
             trade: Default::default(),
             players: Default::default(),
+            professions: Default::default(),
             inventory: Default::default(),
             item_use: Default::default(),
             loot: Default::default(),
@@ -869,6 +877,9 @@ impl NativeSession {
                 }
                 host.seed_quest_log_vm(script);
                 host.seed_auction_vm(script);
+                host.seed_professions(script);
+                host.seed_battlefield_map(script);
+                host.seed_stable_vm(script);
                 script.set_lfg_dungeons(catalogs.lfg_dungeons.clone());
                 script.set_default_bindings(default_keys);
                 script.set_realm_name(&realm);
@@ -1188,7 +1199,7 @@ impl NativeSession {
             shared.tab_projection = None;
         }
         self.names_watch.clear();
-        self.shared.borrow_mut().positions.clear_session();
+        self.shared.borrow_mut().battlefield.clear_session();
         self.shared.borrow_mut().quest_queries.reset();
         if let Some(mut ui) = self.world_ui.take() {
             if self.arrived {
@@ -1256,7 +1267,9 @@ impl NativeSession {
         self.shared.borrow_mut().mail.end_session();
         self.shared.borrow_mut().players.clear();
         self.shared.borrow_mut().auction = Default::default();
+        self.shared.borrow_mut().stable = Default::default();
         self.shared.borrow_mut().social.clear_session();
+        self.shared.borrow_mut().professions.clear();
         self.shared.borrow_mut().item_text.clear_session();
         self.shared.borrow_mut().afk = false;
         self.death_session_clear();
@@ -1321,6 +1334,12 @@ impl NativeSession {
             ui.script
                 .hosted(&mut ui.host, |script| script.release_nameplate(guid));
             return;
+        }
+        if let NameDebt::BattlefieldAnswered { guid } = debt {
+            if self.shared.borrow().battlefield.wants_name(guid) {
+                self.item_lane.push((group::stamp(), relation_host::PacketNotice::BattlefieldName(guid)));
+                return;
+            }
         }
         if let NameDebt::AuctionNameLanded { guid } = debt {
             if let Some(ui) = &mut self.world_ui {
@@ -1769,6 +1788,7 @@ impl NativeSession {
                     self.attack_lane.push((group::stamp(), debt))
                 })
             };
+            let craft_changes = profession_host::book_change(&self.shared.borrow(), event, &self.catalogs);
             let combat_handled = self.combat_event(event);
             let gameobjects_handled = self.shared.borrow_mut().gameobjects.event(event);
             let quest_status_handled = {
@@ -1782,6 +1802,10 @@ impl NativeSession {
                 quest_statuses.event(event) || quest_queries.flight_status_event(objects, event)
             };
             self.shared.borrow_mut().world_states.event(event);
+            let battlefield_handled = world::battlefield::handles(event);
+            if battlefield_handled {
+                self.item_lane.push((group::stamp(), relation_host::PacketNotice::Battlefield(event.clone())));
+            }
             let merchant_events = self.shared.borrow_mut().merchant.event(event);
             let merchant_handled = merchant_events.is_some();
             self.item_lane.extend(
@@ -1790,6 +1814,12 @@ impl NativeSession {
                     .flatten()
                     .map(|n| (group::stamp(), relation_host::PacketNotice::Merchant(n))),
             );
+            let guild_handled = guild_host::handles(event);
+            if guild_handled {
+                self.item_lane.push((group::stamp(), relation_host::PacketNotice::Guild(event.clone())));
+            } else if let SessionEvent::PlayerName { guid, .. } = event {
+                self.item_lane.push((group::stamp(), relation_host::PacketNotice::PetitionName(*guid)));
+            }
             let auction_handled = auction_host::handles(event);
             if auction_handled {
                 self.item_lane.push((group::stamp(), relation_host::PacketNotice::Auction(event.clone())));
@@ -1877,6 +1907,9 @@ impl NativeSession {
                     relation_host::PacketNotice::TrainerPass(trainer_passes),
                 ));
             }
+            if let Some((trade, craft)) = craft_changes {
+                self.item_lane.push((group::stamp(), relation_host::PacketNotice::Professions { trade, craft }));
+            }
             let inventory_events = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1912,6 +1945,7 @@ impl NativeSession {
                 shared.respec = Default::default();
                 shared.service_area = None;
                 shared.trainer.clear_session();
+                shared.stable = Default::default();
                 shared.taxi = Default::default();
                 shared.quest_statuses.clear_session();
                 shared.quest_giver.clear_session();
@@ -1937,7 +1971,7 @@ impl NativeSession {
                 let SharedState { names, objects, .. } = &mut *shared;
                 names.apply_event(event, objects)
             };
-            let name_handled = name_debts.is_some() || self.floating_name_guild_event(event);
+            let name_handled = name_debts.is_some();
             let social_handled = self.observe_social_event(event);
             let chat_handled = self.observe_chat_event(event);
             for debt in name_debts.into_iter().flatten() {
@@ -1947,6 +1981,15 @@ impl NativeSession {
                 } else {
                     self.deliver_name_debt(debt, bindings, &mut output);
                 }
+            }
+            let stable_notice = stable_host::Notice::from_packet(event);
+            let stable_handled = matches!(
+                stable_notice,
+                Some(stable_host::Notice::List { .. } | stable_host::Notice::Result(_))
+            );
+            if let Some(notice) = stable_notice {
+                self.item_lane
+                    .push((group::stamp(), relation_host::PacketNotice::Stable(notice)));
             }
             let quest_log_handled = ClientHost::new(self.shared.clone(), self.catalogs.clone())
                 .quest_log_net_event(event, self.world_ui.as_ref().map(|ui| &ui.script));
@@ -2126,7 +2169,6 @@ impl NativeSession {
             let control_output = self.controller().borrow_mut().observe(event);
             let control_handled = control_output.handled;
             self.control_effects(control_output.effects);
-            self.shared.borrow_mut().positions.observe(event);
             let logout_signal = self.shared.borrow_mut().logout.event(event);
             if let (Some(signal), Some(ui)) = (logout_signal, self.world_ui.as_mut()) {
                 ui.script.hosted(&mut ui.host, |script| {
@@ -2158,7 +2200,10 @@ impl NativeSession {
                 && bank_notice.is_none()
                 && !trade_handled
                 && !player_handled
+                && !battlefield_handled
+                && !guild_handled
                 && !auction_handled
+                && !stable_handled
                 && !item_text_handled
                 && !mail_handled
                 && !social_handled
@@ -2262,6 +2307,9 @@ impl NativeSession {
                     }
                     if let Some(index) = bank_host::bank_slot_change(notice, &shared.objects) {
                         combat_places.push(((index, true), relation_host::FieldNotice::BankBagSlots));
+                    }
+                    if let Some(n) = guild_host::field_notice(notice, &shared.objects) {
+                        combat_places.push(((n.index, true), relation_host::FieldNotice::Guild(n)));
                     }
                     if let Some((index, event)) = player_interaction::honor_watch(notice, &shared.objects) {
                         combat_places.push(((index, true), relation_host::FieldNotice::PlayerHonor(event)));
@@ -2384,6 +2432,11 @@ impl NativeSession {
                                 },
                             );
                         });
+                        {
+                            let mut shared = self.shared.borrow_mut();
+                            shared.guild.world_enter();
+                            shared.petitions.world_enter();
+                        }
                         let after = self.run_world_enter_cascade(*guid, bindings, &mut output);
                         let ui = self.world_ui.as_mut().expect("the cascade retains its VM");
                         ui.script.host_out(|s| ui.host.death_signal_here(s));
@@ -2410,8 +2463,13 @@ impl NativeSession {
                             .quest_log_world_enter_without_vm();
                         ClientHost::new(self.shared.clone(), self.catalogs.clone())
                             .mail_world_enter(None);
+                        ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                            .battlefield_world_enter(None);
                         self.shared.borrow_mut().merchant.settle_world_reset();
                         self.shared.borrow_mut().auction.reset_world();
+                        self.shared.borrow_mut().stable.reset_world();
+                        ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                            .pet_world_enter(None);
                         ClientHost::new(self.shared.clone(), self.catalogs.clone())
                             .death_world_enter_without_vm();
                     }
@@ -2461,6 +2519,9 @@ impl NativeSession {
                         let mut shared = self.shared.borrow_mut();
                         shared.names.clear_world_session();
                         shared.name_guilds = Default::default();
+                        shared.guild = Default::default();
+                        shared.petitions = Default::default();
+                        shared.tabard = Default::default();
                         shared.names.insert_player(*self_guid, name.clone(), None);
                         shared.social.clear_session();
                         let _ = shared.commands.send(menilla_session::ClientCommand::FriendListRequest);
@@ -2694,6 +2755,7 @@ impl NativeSession {
         }
         if let Some(ui) = &mut self.world_ui {
             ui.script.host_out(|s| ui.host.watch_interaction_here(s));
+            ui.script.host_out(|s| ui.host.battlefield_watch(s));
             ui.script.host_out(|s| ui.host.mail_tick(s, dt));
         } else {
             ClientHost::new(self.shared.clone(), self.catalogs.clone())

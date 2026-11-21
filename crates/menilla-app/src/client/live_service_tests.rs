@@ -1,9 +1,13 @@
 //! Opt-in real Menilla socket/MPQ/stock-Lua service workflow against the isolated P8 server.
 //! No injected packets, Python protocol acceptance, movement, quest or combat automation.
 use super::*;
+
+#[path = "live_parity_tests/mod.rs"]
+mod expanded;
 use anyhow::{bail, ensure, Context};
 use benilla_protocol::messages::opcode;
 use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
+use menilla_session::ClientCommand;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -58,6 +62,8 @@ fn wire_counts() -> BTreeMap<String, u64> {
 struct HeadlessHost {
     received: BTreeMap<&'static str, u64>,
     unexpected_world_endpoint: bool,
+    stable_results: Vec<u8>,
+    cast_failures: Vec<(u32, Option<u8>)>,
 }
 impl WorldHost for HeadlessHost {
     fn event(
@@ -73,6 +79,42 @@ impl WorldHost for HeadlessHost {
                 "world_authenticated"
             }
             SessionEvent::CharacterList { .. } => "character_list",
+            SessionEvent::RealmList { failed: false, .. } => "realm_list",
+            SessionEvent::LoginFailed { refusal: None, .. } => "login_transport_failure",
+            SessionEvent::LoginFailed { .. } => "login_refusal",
+            SessionEvent::RosterFailed { .. } => "roster_failure",
+            SessionEvent::Disconnected { .. } => "disconnect",
+            SessionEvent::BattlefieldList(_) => "battlefield_list",
+            SessionEvent::BattlefieldStatus(_) => "battlefield_status",
+            SessionEvent::PvpLogData(_) => "pvp_log_data",
+            SessionEvent::BattlefieldPositions(_) => "battlefield_positions",
+            SessionEvent::Worldport { map_id: 489, .. } => "bg_enter_world",
+            SessionEvent::Worldport { map_id: 0, .. } => "bg_leave_world",
+            SessionEvent::PetitionShowList(_) => "petition_list",
+            SessionEvent::PetitionQueryResponse(_) => "petition_query",
+            SessionEvent::PetitionShowSignatures(_) => "petition_signatures",
+            SessionEvent::PetitionRenamed(_) => "petition_renamed",
+            SessionEvent::TurnInPetitionResults { .. } => "petition_turn_in",
+            SessionEvent::GuildQueryResponse(_) => "guild_query",
+            SessionEvent::GuildRoster(_) => "guild_roster",
+            SessionEvent::GuildInfo(_) => "guild_info",
+            SessionEvent::GuildEvent(_) => "guild_event",
+            SessionEvent::TabardVendorActivate(_) => "tabard_activation",
+            SessionEvent::SaveGuildEmblemResult(_) => "tabard_result",
+            SessionEvent::ListStabledPets { .. } => "stable_list",
+            SessionEvent::StableResult { result } => {
+                self.stable_results.push(*result);
+                "stable_result"
+            }
+            SessionEvent::PetSpells(_) => "pet_spells",
+            SessionEvent::CastResult { success: true, .. } => "cast_accepted",
+            SessionEvent::CastResult { spell_id, success: false, reason, .. } => {
+                self.cast_failures.push((*spell_id, *reason));
+                "cast_refused"
+            }
+            SessionEvent::SpellGo { spell_id: 2963, .. } => "bolt_spell_go",
+            SessionEvent::SpellGo { spell_id: 7418, .. } => "enchant_spell_go",
+            SessionEvent::ItemPushResult(_) => "item_push",
             SessionEvent::Connected { .. } => "connected",
             SessionEvent::ObjectCreate { .. } => "world_create",
             SessionEvent::ItemCreate { .. } => "item_create",
@@ -95,17 +137,23 @@ struct LiveHarness {
     host: HeadlessHost,
     started: Instant,
     previous: Instant,
-    phase: &'static str,
+    phase: String,
     evidence: Value,
     evidence_path: PathBuf,
     expected_guid: u64,
     vendor: u64,
     frames: u64,
     headless_cover_acks: u64,
+    battleground_fixture_acks: Option<u64>,
     known_quest_purchase_debts: u64,
 }
 impl LiveHarness {
     fn tick(&mut self) -> Result<()> {
+        if self.session.arrived() {
+            // The socket fixture has no renderer to dismiss the load cover.
+            // Stock chat still uses the same post-cover feed as the native window.
+            self.session.set_interface_covered(false);
+        }
         if self.session.entry_load_pending() {
             // NativeSession explicitly supports this headless no-cover acknowledgement.
             // It does not assert a map, render submission, body physics or GPU exists.
@@ -122,6 +170,19 @@ impl LiveHarness {
             &mut self.host,
         )?;
         self.frames += 1;
+        if let Some(count) = &mut self.battleground_fixture_acks {
+            // The native client uses its scene residency gate after the cut.
+            // This socket-only fixture supplies readiness for bare WSG/return
+            // destinations after the same posted object-manager cut.
+            for destination in frame.world_loads.iter().filter(|load| load.needs_ack) {
+                ensure!(
+                    matches!(destination.map_id, 489 | 0) && destination.transport_entry.is_none(),
+                    "unexpected headless battleground destination"
+                );
+                self.session.io.commands.send(ClientCommand::WorldportAck)?;
+                *count += 1;
+            }
+        }
         ensure!(
             frame.errors.is_empty(),
             "session errors at live phase {}",
@@ -196,11 +257,11 @@ impl LiveHarness {
     }
     fn wait(
         &mut self,
-        phase: &'static str,
+        phase: &str,
         seconds: u64,
         mut ready: impl FnMut(&mut Self) -> Result<bool>,
     ) -> Result<()> {
-        self.phase = phase;
+        self.phase = phase.to_owned();
         let deadline = Instant::now() + Duration::from_secs(seconds);
         loop {
             self.tick()?;
@@ -798,7 +859,7 @@ fn installed_live_local_service_workflow() {
         host: Default::default(),
         started: now,
         previous: now,
-        phase: "construct",
+        phase: "construct".into(),
         evidence: json!({"scope":"Real Menilla socket/stock Lua service workflow; no GPU/map-render/player acceptance", "passed":false,
             "headless":true,"injected_packets":false,"python_protocol_acceptance":false,"movement_quest_combat":false,
             "account_or_password_recorded":false,"character_guid":expected_guid,"limitations":["No render/body/GPU host",
@@ -808,6 +869,7 @@ fn installed_live_local_service_workflow() {
         vendor,
         frames: 0,
         headless_cover_acks: 0,
+        battleground_fixture_acks: None,
         known_quest_purchase_debts: 0,
     };
     let result = workflow(&mut h, &character);

@@ -54,7 +54,7 @@ fn spell_desc_text(
 
 /// [`spell_desc_text`]'s expansion with each template a token names left to be read where the
 /// line shows; `None` for no description.
-fn spell_desc_parts(
+pub(crate) fn spell_desc_parts(
     spells: Option<&super::super::actions::Spells>,
     id: u32,
     caster: TokenCaster,

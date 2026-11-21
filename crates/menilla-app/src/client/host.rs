@@ -53,7 +53,7 @@ pub(super) struct SharedState {
     pub objects: menilla_session::world::ObjectWorld,
     pub player_record: Option<benilla_ui::script::PlayerRecord>,
     pub player_character: Option<benilla_protocol::Character>,
-    pub positions: super::world::battlefield::PositionsPoll,
+    pub battlefield: super::world::battlefield::Battlefield,
     pub logout: super::logout::Logout,
     pub reload_ui: super::ui_reload::ReloadUiPending,
     pub controller: Rc<RefCell<super::world::motion::control::SelfController>>,
@@ -67,7 +67,10 @@ pub(super) struct SharedState {
     pub(super) afk: bool,
     pub(super) chat_filters: Rc<super::chat_bubbles::filters::Filters>,
     pub chat_channels: super::chat::ChannelState,
-    pub name_guilds: super::query_cache::QueryCache<u32, String>,
+    pub(super) name_guilds: super::query_cache::QueryCache<u32, benilla_protocol::messages::GuildQueryResponse>,
+    pub(super) guild: super::guild_host::Guild,
+    pub(super) petitions: super::guild_host::petition::Petitions,
+    pub(super) tabard: super::guild_host::tabard::Tabard,
     pub reputations: super::reputations::Reputations,
     pub group: super::group::GroupState,
     pub group_view: Option<super::group::GroupView>,
@@ -98,10 +101,12 @@ pub(super) struct SharedState {
     pub banker: Option<u64>,
     pub trade: super::trade_host::TradeSession,
     pub(super) players: super::player_interaction::PlayerInteractions,
+    pub(super) professions: super::profession_host::Professions,
     pub merchant: super::merchant::MerchantOpen,
     pub(super) item_text: super::item_text_host::Reader,
     pub(super) mail: super::mail_host::Mailbox,
     pub(super) auction: super::auction_host::AuctionOpen,
+    pub(super) stable: super::stable_host::StableOpen,
     pub inventory: super::inventory::Inventory,
     pub item_use: super::item_use::ItemUseState,
     pub loot: super::loot::LootState,
@@ -338,7 +343,7 @@ impl CallHost for ClientHost {
         if let Some(tail) = self.merchant_call(script, &call) {
             return Some(tail);
         }
-        if self.auction_call(script, &call) {
+        if self.stable_call(script, &call) || self.auction_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
         if self.bank_call(script, &call) {
@@ -369,6 +374,9 @@ impl CallHost for ClientHost {
                 self.loot_call(script, &call)
                     .unwrap_or_else(|| Box::new(|_| {})),
             );
+        }
+        if self.profession_call(script, &call) {
+            return Some(Box::new(|_| {}));
         }
         if let Some(tail) = self.inventory_call(script, &call) {
             return Some(tail);
@@ -497,6 +505,22 @@ impl CallHost for ClientHost {
             self.duel_call(script, duel);
             return Some(Box::new(|_| {}));
         }
+        if let ScriptCall::Guild(verb) = &call {
+            self.guild_call(script, verb.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Petition(verb) = &call {
+            self.petition_call(script, verb.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Tabard(verb) = &call {
+            self.tabard_call(script, verb.clone());
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::RecordAsk(benilla_ui::script::RecordAsk::Guild { guild_id, guid }) = &call {
+            self.guild_info_ask(*guild_id, *guid);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::RecordAsk(ask) = &call {
             use super::{names::NameCallback, query_cache::Ask};
             use benilla_ui::script::RecordAsk;
@@ -513,6 +537,15 @@ impl CallHost for ClientHost {
                         {
                             shared.names.wait_for_player(guid, NameCallback::UnitName);
                         }
+                        true
+                    }
+                    RecordAsk::BattlefieldName(guid) => {
+                        drop(shared);
+                        self.battlefield_request_name(guid);
+                        return Some(Box::new(|_| {}));
+                    }
+                    RecordAsk::Petition(item) => {
+                        self.petition_tooltip_ask(item);
                         true
                     }
                     RecordAsk::ItemBuildName(guid) => {
@@ -572,21 +605,8 @@ impl CallHost for ClientHost {
             let _ = self.shared.borrow().commands.send(command);
             return Some(Box::new(|_| {}));
         }
-        if matches!(
-            call,
-            ScriptCall::Battlefield(benilla_ui::script::BattlefieldCall::Positions)
-        ) {
-            let mut shared = self.shared.borrow_mut();
-            let active = shared.positions.active();
-            let send = shared.positions.request(std::time::Instant::now());
-            if !active {
-                script.clear_battlefield_positions();
-            }
-            if send {
-                let _ = shared
-                    .commands
-                    .send(menilla_session::ClientCommand::RequestBattlefieldPositions);
-            }
+        if let ScriptCall::Battlefield(call) = &call {
+            self.battlefield_call(script, *call);
             return Some(Box::new(|_| {}));
         }
         // PlateClick needs real live selection; the snapshot viewer's receipt is
@@ -735,6 +755,7 @@ impl CallHost for ClientHost {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.chat_read_live(ask)
             || self.social_read_live(ask)
+            || self.guild_live(ask)
             || self.gossip_read_live(ask)
             || self.binder_read_live(ask)
             || self.respec_read_live(ask)
@@ -747,13 +768,16 @@ impl CallHost for ClientHost {
             || self.mail_read_live(ask)
             || self.merchant_read_live(ask)
             || self.auction_read_live(ask)
+            || self.stable_read_live(ask)
             || self.bank_read_live(ask)
             || self.trade_read_live(ask)
+            || self.profession_read_live(ask)
             || self.inventory_read_live(ask)
             || self.read_action_live(ask)
             || self.aura_read_live(ask)
             || self.loot_read_live(ask)
             || self.player_interaction_live(ask)
+            || self.battlefield_live(ask)
         {
             return true;
         }

@@ -150,9 +150,21 @@ impl ClientHost {
             self.bank_close_here(script);
             return;
         }
+        if self.shared.borrow().petitions.registrar == Some(guid) {
+            self.registrar_close(Some(script));
+            return;
+        }
+        if self.shared.borrow().tabard.vendor == Some(guid) {
+            self.tabard_close(Some(script));
+            return;
+        }
         let mail = self.shared.borrow().mail.guid == Some(guid);
         if mail {
             self.mail_close(Some(script));
+            return;
+        }
+        if self.shared.borrow().stable.npc == Some(guid) {
+            self.stable_close(Some(script));
         }
     }
     pub(super) fn release_latch_here(&mut self, script: &mut UiScript, goodbye: bool) {
@@ -209,6 +221,9 @@ impl ClientHost {
         }
     }
     pub(super) fn npc_world_leave_here(&mut self, script: &mut UiScript) {
+        self.registrar_close(Some(script));
+        self.tabard_close(Some(script));
+        self.shared.borrow_mut().petitions.clear_for_transfer();
         self.item_text_leave(Some(script));
         self.mail_world_leave(Some(script));
         self.auction_close(Some(script));
@@ -219,6 +234,7 @@ impl ClientHost {
         self.taxi_close_here(script);
         self.trainer_close_here(script);
         self.merchant_close_here(script);
+        self.stable_close(Some(script));
     }
     pub(super) fn npc_dispatch_without_vm(&mut self) {
         let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
@@ -269,9 +285,21 @@ impl ClientHost {
             self.bank_close_without_vm();
             return;
         }
+        if self.shared.borrow().petitions.registrar == Some(guid) {
+            self.registrar_close(None);
+            return;
+        }
+        if self.shared.borrow().tabard.vendor == Some(guid) {
+            self.tabard_close(None);
+            return;
+        }
         let mail = self.shared.borrow().mail.guid == Some(guid);
         if mail {
             self.mail_close(None);
+            return;
+        }
+        if self.shared.borrow().stable.npc == Some(guid) {
+            self.stable_close(None);
         }
     }
     pub(super) fn release_interaction_without_vm(&mut self, cell: u64, goodbye: bool) -> bool {
@@ -296,6 +324,9 @@ impl ClientHost {
         self.shared.borrow_mut().gossip.npc = None;
     }
     pub(super) fn npc_world_leave_without_vm(&mut self) {
+        self.registrar_close(None);
+        self.tabard_close(None);
+        self.shared.borrow_mut().petitions.clear_for_transfer();
         self.item_text_leave(None);
         self.mail_world_leave(None);
         self.auction_close(None);
@@ -306,6 +337,7 @@ impl ClientHost {
         self.taxi_close_without_vm();
         self.trainer_close_without_vm();
         self.merchant_close_without_vm();
+        self.stable_close(None);
     }
     pub(super) fn watch_interaction_without_vm(&mut self) {
         if self.interaction_out_of_range() {

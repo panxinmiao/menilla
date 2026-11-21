@@ -11,6 +11,19 @@ use menilla_assets::{
 };
 
 impl WorldView {
+    /// The guild cache or active tabard designer supplies the current body crest.
+    pub fn set_client_actor_tabard(
+        &mut self,
+        guid: u64,
+        tabard: Option<(benilla_formats::GuildEmblem, bool)>,
+    ) -> bool {
+        let held = &mut self.client_actors.guild_tabards;
+        match tabard {
+            Some(tabard) => held.insert(guid, tabard) != Some(tabard),
+            None => held.remove(&guid).is_some(),
+        }
+    }
+
     pub fn observe_client_actor(
         &mut self,
         engine: &mut Engine,
@@ -148,6 +161,7 @@ impl WorldView {
             input,
             actor.pending_display_row.or(actor.display).unwrap_or(0),
             &self.client_actors.decoded_cache,
+            self.client_actors.guild_tabards.get(&input.guid).copied(),
         )
         .and_then(|desired| match desired {
             source::Desired::Prepare(request) => {
@@ -874,6 +888,7 @@ impl WorldView {
     }
     pub fn remove_client_actor(&mut self, engine: &mut Engine, guid: u64) -> bool {
         self.client_actors.errors.remove(&guid);
+        self.client_actors.guild_tabards.remove(&guid);
         let Some(actor) = self.client_actors.actors.remove(&guid) else {
             return false;
         };

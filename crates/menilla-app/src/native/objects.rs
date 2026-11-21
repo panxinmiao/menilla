@@ -689,6 +689,7 @@ impl WorldHost for Presentation<'_> {
         };
         let objects = ui.host.objects();
         if let Some(object) = objects.object(guid) {
+            world.set_client_actor_tabard(guid, ui.host.tabard_for(guid, ui.script.tabard_design()));
             if let Err(error) = publish(world, self.engine, guid, object, change) {
                 self.errors.push(format!("object presentation: {error:#}"));
             } else {

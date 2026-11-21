@@ -1275,8 +1275,13 @@ return names[1], cooldown:GetName()
         self.texture_wrapped(path, false)
     }
     fn texture_wrapped(&mut self, path: &str, wrap: bool) -> Option<usize> {
-        let path_key = path.replace('/', "\\").to_lowercase();
-        let key = format!("{}:{path_key}", u8::from(wrap));
+        let emblem_mask = benilla_ui::script::emblem_mask_path(path);
+        let path_key = emblem_mask.unwrap_or(path).replace('/', "\\").to_lowercase();
+        let key = if emblem_mask.is_some() {
+            format!("emblem-mask:{path_key}")
+        } else {
+            format!("{}:{path_key}", u8::from(wrap))
+        };
         if let Some(id) = self.texture_ids.get(&key) {
             return Some(*id);
         }
@@ -1289,7 +1294,12 @@ return names[1], cooldown:GetName()
             .or_else(|_| self.chain.read(&format!("{path_key}.blp")));
         match bytes.ok().and_then(|b| benilla_blp::decode(&b).ok()) {
             Some(mut image) if !image.mips.is_empty() => {
-                let mip = image.mips.remove(0);
+                let mut mip = image.mips.remove(0);
+                if emblem_mask.is_some() {
+                    for texel in mip.rgba.chunks_exact_mut(4) {
+                        texel[..3].fill(0xFF);
+                    }
+                }
                 let id = self.push_texture(mip.width, mip.height, mip.rgba);
                 self.textures[id].wrap = wrap;
                 self.texture_ids.insert(key, id);

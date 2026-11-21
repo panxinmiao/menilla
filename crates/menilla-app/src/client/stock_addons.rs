@@ -9,7 +9,10 @@ pub(super) fn register(script: &mut UiScript, chain: Arc<Chain>) {
     let addons = [
         "Blizzard_TrainerUI",
         "Blizzard_AuctionUI",
+        "Blizzard_BattlefieldMinimap",
         "Blizzard_InspectUI",
+        "Blizzard_CraftUI",
+        "Blizzard_TradeSkillUI",
     ]
     .into_iter()
     .filter_map(|name| info(&chain, name))

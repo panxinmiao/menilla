@@ -114,6 +114,14 @@ struct PortraitOutputStamp {
     ffx_filter: bool,
 }
 
+/// Viewport, camera and model scale for a stock display-backed body pane.
+#[derive(Clone, Copy)]
+pub struct StockBodyView {
+    pub size: [u32; 2],
+    pub camera: benilla_formats::M2PortraitCamera,
+    pub root_scale: f32,
+}
+
 pub struct ActorPreview {
     source_order: crate::runtime::source_order::SourceOrder,
     renderer: Renderer,
@@ -138,6 +146,7 @@ pub struct ActorPreview {
     portrait_output: Option<PortraitOutputStamp>,
     portrait_reuses: u64,
     source_portrait: bool,
+    stock_body: Option<StockBodyView>,
     portrait_settling: u32,
     #[cfg(feature = "scene-profile")]
     scene_update_serial: u64,
@@ -145,15 +154,26 @@ pub struct ActorPreview {
 impl ActorPreview {
     /// A stable output target, also before the first streamed model is ready.
     pub fn empty(engine: &Engine, kind: PreviewKind) -> Result<Self> {
-        Self::empty_sized(engine, kind, false)
+        Self::empty_sized(engine, kind, false, None)
     }
     /// Native source booths use 631's 256-square stills. Existing viewer/model
     /// preview targets retain their independent dimensions and framing profile.
     pub fn source_portrait(engine: &Engine) -> Result<Self> {
-        Self::empty_sized(engine, PreviewKind::UnitPortrait, true)
+        Self::empty_sized(engine, PreviewKind::UnitPortrait, true, None)
     }
-    fn empty_sized(engine: &Engine, kind: PreviewKind, source_portrait: bool) -> Result<Self> {
-        let (w, h) = if source_portrait {
+    pub fn stock_body(engine: &Engine, view: StockBodyView) -> Result<Self> {
+        Self::empty_sized(engine, PreviewKind::CharacterPane, false, Some(view))
+    }
+
+    fn empty_sized(
+        engine: &Engine,
+        kind: PreviewKind,
+        source_portrait: bool,
+        stock_body: Option<StockBodyView>,
+    ) -> Result<Self> {
+        let (w, h) = if let Some(stock) = stock_body {
+            stock.size.into()
+        } else if source_portrait {
             (256, 256)
         } else if kind == PreviewKind::UnitPortrait {
             (128, 128)
@@ -182,7 +202,7 @@ impl ActorPreview {
             if kind == PreviewKind::UnitPortrait {
                 1.
             } else {
-                PREVIEW_ASPECT
+                w as f32 / h as f32
             },
             0.02,
         );
@@ -221,6 +241,7 @@ impl ActorPreview {
             portrait_output: None,
             portrait_reuses: 0,
             source_portrait,
+            stock_body,
             portrait_settling: 0,
             #[cfg(feature = "scene-profile")]
             scene_update_serial: 0,
@@ -253,7 +274,22 @@ impl ActorPreview {
         let Some(prefab) = engine.assets.prefabs.get(model.handle) else {
             return Ok(false);
         };
-        let (mut camera, camera_world, authored) = if self.source_portrait {
+        let (mut camera, camera_world, authored) = if let Some(view) = self.stock_body {
+            let record = view.camera;
+            let aspect = view.size[0] as f32 / view.size[1] as f32;
+            let eye = menilla_assets::wow_to_myth(record.position);
+            let target = menilla_assets::wow_to_myth(record.target);
+            let up = Quat::from_axis_angle((target - eye).normalize(), record.roll) * Vec3::Y;
+            (
+                Camera::new_perspective(
+                    (record.fov / (aspect * aspect + 1.).sqrt()).to_degrees(),
+                    aspect,
+                    record.near_clip,
+                ),
+                Affine3A::from_mat4(Mat4::look_at_rh(eye, target, up).inverse()),
+                true,
+            )
+        } else if self.source_portrait {
             let anchors = decoded
                 .as_ref()
                 .and_then(|d| d.source_info.as_ref())
@@ -271,9 +307,19 @@ impl ActorPreview {
         camera.set_aa_mode(AntiAliasingMode::fxaa());
         camera.update_view_projection(&camera_world);
         let root = self.scene.instantiate(prefab.as_ref());
+        if let Some(view) = self.stock_body {
+            self.scene.edit_node(root).set_scale(view.root_scale);
+        }
         let clock = crate::runtime::wow_material_animation::SceneClock::local();
         let installed = if let Some(decoded) = decoded.as_ref() {
-            let idle = decoded.metadata["clips"]["idle"].as_str().unwrap_or("idle");
+            let idle = decoded.metadata["clips"]["idle"]
+                .as_str()
+                .or_else(|| {
+                    let idle = model.idle_sequence?;
+                    model.clips.iter().find(|clip| clip.sequence == idle)
+                        .map(|clip| clip.name.as_str())
+                })
+                .unwrap_or("idle");
             crate::runtime::actor_pose::offworld::install(
                 &mut self.scene,
                 root,
@@ -329,7 +375,9 @@ impl ActorPreview {
         self.model = Some(model.clone());
         self.portrait_output = None;
         self.portrait_settling = if self.source_portrait { 4 } else { 0 };
-        self.framing_dirty = self.kind == PreviewKind::CharacterPane && decoded.is_some();
+        self.framing_dirty = self.kind == PreviewKind::CharacterPane
+            && decoded.is_some()
+            && self.stock_body.is_none();
         self.decoded = decoded;
         self.material_clock = clock;
         self.camera = camera;

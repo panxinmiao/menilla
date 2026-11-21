@@ -19,6 +19,7 @@ pub(super) enum FieldNotice {
     BankBagSlots,
     TradePurse,
     PlayerHonor(&'static str),
+    Guild(super::guild_host::FieldNotice),
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
@@ -41,6 +42,11 @@ pub(super) enum PacketNotice {
     LootEvent(benilla_protocol::SessionEvent),
     Bank(super::bank_host::Notice),
     Auction(benilla_protocol::SessionEvent),
+    Guild(benilla_protocol::SessionEvent),
+    PetitionName(u64),
+    Battlefield(benilla_protocol::SessionEvent),
+    BattlefieldName(u64),
+    Stable(super::stable_host::Notice),
     Trade(super::trade_host::Notice),
     PlayerInteraction(super::player_interaction::Notice),
     Social(super::social_host::Step),
@@ -54,6 +60,7 @@ pub(super) enum PacketNotice {
     Respec(super::respec::Question),
     Trainer(benilla_protocol::SessionEvent),
     TrainerPass(usize),
+    Professions { trade: bool, craft: bool },
     TrainerPet(Box<benilla_protocol::messages::PetSpells>),
     QuestGiver(benilla_protocol::SessionEvent),
 }
@@ -108,6 +115,15 @@ impl NativeSession {
                     ui.script.hosted(&mut ui.host, |s| {
                         s.fire_event("PLAYERBANKBAGSLOTS_CHANGED", vec![]);
                     });
+                }
+                return;
+            }
+            FieldNotice::Guild(notice) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.guild_field_notice(Some(s), notice));
+                } else {
+                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .guild_field_notice(None, notice);
                 }
                 return;
             }

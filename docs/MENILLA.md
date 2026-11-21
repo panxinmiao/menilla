@@ -212,7 +212,8 @@ gossip and merchant buy/sell/buyback/repair owners.
 The client also provides questgiver/log/progress/sharing/status and original M2 marker bindings.
 The ignored real socket case requires an explicit `MENILLA_LIVE_IDENTITY` opt-in.
 Ordinary app `--include-ignored` gates must add
-`--skip installed_live_local_service_workflow`, alongside the existing
+`--skip installed_live_local_service_workflow` and
+`--skip installed_live_expanded_service_workflow`, alongside the existing
 `--skip installed_native_glue_cover_world_and_logout_use_one_presentation_loop`
 full-map GPU exclusion.
 CPU gates also skip

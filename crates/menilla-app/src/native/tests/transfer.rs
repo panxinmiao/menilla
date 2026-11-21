@@ -858,6 +858,11 @@ mod lethal_swing;
 #[path = "inspect.rs"]
 mod inspect;
 
+#[path = "tabard.rs"]
+mod tabard;
+#[path = "stable.rs"]
+mod stable;
+
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_entry_session;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};

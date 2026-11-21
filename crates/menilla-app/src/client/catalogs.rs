@@ -6,6 +6,8 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
+    pub(super) battlefield_maps: Vec<super::world::battlefield::map::DirectArea>,
+    pub(super) world_state_ui: Option<benilla_formats::WorldStateUiCatalog>,
     pub area_triggers: Option<benilla_formats::AreaTriggerCatalog>,
     pub quest_log: super::quest_log::Tables,
     pub page_materials: Option<benilla_formats::PageTextMaterialCatalog>,
@@ -15,6 +17,11 @@ pub struct ClientCatalogs {
     pub merchant: super::merchant::Tables,
     pub(super) mail: super::mail_host::Catalogs,
     pub(super) auction_houses: Option<benilla_formats::AuctionHouseCatalog>,
+    pub(super) stable_prices: Option<benilla_formats::StableSlotPrices>,
+    pub(super) pet_stats: Option<(
+        benilla_formats::PetPersonalities,
+        benilla_formats::PetLoyaltyNames,
+    )>,
     pub(crate) taxi: Option<super::taxi::TaxiCatalogs>,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
@@ -71,7 +78,14 @@ impl ClientCatalogs {
                 Default::default()
             }
         };
+        let areas = benilla_formats::load_area_table_catalog(chain).context("AreaTable.dbc")?;
         Ok(Self {
+            battlefield_maps: super::world::battlefield::map::load(chain, &areas)
+                .inspect_err(|error| log::warn!("battlefield maps: {error:#}"))
+                .unwrap_or_default(),
+            world_state_ui: benilla_formats::load_world_state_ui_catalog(chain)
+                .inspect_err(|error| log::warn!("world-state UI: {error:#}"))
+                .ok(),
             area_triggers: match benilla_formats::load_area_trigger_catalog(chain) {
                 Ok(catalog) => Some(catalog),
                 Err(error) => {
@@ -88,6 +102,10 @@ impl ClientCatalogs {
             merchant: super::merchant::Tables::load(chain),
             mail: super::mail_host::Catalogs::load(chain),
             auction_houses: benilla_formats::load_auction_houses(chain).ok(),
+            stable_prices: benilla_formats::load_stable_slot_prices(chain).ok(),
+            pet_stats: benilla_formats::load_pet_personalities(chain)
+                .ok()
+                .zip(benilla_formats::load_pet_loyalty_names(chain).ok()),
             taxi: match super::taxi::TaxiCatalogs::load(chain) {
                 Ok(catalogs) => Some(catalogs),
                 Err(error) => {
@@ -189,7 +207,7 @@ impl ClientCatalogs {
             factions: benilla_formats::load_faction_catalog(chain).context("faction DBCs")?,
             creatures: benilla_formats::load_creature_catalog(chain)
                 .context("creature model DBCs")?,
-            areas: benilla_formats::load_area_table_catalog(chain).context("AreaTable.dbc")?,
+            areas,
             realms: RealmTables { categories, types },
             region,
         })

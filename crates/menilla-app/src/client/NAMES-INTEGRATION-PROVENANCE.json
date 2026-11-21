@@ -43,7 +43,7 @@
     "limits": "No external server/account, OS input acceptance, GPU/nameplate screenshot or complete gameplay claim. Prior GPU evidence is frozen at c0f3688a, not rerun by these CPU/headless gates."
   },
   "remaining": [
-    "Direct battlefield/dialog/trade/chat/auction reply consumers, corpse plate, nameplate and tooltip callbacks remain unbound. Group token projection and the complete source field-watch/notice inventory remain separate owners.",
+    "Battlefield replies now consume the score, notice and map name callbacks. Other callback consumers keep their own integration boundaries. Group token projection and the complete source field-watch/notice inventory remain separate owners.",
     "Other seven saved-query families, inventory, selection/picking, relations/reputation/group, combat/spells/actions/auras, quests/social/trade, addon persistence, transport timetables and full presentation/input parity remain incomplete.",
     "UnitState reaction=0 is an explicit missing relations feed, not source relation parity; unheld party/guild/tooltip state is not fabricated.",
     "ShapeshiftForm is loaded independently for the pure creature-type reader rather than through the original complete Spells resource. When Spell.dbc fails but the form table loads, this extracted reader does not reproduce that resource-failure coupling; spell ownership is still pending.",

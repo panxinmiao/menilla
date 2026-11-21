@@ -35,6 +35,8 @@ pub struct ClientAppearanceRequest {
     /// and per-arm visual sheath. Glue draws melee (1) and excludes ranged.
     pub sheath: u8,
     pub emblem: Option<GuildEmblem>,
+    /// The designer forces the tabard flap and composite even with an empty equipment slot.
+    pub tabard_preview: bool,
     /// CreatureDisplayInfoExtra's baked atlas name; players and Glue leave it absent.
     pub baked_body: Option<String>,
 }
@@ -54,6 +56,7 @@ impl Default for ClientAppearanceRequest {
             show_cloak: true,
             sheath: 0,
             emblem: None,
+            tabard_preview: false,
             baked_body: None,
         }
     }
@@ -123,6 +126,7 @@ pub fn prepare(
         &EquipGeosets {
             bodyslots: worn.map(|r| r.map(|d| d.geoset_groups)),
             forearm_dressed: forearm_dressed(&worn),
+            tabard_preview: request.tabard_preview,
             cloak: cloak.map(|d| d.geoset_groups[0]),
             helm_vis: helm.and_then(benilla_formats::ItemDisplay::worn_helm_vis),
             ..Default::default()
@@ -146,7 +150,7 @@ pub fn prepare(
                 request.hair_color,
                 worn,
                 request.emblem,
-                false,
+                request.tabard_preview,
             )
             .context("source character has no body composite plan")?
             .run(|path| {

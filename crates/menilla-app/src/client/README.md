@@ -49,13 +49,13 @@ the separate worldport lifecycle retains the VM and runs its posted leave/load
 timer before admitting the new world's objects. An entry that
 ends before its UI loaded writes no saved variables.
 
-The stock UIParent's unconditional `RequestBattlefieldPositions` poll has a
-scoped source owner: raw queue statuses select the active slot; idle polls clear
-only teammates and retain the flag carrier; active polls send the real command
-at most once per 5000 ms on the source monotonic `Instant` clock. Queue/positions
-packets still report as unbound for their other tutorial, score, status-event,
-name-cache and map-projection owners. This poll does not imply those UI families
-are implemented.
+The battlefield owner applies list, status and score packets at their packet
+positions. Stock FrameXML reads its three queue slots, wait/port clocks, and
+server PvP log. It waits for names before rebuilding the scoreboard. Score and
+position requests keep the source five-second throttle. The battlefield
+minimap uses the installed direct-area map rows and packet positions, with
+current objects preferred where held. The general world-map continent and
+zone catalog has its own migration boundary.
 
 The original `RaidFrame` and `HelpFrame` entry listeners now send their real
 `RequestRaidInfo` and `GetGMTicket` packets synchronously. Ticket get, status
@@ -134,6 +134,7 @@ phase-3/4 statements that all selection/relations/group reads are unbound.
 P8 adds ordinary GameObject/lock use, shared NPC interaction, gossip and merchant
 buy/sell/buyback/repair ownership. The ignored socket workflow
 requires explicit `MENILLA_LIVE_IDENTITY` opt-in. Normal app `--include-ignored`
-gates must skip `installed_live_local_service_workflow` as well as the existing
+gates must skip `installed_live_local_service_workflow` and
+`installed_live_expanded_service_workflow` as well as the existing
 `installed_native_glue_cover_world_and_logout_use_one_presentation_loop` full-map
 GPU case; neither historical tests nor a prepared server imply live acceptance.

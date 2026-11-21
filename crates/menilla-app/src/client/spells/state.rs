@@ -37,7 +37,9 @@ pub(crate) enum SpellEffect {
     },
     Line(validator::RefusalLine),
     Tutorial(u32),
+    ProfessionOpen(u32),
     TradeSkillDisarm,
+    TradeSkillGo { spell_id: u32, at: Instant },
     PrecastStart {
         unit: u64,
         spell_id: u32,

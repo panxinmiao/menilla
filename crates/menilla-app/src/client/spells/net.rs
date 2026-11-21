@@ -9,6 +9,32 @@ use std::time::Instant;
 impl SpellState {
     /// Book mutation belongs to Actions; this owner seeds the same packet's
     /// cooldown blocks and never keeps another known-spell set.
+    pub(crate) fn finish_trade_skill_go(
+        &mut self,
+        spell_id: u32,
+        spell: &benilla_formats::SpellDisplay,
+        player: Option<&benilla_protocol::ObjectFields>,
+        now: Instant,
+    ) {
+        self.player_spell_cooldown(spell_id, spell, player, now);
+        self.cooldowns.sweep_at_go(&mut self.pet_cooldowns, now);
+    }
+
+    fn player_spell_cooldown(
+        &mut self,
+        spell_id: u32,
+        spell: &benilla_formats::SpellDisplay,
+        player: Option<&benilla_protocol::ObjectFields>,
+        now: Instant,
+    ) {
+        let ranged = if spell.ranged_speed_cooldown() {
+            player.and_then(|f| f.unit_ranged_attack_time()).unwrap_or(0)
+        } else {
+            0
+        };
+        self.cooldowns.start_spell(spell_id, spell, ranged, now, Some(&self.modifiers));
+    }
+
     pub(crate) fn event(
         &mut self,
         event: &SessionEvent,
@@ -17,6 +43,7 @@ impl SpellState {
         items: Option<&super::super::casting_inventory::CastingInventory>,
         commands: &Sender<ClientCommand>,
         now: Instant,
+        watch_trade_skill: bool,
         precast_resolves: &dyn Fn(u64, u32) -> bool,
     ) -> bool {
         let me = objects.self_guid();
@@ -90,6 +117,7 @@ impl SpellState {
                 target,
                 item_caster,
                 cast_flags,
+                unit_caster,
                 ..
             } => {
                 let Some(d) = def(*spell_id) else { return true };
@@ -103,6 +131,17 @@ impl SpellState {
                     spell_id: *spell_id,
                     target: *target,
                 });
+                // The source counts and sends a profession recast after the go's visual
+                // legs but before the go installs its cooldowns (0x6e81e7).
+                if watch_trade_skill
+                    && me == Some(*caster)
+                    && caster == unit_caster
+                    && item_caster.is_none()
+                    && cast_flags & 0x41 == 0
+                {
+                    self.emit(SpellEffect::TradeSkillGo { spell_id: *spell_id, at: now });
+                    return true;
+                }
                 let mut pended = false;
                 if me == Some(*caster) {
                     if let Some(item) = *item_caster {
@@ -150,20 +189,7 @@ impl SpellState {
                             }
                         }
                     } else {
-                        let ranged = if d.ranged_speed_cooldown() {
-                            player
-                                .and_then(|f| f.unit_ranged_attack_time())
-                                .unwrap_or(0)
-                        } else {
-                            0
-                        };
-                        self.cooldowns.start_spell(
-                            *spell_id,
-                            d,
-                            ranged,
-                            now,
-                            Some(&self.modifiers),
-                        );
+                        self.player_spell_cooldown(*spell_id, d, player, now);
                     }
                 }
                 if !pended

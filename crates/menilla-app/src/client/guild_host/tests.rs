@@ -1,0 +1,285 @@
+use crate::client::{
+    casting_integration_tests::{lua, pump, send, setup, ENEMY as REGISTRAR, ME},
+    gameobjects::npc::flags,
+    inventory_integration_tests::{info, item, put_guid, template, values},
+    selection::ObjectRef,
+};
+use benilla_protocol::{
+    guid,
+    messages::{
+        guild_presence, GuildQueryResponse, GuildRoster, GuildRosterMember, PetitionQueryResponse,
+        PetitionShowList, PetitionShowListEntry, PetitionShowSignatures, PetitionSignature,
+        CHARTER_ITEM_ENTRY, ITEM_FLAG_CHARTER,
+    },
+    SessionEvent,
+};
+use menilla_session::ClientCommand;
+
+const ITEM: u64 = (guid::HIGH_ITEM as u64) << 48 | 0x5642;
+const PEER: u64 = 0x83;
+const GUILD: u32 = 8;
+const PETITION: u32 = 44;
+
+fn show_list() -> SessionEvent {
+    SessionEvent::PetitionShowList(PetitionShowList {
+        npc: REGISTRAR,
+        entries: vec![PetitionShowListEntry {
+            charter_cost: 1_000,
+            entry_flags: 1,
+            ..Default::default()
+        }],
+    })
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock FrameXML and memory transport"]
+fn installed_guild_charter_roster_and_tabard_follow_server_state() {
+    let (mut s, h, mut t) = setup();
+    let faction = s
+        .objects()
+        .object(ME)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    send(&h, values(ME, &[(1176, 200_000)]));
+    send(
+        &h,
+        values(
+            REGISTRAR,
+            &[
+                (35, faction),
+                (147, flags::PETITIONER | flags::TABARDDESIGNER),
+            ],
+        ),
+    );
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: REGISTRAR,
+            position: [1., 0., 0.],
+            orientation: 0.,
+        },
+    );
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(
+        &mut s,
+        r#"
+        Seen = { registrar=0, petition=0, tabard=0, pending=0 }
+        local f=CreateFrame('Frame')
+        f:RegisterEvent('GUILD_REGISTRAR_SHOW')
+        f:RegisterEvent('PETITION_SHOW')
+        f:RegisterEvent('OPEN_TABARD_FRAME')
+        f:RegisterEvent('TABARD_SAVE_PENDING')
+        f:SetScript('OnEvent', function()
+            if event == 'GUILD_REGISTRAR_SHOW' then Seen.registrar = Seen.registrar+1 end
+            if event == 'PETITION_SHOW' then Seen.petition = Seen.petition+1 end
+            if event == 'OPEN_TABARD_FRAME' then Seen.tabard = Seen.tabard+1 end
+            if event == 'TABARD_SAVE_PENDING' then Seen.pending = Seen.pending+1 end
+        end)
+    "#,
+    );
+    let object = ObjectRef::of(REGISTRAR, s.objects().object(REGISTRAR).unwrap());
+    let ui = s.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|script| ui.host.talk_ladder_here(script, object));
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::PetitionShowList { npc: REGISTRAR })));
+    send(&h, show_list());
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(&mut s, "return GuildRegistrarFrame:IsVisible()==1 and Seen.registrar==1 and GetGuildCharterCost()==1000"));
+    lua::<()>(&mut s, "BuyGuildCharter('Myth Union')");
+    assert!(h.commands.try_iter().any(
+        |c| matches!(c, ClientCommand::PetitionBuy { npc: REGISTRAR, name } if name == "Myth Union")
+    ));
+    send(
+        &h,
+        item(ITEM, CHARTER_ITEM_ENTRY, 1, false, &[(22, PETITION)]),
+    );
+    let mut pack = Vec::new();
+    put_guid(&mut pack, 532, ITEM);
+    send(&h, values(ME, &pack));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    lua::<()>(
+        &mut s,
+        r#"assert(GetContainerItemLink(0,1)); UseContainerItem(0,1)"#,
+    );
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::PetitionShowSignatures { .. })));
+
+    let mut charter = info(&s, "Guild Charter");
+    charter.flags = ITEM_FLAG_CHARTER;
+    template(&h, CHARTER_ITEM_ENTRY, charter);
+    pump(&mut s, &mut t);
+    lua::<()>(&mut s, "UseContainerItem(0,1)");
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::PetitionShowSignatures { item: ITEM })));
+
+    send(
+        &h,
+        SessionEvent::PetitionShowSignatures(PetitionShowSignatures {
+            item: ITEM,
+            owner: ME,
+            petition_id: PETITION,
+            signatures: vec![PetitionSignature {
+                signer: PEER,
+                unknown: 0,
+            }],
+        }),
+    );
+    pump(&mut s, &mut t);
+    let requests: Vec<_> = h.commands.try_iter().collect();
+    assert!(requests.iter().any(|c| matches!(
+        c,
+        ClientCommand::PetitionQuery {
+            item: ITEM,
+            petition_id: PETITION
+        }
+    )));
+    assert!(requests
+        .iter()
+        .any(|c| matches!(c, ClientCommand::NameQuery { guid: PEER })));
+    send(
+        &h,
+        SessionEvent::PetitionQueryResponse(PetitionQueryResponse {
+            petition_id: PETITION,
+            owner: ME,
+            name: "Myth Union".into(),
+            flags: 1,
+            min_signatures: 9,
+            ..Default::default()
+        }),
+    );
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(&mut s, "return Seen.petition==0"));
+    send(
+        &h,
+        SessionEvent::PlayerName {
+            guid: PEER,
+            name: "Signer".into(),
+            race: 1,
+            class: 1,
+            gender: 0,
+        },
+    );
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        r#"
+        local kind,name = GetPetitionInfo()
+        return Seen.petition==1 and kind=='charter' and name=='Myth Union' and GetPetitionNameInfo(1)=='Signer'
+    "#
+    ));
+    lua::<()>(&mut s, "ClosePetition()");
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::PetitionDecline { .. })));
+    send(&h, values(ME, &[(191, GUILD), (192, 0)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return IsInGuild()==1 and IsGuildLeader()==1"
+    ));
+    lua::<()>(&mut s, "GuildRoster(); GuildRoster()");
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::GuildRosterRequest))
+            .count(),
+        1
+    );
+    send(
+        &h,
+        SessionEvent::GuildRoster(GuildRoster {
+            motd: "Hello".into(),
+            info: "About the guild".into(),
+            rank_rights: vec![0xffff; 5],
+            members: vec![GuildRosterMember {
+                guid: ME,
+                presence: guild_presence::ONLINE,
+                name: "Probe".into(),
+                class: 1,
+                level: 60,
+                ..Default::default()
+            }],
+        }),
+    );
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return GetNumGuildMembers()==1 and GetGuildRosterInfo(1)==nil"
+    ));
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::GuildQuery { guild_id: GUILD })));
+    let mut record = GuildQueryResponse {
+        guild_id: GUILD,
+        name: "Myth Union".into(),
+        ..Default::default()
+    };
+    record.rank_names[0] = "Master".into();
+    send(&h, SessionEvent::GuildQueryResponse(record));
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        r#"
+        local name,rank=GetGuildInfo('player')
+        local member, memberRank=GetGuildRosterInfo(1)
+        return name=='Myth Union' and rank=='Master' and member=='Probe' and memberRank=='Master'
+    "#
+    ));
+
+    let display = s
+        .objects()
+        .object(ME)
+        .unwrap()
+        .fields
+        .unit_displayid()
+        .unwrap_or_default();
+    send(&h, values(ME, &[(132, display as u32)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    send(&h, show_list());
+    pump(&mut s, &mut t);
+    lua::<()>(&mut s, "GetTabardInfo()");
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::TabardVendorActivate { npc: REGISTRAR })));
+    send(&h, SessionEvent::TabardVendorActivate(REGISTRAR));
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(&mut s, "return Seen.tabard==1 and TabardFrame:IsVisible()==1 and TabardModel:CanSaveTabardNow()==1"));
+    lua::<()>(
+        &mut s,
+        "TabardModel:CycleVariation(1,1); TabardModel:Save()",
+    );
+    assert!(h.commands.try_iter().any(|c| matches!(
+        c,
+        ClientCommand::SaveGuildEmblem {
+            vendor: REGISTRAR,
+            design: [1, 0, 0, 0, 0]
+        }
+    )));
+    assert!(lua::<bool>(
+        &mut s,
+        "return Seen.pending==1 and TabardModel:CanSaveTabardNow()==nil"
+    ));
+    send(&h, SessionEvent::SaveGuildEmblemResult(3));
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(
+        &mut s,
+        "return Seen.pending==2 and TabardModel:CanSaveTabardNow()==1"
+    ));
+}

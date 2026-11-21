@@ -678,7 +678,10 @@ impl ClientHost {
                 spell_id,
                 reason,
                 arg,
-            } => self.show_cast_failure(script, spell_id, reason, arg, false),
+            } => {
+                self.show_cast_failure(script, spell_id, reason, arg, false);
+                script.trade_skill_cast_failed(spell_id);
+            }
             SpellEffect::ServerRefusalTail {
                 spell_id,
                 reason,
@@ -753,6 +756,23 @@ impl ClientHost {
                 self.display_cast_text(script, key, template.replacen("%s", &arg, 1));
             }
             SpellEffect::Chain(id) => self.try_cast_here(script, id, false, true),
+            SpellEffect::ProfessionOpen(id) => {
+                self.profession_opener(script, id);
+            }
+            SpellEffect::TradeSkillDisarm => script.trade_skill_disarm(),
+            SpellEffect::TradeSkillGo { spell_id, at } => {
+                if let Some(recast) = script.trade_skill_spell_go(spell_id) {
+                    self.try_cast_here(script, recast, false, true);
+                    script.trade_skill_recast_sent();
+                    script.signal_point(self);
+                }
+                if let Some(spell) = self.catalogs.spells.as_ref().and_then(|s| s.catalog.get(spell_id)) {
+                    let mut s = self.shared.borrow_mut();
+                    let super::SharedState { objects, spell_state, .. } = &mut *s;
+                    let fields = objects.active_player().and_then(|g| objects.object(g)).map(|o| &o.fields);
+                    spell_state.finish_trade_skill_go(spell_id, spell, fields, at);
+                }
+            }
             SpellEffect::SendFailed(command) => self
                 .shared
                 .borrow_mut()

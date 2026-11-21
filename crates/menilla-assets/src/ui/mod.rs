@@ -18,6 +18,32 @@ pub const MINIMAP_COMPOSITE_TEXTURE: usize = usize::MAX - 3;
 pub const FONT_ATLAS_TEXTURE: usize = usize::MAX - 4;
 pub const GLUE_SCENE_TEXTURE: usize = usize::MAX - 5;
 pub const INSPECT_PREVIEW_TEXTURE: usize = usize::MAX - 6;
+
+#[derive(Clone, Copy)]
+pub enum ServicePreview {
+    Stable,
+    Tabard,
+}
+
+impl ServicePreview {
+    pub const ALL: [Self; 2] = [Self::Stable, Self::Tabard];
+
+    pub const fn texture(self) -> usize {
+        usize::MAX - 7 - self as usize
+    }
+
+    pub fn for_frame(name: &str) -> Option<Self> {
+        match name {
+            "PetStableModel" => Some(Self::Stable),
+            "TabardModel" => Some(Self::Tabard),
+            _ => None,
+        }
+    }
+
+    fn from_texture(texture: usize) -> Option<Self> {
+        Self::ALL.into_iter().find(|pane| pane.texture() == texture)
+    }
+}
 pub const MOVIE_TEXTURE_BASE: usize = usize::MAX - 2048;
 pub const MOVIE_TEXTURE_LIMIT: usize = usize::MAX - 1536;
 pub const GAMMA_SHADER: &str = include_str!("gamma.wgsl");

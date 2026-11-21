@@ -122,6 +122,7 @@ pub(super) fn desired(
     input: ActorInput<'_>,
     display: u32,
     cache: &BTreeMap<String, Arc<PreparedModel>>,
+    tabard: Option<(benilla_formats::GuildEmblem, bool)>,
 ) -> Result<Desired> {
     let mut request = None;
     let (path, skins) = match input.kind {
@@ -228,6 +229,10 @@ pub(super) fn desired(
                         }
                     }
                     look.sheath = input.fields.unit_sheath_state().unwrap_or(0);
+                    if let Some((emblem, preview)) = tabard {
+                        look.emblem = Some(emblem);
+                        look.tabard_preview = preview;
+                    }
                 }
                 request = look;
                 (model.model_path, model.textures)

@@ -385,7 +385,7 @@ impl SpellState {
         }
         let def = ctx.def(id);
         if def.is_some_and(|d| d.effects[0] == benilla_formats::SPELL_EFFECT_TRADE_SKILL) {
-            self.emit(SpellEffect::Boundary("profession opener"));
+            self.emit(SpellEffect::ProfessionOpen(id));
             return None;
         }
         if ctx.caster.fields.is_dead_or_ghost()

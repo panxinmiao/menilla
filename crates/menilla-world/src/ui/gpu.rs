@@ -33,6 +33,13 @@ impl<H: UiHost> StockUi<H> {
     pub fn set_inspect_preview(&mut self, view: Option<wgpu::TextureView>) {
         self.render.set_inspect_preview(view);
     }
+    pub fn set_service_preview(
+        &mut self,
+        pane: menilla_assets::ui::ServicePreview,
+        view: Option<wgpu::TextureView>,
+    ) {
+        self.render.set_service_preview(pane, view);
+    }
     pub fn wire<'a>(
         &'a mut self,
         graph: &mut RenderGraph<'a>,

@@ -287,6 +287,7 @@ struct Client {
     last_load: Option<menilla_world::loading::LoadProgress>,
     retiring_motions: objects::RetiringMotions,
     portraits: portraits::Portraits,
+    tabard_visuals: Option<(SceneHandle, u64, Option<[i32; 5]>)>,
     pointer: pointer::PointerHost,
     death_loot: death_loot::DeathLoot,
     hard_landings: hard_landing::HardLandings,
@@ -438,6 +439,7 @@ impl Client {
             last_load: None,
             retiring_motions: Default::default(),
             portraits: Default::default(),
+            tabard_visuals: None,
             pointer,
             death_loot: Default::default(),
             hard_landings,
@@ -1213,6 +1215,22 @@ impl Client {
             }
         }
         if let Some(world) = &mut self.world {
+            if let Some(ui) = &self.session.world_ui {
+                let design = ui.script.tabard_design();
+                let current = (world.client_actor_scene_handle(), ui.host.guild_emblem_revision(), design);
+                if self.tabard_visuals != Some(current) {
+                    self.tabard_visuals = Some(current);
+                    let objects = ui.host.objects();
+                    for (guid, object) in objects.objects() {
+                        let Some(input) = objects::input(guid, object).filter(|input| {
+                            matches!(input.kind, benilla_protocol::EntityKind::Player | benilla_protocol::EntityKind::Corpse)
+                        }) else { continue };
+                        if world.set_client_actor_tabard(guid, ui.host.tabard_for(guid, design)) {
+                            world.observe_client_actor(engine, input, menilla_world::presentation::actors::ActorChange::Refresh)?;
+                        }
+                    }
+                }
+            }
             // Source fire_weapon_trails reads the old driver's actual start
             // before EntityVisualsSet closes that body's WTOBJECTs.
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]

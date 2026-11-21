@@ -1,7 +1,7 @@
 //! Live V-plate descriptor and relation reads from pinned vplates/gate.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{host::SharedState, names, query_cache::Ask, NativeSession};
-use benilla_protocol::{messages::ObjectType, SessionEvent};
+use benilla_protocol::messages::ObjectType;
 use benilla_ui::script::RankTitle;
 use menilla_session::ClientCommand;
 use menilla_world::{
@@ -76,20 +76,6 @@ impl NativeSession {
         relations.get().can_attack(&me, &unit).then_some(target)
     }
 
-    pub(super) fn floating_name_guild_event(&self, event: &SessionEvent) -> bool {
-        let SessionEvent::GuildQueryResponse(answer) = event else {
-            return false;
-        };
-        let mut shared = self.shared.borrow_mut();
-        if answer.name.is_empty() {
-            shared.name_guilds.refuse(answer.guild_id);
-        } else {
-            shared
-                .name_guilds
-                .insert(answer.guild_id, answer.name.clone());
-        }
-        true
-    }
 
     /// Source ShouldShowName (0x6070a0). The native caller supplies actual
     /// body visibility and the current V-key widget gate.
@@ -135,7 +121,7 @@ impl NativeSession {
                             .read(guild_id, Ask::New(&shared.commands), |commands| {
                                 let _ = commands.send(ClientCommand::GuildQuery { guild_id });
                             })
-                            .map(String::as_str)
+                            .map(|guild| guild.name.as_str())
                     })
             } else {
                 fields

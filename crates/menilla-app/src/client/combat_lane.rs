@@ -35,6 +35,7 @@ pub(super) enum CombatNotice {
 impl NativeSession {
     pub(super) fn combat_event(&mut self, event: &SessionEvent) -> bool {
         let macros = self.world_ui.as_ref().map(|u| u.script.macro_bindings());
+        let watch_trade_skill = self.world_ui.as_ref().is_some_and(|ui| ui.script.trade_skill_repeat().0 != 0);
         let mut s = self.shared.borrow_mut();
         let now = s.world_elapsed;
         let tick = s.ui_clock.borrow().frame().elapsed.as_millis() as u32;
@@ -77,6 +78,7 @@ impl NativeSession {
             Some(casting_items),
             commands,
             Instant::now(),
+            watch_trade_skill,
             &resolves,
         );
         let debts = actions::net::event(
@@ -382,7 +384,7 @@ impl NativeSession {
                 if ui.host.merchant_answer(script, answer) {
                     return;
                 }
-                if ui.host.inventory_answer(script, answer) {
+                if ui.host.profession_answer(script, answer) || ui.host.inventory_answer(script, answer) {
                     return;
                 }
                 if super::loot::handles_record(answer.callback) {
