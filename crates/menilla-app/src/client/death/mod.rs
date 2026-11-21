@@ -78,6 +78,14 @@ impl Notice {
     }
 }
 impl DeathState {
+    pub(super) fn map_point(&self) -> Option<benilla_ui::script::UnitMapPosition> {
+        let corpse = self.corpse.as_ref()?;
+        Some(benilla_ui::script::UnitMapPosition {
+            map: u32::try_from(corpse.display_map).ok()?,
+            x: corpse.position[0],
+            y: corpse.position[1],
+        })
+    }
     pub(super) fn free_store_callbacks(&mut self) {
         if let Some(offer) = &mut self.resurrect {
             offer.waits_name = false;

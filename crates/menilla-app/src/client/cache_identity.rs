@@ -50,6 +50,10 @@ impl CacheIdentity {
         self.chars.iter().find(|row| row.guid == guid)
     }
 
+    pub(super) fn character_names(&self) -> Vec<String> {
+        self.chars.iter().map(|row| row.name.clone()).collect()
+    }
+
     /// The source roster realm metadata, before identity's explicit fallback.
     pub(crate) fn realm_name(&self) -> Option<&str> {
         self.realm.as_ref().map(|realm| realm.name.as_str())

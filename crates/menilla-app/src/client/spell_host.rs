@@ -196,6 +196,50 @@ impl ClientHost {
             may_cast,
         );
     }
+    pub(super) fn bind_location_cursor_here(
+        &mut self,
+        script: &mut UiScript,
+        point: [f32; 3],
+        may_cast: bool,
+    ) {
+        if !may_cast || !point.iter().all(|coord| coord.is_finite()) {
+            return;
+        }
+        let mut mark = self.report_mark();
+        let stage = self.shared.borrow_mut().spell_state.bind_location_cursor(point, Instant::now());
+        self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
+
+    pub(super) fn bind_corpse_cursor_here(
+        &mut self,
+        script: &mut UiScript,
+        corpse: super::selection::ObjectRef,
+        may_cast: bool,
+    ) {
+        let target = {
+            let shared = self.shared.borrow();
+            let own = shared.objects.active_player().and_then(|guid| shared.objects.object(guid));
+            shared.objects.object(corpse.guid)
+                .filter(|record| record.allocation == corpse.allocation
+                    && record.fields.created_as() == Some(benilla_protocol::messages::ObjectType::Corpse))
+                .and_then(|record| {
+                    let (_, _, word) = shared.spell_state.targeting.pending()?;
+                    let friendly = super::relations::corpse_friendly(
+                        &record.fields,
+                        Some(&self.catalogs.factions),
+                        own.map(|player| &player.fields),
+                    );
+                    spells::targeting::corpse_bind(word, &record.fields, friendly)
+                })
+        };
+        let Some(target) = target else { return };
+        let mut mark = self.report_mark();
+        let stage = self.with_spell_context(may_cast, |state, ctx, _| {
+            state.bind_corpse_cursor(corpse.guid, target, ctx, Instant::now())
+        }).flatten();
+        self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
+
     pub(super) fn run_cast_stage(
         &mut self,
         script: &mut UiScript,

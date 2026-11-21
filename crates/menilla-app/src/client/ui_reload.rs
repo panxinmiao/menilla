@@ -111,11 +111,20 @@ impl NativeSession {
                 });
             },
         );
-        // Native layout/addon/macro file owners are still unbound. Use only
-        // the actual flat-saved-variable and binding owners present here.
+        output.errors.extend(self.interface_files.borrow_mut().save_layout(
+            &mut ui.script,
+            &mut self.account_files.borrow_mut(),
+            std::time::Instant::now(),
+            true,
+        ));
         if let Err(error) = self.store.write_saved_variables(&ui.script) {
             output.errors.push(error.to_string());
         }
+        output.errors.extend(super::stock_addons::save(
+            &ui.script,
+            &self.store,
+            self.interface_files.borrow().identity(&ui.script),
+        ));
         output
             .errors
             .extend(self.binding_readers.borrow_mut().drain(
@@ -123,6 +132,12 @@ impl NativeSession {
                 &mut self.account_data.borrow_mut(),
                 &mut self.account_files.borrow_mut(),
             ));
+        output.errors.extend(self.interface_files.borrow_mut().save_macros(
+            &mut ui.script,
+            &mut self.account_data.borrow_mut(),
+            &mut self.account_files.borrow_mut(),
+            true,
+        ));
         if let Err(error) = super::chat::save(&self.shared, &self.chat_reader, &mut ui.script, true) {
             output.errors.push(format!("save chat settings: {error:#}"));
         }
@@ -201,6 +216,7 @@ impl NativeSession {
             shared.auction.free_callbacks();
             shared.guild.free_callbacks();
             shared.stable.free_callbacks();
+            shared.world_services.free_callbacks();
         }
         self.death_free_store_callbacks();
     }
@@ -461,6 +477,8 @@ impl NativeSession {
                     }
                     N::Death(n) => self.deliver_death_notice(n),
                     N::WorldDialog(notice) => self.deliver_world_dialog(notice),
+                    N::WorldService(event) => self.deliver_world_service(event),
+                    N::Minimap(event) => self.deliver_minimap(event),
                     N::PlayedTime { total, level } => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script.hosted(&mut ui.host, |script| {
@@ -589,7 +607,10 @@ impl NativeSession {
                 ui.host.inventory_world_enter(script);
             });
             ui.script
-                .hosted(&mut ui.host, |s| s.fire_world_enter_bags());
+                .hosted(&mut ui.host, |s| {
+                    s.derive_macro_bindings(|_, _| true);
+                    s.fire_world_enter_bags();
+                });
             self.shared.borrow_mut().quest_giver.world_enter();
             ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
             ui.script.host_out(|s| ui.host.merchant_world_enter(s));
@@ -597,6 +618,8 @@ impl NativeSession {
             ui.script.host_out(|s| ui.host.pet_world_enter(Some(s)));
             ui.script.host_out(|s| ui.host.mail_world_enter(Some(s)));
             ui.script.host_out(|s| ui.host.battlefield_world_enter(Some(s)));
+            ui.host.world_services_enter();
+            ui.script.host_out(|s| ui.host.minimap_world_enter(s));
             ui.script.host_out(|s| ui.host.auction_world_enter(s));
             self.shared.borrow_mut().professions.world_enter(&mut ui.script);
             ui.script.host_out(|s| ui.host.progression_world_enter(s));

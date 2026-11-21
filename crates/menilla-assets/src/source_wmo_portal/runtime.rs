@@ -713,6 +713,14 @@ impl SourceGroundQuery {
         // no linked group is outdoors. MOGP 0x2000 is irrelevant.
         flags.is_none_or(|flags| flags & EXTERIOR != 0 || flags & 0x8000 != 0)
     }
+    /// The minimap location spell trace admits only authored ADT terrain.
+    pub fn terrain_z(&self, x: f32, y: f32) -> Option<f32> {
+        if let Some(base) = &self.base {
+            return base.terrain_z(x, y);
+        }
+        self.terrain.height_at(&self.raw.terrain, [x, y, 100_000.])
+    }
+
     pub fn cast_down(&self, origin: Vec3, max_drop: f32) -> Option<f32> {
         self.cast_hit(origin, max_drop).map(|hit| hit.height)
     }

@@ -149,8 +149,6 @@ pub(crate) struct MoTransport {
 #[derive(Default)]
 pub(crate) struct GameObjectTemplates {
     templates: QueryCache<u32, GoTemplate>,
-    /// Source meeting-stone queued-area global, retained over enter/leave.
-    pub(crate) queued_area: u32,
     /// The entries the quest log's leaderboard missed, each waiting with the callback `0x4e0800`
     /// (`0x4e0387`). Deviation: one per entry, where the reference keeps one per call, as the
     /// creature arm's waits are kept (`benilla_ui::script::quest_log`).
@@ -353,10 +351,6 @@ impl GameObjectTemplates {
                 ..
             } => self.insert(*entry, *type_id, name.clone(), data),
             SessionEvent::GameObjectUnknown { entry } => self.refuse(*entry),
-            SessionEvent::MeetingStoneSetQueue { area, .. } => {
-                self.queued_area = *area;
-                return false;
-            }
             _ => return false,
         }
         true
@@ -389,7 +383,7 @@ pub(crate) fn pick_policy(
             s.gameobjects
                 .of(f)
                 .and_then(|t| t.meeting_stone.map(|m| m.area)),
-            s.gameobjects.queued_area,
+            s.world_services.stone.area,
         ),
     };
     let highlighted = strategy::go_highlightable(f, reaction, overrides);

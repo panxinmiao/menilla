@@ -388,7 +388,10 @@ impl ClientHost {
                 }) {
                     self.bind_gameobject_cursor_here(script, object.guid, may_cast);
                 }
-            } else if let Some(object) = pick.unit {
+                return;
+            }
+            if let Some(object) = pick.unit {
+                self.click_boundary(ClickBoundary::NpcGreeting { guid: object.guid });
                 let valid = self
                     .shared
                     .borrow()
@@ -417,15 +420,24 @@ impl ClientHost {
                     self.finish_casts(script);
                     self.commit_cast_views(script);
                 }
-            } else {
-                // The unit binder is real. Corpse, GO and terrain binders
-                // remain their own source capabilities, with their actual pick.
-                self.click_boundary(ClickBoundary::SpellCursor {
-                    guid: pick.corpse.map(|corpse| corpse.guid).or(pick.object),
-                    world_point: pick.world_point,
-                });
+                return;
             }
-            return;
+            if let Some(corpse) = pick.corpse {
+                self.bind_corpse_cursor_here(script, corpse, may_cast);
+                return;
+            }
+            if pick.refused {
+                return;
+            }
+            if let Some(point) = pick.world_point {
+                let wants_location = self.shared.borrow().spell_state.targeting.wants_location();
+                self.bind_location_cursor_here(script, point, may_cast);
+                if wants_location {
+                    return;
+                }
+            }
+            // The source keeps the cursor when nothing bound. The empty-world
+            // select leg still runs after a failed terrain bind or a sky click.
         }
         let mut at = Signalled::capture(self);
         let debt = if let Some(object) = pick.unit {

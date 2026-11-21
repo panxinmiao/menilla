@@ -102,6 +102,9 @@ pub(super) struct SharedState {
     pub trade: super::trade_host::TradeSession,
     pub(super) players: super::player_interaction::PlayerInteractions,
     pub(super) summon: super::world_dialog::Summon,
+    pub(super) minimap: super::minimap_host::MinimapState,
+    pub(super) world_map: super::world_map::MapState,
+    pub(super) world_services: super::world_services::WorldServices,
     pub(super) pet: super::pet_host::PetBar,
     pub(super) professions: super::profession_host::Professions,
     pub merchant: super::merchant::MerchantOpen,
@@ -579,9 +582,6 @@ impl CallHost for ClientHost {
                 return Some(Box::new(|_| {}));
             }
         }
-        // These verbs have no cached answer: the source owner sends inside the
-        // Lua call. In particular, two ticket calls remain two ordered packets.
-        // Ticket writes and Stuck still require their position/cast owners.
         if let ScriptCall::Social(call) = &call {
             self.social_call(script, call.clone());
             return Some(Box::new(|_| {}));
@@ -599,6 +599,13 @@ impl CallHost for ClientHost {
             self.party_here(script, request.clone());
             return Some(Box::new(|_| {}));
         }
+        if let ScriptCall::Minimap(minimap) = &call {
+            self.minimap_call(script, *minimap);
+            return Some(Box::new(|_| {}));
+        }
+        if self.world_services_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
         if matches!(call, ScriptCall::Summon(_)) {
             self.confirm_summon();
             return Some(Box::new(|_| {}));
@@ -606,7 +613,6 @@ impl CallHost for ClientHost {
         if self.pet_call(script, &call) {
             return Some(Box::new(|_| {}));
         }
-        use benilla_ui::script::{GmTicketCall, GmTicketIntent};
         use menilla_session::ClientCommand;
         let command = match &call {
             ScriptCall::Pvp(benilla_ui::script::PvpCall::Toggle) => Some(ClientCommand::TogglePvp),
@@ -620,12 +626,6 @@ impl CallHost for ClientHost {
                 min: *min,
                 max: *max,
             }),
-            ScriptCall::GmTicket(GmTicketCall::Ticket(intent)) => match intent {
-                GmTicketIntent::Ask => Some(ClientCommand::GmTicketGet),
-                GmTicketIntent::AskStatus => Some(ClientCommand::GmTicketSystemStatus),
-                GmTicketIntent::Delete => Some(ClientCommand::GmTicketDelete),
-                GmTicketIntent::Write(_) => None,
-            },
             _ => None,
         };
         if let Some(command) = command {
@@ -806,6 +806,8 @@ impl CallHost for ClientHost {
             || self.loot_read_live(ask)
             || self.player_interaction_live(ask)
             || self.summon_read_live(ask)
+            || self.world_map_live(ask)
+            || self.world_services_read(ask)
             || self.pet_read_live(ask)
             || self.battlefield_live(ask)
         {

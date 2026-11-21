@@ -133,7 +133,7 @@ impl Battlefield {
         })
     }
 
-    fn active_map(&self) -> Option<u32> {
+    pub(in crate::client) fn active_map(&self) -> Option<u32> {
         self.active.map(|(_, map)| map)
     }
 
@@ -440,7 +440,7 @@ impl ClientHost {
                     }
                 };
                 if let Some(script) = script {
-                    self.battlefield_map_player(script);
+                    self.world_map_feed(script);
                     if rebuilt {
                         self.battlefield_signal(script, "UPDATE_BATTLEFIELD_SCORE");
                     }
@@ -505,7 +505,8 @@ impl ClientHost {
             }
             SessionEvent::WorldStates { .. } => {
                 if let Some(script) = script {
-                    self.battlefield_map_player(script);
+                    self.world_map_feed(script);
+                    self.rebuild_world_map_landmarks(script);
                     self.battlefield_signal(script, "WORLD_MAP_UPDATE");
                     self.battlefield_signal(script, "UPDATE_WORLD_STATES");
                 }
@@ -581,7 +582,7 @@ impl ClientHost {
         }
         if let Some(script) = script {
             script.reset_battlefield_selection();
-            self.battlefield_map_player(script);
+            self.world_map_feed(script);
         }
     }
 

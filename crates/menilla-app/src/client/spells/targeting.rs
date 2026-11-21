@@ -2,7 +2,10 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::CastCommit;
 use benilla_formats::SpellDisplay;
-use benilla_protocol::{messages::ObjectType, ObjectFields};
+use benilla_protocol::{
+    messages::{CorpseTarget, ObjectType, UseItemTarget},
+    ObjectFields,
+};
 #[derive(Default)]
 pub(crate) struct SpellTargeting(Option<Targeting>);
 #[derive(Clone, Copy, Debug)]
@@ -44,6 +47,17 @@ impl SpellTargeting {
     pub(crate) fn wants_location(&self) -> bool {
         self.pending()
             .is_some_and(|(_, _, word)| word & 0x0060 != 0)
+    }
+    /// BindLocation tests SOURCE before DEST. No stock spell requires both.
+    pub(crate) fn location(&self, point: [f32; 3]) -> Option<UseItemTarget> {
+        let (_, _, word) = self.pending()?;
+        if word & 0x0020 != 0 {
+            Some(UseItemTarget::Source(point))
+        } else if word & 0x0040 != 0 {
+            Some(UseItemTarget::Dest(point))
+        } else {
+            None
+        }
     }
     pub(crate) fn wants_unit(&self) -> bool {
         self.pending()
@@ -105,6 +119,25 @@ impl SpellTargeting {
         })
     }
 }
+/// The standalone corpse arms in 0x6e5b40. Player bodies that have not
+/// released are ordinary unit targets.
+pub(crate) fn corpse_bind(
+    word: u16,
+    corpse: &ObjectFields,
+    friendly: bool,
+) -> Option<CorpseTarget> {
+    if corpse.corpse_is_bones() {
+        return None;
+    }
+    if word & 0x8000 != 0 && friendly {
+        Some(CorpseTarget::Ally)
+    } else if word & 0x0200 != 0 && !friendly {
+        Some(CorpseTarget::Enemy)
+    } else {
+        None
+    }
+}
+
 pub(crate) fn cast_target_mask(def: &SpellDisplay) -> u16 {
     let mut word = def.targets as u16;
     match def.implicit_target_a1 {

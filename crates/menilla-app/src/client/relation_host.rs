@@ -24,6 +24,7 @@ pub(super) enum FieldNotice {
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
     Progression(super::talent_host::FieldNotice),
+    WorldMapExplored(Vec<u32>),
     QuestLog(super::quest_log::watch::Notice),
 }
 pub(super) enum PacketNotice {
@@ -51,6 +52,8 @@ pub(super) enum PacketNotice {
     Trade(super::trade_host::Notice),
     PlayerInteraction(super::player_interaction::Notice),
     WorldDialog(super::world_dialog::Notice),
+    WorldService(benilla_protocol::SessionEvent),
+    Minimap(benilla_protocol::SessionEvent),
     PlayedTime { total: u32, level: u32 },
     Social(super::social_host::Step),
     Merchant(super::merchant::Notice),
@@ -155,6 +158,12 @@ impl NativeSession {
                 } else {
                     super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
                         .npc_field_without_vm(n);
+                }
+                return;
+            }
+            FieldNotice::WorldMapExplored(explored) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.world_map_explored(s, explored));
                 }
                 return;
             }

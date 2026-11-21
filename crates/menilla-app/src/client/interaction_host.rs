@@ -17,7 +17,6 @@ use benilla_ui::script::{ScriptValue, UiScript};
 use menilla_session::ClientCommand;
 #[derive(Clone, Debug, PartialEq)]
 pub enum InteractionBoundary {
-    LocalGameObjectWindow { guid: u64, type_id: i32 },
     NpcService { guid: u64, arm: &'static str },
     Approach { guid: u64, type_id: i32, stop: f32 },
     TalkGesture { guid: u64 },
@@ -202,10 +201,7 @@ impl ClientHost {
             match ty {
                 9 => self.item_text_open_here(script, object.guid),
                 19 => self.mail_open_here(script, object.guid),
-                _ => self.interaction_owed(InteractionBoundary::LocalGameObjectWindow {
-                    guid: object.guid,
-                    type_id: ty,
-                }),
+                _ => self.meeting_stone_join_here(script, object.guid),
             }
             return;
         }

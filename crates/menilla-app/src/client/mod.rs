@@ -51,6 +51,7 @@ mod player_interaction;
 mod profession_host;
 mod host;
 mod interaction_host;
+mod interface_files;
 mod inventory;
 mod inventory_host;
 #[cfg(test)]
@@ -127,7 +128,10 @@ mod trade_integration_tests;
 mod stable_host;
 mod stock_addons;
 mod talent_host;
+mod minimap_host;
 mod world_dialog;
+mod world_map;
+mod world_services;
 mod trainer;
 pub(crate) mod unit_fx_receipts;
 pub(crate) mod video;
@@ -287,6 +291,7 @@ pub struct NativeSession {
     pub state: ClientState,
     pub io: NetHandles,
     chain: Arc<Chain>,
+    source_data: PathBuf,
     movie_source: Rc<benilla_formats::LooseIndex>,
     shared: Rc<RefCell<SharedState>>,
     policy: LoginPolicy,
@@ -314,6 +319,7 @@ pub struct NativeSession {
     account_data: Rc<RefCell<account_data::AccountData>>,
     account_files: Rc<RefCell<account_data::FileStore>>,
     binding_readers: Rc<RefCell<account_data::BindingReaders>>,
+    interface_files: Rc<RefCell<interface_files::InterfaceFiles>>,
     ui_clock: Rc<RefCell<clock::UiClock>>,
     published_world_time: menilla_world::runtime::source_world_time::WorldTime,
     pending_glue_load: Option<GlueScreen>,
@@ -466,6 +472,9 @@ impl NativeSession {
             trade: Default::default(),
             players: Default::default(),
             summon: Default::default(),
+            minimap: Default::default(),
+            world_map: Default::default(),
+            world_services: Default::default(),
             pet: Default::default(),
             professions: Default::default(),
             inventory: Default::default(),
@@ -503,6 +512,7 @@ impl NativeSession {
             },
             io: handles,
             chain: Arc::new(chain),
+            source_data: options.data.clone(),
             movie_source: glue_movie::loose_source(&options.data),
             shared,
             policy: LoginPolicy::new(options.environment),
@@ -530,6 +540,7 @@ impl NativeSession {
             account_data,
             account_files,
             binding_readers: Default::default(),
+            interface_files: Default::default(),
             ui_clock,
             published_world_time: Default::default(),
             pending_glue_load: None,
@@ -856,8 +867,13 @@ impl NativeSession {
         let account_files = self.account_files.clone();
         let reader_shared = self.shared.clone();
         let binding_readers = self.binding_readers.clone();
+        let interface_files = self.interface_files.clone();
+        let source_data = self.source_data.clone();
         let default_keys = self.account_files.borrow().default_keys();
         let addon_chain = self.chain.clone();
+        let addon_store = self.store.clone();
+        let addon_identity = file_identity.clone();
+        let addon_roster = self.cache_identity.character_names();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             self.shared.borrow_mut().cvars.set_read_only(name, true);
         }
@@ -869,10 +885,20 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone()),
             atlas,
             move |script, host| {
-                stock_addons::register(script, addon_chain);
+                interface_files::install_macro_icons(script, addon_chain.clone(), source_data);
+                let errors = stock_addons::register(
+                    script,
+                    addon_chain,
+                    &addon_store,
+                    addon_identity.as_ref(),
+                    &addon_roster,
+                );
+                shared.borrow_mut().errors.extend(errors);
                 chat::seed_vm(script, &shared.borrow(), &catalogs);
                 group_host::seed_vm(script, &shared.borrow(), &catalogs);
                 talent_host::seed_vm(script, &catalogs);
+                minimap_host::seed_vm(script, &shared.borrow());
+                world_services::seed_vm(script, &catalogs);
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 shared.borrow().display.seed_caps(script);
@@ -885,7 +911,7 @@ impl NativeSession {
                 host.seed_quest_log_vm(script);
                 host.seed_auction_vm(script);
                 host.seed_professions(script);
-                host.seed_battlefield_map(script);
+                host.seed_world_map(script);
                 host.seed_stable_vm(script);
                 script.set_lfg_dungeons(catalogs.lfg_dungeons.clone());
                 script.set_default_bindings(default_keys);
@@ -953,6 +979,15 @@ impl NativeSession {
                         ),
                         || {
                             script.fire_event("VARIABLES_LOADED", vec![]);
+                            interface_files.borrow_mut().attach(script, file_identity.clone());
+                            let errors = interface_files::register(
+                                script,
+                                &[account_data::LAYOUT],
+                                &interface_files,
+                                &account_data,
+                                &account_files,
+                            );
+                            reader_shared.borrow_mut().errors.extend(errors);
                             let binding_identity = file_identity.clone();
                             let held = account_data::BINDINGS
                                 .map(|section| !account_data.borrow_mut().register(section));
@@ -980,6 +1015,14 @@ impl NativeSession {
                                 held,
                                 diffs,
                             );
+                            let errors = interface_files::register(
+                                script,
+                                &account_data::MACROS,
+                                &interface_files,
+                                &account_data,
+                                &account_files,
+                            );
+                            reader_shared.borrow_mut().errors.extend(errors);
                             let chat_settled =
                                 account_data.borrow_mut().register(account_data::CHAT);
                             if let Some((chat_realm, chat_name)) = &file_identity {
@@ -1052,6 +1095,8 @@ impl NativeSession {
         self.chat_bubble_inbox.clear();
         self.shared.borrow_mut().players.clear();
         self.death_world_load(destination.map_id);
+        self.world_services_load(destination.map_id);
+        self.shared.borrow_mut().minimap.ground = None;
         self.discard_portrait_updates();
         if self.shared.borrow().objects.active_player().is_some() {
             for notice in world_dialog::Notice::stop_timers() {
@@ -1238,6 +1283,18 @@ impl NativeSession {
                     ui.script.hosted(&mut ui.host, |script| script.fire_event("PLAYER_LOGOUT", vec![]));
                 },
             );
+            output.errors.extend(self.interface_files.borrow_mut().save_layout(
+                &mut ui.script,
+                &mut self.account_files.borrow_mut(),
+                std::time::Instant::now(),
+                true,
+            ));
+            output.errors.extend(self.interface_files.borrow_mut().save_macros(
+                &mut ui.script,
+                &mut self.account_data.borrow_mut(),
+                &mut self.account_files.borrow_mut(),
+                true,
+            ));
             if let Err(error) = chat::save(&self.shared, &self.chat_reader, &mut ui.script, true) {
                 output.errors.push(format!("save chat settings: {error:#}"));
             }
@@ -1245,6 +1302,11 @@ impl NativeSession {
             if let Err(error) = self.store.write_saved_variables(&ui.script) {
                 output.errors.push(error.to_string());
             }
+            output.errors.extend(stock_addons::save(
+                &ui.script,
+                &self.store,
+                self.interface_files.borrow().identity(&ui.script),
+            ));
             output.errors.extend(ui.errors);
             output.errors.extend(ui.script.errors());
             self.account_data
@@ -1307,6 +1369,8 @@ impl NativeSession {
         shared.loot.clear_session();
         shared.pet = Default::default();
         shared.summon = Default::default();
+        shared.minimap.ground = None;
+        shared.world_services.end_session();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             shared.cvars.set_read_only(name, false);
         }
@@ -1853,6 +1917,20 @@ impl NativeSession {
             }
             let player_notice = player_interaction::Notice::from_packet(event);
             let player_handled = player_notice.is_some();
+            let minimap_handled = minimap_host::handles(event);
+            if minimap_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::Minimap(event.clone()),
+                ));
+            }
+            let world_service_handled = self.shared.borrow().world_services.handles(event);
+            if world_service_handled {
+                self.item_lane.push((
+                    group::stamp(),
+                    relation_host::PacketNotice::WorldService(event.clone()),
+                ));
+            }
             let dialog = world_dialog::Notice::from_packet(event);
             let dialog_handled = dialog.is_some();
             if let Some(notice) = dialog {
@@ -2110,6 +2188,7 @@ impl NativeSession {
                     }
                 }
             }
+            self.drain_interface_sections(&mut output);
             if self.world_ui.is_some()
                 && self.account_data.borrow_mut().take_owed(account_data::CHAT)
             {
@@ -2233,6 +2312,8 @@ impl NativeSession {
                 && !trade_handled
                 && !player_handled
                 && !dialog_handled
+                && !minimap_handled
+                && !world_service_handled
                 && !pet_handled
                 && !battlefield_handled
                 && !guild_handled
@@ -2329,6 +2410,9 @@ impl NativeSession {
                 }
                 {
                     let shared = self.shared.borrow();
+                    if let Some((start, explored)) = world_map::explored_notice(notice, &shared.objects) {
+                        combat_places.push(((start, true), relation_host::FieldNotice::WorldMapExplored(explored)));
+                    }
                     if let Some((place, progression)) =
                         talent_host::field_notices(notice, &shared.objects)
                     {
@@ -2635,6 +2719,7 @@ impl NativeSession {
                 self.drain_ui_notices(bindings, &mut output);
             }
         }
+        self.flush_world_services();
         // Warm the selected map even if the first packet burst has yet to arrive.
         self.open_picked_world(bindings, &mut output)?;
         // A reload's arrival is on the same notice lane even with no inbound
@@ -2805,6 +2890,8 @@ impl NativeSession {
             }
             ui.script.host_out(|s| ui.host.watch_interaction_here(s));
             ui.script.host_out(|s| ui.host.battlefield_watch(s));
+            ui.script.host_out(|s| ui.host.minimap_feed(s));
+            ui.script.host_out(|s| ui.host.world_map_feed(s));
             ui.script.host_out(|s| ui.host.mail_tick(s, dt));
         } else {
             ClientHost::new(self.shared.clone(), self.catalogs.clone())
@@ -2850,6 +2937,20 @@ impl NativeSession {
                     &mut self.account_data.borrow_mut(),
                     &mut self.account_files.borrow_mut(),
                 ));
+            output.errors.extend(self.interface_files.borrow_mut().save_macros(
+                &mut ui.script,
+                &mut self.account_data.borrow_mut(),
+                &mut self.account_files.borrow_mut(),
+                false,
+            ));
+            if !self.interface_covered {
+                output.errors.extend(self.interface_files.borrow_mut().save_layout(
+                    &mut ui.script,
+                    &mut self.account_files.borrow_mut(),
+                    ui_frame.at,
+                    false,
+                ));
+            }
             #[cfg(feature = "test-support")]
             {
                 output.account_files_ns = output.account_files_ns.saturating_add(

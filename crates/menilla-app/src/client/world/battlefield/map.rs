@@ -1,134 +1,15 @@
 //! The battleground world-map points and stock WorldStateFrame readout.
 //! Pinned Benilla 63167449. SPDX-License-Identifier: MIT OR Apache-2.0.
-use benilla_formats::{
-    load_world_map_area_catalog, load_world_map_overlay_catalog, AreaTableCatalog, Chain,
-};
 use benilla_protocol::messages::BattlefieldPosition;
 use benilla_ui::script::{
     live::LiveAsk, BattlefieldFlagQuery, BattlefieldFlagView, BattlefieldIconScaleQuery,
-    BattlefieldPositionCountQuery, BattlefieldPositionQuery, BattlefieldPositionView, UiScript,
-    WorldMapOverlayView, WorldMapZoneView, WorldStateUiQuery, WorldStateUiView,
+    BattlefieldPositionCountQuery, BattlefieldPositionQuery, BattlefieldPositionView,
+    WorldStateUiQuery, WorldStateUiView,
 };
 
-use crate::client::{
-    host::SharedState, npc_text::WorldStates, query_cache::Ask, ClientCatalogs, ClientHost,
-};
+use crate::client::{host::SharedState, npc_text::WorldStates, query_cache::Ask, ClientCatalogs};
 
 use super::side;
-
-pub(in crate::client) struct DirectArea {
-    id: u32,
-    map: u32,
-    view: WorldMapZoneView,
-}
-
-/// The source world map builds a separate list for instance maps with no owning continent.
-pub(in crate::client) fn load(
-    chain: &mut Chain,
-    areas: &AreaTableCatalog,
-) -> anyhow::Result<Vec<DirectArea>> {
-    let rows = load_world_map_area_catalog(chain)?;
-    let overlays = load_world_map_overlay_catalog(chain)?;
-    Ok(rows
-        .iter()
-        .filter(|(_, row)| row.area_id != 0 && rows.continent(row.map_id).is_none())
-        .map(|(id, row)| DirectArea {
-            id,
-            map: row.map_id,
-            view: WorldMapZoneView {
-                name: areas.name(row.area_id).unwrap_or(&row.name).to_owned(),
-                map_file: row.name.clone(),
-                area_id: row.area_id,
-                loc_rect: (row.loc_left, row.loc_right, row.loc_top, row.loc_bottom),
-                overlays: overlays
-                    .for_area(id)
-                    .iter()
-                    .map(|o| WorldMapOverlayView {
-                        texture: format!(r"Interface\WorldMap\{}\{}", row.name, o.texture_name),
-                        width: o.texture_width,
-                        height: o.texture_height,
-                        offset_x: o.offset_x,
-                        offset_y: o.offset_y,
-                        explore_bits: o
-                            .area_id
-                            .iter()
-                            .filter(|&&id| id != 0)
-                            .filter_map(|&id| areas.get(id).map(|r| r.explore_flag))
-                            .collect(),
-                        hit_rect: (
-                            o.hit_rect_top,
-                            o.hit_rect_left,
-                            o.hit_rect_bottom,
-                            o.hit_rect_right,
-                        ),
-                        area_name: areas.name(o.area_id[0]).map(str::to_owned),
-                    })
-                    .collect(),
-            },
-        })
-        .collect())
-}
-
-fn project(
-    areas: &[DirectArea],
-    selection: (u32, u32, Option<u32>),
-    map: u32,
-    x: f32,
-    y: f32,
-) -> Option<(f32, f32)> {
-    let id = selection.2?;
-    let area = areas
-        .iter()
-        .find(|entry| entry.id == id && entry.map == map)?;
-    let (left, right, top, bottom) = area.view.loc_rect;
-    let axis = |pos, low, high| {
-        if pos == low || high == low {
-            0.0
-        } else {
-            1.0 - (pos - low) / (high - low)
-        }
-    };
-    let uv = (axis(y, right, left), axis(x, bottom, top));
-    Some(
-        if (0.0..=1.0).contains(&uv.0) && (0.0..=1.0).contains(&uv.1) {
-            uv
-        } else {
-            (0.0, 0.0)
-        },
-    )
-}
-
-impl ClientHost {
-    pub(in crate::client) fn seed_battlefield_map(&self, script: &mut UiScript) {
-        script.set_world_map_direct_areas(
-            self.catalogs
-                .battlefield_maps
-                .iter()
-                .map(|entry| (entry.id, entry.view.clone()))
-                .collect(),
-        );
-        let catalogs = self.catalogs.clone();
-        script.set_world_loc_projector(Box::new(move |selection, map, x, y| {
-            project(&catalogs.battlefield_maps, selection, map, x, y)
-        }));
-    }
-
-    pub(super) fn battlefield_map_player(&self, script: &mut UiScript) {
-        let s = self.shared.borrow();
-        let map = s
-            .world_states
-            .scope()
-            .map(|(map, _)| map)
-            .or_else(|| s.battlefield.active_map());
-        let area = self
-            .catalogs
-            .battlefield_maps
-            .iter()
-            .find(|entry| Some(entry.map) == map)
-            .map(|entry| entry.id);
-        script.set_world_map_player_direct_area(area);
-    }
-}
 
 fn teammates(s: &SharedState) -> impl Iterator<Item = &BattlefieldPosition> {
     let me = s.objects.active_player();
@@ -150,14 +31,10 @@ fn uv(
         .object(p.guid)
         .and_then(|o| o.pose())
         .map_or((p.x, p.y), |pose| (pose.position[0], pose.position[1]));
-    project(
-        &catalogs.battlefield_maps,
-        selection,
-        s.battlefield.active_map().unwrap_or(0),
-        x,
-        y,
-    )
-    .unwrap_or((0.0, 0.0))
+    catalogs
+        .world_map
+        .project(selection, s.battlefield.active_map().unwrap_or(0), x, y)
+        .unwrap_or((0.0, 0.0))
 }
 
 pub(super) fn live(ask: &mut LiveAsk<'_>, s: &SharedState, catalogs: &ClientCatalogs) -> bool {

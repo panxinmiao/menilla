@@ -131,6 +131,7 @@ pub(crate) enum PresentationDebt {
     },
     ChainTargetsFx(Box<super::spell_fx_receipts::GoReceipt>),
     LevelUpFx(super::unit_fx_receipts::LevelReceipt),
+    MeetingStoneJoinFx { owner: Owner, at: u64 },
     AuraFxEdge {
         unit: u64,
         allocation: u64,

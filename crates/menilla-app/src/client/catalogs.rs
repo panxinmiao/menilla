@@ -6,7 +6,7 @@ use benilla_formats::{
 use menilla_session::{realm::RealmTables, RosterNames};
 
 pub struct ClientCatalogs {
-    pub(super) battlefield_maps: Vec<super::world::battlefield::map::DirectArea>,
+    pub(super) world_map: super::world_map::Catalog,
     pub(super) world_state_ui: Option<benilla_formats::WorldStateUiCatalog>,
     pub area_triggers: Option<benilla_formats::AreaTriggerCatalog>,
     pub quest_log: super::quest_log::Tables,
@@ -18,6 +18,7 @@ pub struct ClientCatalogs {
     pub(super) mail: super::mail_host::Catalogs,
     pub(super) auction_houses: Option<benilla_formats::AuctionHouseCatalog>,
     pub(super) stable_prices: Option<benilla_formats::StableSlotPrices>,
+    pub(super) ticket_tables: super::world_services::TicketTables,
     pub(super) pet_stats: Option<(
         benilla_formats::PetPersonalities,
         benilla_formats::PetLoyaltyNames,
@@ -81,10 +82,12 @@ impl ClientCatalogs {
             }
         };
         let areas = benilla_formats::load_area_table_catalog(chain).context("AreaTable.dbc")?;
+        let inventory = super::inventory::Tables::load(chain);
+        let world_map = super::world_map::Catalog::load(chain, &areas, inventory.maps.as_ref())
+            .inspect_err(|error| log::warn!("world map: {error:#}"))
+            .unwrap_or_default();
         Ok(Self {
-            battlefield_maps: super::world::battlefield::map::load(chain, &areas)
-                .inspect_err(|error| log::warn!("battlefield maps: {error:#}"))
-                .unwrap_or_default(),
+            world_map,
             world_state_ui: benilla_formats::load_world_state_ui_catalog(chain)
                 .inspect_err(|error| log::warn!("world-state UI: {error:#}"))
                 .ok(),
@@ -105,6 +108,7 @@ impl ClientCatalogs {
             mail: super::mail_host::Catalogs::load(chain),
             auction_houses: benilla_formats::load_auction_houses(chain).ok(),
             stable_prices: benilla_formats::load_stable_slot_prices(chain).ok(),
+            ticket_tables: super::world_services::TicketTables::load(chain),
             pet_stats: benilla_formats::load_pet_personalities(chain)
                 .ok()
                 .zip(benilla_formats::load_pet_loyalty_names(chain).ok()),
@@ -115,7 +119,7 @@ impl ClientCatalogs {
                     None
                 }
             },
-            inventory: super::inventory::Tables::load(chain),
+            inventory,
             item_displays: benilla_formats::load_item_display_catalog(chain).ok(),
             item_sub_classes: benilla_formats::load_item_sub_classes(chain).ok(),
             spell_focus: benilla_formats::load_spell_focus_catalog(chain).ok(),

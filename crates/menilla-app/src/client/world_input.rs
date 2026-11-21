@@ -131,7 +131,15 @@ pub(super) fn facts(
             PickKind::Corpse {
                 lootable: f.corpse_lootable(),
             },
-            true,
+            shared.spell_state.targeting.pending().is_none_or(|(_, _, word)| {
+                let own = shared.objects.active_player()
+                    .and_then(|guid| shared.objects.object(guid))
+                    .map(|record| &record.fields);
+                let friendly = relations::corpse_friendly(f, Some(&catalogs.factions), own);
+                // The pick tests the ally arm first if both bits are set.
+                let mask = if word & 0x8000 != 0 { word & !0x0200 } else { word };
+                super::spells::targeting::corpse_bind(mask, f, friendly).is_some()
+            }),
             true,
         ),
         EntityKind::GameObject => {

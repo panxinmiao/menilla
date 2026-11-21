@@ -60,7 +60,7 @@
   "api": {
     "shared": "gameobjects:GameObjectTemplates; quest_statuses:gameobjects::npc::QuestStatuses; HostAction::Interaction(InteractionBoundary). Inventory lock/locktype catalogs and all item/spell state are borrowed from existing owners.",
     "file": "gameobjects::store::GameObjectStoreFile new/load_realm/keep_answer/tick/flush mirrors source CreatureStoreFile scheduling; root owns actual invocation.",
-    "packet": "GameObjectTemplates.event consumes GameObjectInfo/Unknown. MeetingStoneSetQueue updates its actual area but returns false to retain missing full queue event/FX consumer. QuestStatuses.event consumes QuestGiverStatus; actual marker prune/teardown/reask remains explicit.",
+    "packet": "GameObjectTemplates.event consumes GameObjectInfo/Unknown. MeetingStoneSetQueue is owned by the world-services packet lane; this renderer/targeting seam reads the canonical queue area from that owner. QuestStatuses.event consumes QuestGiverStatus; actual marker prune/teardown/reask remains explicit.",
     "input": "world_input computes GO facts and object_ref/object_cursor at the real press. Right pick calls use_gameobject_press_here; direct use_gameobject_here computes current cursor. Left pendingGO binds through root bind_gameobject_cursor_here after allocation validation.",
     "cast": "spell_opens(s,c,guid,id,item_guid) provides exact lock predicate; can_target_pending includes source record caster/range. root gameobject_cast_here is the single ordinary AtObject ladder. Existing use_item_here owns key UseItem.",
     "npc": "talk_ladder_here after form/service range/reclick gates uses shared source status/latch; window registration/close lifetimes remain root/merchant/gossip owners.",

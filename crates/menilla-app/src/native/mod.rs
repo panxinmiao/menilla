@@ -539,6 +539,15 @@ impl Client {
                 self.combat_text.bind_source_font(font.clone());
                 return true;
             }
+            D::MeetingStoneJoinFx { owner, at } => {
+                unit_fx::meeting_stone_join(
+                    *owner,
+                    *at,
+                    self.session.catalogs.spell_visuals.as_ref(),
+                    &mut self.spell_fx,
+                );
+                return true;
+            }
             D::LevelUpFx(receipt) => {
                 unit_fx::level_up(
                     receipt,
@@ -1307,6 +1316,7 @@ impl Client {
                 && self.motion.is_some()
                 && self.minimap_environment != Some(minimap_environment)
             {
+                self.session.seat_minimap_ground(world.client_ground_query());
                 if let Some(ui) = &mut self.session.world_ui {
                     let minimap_started = Instant::now();
                     let origin = world.origin_wow();
@@ -1492,6 +1502,9 @@ impl Client {
                     self.profile
                         .record("native_minimap_view", minimap_view_started.elapsed());
                 }
+            }
+            if let Some(pose) = player_pose {
+                self.session.minimap_guide_frame(pose.position, world.origin_wow());
             }
             for entry in world.pending_client_items() {
                 if self.item_asks.insert(entry) {

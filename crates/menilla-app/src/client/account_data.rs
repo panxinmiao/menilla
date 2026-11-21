@@ -18,12 +18,13 @@ use crossbeam_channel::Sender;
 use md5::{Digest as _, Md5};
 use menilla_session::ClientCommand;
 use std::{
-    io::{ErrorKind, Write},
+    io::ErrorKind,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 pub const BINDINGS: [usize; 2] = [2, 3];
+pub(super) const MACROS: [usize; 2] = [4, 5];
 pub const LAYOUT: usize = 6;
 pub const CHAT: usize = 7;
 pub const ACCOUNT_WIDE: [bool; ACCOUNT_DATA_SECTIONS] =
@@ -428,19 +429,8 @@ impl FileStore {
         }
     }
     fn write(&self, path: &Path, bytes: &[u8]) -> Result<()> {
-        self.state.guard(path)?;
-        let tmp = path.with_extension("tmp");
-        self.state.guard(&tmp)?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let mut file =
-            std::fs::File::create(&tmp).with_context(|| format!("create {}", tmp.display()))?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&tmp, path).with_context(|| format!("replace {}", path.display()))?;
-        Ok(())
+        self.state.write_atomic(path, bytes)
+            .with_context(|| format!("replace {}", path.display()))
     }
     /// Chat reader consumes the actual marked local file, not the wire form
     /// stripped of comments. A read failure is not an absent cache.

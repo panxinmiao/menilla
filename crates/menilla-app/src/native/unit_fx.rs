@@ -4,17 +4,31 @@ use super::spell_fx::SpellFxBindings;
 use crate::client::unit_fx_receipts::LevelReceipt;
 use benilla_formats::SpellVisualCatalog;
 use menilla_assets::spell_visual::{EffectBinding, KitDefinition, SpellVisualStage as Stage};
-use menilla_world::effects::client::{Class, Command};
+use menilla_world::effects::client::{Class, Command, Owner};
 
 fn level_command(receipt: &LevelReceipt, visuals: Option<&SpellVisualCatalog>) -> Option<Command> {
-    let (effect_id, path) = visuals?.hardcoded_effect("HARDCODED Unit Level Up")?;
+    hardcoded_command(
+        receipt.owner,
+        receipt.at,
+        visuals,
+        "HARDCODED Unit Level Up",
+    )
+}
+
+fn hardcoded_command(
+    owner: Owner,
+    at: u64,
+    visuals: Option<&SpellVisualCatalog>,
+    name: &'static str,
+) -> Option<Command> {
+    let (effect_id, path) = visuals?.hardcoded_effect(name)?;
     Some(Command::Kit {
-        owner: receipt.owner.unbound(),
+        owner: owner.unbound(),
         spell: 0,
         persistent: false,
         class: Class::Hold,
         follow_root: false,
-        at: Some(receipt.at),
+        at: Some(at),
         kit: KitDefinition {
             stage: Stage::Impact,
             id: 0,
@@ -44,10 +58,21 @@ pub(super) fn level_up(
     }
 }
 
+/// `0x4ca363` plays the named Meeting Stone row on the same 0x13 OneShot host.
+pub(super) fn meeting_stone_join(
+    owner: Owner,
+    at: u64,
+    visuals: Option<&SpellVisualCatalog>,
+    fx: &mut SpellFxBindings,
+) {
+    if let Some(command) = hardcoded_command(owner, at, visuals, "HARDCODED Meeting Stone Join") {
+        fx.queue(command);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use menilla_world::effects::client::Owner;
     #[test]
     fn ding_resolves_the_named_record_without_inventing_spell_or_kit_side_effects() {
         let visuals = SpellVisualCatalog::from_tables(Default::default(), Default::default())

@@ -5,7 +5,7 @@ use super::super::actions::Spells;
 use super::super::selection::ObjectRef;
 use super::*;
 use benilla_formats::{RangeUnit, SpellDisplay};
-use benilla_protocol::messages::{HeldTargets, UseItemTarget};
+use benilla_protocol::messages::{CorpseTarget, HeldTargets, UseItemTarget};
 use crossbeam_channel::Sender;
 use menilla_session::{world::ObjectWorld, ClientCommand};
 use std::time::Instant;
@@ -255,6 +255,16 @@ impl CastContext<'_> {
         guid: u64,
         mods: &SpellModifiers,
     ) -> Option<u8> {
+        self.range_refusal_against(d, guid, (self.range_unit)(guid), mods)
+    }
+
+    fn range_refusal_against(
+        &self,
+        d: &SpellDisplay,
+        guid: u64,
+        target: Option<RangeUnit>,
+        mods: &SpellModifiers,
+    ) -> Option<u8> {
         let dist = self
             .caster
             .guid
@@ -272,7 +282,7 @@ impl CastContext<'_> {
             d,
             self.spells.and_then(|s| s.ranges.get(d.range_index)),
             self.range_caster,
-            (self.range_unit)(guid),
+            target,
             dist,
             mods,
         )
@@ -924,8 +934,7 @@ impl SpellState {
         if !permitted || !self.pending.has_caster() || ctx.objects.object(guid).is_none() {
             return None;
         }
-        // Unit caster relations/range must be supplied by that caster's actual owner,
-        // not by this player's context. Pet TryCast is not admitted by this ladder.
+        // Unit caster relations/range belong to that caster's owner.
         if commit.unit_caster().is_some() {
             self.emit(SpellEffect::Boundary("unit caster cursor bind"));
             return None;
@@ -934,9 +943,44 @@ impl SpellState {
         let range = ctx
             .def(id)
             .and_then(|d| ctx.range_refusal(d, guid, &self.modifiers));
+        self.merge_cursor(UseItemTarget::Unit(guid), rest, range, ctx, now)
+    }
+
+    pub(crate) fn bind_corpse_cursor(
+        &mut self,
+        guid: u64,
+        target: CorpseTarget,
+        ctx: &CastContext<'_>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        let (id, commit, word) = self.targeting.pending()?;
+        if !ctx.permitted || !self.pending.has_caster() || commit.unit_caster().is_some() {
+            return None;
+        }
+        let range = ctx.def(id).and_then(|d| {
+            let target_range = RangeUnit::still(ctx.range_caster.reach);
+            ctx.range_refusal_against(d, guid, Some(target_range), &self.modifiers)
+        });
+        self.merge_cursor(UseItemTarget::Corpse(target, guid), word & !target.target_flag(), range, ctx, now)
+    }
+
+    fn merge_cursor(
+        &mut self,
+        bound: UseItemTarget,
+        rest: u16,
+        range: Option<u8>,
+        ctx: &CastContext<'_>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        let (id, commit, word) = self.targeting.pending()?;
         if rest != 0 && range.is_none() {
+            let (guid, mask) = match bound {
+                UseItemTarget::Unit(guid) => (guid, 0x0002),
+                UseItemTarget::Corpse(kind, guid) => (guid, kind.target_flag()),
+                _ => unreachable!(),
+            };
             // Source partial BindTarget is deliberately silent: no Changed and no send.
-            self.pending.hold_target(guid, 0x0002);
+            self.pending.hold_target(guid, mask);
             self.targeting.narrow(rest);
             return None;
         }
@@ -954,7 +998,20 @@ impl SpellState {
                 reaches: (ctx.report_reaches)(id, reason, None),
             });
         }
-        self.bind_unit_record(id, commit, guid);
+        self.bind_record_target(id, commit, bound);
+        Some(CastStage::CursorSend { now })
+    }
+
+    pub(crate) fn bind_location_cursor(&mut self, point: [f32; 3], now: Instant) -> Option<CastStage> {
+        let (id, commit, _) = self.targeting.pending()?;
+        if !self.pending.has_caster() || commit.unit_caster().is_some() {
+            return None;
+        }
+        let Some(bound) = self.targeting.location(point) else {
+            self.emit(SpellEffect::Changed);
+            return None;
+        };
+        self.bind_record_target(id, commit, bound);
         Some(CastStage::CursorSend { now })
     }
 
