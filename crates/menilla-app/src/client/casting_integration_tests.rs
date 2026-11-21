@@ -878,7 +878,8 @@ fn installed_macro_action_edits_bar_then_targets_before_cast_and_reads_its_sent_
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
 fn installed_on_update_reads_the_real_frame_game_clock_after_net_before_ui() {
     let (mut s, h, mut t) = setup();
-    let before: f64 = lua(
+    s.set_interface_covered(true);
+    lua::<()>(
         &mut s,
         r#"
         CLOCK_PROBE={}
@@ -889,9 +890,16 @@ fn installed_on_update_reads_the_real_frame_game_clock_after_net_before_ui() {
             CLOCK_PROBE.now=GetTime();CLOCK_PROBE.delta=arg1
         end)
         f:Show()
-        return GetTime()
     "#,
     );
+    pump(&mut s, &mut t);
+    let before: f64 = lua(
+        &mut s,
+        "assert(CLOCK_PROBE.now == nil, 'covered frame ran OnUpdate'); return GetTime()",
+    );
+    // Drive the same cover-to-world handoff as the native presenter. The
+    // headless visitor has no loading-screen presenter to clear the cover.
+    s.set_interface_covered(false);
     // This is a real server message, consumed by the ordinary ingress. A single
     // stalled frame then crosses dawn on Time<Real>, while the mover receives
     // only the explicitly capped virtual step. Visitor installs no body owner.
