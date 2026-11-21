@@ -16,7 +16,12 @@ use super::{host::SharedState, query_cache::Ask, ClientCatalogs, ClientHost, Nat
 use benilla_ui::script::{ChannelCommand, RecruitmentPlan};
 use menilla_session::ClientCommand;
 
+mod broadcast;
+mod away;
+#[cfg(test)]
+mod away_tests;
 mod channels;
+mod drunk;
 mod feed;
 
 use channels::zone_bit;
@@ -38,8 +43,7 @@ pub(super) fn system_line(script: &mut UiScript, text: String) {
 mod send_tests;
 
 impl super::ClientHost {
-    /// Pinned ui_chat/input/send: the ordinary, sober send path inside its VM call.
-    /// AFK/DND echo/mirror and drunk speech still require their separate source owners.
+    /// Pinned ui_chat/input/send with its synchronous AFK and DND signal points.
     pub(super) fn send_chat_here(
         &mut self,
         script: &mut UiScript,
@@ -58,6 +62,8 @@ impl super::ClientHost {
             "OFFICER" => K::Officer,
             "BATTLEGROUND" => K::Battleground,
             "CHANNEL" => K::Channel,
+            "AFK" => K::Afk,
+            "DND" => K::Dnd,
             _ => return false,
         };
         let refused = match kind {
@@ -88,7 +94,16 @@ impl super::ClientHost {
                 return true;
             }
         }
-        let (dead, unsupported_policy) = {
+        if kind == K::Afk {
+            self.afk_command(script, send.text);
+            return true;
+        }
+        // The group and channel gates precede the clear. The dead and escape gates follow it.
+        self.clear_afk_for_movement(script);
+        if kind == K::Dnd {
+            send.text = self.dnd_echo(script, send.text);
+        }
+        let (dead, drunk) = {
             let shared = self.shared.borrow();
             let own = shared
                 .objects
@@ -96,16 +111,9 @@ impl super::ClientHost {
                 .and_then(|guid| shared.objects.object(guid));
             (
                 own.is_some_and(|r| r.fields.is_dead_or_ghost()),
-                own.is_some_and(|r| {
-                    r.fields.player_drunk_byte().unwrap_or(0) != 0
-                        || (r.fields.player_flags() & 0x2 != 0
-                            && script.cvar_int("autoClearAFK").is_none_or(|v| v != 0))
-                }),
+                own.and_then(|r| r.fields.player_drunk_byte()).unwrap_or(0),
             )
         };
-        if unsupported_policy {
-            return false;
-        }
         if dead && matches!(kind, K::Say | K::Yell | K::Emote) {
             super::host::display_key(script, &self.shared, "ERR_CHAT_WHILE_DEAD");
             script.signal_point(self);
@@ -141,6 +149,20 @@ impl super::ClientHost {
                     .map_or_else(not_found, str::to_owned)
             }
         });
+        if drunk != 0 {
+            let cap = if text.len() < 0x100 { 0x100 } else { usize::MAX };
+            let shared = self.shared.borrow();
+            let enabled = shared.cvars.flag("profanityFilter").unwrap_or(true);
+            let strength = (f64::from(drunk.min(100)) * f64::from(0.01_f32)) as f32;
+            text = drunk::slur(
+                &text,
+                strength,
+                cap,
+                rand::random::<u32>,
+                |probe| enabled && shared.chat_filters.mask(probe),
+                &script.global_text("SLURRED_SPEECH"),
+            );
+        }
         if benilla_ui::script::validate_escapes(&mut text).is_err() {
             script.raise_in_call(benilla_ui::script::INVALID_ESCAPE);
             return true;
@@ -1366,6 +1388,10 @@ impl NativeSession {
                 self.chat_disconnected();
                 return false;
             }
+            SessionEvent::ZoneUnderAttack { .. } | SessionEvent::DefenseMessage { .. } => {
+                self.observe_defense_broadcast(event);
+                return true;
+            }
             SessionEvent::ChatWrongFaction => {
                 self.chat_error("ERR_CHAT_WRONG_FACTION", None);
                 return true;
@@ -1427,6 +1453,16 @@ impl NativeSession {
     fn fire_chat_packet(&mut self, line: feed::Held) {
         match line.packet {
             Packet::Message(message) => self.fire_chat_message(message),
+            Packet::DefenseLine { text, channel } => {
+                let mut event = ChatEvent {
+                    name: "CHAT_MSG_CHANNEL",
+                    text,
+                    channel,
+                    ..Default::default()
+                };
+                self.shared.borrow().chat_channels.stamp_channel(&mut event);
+                self.fire_chat_lines(vec![event]);
+            }
             Packet::Notice { byte, name, tail } => {
                 let (events, free, before, after_confirm) = {
                     let mut shared = self.shared.borrow_mut();

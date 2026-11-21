@@ -463,6 +463,36 @@ impl SelfController {
     pub fn stand_state(&self, descriptor: u8) -> u8 {
         self.stand_pending.unwrap_or(descriptor)
     }
+    /// The idle timer uses the active player even when a different body is controlled.
+    /// A sit goes through the same pending posture word as a movement stand-up.
+    pub(crate) fn sit_after_idle(
+        &mut self,
+        guid: u64,
+        fields: &benilla_protocol::ObjectFields,
+        objects: &ObjectWorld,
+        precast: bool,
+        sender: &Sender<ClientCommand>,
+    ) -> bool {
+        const IN_COMBAT_OR_TAXI: u32 = 0x18_0000;
+        let ready = self.stand_state(fields.unit_stand_state()) == 0
+            && fields.unit_flags() & IN_COMBAT_OR_TAXI == 0
+            && fields.unit_mount_display_id() == 0
+            && self.auto_move.is_none()
+            && !fields.unit_is_dead()
+            && !fields.unit_dynflag_dead()
+            && fields.unit_channel_spell() == 0
+            && !precast
+            && self.spell_move_flags(objects) & (f::ANY_MOVE | f::SWIMMING) == 0;
+        if !ready || objects.active_player() != Some(guid) {
+            return false;
+        }
+        if sender.send(ClientCommand::StandStateChange { state: 1 }).is_err() {
+            return false;
+        }
+        self.stand_pending = Some(1);
+        true
+    }
+
     /// Source Player::move_flags: the last streamed local mover word, rather
     /// than a newly inferred direction from held keys.
     pub(crate) fn spell_move_flags(&self, objects: &ObjectWorld) -> u32 {
@@ -595,6 +625,7 @@ impl SelfController {
                 BindingInput::Start(HeldInput::TurnOrAction | HeldInput::CameraOrSelectOrMove)
                     | BindingInput::Fire(FiredInput::ToggleAutoRun)
             ));
+        let after_cancel = out.effects.len();
         if stops_auto_move {
             let autorun = self.inputs.autorun;
             self.finish_auto_move(&mut out.effects);
@@ -609,7 +640,7 @@ impl SelfController {
         let stun = record.fields.unit_flags() & 0x40000 != 0;
         let translate = !dead && !self.mover.modes.rooted;
         let turn = !dead && !stun;
-        let (bits, _, _) = self.commands(translate, turn);
+        let (bits, forward, side) = self.commands(translate, turn);
         let jumping = matches!(input, BindingInput::Fire(FiredInput::Jump));
         let moves = if jumping {
             translate
@@ -623,8 +654,22 @@ impl SelfController {
             self.stand_pending = Some(0);
             let _ = sender.send(ClientCommand::StandStateChange { state: 0 });
         }
-        if moves && self.foreign.is_none() {
-            out.effects.push(ControlEffect::ClearAfk);
+        // Pinned631 SetCommands' tick and Jump clear AFK on the driven player.
+        // The input emitters exclude a follow/approach's synthetic forward.
+        let clears_afk = if jumping {
+            translate
+        } else {
+            matches!(
+                input,
+                BindingInput::Start(_)
+                    | BindingInput::Stop(_)
+                    | BindingInput::Fire(FiredInput::ToggleAutoRun)
+            ) && (translate && (forward != i32::from(self.auto_forward) || side != 0)
+                || bits & (f::TURN_LEFT | f::TURN_RIGHT) != 0)
+        };
+        if self.foreign.is_none() && clears_afk {
+            // The clear's listeners precede the follow-end and loot-close signals.
+            out.effects.insert(after_cancel, ControlEffect::ClearAfk);
         }
         let started = bits & !before_bits & f::STEERING != 0;
         if jumping && moves || !jumping && started {
@@ -788,6 +833,17 @@ impl SelfController {
                     counter: *counter,
                     launch: *launch,
                 })
+            }
+            SessionEvent::ObjectValues { guid, fields } if self.self_guid == Some(*guid) => {
+                if let Some(pending) = self.stand_pending {
+                    let echoed = fields.raw_fields().find(|(index, _)| {
+                        *index == benilla_protocol::field::FIELD_UNIT_BYTES_1
+                    });
+                    if echoed.is_some_and(|(_, bytes)| bytes as u8 == pending) {
+                        self.stand_pending = None;
+                    }
+                }
+                out.handled = false;
             }
             SessionEvent::LoggedOut => self.reset(),
             SessionEvent::Disconnected {

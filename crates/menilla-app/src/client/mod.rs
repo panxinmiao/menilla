@@ -22,6 +22,7 @@ mod catalogs;
 mod character_stats;
 mod chat;
 pub(crate) mod chat_bubbles;
+pub(crate) mod chat_idle;
 pub mod clock;
 mod combat;
 pub(crate) mod combat_fx_input;
@@ -297,6 +298,7 @@ pub struct NativeSession {
     transfer: Option<(u32, Option<u32>)>,
     chat_reader: Rc<RefCell<chat::Reader>>,
     chat_bubble_inbox: chat_bubbles::Inbox,
+    last_idle_input: Duration,
     chat_feed: chat::Feed,
     account_data: Rc<RefCell<account_data::AccountData>>,
     account_files: Rc<RefCell<account_data::FileStore>>,
@@ -441,6 +443,7 @@ impl NativeSession {
             merchant: Default::default(),
             mail: Default::default(),
             ignored_players: Default::default(),
+            afk: false,
             chat_filters: chat_bubble_inbox.filters(),
             banker: None,
             trade: Default::default(),
@@ -501,6 +504,7 @@ impl NativeSession {
             transfer: None,
             chat_reader: Default::default(),
             chat_bubble_inbox,
+            last_idle_input: Duration::ZERO,
             chat_feed: Default::default(),
             account_data,
             account_files,
@@ -1239,6 +1243,7 @@ impl NativeSession {
         // (source net::session::disconnect), never a UI-only reload/worldport.
         self.shared.borrow_mut().casting_items.clear_session();
         self.shared.borrow_mut().mail.end_session();
+        self.shared.borrow_mut().afk = false;
         self.death_session_clear();
         self.shared.borrow_mut().spell_state.session_end();
         self.shared.borrow_mut().auras.tear_down(None);
@@ -2162,6 +2167,7 @@ impl NativeSession {
                 self.shared.borrow_mut().quest_queries.notice(notice);
                 {
                     let mut shared = self.shared.borrow_mut();
+                    shared.reconcile_afk(notice);
                     let SharedState {
                         objects,
                         selection,
@@ -2311,7 +2317,11 @@ impl NativeSession {
                 }
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().quest_relations_changed = true;
-                    self.shared.borrow_mut().objects.arrive(*guid);
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        shared.objects.arrive(*guid);
+                        shared.seed_afk();
+                    }
                     self.observe_camera_scope(true);
                     self.shared.borrow().far_sight_field_edge();
                     let claimed = self.shared.borrow_mut().objects.claim_mover(*guid);
@@ -2719,6 +2729,7 @@ impl NativeSession {
         }
         ClientHost::new(self.shared.clone(), self.catalogs.clone()).quest_query_frame();
         self.flush_pending_melee_feedback();
+        self.chat_idle_frame(ui_frame.elapsed);
         self.chat_frame();
         if let Some(ui) = &mut self.world_ui {
             if let Err(error) = chat::save(&self.shared, &self.chat_reader, &mut ui.script, false) {

@@ -2021,6 +2021,7 @@ struct NativeClient {
     cursor_grabbed: bool,
     deferred_input: hold::DeferredInput,
     replaying_input: bool,
+    idle_input: crate::client::chat_idle::RawInput,
     pacing: pacing::NativePacing,
     display: Option<display::NativeDisplay>,
     exit: bool,
@@ -2056,6 +2057,7 @@ impl AppHandler for NativeClient {
             cursor_grabbed: false,
             deferred_input: Default::default(),
             replaying_input: false,
+            idle_input: Default::default(),
             pacing: pacing::NativePacing::from_process(),
             display: None,
             exit: false,
@@ -2113,6 +2115,10 @@ impl AppHandler for NativeClient {
         let Some(client) = &mut self.client else {
             return false;
         };
+        // Stamp original raw records before a cover, edit box or pick hold can consume them.
+        if !self.replaying_input && self.idle_input.observe(event, self.cursor_grabbed) {
+            client.session.note_idle_input(self.started.elapsed());
+        }
         if let winit::event::WindowEvent::Resized(size) = event {
             if size.width > 0 && size.height > 0 {
                 client.resize((size.width, size.height));
@@ -2241,6 +2247,10 @@ impl AppHandler for NativeClient {
             return;
         };
         let focused = native(window).has_focus();
+        // DeviceEvent::MouseMotion goes directly to Myth's input adapter.
+        if focused && engine.input.relative_mouse_delta() != Vec2::ZERO {
+            client.session.note_idle_input(now.duration_since(self.started));
+        }
         let grab = focused
             && !client.cover.active
             && client.world.is_some()

@@ -1052,6 +1052,7 @@ impl AppHandler for ProbeClient {
             cursor_grabbed: false,
             deferred_input: Default::default(),
             replaying_input: false,
+            idle_input: Default::default(),
             pacing: pacing::NativePacing::from_process(),
             display: None,
             exit: false,

@@ -2,7 +2,7 @@
   "repository": "https://github.com/samwhosung/benilla",
   "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Native stock chat channel ownership, including the source chat-cache grammar, hosted Lua channel verbs, ordered chat packet delivery and guarded section-7 persistence.",
+  "scope": "Native stock chat channels, ordered packet delivery, defense broadcasts, AFK/DND and idle behavior, with guarded section-7 persistence.",
   "source_sha256_lf": {
     "crates/benilla-app/src/ui_chat/settings.rs": "eba323f2c5edf379c851f31b007ca63891e966c8c719fb1591d450da4b2c8e5b",
     "crates/benilla-app/src/ui_chat/edit.rs": "4bb287b4c719e2fc2456863bb642f410f75c55a706b3868349cc60992ba6d0f8",
@@ -18,13 +18,23 @@
     "crates/benilla-app/src/ui_chat/language.rs": "d7cb0be2bb1f2f3728392c3e9f94071b5f295fe3f3d6c3aaac52f421a0790aca",
     "crates/benilla-app/src/ui_chat/net.rs": "cf97b368ae082891c2cdfbd6ab09bef9a08ade7f531924534e696ec6ae1f21f0",
     "crates/benilla-app/src/ui_chat/recruitment.rs": "61b6f31116fdfb260fe843889ffa1c4d3eb1ec0fc5ae474ce761955d41b1bbd6",
-    "crates/benilla-app/src/ui_chat/roster.rs": "178a359f5a77e29c710851988f64e0b425bf3e2fae313c7985178c61021be303"
+    "crates/benilla-app/src/ui_chat/roster.rs": "178a359f5a77e29c710851988f64e0b425bf3e2fae313c7985178c61021be303",
+    "crates/benilla-app/src/ui_chat/away.rs": "eb59687a1796b00d4960e7bf467ae13bf954b3647a2bc9d23e3ea2db353114d0",
+    "crates/benilla-app/src/ui_chat/broadcast.rs": "ff16a8a5881e266468f72b23ff2b053c140b450642ae5a786d2d178ac7ac271b",
+    "crates/benilla-app/src/ui_chat/idle.rs": "977ac8437feba46687986864eb26776c121960dbc9859e96ea87514246eec434",
+    "crates/benilla-app/src/ui_chat/input/send.rs": "105e5b9fe78561c9ecd4eba44c451706fa53b3282c64ca876ceb86bc63986f4d",
+    "crates/benilla-app/src/ui_chat/input/drunk.rs": "7719ac593fb952714b6bbc4b433fbaf6e3a3e4fd0d664d55f2581c9777d900bf"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-app/src/client/chat.rs": "f23e8fe8c5fba9d5fb7848b70221b40a93ffc443705ecb6cbf30f7020b88428c",
+    "crates/menilla-app/src/client/chat.rs": "ada9168be6209c14e2de19c732429dc686764a9424009984be889737196e9dd0",
     "crates/menilla-app/src/client/chat/channels.rs": "337897c11bdb16df295156b8a13a5641d3c513190cd944d883e67fbf144169d6",
-    "crates/menilla-app/src/client/chat/feed.rs": "c030a7c7c7ae8cb0bb82d92909c3fd48a0099cbcb0448861abeec09f17169340",
-    "crates/menilla-app/src/client/chat_bubbles.rs": "859ee24f54d7509809e41a7b81929849db051de5a9a4716d90ba275dfcc4089f"
+    "crates/menilla-app/src/client/chat/feed.rs": "d043a594c773de4257e4aff1264c7b968e7935a5d51ccaafaf36c0136c3153ce",
+    "crates/menilla-app/src/client/chat_bubbles.rs": "859ee24f54d7509809e41a7b81929849db051de5a9a4716d90ba275dfcc4089f",
+    "crates/menilla-app/src/client/chat/away.rs": "d98a81d9c411dd8a6fe8ab319b56784add566074fb3666c64c61b9897ffef086",
+    "crates/menilla-app/src/client/chat/broadcast.rs": "6a523bd10fd3d6f66ed739401c9f803454bd42ba9837084172bfd423ef817bff",
+    "crates/menilla-app/src/client/chat/drunk.rs": "cef63ea264efbc84010a78713468905aba08d7cb7057863e53ba9fab98769fd6",
+    "crates/menilla-app/src/client/chat_bubbles/filters.rs": "fb492981c6aca105a3ae81c9452e87988535663a4b9c0561f952abda5b8d1b0d",
+    "crates/menilla-app/src/client/chat_idle.rs": "e560dd14e4aef9ce6dc5f3ecc1fff3a0885ea6eb3e820deab456912bac84ea1e"
   },
   "cause": "Native world startup omitted settings::restore_chat_looks between VARIABLES_LOADED and arm_player_login. The source loader fires UPDATE_CHAT_WINDOWS then the entire UPDATE_CHAT_COLOR registry burst even on a settled missing file; without it stock FloatingChatFrame initialization never replaces its XML background state.",
   "behavior": [
@@ -36,11 +46,15 @@
     "Translate channel verbs into their real ClientCommands synchronously. Server YOU_JOINED confirms before Lua runs; leave and refusal free after Lua. Preserve slot holes, DBC IDs and event instance values.",
     "Feed the zone catalog and source three-pass zone walk from the native world's existing committed area sample. Join restored custom channels after zone entries, keep city-only rows suspended in their original slots, and retry guild recruitment when the zone or guild permits.",
     "Keep unresolved lines in arrival order across name callbacks; a callback can release its ready lines ahead of unrelated unresolved ones. Use the localized Languages.dbc rows for both language APIs and incoming chat labels, and share the filtered chat buffer with world bubbles.",
-    "Format and report real channel rosters after their player-name lookups. Use the native ignore list for sender filtering and report an ignored whisper through the protocol, retaining the GM exception."
+    "Format and report real channel rosters after their player-name lookups. Use the native ignore list for sender filtering and report an ignored whisper through the protocol, retaining the GM exception.",
+    "At receipt, route localized area-attack and wire defense text to confirmed DEFENSE channels. Filter local defense by the player's zone and the subject area's parent. The display latch retains the selected channels and the chat sender ABI.",
+    "Echo AFK and DND inside their call before the packet. AFK uses a mirror seeded on arrival and reconciled only by AFK, DND or GM flag changes. DND reads the active descriptor. Other eligible chat sends and movement commands share ClearAFK and honor autoClearAFK.",
+    "Route server AFK and DND replies through named, sender-filtered stock chat events. DND keeps the source target-token, slur and escape processing of the ordinary send path.",
+    "Raw input drives the process idle clock. After five minutes request the permitted posture and default AFK. After thirty minutes use the stock logout owner and its pending/cancel gate."
   ],
   "remaining_boundaries": [
     "Configured state_home starts section 7 pending. The source AccountData owner reconciles server digests and downloads. A server that sends none leaves it pending; it cannot cause an overwrite.",
-    "Chat pane and bubble processing share the language/filter buffer. Source text-emote gestures, AFK/DND outbound policy, spoken drunkenness and defense broadcasts still need their dedicated owners."
+    "Source text-emote gestures still require their dedicated owner."
   ],
   "validation": {
     "cpu_selector": "client::chat::tests",
@@ -63,6 +77,15 @@
     "installed_channel_probe": {
       "selector": "client::chat::send_tests::installed_chat_channels_keep_confirmed_slots_and_release_lines_in_packet_order",
       "scope": "Installed zh-CN FrameXML/DBC with MemoryNet, synchronous channel controls, zone auto-join and crossing, packet callback order, roster styling, localized header and confirmed slot ABI."
+    },
+    "installed_defense_and_away_probes": {
+      "selectors": [
+        "installed_chat_defense",
+        "installed_chat_away",
+        "installed_chat_idle",
+        "installed_afk_movement"
+      ],
+      "scope": "Installed zh-CN FrameXML/DBC and MemoryNet, with chat consumption, packet ordering, authoritative descriptors, synchronous keys, and controllable idle-clock boundaries."
     }
   },
   "account_data_owner": "ACCOUNT-DATA-PROVENANCE.json records the actual section-7 MD5/check/download owner and guarded native FileStore. Configured state no longer relies on a permanently unbound Pending placeholder; the session must feed every packet in order and run owed readers at its stamp."

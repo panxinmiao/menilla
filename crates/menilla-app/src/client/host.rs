@@ -64,6 +64,7 @@ pub(super) struct SharedState {
     pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
     pub names: super::names::NameCache,
     pub(super) ignored_players: std::collections::HashSet<u64>,
+    pub(super) afk: bool,
     pub(super) chat_filters: Rc<super::chat_bubbles::filters::Filters>,
     pub chat_channels: super::chat::ChannelState,
     pub name_guilds: super::query_cache::QueryCache<u32, String>,

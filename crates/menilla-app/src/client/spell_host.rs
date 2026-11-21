@@ -26,6 +26,12 @@ impl ClientHost {
                 super::control::ControlEffect::AbortCast => {
                     self.cancel_cast_here(script, true, false)
                 }
+                super::control::ControlEffect::ClearAfk => {
+                    let remote_view = self.shared.borrow().far_sight.on();
+                    if !remote_view {
+                        self.clear_afk_for_movement(script);
+                    }
+                }
                 super::control::ControlEffect::CloseLoot => self.loot_move_here(script),
                 super::control::ControlEffect::StopAutoMove => self.stop_auto_move_here(script),
                 super::control::ControlEffect::AutoFollowEnd => self.signal_follow_end(script),
@@ -897,5 +903,89 @@ impl super::NativeSession {
         if let Some(ui) = &mut self.world_ui {
             ui.script.host_out(|script| ui.host.flush_spell_since(script, &mut mark));
         }
+    }
+}
+
+#[cfg(test)]
+mod movement_afk_tests {
+    use crate::client::{
+        casting_integration_tests::{lua, setup},
+        gameobject_integration_tests::ClickMoveFloor,
+        inventory_integration_tests::binding,
+    };
+    use menilla_session::{ChatKind, ClientCommand};
+
+    #[test]
+    #[ignore = "requires installed read-only WoW FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
+    fn installed_afk_movement_clears_at_the_binding_with_live_cvar_and_held_bits() {
+        let (mut session, harness, time) = setup();
+        let mut floor = ClickMoveFloor::new(&session, time);
+        floor.advance(&mut session, 3);
+        lua::<()>(
+            &mut session,
+            r#"
+            assert(CLEARED_AFK and strlen(CLEARED_AFK) > 0)
+            SetCVar("autoClearAFK", "1")
+            AFK_CLEAR_COUNT = 0
+            local frame = CreateFrame("Frame")
+            frame:RegisterEvent("CHAT_MSG_SYSTEM")
+            frame:SetScript("OnEvent", function()
+                if arg1 == CLEARED_AFK then
+                    AFK_CLEAR_COUNT = AFK_CLEAR_COUNT + 1
+                end
+            end)
+            SendChatMessage("movement fixture", "AFK")
+            "#,
+        );
+        assert!(harness.commands.try_iter().any(|packet| matches!(
+            packet,
+            ClientCommand::Chat { kind: ChatKind::Afk, ref text, .. } if text == "movement fixture"
+        )));
+
+        let clear_packets = || {
+            harness
+                .commands
+                .try_iter()
+                .filter(|packet| {
+                    matches!(packet, ClientCommand::Chat {
+                        kind: ChatKind::Afk, text, target: None, language: None,
+                    } if text.is_empty())
+                })
+                .count()
+        };
+        binding(
+            &mut session,
+            r#"
+            MouselookStart() MouselookStop()
+            assert(AFK_CLEAR_COUNT == 0)
+            MoveForwardStart()
+            assert(AFK_CLEAR_COUNT == 1)
+            SendChatMessage("movement fixture", "AFK")
+            MoveForwardStart() ToggleRun() MoveForwardStop()
+            assert(AFK_CLEAR_COUNT == 1)
+            Jump()
+            assert(AFK_CLEAR_COUNT == 2)
+            "#,
+        );
+        assert_eq!(clear_packets(), 2);
+        binding(
+            &mut session,
+            r#"
+            SendChatMessage("movement fixture", "AFK")
+            SetCVar("autoClearAFK", "0")
+            StrafeLeftStart() StrafeLeftStop()
+            assert(AFK_CLEAR_COUNT == 2)
+            "#,
+        );
+        assert_eq!(clear_packets(), 0);
+        binding(
+            &mut session,
+            r#"
+            SetCVar("autoClearAFK", "1")
+            TurnLeftStart() TurnLeftStop()
+            assert(AFK_CLEAR_COUNT == 3)
+            "#,
+        );
+        assert_eq!(clear_packets(), 1);
     }
 }

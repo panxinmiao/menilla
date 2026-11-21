@@ -235,10 +235,11 @@ impl Filters {
     }
 
     /// Source list order and the rotating byte mask.
-    pub(in crate::client) fn mask(&self, text: &mut String) {
+    pub(in crate::client) fn mask(&self, text: &mut String) -> bool {
         if text.is_empty() || self.profanity.len() == 0 {
-            return;
+            return false;
         }
+        let mut changed = false;
         let mut subject = ascii_lower(text);
         let mut candidates = self.profanity.candidates(&subject);
         let mut at = 0;
@@ -263,6 +264,7 @@ impl Filters {
                 }
             }
             if wrote {
+                changed = true;
                 candidates = self
                     .profanity
                     .candidates(&subject)
@@ -274,5 +276,6 @@ impl Filters {
                 at += 1;
             }
         }
+        changed
     }
 }

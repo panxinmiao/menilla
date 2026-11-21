@@ -131,6 +131,10 @@ impl Logout {
             _ => None,
         }
     }
+    pub(super) fn idle_camp_ready(&self) -> bool {
+        self.world_handle && !self.pending
+    }
+
     pub fn take_exit(&mut self) -> bool {
         std::mem::take(&mut self.exit)
     }

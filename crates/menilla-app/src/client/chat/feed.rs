@@ -49,6 +49,7 @@ impl ChatEvent {
 
 pub(super) enum Packet {
     Message(ChatMessage),
+    DefenseLine { text: String, channel: String },
     Notice {
         byte: u8,
         name: String,
@@ -64,7 +65,11 @@ pub(super) enum Packet {
 
 impl Packet {
     fn needs_display(&self) -> bool {
-        matches!(self, Self::Message(message) if !message.is_addon())
+        match self {
+            Self::Message(message) => !message.is_addon(),
+            Self::DefenseLine { .. } => true,
+            _ => false,
+        }
     }
 
     fn name_guids(&self) -> [u64; 2] {
@@ -92,6 +97,7 @@ impl Packet {
                 _ => [0, 0],
             },
             Self::Roll { guid, .. } => [*guid, 0],
+            Self::DefenseLine { .. } => [0, 0],
         }
     }
 }
