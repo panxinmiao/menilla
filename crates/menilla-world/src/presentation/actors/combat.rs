@@ -87,23 +87,22 @@ impl WorldView {
                         menilla_assets::source_creature_animation::move_flags::TURN_RIGHT
                     };
                 }
-                if !facts.has_spline {
-                    if actor.root.is_some() {
-                        let root = actor.body_seat;
-                        engine
-                            .scene_manager
-                            .get_scene_mut(self.scene_handle)
-                            .context("client facing scene removed")?
-                            .edit_node(root)
-                            .set_rotation(
-                                super::world::actor_rotation(input).conjugate()
-                                    * super::locomotion::rotation(
-                                        &report,
-                                        frame.movement.flags,
-                                        facts.pitch,
-                                    ),
-                            );
-                    }
+                if actor.root.is_some() {
+                    let scene = engine
+                        .scene_manager
+                        .get_scene_mut(self.scene_handle)
+                        .context("client facing scene removed")?;
+                    let rotation = if facts.has_spline {
+                        Quat::IDENTITY
+                    } else {
+                        super::world::actor_rotation(input).conjugate()
+                            * super::locomotion::rotation(
+                                &report,
+                                frame.movement.flags,
+                                facts.pitch,
+                            )
+                    };
+                    actor.set_display_rotation(scene, rotation);
                 }
                 Ok::<_, anyhow::Error>(report)
             })

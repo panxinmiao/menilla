@@ -844,9 +844,7 @@ impl WorldView {
             .edit_node(root)
             .set_position_vec(position)
             .set_rotation(rotation);
-        scene
-            .edit_node(actor.body_seat)
-            .set_rotation(Quat::IDENTITY);
+        actor.set_display_rotation(scene, Quat::IDENTITY);
         if changed && actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "move");
         }

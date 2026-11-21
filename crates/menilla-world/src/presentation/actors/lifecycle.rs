@@ -731,18 +731,17 @@ impl WorldView {
                             menilla_assets::source_creature_animation::move_flags::TURN_RIGHT
                         };
                     }
-                    scene
-                        .edit_node(actor.body_seat)
-                        .set_rotation(if facing.has_spline {
-                            Quat::IDENTITY
-                        } else {
-                            frame.rotation.conjugate()
-                                * super::locomotion::rotation(
-                                    &report,
-                                    facts.movement.flags,
-                                    facing.pitch,
-                                )
-                        });
+                    let rotation = if facing.has_spline {
+                        Quat::IDENTITY
+                    } else {
+                        frame.rotation.conjugate()
+                            * super::locomotion::rotation(
+                                &report,
+                                facts.movement.flags,
+                                facing.pitch,
+                            )
+                    };
+                    actor.set_display_rotation(scene, rotation);
                     if let Some(pose) = &actor.pose {
                         pose.set_source_body_twist(
                             report.yaw_gap,

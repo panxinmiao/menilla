@@ -39,6 +39,7 @@ pub(super) struct MountVisual {
     pub source: Arc<source::PreparedModel>,
     pub model: PublishedModel,
     pub scale: f32,
+    seated: bool,
     driver: Option<SourceCreatureAnimation>,
     pub pose: Option<ActorPoseHandle>,
     pub lod: RigLod,
@@ -57,6 +58,19 @@ impl MountState {
 impl ActorState {
     pub(crate) fn mount_model_key(&self) -> Option<&str> {
         self.mount.visual.as_ref().map(|mount| mount.key.as_str())
+    }
+
+    /// Benilla's mount child and attachment-0 seat inherit the unit's display
+    /// heading. Keep the aim on the canonical entity and offset the visual
+    /// parent so a single correction turns both mount and rider.
+    pub(super) fn set_display_rotation(&self, scene: &mut Scene, rotation: Quat) {
+        if let Some(mount) = &self.mount.visual {
+            scene.edit_node(mount.root).set_rotation(rotation);
+            if mount.seated {
+                return;
+            }
+        }
+        scene.edit_node(self.body_seat).set_rotation(rotation);
     }
 
     pub(super) fn fade_root(&self) -> Option<NodeHandle> {
@@ -133,8 +147,14 @@ impl WorldView {
                     .scene_manager
                     .get_scene_mut(self.scene_handle)
                     .context("mount scene removed")?;
-                // The rider's body seat and everything anchored to it survive.
-                scene.attach(actor.body_seat, actor.entity);
+                // Carry the current heading back to the rider's own frame.
+                if mount.seated {
+                    let rotation = scene
+                        .node(mount.root)
+                        .map_or(Quat::IDENTITY, |node| node.transform.rotation);
+                    scene.attach(actor.body_seat, actor.entity);
+                    scene.edit_node(actor.body_seat).set_rotation(rotation);
+                }
                 scene.remove_node(mount.root);
             }
             actor.mount.preparing = None;
@@ -239,8 +259,11 @@ impl WorldView {
             .get_scene_mut(self.scene_handle)
             .context("mount scene removed")?;
         let (root, parts) = model.instantiate_for_runtime(scene, &engine.assets)?;
+        let rotation = scene
+            .node(actor.body_seat)
+            .map_or(Quat::IDENTITY, |node| node.transform.rotation);
         scene.attach(root, actor.entity);
-        scene.edit_node(root).set_scale(scale);
+        scene.edit_node(root).set_scale(scale).set_rotation(rotation);
         let mut driver = None;
         let mut pose = None;
         let mut endpoints = None;
@@ -341,20 +364,27 @@ impl WorldView {
             }
             Ok(Some(seat))
         })();
-        match installed {
-            Ok(Some(seat)) => scene.attach(actor.body_seat, seat),
-            Ok(None) => {}
+        let seated = match installed {
+            Ok(Some(seat)) => {
+                scene.attach(actor.body_seat, seat);
+                scene
+                    .edit_node(actor.body_seat)
+                    .set_rotation(Quat::IDENTITY);
+                true
+            }
+            Ok(None) => false,
             Err(error) => {
                 scene.remove_node(root);
                 return Err(error);
             }
-        }
+        };
         Ok(MountVisual {
             root,
             key,
             source,
             model,
             scale,
+            seated,
             driver,
             pose,
             lod: RigLod::default(),

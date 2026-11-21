@@ -1,5 +1,5 @@
 use super::*;
-use crate::presentation::actors::{ActorChange, ActorMotionFrame, ActorStatus};
+use crate::presentation::actors::{ActorChange, ActorFacingFrame, ActorMotionFrame, ActorStatus};
 use benilla_protocol::{field::FIELD_UNIT_MOUNTDISPLAYID, EntityKind, ObjectFields};
 use menilla_assets::source_creature_animation::move_flags;
 use myth::resources::AntiAliasingMode;
@@ -10,7 +10,20 @@ const RUN: u16 = 5;
 const DT: f32 = 0.05;
 
 fn tick(view: &mut WorldView, engine: &mut Engine, input: ActorInput<'_>, movement: MovementState) {
+    tick_facing(view, engine, input, movement, None);
+}
+
+fn tick_facing(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    input: ActorInput<'_>,
+    movement: MovementState,
+    facing: Option<ActorFacingFrame>,
+) {
     view.set_client_clock(view.seconds + f64::from(DT)).unwrap();
+    if facing.is_some() {
+        view.update_client_actor_pose(engine, input).unwrap();
+    }
     assert!(view
         .animate_client_actor(
             engine,
@@ -19,7 +32,7 @@ fn tick(view: &mut WorldView, engine: &mut Engine, input: ActorInput<'_>, moveme
                 movement,
                 walk_speed: select::DEFAULT_WALK_SPEED,
                 dt: DT,
-                facing: None,
+                facing,
             },
         )
         .unwrap());
@@ -60,6 +73,69 @@ fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
     view.prepare_render(engine).unwrap();
     view.compose(engine).unwrap().0.render();
     engine.readback_pixels().unwrap()
+}
+
+fn check_installed_strafe(view: &mut WorldView, engine: &mut Engine, rider: ActorInput<'_>) {
+    use std::f32::consts::{FRAC_PI_2, PI};
+
+    let rider = ActorInput {
+        orientation: 0.37,
+        ..rider
+    };
+    let actor = &view.client_actors.actors[&rider.guid];
+    let entity = actor.entity;
+    let body_seat = actor.body_seat;
+    let horse = actor.mount.visual.as_ref().unwrap().root;
+    for active_mover in [true, false] {
+        let facing = ActorFacingFrame {
+            active_mover,
+            turn_rate: PI,
+            real_dt: DT,
+            ..Default::default()
+        };
+        for (flags, offset) in [
+            (move_flags::STRAFE_LEFT, FRAC_PI_2),
+            (move_flags::STRAFE_RIGHT, -FRAC_PI_2),
+        ] {
+            let movement = MovementState {
+                speed: 7.,
+                flags,
+                ..Default::default()
+            };
+            for _ in 0..12 {
+                tick_facing(view, engine, rider, movement, Some(facing));
+            }
+            let scene = engine.scene_manager.active_scene().unwrap();
+            let local_rotation = |node| scene.node(node).unwrap().transform.rotation;
+            let heading = scene
+                .world_transform(horse)
+                .unwrap()
+                .transform_vector3(Vec3::NEG_Z)
+                .normalize();
+            let direction = Quat::from_rotation_y(rider.orientation + offset) * Vec3::NEG_Z;
+            assert!(
+                heading.abs_diff_eq(direction, 1e-3),
+                "mounted body must run into the strafe, active={active_mover}, flags={flags}, heading={heading:?}, want={direction:?}"
+            );
+            assert!(
+                local_rotation(entity).abs_diff_eq(Quat::from_rotation_y(rider.orientation), 1e-5)
+            );
+            assert!(local_rotation(body_seat).abs_diff_eq(Quat::IDENTITY, 1e-5));
+            assert_eq!(horse_animation(view), Some(RUN));
+            assert_eq!(rider_animation(view), Some(select::MOUNT));
+        }
+    }
+
+    // The next authoritative raw pose (e.g. a server spline) clears the
+    // display offset left by strafe without moving the authored rider seat.
+    view.update_client_actor_pose(engine, rider).unwrap();
+    let scene = engine.scene_manager.active_scene().unwrap();
+    assert!(scene
+        .node(horse)
+        .unwrap()
+        .transform
+        .rotation
+        .abs_diff_eq(Quat::IDENTITY, 1e-5));
 }
 
 fn check_installed_slope(
@@ -107,12 +183,11 @@ fn check_installed_slope(
         .unwrap();
     // A parked host retains the rendered stance. Its first awake step seeds
     // at the real slope instead of interpolating in from the earlier air pose.
-    view.client_actors
-        .actors
-        .get_mut(&rider.guid)
-        .unwrap()
-        .lod
-        .parked = true;
+    // Clear the preceding strafe's visibility facts so the visible host does
+    // not immediately wake while testing the parked conform step.
+    let lod = &mut view.client_actors.actors.get_mut(&rider.guid).unwrap().lod;
+    lod.facts = None;
+    lod.parked = true;
     tick(view, engine, rider_on_slope, MovementState::default());
     let scene = engine.scene_manager.active_scene().unwrap();
     assert!(
@@ -399,6 +474,7 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
         "animated mount seat must carry the unchanged rider root"
     );
 
+    check_installed_strafe(&mut view, &mut engine, mounted);
     for _ in 0..12 {
         tick(&mut view, &mut engine, mounted, rest);
     }
