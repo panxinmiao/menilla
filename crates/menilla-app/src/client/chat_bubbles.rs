@@ -8,11 +8,28 @@ use benilla_protocol::{
         self, ChatMessage, ObjectType, CHAT_MSG_MONSTER_SAY, CHAT_MSG_MONSTER_YELL, CHAT_MSG_PARTY,
         CHAT_MSG_SAY, CHAT_MSG_YELL,
     },
-    ObjectFields, SessionEvent,
+    ObjectFields,
 };
 use myth::math::Vec3;
 
-mod filters;
+pub(super) mod filters;
+
+const PROFANITY_MASKED_CHAT_TYPES: &[u8] = &[
+    0x00, // SAY
+    0x01, // PARTY
+    0x02, // RAID
+    0x03, // GUILD
+    0x04, // OFFICER
+    0x05, // YELL
+    0x06, // WHISPER
+    0x07, // WHISPER_INFORM
+    0x08, // EMOTE
+    0x0e, // CHANNEL
+    0x14, // AFK
+    0x15, // DND
+    0x58, // RAID_WARNING
+    0x5c, // BATTLEGROUND
+];
 
 pub(crate) const RANGE_SQUARED: f32 = 400.;
 
@@ -27,7 +44,7 @@ pub(crate) struct Line {
 pub(super) struct Inbox {
     lines: Vec<Line>,
     words: Option<LanguageWords>,
-    filters: filters::Filters,
+    filters: std::rc::Rc<filters::Filters>,
 }
 
 impl Inbox {
@@ -37,15 +54,19 @@ impl Inbox {
             words: benilla_formats::load_language_words(chain)
                 .inspect_err(|error| log::warn!("chat language words: {error:#}"))
                 .ok(),
-            filters: filters::Filters::load(chain),
+            filters: std::rc::Rc::new(filters::Filters::load(chain)),
         }
+    }
+
+    pub(super) fn filters(&self) -> std::rc::Rc<filters::Filters> {
+        self.filters.clone()
     }
 
     pub(super) fn clear(&mut self) {
         self.lines.clear();
     }
 
-    fn enqueue(&mut self, message: &ChatMessage, shared: &SharedState, catalogs: &ClientCatalogs) {
+    pub(super) fn enqueue(&mut self, message: &ChatMessage, shared: &SharedState, text: &str) {
         let (cvar, default, color): (&str, bool, [u8; 3]) = match message.chat_type {
             CHAT_MSG_SAY => ("ChatBubbles", true, [255, 255, 255]),
             CHAT_MSG_YELL | CHAT_MSG_MONSTER_YELL => ("ChatBubbles", true, [255, 64, 64]),
@@ -79,13 +100,29 @@ impl Inbox {
             return;
         }
 
+        if text.is_empty() {
+            return;
+        }
+        self.lines.push(Line {
+            guid: message.sender_guid,
+            allocation: speaker.allocation,
+            text: text.to_owned(),
+            color: color.map(|component| f32::from(component) / 255.),
+            local: message.sender_guid == local,
+        });
+    }
+    /// Prepare the buffer both the chat event and the world bubble display.
+    pub(super) fn display_text(
+        &mut self,
+        message: &ChatMessage,
+        shared: &SharedState,
+        catalogs: &ClientCatalogs,
+        fallback_macro_text: bool,
+    ) -> Option<(String, u32)> {
         let mut text = message.text.clone();
-        if matches!(
-            message.chat_type,
-            CHAT_MSG_MONSTER_SAY | CHAT_MSG_MONSTER_YELL
-        ) && text.contains('$')
-        {
-            let subject = macro_subject(shared, catalogs, message.target_guid);
+        if messages::MACRO_EXPANDED_TYPES.contains(&message.chat_type) && text.contains('$') {
+            let guid = super::chat::macro_subject_guid(message);
+            let subject = macro_subject(shared, catalogs, guid);
             let (expanded, clean) = npc_text::substitute_checked(
                 &text,
                 &npc_text::MacroContext {
@@ -93,58 +130,56 @@ impl Inbox {
                     states: &shared.world_states,
                 },
             );
-            // The name-query callback for a still unnamed remote macro subject
-            // belongs to the broader deferred chat lane.
-            if !clean {
-                return;
+            if clean {
+                text = expanded;
+            } else if !fallback_macro_text {
+                return None;
             }
-            text = expanded;
         }
-        let gm = player.fields.player_flags() & 8 != 0;
-        if let Some(words) = self.words.as_ref().filter(|_| !gm) {
+        let player = shared
+            .objects
+            .active_player()
+            .and_then(|guid| shared.objects.object(guid))
+            .map(|record| &record.fields);
+        let gm = player.is_some_and(|fields| fields.player_flags() & 8 != 0);
+        let universal = matches!(
+            message.chat_type,
+            messages::CHAT_MSG_EMOTE
+                | messages::CHAT_MSG_SYSTEM
+                | messages::CHAT_MSG_MONSTER_EMOTE
+                | messages::CHAT_MSG_RAID_BOSS_EMOTE
+        );
+        let language = if gm || player.is_none() || universal {
+            0
+        } else {
+            message.language
+        };
+        if let (Some(words), Some(player)) = (&self.words, player) {
             text = benilla_formats::garble_chat(
                 words,
-                message.language,
-                language_skill(shared, catalogs, &player.fields, message.language),
+                language,
+                language_skill(shared, catalogs, player, language),
                 &text,
             );
         }
-        if flag("spamFilter", true)
+        if shared.cvars.flag("spamFilter").unwrap_or(true)
             && !gm
             && message.chat_tag != messages::chat_tag::GM
+            && message.chat_type != messages::CHAT_MSG_FILTERED
             && self.filters.is_spam(&text)
         {
-            return;
+            return None;
         }
-        if flag("profanityFilter", true)
-            && matches!(
-                message.chat_type,
-                CHAT_MSG_SAY | CHAT_MSG_YELL | CHAT_MSG_PARTY
-            )
+        if shared.cvars.flag("profanityFilter").unwrap_or(true)
+            && PROFANITY_MASKED_CHAT_TYPES.contains(&message.chat_type)
         {
             self.filters.mask(&mut text);
         }
-        if text.is_empty() {
-            return;
-        }
-        self.lines.push(Line {
-            guid: message.sender_guid,
-            allocation: speaker.allocation,
-            text,
-            color: color.map(|component| f32::from(component) / 255.),
-            local: message.sender_guid == local,
-        });
+        Some((text, language))
     }
 }
 
 impl NativeSession {
-    pub(super) fn observe_chat_bubble(&mut self, event: &SessionEvent) {
-        if let SessionEvent::Chat(message) = event {
-            self.chat_bubble_inbox
-                .enqueue(message, &self.shared.borrow(), &self.catalogs);
-        }
-    }
-
     pub(crate) fn drain_chat_bubbles(&mut self) -> Vec<Line> {
         std::mem::take(&mut self.chat_bubble_inbox.lines)
     }
@@ -194,7 +229,7 @@ fn language_skill(
         })
 }
 
-fn macro_subject(
+pub(super) fn macro_subject(
     shared: &SharedState,
     catalogs: &ClientCatalogs,
     guid: u64,

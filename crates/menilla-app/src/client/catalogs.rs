@@ -11,7 +11,9 @@ pub struct ClientCatalogs {
     pub page_materials: Option<benilla_formats::PageTextMaterialCatalog>,
     pub emote_sounds: Option<benilla_formats::EmoteSoundCatalog>,
     pub blood: Option<benilla_formats::BloodCatalog>,
+    pub bank_prices: Option<benilla_formats::BankBagSlotPrices>,
     pub merchant: super::merchant::Tables,
+    pub(super) mail: super::mail_host::Catalogs,
     pub(crate) taxi: Option<super::taxi::TaxiCatalogs>,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
@@ -34,6 +36,8 @@ pub struct ClientCatalogs {
     pub race_teams: std::collections::HashMap<u8, i8>,
     pub exhaustion: Option<Vec<(u8, String, f64)>>,
     pub chat_channels: benilla_formats::ChatChannelsCatalog,
+    pub chat_languages: Option<benilla_formats::Languages>,
+    pub default_languages: Option<benilla_formats::DefaultLanguages>,
     pub creature_types: Option<benilla_formats::CreatureTypeTable>,
     /// The source installs the family resource only when both original tables load.
     pub pet_families: Option<(
@@ -75,7 +79,9 @@ impl ClientCatalogs {
             page_materials: benilla_formats::load_page_text_material_catalog(chain).ok(),
             emote_sounds: benilla_formats::load_emote_sound_catalog(chain).ok(),
             blood: benilla_formats::load_blood_catalog(chain).ok(),
+            bank_prices: benilla_formats::load_bank_bag_slot_prices(chain).ok(),
             merchant: super::merchant::Tables::load(chain),
+            mail: super::mail_host::Catalogs::load(chain),
             taxi: match super::taxi::TaxiCatalogs::load(chain) {
                 Ok(catalogs) => Some(catalogs),
                 Err(error) => {
@@ -145,6 +151,12 @@ impl ClientCatalogs {
             },
             chat_channels: benilla_formats::load_chat_channels_catalog(chain)
                 .context("ChatChannels.dbc")?,
+            chat_languages: benilla_formats::load_languages(chain)
+                .inspect_err(|e| log::warn!("chat language catalog: {e:#}"))
+                .ok(),
+            default_languages: benilla_formats::load_default_languages(chain)
+                .inspect_err(|e| log::warn!("chat default languages: {e:#}"))
+                .ok(),
             exhaustion: match benilla_formats::load_exhaustion(chain) {
                 Ok(rows) => Some(
                     rows.into_iter()

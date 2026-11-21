@@ -121,8 +121,8 @@ impl NativePacing {
         if self.configuration == Some(configuration) && !self.refresh_dirty {
             return;
         }
-        // Use the renderer's applied logical value. Staged session CVars and
-        // RestartGx are owned separately; diagnostic --vsync remains authoritative.
+        // The native display owner writes the committed gxVSync here. The
+        // motion probe sets the renderer directly to keep --vsync authoritative.
         let choice = present_choice(
             vsync,
             adapter,

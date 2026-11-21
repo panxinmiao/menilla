@@ -16,6 +16,8 @@ pub(super) enum FieldNotice {
     Vital(super::combat_watch::VitalNotice),
     Aura(super::auras::AuraNotice),
     Inventory(super::inventory::Notice),
+    BankBagSlots,
+    TradePurse,
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
@@ -36,8 +38,12 @@ pub(super) enum PacketNotice {
     Combat(super::combat_lane::CombatNotice),
     Inventory(super::inventory::Notice),
     LootEvent(benilla_protocol::SessionEvent),
+    Bank(super::bank_host::Notice),
+    Trade(super::trade_host::Notice),
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
+    Mail(benilla_protocol::SessionEvent),
+    MailRecord(super::mail_host::Wait, bool),
     Taxi(benilla_protocol::SessionEvent),
     Binder(benilla_protocol::SessionEvent),
     Respec(super::respec::Question),
@@ -89,6 +95,23 @@ impl NativeSession {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script
                         .host_out(|s| ui.host.deliver_merchant_notice(s, n));
+                }
+                return;
+            }
+            FieldNotice::BankBagSlots => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.hosted(&mut ui.host, |s| {
+                        s.fire_event("PLAYERBANKBAGSLOTS_CHANGED", vec![]);
+                    });
+                }
+                return;
+            }
+            FieldNotice::TradePurse => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.host_out(|s| ui.host.trade_purse_changed(Some(s)));
+                } else {
+                    super::ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                        .trade_purse_changed(None);
                 }
                 return;
             }

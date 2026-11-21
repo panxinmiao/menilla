@@ -199,10 +199,14 @@ impl ClientHost {
                 self.go_out_of_reach(script, object, ty, walk, stop);
                 return;
             }
-            self.interaction_owed(InteractionBoundary::LocalGameObjectWindow {
-                guid: object.guid,
-                type_id: ty,
-            });
+            if ty == 19 {
+                self.mail_open_here(script, object.guid);
+            } else {
+                self.interaction_owed(InteractionBoundary::LocalGameObjectWindow {
+                    guid: object.guid,
+                    type_id: ty,
+                });
+            }
             return;
         }
         match action {

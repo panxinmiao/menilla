@@ -207,7 +207,7 @@ pub fn run() -> Result<()> {
         data: Some(config.data.clone()),
         state: config.state.clone(),
         host: None,
-        size: config.size.clone(),
+        size: Some(config.size.clone()),
         fullscreen: false,
         silent: true,
         capture: None,
@@ -1053,6 +1053,7 @@ impl AppHandler for ProbeClient {
             deferred_input: Default::default(),
             replaying_input: false,
             pacing: pacing::NativePacing::from_process(),
+            display: None,
             exit: false,
         };
         let mut channel = None;

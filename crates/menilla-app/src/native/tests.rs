@@ -202,7 +202,7 @@ fn installed_native_glue_cover_world_and_logout_use_one_presentation_loop() {
         data: Some(data.clone()),
         state: None,
         host: None,
-        size: "960x640".into(),
+        size: Some("960x640".into()),
         fullscreen: false,
         silent: true,
         capture: None,

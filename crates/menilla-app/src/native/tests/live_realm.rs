@@ -328,7 +328,7 @@ fn installed_native_real_realm_world_walk_chat_and_logout() -> Result<()> {
         data: Some(data),
         state: None,
         host: None,
-        size: format!("{}x{}", SIZE.0, SIZE.1),
+        size: Some(format!("{}x{}", SIZE.0, SIZE.1)),
         fullscreen: false,
         silent: true,
         capture: None,

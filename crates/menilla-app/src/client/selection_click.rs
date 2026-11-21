@@ -354,6 +354,13 @@ impl ClientHost {
         if !plate && charmed {
             return;
         }
+        if !targeting {
+            if let Some(unit) = pick.unit {
+                if self.trade_world_click(script, unit) {
+                    return;
+                }
+            }
+        }
         if !plate && script.cursor_payload().is_some() && pick.unit.is_some() {
             self.click_boundary(ClickBoundary::PayloadSelect {
                 guid: pick.unit.map(|unit| unit.guid),

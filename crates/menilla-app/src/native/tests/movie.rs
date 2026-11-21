@@ -34,7 +34,7 @@ fn installed_native_glue_movie_uploads_real_frames_and_replays_after_escape() {
         data: Some(data),
         state: None,
         host: None,
-        size: "960x640".into(),
+        size: Some("960x640".into()),
         fullscreen: false,
         silent: true,
         capture: None,

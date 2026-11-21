@@ -444,6 +444,13 @@ impl FileStore {
     }
     /// Chat reader consumes the actual marked local file, not the wire form
     /// stripped of comments. A read failure is not an absent cache.
+    pub fn write_chat_text(&self, identity: &Identity, text: &str) -> Result<()> {
+        if let Some(path) = self.path(CHAT, Some(identity), false) {
+            self.write(&path, text.as_bytes())?;
+        }
+        Ok(())
+    }
+
     pub fn chat_text(&self, identity: &Identity) -> Result<Option<String>> {
         let Some(path) = self.path(CHAT, Some(identity), false) else {
             return Ok(None);

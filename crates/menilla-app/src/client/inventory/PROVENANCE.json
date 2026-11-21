@@ -80,7 +80,7 @@
     ]
   },
   "remaining_boundaries": [
-    "Trade-window mutation, petition charter records and full profession/quest UI remain separate existing source owners. Trade touches remain typed HostAction obligations and the optional petition read stays absent; P8 merchant now supplies the former RepairPurse/repair dependencies.",
+    "Trade item touches reach the stock trade window and re-read canonical item descriptors. Petition charter records and full profession/quest UI remain separate source owners. The merchant host supplies RepairPurse and repair capabilities.",
     "Saved item-template and item-name WDB persistence requires the session cache owner; this module supplies the original query/store access but does not claim disk persistence or write to MPQs.",
     "AutoEquipSound is an actual display-id boundary for the sound owner. This adapter emits the original cue obligation and does not claim that an unbound native consumer played it.",
     "No real account/server manual acceptance or full WoW-client completion is claimed by these CPU/installed-resource gates."

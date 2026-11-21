@@ -15,7 +15,7 @@ fn installed_native_camera_orbits_far_sight_and_returns_to_the_body() {
         data: Some(data),
         state: None,
         host: None,
-        size: "512x384".into(),
+        size: Some("512x384".into()),
         fullscreen: false,
         silent: true,
         capture: None,

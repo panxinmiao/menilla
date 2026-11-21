@@ -6,6 +6,7 @@ mod combat_text;
 mod cover;
 mod creature_audio;
 mod death_loot;
+mod display;
 mod hard_landing;
 mod hold;
 mod melee_audio;
@@ -70,8 +71,9 @@ struct Options {
     /// Override this session's login server address.
     #[arg(long)]
     host: Option<String>,
-    #[arg(long, default_value = "1440x900")]
-    size: String,
+    /// Override the client area's physical pixel size for this session.
+    #[arg(long)]
+    size: Option<String>,
     #[arg(long)]
     fullscreen: bool,
     #[arg(long)]
@@ -89,6 +91,8 @@ impl Options {
     fn size(&self) -> Result<(u32, u32)> {
         let (w, h) = self
             .size
+            .as_deref()
+            .unwrap_or("1440x900")
             .split_once('x')
             .context("--size must be WIDTHxHEIGHT")?;
         let size = (w.parse()?, h.parse()?);
@@ -105,7 +109,18 @@ impl Options {
             .context("No WoW installation found; specify --data <Data directory>")
     }
     fn session(&self) -> Result<NativeSessionOptions> {
-        let mut options = NativeSessionOptions::new(self.data()?, self.size()?);
+        let size = self.size()?;
+        let mut options = NativeSessionOptions::new(self.data()?, size);
+        let fixed_size = self.pins_size();
+        options.video_overrides = crate::client::video::Overrides {
+            size: fixed_size.then(|| crate::client::video::resolution(size)),
+            windowed: if self.fullscreen {
+                Some(false)
+            } else {
+                fixed_size.then_some(true)
+            },
+            no_vsync: std::env::var("WOW_NOVSYNC").as_deref() == Ok("1"),
+        };
         options.initial_screen = crate::client::GlueScreen::Startup;
         if self.capture.is_some() || self.check > 0. {
             options.environment = Environment {
@@ -133,8 +148,13 @@ impl Options {
         );
         Ok(options)
     }
+
+    fn pins_size(&self) -> bool {
+        self.size.is_some() || self.capture.is_some() || self.check > 0.
+    }
 }
 static OPTIONS: OnceLock<Options> = OnceLock::new();
+static BOOT_VIDEO: OnceLock<crate::client::video::Settings> = OnceLock::new();
 static FAILURE: Mutex<Option<String>> = Mutex::new(None);
 
 pub fn run(build: BuildId) -> AppExit {
@@ -221,14 +241,27 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
         println!("MENILLA_CLIENT_CAPTURE {}", path.display());
         return Ok(());
     }
+    let video = crate::client::video::boot_settings(&options.session()?)?;
+    let physical = options.pins_size();
+    BOOT_VIDEO
+        .set(video)
+        .map_err(|_| anyhow::anyhow!("client video already initialized"))?;
     OPTIONS
         .set(options)
         .map_err(|_| anyhow::anyhow!("client already running"))?;
-    App::new()
+    let app = App::new()
         .with_title("menilla · Myth WoW client")
-        .with_physical_size(size.0, size.1)
-        .with_max_frame_delta(Duration::from_millis(250))
-        .run::<NativeClient>()?;
+        .with_settings(myth::renderer::RendererSettings {
+            vsync: video.vsync,
+            ..Default::default()
+        })
+        .with_max_frame_delta(Duration::from_millis(250));
+    let app = if physical {
+        app.with_physical_size(size.0, size.1)
+    } else {
+        app.with_inner_size(video.size.width, video.size.height)
+    };
+    app.run::<NativeClient>()?;
     if let Some(error) = FAILURE.lock().unwrap().take() {
         bail!(error);
     }
@@ -338,6 +371,10 @@ impl Client {
         let session = NativeSession::connect(options.session()?)?;
         Self::with_session(engine, options, session)
     }
+    fn resize(&mut self, size: (u32, u32)) {
+        self.session.resize(size);
+        self.glue.resize(size);
+    }
     fn with_session(
         engine: &mut Engine,
         options: &Options,
@@ -353,16 +390,17 @@ impl Client {
         let mut chain = Chain::open(&options.data()?)?;
         let maps = benilla_formats::load_map_catalog(&mut chain)?;
         let screens = benilla_formats::load_loading_screens(&mut chain)?;
+        let size = engine.size();
         let scene = engine.scene_manager.create_active();
         let camera = scene.add_camera(Camera::new_perspective(
             45.,
-            options.size()?.0 as f32 / options.size()?.1 as f32,
+            size.0 as f32 / size.1 as f32,
             0.1,
         ));
         scene.active_camera = Some(camera);
         scene.background.set_mode(BackgroundMode::color(0., 0., 0.));
         let empty_scene = engine.scene_manager.active_handle().unwrap();
-        let glue = GlueSceneRenderer::new(engine, Chain::open(&options.data()?)?, options.size()?)?;
+        let glue = GlueSceneRenderer::new(engine, Chain::open(&options.data()?)?, size)?;
         let mut cover = cover::Cover::new(&session.chain());
         cover.load_transport_routes(&mut chain);
         let profile = crate::profiling::FrameProfile::default();
@@ -786,6 +824,7 @@ impl Client {
                         )?;
                     }
                 }
+                HostAction::Cvar(change) if change.is("gamma") => {}
                 HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
                 HostAction::Glue(request) if self.audio.glue_request(&request) => {}
                 HostAction::SoundCue(cue) => {
@@ -1512,8 +1551,10 @@ impl Client {
             .session
             .cvar("widescreen")
             .is_none_or(|v| benilla_ui::script::record_float(&v) != 0.);
+        let display_gamma = self.session.display_gamma();
         if self.cover.active {
             self.cover.prepare(engine.size(), widescreen);
+            self.cover.render.set_display_gamma(display_gamma);
         }
         let mut composed = false;
         let fx_resident = !self.fx_waiting_for_world;
@@ -1751,6 +1792,10 @@ impl Client {
             cover.render.draws.extend_from_slice(&cine_overlay);
         }
         let ui = self.session.active_ui_mut();
+        let ui = ui.map(|ui| {
+            ui.set_display_gamma(display_gamma);
+            ui
+        });
         let isolate_cover = cover.active && cover::uses_backdrop_view();
         if let Some(world) = self
             .world
@@ -1977,6 +2022,7 @@ struct NativeClient {
     deferred_input: hold::DeferredInput,
     replaying_input: bool,
     pacing: pacing::NativePacing,
+    display: Option<display::NativeDisplay>,
     exit: bool,
 }
 impl NativeClient {
@@ -1995,10 +2041,8 @@ fn native(window: &dyn Window) -> &winit::window::Window {
 }
 impl AppHandler for NativeClient {
     fn on_window_created(window: &dyn Window) {
-        if OPTIONS.get().is_some_and(|o| o.fullscreen) {
-            native(window).set_fullscreen(Some(winit::window::Fullscreen::Borderless(
-                native(window).current_monitor(),
-            )));
+        if BOOT_VIDEO.get().is_some_and(|video| video.borderless()) {
+            display::set_fullscreen(native(window), true);
         }
     }
     fn init(engine: &mut Engine, window: &dyn Window) -> Self {
@@ -2013,24 +2057,33 @@ impl AppHandler for NativeClient {
             deferred_input: Default::default(),
             replaying_input: false,
             pacing: pacing::NativePacing::from_process(),
+            display: None,
             exit: false,
         };
-        match Client::new(engine, OPTIONS.get().unwrap()) {
+        let options = OPTIONS.get().unwrap();
+        let window = native(window);
+        let display =
+            display::NativeDisplay::new(*BOOT_VIDEO.get().unwrap(), window, options.pins_size());
+        let result = options.session().and_then(|mut session| {
+            session.size = engine.size();
+            session.display_facts = Some(display.facts(window, engine));
+            Client::with_session(engine, options, NativeSession::connect(session)?)
+        });
+        app.display = Some(display);
+        match result {
             Ok(c) => app.client = Some(c),
             Err(e) => app.fail(e),
         };
-        if let Some(window) = window.as_any().downcast_ref::<winit::window::Window>() {
-            let size = window.inner_size();
-            if app.client.is_some()
-                && size.width != 0
-                && size.height != 0
-                && engine
-                    .renderer
-                    .wgpu_ctx()
-                    .is_some_and(|ctx| ctx.surface.is_some())
-            {
-                app.pacing.configure(&mut engine.renderer, window);
-            }
+        let size = window.inner_size();
+        if app.client.is_some()
+            && size.width != 0
+            && size.height != 0
+            && engine
+                .renderer
+                .wgpu_ctx()
+                .is_some_and(|ctx| ctx.surface.is_some())
+        {
+            app.pacing.configure(&mut engine.renderer, window);
         }
         app
     }
@@ -2060,6 +2113,24 @@ impl AppHandler for NativeClient {
         let Some(client) = &mut self.client else {
             return false;
         };
+        if let winit::event::WindowEvent::Resized(size) = event {
+            if size.width > 0 && size.height > 0 {
+                client.resize((size.width, size.height));
+            }
+        }
+        if let Some(display) = &mut self.display {
+            let refresh_monitors = matches!(
+                event,
+                winit::event::WindowEvent::ScaleFactorChanged { .. }
+                    | winit::event::WindowEvent::Focused(true)
+            );
+            if refresh_monitors {
+                display.refresh_monitors(native(window));
+            }
+            if refresh_monitors || matches!(event, winit::event::WindowEvent::Resized(_)) {
+                client.session.update_display_facts(display.facts(native(window), engine));
+            }
+        }
         if !client.cover.active
             && !self.replaying_input
             && !client.cinematic.playing()
@@ -2080,12 +2151,6 @@ impl AppHandler for NativeClient {
             if !self.cursor_grabbed {
                 self.cursor = Some(*position);
                 client.cursor = Some([position.x as f32, position.y as f32]);
-            }
-        }
-        if let winit::event::WindowEvent::Resized(size) = event {
-            if size.width > 0 && size.height > 0 {
-                client.session.resize((size.width, size.height));
-                client.glue.resize((size.width, size.height));
             }
         }
         if matches!(event, winit::event::WindowEvent::CloseRequested) {
@@ -2235,6 +2300,11 @@ impl AppHandler for NativeClient {
             Err(e) => {
                 self.fail(e);
                 return;
+            }
+        }
+        if let Some(display) = &mut self.display {
+            if display.apply(native(window), engine, client) {
+                self.pacing.invalidate();
             }
         }
         if let Some(options) = OPTIONS.get().filter(|o| o.check > 0.) {

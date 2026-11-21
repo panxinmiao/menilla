@@ -306,5 +306,15 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "video_settings": {
+    "sources": [
+      "crates/benilla-app/src/video.rs",
+      "crates/benilla-app/src/ui_gamma.rs",
+      "crates/benilla-ui/src/script/cvars.rs"
+    ],
+    "window": "Enumerate Winit display modes in each monitor's logical pixels and include the live window size. RestartGx commits latched rows synchronously, then the native frame applies windowed or borderless geometry and the existing Myth VSync policy. Fullscreen exposes its physical size while preserving the saved windowed extent. Explicit diagnostic size, fullscreen and VSync overrides are session-owned.",
+    "gamma": "Apply Benilla's clamped exponent after the original UI blend in gamma bytes and before the final decode. Sampleable intermediate backdrops keep identity gamma so the final ramp is applied once.",
+    "remaining": "Refresh is owned by the desktop's borderless mode, so GetRefreshRates is empty as in Benilla. This Myth composition uses one sample and fixed source texture sampling. The stock multisample and filtering knobs have no Myth backend owner here."
   }
 }

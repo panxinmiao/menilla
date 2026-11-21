@@ -90,6 +90,8 @@ impl NativeSession {
                             super::logout::leave_cinematic_ui(script);
                             script.fire_event("PLAYER_LEAVING_WORLD", vec![])
                         });
+                        ui.script.host_out(|s| ui.host.bank_world_leave_here(s));
+                        ui.script.host_out(|s| ui.host.trade_world_leave(Some(s)));
                         if !bindings.after_world_leave(&mut ui) {
                             output.unbound_departures += 1;
                         }
@@ -115,6 +117,9 @@ impl NativeSession {
                 &mut self.account_data.borrow_mut(),
                 &mut self.account_files.borrow_mut(),
             ));
+        if let Err(error) = super::chat::save(&self.shared, &self.chat_reader, &mut ui.script, true) {
+            output.errors.push(format!("save chat settings: {error:#}"));
+        }
         self.account_data
             .borrow_mut()
             .shut_down_ui(std::time::Instant::now());
@@ -181,6 +186,7 @@ impl NativeSession {
             shared.quest_share.free_store_callbacks();
             shared.loot.free_store_callbacks();
             shared.group.free_store_callbacks();
+            shared.trade.free_store_callbacks();
         }
         self.death_free_store_callbacks();
     }
@@ -256,6 +262,22 @@ impl NativeSession {
                         }
                     }
                     N::Combat(n) => self.deliver_combat_notice(n),
+                    N::Bank(notice) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.bank_notice_here(s, notice));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .bank_notice_without_vm(notice);
+                        }
+                    }
+                    N::Trade(notice) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.trade_notice(Some(s), notice));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .trade_notice(None, notice);
+                        }
+                    }
                     N::Merchant(n) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script
@@ -275,6 +297,22 @@ impl NativeSession {
                                 }
                                 _ => {}
                             }
+                        }
+                    }
+                    N::Mail(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.mail_packet(Some(script), event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .mail_packet(None, event);
+                        }
+                    }
+                    N::MailRecord(key, found) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.mail_record(Some(script), key, found));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .mail_record(None, key, found);
                         }
                     }
                     N::Gossip(event) => {
@@ -440,6 +478,8 @@ impl NativeSession {
             self.shared.borrow_mut().quest_giver.world_enter();
             ui.script.host_out(|s| ui.host.quest_log_world_enter(s));
             ui.script.host_out(|s| ui.host.merchant_world_enter(s));
+            ui.script.host_out(|s| ui.host.trade_world_enter(s));
+            ui.script.host_out(|s| ui.host.mail_world_enter(Some(s)));
             let bound = bindings.after_world_enter_events(guid, ui);
             ui.script.host_out(|s| ui.host.death_world_enter_here(s));
             ui.script.host_out(|s| {

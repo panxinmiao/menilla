@@ -47,6 +47,7 @@ pub enum HostAction {
 
 pub(super) struct SharedState {
     pub cvars: Cvars,
+    pub display: super::video::Display,
     pub realmlist: Realmlist,
     pub actions: Vec<HostAction>,
     pub objects: menilla_session::world::ObjectWorld,
@@ -62,6 +63,9 @@ pub(super) struct SharedState {
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
     pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
     pub names: super::names::NameCache,
+    pub(super) ignored_players: std::collections::HashSet<u64>,
+    pub(super) chat_filters: Rc<super::chat_bubbles::filters::Filters>,
+    pub chat_channels: super::chat::ChannelState,
     pub name_guilds: super::query_cache::QueryCache<u32, String>,
     pub reputations: super::reputations::Reputations,
     pub group: super::group::GroupState,
@@ -90,7 +94,10 @@ pub(super) struct SharedState {
     pub(super) trainer: super::trainer::TrainerOpen,
     pub(super) taxi: super::taxi::TaxiState,
     pub world_states: super::npc_text::WorldStates,
+    pub banker: Option<u64>,
+    pub trade: super::trade_host::TradeSession,
     pub merchant: super::merchant::MerchantOpen,
+    pub(super) mail: super::mail_host::Mailbox,
     pub inventory: super::inventory::Inventory,
     pub item_use: super::item_use::ItemUseState,
     pub loot: super::loot::LootState,
@@ -141,10 +148,15 @@ impl SharedState {
     /// Lua resumes. Other callbacks remain explicit requests for their real owner.
     pub fn sync_cvars(&mut self, script: &mut UiScript) {
         self.cvars.drain_vm(script);
+        let restarts = script.take_restart_gx_asks();
+        if restarts > 0 {
+            self.cvars.commit_latched();
+            self.display.restart = self.display.restart.wrapping_add(u64::from(restarts));
+        }
         for change in self.cvars.take_events() {
             if change.is(super::realmlist::CVAR_REALMLIST) {
                 self.realmlist.apply_cvar(&change.new);
-            } else {
+            } else if !self.display.change(&mut self.cvars, &change) {
                 self.actions.push(HostAction::Cvar(change));
             }
         }
@@ -202,10 +214,7 @@ pub(super) fn display_key(
         MsgKind::Info => "UI_INFO_MESSAGE",
         MsgKind::Error => "UI_ERROR_MESSAGE",
         MsgKind::Chat => {
-            shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::Unbound(ScriptCall::DisplayError(key)));
+            super::chat::system_line(script, text);
             return;
         }
     };
@@ -316,7 +325,16 @@ impl CallHost for ClientHost {
         if let Some(tail) = self.quest_log_call(script, &call) {
             return Some(tail);
         }
+        if let Some(tail) = self.mail_call(script, &call) {
+            return Some(tail);
+        }
         if let Some(tail) = self.merchant_call(script, &call) {
+            return Some(tail);
+        }
+        if self.bank_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let Some(tail) = self.trade_call(script, &call) {
             return Some(tail);
         }
         if matches!(
@@ -392,6 +410,10 @@ impl CallHost for ClientHost {
         }
         if matches!(call, ScriptCall::CvarWritten) {
             self.shared.borrow_mut().sync_cvars(script);
+            return Some(Box::new(|_| {}));
+        }
+        if matches!(call, ScriptCall::RestartGx) {
+            self.shared.borrow_mut().restart_gx(script, 1);
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::Session(request) = &call {
@@ -491,6 +513,10 @@ impl CallHost for ClientHost {
         // These verbs have no cached answer: the source owner sends inside the
         // Lua call. In particular, two ticket calls remain two ordered packets.
         // Ticket writes and Stuck still require their position/cast owners.
+        if let ScriptCall::Channel(command) = &call {
+            self.channel_here(script, command.clone());
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::SendChat(send) = &call {
             if self.send_chat_here(script, send.clone()) {
                 return Some(Box::new(|_| {}));
@@ -499,6 +525,10 @@ impl CallHost for ClientHost {
         use benilla_ui::script::{GmTicketCall, GmTicketIntent, PartyRequest};
         use menilla_session::ClientCommand;
         let command = match &call {
+            ScriptCall::AddonMessage(send) => Some(ClientCommand::AddonMessage {
+                distribution: send.distribution,
+                text: send.text.clone(),
+            }),
             // 0x48c832; the original VM binding already checked the range.
             ScriptCall::RandomRoll { min, max } => Some(ClientCommand::RandomRoll {
                 min: *min,
@@ -680,7 +710,8 @@ impl CallHost for ClientHost {
     }
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
-        if self.gossip_read_live(ask)
+        if self.chat_read_live(ask)
+            || self.gossip_read_live(ask)
             || self.binder_read_live(ask)
             || self.respec_read_live(ask)
             || self.trainer_read_live(ask)
@@ -688,7 +719,10 @@ impl CallHost for ClientHost {
             || self.death_read_live(ask)
             || self.quest_giver_read_live(ask)
             || self.quest_log_read_live(ask)
+            || self.mail_read_live(ask)
             || self.merchant_read_live(ask)
+            || self.bank_read_live(ask)
+            || self.trade_read_live(ask)
             || self.inventory_read_live(ask)
             || self.read_action_live(ask)
             || self.aura_read_live(ask)
@@ -697,6 +731,11 @@ impl CallHost for ClientHost {
             return true;
         }
         let shared = self.shared.borrow();
+        if ask.answer(|_: &benilla_ui::script::ScreenModesQuery| {
+            shared.display.modes(&shared.cvars)
+        }) {
+            return true;
+        }
         if ask.answer(|_: &benilla_ui::script::CastViewNow| {
             Some(
                 shared.spell_state.view(

@@ -42,6 +42,7 @@ pub(crate) enum InventoryWait {
     ItemCooldown,
     CooldownQuery,
     Merchant,
+    Trade,
     Buyback,
     QuestLog,
     Quest,

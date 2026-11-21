@@ -208,11 +208,11 @@ fn ascii_lower(text: &str) -> String {
     s
 }
 
-pub(super) struct Filters {
+pub(in crate::client) struct Filters {
     profanity: PatternList,
     spam: PatternList,
     // One rotating token index across the bound chat display inputs.
-    mask_index: usize,
+    mask_index: std::cell::Cell<usize>,
 }
 
 impl Filters {
@@ -226,7 +226,7 @@ impl Filters {
         Self {
             profanity: PatternList::compile(&profanity, "chat profanity filter"),
             spam: PatternList::compile(&spam, "chat spam filter"),
-            mask_index: 0,
+            mask_index: std::cell::Cell::new(0),
         }
     }
 
@@ -235,7 +235,7 @@ impl Filters {
     }
 
     /// Source list order and the rotating byte mask.
-    pub(super) fn mask(&mut self, text: &mut String) {
+    pub(in crate::client) fn mask(&self, text: &mut String) {
         if text.is_empty() || self.profanity.len() == 0 {
             return;
         }
@@ -250,9 +250,10 @@ impl Filters {
                 if start == end {
                     break;
                 }
-                let tokens = MASK_TOKENS.iter().copied().cycle().skip(self.mask_index);
+                let at = self.mask_index.get();
+                let tokens = MASK_TOKENS.iter().copied().cycle().skip(at);
                 let run: String = tokens.take(end - start).map(char::from).collect();
-                self.mask_index = (self.mask_index + end - start) % MASK_TOKENS.len();
+                self.mask_index.set((at + end - start) % MASK_TOKENS.len());
                 text.replace_range(start..end, &run);
                 subject.replace_range(start..end, &run);
                 wrote = true;

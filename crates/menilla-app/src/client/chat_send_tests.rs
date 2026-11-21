@@ -86,3 +86,223 @@ fn installed_chat_send_reaches_wire_in_call_order_with_resolved_fields() {
         "resolved source fields and synchronous wire order: {packets:?}"
     );
 }
+
+#[test]
+#[ignore = "requires installed read-only WoW FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_chat_channels_keep_confirmed_slots_and_release_lines_in_packet_order() {
+    use crate::client::casting_integration_tests::{lua, pump, send, setup};
+    use benilla_protocol::messages::{self as m, channel_notice as n, ChannelNoticeTail};
+
+    let (mut session, harness, mut elapsed) = setup();
+    session.set_interface_covered(false);
+    let skill = benilla_protocol::field::FIELD_PLAYER_SKILL_INFO_1_1;
+    send(
+        &harness,
+        SessionEvent::SpellBook {
+            spell_ids: vec![133, 168, 668, 6603],
+            cooldowns: Vec::new(),
+        },
+    );
+    send(
+        &harness,
+        SessionEvent::ObjectValues {
+            guid: crate::client::casting_integration_tests::ME,
+            fields: benilla_protocol::ObjectFields::from_pairs(&[
+                (skill, 98),
+                (skill + 1, 300 | (300 << 16)),
+            ]),
+        },
+    );
+    pump(&mut session, &mut elapsed);
+    let default = lua::<String>(&mut session, "return GetDefaultLanguage()");
+    assert_eq!(
+        default,
+        session
+            .catalogs
+            .default_languages
+            .as_ref()
+            .unwrap()
+            .name(1)
+            .unwrap()
+    );
+    session.set_service_area(Some(12)); // Elwynn Forest, the zone name comes from the installed locale.
+    pump(&mut session, &mut elapsed);
+    let initial: Vec<_> = harness
+        .commands
+        .try_iter()
+        .filter_map(|event| match event {
+            ClientCommand::JoinChannel { name, .. } => Some(name),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !initial.is_empty(),
+        "the installed zone's INITIAL rows are joined"
+    );
+    let general = initial[0].clone();
+    let joined = |channel: &str, instance: u32| SessionEvent::ChannelNotify {
+        notice: n::YOU_JOINED,
+        channel: channel.to_owned(),
+        tail: ChannelNoticeTail::YouJoined { flags: 0, instance },
+    };
+    send(&harness, joined(&general, 0));
+    pump(&mut session, &mut elapsed);
+    let general_slot = lua::<i64>(&mut session, "return GetChannelName(1)");
+    assert_eq!(general_slot, 1);
+
+    lua::<()>(
+        &mut session,
+        r#"
+        CHAT_TRACE={}
+        local f=CreateFrame('Frame')
+        for _, eventName in {'CHAT_MSG_CHANNEL_NOTICE', 'CHAT_MSG_CHANNEL', 'CHAT_MSG_CHANNEL_LIST'} do
+            f:RegisterEvent(eventName)
+        end
+        f:SetScript('OnEvent', function()
+            local slot = GetChannelName(arg8)
+            table.insert(CHAT_TRACE, {event, arg1, arg2, arg3, arg4, arg7, arg8, arg9, arg10, slot})
+        end)
+        SlashCmdList['JOIN']('NativeFixture fixture-password')
+        assert(GetChannelName('NativeFixture') > 0)
+        local slot = GetChannelName('NativeFixture')
+        assert(GetChannelName(slot) == 0)
+        SetChannelPassword(tostring(slot), 'should-not-send')
+    "#,
+    );
+    assert!(matches!(
+        harness.commands.try_iter().collect::<Vec<_>>().as_slice(),
+        [ClientCommand::JoinChannel { name, password }] if name == "NativeFixture" && password == "fixture-password"
+    ));
+    send(&harness, joined("NativeFixture", 9));
+    pump(&mut session, &mut elapsed);
+    let slot = lua::<i64>(
+        &mut session,
+        r#"
+        local seen = CHAT_TRACE[1]
+        assert(seen[1] == 'CHAT_MSG_CHANNEL_NOTICE' and seen[2] == 'YOU_JOINED')
+        assert(seen[8] == 'NativeFixture' and seen[9] == 9 and seen[7] == seen[10])
+        local number = GetChannelName('NativeFixture')
+        ListChannelByName(tostring(number))
+        return number
+    "#,
+    );
+    assert!(
+        matches!(harness.commands.try_recv().unwrap(), ClientCommand::ChannelList { name } if name == "NativeFixture")
+    );
+
+    let visible = lua::<usize>(&mut session, "return ChatFrame1:GetNumMessages()");
+    let text = |sender_guid, text: &str| {
+        SessionEvent::Chat(m::ChatMessage {
+            chat_type: m::CHAT_MSG_CHANNEL,
+            language: 7,
+            sender_guid,
+            target_guid: 0,
+            sender_name: None,
+            channel: Some("NativeFixture".into()),
+            text: text.into(),
+            chat_tag: m::chat_tag::NONE,
+        })
+    };
+    let player_name = |guid, name: &str| SessionEvent::PlayerName {
+        guid,
+        name: name.into(),
+        race: 1,
+        class: 8,
+        gender: 0,
+    };
+    let (alice, bob, charlie) = (0x1010, 0x1011, 0x1012);
+    for event in [
+        text(alice, "first"),
+        text(bob, "second"),
+        text(alice, "third"),
+        text(charlie, "fourth"),
+        SessionEvent::ChannelList {
+            channel: "NativeFixture".into(),
+            flags: 2,
+            members: vec![(alice, 1), (bob, 2), (charlie, 0)],
+        },
+        player_name(0x1013, "Unrelated"),
+        player_name(alice, "Alice"),
+        player_name(charlie, "Charlie"),
+        player_name(bob, "Bob"),
+    ] {
+        send(&harness, event);
+    }
+    pump(&mut session, &mut elapsed);
+    let (order, language, member_list, color_slot, instance): (String, String, String, i64, i64) =
+        lua(
+            &mut session,
+            r#"
+            return CHAT_TRACE[2][2]..':'..CHAT_TRACE[2][3]..'|'..
+                CHAT_TRACE[3][2]..':'..CHAT_TRACE[3][3]..'|'..
+                CHAT_TRACE[4][2]..':'..CHAT_TRACE[4][3]..'|'..
+                CHAT_TRACE[5][2]..':'..CHAT_TRACE[5][3],
+                CHAT_TRACE[2][4], CHAT_TRACE[6][2], CHAT_TRACE[2][7], CHAT_TRACE[2][9]
+        "#,
+        );
+    assert_eq!(order, "first:Alice|third:Alice|fourth:Charlie|second:Bob");
+    assert_eq!(language, default);
+    assert_eq!((color_slot, instance), (slot, 9));
+    assert_eq!(member_list, "*Alice, @Bob, #Charlie");
+    assert!(
+        lua::<usize>(&mut session, "return ChatFrame1:GetNumMessages()") >= visible + 4,
+        "stock ChatFrame1 renders the channel messages",
+    );
+    harness.commands.try_iter().for_each(drop);
+
+    lua::<()>(&mut session, "LeaveChannelByName('NativeFixture')");
+    assert!(
+        matches!(harness.commands.try_recv().unwrap(), ClientCommand::LeaveChannel { name } if name == "NativeFixture")
+    );
+    send(
+        &harness,
+        SessionEvent::ChannelNotify {
+            notice: n::YOU_LEFT,
+            channel: "NativeFixture".into(),
+            tail: ChannelNoticeTail::Empty,
+        },
+    );
+    pump(&mut session, &mut elapsed);
+    assert_eq!(
+        lua::<(i64, i64)>(
+            &mut session,
+            "return CHAT_TRACE[7][10], (GetChannelName('NativeFixture'))"
+        ),
+        (slot, 0),
+        "the leave listener sees the slot before the server acknowledgement frees it"
+    );
+    send(&harness, SessionEvent::IgnoreList { guids: vec![alice] });
+    let SessionEvent::Chat(mut whisper) = text(alice, "ignored whisper") else {
+        unreachable!()
+    };
+    whisper.chat_type = m::CHAT_MSG_WHISPER;
+    whisper.channel = None;
+    lua::<()>(
+        &mut session,
+        r#"
+        CHAT_WHISPER=0
+        local f=CreateFrame('Frame')
+        f:RegisterEvent('CHAT_MSG_WHISPER')
+        f:SetScript('OnEvent', function() CHAT_WHISPER=CHAT_WHISPER+1 end)
+    "#,
+    );
+    send(&harness, SessionEvent::Chat(whisper.clone()));
+    whisper.chat_tag = m::chat_tag::GM;
+    send(&harness, SessionEvent::Chat(whisper));
+    pump(&mut session, &mut elapsed);
+    assert!(matches!(
+        harness.commands.try_iter().collect::<Vec<_>>().as_slice(),
+        [ClientCommand::ChatIgnored { guid }] if *guid == alice
+    ));
+    assert_eq!(lua::<i64>(&mut session, "return CHAT_WHISPER"), 1);
+    let westfall = session.catalogs.areas.get(40).unwrap().name.clone();
+    session.set_service_area(Some(40));
+    pump(&mut session, &mut elapsed);
+    let packets = harness.commands.try_iter().collect::<Vec<_>>();
+    assert!(
+        matches!(packets.as_slice(),
+            [ClientCommand::LeaveChannel { name: old }, ClientCommand::JoinChannel { name: new, .. }, ..]
+            if old == &general && new.ends_with(&westfall)),
+        "zone walk should leave then join without renumbering: {packets:?}"
+    );
+}

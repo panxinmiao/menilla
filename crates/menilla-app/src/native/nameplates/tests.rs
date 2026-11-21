@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    client::{clock::UiFrame, world_input::pointer::tests::source_world_session},
+    client::{clock::UiFrame, world_input::pointer::tests::source_entry_session},
     native::{Client, Options},
 };
 use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields, SessionEvent};
@@ -78,7 +78,8 @@ fn visible_bubble_text(client: &Client) -> Option<String> {
 fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() {
     std::env::set_var("WOW_NOSOUND", "1");
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
-    let (session, harness) = source_world_session(data.clone(), (512, 384));
+    // The Native presenter must consume Connected and the first server pose.
+    let (session, harness) = source_entry_session(data.clone(), (512, 384));
     let display = session.catalogs.create.body_display(1, 0).unwrap();
     // A simple creature row has authored textures. A playable Human display
     // on an NPC has no CreatureDisplayInfoExtra bake to resolve.
@@ -92,7 +93,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
             data: Some(data),
             state: None,
             host: None,
-            size: "512x384".into(),
+            size: Some("512x384".into()),
             fullscreen: false,
             silent: true,
             capture: None,

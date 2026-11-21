@@ -12,6 +12,9 @@ impl<H: UiHost> StockUi<H> {
     pub fn set_host_pointer_draw(&mut self, draw: Option<super::Draw>) {
         self.host_pointer = draw;
     }
+    pub fn set_display_gamma(&mut self, gamma: f32) {
+        self.render.set_display_gamma(gamma);
+    }
     /// The source ModelFFX scene paints at its own ARTWORK callback in the
     /// original draw list, below its children and later strata.
     pub fn set_glue_scene_view(&mut self, view: Option<wgpu::TextureView>) {

@@ -105,6 +105,11 @@ impl ClientHost {
         let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
             return;
         };
+        let trade = self.shared.borrow().trade.partner_cell() == Some(guid);
+        if trade {
+            self.trade_close(Some(script), false);
+            return;
+        }
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
         if gossip {
             self.gossip_close_here(script);
@@ -128,6 +133,16 @@ impl ClientHost {
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
         if merchant {
             self.merchant_close_here(script);
+            return;
+        }
+        let bank = self.shared.borrow().banker == Some(guid);
+        if bank {
+            self.bank_close_here(script);
+            return;
+        }
+        let mail = self.shared.borrow().mail.guid == Some(guid);
+        if mail {
+            self.mail_close(Some(script));
         }
     }
     pub(super) fn release_latch_here(&mut self, script: &mut UiScript, goodbye: bool) {
@@ -184,6 +199,7 @@ impl ClientHost {
         }
     }
     pub(super) fn npc_world_leave_here(&mut self, script: &mut UiScript) {
+        self.mail_world_leave(Some(script));
         self.gossip_close_here(script);
         self.shared.borrow_mut().gossip.reset_slots();
         self.quest_close_here(script, true);
@@ -196,6 +212,11 @@ impl ClientHost {
         let Some(guid) = self.shared.borrow_mut().interaction_guid.take() else {
             return;
         };
+        let trade = self.shared.borrow().trade.partner_cell() == Some(guid);
+        if trade {
+            self.trade_close(None, false);
+            return;
+        }
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
         if gossip {
             self.gossip_close_without_vm();
@@ -219,6 +240,16 @@ impl ClientHost {
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
         if merchant {
             self.merchant_close_without_vm();
+            return;
+        }
+        let bank = self.shared.borrow().banker == Some(guid);
+        if bank {
+            self.bank_close_without_vm();
+            return;
+        }
+        let mail = self.shared.borrow().mail.guid == Some(guid);
+        if mail {
+            self.mail_close(None);
         }
     }
     pub(super) fn release_interaction_without_vm(&mut self, cell: u64, goodbye: bool) -> bool {
@@ -243,6 +274,7 @@ impl ClientHost {
         self.shared.borrow_mut().gossip.npc = None;
     }
     pub(super) fn npc_world_leave_without_vm(&mut self) {
+        self.mail_world_leave(None);
         self.gossip_close_without_vm();
         self.shared.borrow_mut().gossip.reset_slots();
         self.quest_close_without_vm(true);

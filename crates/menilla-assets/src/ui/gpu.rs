@@ -33,6 +33,9 @@ pub(super) struct Gpu {
     mask_layout: wgpu::BindGroupLayout,
     mask_group: Option<(usize, wgpu::BindGroup)>,
     sample_layout: wgpu::BindGroupLayout,
+    output_layout: wgpu::BindGroupLayout,
+    ramp_buffer: wgpu::Buffer,
+    uploaded_ramp: Option<f32>,
     sampler: wgpu::Sampler,
     map_sampler: wgpu::Sampler,
     map_groups: HashMap<usize, wgpu::BindGroup>,
@@ -84,10 +87,21 @@ pub struct RenderData {
     pub draws: Vec<Draw>,
     pointer_draw: Option<usize>,
     pub minimap_draws: Vec<Draw>,
+    display_gamma: Option<f32>,
     size: (u32, u32),
     submitted: u64,
 }
 impl RenderData {
+    /// Benilla's continuous form of the 1.12 display gamma ramp. Applied once
+    /// after painting the scene and UI in gamma bytes, never to a backdrop.
+    pub fn set_display_gamma(&mut self, gamma: f32) {
+        self.display_gamma = Some(if gamma.is_nan() {
+            1.
+        } else {
+            gamma.clamp(0.25, 4.)
+        });
+    }
+
     /// The same glyph sheet sampled by world name geometry. Stock UI graph
     /// preparation still publishes all of its pending glyph cells once.
     pub fn world_font_texture(&mut self, device: &wgpu::Device) -> wgpu::Texture {
@@ -187,6 +201,7 @@ pub struct WowUiNode<'a> {
     source_is_gamma: bool,
     gamma: TextureNodeId,
     gamma_format: wgpu::TextureFormat,
+    display_gamma: f32,
     target: TextureNodeId,
     format: wgpu::TextureFormat,
 }
@@ -245,8 +260,17 @@ impl RenderData {
         let Some(source) = gamma_source.or(bb.scene_color) else {
             return bb;
         };
+        let display_gamma = if intermediate.is_some() {
+            1.
+        } else {
+            self.display_gamma.unwrap_or(1.)
+        };
         // A source FFX ground still needs the final decode when HUD is hidden.
-        if self.draws.is_empty() && gamma_source.is_none() && !force_background {
+        if self.draws.is_empty()
+            && gamma_source.is_none()
+            && !force_background
+            && display_gamma == 1.
+        {
             return bb;
         }
         let out = intermediate.unwrap_or_else(|| graph.texture_desc(bb.surface_out));
@@ -278,6 +302,7 @@ impl RenderData {
                     source_is_gamma: gamma_source.is_some(),
                     gamma,
                     gamma_format,
+                    display_gamma,
                     target,
                     format: out.format,
                 },
@@ -724,11 +749,27 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             &gpu.sample_layout,
             ctx.views.get_texture_view(self.source),
         ));
-        gpu.output_group = Some(sample_group(
-            ctx.device,
-            &gpu.sample_layout,
-            ctx.views.get_texture_view(self.gamma),
-        ));
+        if gpu.uploaded_ramp != Some(self.display_gamma) {
+            let ramp = [self.display_gamma, 0., 0., 0.];
+            ctx.queue_writes
+                .write_unmanaged_buffer(&gpu.ramp_buffer, 0, bytemuck::cast_slice(&ramp));
+        }
+        gpu.output_group = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("WoW UI presented image and gamma ramp"),
+            layout: &gpu.output_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(
+                        ctx.views.get_texture_view(self.gamma),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: gpu.ramp_buffer.as_entire_binding(),
+                },
+            ],
+        }));
         if !gpu
             .copy_pipelines
             .contains_key(&(self.source_is_gamma, self.gamma_format))
@@ -740,17 +781,18 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                     &gpu.sample_layout,
                     self.gamma_format,
                     if self.source_is_gamma {
-                        "c.rgb"
+                        "rgb"
                     } else {
-                        "linear_to_srgb(c.rgb)"
+                        "linear_to_srgb(rgb)"
                     },
+                    false,
                 ),
             );
         }
         gpu.output_pipelines.entry(self.format).or_insert_with(|| {
             fullscreen_pipeline(
                 ctx.device,
-                &gpu.sample_layout,
+                &gpu.output_layout,
                 self.format,
                 if self.format.is_srgb()
                     || matches!(
@@ -758,10 +800,11 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         wgpu::TextureFormat::Rgba16Float | wgpu::TextureFormat::Rgba32Float
                     )
                 {
-                    "srgb_to_linear(c.rgb)"
+                    "srgb_to_linear(rgb)"
                 } else {
-                    "c.rgb"
+                    "rgb"
                 },
+                true,
             )
         });
     }
@@ -906,6 +949,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
         }
     }
     fn after_submit(&mut self) {
+        self.pass.gpu.as_mut().unwrap().uploaded_ramp = Some(self.display_gamma);
         self.pass.submitted += 1;
     }
 }
@@ -964,6 +1008,28 @@ impl Gpu {
             label: Some("WoW UI composite layout"),
             entries: &[texture_entry(0, false)],
         });
+        let output_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("WoW UI display layout"),
+            entries: &[
+                texture_entry(0, false),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(16),
+                    },
+                    count: None,
+                },
+            ],
+        });
+        let ramp_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("WoW UI gamma ramp"),
+            size: 16,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let mask_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("WoW screen coverage mask layout"),
             entries: &[
@@ -1001,6 +1067,9 @@ impl Gpu {
             mask_layout,
             mask_group: None,
             sample_layout,
+            output_layout,
+            ramp_buffer,
+            uploaded_ramp: None,
             sampler,
             map_sampler,
             map_groups: HashMap::new(),
@@ -1110,11 +1179,19 @@ fn fullscreen_pipeline(
     layout: &wgpu::BindGroupLayout,
     format: wgpu::TextureFormat,
     expression: &str,
+    display_ramp: bool,
 ) -> wgpu::RenderPipeline {
+    let (uniform, rgb) = if display_ramp {
+        (
+            "@group(0) @binding(1) var<uniform> ramp: vec4<f32>;",
+            "var rgb = c.rgb; if (ramp.x != 1.0) { rgb = pow(rgb, vec3<f32>(ramp.x)); }",
+        )
+    } else {
+        ("", "let rgb = c.rgb;")
+    };
     let source = format!(
-        "{}\n@group(0) @binding(0) var image: texture_2d<f32>;\n@fragment fn fs_image(i:FullscreenOut)->@location(0) vec4<f32>{{ let p=clamp(vec2<i32>(i.position.xy),vec2<i32>(0),vec2<i32>(textureDimensions(image))-1); let c=textureLoad(image,p,0);return vec4<f32>({},1.0);}}",
+        "{}\n@group(0) @binding(0) var image: texture_2d<f32>;\n{uniform}\n@fragment fn fs_image(i:FullscreenOut)->@location(0) vec4<f32>{{ let p=clamp(vec2<i32>(i.position.xy),vec2<i32>(0),vec2<i32>(textureDimensions(image))-1); let c=textureLoad(image,p,0); {rgb} return vec4<f32>({expression},1.0);}}",
         include_str!("gamma.wgsl"),
-        expression
     );
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("WoW UI gamma transform"),

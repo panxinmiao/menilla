@@ -4,8 +4,34 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
 use benilla_formats::ChatChannelsCatalog;
-use benilla_ui::script::{ChatTypeColor, ChatWindowLook, MESSAGE_GROUPS, ScriptValue, UiScript};
-use std::time::{Duration, Instant};
+use benilla_protocol::{messages as m, SessionEvent};
+use benilla_ui::script::{ChatTypeColor, ChatWindowLook, ScriptValue, UiScript, MESSAGE_GROUPS};
+use std::{
+    cell::RefCell,
+    rc::Rc,
+    time::{Duration, Instant},
+};
+
+use super::{host::SharedState, query_cache::Ask, ClientCatalogs, ClientHost, NativeSession};
+use benilla_ui::script::{ChannelCommand, RecruitmentPlan};
+use menilla_session::ClientCommand;
+
+mod channels;
+mod feed;
+
+use channels::zone_bit;
+pub(super) use channels::ChannelState;
+pub(super) use feed::Feed;
+use feed::{ChatEvent, Packet};
+
+pub(super) fn system_line(script: &mut UiScript, text: String) {
+    ChatEvent {
+        name: "CHAT_MSG_SYSTEM",
+        text,
+        ..Default::default()
+    }
+    .fire(script);
+}
 
 #[cfg(test)]
 #[path = "chat_send_tests.rs"]
@@ -154,6 +180,7 @@ pub struct Reader {
     identity: Option<(u64, String, String)>,
     restored: bool,
     pending: bool,
+    write_blocked: bool,
     dirty: bool,
     last_change: Option<Instant>,
 }
@@ -321,14 +348,7 @@ impl Reader {
         exiting: bool,
         now: Instant,
     ) -> Option<String> {
-        let same_vm = self
-            .identity
-            .as_ref()
-            .is_some_and(|id| id.0 == script.session());
-        let quiet = self
-            .last_change
-            .is_none_or(|t| now.saturating_duration_since(t) >= Duration::from_secs(1));
-        if !same_vm || self.pending || !self.restored || !(exiting || (self.dirty && quiet)) {
+        if !self.can_write(script, exiting, now) {
             return None;
         }
         let zone_mask = zone_mask?;
@@ -342,6 +362,29 @@ impl Reader {
         self.dirty = false;
         Some(body)
     }
+    fn can_write(&self, script: &UiScript, exiting: bool, now: Instant) -> bool {
+        self.is_restored()
+            && !self.write_blocked
+            && self
+                .identity
+                .as_ref()
+                .is_some_and(|id| id.0 == script.session())
+            && (exiting
+                || (self.dirty
+                    && self.last_change.is_none_or(|t| {
+                        now.saturating_duration_since(t) >= Duration::from_secs(1)
+                    })))
+    }
+
+    pub(super) fn inhibit_failed_read(&mut self) {
+        self.write_blocked = true;
+    }
+
+    fn mark_dirty(&mut self, now: Instant) {
+        self.dirty = true;
+        self.last_change = Some(now);
+    }
+
     pub fn is_pending(&self) -> bool {
         self.pending
     }
@@ -355,10 +398,6 @@ impl Reader {
             .as_ref()
             .map(|(_, realm, name)| (realm.clone(), name.clone()))
     }
-}
-
-fn zone_bit(id: u32) -> u32 {
-    if id == 0 || id > 32 { 0 } else { 1 << (id - 1) }
 }
 
 const HEADER: &str = "\
@@ -711,11 +750,9 @@ mod tests {
     fn pending_section_neither_initializes_windows_nor_writes_lua_changes() {
         let mut s = script();
         let mut reader = Reader::default();
-        assert!(
-            reader
-                .register(&mut s, "Realm", "Character", Section::Pending, &catalog())
-                .is_none()
-        );
+        assert!(reader
+            .register(&mut s, "Realm", "Character", Section::Pending, &catalog())
+            .is_none());
         assert!(reader.is_pending());
         assert!(!reader.is_restored());
         assert_eq!(s.eval::<usize>("return table.getn(chat_trace)").unwrap(), 0);
@@ -782,17 +819,15 @@ mod tests {
             s.chat_colors().len() + 1,
             "the loader fires one color event for every registry entry, file or no file"
         );
-        assert!(
-            reader
-                .register(
-                    &mut s,
-                    "Realm",
-                    "Character",
-                    Section::Settled(None),
-                    &catalog()
-                )
-                .is_none()
-        );
+        assert!(reader
+            .register(
+                &mut s,
+                "Realm",
+                "Character",
+                Section::Settled(None),
+                &catalog()
+            )
+            .is_none());
         assert_eq!(
             s.eval::<usize>("return table.getn(chat_trace)").unwrap(),
             count
@@ -887,5 +922,681 @@ END
         assert!(parsed.colors.contains(&("SAY".into(), [3, 5, 7])));
         assert_eq!(parsed.joined, ["PrivateRoom"]);
         assert!(!parsed.guild_recruitment_auto);
+    }
+}
+impl ClientHost {
+    /// Apply the stock verb inside Lua's call so its slot reads see the same change.
+    pub(super) fn channel_here(&mut self, script: &mut UiScript, command: ChannelCommand) {
+        let mut full = false;
+        let mut list = None;
+        let send = {
+            let mut shared = self.shared.borrow_mut();
+            if shared.objects.active_player().is_none() {
+                return;
+            }
+            let channels = &mut shared.chat_channels;
+            match command {
+                ChannelCommand::Join { name, password, id } => {
+                    full = channels.claim_slot(&name, id).is_none();
+                    channels.mirror_into(script);
+                    Some(ClientCommand::JoinChannel { name, password })
+                }
+                ChannelCommand::Leave { name } => channels.channel_key(&name).map(|name| {
+                    channels.note_zone_channel_left(&name);
+                    ClientCommand::LeaveChannel { name }
+                }),
+                ChannelCommand::ListAll => {
+                    list = Some(
+                        channels
+                            .confirmed_slots()
+                            .map(|(number, slot)| format!("[{number}. {}] ", slot.name))
+                            .collect(),
+                    );
+                    None
+                }
+                admin => channels::admin_command(admin, |key| channels.channel_key(key)),
+            }
+        };
+        if full {
+            super::host::display_key(script, &self.shared, "ERR_TOO_MANY_CHAT_CHANNELS");
+            script.signal_point(self);
+        }
+        if let Some(send) = send {
+            let _ = self.shared.borrow().commands.send(send);
+        }
+        if let Some(text) = list {
+            ChatEvent {
+                name: "CHAT_MSG_CHANNEL_LIST",
+                text,
+                ..Default::default()
+            }
+            .fire(script);
+            script.signal_point(self);
+        }
+    }
+
+    pub(super) fn chat_read_live(&self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
+        use benilla_ui::script::{
+            DefaultLanguageQuery, JoinedChannelsQuery, KnownLanguagesQuery, RecruitmentPlanQuery,
+        };
+        if ask.answer(|_: &JoinedChannelsQuery| Some(self.shared.borrow().chat_channels.names())) {
+            return true;
+        }
+        if ask.answer(|_: &RecruitmentPlanQuery| {
+            Some(recruitment_plan(&self.shared.borrow(), &self.catalogs))
+        }) {
+            return true;
+        }
+        if ask.answer(|_: &DefaultLanguageQuery| {
+            let shared = self.shared.borrow();
+            let player = shared
+                .objects
+                .active_player()
+                .and_then(|guid| shared.objects.object(guid))?;
+            Some(
+                player
+                    .fields
+                    .unit_race()
+                    .zip(self.catalogs.default_languages.as_ref())
+                    .and_then(|(race, langs)| langs.name(u32::from(race)))
+                    .map(str::to_owned),
+            )
+        }) {
+            return true;
+        }
+        ask.answer(|_: &KnownLanguagesQuery| {
+            let shared = self.shared.borrow();
+            let Some(player) = shared
+                .objects
+                .active_player()
+                .and_then(|guid| shared.objects.object(guid))
+            else {
+                return Some(None);
+            };
+            let player = &player.fields;
+            let spells = self.catalogs.spells.as_ref()?;
+            let languages = self.catalogs.chat_languages.as_ref()?;
+            let lines = self.catalogs.skill_lines.as_ref();
+            let race = player.unit_race().unwrap_or(0);
+            let class = player.unit_class().unwrap_or(0);
+            let skill_ids: std::collections::HashSet<_> = (0..m::PLAYER_SKILL_SLOTS)
+                .filter_map(|index| player.player_skill(index))
+                .map(|slot| u32::from(slot.skill_id))
+                .collect();
+            let declared: std::collections::HashSet<_> = shared
+                .action_state
+                .book
+                .spells
+                .iter()
+                .filter_map(|&spell| {
+                    let line = lines?.spell_to_line(spell, race, class)?;
+                    skill_ids
+                        .contains(&line)
+                        .then(|| spells.catalog.declared_language(spell))
+                        .flatten()
+                })
+                .collect();
+            Some(Some(
+                languages
+                    .names()
+                    .filter(|(id, _)| declared.contains(id))
+                    .map(|(_, name)| name.to_owned())
+                    .collect(),
+            ))
+        })
+    }
+}
+
+fn recruitment_plan(shared: &SharedState, catalogs: &ClientCatalogs) -> RecruitmentPlan {
+    let Some(player) = shared
+        .objects
+        .active_player()
+        .and_then(|guid| shared.objects.object(guid))
+    else {
+        return RecruitmentPlan::NoPlayer;
+    };
+    let channels = &shared.chat_channels;
+    let zone = shared
+        .service_area
+        .and_then(|area| catalogs.areas.top_zone(area))
+        .and_then(|zone| catalogs.areas.get(zone));
+    let Some(zone) = zone.filter(|_| channels.zone_mask.is_some()) else {
+        return RecruitmentPlan::Retry;
+    };
+    let guilded = player.fields.player_guild_id() != 0;
+    if !guilded && zone.flags & 0x100 == 0 {
+        return RecruitmentPlan::Retry;
+    }
+    let source = catalogs
+        .chat_channels
+        .rows()
+        .iter()
+        .find(|row| row.is_guild_recruitment())
+        .zip(channels::city_word(&catalogs.areas).filter(|word| !word.is_empty()));
+    let Some((row, city)) = source else {
+        return RecruitmentPlan::Unnamed;
+    };
+    let name = row.joinable_name(city);
+    if guilded {
+        RecruitmentPlan::Leave(name)
+    } else {
+        RecruitmentPlan::Join {
+            name,
+            shortcut: row.shortcut.clone(),
+            id: row.id,
+        }
+    }
+}
+
+pub(super) fn seed_vm(script: &mut UiScript, shared: &SharedState, catalogs: &ClientCatalogs) {
+    if let Some(rows) = &catalogs.chat_languages {
+        script.set_language_table(
+            rows.names()
+                .map(|(id, name)| (id, name.to_owned()))
+                .collect(),
+        );
+    }
+    if let Some(languages) = &catalogs.default_languages {
+        let race = shared
+            .player_character
+            .as_ref()
+            .map(|character| character.race);
+        script.set_default_language(
+            race.and_then(|race| languages.name(u32::from(race)))
+                .map(str::to_owned),
+        );
+    }
+    shared.chat_channels.mirror_into(script);
+    let zone = shared
+        .service_area
+        .and_then(|area| catalogs.areas.top_zone(area));
+    seed_zone(script, catalogs, zone);
+}
+
+fn seed_zone(script: &mut UiScript, catalogs: &ClientCatalogs, zone: Option<u32>) {
+    let row = zone.and_then(|id| catalogs.areas.get(id));
+    script.set_zone_channel_catalog(channels::zone_channel_catalog(
+        &catalogs.chat_channels,
+        row.map_or("", |r| r.name.as_str()),
+        row.map_or(0, |r| r.flags),
+        channels::city_word(&catalogs.areas),
+    ));
+}
+
+/// The section-7 reader runs before zone joins; UI reload keeps the live slots.
+pub(super) fn restore(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    restored: &Restored,
+) {
+    {
+        let mut state = shared.borrow_mut();
+        let channels = &mut state.chat_channels;
+        if channels.zone_mask.is_none() {
+            channels.zone_mask = Some(restored.zone_mask);
+            channels.deferred_joins.clone_from(&restored.deferred_joins);
+            channels.zone = None;
+        }
+        channels.recruitment_owed = true;
+    }
+    if restored.guild_recruitment_line && script.guild_recruitment_mode() == 1 {
+        let spent = script.run_guild_recruitment_cascade();
+        shared.borrow_mut().chat_channels.recruitment_owed = !spent;
+    }
+}
+
+pub(super) fn save(
+    shared: &Rc<RefCell<SharedState>>,
+    reader: &Rc<RefCell<Reader>>,
+    script: &mut UiScript,
+    exiting: bool,
+) -> anyhow::Result<()> {
+    let mut reader = reader.borrow_mut();
+    if !reader.is_restored() {
+        return Ok(());
+    }
+    let now = Instant::now();
+    reader.observe(script, now);
+    let (files, channels, mask) = {
+        let mut shared = shared.borrow_mut();
+        if std::mem::take(&mut shared.chat_channels.dirty) {
+            reader.mark_dirty(now);
+        }
+        if !reader.can_write(script, exiting, now) {
+            return Ok(());
+        }
+        (
+            shared.account_files.clone(),
+            shared.chat_channels.cache_channels(),
+            shared.chat_channels.zone_mask,
+        )
+    };
+    let Some(identity) = reader.registered_identity() else {
+        return Ok(());
+    };
+    if let Some(body) = reader.write_snapshot(script, &channels, mask, exiting, now) {
+        if let Err(error) = files.borrow_mut().write_chat_text(&identity, &body) {
+            reader.mark_dirty(now);
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn macro_subject_guid(message: &m::ChatMessage) -> u64 {
+    match message.chat_type {
+        m::CHAT_MSG_BG_SYSTEM_NEUTRAL
+        | m::CHAT_MSG_BG_SYSTEM_ALLIANCE
+        | m::CHAT_MSG_BG_SYSTEM_HORDE => message.sender_guid,
+        _ => message.target_guid,
+    }
+}
+
+impl NativeSession {
+    pub(super) fn chat_frame(&mut self) {
+        let display = self.arrived && !self.interface_covered;
+        self.release_chat(None, display);
+        if !display || self.state != super::ClientState::InWorld {
+            return;
+        }
+        let Some(ui) = &mut self.world_ui else {
+            return;
+        };
+        let (zone, guild_id, eligible, ready) = {
+            let state = self.shared.borrow();
+            let player = state
+                .objects
+                .active_player()
+                .and_then(|guid| state.objects.object(guid));
+            let zone = state
+                .service_area
+                .and_then(|area| self.catalogs.areas.top_zone(area));
+            (
+                zone,
+                player.map(|record| record.fields.player_guild_id()),
+                player.is_some_and(|record| record.fields.unit_flags() & 0x0010_0000 == 0),
+                state.chat_channels.zone_mask.is_some(),
+            )
+        };
+        if !eligible || !ready {
+            return;
+        }
+        let Some((zone, row)) =
+            zone.and_then(|zone| self.catalogs.areas.get(zone).map(|row| (zone, row)))
+        else {
+            return;
+        };
+        if row.name.is_empty() {
+            return;
+        }
+        let mut full = false;
+        let (walk, owed) = {
+            let mut state = self.shared.borrow_mut();
+            let commands = state.commands.clone();
+            let channels = &mut state.chat_channels;
+            let walk = channels.zone != Some(zone);
+            if walk {
+                channels.zone = Some(zone);
+                let steps = channels::run_walk(
+                    channels,
+                    &row.name,
+                    row.flags,
+                    channels::city_word(&self.catalogs.areas),
+                    &mut full,
+                );
+                channels.deferred_joins.clear();
+                for step in steps {
+                    let command = match step {
+                        channels::WalkStep::Join(name) => ClientCommand::JoinChannel {
+                            name,
+                            password: String::new(),
+                        },
+                        channels::WalkStep::Leave(name) => ClientCommand::LeaveChannel { name },
+                        _ => continue,
+                    };
+                    let _ = commands.send(command);
+                }
+                channels.mirror_into(&mut ui.script);
+            }
+            let guild_changed = channels.guild_id != guild_id;
+            channels.guild_id = guild_id;
+            let mode_owed = ui.script.take_guild_recruitment_cascade();
+            let owed = walk || guild_changed || mode_owed;
+            if guild_changed || mode_owed {
+                channels.recruitment_owed = true;
+            }
+            (walk, owed && channels.recruitment_owed)
+        };
+        if walk {
+            seed_zone(&mut ui.script, &self.catalogs, Some(zone));
+        }
+        if full {
+            ui.script.hosted(&mut ui.host, |script| {
+                super::host::display_key(script, &self.shared, "ERR_TOO_MANY_CHAT_CHANNELS");
+            });
+        }
+        if owed && ui.script.guild_recruitment_mode() == 1 {
+            let spent = ui
+                .script
+                .hosted(&mut ui.host, UiScript::run_guild_recruitment_cascade);
+            self.shared.borrow_mut().chat_channels.recruitment_owed = !spent;
+        }
+    }
+
+    /// Session loss keeps the character preferences but invalidates all server memberships,
+    /// so a reconnect joins the last confirmed custom channels anew.
+    pub(super) fn chat_disconnected(&mut self) {
+        self.chat_feed = Feed::default();
+        let mut state = self.shared.borrow_mut();
+        let channels = &mut state.chat_channels;
+        channels.end_session_slots();
+        for name in channels.cache_channels() {
+            if !channels
+                .deferred_joins
+                .iter()
+                .any(|other| other.eq_ignore_ascii_case(&name))
+            {
+                channels.deferred_joins.push(name);
+            }
+        }
+        if let Some(ui) = &mut self.world_ui {
+            channels.mirror_into(&mut ui.script);
+        }
+    }
+
+    pub(super) fn observe_chat_event(&mut self, event: &SessionEvent) -> bool {
+        let packet = match event {
+            SessionEvent::Chat(message) => {
+                let shared = self.shared.borrow();
+                let mut message = message.clone();
+                if !message.is_addon() && message.chat_type == m::CHAT_MSG_RAID_BOSS_WHISPER {
+                    if shared.ignored_players.contains(&message.target_guid) {
+                        return true;
+                    }
+                    message.chat_type = m::CHAT_MSG_WHISPER;
+                }
+                if message.chat_tag != m::chat_tag::GM
+                    && shared.ignored_players.contains(&message.sender_guid)
+                {
+                    if message.chat_type == m::CHAT_MSG_WHISPER {
+                        let _ = shared.commands.send(ClientCommand::ChatIgnored {
+                            guid: message.sender_guid,
+                        });
+                    }
+                    return true;
+                }
+                Packet::Message(message)
+            }
+            SessionEvent::ChannelNotify {
+                notice,
+                channel,
+                tail,
+            } => Packet::Notice {
+                byte: *notice,
+                name: channel.clone(),
+                tail: tail.clone(),
+            },
+            SessionEvent::RandomRoll {
+                guid,
+                roll,
+                min,
+                max,
+            } => Packet::Roll {
+                guid: *guid,
+                roll: *roll,
+                min: *min,
+                max: *max,
+            },
+            SessionEvent::ChannelList {
+                channel,
+                flags,
+                members,
+            } => {
+                let lines = self
+                    .chat_feed
+                    .roster(&self.shared.borrow(), channel, *flags, members);
+                self.fire_chat_lines(lines);
+                return true;
+            }
+            SessionEvent::PlayerName { guid, .. } => {
+                self.release_chat(Some(*guid), self.arrived && !self.interface_covered);
+                return false;
+            }
+            SessionEvent::Disconnected { .. } => {
+                self.chat_disconnected();
+                return false;
+            }
+            SessionEvent::ChatWrongFaction => {
+                self.chat_error("ERR_CHAT_WRONG_FACTION", None);
+                return true;
+            }
+            SessionEvent::ChatPlayerNotFound { name } => {
+                self.chat_error("ERR_CHAT_PLAYER_NOT_FOUND_S", Some(name));
+                return true;
+            }
+            SessionEvent::ChatRestricted => {
+                self.chat_error("ERR_CHAT_RESTRICTED", None);
+                return true;
+            }
+            _ => return false,
+        };
+        let ready = self.chat_feed.push(
+            packet,
+            &self.shared.borrow(),
+            &self.catalogs,
+            self.arrived && !self.interface_covered,
+        );
+        if let Some(ready) = ready {
+            self.fire_chat_packet(ready);
+        }
+        true
+    }
+
+    pub(super) fn release_chat(&mut self, answer: Option<u64>, display: bool) {
+        let ready = self
+            .chat_feed
+            .release(answer, self.shared.borrow().ui_frame, display);
+        for line in ready {
+            self.fire_chat_packet(line);
+        }
+        if answer.is_some() {
+            let lines = self.chat_feed.roster_lines(&self.shared.borrow());
+            self.fire_chat_lines(lines);
+        }
+    }
+
+    fn chat_error(&mut self, key: &'static str, value: Option<&str>) {
+        use benilla_ui::strings::{fill, Arg};
+        let Some(ui) = &self.world_ui else {
+            return;
+        };
+        let format = ui.script.global_text(key);
+        if !format.is_empty() {
+            let text = match value {
+                Some(value) => fill(&format, &[Arg::S(value)]),
+                None => format,
+            };
+            self.fire_chat_lines(vec![ChatEvent {
+                name: "CHAT_MSG_SYSTEM",
+                text,
+                ..Default::default()
+            }]);
+        }
+    }
+
+    fn fire_chat_packet(&mut self, line: feed::Held) {
+        match line.packet {
+            Packet::Message(message) => self.fire_chat_message(message),
+            Packet::Notice { byte, name, tail } => {
+                let (events, free, before, after_confirm) = {
+                    let mut shared = self.shared.borrow_mut();
+                    let SharedState {
+                        chat_channels,
+                        names,
+                        commands,
+                        ..
+                    } = &mut *shared;
+                    let before = chat_channels.defense_channel;
+                    let events = feed::notice(chat_channels, byte, &name, tail, |guid| {
+                        names
+                            .resolve_player(guid, Ask::Event(commands))
+                            .map(str::to_owned)
+                    });
+                    if let Some(ui) = &mut self.world_ui {
+                        chat_channels.mirror_into(&mut ui.script);
+                    }
+                    (events.0, events.1, before, chat_channels.defense_channel)
+                };
+                self.chat_defense_changed(before);
+                self.fire_chat_lines(events);
+                if free {
+                    {
+                        let mut shared = self.shared.borrow_mut();
+                        let channels = &mut shared.chat_channels;
+                        if let Some(number) = channels.free_slot(&name) {
+                            self.chat_feed.free_roster(number);
+                        }
+                        if let Some(ui) = &mut self.world_ui {
+                            channels.mirror_into(&mut ui.script);
+                        }
+                    }
+                    self.chat_defense_changed(after_confirm);
+                }
+            }
+            Packet::Roll {
+                guid,
+                roll,
+                min,
+                max,
+            } => {
+                let Some(ui) = &mut self.world_ui else {
+                    return;
+                };
+                let name = self
+                    .shared
+                    .borrow()
+                    .names
+                    .resolve_player(guid, Ask::Read)
+                    .unwrap_or("Unknown")
+                    .to_owned();
+                let format = ui.script.global_text("RANDOM_ROLL_RESULT");
+                use benilla_ui::strings::{fill_exact, Arg};
+                let args = [
+                    Arg::S(&name),
+                    Arg::D(i64::from(roll)),
+                    Arg::D(i64::from(min)),
+                    Arg::D(i64::from(max)),
+                ];
+                if let Some(text) = fill_exact(&format, &args) {
+                    self.fire_chat_lines(vec![ChatEvent {
+                        name: "CHAT_MSG_SYSTEM",
+                        text,
+                        ..Default::default()
+                    }]);
+                }
+            }
+        }
+    }
+
+    fn chat_defense_changed(&mut self, before: bool) {
+        let changed = {
+            let shared = self.shared.borrow();
+            before != shared.chat_channels.defense_channel && shared.world_states.scope().is_some()
+        };
+        if changed {
+            if let Some(ui) = &mut self.world_ui {
+                ui.script.hosted(&mut ui.host, |script| {
+                    script.fire_event("UPDATE_WORLD_STATES", Vec::new())
+                });
+            }
+        }
+    }
+
+    fn fire_chat_message(&mut self, message: m::ChatMessage) {
+        let shared = self.shared.borrow();
+        let sender = message.sender_name.clone().or_else(|| {
+            shared
+                .names
+                .resolve_player(message.sender_guid, Ask::Read)
+                .map(str::to_owned)
+        });
+        if message.is_addon() {
+            let (prefix, text) = message.text.split_once('\t').unwrap_or((&message.text, ""));
+            let distribution = match message.chat_type {
+                m::CHAT_MSG_PARTY => "PARTY",
+                m::CHAT_MSG_RAID | m::CHAT_MSG_RAID_LEADER => "RAID",
+                m::CHAT_MSG_GUILD => "GUILD",
+                m::CHAT_MSG_BATTLEGROUND | m::CHAT_MSG_BATTLEGROUND_LEADER => "BATTLEGROUND",
+                _ => "UNKNOWN",
+            };
+            let sender = sender.unwrap_or_else(|| "Unknown".to_owned());
+            drop(shared);
+            if let Some(ui) = &mut self.world_ui {
+                let args = [prefix, text, distribution, &sender]
+                    .into_iter()
+                    .map(|value| ScriptValue::Str(value.to_owned()))
+                    .collect();
+                ui.script.hosted(&mut ui.host, |script| {
+                    script.fire_event("CHAT_MSG_ADDON", args)
+                });
+            }
+            return;
+        }
+        let Some(name) = feed::kind_of_wire(message.chat_type) else {
+            return;
+        };
+        let fallback = macro_subject_guid(&message) != 0
+            && shared
+                .names
+                .player_answered_unknown(macro_subject_guid(&message));
+        let Some((text, language)) =
+            self.chat_bubble_inbox
+                .display_text(&message, &shared, &self.catalogs, fallback)
+        else {
+            return;
+        };
+        let mut event = ChatEvent {
+            name,
+            text,
+            sender: sender.unwrap_or_else(|| {
+                if feed::needs_name(message.chat_type) && message.sender_guid != 0 {
+                    "Unknown".to_owned()
+                } else {
+                    String::new()
+                }
+            }),
+            language: self
+                .catalogs
+                .chat_languages
+                .as_ref()
+                .and_then(|rows| {
+                    rows.names()
+                        .find(|&(id, _)| id == language && language != 0)
+                        .map(|(_, name)| name)
+                })
+                .unwrap_or_default()
+                .to_owned(),
+            channel: message.channel.clone().unwrap_or_default(),
+            flag: feed::flag_of_tag(message.chat_tag).to_owned(),
+            ..Default::default()
+        };
+        shared.chat_channels.stamp_channel(&mut event);
+        self.chat_bubble_inbox
+            .enqueue(&message, &shared, &event.text);
+        drop(shared);
+        self.fire_chat_lines(vec![event]);
+    }
+
+    fn fire_chat_lines(&mut self, lines: Vec<ChatEvent>) {
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.hosted(&mut ui.host, |script| {
+                use benilla_ui::script::origin::{within, Origin};
+                within(Origin::Allowed("ui_chat::frames::route"), || {
+                    for line in lines {
+                        line.fire(script);
+                    }
+                });
+            });
+        }
     }
 }

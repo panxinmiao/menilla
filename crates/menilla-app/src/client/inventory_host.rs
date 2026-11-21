@@ -23,7 +23,6 @@ use std::{cell::RefCell, rc::Rc};
 
 #[derive(Clone, Debug)]
 pub enum InventoryBoundary {
-    Trade(watch::TradeTouch),
     AutoEquipSound { display_id: u32 },
 }
 
@@ -687,6 +686,12 @@ impl ClientHost {
                 }
             }
             W::Trainer => self.trainer_pass(Some(script)),
+            W::Trade => {
+                if answer.known {
+                    script.fire_event("TRADE_UPDATE", vec![]);
+                    script.signal_point(self);
+                }
+            }
             _ => return false,
         }
         self.inventory_sync_locks(script);
@@ -826,10 +831,7 @@ impl ClientHost {
                         self.recount_action_entry(script, entry);
                     }
                     if let Some(trade) = n.trade() {
-                        self.shared
-                            .borrow_mut()
-                            .actions
-                            .push(HostAction::Inventory(InventoryBoundary::Trade(trade)));
+                        self.trade_touch_here(script, trade);
                     }
                 }
                 if let Some(ItemNotice::Entry {
