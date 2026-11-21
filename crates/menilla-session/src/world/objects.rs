@@ -5,6 +5,8 @@ use benilla_protocol::{EntityKind, NotifyBlock, ObjectFields, SessionEvent, guid
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
+const REUSE_STALE_SLACK: usize = 64;
+
 #[derive(Clone, Debug)]
 pub enum ObjectBody {
     /// Retain the complete source create (speeds, transport, mover and spline),
@@ -120,7 +122,10 @@ struct UpdatePass {
 pub struct ObjectWorld {
     pub(super) live: HashMap<u64, ObjectRecord>,
     released: HashMap<u64, ObjectRecord>,
-    reuse: HashMap<u8, VecDeque<u64>>,
+    // Per-type FIFO of (GUID, listing). A new listing follows each reactivation,
+    // so an older release can never retire the newly released same GUID.
+    reuse: HashMap<u8, VecDeque<(u64, u64)>>,
+    stale_reuse_entries: usize,
     pass: UpdatePass,
     next_listed: u64,
     next_allocation: u64,
@@ -139,6 +144,7 @@ impl Default for ObjectWorld {
             live: Default::default(),
             released: Default::default(),
             reuse: Default::default(),
+            stale_reuse_entries: 0,
             pass: Default::default(),
             next_listed: 0,
             next_allocation: 0,
@@ -201,6 +207,7 @@ impl ObjectWorld {
         self.live.retain(|guid, _| Some(*guid) == retained);
         self.released.clear();
         self.reuse.clear();
+        self.stale_reuse_entries = 0;
         self.pass = UpdatePass::default();
         self.active_player = None;
         self.mover = None;
@@ -325,11 +332,43 @@ impl ObjectWorld {
         notices
     }
     fn take_released(&mut self, guid: u64) -> Option<ObjectRecord> {
-        let r = self.released.remove(&guid)?;
-        if let Some(q) = self.reuse.get_mut(&type_id(r.fields.created_as())) {
-            q.retain(|g| *g != guid);
+        let record = self.released.remove(&guid)?;
+        // Upstream 49efb233 leaves the entry stale instead of walking the queue
+        // at each take (the source unlinks here at 0x464635 and 0x46464c).
+        self.stale_reuse_entries += 1;
+        self.compact_reuse_if_needed();
+        Some(record)
+    }
+    /// A new allocation frees the oldest released object of its type (0x466e55).
+    fn free_oldest_released(&mut self, kind: u8) -> Option<u64> {
+        let queue = self.reuse.get_mut(&kind)?;
+        while let Some((guid, listed)) = queue.pop_front() {
+            if self
+                .released
+                .get(&guid)
+                .is_some_and(|record| record.listed == listed)
+            {
+                self.released.remove(&guid);
+                self.compact_reuse_if_needed();
+                return Some(guid);
+            }
+            self.stale_reuse_entries -= 1;
         }
-        Some(r)
+        None
+    }
+    fn compact_reuse_if_needed(&mut self) {
+        if self.stale_reuse_entries <= self.released.len() + REUSE_STALE_SLACK {
+            return;
+        }
+        let released = &self.released;
+        for queue in self.reuse.values_mut() {
+            queue.retain(|(guid, listed)| {
+                released
+                    .get(guid)
+                    .is_some_and(|record| record.listed == *listed)
+            });
+        }
+        self.stale_reuse_entries = 0;
     }
     fn relist(&mut self, r: &mut ObjectRecord) {
         self.next_listed += 1;
@@ -365,7 +404,8 @@ impl ObjectWorld {
         self.reuse
             .entry(type_id(r.fields.created_as()))
             .or_default()
-            .push_back(guid);
+            .push_back((guid, r.listed));
+        debug_assert!(!self.released.contains_key(&guid));
         self.released.insert(guid, r);
         if self.mover == Some(guid) {
             self.mover = None;
@@ -410,12 +450,7 @@ impl ObjectWorld {
             self.reactivate(guid, r, out);
         } else {
             if self.self_guid != Some(guid) {
-                if let Some(old) = self
-                    .reuse
-                    .get_mut(&type_id(fields.created_as()))
-                    .and_then(VecDeque::pop_front)
-                {
-                    self.released.remove(&old);
+                if let Some(old) = self.free_oldest_released(type_id(fields.created_as())) {
                     out.push(ObjectNotice::Destroyed(old));
                 }
             }
@@ -1080,6 +1115,74 @@ mod notify_identity_tests {
         assert!(world.released(8).is_none());
         create(&mut world, 8, 0);
         assert!(world.object(8).unwrap().allocation > replacement);
+    }
+
+    #[test]
+    fn reuse_fifo_skips_destroyed_entries_and_relisted_guids_join_the_tail() {
+        let mut world = ObjectWorld::default();
+        for guid in 8..=12 {
+            create(&mut world, guid, 0);
+        }
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        let allocation = world.object(8).unwrap().allocation;
+        world.apply(&SessionEvent::ObjectsRemoved((8..=12).collect()));
+
+        assert_eq!(
+            world.apply(&SessionEvent::ObjectDestroyed(10)).unwrap(),
+            [ObjectNotice::Destroyed(10)]
+        );
+        assert_eq!(
+            world.apply(&SessionEvent::ObjectsNear(vec![8])).unwrap(),
+            [ObjectNotice::Reactivated(8)]
+        );
+        assert_eq!(world.object(8).unwrap().allocation, allocation);
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        world.apply(&SessionEvent::ObjectsRemoved(vec![8]));
+
+        let item = SessionEvent::ItemCreate {
+            guid: 100,
+            container: false,
+            fields: ObjectFields::default().into_created(ObjectType::Item),
+        };
+        assert_eq!(world.apply(&item).unwrap(), [ObjectNotice::Allocated(100)]);
+        for (guid, evicted) in (13..).zip([9, 11, 12, 8]) {
+            assert_eq!(
+                create(&mut world, guid, 0),
+                [
+                    ObjectNotice::Destroyed(evicted),
+                    ObjectNotice::Allocated(guid)
+                ]
+            );
+        }
+        assert_eq!(create(&mut world, 17, 0), [ObjectNotice::Allocated(17)]);
+    }
+
+    #[test]
+    fn reuse_fifo_bounds_stale_entries_during_mass_destroy() {
+        let mut world = ObjectWorld::default();
+        for guid in 1..=1000 {
+            create(&mut world, guid, 0);
+        }
+        world.apply(&SessionEvent::ObjectUpdateEnd);
+        world.apply(&SessionEvent::ObjectsRemoved((1..=1000).collect()));
+        for guid in (1..=1000).filter(|guid| guid % 10 != 0) {
+            assert_eq!(
+                world.apply(&SessionEvent::ObjectDestroyed(guid)).unwrap(),
+                [ObjectNotice::Destroyed(guid)]
+            );
+        }
+        let queue = &world.reuse[&type_id(Some(ObjectType::Unit))];
+        assert!(queue.len() <= 2 * world.released.len() + REUSE_STALE_SLACK);
+        for (guid, evicted) in (1001..).zip((10..=1000).step_by(10)) {
+            assert_eq!(
+                create(&mut world, guid, 0),
+                [
+                    ObjectNotice::Destroyed(evicted),
+                    ObjectNotice::Allocated(guid)
+                ]
+            );
+        }
+        assert_eq!(create(&mut world, 1101, 0), [ObjectNotice::Allocated(1101)]);
     }
 
     #[test]
