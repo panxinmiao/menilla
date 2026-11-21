@@ -374,7 +374,9 @@ impl Instance {
                     return None;
                 }
                 let mesh = model.meshes.get(batch)?;
-                if opaque_only && !source_pick::occludes_pick(true, mesh.blend) {
+                // The texture unit's hit-test flag also applies to posed parts, before
+                // computing their palette or testing the exact and inflated triangles.
+                if mesh.no_hit_test || (opaque_only && !source_pick::occludes_pick(true, mesh.blend)) {
                     return None;
                 }
                 // Native publication retains model-local vertices for billboard
@@ -499,7 +501,7 @@ impl PublishedInstance {
                     return None;
                 }
                 let mesh = model.source_batch(batch)?;
-                if !source_pick::occludes_pick(true, mesh.blend) {
+                if mesh.no_hit_test || !source_pick::occludes_pick(true, mesh.blend) {
                     return None;
                 }
                 let streams = PickMeshRef {
@@ -1078,7 +1080,7 @@ fn trace_occlusion<'a>(
                 .model
                 .meshes
                 .iter()
-                .any(|m| source_pick::occludes_pick(true, m.blend))
+                .any(|m| !m.no_hit_test && source_pick::occludes_pick(true, m.blend))
         {
             continue;
         }

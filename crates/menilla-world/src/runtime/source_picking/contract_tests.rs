@@ -92,6 +92,111 @@ fn source<'a>(
 }
 
 #[test]
+fn no_hit_texture_units_pass_clicks_and_occlusion_through() {
+    let assets = AssetServer::new();
+    let mut scene = Scene::new();
+    let plain = model(Vec3::X, false);
+    let mut glow = plain.clone();
+    Arc::make_mut(&mut glow).meshes[0].no_hit_test = true;
+
+    let geometry = assets.geometries.add(Geometry::new());
+    let material = assets.materials.add(Material::new_unlit(Vec4::ONE));
+    let mut rigid_at = |distance| {
+        let root = scene.add_node(Node::new());
+        scene.edit_node(root).set_position(0., 0., distance);
+        let mut mesh = Mesh::new(geometry, material);
+        mesh.name = "native_batch_0".into();
+        scene.add_mesh_to_parent(mesh, root);
+        root
+    };
+    let rigid = rigid_at(2.);
+    let behind = rigid_at(4.);
+    let (posed, _) = add(&mut scene, &assets, Vec3::Z * 2.);
+
+    let collision = CollisionWorld::new(vec![], vec![], vec![]).unwrap();
+    let object = PickKind::Object { interactive: true };
+    let behind_object = || source(behind, &plain, 4, object, true);
+    for (front, kind, key) in [
+        (rigid, object, PickKey::Object(2)),
+        (posed, PickKind::Unit { alive: true }, PickKey::Unit(2)),
+    ] {
+        for origin in [Vec3::ZERO, Vec3::X] {
+            // The shifted ray only hits the three vertices' normal-inflated triangles.
+            let ray = PickRay {
+                origin,
+                direction: Vec3::Z,
+            };
+            let cast = |front_model| {
+                PickState::default()
+                    .pick_source(
+                        &scene,
+                        ray,
+                        &collision,
+                        [source(front, front_model, 2, kind, true), behind_object()],
+                        [],
+                        [],
+                    )
+                    .nearest
+                    .unwrap()
+                    .key
+            };
+            assert_eq!(cast(&plain), key);
+            assert_eq!(cast(&glow), PickKey::Object(4));
+        }
+    }
+
+    let ray = PickRay {
+        origin: Vec3::ZERO,
+        direction: Vec3::Z,
+    };
+    for (front_model, expected) in [(&plain, Some(2.)), (&glow, None)] {
+        let assert_opaque_gate = |hit: PickOutcome| {
+            if let Some(distance) = expected {
+                assert!(
+                    hit.world_distance
+                        .is_some_and(|actual| (actual - distance).abs() < 1e-5)
+                );
+            } else {
+                assert_eq!(hit.world_distance, None);
+            }
+            assert_eq!(
+                hit.nearest.map(|hit| hit.key),
+                expected.is_none().then_some(PickKey::Object(4))
+            );
+        };
+        let hit = PickState::default().pick_source(
+            &scene,
+            ray,
+            &collision,
+            [behind_object()],
+            [StaticModel {
+                root: rigid,
+                model: front_model,
+            }],
+            [],
+        );
+        assert_opaque_gate(hit);
+
+        let published = menilla_assets::publish_decoded_model(&assets, front_model, None).unwrap();
+        let prefab = assets.prefabs.get(published.handle).unwrap();
+        let root = scene.instantiate(prefab.as_ref());
+        scene.edit_node(root).set_position(0., 0., 2.);
+        let hit = PickState::default().pick_source(
+            &scene,
+            ray,
+            &collision,
+            [behind_object()],
+            [],
+            [PublishedStaticModel {
+                root,
+                model: &published,
+            }],
+        );
+        assert_opaque_gate(hit);
+    }
+}
+
+#[test]
 fn all_models_of_one_owner_receive_sticky_priority_and_keep_their_own_batches() {
     let assets = AssetServer::new();
     let mut scene = Scene::new();

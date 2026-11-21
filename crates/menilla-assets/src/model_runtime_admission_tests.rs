@@ -28,6 +28,7 @@ fn animated_alpha() -> MaterialAnimation {
         additive: false,
         no_depth_write: false,
         no_depth_test: false,
+        no_hit_test: false,
         fog_policy: FogPolicy::Off,
         billboard: None,
         welded_billboard: false,

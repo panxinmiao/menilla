@@ -144,6 +144,7 @@ fn empty_mesh() -> RenderSubmesh {
         additive: false,
         no_depth_write: false,
         no_depth_test: false,
+        no_hit_test: false,
         fog_policy: Default::default(),
         billboard: None,
         welded_billboard: false,

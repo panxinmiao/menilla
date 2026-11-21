@@ -146,5 +146,11 @@
     ],
     "engine_revision": "14337e1c611dbd38657a5f62504026f34fe8c679",
     "note": "Composition digests only; mechanism source pins and historical validation scopes remain unchanged."
+  },
+  "m2_texture_unit_pick_update": {
+    "formats_and_static_commit": "6585c77ce1b9fd93f8d55a5852012ec150220608",
+    "posed_parts_commit": "58fabe697270e80c9bf9cfd810249196850f907a",
+    "client_address": "0x70902f",
+    "scope": "Reads texture unit flag 0x08 into the shared decoder. It excludes the batch from exact and inflated mouse picks and static doodad occlusion, including posed and retained parts. Drawing, physical collision, and the authored skinless-unit pick box keep their existing rules."
   }
 }

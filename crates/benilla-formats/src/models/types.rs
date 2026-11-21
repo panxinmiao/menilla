@@ -325,6 +325,10 @@ pub struct RenderSubmesh {
     pub no_depth_write: bool,
     /// M2 render flag `0x08`: drawn over everything.
     pub no_depth_test: bool,
+    /// M2 texture unit flag `0x08`. The unit still draws, but the scene ray skips its
+    /// triangles (`test cl,0x8` at `0x70902f`).
+    #[serde(default)]
+    pub no_hit_test: bool,
     pub fog_policy: FogPolicy,
     pub billboard: Option<Billboard>,
     /// Geometry on a billboard bone the card split refused: the reference blends it per vertex, so
@@ -450,6 +454,7 @@ impl Default for RenderSubmesh {
             additive: false,
             no_depth_write: false,
             no_depth_test: false,
+            no_hit_test: false,
             fog_policy: FogPolicy::Scene,
             billboard: None,
             welded_billboard: false,
