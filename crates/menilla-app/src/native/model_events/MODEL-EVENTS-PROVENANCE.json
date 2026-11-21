@@ -21,20 +21,21 @@
     "crates/benilla-app/src/creature_anim/spell_visual.rs": "f1ae653c25828bc0e4534c9732b2e5d6c21388d9e46956f16f5608d00cfd4219",
     "crates/benilla-app/src/creature_anim/env_damage.rs": "cf26b3572493ec644346da1ca4a78153f8291d4d7213d4e245a39696a114cf62",
     "crates/benilla-app/src/creature_anim/net.rs": "19582cc9fb8993502acf8c29b37e81da92e1029ca248d2edac4c4e5b6d2f9830",
-    "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
+    "crates/benilla-app/src/player/body_pose.rs": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39",
+    "crates/benilla-app/src/sound/water.rs": "6d4ff07fa6c1622590e592b2fbc13097c8fe6aacef50a6e1001e3d1a08509837"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/model_events.rs": "bfa0fb28303bb7b7157b499bb94c70f3db6388d1ce5bdaf4008e73824d1d02af",
-    "crates/menilla-app/src/native/model_events.rs": "dec33157bd48a5cd2c3e0aab376f8d64736a46186251271d7052a4d765ccf580",
+    "crates/menilla-app/src/native/model_events.rs": "537c249f378516b3bdbb7ae61f8cc7e3544c03f658181a8fb73dcf6c392fcf4f",
     "crates/menilla-app/src/native/spell_fx_consequences.rs": "e4239c4a2866ef376595f7f51592ec320d3fa9e5f53a50e9777e316dd0f0da75",
     "crates/menilla-app/src/native/death_loot/installed_world.rs": "939d4b48d3cf22fa58a6e708051c1b78cdcc18da4cefbab97e912abed3e91b83",
     "crates/menilla-app/src/sound.rs": "5d705702e7233d403181dff71d71fd1787521b4b05a89e4e390cfc655bd9592f",
     "crates/menilla-app/src/sound/model_events.rs": "201338dadbd7fdf82c81614213ea67fa021644aa41d987a953e075e3a6cc91b3",
     "crates/menilla-app/src/sound/body_events.rs": "14a90e74791f51528669c6c68f631113188d6714a8afbc87f6851e83e7109070",
     "crates/menilla-world/src/presentation/actors.rs": "2569ff7226028c59804fb336c09f36120646ece3bb2a6345a698fa0c674b5526",
-    "crates/menilla-world/src/presentation/actors/model_events.rs": "68bb65c62a891d513ad829c29e3eeefdf289164a869b6e37a0dc8aac5b9cacf4",
+    "crates/menilla-world/src/presentation/actors/model_events.rs": "4bc9b3b7b7480c7dab1e1f83091a4cfd542ab9f8a617e98f6832ee69ce663321",
     "crates/menilla-world/src/interior.rs": "9baeddb7eb667730260d48d6603ad559472aeb5089ad4f2f23801db92ff33199",
-    "crates/menilla-world/src/interior/audio.rs": "274ea671fe6fff71b80c23ceb05dc7cdf7767cf3fc7bed7e791753700c626ff4",
+    "crates/menilla-world/src/interior/audio.rs": "817ec1b65dc7d40d95cc85c548325ec72b86b44699492b11009a1e487d9b270f",
     "crates/menilla-world/src/sound/mod.rs": "70a668ae67649be6d8eddc654aaa136554c957c20d1440f5364387566601972e",
     "crates/menilla-world/src/sound/body_events.rs": "5103dcb737ea259960557b18c19abdfdbcb2b27fec27b29aba7cbca4fea7feef",
     "crates/menilla-world/src/sound/body_events/tests.rs": "a8c7db79b5c69a56e3313fbc982a76eacc605d3993124100ea5b53a14231134a",
@@ -42,7 +43,9 @@
     "crates/menilla-world/src/effects/client/arrival_tests.rs": "435a565e04cb46f472f820ab9126e5ae96825b8ddfc9b547e7af0aedde2de080",
     "crates/menilla-app/src/native/hard_landing.rs": "f1758f5cd88ee71acb4d8823fb7d989cce6057e64b42d817ff6bb785df5d6edc",
     "crates/menilla-app/src/native/spell_fx.rs": "02fd0a6d5dc055445818df33080d8d27affd7f50cbba93584a3b593b056b0d17",
-    "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1"
+    "crates/menilla-app/src/client/spell_fx_input.rs": "0b7b738a42cb1ca89dc963f26da12599fb310ad41cfdcdc778d2e5c874bbaca1",
+    "crates/menilla-app/src/native/model_events/water_splash.rs": "4f1f2c2c82d3608dd7f984a651b9c0e7f32e6229f9aaa1a7fd8694263fe24176",
+    "crates/menilla-assets/src/source_wmo_portal/runtime/audio.rs": "51b8b13511f36c71ca649484090ff46d4b5c0c1ef56c9115ab26798264000cdd"
   },
   "contracts": [
     "Source fire_anim_events scans the current source player seek after drive_animations and before EntityVisuals. The shared source scanner is moved by the lifecycle owner to the explicit pre-flush reader, with no second Engine.update, animation advance or new clock. Arm silence, base/overlay memory, parked/MORE_AUDIBLE rules and immutable source event world_point remain shared with melee/death readers.",
@@ -159,5 +162,13 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "water_splash": {
+    "scope": "Use the actor's room-scoped water surface and its live collision height to detect either crossing of the source water-depth line. An actor's first sample is silent and its occupied positional channel suppresses immediate reversals.",
+    "validation": [
+      "depth_crossing_uses_the_live_height_and_arms_each_allocation_silently",
+      "installed_waist_depth_crossings_play_the_source_splash_and_drop_busy_reversals"
+    ],
+    "boundary": "The installed fixture mixes original splash PCM at controlled actor samples. World walking and visual surface feedback are separate."
   }
 }

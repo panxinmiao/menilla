@@ -107,6 +107,22 @@ impl PreparedEnvironment {
             let claim = seeds.in_group.map(|gi| keys(model, inst, gi));
             best = Some((depth, claim));
         }
+        Ok(AudioEnvironmentFrame {
+            feet_absolute_render: feet_absolute_render.to_array(),
+            unit_surface,
+            unit_water_depth: self.sample_unit_water_depth(feet_absolute_render, unit),
+            listener_interior: best.and_then(|(_, claim)| claim),
+            area_interior,
+        })
+    }
+
+    /// Water under the unit's body claim. The splash reader only needs this
+    /// indexed liquid query, without the listener, area or material rays.
+    pub fn sample_unit_water_depth(
+        &self,
+        feet_absolute_render: Vec3,
+        unit: Option<UnitRoomClaim>,
+    ) -> Option<f32> {
         let liquid_claim = match unit {
             None => LiquidClaim::Unknown,
             Some(unit) => match unit.room() {
@@ -122,20 +138,13 @@ impl PreparedEnvironment {
                 None => LiquidClaim::Outdoors,
             },
         };
-        let unit_water_depth = source_liquid::water_surface_at(
-            self.liquids.iter(),
-            render_to_wow(feet_absolute_render),
-            liquid_claim,
-        )
-        .map(|height| height - feet_absolute_render.y)
-        .filter(|depth| *depth > 0.);
-        Ok(AudioEnvironmentFrame {
-            feet_absolute_render: feet_absolute_render.to_array(),
-            unit_surface,
-            unit_water_depth,
-            listener_interior: best.and_then(|(_, claim)| claim),
-            area_interior,
-        })
+        let wow = render_to_wow(feet_absolute_render);
+        let candidates = self.liquid_index.over(wow[0], wow[1]);
+        let count = candidates.map_or(self.liquids.len(), <[usize]>::len);
+        let liquids = (0..count).map(|i| &self.liquids[candidates.map_or(i, |indices| indices[i])]);
+        source_liquid::water_surface_at(liquids, wow, liquid_claim)
+            .map(|height| height - feet_absolute_render.y)
+            .filter(|depth| *depth > 0.)
     }
 }
 

@@ -17,6 +17,8 @@ use menilla_world::{
 use myth::prelude::*;
 use std::collections::BTreeMap;
 
+mod water_splash;
+
 struct Captured {
     actor: ActorEntity,
     mount: Option<NodeHandle>,
@@ -26,6 +28,7 @@ struct Captured {
 pub(super) struct ModelEvents {
     tables: Option<BodyEventTables>,
     creature: super::creature_audio::CreatureAudio,
+    water: water_splash::WaterSplashes,
     pending: Vec<Captured>,
     landings: Vec<super::hard_landing::Landing>,
     scene_models: BTreeMap<NodeHandle, String>,
@@ -46,6 +49,7 @@ impl ModelEvents {
         Self {
             tables: Some(tables),
             creature: Default::default(),
+            water: Default::default(),
             pending: vec![],
             landings: vec![],
             scene_models: BTreeMap::new(),
@@ -405,6 +409,15 @@ impl ModelEvents {
             audio,
             self.tables.as_ref().and_then(|t| t.voices.as_ref()),
         );
+        self.water.frame(
+            world,
+            session,
+            audio,
+            &actors,
+            &frames,
+            &mut self.cues,
+            &mut self.failures,
+        );
         consequences.model_reader(
             model_sounds,
             model_live,
@@ -421,6 +434,7 @@ impl ModelEvents {
     }
     pub fn clear(&mut self) {
         self.creature.clear();
+        self.water.clear();
         self.pending.clear();
         self.landings.clear();
         self.scene_models.clear();

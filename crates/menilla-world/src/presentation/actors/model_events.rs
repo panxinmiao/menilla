@@ -247,6 +247,11 @@ impl WorldView {
         self.rooms.unit_audio_environment(actor.root?, origin)
     }
 
+    /// Use the same body claim as audio/lighting and the supplied live frame pose.
+    pub fn client_actor_water_depth(&self, frame: &ActorModelFrame) -> Option<f32> {
+        self.rooms.unit_water_depth(frame.root, frame.origin + self.origin)
+    }
+
     pub fn client_mount_audio_environment(
         &self,
         engine: &Engine,
