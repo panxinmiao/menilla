@@ -614,3 +614,188 @@ fn local_state_rejects_the_installation_and_parent_traversal() {
     assert!(StateStore::new(&data, Some(outside.join("../installation/state"))).is_err());
     assert!(StateStore::new(&data, Some(outside)).is_ok());
 }
+
+/// The entry cover holds the peer's first world burst. The selected map is
+/// seated before its creates when LOGIN_VERIFY_WORLD is absent. An earlier
+/// authoritative header can correct the anchor without starting two scenes.
+#[test]
+#[ignore = "requires MYTH_WOW_DATA; channels-only transport, no GPU"]
+fn installed_entry_opens_the_selected_map_without_verify_and_honors_a_server_anchor() {
+    use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
+    use menilla_session::world::ObjectNotice;
+
+    #[derive(Debug, PartialEq)]
+    enum Edge {
+        Load(u32, [f32; 3]),
+        Allocate(u64),
+        Arrive(u64),
+    }
+    #[derive(Default)]
+    struct Entry(Vec<Edge>);
+    impl WorldHost for Entry {
+        fn world_loaded(&mut self, destination: &control::WorldDestination) {
+            self.0
+                .push(Edge::Load(destination.map_id, destination.position));
+        }
+
+        fn object_notice(&mut self, notice: &ObjectNotice, _: Option<&mut StockUi<ClientHost>>) {
+            match notice {
+                ObjectNotice::Allocated(guid) => self.0.push(Edge::Allocate(*guid)),
+                ObjectNotice::SelfArrival(guid) => self.0.push(Edge::Arrive(*guid)),
+                _ => {}
+            }
+        }
+    }
+
+    const PICK: [f32; 3] = [1814.99, -4419.23, -18.8151];
+    const CORRECTED: [f32; 3] = [1819.99, -4417.23, -18.8151];
+    const PLAYER: u64 = 0x42;
+    const OTHER: u64 = 0x43;
+    let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
+    let create = |guid, position| SessionEvent::ObjectCreate {
+        guid,
+        kind: EntityKind::Player,
+        display_id: None,
+        position,
+        orientation: 1.25,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[
+            (2, 0x19),
+            (22, 100),
+            (28, 100),
+            (34, 1),
+            (35, 1),
+            (36, 0x0101),
+            // The real self create carries rest state 2 in PLAYER_BYTES_2.
+            // MainMenuBar's arrival reads its Exhaustion row via GetRestState().
+            (194, 2 << 24),
+        ])
+        .into_created(ObjectType::Player),
+    };
+    let verify = || SessionEvent::Worldport {
+        map_id: 1,
+        position: CORRECTED,
+        orientation: 1.25,
+        needs_ack: false,
+    };
+    #[derive(Clone, Copy)]
+    enum Verify {
+        Missing,
+        BeforeCreate,
+        AfterOtherCreate,
+        AfterArrival,
+    }
+    for timing in [
+        Verify::Missing,
+        Verify::BeforeCreate,
+        Verify::AfterOtherCreate,
+        Verify::AfterArrival,
+    ] {
+        let mut options = NativeSessionOptions::new(data.clone(), (512, 384));
+        options.environment.capture = true;
+        for notice in benilla_ui::script::GlueNotice::ALL {
+            options.cvars.insert(notice.cvar().into(), "1".into());
+        }
+        let (io, harness) = transport();
+        let mut session = NativeSession::with_io(options, io).unwrap();
+        let mut row = character();
+        row.map = 1;
+        row.position = benilla_protocol::wire::Vector3d {
+            x: PICK[0],
+            y: PICK[1],
+            z: PICK[2],
+        };
+        session.cache_identity.record_event(
+            &SessionEvent::CharacterList {
+                characters: vec![row],
+                realm: None,
+                cause: benilla_protocol::RosterCause::Unasked,
+                epoch: 0,
+                generation: 0,
+            },
+            false,
+        );
+        session.cache_identity.enter(PLAYER);
+
+        let send = |event| harness.events.send(event).unwrap();
+        send(SessionEvent::Connected {
+            self_guid: PLAYER,
+            name: "Nativeprobe".into(),
+            billing: Default::default(),
+            tutorial_flags: None,
+            addon_info: None,
+        });
+        if matches!(timing, Verify::AfterOtherCreate) {
+            send(create(OTHER, PICK));
+            send(SessionEvent::ObjectUpdateEnd);
+        }
+        if matches!(timing, Verify::BeforeCreate | Verify::AfterOtherCreate) {
+            send(verify());
+        }
+        send(create(PLAYER, CORRECTED));
+        send(SessionEvent::ObjectUpdateEnd);
+        if matches!(timing, Verify::AfterArrival) {
+            send(verify());
+        }
+
+        let mut entry = Entry::default();
+        let connected = session
+            .pump_with_world_host(Duration::from_millis(10), 0.01, &mut entry)
+            .unwrap();
+        assert!(connected.errors.is_empty(), "{:?}", connected.errors);
+        assert!(session.entry_load_pending());
+        assert!(!session.arrived());
+        assert!(entry.0.is_empty());
+
+        session.entry_cover_presented();
+        let loaded = session
+            .pump_with_world_host(Duration::from_millis(20), 0.01, &mut entry)
+            .unwrap();
+        assert!(loaded.errors.is_empty(), "{:?}", loaded.errors);
+        let mut expected = match timing {
+            Verify::BeforeCreate => vec![Edge::Load(1, CORRECTED)],
+            Verify::AfterOtherCreate => vec![Edge::Load(1, PICK), Edge::Allocate(OTHER)],
+            Verify::Missing | Verify::AfterArrival => vec![Edge::Load(1, PICK)],
+        };
+        expected.extend([Edge::Allocate(PLAYER), Edge::Arrive(PLAYER)]);
+        assert_eq!(entry.0, expected);
+        assert!(session.arrived());
+        if matches!(timing, Verify::AfterOtherCreate) {
+            assert!(session.objects().object(OTHER).is_some());
+        }
+        if matches!(timing, Verify::AfterArrival) {
+            let allocation = session.objects().object(PLAYER).unwrap().allocation;
+            send(verify());
+            let late = session
+                .pump_with_world_host(Duration::from_millis(30), 0.01, &mut entry)
+                .unwrap();
+            assert!(late.errors.is_empty(), "{:?}", late.errors);
+            assert!(late.world_loads.is_empty());
+            assert_eq!(entry.0, expected);
+            assert!(session.arrived());
+            assert_eq!(
+                session.objects().object(PLAYER).unwrap().allocation,
+                allocation
+            );
+        }
+        assert_eq!(
+            session
+                .objects()
+                .object(PLAYER)
+                .unwrap()
+                .pose()
+                .unwrap()
+                .position,
+            CORRECTED,
+        );
+        assert!(!harness
+            .commands
+            .try_iter()
+            .any(|command| matches!(command, ClientCommand::WorldportAck)));
+    }
+}

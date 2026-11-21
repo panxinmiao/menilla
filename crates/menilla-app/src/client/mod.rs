@@ -225,6 +225,8 @@ pub struct SessionFrame {
     pub unbound_group: Vec<GroupDebt>,
     /// Loads after the source Objects leg, not raw posted NEW_WORLD packets.
     pub world_loads: Vec<control::WorldDestination>,
+    /// The map opened from a character pick has no server-authored facing.
+    pub(crate) pick_world_load: Option<usize>,
     pub unbound_departures: usize,
     /// Diagnostic wall times within session_pump, not additional exclusive work.
     #[cfg(feature = "test-support")]
@@ -271,6 +273,8 @@ pub struct NativeSession {
     inbound: InboundHold,
     pending_entry_load: bool,
     entry_cover_presented: bool,
+    entry_destination: Option<control::WorldDestination>,
+    opened_pick_map: Option<u32>,
     parked_glue: Option<StockUi<ClientHost>>,
     billing: benilla_protocol::messages::Billing,
     tutorial_flags: Option<Vec<u8>>,
@@ -457,6 +461,8 @@ impl NativeSession {
             inbound: InboundHold::default(),
             pending_entry_load: false,
             entry_cover_presented: false,
+            entry_destination: None,
+            opened_pick_map: None,
             parked_glue: None,
             billing: Default::default(),
             tutorial_flags: None,
@@ -1053,6 +1059,25 @@ impl NativeSession {
         Ok(())
     }
 
+    /// Glue state 8 opens the roster's map at the pick (0x46c236 → 0x401570).
+    /// Only a real header received before the first create supersedes that pick.
+    fn open_picked_world(
+        &mut self,
+        bindings: &mut impl WorldHost,
+        output: &mut SessionFrame,
+    ) -> Result<()> {
+        if self.pending_entry_load {
+            return Ok(());
+        }
+        if let Some(destination) = self.entry_destination.take() {
+            let carried = self.prepare_worldport(&destination, bindings)?;
+            output.pick_world_load = Some(output.world_loads.len());
+            self.load_world(destination, carried, bindings, output)?;
+            self.opened_pick_map = Some(destination.map_id);
+        }
+        Ok(())
+    }
+
     fn prepare_worldport(
         &self,
         destination: &control::WorldDestination,
@@ -1158,6 +1183,8 @@ impl NativeSession {
         }
         self.pending_entry_load = false;
         self.entry_cover_presented = false;
+        self.entry_destination = None;
+        self.opened_pick_map = None;
         self.parked_glue = None;
         self.arrived = false;
     }
@@ -1466,6 +1493,24 @@ impl NativeSession {
             );
         }
         for event in &news {
+            if matches!(
+                event,
+                SessionEvent::Worldport { map_id, needs_ack: false, .. }
+                    if self.opened_pick_map == Some(*map_id)
+            ) {
+                // The original verify handler ignores the current entry map
+                // (0x401de0). Keep the objects already received on this map.
+                self.drain_ui_notices(bindings, &mut output);
+                continue;
+            }
+            if self.entry_destination.is_some()
+                && matches!(
+                    event,
+                    SessionEvent::ObjectCreate { .. } | SessionEvent::ItemCreate { .. }
+                )
+            {
+                self.open_picked_world(bindings, &mut output)?;
+            }
             let frame = FrameContext {
                 now_ms: elapsed.as_millis() as u32,
                 generation: self.io.login_abandon.load(Ordering::SeqCst),
@@ -1872,6 +1917,8 @@ impl NativeSession {
                     orientation,
                     needs_ack,
                 } => {
+                    self.entry_destination = None;
+                    self.opened_pick_map = None;
                     transfer_trace::event(
                         "NEW_WORLD",
                         format_args!(
@@ -2190,6 +2237,19 @@ impl NativeSession {
                     addon_info,
                     ..
                 } => {
+                    self.opened_pick_map = None;
+                    self.entry_destination = (self.state != ClientState::InWorld)
+                        .then(|| self.cache_identity.pending_row())
+                        .flatten()
+                        .filter(|row| row.guid == *self_guid)
+                        .map(|row| control::WorldDestination {
+                            map_id: row.map,
+                            position: [row.position.x, row.position.y, row.position.z],
+                            // CHAR_ENUM has no facing. The player's create owns it.
+                            orientation: 0.,
+                            needs_ack: false,
+                            transport_entry: None,
+                        });
                     self.state = ClientState::InWorld;
                     self.manager.world_entered();
                     if let Some(glue) = &mut self.glue {
@@ -2274,6 +2334,8 @@ impl NativeSession {
                 self.drain_ui_notices(bindings, &mut output);
             }
         }
+        // Warm the selected map even if the first packet burst has yet to arrive.
+        self.open_picked_world(bindings, &mut output)?;
         // A reload's arrival is on the same notice lane even with no inbound
         // packet this frame. It never needs a synthetic packet to reach UiDrain.
         if self

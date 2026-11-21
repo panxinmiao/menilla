@@ -964,7 +964,7 @@ impl Client {
                 ui.suspend_input();
             }
         }
-        for destination in frame.world_loads {
+        for (index, destination) in frame.world_loads.into_iter().enumerate() {
             if self.cinematic.playing() {
                 self.cinematic.abandon(&mut self.audio);
                 self.publish_cinematic_ui(false);
@@ -990,7 +990,7 @@ impl Client {
                     .map(String::as_str)
                     .unwrap_or("no actual world")
             );
-            if destination.transport_entry.is_none() {
+            if frame.pick_world_load != Some(index) && destination.transport_entry.is_none() {
                 self.camera.seat_source_angles(destination.orientation, None);
             }
             self.cover.snapped = true;
