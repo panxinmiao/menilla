@@ -934,14 +934,15 @@ pub fn step_up(
         contact: None,
         verdict,
     };
-    // A steep, non-overhanging face opposing the motion within `look`. The reference has no
+    // A steep face opposing the motion within `look`. The reference has no
     // incidence gate; a graze nets zero in the settle.
     let Some(ahead) = cast(center, dir_h * look) else {
         return none(StepVerdict::NoFace);
     };
-    // The face's own normal: `0x6334a0` classifies the hit's record (`0x6334e6`), not a contact.
+    // The trigger reads the authored face normal (`0x6334e6`). Benilla 641f188a admits
+    // outward-leaning risers (`0x63352b`) and rejects faces tilted down by over 50 degrees.
     let n = ahead.face_normal;
-    if n.y >= GROUND_COS || n.y < OVERHANG_EPS || n.dot(dir_h) >= 0.0 {
+    if n.y >= GROUND_COS || n.y < -GROUND_COS || n.dot(dir_h) >= 0.0 {
         return none(StepVerdict::NoFace);
     }
     let at = |verdict| StepAttempt {
@@ -1069,9 +1070,9 @@ mod tests {
     use super::*;
     use crate::{BodyAudience, BodyGeometry, BodyMesh, BodyShape};
 
-    // The fixed upstream kerb fixture, with its original authored winding.
-    fn kerb() -> BodyWorld {
-        let profile = [(-2., 0.), (0.29, 0.), (0.446, 0.28), (3., 0.28)];
+    // The kerb fixture with upward treads and an authored riser.
+    fn kerb(riser: [f32; 2]) -> BodyWorld {
+        let profile = [(-2., 0.), (riser[0], 0.), (riser[1], 0.28), (3., 0.28)];
         let mut triangles = Vec::new();
         for pair in profile.windows(2) {
             let [(x0, y0), (x1, y1)] = [pair[0], pair[1]];
@@ -1090,15 +1091,13 @@ mod tests {
         .unwrap()
     }
 
-    #[test]
-    fn source_capsule_climbs_the_original_kerb_via_grounded_step_and_snap() {
-        let world = kerb();
+    fn walk_over_kerb(world: &BodyWorld) -> Vec3 {
         let capsule = Capsule::player();
         let mut center = Vec3::new(-1., CAPSULE_HEIGHT * 0.5, 0.);
         let mut support = Support::default();
         for _ in 0..30 {
             let result = grounded_step(
-                &world,
+                world,
                 &capsule,
                 center,
                 Vec3::X * 7.,
@@ -1108,10 +1107,24 @@ mod tests {
             center = result.center;
             support.steep = result.steep_support;
         }
+        center
+    }
+
+    #[test]
+    fn source_capsule_climbs_the_original_kerb_via_grounded_step_and_snap() {
+        let center = walk_over_kerb(&kerb([0.29, 0.446]));
         assert!(
             center.x > 1.5,
             "the source kerb must not become an impassable wall"
         );
+        assert!((center.y - CAPSULE_HEIGHT * 0.5 - 0.28).abs() < 0.03);
+    }
+
+    #[test]
+    fn source_capsule_climbs_a_sill_whose_riser_leans_out() {
+        // The Thelsamar inn's 0.28 yd riser has an up-normal component near -0.063.
+        let center = walk_over_kerb(&kerb([0.29, 0.2723]));
+        assert!(center.x > 1.5, "the body stalled at the sill: {center:?}");
         assert!((center.y - CAPSULE_HEIGHT * 0.5 - 0.28).abs() < 0.03);
     }
 
