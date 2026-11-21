@@ -48,6 +48,7 @@ pub(super) struct Gpu {
     external_model_groups: Vec<Option<wgpu::BindGroup>>,
     premultiplied: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     character_group: Option<wgpu::BindGroup>,
+    inspect_group: Option<wgpu::BindGroup>,
     glue_group: Option<wgpu::BindGroup>,
     movie_groups: HashMap<usize, wgpu::BindGroup>,
     target_group: Option<wgpu::BindGroup>,
@@ -74,6 +75,8 @@ pub struct RenderData {
     pub font_uploads: Vec<super::source_text::CellUpload>,
     character_preview: Option<wgpu::TextureView>,
     character_preview_dirty: bool,
+    inspect_preview: Option<wgpu::TextureView>,
+    inspect_preview_dirty: bool,
     glue_scene: Option<wgpu::TextureView>,
     glue_scene_dirty: bool,
     movie_views: HashMap<usize, wgpu::TextureView>,
@@ -174,6 +177,15 @@ impl RenderData {
     pub fn set_character_preview(&mut self, view: wgpu::TextureView) {
         self.character_preview = Some(view);
         self.character_preview_dirty = true;
+    }
+    pub fn set_inspect_preview(&mut self, view: Option<wgpu::TextureView>) {
+        if self.inspect_preview.is_some() || view.is_some() {
+            self.inspect_preview = view;
+            self.inspect_preview_dirty = true;
+        }
+    }
+    pub fn has_inspect_preview(&self) -> bool {
+        self.inspect_preview.is_some()
     }
     pub fn submitted_frames(&self) -> u64 {
         self.submitted
@@ -502,6 +514,27 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 })
             });
             self.pass.character_preview_dirty = false;
+        }
+        if self.pass.inspect_preview_dirty
+            || (self.pass.inspect_preview.is_some() && gpu.inspect_group.is_none())
+        {
+            gpu.inspect_group = self.pass.inspect_preview.as_ref().map(|view| {
+                ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("WoW InspectModelFrame live view"),
+                    layout: &gpu.texture_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&gpu.sampler),
+                        },
+                    ],
+                })
+            });
+            self.pass.inspect_preview_dirty = false;
         }
         if self.pass.target_portrait_dirty
             || (self.pass.target_portrait.is_some() && gpu.target_group.is_none())
@@ -905,6 +938,11 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                         continue;
                     };
                     group
+                } else if d.texture == super::INSPECT_PREVIEW_TEXTURE {
+                    let Some(group) = gpu.inspect_group.as_ref() else {
+                        continue;
+                    };
+                    group
                 } else if let Some(slot) = super::portraits::texture_slot(d.texture) {
                     let Some(group) = gpu.portrait_groups.get(slot).and_then(Option::as_ref) else {
                         continue;
@@ -1082,6 +1120,7 @@ impl Gpu {
             external_model_groups: Vec::new(),
             premultiplied: HashMap::new(),
             character_group: None,
+            inspect_group: None,
             glue_group: None,
             movie_groups: HashMap::new(),
             target_group: None,

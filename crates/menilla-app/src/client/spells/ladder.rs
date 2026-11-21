@@ -50,6 +50,7 @@ pub(crate) struct Attempt {
 #[derive(Clone, Copy, Debug)]
 enum BoundCandidate {
     GameObject(u64),
+    Unit(u64),
     Body(ObjectRef),
 }
 #[derive(Clone, Copy, Debug)]
@@ -122,6 +123,9 @@ impl CastContext<'_> {
         self.spells.and_then(|s| s.catalog.get(id))
     }
     fn selected(&self, a: Attempt) -> Option<u64> {
+        if let Some(BoundCandidate::Unit(guid)) = a.bound {
+            return Some(guid);
+        }
         if let Some(BoundCandidate::Body(body)) = a.bound {
             return self
                 .objects
@@ -333,6 +337,25 @@ impl SpellState {
     ) -> Option<CastStage> {
         self.start_bound_attempt(
             id, CastCommit::Spell, false, Some(BoundCandidate::GameObject(guid)), ctx, commands, now,
+        )
+    }
+    /// The plain spell ladder with a caller-provided unit GUID, including an unheld roster member.
+    pub(crate) fn start_unit_attempt(
+        &mut self,
+        id: u32,
+        guid: u64,
+        ctx: &CastContext<'_>,
+        commands: &Sender<ClientCommand>,
+        now: Instant,
+    ) -> Option<CastStage> {
+        self.start_bound_attempt(
+            id,
+            CastCommit::Spell,
+            false,
+            Some(BoundCandidate::Unit(guid)),
+            ctx,
+            commands,
+            now,
         )
     }
     pub(crate) fn start_body_attempt(

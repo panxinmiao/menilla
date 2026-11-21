@@ -1,7 +1,7 @@
 //! Mark producers at the real canonical notice/body publication places.
 //! Source portrait/drain::Seen keys body lifetime by actual render Entity.
 use super::{EntityKey, PortraitMarks, UnitKey};
-use benilla_protocol::{ObjectFields, field};
+use benilla_protocol::{field, ObjectFields};
 use menilla_session::world::{ObjectNotice, ObjectRecord, ObjectWorld};
 use menilla_world::WorldView;
 use std::collections::HashMap;
@@ -158,7 +158,7 @@ impl Seen {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use benilla_protocol::{EntityKind, SessionEvent, messages::ObjectType};
+    use benilla_protocol::{messages::ObjectType, EntityKind, SessionEvent};
     fn feed(
         seen: &mut Seen,
         marks: &mut PortraitMarks,
@@ -303,8 +303,8 @@ mod tests {
         );
     }
     #[test]
-    fn real_notify_places_ignore_nonvisual_slots_and_first_item_create_but_mark_worn_and_durability()
-     {
+    fn real_notify_places_ignore_nonvisual_slots_and_first_item_create_but_mark_worn_and_durability(
+    ) {
         let mut seen = Seen::default();
         let mut marks = PortraitMarks::default();
         let mut objects = ObjectWorld::default();

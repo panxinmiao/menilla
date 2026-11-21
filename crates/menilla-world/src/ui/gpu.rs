@@ -30,6 +30,9 @@ impl<H: UiHost> StockUi<H> {
         self.render.set_character_preview(view);
         self.rebuild();
     }
+    pub fn set_inspect_preview(&mut self, view: Option<wgpu::TextureView>) {
+        self.render.set_inspect_preview(view);
+    }
     pub fn wire<'a>(
         &'a mut self,
         graph: &mut RenderGraph<'a>,

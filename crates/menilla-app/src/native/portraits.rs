@@ -7,7 +7,7 @@ use crate::client::{
 use anyhow::Result;
 use menilla_assets::ui::portraits::SLOTS;
 use menilla_world::{
-    presentation::preview::{ActorPreview, PreviewContext},
+    presentation::preview::{ActorPreview, PreviewContext, PreviewKind},
     WorldView,
 };
 use myth::{
@@ -156,7 +156,14 @@ impl Booth {
         self.preview.as_ref().is_some_and(ActorPreview::settled)
     }
 }
+struct InspectPreview {
+    preview: ActorPreview,
+    look: Look,
+    build: u64,
+}
+
 pub(super) struct Portraits {
+    inspect: Option<InspectPreview>,
     booths: Vec<Booth>,
     guid: GuidBakes,
     displays: HashMap<u32, Face>,
@@ -168,6 +175,7 @@ pub(super) struct Portraits {
 impl Default for Portraits {
     fn default() -> Self {
         Self {
+            inspect: None,
             booths: (0..SLOTS.len()).map(|_| Booth::default()).collect(),
             guid: GuidBakes::default(),
             displays: HashMap::new(),
@@ -259,6 +267,7 @@ impl Portraits {
         }));
     }
     pub fn invalidate_ui(&mut self) {
+        self.inspect = None;
         for b in &mut self.booths {
             b.binding = None;
         }
@@ -337,7 +346,9 @@ impl Portraits {
         world: &WorldView,
         session: &mut NativeSession,
         context: PreviewContext,
+        delta: f32,
     ) -> Result<()> {
+        self.sync_inspect(engine, world, session, context, delta)?;
         // Added VisualAttached / late Equipment settlement is observed only
         // after the real visuals phase has published the current body.
         {
@@ -450,6 +461,63 @@ impl Portraits {
                     b.binding = Some(binding);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn sync_inspect(
+        &mut self,
+        engine: &Engine,
+        world: &WorldView,
+        session: &mut NativeSession,
+        context: PreviewContext,
+        delta: f32,
+    ) -> Result<()> {
+        let pane = session.world_ui.as_ref().and_then(|ui| {
+            let handle = ui.script.frame_handle("InspectModelFrame")?;
+            ui.script
+                .character_panes()
+                .into_iter()
+                .find(|pane| pane.handle == handle && !pane.file && pane.guid != 0)
+        });
+        let source = pane.and_then(|pane| {
+            let allocation = session.objects().object(pane.guid)?.allocation;
+            let unit = UnitKey::current(world, pane.guid, allocation)?;
+            let actor = world.client_actor_portrait(unit.guid)?;
+            Some((pane, unit, actor))
+        });
+        let Some((pane, unit, actor)) = source else {
+            self.inspect = None;
+            if let Some(ui) = &mut session.world_ui {
+                ui.set_inspect_preview(None);
+            }
+            return Ok(());
+        };
+        let ui = session.world_ui.as_mut().expect("the inspect pane's VM");
+        if self.inspect.as_ref().is_none_or(|cached| {
+            cached.look.unit != unit || cached.look.key != actor.key || cached.build != pane.builds
+        }) {
+            ui.set_inspect_preview(None);
+            self.inspect = None;
+            let mut preview = ActorPreview::empty(engine, PreviewKind::CharacterPane)?;
+            if !preview.set_model(engine, actor.model, None, Some(actor.decoded.clone()))? {
+                return Ok(());
+            }
+            preview.set_context(context);
+            preview.render(engine, pane.facing, delta)?;
+            ui.set_inspect_preview(Some(preview.texture_view()));
+            ui.script.character_copy_built(pane.handle, pane.builds);
+            self.inspect = Some(InspectPreview {
+                preview,
+                look: Look {
+                    unit,
+                    key: actor.key.to_owned(),
+                },
+                build: pane.builds,
+            });
+        } else if let Some(cached) = &mut self.inspect {
+            cached.preview.set_context(context);
+            cached.preview.render(engine, pane.facing, delta)?;
         }
         Ok(())
     }

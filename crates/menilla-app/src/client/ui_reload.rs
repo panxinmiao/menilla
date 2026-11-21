@@ -24,6 +24,7 @@ pub(super) struct ReloadCarry {
     ready_check: ReadyCheckState,
     raid_selection: u64,
     token_flags: TokenFlagsCarry,
+    lfg: benilla_ui::script::LfgStore,
 }
 impl ReloadCarry {
     pub(super) fn seed(self, script: &mut UiScript) {
@@ -32,6 +33,7 @@ impl ReloadCarry {
         script.seed_ready_check(self.ready_check);
         script.seed_raid_selection(self.raid_selection);
         script.seat_token_flags(self.token_flags);
+        script.seed_lfg_store(self.lfg);
     }
 }
 
@@ -125,6 +127,7 @@ impl NativeSession {
             .shut_down_ui(std::time::Instant::now());
         ui.script.pop_sound_suppression();
         self.free_ui_store_callbacks();
+        self.shared.borrow_mut().players.clear();
         bindings.ui_shutdown();
         self.shared.borrow_mut().sync_cvars(&mut ui.script);
         ui.host.fold_quest_log_vm(&ui.script);
@@ -137,6 +140,7 @@ impl NativeSession {
             ready_check: ui.script.take_ready_check(),
             raid_selection: ui.script.take_raid_selection(),
             token_flags: ui.script.take_token_flags(),
+            lfg: ui.script.take_lfg_store(),
         };
         output.errors.extend(ui.errors);
         output.errors.extend(ui.script.errors());
@@ -187,6 +191,7 @@ impl NativeSession {
             shared.loot.free_store_callbacks();
             shared.group.free_store_callbacks();
             shared.trade.free_store_callbacks();
+            shared.auction.free_callbacks();
         }
         self.death_free_store_callbacks();
     }
@@ -262,12 +267,33 @@ impl NativeSession {
                         }
                     }
                     N::Combat(n) => self.deliver_combat_notice(n),
+                    N::Auction(event) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.auction_packet(Some(s), event));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .auction_packet(None, event);
+                        }
+                    }
                     N::Bank(notice) => {
                         if let Some(ui) = &mut self.world_ui {
                             ui.script.host_out(|s| ui.host.bank_notice_here(s, notice));
                         } else {
                             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                                 .bank_notice_without_vm(notice);
+                        }
+                    }
+                    N::Social(step) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.social_notice(s, step));
+                        }
+                    }
+                    N::PlayerInteraction(notice) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|s| ui.host.player_interaction_notice(Some(s), notice));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .player_interaction_notice(None, notice);
                         }
                     }
                     N::Trade(notice) => {
@@ -305,6 +331,14 @@ impl NativeSession {
                         } else {
                             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                                 .mail_packet(None, event);
+                        }
+                    }
+                    N::ItemText(notice) => {
+                        if let Some(ui) = &mut self.world_ui {
+                            ui.script.host_out(|script| ui.host.item_text_packet(Some(script), notice));
+                        } else {
+                            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                                .item_text_packet(None, notice);
                         }
                     }
                     N::MailRecord(key, found) => {
@@ -480,6 +514,7 @@ impl NativeSession {
             ui.script.host_out(|s| ui.host.merchant_world_enter(s));
             ui.script.host_out(|s| ui.host.trade_world_enter(s));
             ui.script.host_out(|s| ui.host.mail_world_enter(Some(s)));
+            ui.script.host_out(|s| ui.host.auction_world_enter(s));
             let bound = bindings.after_world_enter_events(guid, ui);
             ui.script.host_out(|s| ui.host.death_world_enter_here(s));
             ui.script.host_out(|s| {

@@ -18,6 +18,7 @@ pub(super) enum FieldNotice {
     Inventory(super::inventory::Notice),
     BankBagSlots,
     TradePurse,
+    PlayerHonor(&'static str),
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
@@ -39,11 +40,15 @@ pub(super) enum PacketNotice {
     Inventory(super::inventory::Notice),
     LootEvent(benilla_protocol::SessionEvent),
     Bank(super::bank_host::Notice),
+    Auction(benilla_protocol::SessionEvent),
     Trade(super::trade_host::Notice),
+    PlayerInteraction(super::player_interaction::Notice),
+    Social(super::social_host::Step),
     Merchant(super::merchant::Notice),
     Gossip(benilla_protocol::SessionEvent),
     Mail(benilla_protocol::SessionEvent),
     MailRecord(super::mail_host::Wait, bool),
+    ItemText(super::item_text_host::Notice),
     Taxi(benilla_protocol::SessionEvent),
     Binder(benilla_protocol::SessionEvent),
     Respec(super::respec::Question),
@@ -102,6 +107,16 @@ impl NativeSession {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.hosted(&mut ui.host, |s| {
                         s.fire_event("PLAYERBANKBAGSLOTS_CHANGED", vec![]);
+                    });
+                }
+                return;
+            }
+            FieldNotice::PlayerHonor(event) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.hosted(&mut ui.host, |s| {
+                        origin::within(Origin::Allowed("field_watch::call"), || {
+                            s.fire_event(event, vec![]);
+                        });
                     });
                 }
                 return;

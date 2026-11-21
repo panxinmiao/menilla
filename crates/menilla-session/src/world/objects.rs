@@ -221,6 +221,18 @@ impl ObjectWorld {
     pub fn object(&self, guid: u64) -> Option<&ObjectRecord> {
         self.live.get(&guid)
     }
+    /// SMSG_READ_ITEM_OK marks the current item's descriptor as read.
+    pub fn mark_read_item(&mut self, guid: u64) -> bool {
+        let Some(record) = self.live.get_mut(&guid).filter(|r| r.fields.is_item()) else {
+            return false;
+        };
+        const ITEM_FLAGS: u16 = 21;
+        const READ: u32 = 0x2;
+        let flags = record.fields.item_flags().unwrap_or(0) | READ;
+        record.fields.merge(ObjectFields::from_pairs(&[(ITEM_FLAGS, flags)]));
+        true
+    }
+
     pub fn released(&self, guid: u64) -> Option<&ObjectRecord> {
         self.released.get(&guid)
     }

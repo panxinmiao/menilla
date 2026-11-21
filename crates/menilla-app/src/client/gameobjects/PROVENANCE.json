@@ -74,7 +74,7 @@
   "remaining_boundaries": [
     "Full GO animation transient/custom/despawn/prediction and collision-state lifecycle remain unimplemented in the native static GO presentation; descriptor fallback is explicit, including its door-substate limit.",
     "Click-to-Move GameObject approach/arrival is a typed debt. Because no walk starts, an out-of-range click retains ERR_USE_TOO_FAR. No invented travel success or fake distance is used.",
-    "Mailbox use reaches the stock mail window locally. Its MAIL_SHOW listener requests the inbox. Readable text and meeting-stone clicks still emit their typed local window requests.",
+    "Mailbox use reaches the stock mail window locally. Its MAIL_SHOW listener requests the inbox. Readable text enters the stock item-text window, while meeting-stone use keeps its typed local window request.",
     "Complete questgiver panels/markers/status-query reask/field teardown, trainer old-close/list request, binder/spirit healer gates/events, spirit-guide adoption and source talk animation/vocal consumers remain separate owner nodes. Basic Gossip/ListInventory and other pure service send arms are real commands.",
     "The world OnMouseDown hook for targeting cancellation/pending-wrap/repair clear belongs before the binding, not to arbitrary script ClickCall::Arm. This node does not move that phase or claim a hook it did not wire.",
     "Native GO tooltip/cursor picture/brighten publication must consume these source policies at its own host phase; kernel policy and actual picking/use do not alone prove native cursor pixels or brighten acceptance."

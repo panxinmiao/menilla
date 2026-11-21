@@ -110,6 +110,11 @@ impl ClientHost {
             self.trade_close(Some(script), false);
             return;
         }
+        let reading = self.shared.borrow().item_text.registered() == Some(guid);
+        if reading {
+            self.item_text_close(Some(script));
+            return;
+        }
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
         if gossip {
             self.gossip_close_here(script);
@@ -133,6 +138,11 @@ impl ClientHost {
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
         if merchant {
             self.merchant_close_here(script);
+            return;
+        }
+        let auction = self.shared.borrow().auction.auctioneer == Some(guid);
+        if auction {
+            self.auction_close(Some(script));
             return;
         }
         let bank = self.shared.borrow().banker == Some(guid);
@@ -199,7 +209,9 @@ impl ClientHost {
         }
     }
     pub(super) fn npc_world_leave_here(&mut self, script: &mut UiScript) {
+        self.item_text_leave(Some(script));
         self.mail_world_leave(Some(script));
+        self.auction_close(Some(script));
         self.gossip_close_here(script);
         self.shared.borrow_mut().gossip.reset_slots();
         self.quest_close_here(script, true);
@@ -215,6 +227,11 @@ impl ClientHost {
         let trade = self.shared.borrow().trade.partner_cell() == Some(guid);
         if trade {
             self.trade_close(None, false);
+            return;
+        }
+        let reading = self.shared.borrow().item_text.registered() == Some(guid);
+        if reading {
+            self.item_text_close(None);
             return;
         }
         let gossip = self.shared.borrow().gossip.npc == Some(guid);
@@ -240,6 +257,11 @@ impl ClientHost {
         let merchant = self.shared.borrow().merchant.vendor == Some(guid);
         if merchant {
             self.merchant_close_without_vm();
+            return;
+        }
+        let auction = self.shared.borrow().auction.auctioneer == Some(guid);
+        if auction {
+            self.auction_close(None);
             return;
         }
         let bank = self.shared.borrow().banker == Some(guid);
@@ -274,7 +296,9 @@ impl ClientHost {
         self.shared.borrow_mut().gossip.npc = None;
     }
     pub(super) fn npc_world_leave_without_vm(&mut self) {
+        self.item_text_leave(None);
         self.mail_world_leave(None);
+        self.auction_close(None);
         self.gossip_close_without_vm();
         self.shared.borrow_mut().gossip.reset_slots();
         self.quest_close_without_vm(true);

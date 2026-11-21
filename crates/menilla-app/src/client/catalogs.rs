@@ -14,6 +14,7 @@ pub struct ClientCatalogs {
     pub bank_prices: Option<benilla_formats::BankBagSlotPrices>,
     pub merchant: super::merchant::Tables,
     pub(super) mail: super::mail_host::Catalogs,
+    pub(super) auction_houses: Option<benilla_formats::AuctionHouseCatalog>,
     pub(crate) taxi: Option<super::taxi::TaxiCatalogs>,
     pub inventory: super::inventory::Tables,
     pub spells: Option<super::actions::Spells>,
@@ -31,11 +32,14 @@ pub struct ClientCatalogs {
     pub factions: FactionCatalog,
     pub creatures: CreatureCatalog,
     pub areas: AreaTableCatalog,
+    pub(super) lfg_dungeons: Vec<benilla_ui::script::LfgDungeon>,
     pub realms: RealmTables,
     pub region: u32,
     pub race_teams: std::collections::HashMap<u8, i8>,
     pub exhaustion: Option<Vec<(u8, String, f64)>>,
     pub chat_channels: benilla_formats::ChatChannelsCatalog,
+    pub(super) server_messages: Option<benilla_formats::ServerMessagesCatalog>,
+    pub(super) language_words: Option<benilla_formats::LanguageWords>,
     pub chat_languages: Option<benilla_formats::Languages>,
     pub default_languages: Option<benilla_formats::DefaultLanguages>,
     pub creature_types: Option<benilla_formats::CreatureTypeTable>,
@@ -76,12 +80,14 @@ impl ClientCatalogs {
                 }
             },
             quest_log: super::quest_log::Tables::load(chain),
+            lfg_dungeons: super::social_host::load_dungeons(chain),
             page_materials: benilla_formats::load_page_text_material_catalog(chain).ok(),
             emote_sounds: benilla_formats::load_emote_sound_catalog(chain).ok(),
             blood: benilla_formats::load_blood_catalog(chain).ok(),
             bank_prices: benilla_formats::load_bank_bag_slot_prices(chain).ok(),
             merchant: super::merchant::Tables::load(chain),
             mail: super::mail_host::Catalogs::load(chain),
+            auction_houses: benilla_formats::load_auction_houses(chain).ok(),
             taxi: match super::taxi::TaxiCatalogs::load(chain) {
                 Ok(catalogs) => Some(catalogs),
                 Err(error) => {
@@ -149,6 +155,10 @@ impl ClientCatalogs {
                     None
                 }
             },
+            server_messages: benilla_formats::load_server_messages_catalog(chain).ok(),
+            language_words: benilla_formats::load_language_words(chain)
+                .inspect_err(|error| log::warn!("chat language words: {error:#}"))
+                .ok(),
             chat_channels: benilla_formats::load_chat_channels_catalog(chain)
                 .context("ChatChannels.dbc")?,
             chat_languages: benilla_formats::load_languages(chain)

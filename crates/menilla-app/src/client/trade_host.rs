@@ -392,14 +392,18 @@ impl ClientHost {
             if s.trade.initiated {
                 return;
             }
-            if s.ignored_players.contains(&initiator) {
+            if s.is_ignored_player(initiator) {
                 let _ = s.commands.send(ClientCommand::IgnoreTrade);
                 return;
             }
             let Some(other) = s.objects.object(initiator).filter(|o| is_player(&o.fields)) else {
                 return;
             };
-            if other.fields.is_dead_or_ghost() || cinematic || s.objects.control_lost {
+            if other.fields.is_dead_or_ghost()
+                || cinematic
+                || s.objects.control_lost
+                || s.auction.auctioneer.is_some()
+            {
                 let _ = s.commands.send(ClientCommand::BusyTrade);
                 return;
             }

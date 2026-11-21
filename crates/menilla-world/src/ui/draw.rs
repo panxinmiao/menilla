@@ -345,14 +345,28 @@ impl<H: UiHost> StockUi<H> {
                     );
                 }
             }
-            QuadContent::ModelPane { .. } if owner == "CharacterModelFrame" => {
-                self.character_rect = Some(egui::Rect::from_min_max(
-                    egui::pos2(r[0], r[1]),
-                    egui::pos2(r[2], r[3]),
-                ));
-                if self.render.has_character_preview() {
-                    let mut preview =
-                        character_preview_rect(source_r, self.character_reserved_fraction);
+            QuadContent::ModelPane { model, .. }
+                if owner == "CharacterModelFrame" || (owner == "InspectModelFrame" && model.is_none()) =>
+            {
+                let (texture, ready, reserved) = if owner == "CharacterModelFrame" {
+                    self.character_rect = Some(egui::Rect::from_min_max(
+                        egui::pos2(r[0], r[1]),
+                        egui::pos2(r[2], r[3]),
+                    ));
+                    (
+                        CHARACTER_PREVIEW_TEXTURE,
+                        self.render.has_character_preview(),
+                        self.character_reserved_fraction,
+                    )
+                } else {
+                    (
+                        menilla_assets::ui::INSPECT_PREVIEW_TEXTURE,
+                        self.render.has_inspect_preview(),
+                        0.0,
+                    )
+                };
+                if ready {
+                    let mut preview = character_preview_rect(source_r, reserved);
                     preview[0] *= stretch;
                     preview[2] *= stretch;
                     // Insert at the model's original position in the FrameXML
@@ -367,7 +381,7 @@ impl<H: UiHost> StockUi<H> {
                             [preview::CHARACTER_U_MIN, 1.],
                         ],
                         [[1., 1., 1., q.alpha]; 4],
-                        CHARACTER_PREVIEW_TEXTURE,
+                        texture,
                         BlendMode::Blend,
                         false,
                         false,

@@ -123,6 +123,16 @@ impl ClientHost {
             .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
     }
+    /// CastDuelSpell supplies a unit without changing the live selection.
+    pub(super) fn unit_cast_here(&mut self, script: &mut UiScript, id: u32, guid: u64) {
+        let mut mark = self.report_mark();
+        let stage = self
+            .with_spell_context(true, |state, ctx, commands| {
+                state.start_unit_attempt(id, guid, ctx, commands, Instant::now())
+            })
+            .flatten();
+        self.run_cast_stage(script, stage, &mut mark, true);
+    }
     /// InteractWithSpell runs the ordinary attempt with the press's body.
     pub(super) fn body_cast_here(
         &mut self,

@@ -5,7 +5,7 @@ use super::{
     query_cache::Ask, spell_facts::ActualFacts, spells, tutorial, ClientCatalogs, ClientHost,
     NativeSession,
 };
-use benilla_formats::{Chain, SpellDisplay, TokenContext};
+use benilla_formats::{SpellDisplay, TokenContext};
 use benilla_protocol::{
     messages::{trainer_spell_state, TrainerSpell, PLAYER_SKILL_SLOTS},
     SessionEvent,
@@ -17,7 +17,7 @@ use menilla_session::{
     world::{ObjectNotice, ObjectWorld},
     ClientCommand,
 };
-use std::{collections::BTreeSet, sync::Arc};
+use std::collections::BTreeSet;
 
 mod law;
 mod model;
@@ -29,60 +29,6 @@ use reeval::{PetView, PlayerView, SkillSlot};
 const TRAINER_TYPE_MOUNT: u32 = 1;
 const TRAINER_TYPE_TRADESKILL: u32 = 2;
 const TRAINER_TYPE_PET: u32 = 3;
-
-/// The stock TRAINER_SHOW script loads this package through UIParentLoadAddOn.
-/// Read the built-in TOC and its files from the same selected patch chain.
-pub(super) fn register_stock_addon(script: &mut UiScript, chain: Arc<Chain>) {
-    const ADDON: &str = "Blizzard_TrainerUI";
-    const TOC: &str = "Interface/AddOns/Blizzard_TrainerUI/Blizzard_TrainerUI.toc";
-    let Ok(bytes) = chain.read(TOC) else {
-        return;
-    };
-    let toc = benilla_ui::toc::Toc::parse(&benilla_ui::source::decode(&bytes));
-    let locale = chain.locale().index();
-    let info = benilla_ui::script::AddOnInfo {
-        name: ADDON.to_owned(),
-        title: toc.metadata_value(ADDON, "Title", locale),
-        notes: toc.metadata_value(ADDON, "Notes", locale),
-        url: None,
-        claims_secure: toc.secure(),
-        signature_ok: toc.secure(),
-        installed_revision: toc.revision(),
-        security: benilla_ui::script::AddonSecurity::Insecure,
-        corrupt: false,
-        new_version: false,
-        default_state: toc.default_state(),
-        load_on_demand: toc.load_on_demand(),
-        dependencies: toc.dependencies().into_iter().map(str::to_owned).collect(),
-        optional_dependencies: toc
-            .optional_dependencies()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        load_with: toc.load_with().into_iter().map(str::to_owned).collect(),
-        dependents: Vec::new(),
-        directives: toc.metadata(ADDON, locale),
-        files: toc.files.clone(),
-        saved_variables: toc
-            .saved_variables()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        saved_variables_per_character: toc
-            .saved_variables_per_character()
-            .into_iter()
-            .map(str::to_owned)
-            .collect(),
-        hidden: false,
-        enabled: true,
-        saved_enabled: true,
-        loaded: false,
-        interface: toc.interface_version(),
-        chain: true,
-    };
-    script.set_addon_chain_reader(Box::new(move |name| chain.read(name).ok()));
-    script.register_addons(vec![info], None, None, None);
-}
 
 #[derive(Default)]
 pub(super) struct TrainerOpen {

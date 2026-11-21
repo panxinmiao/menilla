@@ -196,7 +196,7 @@ impl ClientHost {
         if fork == UseFork::Equip {
             return self.auto_equip_item_here(script, bag, slot);
         }
-        let (it, has_record, text) = {
+        let (it, has_record) = {
             let s = self.shared.borrow();
             let o = s.objects.object(guid)?;
             let entry = o.fields.object_entry().unwrap_or(0);
@@ -204,7 +204,6 @@ impl ClientHost {
             (
                 from_record(Some(guid), pos.0, pos.1, entry, record),
                 record.is_some(),
-                o.fields.item_text_id().unwrap_or(0),
             )
         };
         match fork {
@@ -221,15 +220,8 @@ impl ClientHost {
                 self.use_item_here(script, it, on_self, may_cast, false)
             }
             UseFork::Plain => self.use_item_here(script, it, on_self, may_cast, false),
-            UseFork::Read | UseFork::Letter if has_record => {
-                // Item text has its own page/letter owner. The use is not a cast.
-                let _ = text;
-                self.shared
-                    .borrow_mut()
-                    .actions
-                    .push(super::HostAction::Unbound(ScriptCall::UseContainerItem(
-                        call,
-                    )));
+            UseFork::Read | UseFork::Letter => {
+                self.item_text_open_here(script, guid);
                 None
             }
             _ => None,

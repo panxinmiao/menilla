@@ -686,6 +686,9 @@ impl ClientHost {
                 }
             }
             W::Trainer => self.trainer_pass(Some(script)),
+            W::AuctionPage(_) | W::AuctionMessage | W::AuctionSell => {
+                self.auction_item_landed(script, answer);
+            }
             W::Trade => {
                 if answer.known {
                     script.fire_event("TRADE_UPDATE", vec![]);

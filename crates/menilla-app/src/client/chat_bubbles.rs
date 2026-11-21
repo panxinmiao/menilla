@@ -2,7 +2,7 @@
 //! Pinned Benilla ui_chat/feed.rs, ui_chat/language.rs and chat_bubble.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{host::SharedState, npc_text, query_cache::Ask, ClientCatalogs, NativeSession};
-use benilla_formats::{Chain, LanguageWords};
+use benilla_formats::Chain;
 use benilla_protocol::{
     messages::{
         self, ChatMessage, ObjectType, CHAT_MSG_MONSTER_SAY, CHAT_MSG_MONSTER_YELL, CHAT_MSG_PARTY,
@@ -43,7 +43,6 @@ pub(crate) struct Line {
 
 pub(super) struct Inbox {
     lines: Vec<Line>,
-    words: Option<LanguageWords>,
     filters: std::rc::Rc<filters::Filters>,
 }
 
@@ -51,9 +50,6 @@ impl Inbox {
     pub(super) fn load(chain: &mut Chain) -> Self {
         Self {
             lines: Vec::new(),
-            words: benilla_formats::load_language_words(chain)
-                .inspect_err(|error| log::warn!("chat language words: {error:#}"))
-                .ok(),
             filters: std::rc::Rc::new(filters::Filters::load(chain)),
         }
     }
@@ -154,7 +150,7 @@ impl Inbox {
         } else {
             message.language
         };
-        if let (Some(words), Some(player)) = (&self.words, player) {
+        if let (Some(words), Some(player)) = (&catalogs.language_words, player) {
             text = benilla_formats::garble_chat(
                 words,
                 language,
@@ -183,6 +179,22 @@ impl NativeSession {
     pub(crate) fn drain_chat_bubbles(&mut self) -> Vec<Line> {
         std::mem::take(&mut self.chat_bubble_inbox.lines)
     }
+}
+
+pub(super) fn garble_item_text(
+    shared: &SharedState,
+    catalogs: &ClientCatalogs,
+    language: u32,
+    translate: bool,
+    text: &str,
+) -> String {
+    let Some((words, player)) = catalogs.language_words.as_ref().zip(
+        shared.objects.active_player().and_then(|guid| shared.objects.object(guid)),
+    ) else {
+        return text.to_owned();
+    };
+    let skill = if translate { language_skill(shared, catalogs, &player.fields, language) } else { 0 };
+    benilla_formats::garble(words, language, skill, text, benilla_formats::Garble::ITEM_TEXT)
 }
 
 /// The later known spell with the same language wins the source spell fold.

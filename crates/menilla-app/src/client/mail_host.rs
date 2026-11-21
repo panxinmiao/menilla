@@ -7,7 +7,7 @@ use super::{
     query_cache::{Ask, QueryCache},
     ClientCatalogs, ClientHost,
 };
-use benilla_formats::{AuctionHouseCatalog, Chain, PackageRow, StationeryCatalog};
+use benilla_formats::{Chain, PackageRow, StationeryCatalog};
 use benilla_protocol::{
     messages::{mail_action, mail_error, mail_message_type, mail_text_key, MailListEntry},
     SessionEvent,
@@ -37,7 +37,6 @@ pub(crate) struct Catalogs {
     paper: Option<StationeryCatalog>,
     templates: HashMap<u32, String>,
     packages: Vec<PackageRow>,
-    auctions: Option<AuctionHouseCatalog>,
 }
 impl Catalogs {
     pub(super) fn load(chain: &mut Chain) -> Self {
@@ -45,7 +44,6 @@ impl Catalogs {
             paper: benilla_formats::load_stationery_catalog(chain).ok(),
             templates: benilla_formats::load_mail_templates(chain).unwrap_or_default(),
             packages: benilla_formats::load_packages(chain).unwrap_or_default(),
-            auctions: benilla_formats::load_auction_houses(chain).ok(),
         }
     }
 }
@@ -80,6 +78,12 @@ impl Mailbox {
             0
         }
     }
+    pub(super) fn item_text_body(&self, id: u32, item: u64, ask: Ask<'_>) -> Option<&String> {
+        self.bodies.read(id, ask, |commands| {
+            let _ = commands.send(ClientCommand::ItemTextQuery { text_id: id, key: item });
+        })
+    }
+
     fn detach(&mut self) {
         self.guid = None;
         self.waits.clear();
@@ -226,8 +230,7 @@ fn row(
         mail_message_type::CREATURE => s.names.resolve_creature(id, 0, Ask::Read),
         mail_message_type::GAMEOBJECT => s.gameobjects.resolve_name(id, Ask::Read),
         mail_message_type::AUCTION => c
-            .mail
-            .auctions
+            .auction_houses
             .as_ref()
             .and_then(|a| a.get(id))
             .map(|a| a.name.as_str()),
@@ -716,7 +719,7 @@ impl ClientHost {
                                 && entry.checked & (RETURNED | COD_PAYMENT) == 0
                                 && entry
                                     .sender_guid
-                                    .is_some_and(|g| s.ignored_players.contains(&g));
+                                    .is_some_and(|g| s.is_ignored_player(g));
                             if ignored {
                                 let mail_id = entry.message_id;
                                 let command = if entry.item.is_some() || entry.money != 0 {

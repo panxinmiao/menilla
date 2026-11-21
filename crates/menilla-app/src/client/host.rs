@@ -63,7 +63,7 @@ pub(super) struct SharedState {
     pub account_files: Rc<RefCell<super::account_data::FileStore>>,
     pub ui_clock: Rc<RefCell<super::clock::UiClock>>,
     pub names: super::names::NameCache,
-    pub(super) ignored_players: std::collections::HashSet<u64>,
+    pub(super) social: super::social_host::SocialState,
     pub(super) afk: bool,
     pub(super) chat_filters: Rc<super::chat_bubbles::filters::Filters>,
     pub chat_channels: super::chat::ChannelState,
@@ -97,8 +97,11 @@ pub(super) struct SharedState {
     pub world_states: super::npc_text::WorldStates,
     pub banker: Option<u64>,
     pub trade: super::trade_host::TradeSession,
+    pub(super) players: super::player_interaction::PlayerInteractions,
     pub merchant: super::merchant::MerchantOpen,
+    pub(super) item_text: super::item_text_host::Reader,
     pub(super) mail: super::mail_host::Mailbox,
+    pub(super) auction: super::auction_host::AuctionOpen,
     pub inventory: super::inventory::Inventory,
     pub item_use: super::item_use::ItemUseState,
     pub loot: super::loot::LootState,
@@ -326,11 +329,17 @@ impl CallHost for ClientHost {
         if let Some(tail) = self.quest_log_call(script, &call) {
             return Some(tail);
         }
+        if self.item_text_call(script, &call) {
+            return Some(Box::new(|_| {}));
+        }
         if let Some(tail) = self.mail_call(script, &call) {
             return Some(tail);
         }
         if let Some(tail) = self.merchant_call(script, &call) {
             return Some(tail);
+        }
+        if self.auction_call(script, &call) {
+            return Some(Box::new(|_| {}));
         }
         if self.bank_call(script, &call) {
             return Some(Box::new(|_| {}));
@@ -480,6 +489,14 @@ impl CallHost for ClientHost {
                 return Some(Box::new(|_| {}));
             }
         }
+        if let ScriptCall::Inspect(inspect) = &call {
+            self.inspect_call(script, inspect);
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::Duel(duel) = &call {
+            self.duel_call(script, duel);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::RecordAsk(ask) = &call {
             use super::{names::NameCallback, query_cache::Ask};
             use benilla_ui::script::RecordAsk;
@@ -514,6 +531,10 @@ impl CallHost for ClientHost {
         // These verbs have no cached answer: the source owner sends inside the
         // Lua call. In particular, two ticket calls remain two ordered packets.
         // Ticket writes and Stuck still require their position/cast owners.
+        if let ScriptCall::Social(call) = &call {
+            self.social_call(script, call.clone());
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::Channel(command) = &call {
             self.channel_here(script, command.clone());
             return Some(Box::new(|_| {}));
@@ -526,6 +547,7 @@ impl CallHost for ClientHost {
         use benilla_ui::script::{GmTicketCall, GmTicketIntent, PartyRequest};
         use menilla_session::ClientCommand;
         let command = match &call {
+            ScriptCall::Pvp(benilla_ui::script::PvpCall::Toggle) => Some(ClientCommand::TogglePvp),
             ScriptCall::AddonMessage(send) => Some(ClientCommand::AddonMessage {
                 distribution: send.distribution,
                 text: send.text.clone(),
@@ -712,6 +734,7 @@ impl CallHost for ClientHost {
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
         use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         if self.chat_read_live(ask)
+            || self.social_read_live(ask)
             || self.gossip_read_live(ask)
             || self.binder_read_live(ask)
             || self.respec_read_live(ask)
@@ -720,14 +743,17 @@ impl CallHost for ClientHost {
             || self.death_read_live(ask)
             || self.quest_giver_read_live(ask)
             || self.quest_log_read_live(ask)
+            || self.item_text_live(ask)
             || self.mail_read_live(ask)
             || self.merchant_read_live(ask)
+            || self.auction_read_live(ask)
             || self.bank_read_live(ask)
             || self.trade_read_live(ask)
             || self.inventory_read_live(ask)
             || self.read_action_live(ask)
             || self.aura_read_live(ask)
             || self.loot_read_live(ask)
+            || self.player_interaction_live(ask)
         {
             return true;
         }

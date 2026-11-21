@@ -53,7 +53,7 @@
     ]
   },
   "remaining_boundaries": [
-    "Item PageText/letter windows retain the exact original ScriptCall as Unbound until their reader owner is installed; no false refusal or spell substitutes for them. The merchant sale arm now dispatches to the actual P8 merchant vendor cell.",
+    "The PageText and letter arms enter the stock item-text reader. The reader requests pages and original unread-book permission, and shares the item-text body cache with mail. The merchant sale arm dispatches to the actual vendor cell.",
     "Quest-starter and charter sends use their real protocol targets, while complete quest/petition UI handlers belong to their own subsystem.",
     "Pet-cast TryCast, trade-target enchant windows, ground/world/minimap picker and corpse cursor seams remain the separately recorded P6 boundaries. No synthetic spatial target or private pet known-spell bank is supplied."
   ],

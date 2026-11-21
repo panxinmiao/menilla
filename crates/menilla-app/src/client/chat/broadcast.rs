@@ -7,7 +7,7 @@ use benilla_formats::{chat_channel_flags as flags, AreaTableCatalog};
 use benilla_protocol::SessionEvent;
 use benilla_ui::script::UiScript;
 
-use super::{ChannelState, NativeSession, Packet};
+use super::{ChannelState, ChatEvent, NativeSession, Packet};
 
 fn lines(
     event: &SessionEvent,
@@ -56,6 +56,35 @@ fn lines(
 }
 
 impl NativeSession {
+    /// Server notices use the stock system row even while ordinary chat is covered.
+    pub(super) fn observe_system_broadcast(&mut self, event: &SessionEvent) {
+        let Some(ui) = &self.world_ui else { return };
+        let text = match event {
+            SessionEvent::ServerMessage { message_type, text } => {
+                let Some(catalog) = &self.catalogs.server_messages else {
+                    return;
+                };
+                catalog.compose(*message_type, text)
+            }
+            SessionEvent::TransferAborted { reason } => {
+                let key = match reason {
+                    1 => "TRANSFER_ABORT_MAX_PLAYERS",
+                    2 => "TRANSFER_ABORT_NOT_FOUND",
+                    3 => "TRANSFER_ABORT_TOO_MANY_INSTANCES",
+                    5 => "TRANSFER_ABORT_ZONE_IN_COMBAT",
+                    _ => return,
+                };
+                ui.script.global_text(key)
+            }
+            _ => return,
+        };
+        self.fire_chat_lines(vec![ChatEvent {
+            name: "CHAT_MSG_SYSTEM",
+            text,
+            ..Default::default()
+        }]);
+    }
+
     pub(super) fn observe_defense_broadcast(&mut self, event: &SessionEvent) {
         let Some(ui) = &self.world_ui else { return };
         let lines = {

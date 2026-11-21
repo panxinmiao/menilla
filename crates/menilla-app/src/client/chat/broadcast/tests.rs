@@ -180,3 +180,48 @@ fn installed_chat_defense_broadcast_uses_confirmed_channels_and_the_attacked_are
         (22, 23, "held defense notice".to_owned())
     );
 }
+#[test]
+#[ignore = "requires installed read-only WoW FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_server_notices_use_localized_system_events_while_covered() {
+    let (mut session, harness, mut elapsed) = setup();
+    session.set_interface_covered(true);
+    let countdown = session
+        .catalogs
+        .server_messages
+        .as_ref()
+        .unwrap()
+        .compose(1, "05:00");
+    let blocked: String = lua(&mut session, "return TRANSFER_ABORT_TOO_MANY_INSTANCES");
+    assert!(!blocked.is_empty());
+    lua::<()>(
+        &mut session,
+        r#"
+        ServerNoticeTrace = {}
+        local f = CreateFrame('Frame')
+        f:RegisterEvent('CHAT_MSG_SYSTEM')
+        f:SetScript('OnEvent', function()
+            assert(arg2 == '' and arg4 == '' and arg8 == 0 and arg10 == 0)
+            table.insert(ServerNoticeTrace, arg1)
+        end)
+    "#,
+    );
+    for event in [
+        SessionEvent::ServerMessage {
+            message_type: 1,
+            text: "05:00".into(),
+        },
+        SessionEvent::TransferAborted { reason: 4 },
+        SessionEvent::TransferAborted { reason: 3 },
+        SessionEvent::ServerMessage {
+            message_type: 99,
+            text: "Fixture notice".into(),
+        },
+    ] {
+        send(&harness, event);
+    }
+    pump(&mut session, &mut elapsed);
+    assert_eq!(
+        lua::<Vec<String>>(&mut session, "return ServerNoticeTrace"),
+        [countdown, blocked, "[99]: Fixture notice".to_string()]
+    );
+}

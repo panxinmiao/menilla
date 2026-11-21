@@ -1742,7 +1742,7 @@ impl Client {
             }
             .with_cvars(|key| self.session.cvar(key));
             self.portraits
-                .sync(engine, world, &mut self.session, context)?;
+                .sync(engine, world, &mut self.session, context, self.virtual_delta)?;
         }
         self.profile
             .record("portraits", portraits_started.elapsed());

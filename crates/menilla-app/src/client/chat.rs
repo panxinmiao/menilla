@@ -1332,13 +1332,13 @@ impl NativeSession {
                 let shared = self.shared.borrow();
                 let mut message = message.clone();
                 if !message.is_addon() && message.chat_type == m::CHAT_MSG_RAID_BOSS_WHISPER {
-                    if shared.ignored_players.contains(&message.target_guid) {
+                    if shared.is_ignored_player(message.target_guid) {
                         return true;
                     }
                     message.chat_type = m::CHAT_MSG_WHISPER;
                 }
                 if message.chat_tag != m::chat_tag::GM
-                    && shared.ignored_players.contains(&message.sender_guid)
+                    && shared.is_ignored_player(message.sender_guid)
                 {
                     if message.chat_type == m::CHAT_MSG_WHISPER {
                         let _ = shared.commands.send(ClientCommand::ChatIgnored {
@@ -1398,6 +1398,10 @@ impl NativeSession {
             }
             SessionEvent::ChatPlayerNotFound { name } => {
                 self.chat_error("ERR_CHAT_PLAYER_NOT_FOUND_S", Some(name));
+                return true;
+            }
+            SessionEvent::ServerMessage { .. } | SessionEvent::TransferAborted { .. } => {
+                self.observe_system_broadcast(event);
                 return true;
             }
             SessionEvent::ChatRestricted => {

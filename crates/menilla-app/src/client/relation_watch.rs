@@ -153,6 +153,11 @@ pub(crate) fn notice(notice: &ObjectNotice, objects: &ObjectWorld) -> Vec<Relati
         }
     }
     if kind == ObjectType::Player {
+        // The object bridge watches the entire public visible equipment block once.
+        let first = benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR;
+        if bridged && fired(first..first + 19 * 12) {
+            out.push(RelationNotice::Bridge { guid, event: "UNIT_INVENTORY_CHANGED" });
+        }
         if index == 190 {
             if let Some((old, new)) = notify.edge(index) {
                 if (old ^ new) & 0x180 != 0 {
