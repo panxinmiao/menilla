@@ -42,6 +42,40 @@ fn pass(batches: Vec<FxBatch>) -> WowEffectPass {
     pass
 }
 
+fn render_hdr_chain<const N: usize>(
+    engine: &mut Engine,
+    direct_weather: Option<[&mut WowEffectPass; 2]>,
+    passes: [&mut WowEffectPass; N],
+) {
+    engine.update(0.);
+    engine
+        .compose_frame()
+        .expect("scene camera")
+        .add_custom_pass(HookStage::BeforePostProcess, move |graph, bb| {
+            let (mut color, mut depth) = (bb.scene_color.unwrap(), bb.scene_depth);
+            for weather in direct_weather.into_iter().flatten() {
+                let input = (color, depth);
+                (color, depth) = weather
+                    .wire_weather_gamma_hdr(graph, color, depth)
+                    .expect("shared HDR scene/depth");
+                assert!(depth.is_some());
+                assert_ne!(color, input.0, "weather draws a new color version");
+                assert_eq!(depth, input.1, "weather depth attachment is read-only");
+            }
+            for pass in passes {
+                (color, depth) = pass
+                    .wire_gamma_hdr_with_depth(graph, color, depth)
+                    .expect("same-grid HDR scene/depth");
+            }
+            GraphBlackboard {
+                scene_color: Some(color),
+                scene_depth: depth,
+                ..bb
+            }
+        })
+        .render();
+}
+
 #[test]
 #[ignore = "requires a native GPU adapter"]
 fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
@@ -77,8 +111,20 @@ fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
     let camera = scene.add_camera(camera);
     scene.active_camera = Some(camera);
 
-    let mut rain = pass(vec![quad([-1., -1., 1., 1.], 0.2, [0.; 4], FxBlend::Add)]);
-    let mut mist = pass(vec![quad([-1., -1., 1., 1.], 0.2, [0.; 4], FxBlend::Add)]);
+    let rain_batch = quad(
+        [-0.85, 0.3, 0.85, 0.8],
+        0.15,
+        [0.5, 0.4, 0.3, 1.],
+        FxBlend::Mod2x,
+    );
+    let mist_batch = quad(
+        [0.1, 0.26, 0.9, 0.82],
+        0.2,
+        [0.2, 0.5, 0.8, 0.5],
+        FxBlend::Alpha,
+    );
+    let mut rain = pass(vec![rain_batch]);
+    let mut mist = pass(vec![mist_batch]);
     let mut beacons = pass(vec![
         // Reverse-Z 0.025 is behind the blue wall (~0.05), but in front of the
         // empty background. The adjacent green piece is in front of the wall.
@@ -92,27 +138,30 @@ fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
     ]);
 
     for _ in 0..2 {
-        engine.update(0.);
-        engine
-            .compose_frame()
-            .expect("scene camera")
-            .add_custom_pass(HookStage::BeforePostProcess, |graph, bb| {
-                let (mut color, mut depth) = (bb.scene_color.unwrap(), bb.scene_depth);
-                for pass in [&mut rain, &mut mist, &mut beacons] {
-                    (color, depth) = pass
-                        .wire_gamma_hdr_with_depth(graph, color, depth)
-                        .expect("same-grid HDR scene/depth");
-                }
-                GraphBlackboard {
-                    scene_color: Some(color),
-                    scene_depth: depth,
-                    ..bb
-                }
-            })
-            .render();
+        render_hdr_chain(&mut engine, None, [&mut rain, &mut mist, &mut beacons]);
     }
     assert!(rain.frames_submitted >= 2 && mist.frames_submitted >= 2);
-    let pixels = engine.readback_pixels().expect("GPU readback");
+    let copied = engine
+        .readback_pixels()
+        .expect("GPU readback of separate copy passes");
+
+    render_hdr_chain(&mut engine, Some([&mut rain, &mut mist]), [&mut beacons]);
+    let pixels = engine
+        .readback_pixels()
+        .expect("GPU readback of separate direct passes");
+    assert!(
+        pixels == copied,
+        "loading shared attachments must preserve gamma blending and opaque depth"
+    );
+
+    render_hdr_chain(&mut engine, None, [&mut mist, &mut rain, &mut beacons]);
+    let reversed = engine
+        .readback_pixels()
+        .expect("GPU readback of reversed weather passes");
+    assert!(
+        pixels != reversed,
+        "the overlapping weather draws must exercise blend order"
+    );
     let pixel = |x: usize, y: usize| &pixels[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
     let occluded = pixel(16, 32);
     let exposed = pixel(48, 32);
