@@ -1955,6 +1955,15 @@ impl Client {
             ui
         });
         let isolate_cover = cover.active && cover::uses_backdrop_view();
+        let loading_terrain_assets = self
+            .world
+            .as_ref()
+            .filter(|world| {
+                cover.active
+                    && world.initial_terrain_textures_pending()
+                    && (world.initial_load_progress().is_some() || (isolate_cover && !cover.snapped))
+            })
+            .map(|_| engine.assets.clone());
         if let Some(world) = self
             .world
             .as_mut()
@@ -2012,8 +2021,13 @@ impl Client {
             self.gamma.compose(engine)
         } {
             composed = true;
+            let loading_terrain =
+                loading_terrain_assets.and_then(|assets| self.world.as_mut().map(|w| (w, assets)));
             composer
                 .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
+                    if let Some((world, assets)) = loading_terrain {
+                        world.wire_initial_terrain_textures(graph, &assets);
+                    }
                     if cover.active {
                         cover.render.wire(graph, bb, None)
                     } else if let Some(ui) = ui {
@@ -2056,6 +2070,7 @@ impl Client {
                     && self.world.as_ref().is_some_and(|w| {
                         let status = w.resident_gx_prewarm_status();
                         w.client_presentable()
+                            && !w.initial_terrain_textures_pending()
                             && if status.requested {
                                 status.completed
                             } else {

@@ -167,6 +167,17 @@ pub struct PublishedTerrainTile {
     pub chunks: Vec<(u32, usize)>,
     _lease: Arc<TerrainLease>,
 }
+impl PublishedTerrainTile {
+    /// The published layer, alpha and shadow arrays share the tile's lifetime.
+    pub fn texture_handles(&self) -> [TextureHandle; 3] {
+        self._lease
+            .texture_ids
+            .as_slice()
+            .try_into()
+            .expect("terrain lease contains the layer, alpha and shadow arrays")
+    }
+}
+
 struct TerrainLease {
     prefabs: Weak<AssetStorage<PrefabHandle, SharedPrefab>>,
     geometries: Weak<AssetStorage<GeometryHandle, Geometry>>,

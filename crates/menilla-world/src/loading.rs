@@ -502,6 +502,9 @@ impl ClientWorldLoad {
                 view.rooms.bind_terrain(scene, &engine.assets, root);
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                 let bind_elapsed = bind_started.elapsed();
+                if !self.streaming && view.client_mode && !terrain.chunks.is_empty() {
+                    view.terrain_textures.enqueue(terrain.texture_handles());
+                }
                 view.tiles.insert(
                     location,
                     TileResident {

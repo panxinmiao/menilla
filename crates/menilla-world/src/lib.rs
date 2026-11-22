@@ -20,6 +20,8 @@ pub mod runtime;
 pub mod snapshot_fixture;
 pub mod sound;
 mod static_world;
+#[cfg(not(target_arch = "wasm32"))]
+mod terrain_textures;
 #[cfg(feature = "ui")]
 pub mod ui;
 
@@ -167,6 +169,8 @@ pub struct WorldView {
     chain: Chain,
     map_tiles: Option<MapTiles>,
     tiles: BTreeMap<(u32, u32), TileResident>,
+    #[cfg(not(target_arch = "wasm32"))]
+    terrain_textures: terrain_textures::TerrainTexturePrewarm,
     failed_tiles: BTreeSet<(u32, u32)>,
     failed_placements: BTreeSet<(bool, u32)>,
     placements: BTreeMap<(bool, u32), PlacedObject>,
@@ -383,6 +387,8 @@ impl WorldView {
             chain,
             map_tiles,
             tiles: BTreeMap::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terrain_textures: Default::default(),
             failed_tiles: BTreeSet::new(),
             failed_placements: BTreeSet::new(),
             placements: BTreeMap::new(),
@@ -890,6 +896,23 @@ impl WorldView {
     pub fn request_resident_gx_prewarm(&mut self, region_budget: usize) {
         self.static_world.request_resident_prewarm(region_budget);
     }
+
+    /// Initial native terrain may still be uploading behind the loading cover.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn initial_terrain_textures_pending(&self) -> bool {
+        self.terrain_textures.is_pending()
+    }
+
+    /// A loading backdrop can submit terrain uploads while the world is still publishing.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn wire_initial_terrain_textures<'a>(
+        &'a mut self,
+        graph: &mut myth::renderer::graph::core::RenderGraph<'a>,
+        assets: &myth::assets::AssetServer,
+    ) {
+        self.terrain_textures.wire(graph, assets);
+    }
+
     pub fn resident_gx_prewarm_status(&self) -> ResidentPrewarmStatus {
         self.static_world.resident_prewarm_status()
     }
@@ -1992,6 +2015,11 @@ impl WorldView {
             cohort
         };
         let atmosphere = self.atmosphere.as_mut()?;
+        #[cfg(not(target_arch = "wasm32"))]
+        let terrain_assets = self
+            .terrain_textures
+            .is_pending()
+            .then(|| engine.assets.clone());
         let started = profiling.then(Instant::now);
         let composed = atmosphere.compose_retained(
             &mut self.effects,
@@ -2000,6 +2028,22 @@ impl WorldView {
             cohort,
             world_labels,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let composed = if let Some(assets) = terrain_assets {
+            use myth::renderer::graph::core::HookStage;
+
+            let prewarm = &mut self.terrain_textures;
+            composed.map(|(composer, gamma)| {
+                let composer =
+                    composer.add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
+                        prewarm.wire(graph, &assets);
+                        bb
+                    });
+                (composer, gamma)
+            })
+        } else {
+            composed
+        };
         if let Some(started) = started {
             self.render_preparation_phase_times[2] = started.elapsed();
             self.render_preparation_valid = composed.is_some();
