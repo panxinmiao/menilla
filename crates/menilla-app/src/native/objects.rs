@@ -501,7 +501,11 @@ impl WorldHost for Presentation<'_> {
         self.zone_audio.weather(event);
         self.weather.observe(event);
         if let Some(world) = self.world.as_ref() {
-            self.packet_audio.capture(world, event);
+            self.packet_audio.capture(world, event, || {
+                let objects = ui.as_ref()?.host.objects();
+                let race = objects.object(objects.self_guid()?)?.fields.unit_race()?;
+                self.catalogs.exploration_sounds.as_ref()?.kit(u32::from(race))
+            });
             use super::creature_audio::CreaturePacket as C;
             use benilla_protocol::SessionEvent as E;
             let owner = |guid| {

@@ -868,6 +868,8 @@ mod world_map;
 mod missile_log;
 #[path = "weather.rs"]
 mod weather;
+#[path = "exploration_sound.rs"]
+mod exploration_sound;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     transfer_fixture_with_state(start, None)

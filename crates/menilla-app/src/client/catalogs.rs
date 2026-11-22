@@ -39,6 +39,7 @@ pub struct ClientCatalogs {
     pub create: CharCreateCatalog,
     /// UnitRace preserves an existing row's blank columns, unlike glue's maps.
     pub races: Option<benilla_formats::ChrRaces>,
+    pub(crate) exploration_sounds: Option<benilla_formats::ExplorationSoundCatalog>,
     pub classes: ChrClasses,
     pub factions: FactionCatalog,
     pub creatures: CreatureCatalog,
@@ -165,6 +166,9 @@ impl ClientCatalogs {
                     None
                 }
             },
+            exploration_sounds: benilla_formats::load_exploration_sound_catalog(chain)
+                .inspect_err(|error| log::warn!("exploration sound catalog: {error:#}"))
+                .ok(),
             creature_types: match benilla_formats::load_creature_type_table(chain) {
                 Ok(rows) => Some(rows),
                 Err(error) => {

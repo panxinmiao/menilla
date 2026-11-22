@@ -25,13 +25,26 @@ impl PacketAudio {
     pub fn take_creature(&mut self) -> Vec<super::creature_audio::CreaturePacket> {
         std::mem::take(&mut self.creature)
     }
-    pub fn capture(&mut self, world: &WorldView, event: &SessionEvent) {
+    pub fn capture(
+        &mut self,
+        world: &WorldView,
+        event: &SessionEvent,
+        exploration_kit: impl FnOnce() -> Option<u32>,
+    ) {
         if let SessionEvent::PlayMusic { music_id } = event {
             self.pending.push(PacketSound::Music(*music_id));
             return;
         }
         let (id, owner) = match event {
             SessionEvent::PlaySound { sound_id } => (*sound_id, None),
+            // The exploration receipt shares SMSG_PLAY_SOUND's flat SFX path.
+            // Area name and awarded XP are only relevant to the separate UI path.
+            SessionEvent::ExplorationXp(_) => {
+                let Some(kit) = exploration_kit() else {
+                    return;
+                };
+                (kit, None)
+            }
             SessionEvent::PlayObjectSound { sound_id, guid } => (
                 *sound_id,
                 world

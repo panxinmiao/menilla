@@ -41,7 +41,9 @@
     "crates/benilla-app/src/combat_log/text.rs": "cc01b907f44376de75c80414d416c2851bedb6ac5347762c4b067e7d29008d68",
     "crates/benilla-app/src/ui_chat/combat/watch.rs": "6b39e8157679c995952e50ee420572bf99aa53f2831bcf6489e699df54c5fa00",
     "crates/benilla-app/src/ui_action/cast_lines.rs": "19fb588eb0e58380fbd7af10746bd3d2620bdb575397a8b9a6cb02f8a1ff25b9",
-    "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50"
+    "crates/benilla-app/src/ui_reputation.rs": "512c7cf1f52c48898f2908eaf1b8354d511d8ee07d521dd35c21e54779200f50",
+    "crates/benilla-formats/src/race_sound.rs": "e288469bf587ca08c32db4c6bc809989ee1340c1f44ddc04073d5bc7e32a33ae",
+    "crates/benilla-app/src/sound/zone.rs": "0be3220bc24281b4e3beb65e67e381d0029f0b35fd83b543e26a65157b48993a"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/chat/emote.rs": "159211d1a0e0518dc2840752228e1742db7c63299160ad778134756eed0571c4",
@@ -71,7 +73,9 @@
     "crates/menilla-app/src/client/relation_host.rs": "810c9ff069eaad9aaa74be41860ef63e79bdeadbdaa87160e191095a90c2de8e",
     "crates/menilla-app/src/client/reputation_host.rs": "d0d368385661a0d870f34fc5df9c59b71e97816fe9545a81539b6113969e2f1d",
     "crates/menilla-app/src/client/host.rs": "aedbfa68304ac965c6a52defab5cc09b7c1120918676008d9e3b9c60775e973f",
-    "crates/menilla-app/src/client/spell_host.rs": "97f06f18fea8e4faf69cf0c402abae214d5faff9fba678241c513b70db0b60a4"
+    "crates/menilla-app/src/client/spell_host.rs": "97f06f18fea8e4faf69cf0c402abae214d5faff9fba678241c513b70db0b60a4",
+    "crates/menilla-app/src/client/catalogs.rs": "6257f6a1ae8041f6312abe2d85b9b3c34553575b8b01a19b05e15ffe61e45291",
+    "crates/menilla-app/src/native/packet_audio.rs": "007383302b1da180947b652b325e95faf2bff0ac459cfdfabd597f57f35152f9"
   },
   "cause": "Native world startup omitted settings::restore_chat_looks between VARIABLES_LOADED and arm_player_login. The source loader fires UPDATE_CHAT_WINDOWS then the entire UPDATE_CHAT_COLOR registry burst even on a settled missing file; without it stock FloatingChatFrame initialization never replaces its XML background state.",
   "behavior": [
@@ -98,12 +102,12 @@
     "Resist, immunity, dispel, enchantment and spell execution consume the source log families. Unresolved item names preserve item-answer callback order, and refusals discard affected pending lines.",
     "Damage shields, environmental hits, party kills, instant kills, XP, honor, durability and reputation use source text and routing. Named XP suppresses the later health-zero row for that allocation.",
     "Aura adds and fades, increasing stacks, health-zero deaths and pet loyalty run from their descriptor watchers. Cache and field responses keep their packet order.",
-    "Local player spell and ability refusals show their error before firing and writing the localized combat line. Pet refusals and cached-item redisplays remain outside that log."
+    "Local player spell and ability refusals show their error before firing and writing the localized combat line. Pet refusals and cached-item redisplays remain outside that log.",
+    "Exploration resolves ChrRaces column 3 from the live player descriptor at the event place. The kit passes through the ordinary server 2D SFX FIFO even for zero XP or an area without a name. Area and XP continue to gate the stock information toast and chat line independently."
   ],
   "remaining_boundaries": [
     "Configured state_home starts section 7 pending. The source AccountData owner reconciles server digests and downloads. A server that sends none leaves it pending; it cannot cause an overwrite.",
-    "Native combat chat still uses the arrived and uncovered world-VM gate. Zoning/cover behavior needs a focused source comparison.",
-    "Exploration grants emit the stock text and information toast here. The race-specific discovery SoundEntries cue is still unbound."
+    "Native combat chat still uses the arrived and uncovered world-VM gate. Zoning/cover behavior needs a focused source comparison."
   ],
   "validation": {
     "installed_emote_selector": "installed_chat_emotes_use_stock_aliases_and_resolve_authoritative_lines",
@@ -149,7 +153,8 @@
       "installed_combat_power_log_preserves_recipient_scaling_and_packet_order",
       "installed_combat_record_outcome_dispel_and_execute_use_stock_templates",
       "installed_combat_item_log_replays_callbacks_by_kind_and_discards_refusals"
-    ]
+    ],
+    "installed_exploration_sound_selector": "installed_exploration_sound_uses_the_live_race_and_ignores_the_area_lookup"
   },
   "account_data_owner": "ACCOUNT-DATA-PROVENANCE.json records the actual section-7 MD5/check/download owner and guarded native FileStore. Configured state no longer relies on a permanently unbound Pending placeholder; the session must feed every packet in order and run owed readers at its stamp."
 }
