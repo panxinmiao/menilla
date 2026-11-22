@@ -19,11 +19,11 @@ pub struct CollisionWorld {
     // Physical doodad hulls support body probes, never mouse occlusion.
     m2_body: Option<TriMesh>,
     water: Option<TriMesh>,
-    pieces: Arc<Vec<Arc<PreparedGoCameraPiece>>>,
+    pieces: Arc<Vec<PositionedGoCameraPiece>>,
     pub counts: [usize; 3],
 }
 
-/// Prepared by the existing GO collision owner, with its exact placed vertices.
+/// Prepared GO geometry in its owner-selected frame, with scale already baked.
 /// Camera solids and one-sided body probes retain their separate audiences.
 pub(crate) struct PreparedGoCameraPiece {
     camera: Option<TriMesh>,
@@ -40,6 +40,25 @@ impl PreparedGoCameraPiece {
         })
     }
 }
+struct PositionedGoCameraPiece {
+    prepared: Arc<PreparedGoCameraPiece>,
+    inverse_rotation: Quat,
+    translation: Vec3,
+}
+
+impl PositionedGoCameraPiece {
+    fn local_ray(&self, origin: Vec3, direction: Vec3) -> (Vec3, Vec3) {
+        let origin = origin - self.translation;
+        if self.inverse_rotation == Quat::IDENTITY {
+            return (origin, direction);
+        }
+        (
+            self.inverse_rotation * origin,
+            self.inverse_rotation * direction,
+        )
+    }
+}
+
 fn p(v: Vec3) -> PVec3 {
     PVec3::from_array(v.to_array())
 }
@@ -206,12 +225,34 @@ impl CollisionWorld {
         base: Arc<Self>,
         pieces: impl IntoIterator<Item = Arc<PreparedGoCameraPiece>>,
     ) -> Self {
-        let pieces: Vec<_> = pieces.into_iter().collect();
+        Self::with_positioned_dynamic(
+            base,
+            pieces
+                .into_iter()
+                .map(|piece| (piece, Quat::IDENTITY, Vec3::ZERO)),
+        )
+    }
+
+    /// Position a shared GO BVH with a unit quaternion and origin-relative
+    /// translation in Myth axes. A rigid change keeps local query distances,
+    /// the camera probe radius and one-sided body tests in world units.
+    pub(crate) fn with_positioned_dynamic(
+        base: Arc<Self>,
+        pieces: impl IntoIterator<Item = (Arc<PreparedGoCameraPiece>, Quat, Vec3)>,
+    ) -> Self {
         let mut counts = base.counts;
-        for piece in &pieces {
-            counts[0] += piece.counts[0];
-            counts[1] += piece.counts[1];
-        }
+        let pieces = pieces
+            .into_iter()
+            .map(|(prepared, rotation, translation)| {
+                counts[0] += prepared.counts[0];
+                counts[1] += prepared.counts[1];
+                PositionedGoCameraPiece {
+                    prepared,
+                    inverse_rotation: rotation.inverse(),
+                    translation,
+                }
+            })
+            .collect();
         Self {
             base: Some(base),
             solid: None,
@@ -236,14 +277,14 @@ impl CameraCollision for CollisionWorld {
             .solid
             .as_ref()
             .and_then(|mesh| cast_camera_mesh(mesh, from, direction, distance));
-        // Retain canonical GO order. The AABB is only an early rejection;
-        // admitted pieces use the exact original TriMesh/Ball narrow query.
+        // Retain canonical GO order and test each broadphase in the mesh's
+        // own frame before the same TriMesh/Ball narrow query.
         for piece in self.pieces.iter() {
-            if let Some(mesh) = piece
-                .camera
-                .as_ref()
-                .filter(|mesh| camera_piece_admits(mesh, from, direction, distance))
-            {
+            let Some(mesh) = &piece.prepared.camera else {
+                continue;
+            };
+            let (from, direction) = piece.local_ray(from, direction);
+            if camera_piece_admits(mesh, from, direction, distance) {
                 solid = nearer(solid, cast_camera_mesh(mesh, from, direction, distance));
             }
         }
@@ -263,40 +304,52 @@ impl CameraCollision for CollisionWorld {
         )
     }
     fn ray_body(&self, origin: Vec3, direction: Vec3, max_distance: f32) -> Option<f32> {
-        let ray = Ray::new(p(origin), p(direction));
-        let end = p(origin + direction * max_distance);
-        let swept = Aabb::new(ray.origin.min(end), ray.origin.max(end));
-        let mut best = None;
+        let (ray, swept) = body_sweep(origin, direction, max_distance);
         let mut best_toi = max_distance;
-        for mesh in self.body.iter().chain(self.m2_body.iter()).chain(
-            self.pieces
-                .iter()
-                .filter_map(|piece| piece.body.as_ref())
-                .filter(|mesh| body_piece_admits(mesh, &swept)),
-        ) {
-            for id in mesh.bvh().intersect_aabb(&swept) {
-                let triangle = mesh.triangle(id);
-                let Some(normal) = triangle.normal() else {
-                    continue;
-                };
-                if normal.dot(ray.dir) > f32::from_bits(0xb727_c5ac) {
-                    continue;
-                }
-                let Some(hit) = triangle.cast_local_ray_and_get_normal(&ray, best_toi, true) else {
-                    continue;
-                };
-                if hit.time_of_impact < best_toi {
-                    best_toi = hit.time_of_impact;
-                    best = Some(best_toi);
-                }
+        for mesh in self.body.iter().chain(self.m2_body.iter()) {
+            cast_body_mesh(mesh, &ray, &swept, &mut best_toi);
+        }
+        for piece in self.pieces.iter() {
+            let Some(mesh) = &piece.prepared.body else {
+                continue;
+            };
+            let (origin, direction) = piece.local_ray(origin, direction);
+            let (ray, swept) = body_sweep(origin, direction, max_distance);
+            if body_piece_admits(mesh, &swept) {
+                cast_body_mesh(mesh, &ray, &swept, &mut best_toi);
             }
         }
         nearer(
-            best,
+            (best_toi < max_distance).then_some(best_toi),
             self.base
                 .as_ref()
                 .and_then(|base| base.ray_body(origin, direction, max_distance)),
         )
+    }
+}
+
+fn body_sweep(origin: Vec3, direction: Vec3, max_distance: f32) -> (Ray, Aabb) {
+    let ray = Ray::new(p(origin), p(direction));
+    let end = p(origin + direction * max_distance);
+    let swept = Aabb::new(ray.origin.min(end), ray.origin.max(end));
+    (ray, swept)
+}
+
+fn cast_body_mesh(mesh: &TriMesh, ray: &Ray, swept: &Aabb, best_toi: &mut f32) {
+    for id in mesh.bvh().intersect_aabb(swept) {
+        let triangle = mesh.triangle(id);
+        let Some(normal) = triangle.normal() else {
+            continue;
+        };
+        if normal.dot(ray.dir) > f32::from_bits(0xb727_c5ac) {
+            continue;
+        }
+        let Some(hit) = triangle.cast_local_ray_and_get_normal(ray, *best_toi, true) else {
+            continue;
+        };
+        if hit.time_of_impact < *best_toi {
+            *best_toi = hit.time_of_impact;
+        }
     }
 }
 
@@ -331,7 +384,7 @@ fn camera_piece_admits(mesh: &TriMesh, from: Vec3, direction: Vec3, distance: f3
         return true;
     }
     // Same Minkowski AABB leg as Parry's composite-shape cast, including
-    // origin penetration. The mesh remains world-baked under arbitrary affine.
+    // origin penetration. Both the sweep and the mesh are in the same frame.
     let bounds = mesh.compute_local_aabb();
     let probe = Ball::new(CAMERA_PROBE_RADIUS).compute_aabb(&Pose3::from_translation(p(from)));
     let shift = -probe.center();
@@ -449,6 +502,57 @@ mod tests {
             removed.cast_camera(Vec3::ZERO, Vec3::Z * 15., false),
             base.cast_camera(Vec3::ZERO, Vec3::Z * 15., false)
         );
+    }
+
+    #[test]
+    fn positioned_go_queries_track_pose_with_camera_radius_and_one_sided_body_hits() {
+        let base = Arc::new(CollisionWorld::new(vec![], vec![], vec![]).unwrap());
+        let faces = plane(3.);
+        let piece = Arc::new(PreparedGoCameraPiece::new(faces.clone(), faces.clone()).unwrap());
+        let rotation = Quat::from_rotation_y(0.73) * Quat::from_rotation_x(0.61);
+        let translation = Vec3::new(27., -3.5, 14.);
+        let place = |local| rotation * local + translation;
+        let direction = rotation * Vec3::Z;
+        let placed: Vec<_> = faces
+            .into_iter()
+            .map(|triangle| triangle.map(place))
+            .collect();
+        let baked = CollisionWorld::with_dynamic(base.clone(), &placed, &placed).unwrap();
+        let positioned = CollisionWorld::with_positioned_dynamic(
+            base.clone(),
+            [(piece.clone(), rotation, translation)],
+        );
+        let moved = CollisionWorld::with_positioned_dynamic(
+            base,
+            [(piece, rotation, translation + rotation * (Vec3::X * 40.))],
+        );
+
+        let before = place(Vec3::new(1., -1., 0.));
+        let after = before + direction * 6.;
+        let edge = place(Vec3::new(10.2, 0., 0.));
+        let radius = CAMERA_PROBE_RADIUS;
+        let face_contact = 3. - radius;
+        let edge_contact = 3. - (radius * radius - 0.2 * 0.2).sqrt();
+        // The sphere must hit the plane and its edge at the geometric contact
+        // distances, within the solver's tolerance across coordinate frames.
+        for (from, expected) in [(before, face_contact), (edge, edge_contact)] {
+            let hit = positioned.cast_camera(from, direction * 6., false).unwrap();
+            assert!((hit - expected).abs() < 0.001, "{hit} vs {expected}");
+            assert_eq!(moved.cast_camera(from, direction * 6., false), None);
+        }
+        let hit = positioned.ray_body(after, -direction, 6.).unwrap();
+        assert!((hit - 3.).abs() < 1e-4);
+        assert!((hit - baked.ray_body(after, -direction, 6.).unwrap()).abs() < 1e-4);
+        assert_eq!(positioned.ray_body(before, direction, 6.), None);
+        assert_eq!(
+            positioned.ray_body(edge + direction * 6., -direction, 6.),
+            None
+        );
+        assert_eq!(positioned.ray_pick(before, direction, 6.), None);
+        assert_eq!(moved.ray_body(after, -direction, 6.), None);
+
+        let moved_after = after + rotation * (Vec3::X * 40.);
+        assert!((moved.ray_body(moved_after, -direction, 6.).unwrap() - 3.).abs() < 1e-4);
     }
 
     #[test]

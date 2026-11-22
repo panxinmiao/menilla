@@ -24,7 +24,7 @@ pub use runtime::{AudioEnvironmentFrame, UnitSurface, WmoInteriorKeys};
 pub use runtime::{
     CameraQuery, CameraVerdict, FoamSurfaceId, InteriorClaim, PlacementPvs, PreparedEnvironment,
 };
-pub use runtime::{GroundHit, SourceGroundQuery};
+pub use runtime::{GroundHit, PreparedGroundPiece, SourceGroundQuery};
 use seed::dominant_axes;
 pub use seed::{DownRaySeeds, down_ray_seeds, down_ray_seeds_scored, floor_z_at};
 

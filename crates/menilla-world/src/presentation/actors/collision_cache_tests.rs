@@ -89,26 +89,25 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
     assert!(view
         .update_client_transport_pose(&mut engine, guid, first, raw_rotation)
         .unwrap());
-    view.client_collision_geometry(&engine).unwrap();
+    view.client_motion_collision_source(&engine).unwrap();
     let first_query = first_world + deck_point + Vec3::Y * 0.25;
     let first_floor = view
         .client_ground_height(menilla_assets::myth_to_wow(first_query))
         .unwrap();
     assert!((first_floor - (first_query.y - view.origin.y - 0.25)).abs() < 0.26);
-    let cast_deck_support = |view: &WorldView, query: Vec3| {
-        let center = query + Vec3::Y * 2. - view.origin;
-        view.client_prepared_body_world()
-            .unwrap()
-            .cast_mover(
-                &Capsule::player(),
-                BodyVec3::from_array(center.to_array()),
-                BodyVec3::NEG_Y * 2.,
-                0.01,
-            )
-            .expect("physical deck support")
-            .entity
+    let origin = view.origin;
+    let cast_deck_support = |body: &BodyWorld, query: Vec3| {
+        let center = query + Vec3::Y * 2. - origin;
+        body.cast_mover(
+            &Capsule::player(),
+            BodyVec3::from_array(center.to_array()),
+            BodyVec3::NEG_Y * 2.,
+            0.01,
+        )
+        .map(|hit| hit.entity)
     };
-    let support = cast_deck_support(&view, first_query);
+    let support = cast_deck_support(&view.client_prepared_body_world().unwrap(), first_query)
+        .expect("physical deck support");
     assert_eq!(view.client_transport_for_support(support), Some(guid));
     assert_eq!(view.client_transport_for_support(0), None);
     // This point in the ship's authored MCVP volume is above the walking surface.
@@ -189,12 +188,21 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
             .set_visible(visible);
     }
 
+    // Seat the same snapshot entry point used by the native controller after
+    // the world/render work above, so any settled terrain is part of the base.
+    let stationary = view.client_motion_collision_source(&engine).unwrap();
+    let first_body = view.client_prepared_body_world().unwrap();
+    let first_ground = view.client_ground_query().unwrap();
+    let support = cast_deck_support(&first_body, first_query).expect("settled deck support");
+    assert_eq!(view.client_transport_for_support(support), Some(guid));
+    let before_move = view.client_collision_stats();
     let revision = view.client_collision_revision();
     assert!(view
         .update_client_transport_pose(&mut engine, guid, second, raw_rotation)
         .unwrap());
     assert_ne!(view.client_collision_revision(), revision);
     assert!(view.client_ground_query().is_none());
+    assert!(view.client_prepared_body_world().is_none());
     assert_eq!(view.client_transport_for_support(support), None);
     assert!(!contains(&view, &engine, aboard));
     assert!(contains(&view, &engine, aboard + shift));
@@ -208,16 +216,38 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
         .update_client_actor_pose(&mut engine, input(second))
         .unwrap());
     assert_eq!(view.client_collision_revision(), revision);
-    view.client_collision_geometry(&engine).unwrap();
+    let moved_source = view.client_motion_collision_source(&engine).unwrap();
+    let moved_body = view.client_prepared_body_world().unwrap();
+    let moved_ground = view.client_ground_query().unwrap();
+    let after_move = view.client_collision_stats();
+    assert!(Arc::ptr_eq(&stationary, &moved_source));
+    assert!(!Arc::ptr_eq(&first_body, &moved_body));
+    assert_eq!(
+        after_move.static_body_builds,
+        before_move.static_body_builds
+    );
+    assert_eq!(after_move.dynamic_builds, before_move.dynamic_builds + 1);
+    assert_eq!(
+        after_move.go_camera_piece_builds,
+        before_move.go_camera_piece_builds
+    );
+    assert!(after_move.go_camera_piece_reuses > before_move.go_camera_piece_reuses);
+
+    let moved_query = first_query + shift;
     let second_floor = view
-        .client_ground_height(menilla_assets::myth_to_wow(first_query + shift))
+        .client_ground_height(menilla_assets::myth_to_wow(moved_query))
         .expect("authored deck at the updated GameObject position");
-    let support = cast_deck_support(&view, first_query + shift);
-    assert_eq!(view.client_transport_for_support(support), Some(guid));
+    let moved_support = cast_deck_support(&moved_body, moved_query).expect("moved deck support");
+    assert_eq!(view.client_transport_for_support(moved_support), Some(guid));
     assert!((second_floor - first_floor - shift.y).abs() < 0.01);
-    assert!(view
-        .client_ground_height(menilla_assets::myth_to_wow(first_query))
-        .is_none_or(|height| height < first_floor - 1.));
+    assert!(cast_deck_support(&moved_body, first_query).is_none());
+    assert!(cast_deck_support(&first_body, moved_query).is_none());
+    assert_eq!(cast_deck_support(&first_body, first_query), Some(support));
+    assert!(moved_ground.cast_down(first_query, 2.).is_none());
+    assert!(first_ground.cast_down(moved_query, 2.).is_none());
+    assert!(
+        (first_ground.cast_down(first_query, 2.).unwrap() - (first_floor + origin.y)).abs() < 0.01
+    );
 
     let second_rgba = render(&mut view, &mut engine);
     assert_ne!(second_rgba, first_rgba);
@@ -229,10 +259,45 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
     assert!(rendered_rotation.dot(rotation).abs() > 0.99999);
     assert!(rendered_position.distance(first_world + shift - view.origin) < 0.01);
 
+    // A further timetable sample must reuse every already prepared hull.
+    let third_shift = shift * 2.;
+    let third = menilla_assets::myth_to_wow(first_world + third_shift);
+    assert!(view
+        .update_client_transport_pose(&mut engine, guid, third, raw_rotation)
+        .unwrap());
+    assert_eq!(view.client_transport_for_support(moved_support), None);
+    view.client_motion_collision_source(&engine).unwrap();
+    let third_body = view.client_prepared_body_world().unwrap();
+    let third_support = cast_deck_support(&third_body, first_query + third_shift)
+        .expect("third sampled deck support");
+    assert_eq!(view.client_transport_for_support(third_support), Some(guid));
+    assert_eq!(
+        cast_deck_support(&moved_body, moved_query),
+        Some(moved_support)
+    );
+    assert!(cast_deck_support(&third_body, moved_query).is_none());
+    assert!(moved_ground.cast_down(moved_query, 2.).is_some());
+    let third_ground = view.client_ground_query().unwrap();
+    assert!(third_ground.cast_down(moved_query, 2.).is_none());
+    assert!(third_ground
+        .cast_down(first_query + third_shift, 2.)
+        .is_some());
+    let after_third = view.client_collision_stats();
+    assert_eq!(after_third.dynamic_builds, after_move.dynamic_builds + 1);
+    assert_eq!(
+        after_third.go_camera_piece_builds,
+        before_move.go_camera_piece_builds
+    );
+    assert_eq!(
+        after_third.go_camera_piece_reuses - after_move.go_camera_piece_reuses,
+        after_move.go_camera_piece_reuses - before_move.go_camera_piece_reuses,
+    );
+
     // A descriptor notice may perform a real transform write before the later
     // identical frame projection. The current collision must already be stale.
-    let third = menilla_assets::myth_to_wow(first_world + shift + Vec3::Y * 3.);
-    view.observe_client_actor(&mut engine, input(third), ActorChange::Refresh)
+    let revision = view.client_collision_revision();
+    let descriptor_move = menilla_assets::myth_to_wow(first_world + third_shift + Vec3::Y * 3.);
+    view.observe_client_actor(&mut engine, input(descriptor_move), ActorChange::Refresh)
         .unwrap();
     assert_ne!(view.client_collision_revision(), revision);
     assert!(view.client_ground_query().is_none());

@@ -126,7 +126,7 @@ impl StaticCollisionInputs {
         let resident_ground = Arc::new(SourceGroundQuery::with_body_hulls(source.clone(), &[]));
         let ground_query = SourceGroundQuery::with_body_overlay(resident_ground, &ground);
         let body = StaticBody {
-            geometry,
+            geometry: Arc::new(geometry),
             ground: ground.into(),
             world,
             ground_query,
@@ -140,10 +140,13 @@ impl StaticCollisionInputs {
             &body_faces,
         )?);
         let camera_prepare = started.elapsed();
-        let overlay = self.dynamic.map(|mut dynamic| {
-            let prepared = prepare_body_overlay(&body, &mut dynamic)?;
-            Ok::<_, anyhow::Error>(PreparedStaticOverlay { dynamic, prepared })
-        }).transpose()?;
+        let overlay = self
+            .dynamic
+            .map(|mut dynamic| {
+                let prepared = prepare_body_overlay(&body, &mut dynamic, self.origin)?;
+                Ok::<_, anyhow::Error>(PreparedStaticOverlay { dynamic, prepared })
+            })
+            .transpose()?;
         Ok(PreparedStaticCollision {
             scene: self.scene,
             epoch: self.epoch,
@@ -165,9 +168,9 @@ impl WorldView {
         let scene = engine.scene_manager.get_scene(self.scene_handle)?;
         let cache = self.client_collision_parts.borrow();
         let mut records = cache.dynamic.records.iter();
-        for (key, _) in self.client_go_collision_sources(scene) {
+        for (key, _, pose) in self.client_go_collision_sources(scene) {
             let record = records.next()?;
-            if record.key != key {
+            if record.key != key || record.pose != pose {
                 return None;
             }
         }
@@ -272,15 +275,15 @@ impl WorldView {
             cache.stats.geometry_clone = overlay.prepared.geometry_clone;
             cache.stats.prepared_overlay = overlay.prepared.prepared_overlay;
             let started = Instant::now();
-            self.rooms.publish_prepared_body_overlay(
+            self.rooms.publish_prepared_ground_overlay(
                 cache.body.as_ref().unwrap().ground.clone(),
                 overlay.dynamic.ground.clone(),
+                overlay.dynamic.positioned_ground.clone(),
                 overlay.prepared.ground_query,
             );
             cache.stats.ground_publication = overlay.prepared.ground_prepare + started.elapsed();
             cache.dynamic = overlay.dynamic;
             cache.prepared = Some(overlay.prepared.world);
-            self.client_collision_cache = Some((self.collision_revision, overlay.prepared.geometry));
             self.collision_ready_revision = Some(self.collision_revision);
         }
         drop(cache);

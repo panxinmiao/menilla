@@ -156,7 +156,6 @@ pub struct WorldView {
     )>,
     client_collision_parts: std::cell::RefCell<presentation::actors::ClientCollisionCache>,
     collision_ready_revision: Option<u64>,
-    client_collision_cache: Option<(u64, menilla_movement::BodyGeometry)>,
     collision_models: BTreeMap<String, benilla_formats::CollisionMesh>,
     source_config: runtime::source_environment_config::SourceEnvironmentConfig,
     options: ViewOptions,
@@ -370,7 +369,6 @@ impl WorldView {
             client_minimap_environment: None,
             client_collision_parts: Default::default(),
             collision_ready_revision: None,
-            client_collision_cache: None,
             collision_models: BTreeMap::new(),
             stats: WorldStats {
                 map: options.map.clone(),
@@ -515,8 +513,7 @@ impl WorldView {
         }
         view.refresh_stats();
         if client_mode {
-            let collision = view.client_collision_geometry(engine)?;
-            view.client_collision_cache = Some((view.collision_revision, collision));
+            view.client_motion_collision_source(engine)?;
         }
         Ok(view)
     }

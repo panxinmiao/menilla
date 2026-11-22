@@ -47,8 +47,8 @@ fn appended_go_matches_full_world_queries_without_rebuilding_resident_meshes() {
         let complete = BodyWorld::new(&complete).unwrap();
         assert_eq!(split.fingerprint(), complete.fingerprint());
         assert!(Arc::ptr_eq(
-            &base.bodies[0]._prepared,
-            &split.bodies[0]._prepared
+            &base.layers[0].bodies[0]._prepared,
+            &split.layers[0].bodies[0]._prepared
         ));
         for from in [
             Vec3::new(0., 2., 0.),
@@ -245,4 +245,90 @@ fn parallel_overlay_keeps_source_order_and_reuses_duplicate_meshes() {
         assert_eq!(actual, hit(&complete, from, movement));
         assert_eq!(actual.unwrap().0, first + index);
     }
+}
+
+#[test]
+fn a_positioned_convex_uses_its_current_pose_and_retains_the_resident_tree() {
+    let base = Arc::new(BodyWorld::new(&BodyGeometry::flat_floor(40.)).unwrap());
+    let points: Vec<_> = [-1., 1.]
+        .into_iter()
+        .flat_map(|x| {
+            [0., 6.]
+                .into_iter()
+                .flat_map(move |y| [-1., 1.].into_iter().map(move |z| [x, y, z]))
+        })
+        .collect();
+    let mesh = BodyMesh {
+        source_id: 4,
+        audience: BodyAudience::M2,
+        shape: BodyShape::ConvexHull(points.clone().into()),
+    };
+    let pin = PreparedBodyShape::for_mesh(&mesh, None).unwrap();
+    let rotation = Rot3::from_rotation_y(0.4);
+    let make = |translation: Vec3| {
+        BodyWorld::with_positioned_appended(
+            &base,
+            std::slice::from_ref(&mesh),
+            std::slice::from_ref(&pin),
+            &[Some(BodyPose {
+                translation: translation.to_array(),
+                rotation: rotation.to_array(),
+            })],
+        )
+        .unwrap()
+    };
+    let first = make(Vec3::Z * 6.);
+    let moved = make(Vec3::X * 50. + Vec3::Z * 6.);
+    assert!(Arc::ptr_eq(&base.layers[0], &moved.layers[1]));
+    assert!(Arc::ptr_eq(
+        &first.layers[0].bodies[0]._prepared,
+        &moved.layers[0].bodies[0]._prepared,
+    ));
+    let from = Vec3::Y * 2.;
+    let movement = Vec3::Z * 10.;
+    let cast = |world: &BodyWorld| world.cast_mover(&Capsule::player(), from, movement, 0.01);
+    let first_hit = cast(&first).unwrap();
+    assert!(cast(&moved).is_none());
+    let baked = BodyMesh {
+        shape: BodyShape::ConvexHull(
+            points
+                .into_iter()
+                .map(|p| (rotation * Vec3::from_array(p) + Vec3::Z * 6.).to_array())
+                .collect::<Vec<_>>()
+                .into(),
+        ),
+        ..mesh
+    };
+    let expected = cast(&BodyWorld::with_appended(&base, &[baked]).unwrap()).unwrap();
+    assert_eq!(first_hit.entity, expected.entity);
+    assert!((first_hit.distance - expected.distance).abs() < 0.001);
+    assert!(first_hit.normal1.abs_diff_eq(expected.normal1, 0.001));
+    // Equivalent features can return different witnesses along a flat face.
+    // Both witnesses must still be on the same blocking plane.
+    assert!((first_hit.point1 - expected.point1).dot(expected.normal1).abs() < 0.001);
+    assert!((0. ..=6.).contains(&first_hit.point1.y));
+}
+
+#[test]
+fn a_deck_wins_an_exact_support_tie_with_the_dock() {
+    let geometry = BodyGeometry::flat_floor(40.);
+    let base = Arc::new(BodyWorld::new(&geometry).unwrap());
+    let deck = BodyMesh {
+        source_id: 7,
+        audience: BodyAudience::M2,
+        shape: geometry.meshes[0].shape.clone(),
+    };
+    let pins = [PreparedBodyShape::for_mesh(&deck, None).unwrap()];
+    let world = BodyWorld::with_positioned_appended(
+        &base,
+        &[deck],
+        &pins,
+        &[Some(BodyPose {
+            translation: Vec3::ZERO.to_array(),
+            rotation: Rot3::IDENTITY.to_array(),
+        })],
+    )
+    .unwrap();
+    let contact = hit(&world, Vec3::new(2., 4., 3.), Vec3::NEG_Y * 8.).unwrap();
+    assert_eq!(contact.0, 7);
 }

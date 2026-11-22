@@ -10,30 +10,33 @@
     "crates/benilla-world/src/terrain_stream/spawn/mod.rs": "159a39d08722bb139eb52bdd5dde0408b8e35b4bf9e2da303fac44ac18fa081e",
     "crates/benilla-app/src/entities/display.rs": "116ab1347c03042e1fff40b43f3b1181d343488c82dcb79d714c33e129c3cf0c",
     "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
-    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53"
+    "crates/benilla-app/src/target/hover.rs": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53",
+    "crates/benilla-app/src/transport.rs": "6f8569a5acef23d92e4b807d607f13816d894cce8561d63c1f34c8f9e4d3c517"
   },
   "adapted_sha256_lf": {
-    "crates/menilla-movement/src/collision.rs": "33bb3dae2affcbf80af6b1062d9cb81efe7d26fabdef80fb9d94775bd14b39e8",
-    "crates/menilla-movement/src/collision_prepared.rs": "2cf91132d6582e3509267e0add17d52dc2b4453ce855e8239ab8e6aafc52c665",
-    "crates/menilla-movement/src/collision_cache_tests.rs": "f763bd45ec0fd035823483ead3b858e222e821b8e13da04ba44512da9691f923",
-    "crates/menilla-world/src/presentation/actors/collision.rs": "721a2c7cab42497b595b93ff37fe9e7d8c9373a5b471b0a76173ae33d51aa22e",
-    "crates/menilla-world/src/presentation/actors/collision_cache.rs": "b8abe5a869c3c978be035f7cc4e47ca8804a9e104ba00c55d8a7ec67620bbd70",
-    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "2a1644b617ab34d7cbeb3dc9144ef054612637ede7cea18ba76b15a08d0f7c8e",
-    "crates/menilla-world/src/presentation/actors/picking.rs": "869048bb8a252bf58aa591365982c29a12f41de35bc04cc79d8fe0265353acf1",
-    "crates/menilla-world/src/runtime/camera_source/collision.rs": "a35b66a659ce12c5fc8359396259354e719bb8d3c679b2c932e8d99ad5855dff",
-    "crates/menilla-app/src/client/world/motion.rs": "2aae0b6a1ab2ddc911eba90b65a3d83c08ade26ff99226ffddda449a7467422a",
-    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "4bd69067c08fdab030cf85fd5cdeb7c32e37af85cdd57904cf50d820e51f7e92",
-    "crates/menilla-world/src/interior.rs": "bc4dda7d1f1c8435ecf7ec936e4ddb14cdd1cbb042ea83986ea56596edbc0da3"
+    "crates/menilla-movement/src/collision.rs": "532062703733fa5ed7d73830fc5af162bafe8d05e643bf1592508831376ab4d3",
+    "crates/menilla-movement/src/collision_prepared.rs": "297c0c8b7ea524a7ee4b14700146e898f850e7ee0a2459c75effd6838b80a6f1",
+    "crates/menilla-movement/src/collision_cache_tests.rs": "728fcbeb0b1ac749d7022b2074d34700558394a01f781d03032a6f027d88578f",
+    "crates/menilla-world/src/presentation/actors/collision.rs": "bcacdbc08a0ba15e50b4e742ee4d2b68e04c9cb32377fb71d24bab65539b5610",
+    "crates/menilla-world/src/presentation/actors/collision_cache.rs": "4b3bac1d368ffa04d8f69d5a4b5d4a31c80c4459eaaa49fe537d7496d795fc27",
+    "crates/menilla-world/src/presentation/actors/collision_cache_tests.rs": "d846ef07e31e6dbc85141905879f43bd84ddd4ad8ecfa4ef7796622b24f41b3c",
+    "crates/menilla-world/src/presentation/actors/picking.rs": "e9eeccf9d8eee7c4427713de30c25d4436efb81f10e4dd44a55fd9f2aeb6656a",
+    "crates/menilla-world/src/runtime/camera_source/collision.rs": "100d3cd8d2d47bc4ffcfdd6921fd0a17f624eda649de06839d080f871bf701c1",
+    "crates/menilla-app/src/client/world/motion.rs": "39790986f58e8663076eba912ad6a7a1fe6111c067bc4f6f9e17ea5c1a19a4d4",
+    "crates/menilla-assets/src/source_wmo_portal/runtime.rs": "15fd1decacf3bd00b3f17c8521c1510278aaeb507a7dac687595861b08173fb1",
+    "crates/menilla-world/src/interior.rs": "e31d8dc5168672669ab3b5aec5b614a6987972d15952da742b738ec7018b36a3",
+    "crates/menilla-world/src/presentation/actors/collision_prepare.rs": "f502af77f3a9ca341845bb83ece5ac1a70a5230e2838e3cdaf1ebd34cedc0d3b",
+    "crates/menilla-app/src/native/objects.rs": "7b21950b27de6760511f0f719c0813354f3efcf6020ca035cfdaabb592d97086"
   },
   "contracts": {
     "static_epoch": "Actual resident tile load/unload and conservative partial-load failure invalidation drive static rebuild. GO create/move/actual scale change/remove drive only object revision. WorldView has no asynchronous geometry merge lane. Source placements and transforms remain exact.",
     "prepared_shapes": "Weak lookup contains exact source_id, audience, placed vertices and face order. Hash is only a bucket; full exact mesh equality validates hits. Live BodyWorlds alone retain prepared shapes; dead metadata is pruned at the next preparation.",
-    "body": "with_appended preserves all static collider identities/ordering, per-mesh BVHs, terrain policy and original fingerprint stream; only ordered GO meshes and top-level BVH are prepared. Walking one-sided/contact/edge-tie algorithms are unchanged.",
+    "body": "Resident collider IDs, shape BVHs and terrain residency are shared. An armed transport and its solid props retain local geometry and publish rigid placements into an independent GO broadphase before player input. Canonical source support IDs and the one-sided contact and edge rules are retained.",
     "camera": "Terrain/WMO camera/LOS, walking, physical M2 and liquid masks remain separate. Shared static BVHs plus GO overlay return the same nearest scalar distances. GO hulls never become mouse-world occluders.",
     "picking": "World occlusion uses shared static terrain/WMO walking mesh only. Actual GO posed-model candidates are still enumerated/read independently every query.",
     "cache_lifetime": "Static geometry/camera belong to WorldView; overlays replace at object epoch; source body-hull ground publication remains current. No global strong world cache.",
     "validation": "Pure full-vs-appended body query/fingerprint and full-vs-overlay camera/mask regressions are present. Root performs the final uniform LF fingerprint refresh.",
-    "ground": "Resident terrain/WMO down-query and original entity-outdoors projection are shared; source-ordered static M2 and GO overlays add physical down-ray candidates only. Equal-height ties retain the earlier source normal; no camera-only faces or fabricated floor."
+    "ground": "Resident terrain/WMO and source-ordered GO down rays retain their masks and exact height selection policy. Moving shapes retain their local faces and only transform admitted candidates; equal heights retain the earlier source."
   },
   "validation": {
     "scope": "Actual installed MPQ/GPU singleWorldView fixture, no socket/account. The original native baseline and fixture outputs remain separate.",
@@ -42,7 +45,7 @@
   },
   "registered": {
     "walking": "Native motion construction uses WorldView.client_prepared_body_world and BodyMotionWorld.new_with_prepared; resident mesh BVHs remain shared while ordered GO overlays replace at the canonical object revision.",
-    "ground": "The ordinary collision publication routes resident ground plus exact dynamic body overlay through WorldRooms.publish_prepared_body_hulls; the original SourceGroundQuery owns room/outdoors/height policy.",
+    "ground": "WorldRooms.publish_prepared_ground_overlay pairs each immutable ground publication with its room worker token. Room preparation preserves both baked and posed GO hulls.",
     "camera_picking": "Camera uses the shared static camera world plus exact GO overlays; picking world occlusion reads the resident static terrain/WMO body mask while actual GO candidates are still posed-model queries.",
     "measurement": "Native FrameProfile/audit records collision cache preparation stages, counts and recent source causes; no test-only replacement path is used."
   },
@@ -112,5 +115,9 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "transport_pose_alignment": {
+    "reference": "transport.rs chains advance, rider composition and moved collider AABBs before input; collision/one_sided.rs uses query-local candidates.",
+    "adaptation": "Menilla updates a small GO bounds tree over pinned local shapes and shares the resident tree. Camera and downward queries use the same rigid placements with their original masks and ray policy. The kinematic index precedes the resident index at an exact support tie, matching Avian tree traversal."
   }
 }

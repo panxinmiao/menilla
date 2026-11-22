@@ -3,8 +3,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use crate::{velocity_project::project_velocity, Vec3};
 use parry3d::{
-    bounding_volume::Aabb,
-    math::Pose3,
+    bounding_volume::{Aabb, BoundingVolume},
+    math::{Pose3, Rot3},
     partitioning::{Bvh, BvhBuildStrategy},
     query::{cast_shapes, contact, ShapeCastOptions, ShapeCastStatus},
     shape::{Capsule as ParryCapsule, Shape, SharedShape, Triangle},
@@ -32,13 +32,28 @@ pub enum BodyAudience {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum BodyShape {
-    /// World-space, authored winding. Degenerate faces are skipped by queries.
+    /// Authored winding. Degenerate faces are skipped by queries.
     /// Clones share immutable faces; use [`Arc::make_mut`] for an edited snapshot.
     Triangles(Arc<Vec<[[f32; 3]; 3]>>),
     /// Original convex physical hull: whole-shape sweep, without a backface gate.
     /// Clones share immutable vertices; use [`Arc::make_mut`] for an edited snapshot.
     ConvexHull(Arc<Vec<[f32; 3]>>),
 }
+/// Rigid placement of an immutable local-space collider.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BodyPose {
+    pub translation: [f32; 3],
+    pub rotation: [f32; 4],
+}
+impl BodyPose {
+    fn pose(self) -> Pose3 {
+        Pose3::from_parts(
+            Vec3::from_array(self.translation),
+            Rot3::from_array(self.rotation),
+        )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct BodyMesh {
     pub source_id: u64,
@@ -114,6 +129,44 @@ struct Body {
     source_id: u64,
     shape: SharedShape,
     _prepared: Arc<prepared::PreparedBody>,
+    pose: Option<Pose3>,
+}
+impl Body {
+    fn new(mesh: &BodyMesh, prepared: Arc<prepared::PreparedBody>, pose: Option<BodyPose>) -> Self {
+        Self {
+            source_id: mesh.source_id,
+            shape: prepared.shape.clone(),
+            _prepared: prepared,
+            pose: pose.map(BodyPose::pose),
+        }
+    }
+
+    fn bounds(&self) -> Aabb {
+        self.pose.as_ref().map_or_else(
+            || self.shape.compute_local_aabb(),
+            |pose| self.shape.compute_aabb(pose),
+        )
+    }
+
+    fn local_bounds(&self, bounds: Aabb) -> Aabb {
+        self.pose.map_or(bounds, |pose| {
+            // Cover rounding from rotating the query and the collider's offset.
+            let scale = bounds
+                .mins
+                .abs()
+                .max(bounds.maxs.abs())
+                .max(pose.translation.abs());
+            bounds
+                .transform_by(&pose.inverse())
+                .loosened(8. * f32::EPSILON * scale.max_element())
+        })
+    }
+
+    fn world_triangle(&self, triangle: Triangle) -> Triangle {
+        self.pose.map_or(triangle, |pose| {
+            Triangle::new(pose * triangle.a, pose * triangle.b, pose * triangle.c)
+        })
+    }
 }
 
 /// One immutable collider preparation retained by its actual object owner.
@@ -280,9 +333,21 @@ fn next_publication() -> u64 {
     NEXT_PUBLICATION.fetch_add(1, Ordering::Relaxed)
 }
 
-pub struct BodyWorld {
+struct BodyLayer {
     bodies: Vec<Body>,
     bvh: Bvh,
+}
+impl BodyLayer {
+    fn new(bodies: Vec<Body>) -> Arc<Self> {
+        let bounds: Vec<_> = bodies.iter().map(Body::bounds).collect();
+        Arc::new(Self {
+            bodies,
+            bvh: Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds),
+        })
+    }
+}
+pub struct BodyWorld {
+    layers: Vec<Arc<BodyLayer>>,
     resident: bool,
     resident_bounds: Option<[[f32; 2]; 2]>,
     terrain: Option<crate::residency::TerrainResidency>,
@@ -328,20 +393,12 @@ impl BodyWorld {
                     BodyShape::ConvexHull(_) => preparation.built_convex_hulls += 1,
                 }
             }
-            bodies.push(Body {
-                source_id: mesh.source_id,
-                shape: prepared.shape.clone(),
-                _prepared: prepared,
-            });
+            bodies.push(Body::new(mesh, prepared, None));
         }
         drop(cache);
         preparation.shape_preparation = started.elapsed();
         let started = Instant::now();
-        let bounds: Vec<_> = bodies
-            .iter()
-            .map(|body| body.shape.compute_local_aabb())
-            .collect();
-        let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
+        let layer = BodyLayer::new(bodies);
         preparation.top_level_bvh = started.elapsed();
         let mut fingerprint = 0xcbf2_9ce4_8422_2325;
         let mut word = |value: u64| {
@@ -372,10 +429,9 @@ impl BodyWorld {
             word(0);
         }
         drop(word);
-        fingerprint = fingerprint_meshes(fingerprint, &geometry.meshes);
+        fingerprint = fingerprint_meshes(fingerprint, &geometry.meshes, &layer.bodies, &[]);
         Ok(Self {
-            bodies,
-            bvh,
+            layers: vec![layer],
             resident: geometry.resident,
             resident_bounds: geometry.resident_bounds,
             terrain: geometry.terrain_tiles.as_ref().map(|tiles| {
@@ -401,51 +457,26 @@ impl BodyWorld {
             return Ok(base.clone());
         }
         let started = Instant::now();
-        let mut bodies = base.bodies.clone();
-        let mut preparation = BodyPreparation {
-            reused_shapes: bodies.len() as u64,
-            ..Default::default()
-        };
         let mut cache = prepared::cache();
+        let mut preparations = BodyPreparation::default();
+        let mut bodies = Vec::new();
         for mesh in meshes {
-            if matches!(&mesh.shape, BodyShape::Triangles(triangles) if triangles.is_empty()) {
+            if matches!(&mesh.shape, BodyShape::Triangles(faces) if faces.is_empty()) {
                 continue;
             }
             let (prepared, reused) = prepared::prepare(mesh, &mut cache)?;
             if reused {
-                preparation.reused_shapes += 1;
+                preparations.reused_shapes += 1;
             } else {
                 match &mesh.shape {
-                    BodyShape::Triangles(_) => preparation.built_triangle_meshes += 1,
-                    BodyShape::ConvexHull(_) => preparation.built_convex_hulls += 1,
+                    BodyShape::Triangles(_) => preparations.built_triangle_meshes += 1,
+                    BodyShape::ConvexHull(_) => preparations.built_convex_hulls += 1,
                 }
             }
-            bodies.push(Body {
-                source_id: mesh.source_id,
-                shape: prepared.shape.clone(),
-                _prepared: prepared,
-            });
+            bodies.push(Body::new(mesh, prepared, None));
         }
         drop(cache);
-        preparation.shape_preparation = started.elapsed();
-        let started = Instant::now();
-        let bounds: Vec<_> = bodies
-            .iter()
-            .map(|body| body.shape.compute_local_aabb())
-            .collect();
-        let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
-        preparation.top_level_bvh = started.elapsed();
-        Ok(Arc::new(Self {
-            bodies,
-            bvh,
-            resident: base.resident,
-            resident_bounds: base.resident_bounds,
-            terrain: base.terrain.clone(),
-            world_origin_wow: base.world_origin_wow,
-            fingerprint: fingerprint_meshes(base.fingerprint, meshes),
-            publication: next_publication(),
-            preparation,
-        }))
+        Ok(base.append(meshes, bodies, &[], preparations, started))
     }
     /// Append the canonical object list using preparations held by those same
     /// owners. Exact source IDs and Arc payloads are checked before use.
@@ -454,6 +485,22 @@ impl BodyWorld {
         meshes: &[BodyMesh],
         pins: &[PreparedBodyShape],
     ) -> Result<Arc<Self>, GeometryError> {
+        Self::with_positioned_appended(base, meshes, pins, &[])
+    }
+
+    /// Append a positioned overlay in mesh order. Each pose binds an
+    /// immutable local shape without rebuilding the resident broadphase.
+    pub fn with_positioned_appended(
+        base: &Arc<Self>,
+        meshes: &[BodyMesh],
+        pins: &[PreparedBodyShape],
+        poses: &[Option<BodyPose>],
+    ) -> Result<Arc<Self>, GeometryError> {
+        if !poses.is_empty() && poses.len() != meshes.len() {
+            return Err(GeometryError(
+                "collider placement count differs from source".into(),
+            ));
+        }
         if meshes.len() != pins.len() {
             return Err(GeometryError(
                 "prepared collider count differs from source".into(),
@@ -463,12 +510,9 @@ impl BodyWorld {
             return Ok(base.clone());
         }
         let started = Instant::now();
-        let mut bodies = base.bodies.clone();
-        let mut preparation = BodyPreparation {
-            reused_shapes: bodies.len() as u64,
-            ..Default::default()
-        };
-        for (mesh, pin) in meshes.iter().zip(pins) {
+        let mut bodies = Vec::new();
+        let mut preparation = BodyPreparation::default();
+        for (index, (mesh, pin)) in meshes.iter().zip(pins).enumerate() {
             if pin.source.source_id != mesh.source_id || !pin.shares_payload(mesh) {
                 return Err(GeometryError(
                     "prepared collider does not match its source".into(),
@@ -480,40 +524,81 @@ impl BodyWorld {
             // Preparation belongs to the object owner, before this assembly.
             // Every supplied pin is reused here, irrespective of when it was built.
             preparation.reused_shapes += 1;
-            bodies.push(Body {
-                source_id: mesh.source_id,
-                shape: pin
-                    .prepared
-                    .as_ref()
-                    .ok_or_else(|| GeometryError("missing prepared collider".into()))?
-                    .shape
-                    .clone(),
-                _prepared: pin
-                    .prepared
-                    .as_ref()
-                    .ok_or_else(|| GeometryError("missing prepared collider".into()))?
-                    .clone(),
-            });
+            let prepared = pin
+                .prepared
+                .as_ref()
+                .ok_or_else(|| GeometryError("missing prepared collider".into()))?;
+            let pose = poses.get(index).copied().flatten();
+            if let Some(pose) = pose.map(BodyPose::pose) {
+                if !pose.translation.is_finite() || !pose.rotation.is_normalized() {
+                    return Err(GeometryError(format!(
+                        "invalid placement for body {}",
+                        mesh.source_id
+                    )));
+                }
+            }
+            bodies.push(Body::new(mesh, prepared.clone(), pose));
         }
+        Ok(base.append(meshes, bodies, poses, preparation, started))
+    }
+
+    fn append(
+        &self,
+        meshes: &[BodyMesh],
+        mut bodies: Vec<Body>,
+        poses: &[Option<BodyPose>],
+        mut preparation: BodyPreparation,
+        started: Instant,
+    ) -> Arc<Self> {
+        preparation.reused_shapes += self
+            .layers
+            .iter()
+            .map(|layer| layer.bodies.len() as u64)
+            .sum::<u64>();
+        let fingerprint = fingerprint_meshes(self.fingerprint, meshes, &bodies, poses);
         preparation.shape_preparation = started.elapsed();
         let started = Instant::now();
-        let bounds: Vec<_> = bodies
-            .iter()
-            .map(|body| body.shape.compute_local_aabb())
-            .collect();
-        let bvh = Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds);
+        let layers = if poses.iter().any(Option::is_some) {
+            let (kinematic, baked): (Vec<_>, Vec<_>) =
+                bodies.into_iter().partition(|body| body.pose.is_some());
+            // Avian visits the kinematic tree before the static tree. Keep
+            // that precedence for an exact tie between deck and dock.
+            let mut layers = Vec::with_capacity(self.layers.len() + 2);
+            layers.push(BodyLayer::new(kinematic));
+            layers.extend_from_slice(&self.layers);
+            if !baked.is_empty() {
+                layers.push(BodyLayer::new(baked));
+            }
+            layers
+        } else {
+            // Keep the established traversal order for baked snapshots.
+            let mut merged: Vec<_> = self
+                .layers
+                .iter()
+                .flat_map(|layer| layer.bodies.iter().cloned())
+                .collect();
+            merged.append(&mut bodies);
+            vec![BodyLayer::new(merged)]
+        };
         preparation.top_level_bvh = started.elapsed();
-        Ok(Arc::new(Self {
-            bodies,
-            bvh,
-            resident: base.resident,
-            resident_bounds: base.resident_bounds,
-            terrain: base.terrain.clone(),
-            world_origin_wow: base.world_origin_wow,
-            fingerprint: fingerprint_meshes(base.fingerprint, meshes),
+        Arc::new(Self {
+            layers,
+            resident: self.resident,
+            resident_bounds: self.resident_bounds,
+            terrain: self.terrain.clone(),
+            world_origin_wow: self.world_origin_wow,
+            fingerprint,
             publication: next_publication(),
             preparation,
-        }))
+        })
+    }
+    fn candidates<'a>(&'a self, bounds: &'a Aabb) -> impl Iterator<Item = &'a Body> + 'a {
+        self.layers.iter().flat_map(move |layer| {
+            layer
+                .bvh
+                .intersect_aabb(bounds)
+                .map(|id| &layer.bodies[id as usize])
+        })
     }
     pub fn resident(&self) -> bool {
         self.resident
@@ -543,31 +628,45 @@ impl BodyWorld {
     }
 }
 
-fn fingerprint_meshes(mut fingerprint: u64, meshes: &[BodyMesh]) -> u64 {
+fn fingerprint_meshes(
+    mut fingerprint: u64,
+    meshes: &[BodyMesh],
+    bodies: &[Body],
+    poses: &[Option<BodyPose>],
+) -> u64 {
     let mut word = |value: u64| {
         for byte in value.to_le_bytes() {
             fingerprint ^= u64::from(byte);
             fingerprint = fingerprint.wrapping_mul(0x100_0000_01b3);
         }
     };
-    for mesh in meshes {
+    let mut bodies = bodies.iter();
+    let positioned = poses.iter().any(Option::is_some);
+    for (index, mesh) in meshes.iter().enumerate() {
         word(mesh.source_id);
         word(mesh.audience as u64);
-        match &mesh.shape {
-            BodyShape::Triangles(triangles) => {
-                word(0);
-                word(triangles.len() as u64);
-                for value in triangles.iter().flatten().flatten() {
-                    word(u64::from(value.to_bits()));
-                }
+        if !positioned {
+            prepared::hash_shape(&mesh.shape, &mut word);
+            continue;
+        }
+        if matches!(&mesh.shape, BodyShape::Triangles(faces) if faces.is_empty()) {
+            word(0);
+        } else {
+            word(
+                bodies
+                    .next()
+                    .expect("one body per non-empty mesh")
+                    ._prepared
+                    .shape_digest(),
+            );
+        }
+        if let Some(pose) = poses.get(index).copied().flatten() {
+            word(1);
+            for value in pose.translation.into_iter().chain(pose.rotation) {
+                word(u64::from(value.to_bits()));
             }
-            BodyShape::ConvexHull(points) => {
-                word(1);
-                word(points.len() as u64);
-                for value in points.iter().flatten() {
-                    word(u64::from(value.to_bits()));
-                }
-            }
+        } else {
+            word(0);
         }
     }
     fingerprint
@@ -873,11 +972,11 @@ impl BodyWorld {
         let band = Band::new(shape, from, dir, len);
         let mut best: Option<BodyHit> = None;
         let mut best_toi = max_toi;
-        for id in self.bvh.intersect_aabb(&swept) {
-            let body = &self.bodies[id as usize];
+        for body in self.candidates(&swept) {
             if let Some(mesh) = body.shape.as_trimesh() {
-                for tri_id in mesh.bvh().intersect_aabb(&swept) {
-                    let tri = mesh.triangle(tri_id);
+                let local = body.local_bounds(swept);
+                for tri_id in mesh.bvh().intersect_aabb(&local) {
+                    let tri = body.world_triangle(mesh.triangle(tri_id));
                     let Some(n) = tri.normal() else {
                         continue;
                     };
@@ -934,7 +1033,7 @@ impl BodyWorld {
                 }
             } else {
                 let Ok(Some(hit)) = cast_shapes(
-                    &Pose3::IDENTITY,
+                    body.pose.as_ref().unwrap_or(&Pose3::IDENTITY),
                     Vec3::ZERO,
                     body.shape.as_ref(),
                     &pose,
@@ -951,15 +1050,18 @@ impl BodyWorld {
                 };
                 if hit.time_of_impact < best_toi {
                     best_toi = hit.time_of_impact;
+                    let normal = body
+                        .pose
+                        .map_or(hit.normal1, |pose| pose.rotation * hit.normal1);
                     best = Some(BodyHit {
                         entity: body.source_id,
                         distance: 0.,
-                        point1: hit.witness1,
+                        point1: body.pose.map_or(hit.witness1, |pose| pose * hit.witness1),
                         point2: from + hit.witness2 + dir * hit.time_of_impact,
-                        normal1: hit.normal1,
+                        normal1: normal,
                         normal2: hit.normal2,
                         collision_distance: hit.time_of_impact,
-                        face_normal: hit.normal1,
+                        face_normal: normal,
                     });
                 }
             }
@@ -990,11 +1092,11 @@ impl BodyWorld {
         let band = Band::new(shape, position, dir, sweep_len);
         let grown = bounds(shape, position, prediction);
         let pose = Pose3::from_translation(position);
-        'outer: for id in self.bvh.intersect_aabb(&grown) {
-            let body = &self.bodies[id as usize];
+        'outer: for body in self.candidates(&grown) {
             if let Some(mesh) = body.shape.as_trimesh() {
-                for tri_id in mesh.bvh().intersect_aabb(&grown) {
-                    let tri = mesh.triangle(tri_id);
+                let local = body.local_bounds(grown);
+                for tri_id in mesh.bvh().intersect_aabb(&local) {
+                    let tri = body.world_triangle(mesh.triangle(tri_id));
                     let Some(n) = tri.normal() else {
                         continue;
                     };
@@ -1015,7 +1117,7 @@ impl BodyWorld {
                 }
             } else {
                 let Ok(Some(c)) = contact(
-                    &Pose3::IDENTITY,
+                    body.pose.as_ref().unwrap_or(&Pose3::IDENTITY),
                     body.shape.as_ref(),
                     &pose,
                     &shape.shape,

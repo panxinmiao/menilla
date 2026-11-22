@@ -530,6 +530,144 @@ pub struct GroundHit {
     pub normal: Vec3,
 }
 
+/// Reusable local faces for a positioned physical ground collider. Faces stay
+/// in source enumeration order, including across separately admitted branches.
+pub struct PreparedGroundPiece {
+    faces: Box<[[Vec3; 3]]>,
+    tree: Option<GroundFaceNode>,
+}
+
+impl PreparedGroundPiece {
+    pub fn new(faces: &[[Vec3; 3]]) -> Self {
+        Self {
+            faces: faces.into(),
+            tree: (!faces.is_empty()).then(|| GroundFaceNode::build(faces, 0)),
+        }
+    }
+
+    pub fn transformed_faces(&self, pose: Affine3A) -> impl Iterator<Item = [Vec3; 3]> + '_ {
+        self.faces
+            .iter()
+            .map(move |face| face.map(|point| pose.transform_point3(point)))
+    }
+}
+
+#[derive(Clone, Copy)]
+struct GroundBounds {
+    min: Vec3,
+    max: Vec3,
+}
+
+impl GroundBounds {
+    fn faces(faces: &[[Vec3; 3]]) -> Option<Self> {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        for &point in faces.iter().flatten() {
+            if !point.is_finite() {
+                return None;
+            }
+            min = min.min(point);
+            max = max.max(point);
+        }
+        Some(Self { min, max })
+    }
+
+    fn union(self, other: Self) -> Self {
+        Self {
+            min: self.min.min(other.min),
+            max: self.max.max(other.max),
+        }
+    }
+
+    fn columns(self, pose: Affine3A) -> Option<([f32; 2], [f32; 2])> {
+        // Use the same affine evaluation as the narrow phase. Extremal
+        // corners enclose all faces for yaw, pitch and roll alike.
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for x in [self.min.x, self.max.x] {
+            for y in [self.min.y, self.max.y] {
+                for z in [self.min.z, self.max.z] {
+                    let point = pose.transform_point3(Vec3::new(x, y, z));
+                    if !point.is_finite() {
+                        return None;
+                    }
+                    min[0] = min[0].min(point.x);
+                    min[1] = min[1].min(point.z);
+                    max[0] = max[0].max(point.x);
+                    max[1] = max[1].max(point.z);
+                }
+            }
+        }
+        // Keep face-edge rounding in the narrow phase. Height/reach tests
+        // also stay there, since interpolated Y can round near a limit.
+        for axis in 0..2 {
+            let slop = 8. * f32::EPSILON * min[axis].abs().max(max[axis].abs()).max(1.);
+            min[axis] -= slop;
+            max[axis] += slop;
+        }
+        Some((min, max))
+    }
+}
+
+fn ground_column_admits(bounds: Option<([f32; 2], [f32; 2])>, point: Vec3) -> bool {
+    bounds.is_none_or(|(min, max)| {
+        point.x >= min[0] && point.x <= max[0] && point.z >= min[1] && point.z <= max[1]
+    })
+}
+
+struct GroundFaceNode {
+    bounds: Option<GroundBounds>,
+    faces: std::ops::Range<usize>,
+    children: Option<Box<[GroundFaceNode; 2]>>,
+}
+
+impl GroundFaceNode {
+    fn build(faces: &[[Vec3; 3]], start: usize) -> Self {
+        let (bounds, children) = if faces.len() > 16 {
+            // Contiguous child spans retain canonical face order without
+            // sorting or allocating temporary candidate lists on a query.
+            let middle = faces.len() / 2;
+            let left = Self::build(&faces[..middle], start);
+            let right = Self::build(&faces[middle..], start + middle);
+            let bounds = left.bounds.zip(right.bounds).map(|(a, b)| a.union(b));
+            (bounds, Some(Box::new([left, right])))
+        } else {
+            (GroundBounds::faces(faces), None)
+        };
+        Self {
+            bounds,
+            faces: start..start + faces.len(),
+            children,
+        }
+    }
+
+    fn visit_admitted(
+        &self,
+        faces: &[[Vec3; 3]],
+        pose: Affine3A,
+        origin: Vec3,
+        consider: &mut impl FnMut(&[[f32; 3]; 3]),
+    ) {
+        if let Some(children) = &self.children {
+            for child in children.iter() {
+                if ground_column_admits(child.bounds.and_then(|b| b.columns(pose)), origin) {
+                    child.visit_admitted(faces, pose, origin, consider);
+                }
+            }
+            return;
+        }
+        for face in &faces[self.faces.clone()] {
+            consider(&face.map(|point| render_to_wow(pose.transform_point3(point))));
+        }
+    }
+}
+
+struct PositionedGroundPiece {
+    piece: Arc<PreparedGroundPiece>,
+    pose: Affine3A,
+    columns: Option<([f32; 2], [f32; 2])>,
+}
+
 pub struct SourceGroundQuery {
     // Immutable earlier audiences, retaining their source enumeration precedence.
     base: Option<Arc<SourceGroundQuery>>,
@@ -540,6 +678,7 @@ pub struct SourceGroundQuery {
     // receives decals. Physical M2 and moving-object overlays follow it.
     decal_triangles: usize,
     grid: Option<ColumnGrid>,
+    positioned: Vec<PositionedGroundPiece>,
     // Preserve model/group/placement identity for the entity-outdoors query;
     // transformed flattened body hulls cannot answer a MOGP flag predicate.
     placement_models: Vec<WmoModel>,
@@ -654,6 +793,7 @@ impl SourceGroundQuery {
             triangles,
             decal_triangles,
             grid,
+            positioned: Vec::new(),
             placement_models,
             placement_instances,
         }
@@ -694,10 +834,49 @@ impl SourceGroundQuery {
             triangles,
             decal_triangles: 0,
             grid,
+            positioned: Vec::new(),
             placement_models: Vec::new(),
             placement_instances: Vec::new(),
         })
     }
+    /// Append posed physical pieces in source order. Poses map each piece's
+    /// local render coordinates to absolute source render; room/decal/terrain
+    /// queries still use the base. Updating poses requires no face rebuild.
+    pub fn with_positioned_body_overlay(
+        base: Arc<Self>,
+        pieces: impl IntoIterator<Item = (Arc<PreparedGroundPiece>, Affine3A)>,
+    ) -> Arc<Self> {
+        let positioned: Vec<_> = pieces
+            .into_iter()
+            .filter_map(|(piece, pose)| {
+                let columns = piece
+                    .tree
+                    .as_ref()?
+                    .bounds
+                    .and_then(|bounds| bounds.columns(pose));
+                Some(PositionedGroundPiece {
+                    piece,
+                    pose,
+                    columns,
+                })
+            })
+            .collect();
+        if positioned.is_empty() {
+            return base;
+        }
+        Arc::new(Self {
+            raw: base.raw.clone(),
+            base: Some(base),
+            terrain: super::terrain::TerrainIndex::new(&[]),
+            triangles: Vec::new(),
+            decal_triangles: 0,
+            grid: None,
+            positioned,
+            placement_models: Vec::new(),
+            placement_instances: Vec::new(),
+        })
+    }
+
     /// Pinned631 EntityOutdoors::at / IsEntityOutdoors 0x6706f0, at the body's
     /// absolute source-render feet. Uses the global nearest faces-only down ray
     /// and terrain race; camera rooms and the lighting mask 0x48 play no part.
@@ -769,25 +948,36 @@ impl SourceGroundQuery {
                 .filter(|hit| valid(hit.0))
                 .map(|(height, normal)| GroundHit { height, normal }),
         };
-        let mut consider = |i: usize| {
-            if !BODY && i >= self.decal_triangles {
-                return;
-            }
+        let mut consider = |face: &[[f32; 3]; 3]| {
             if let Some((height, normal)) =
-                super::terrain::triangle_sample(&self.triangles[i], wow).filter(|hit| valid(hit.0))
+                super::terrain::triangle_sample(face, wow).filter(|hit| valid(hit.0))
             {
                 if best.is_none_or(|old| height > old.height) {
                     best = Some(GroundHit { height, normal });
                 }
             }
         };
+        let mut consider_stored = |i: usize| {
+            if BODY || i < self.decal_triangles {
+                consider(&self.triangles[i]);
+            }
+        };
         if let Some(grid) = &self.grid {
             for i in grid.candidates(wow[0], wow[1]) {
-                consider(i);
+                consider_stored(i);
             }
         } else {
             for i in 0..self.triangles.len() {
-                consider(i);
+                consider_stored(i);
+            }
+        }
+        if BODY {
+            for posed in &self.positioned {
+                if ground_column_admits(posed.columns, origin) {
+                    if let Some(tree) = &posed.piece.tree {
+                        tree.visit_admitted(&posed.piece.faces, posed.pose, origin, &mut consider);
+                    }
+                }
             }
         }
         best
@@ -974,6 +1164,82 @@ mod host_tests {
             Some(4.)
         );
     }
+    #[test]
+    fn positioned_body_hulls_match_world_baked_faces_across_poses_and_keep_source_ties() {
+        let base = Arc::new(SourceGroundQuery::new(Arc::new(raw())));
+        let flat = [Vec3::ZERO, Vec3::Z * 2., Vec3::X * 2.];
+        let mut faces: Vec<_> = (0..80)
+            .map(|i| flat.map(|point| point + Vec3::X * (4. * (i + 1) as f32)))
+            .collect();
+        // The face above the real contact has the wrong winding.
+        faces.push([flat[0], flat[2], flat[1]].map(|point| point + Vec3::Y));
+        faces.push(flat);
+        let piece = Arc::new(PreparedGroundPiece::new(&faces));
+        let shifted = Affine3A::from_rotation_translation(Quat::IDENTITY, Vec3::new(1., 6., -3.));
+        let tilted = Affine3A::from_rotation_translation(
+            Quat::from_rotation_x(0.19)
+                * Quat::from_rotation_y(0.41)
+                * Quat::from_rotation_z(-0.15),
+            Vec3::new(-103., 8., 27.),
+        );
+        for pose in [shifted, tilted] {
+            let posed = SourceGroundQuery::with_positioned_body_overlay(
+                base.clone(),
+                [(piece.clone(), pose)],
+            );
+            let baked: Vec<_> = faces
+                .iter()
+                .map(|triangle| triangle.map(|point| pose.transform_point3(point)))
+                .collect();
+            let reference = SourceGroundQuery::with_body_overlay(base.clone(), &baked);
+            let seat = pose.transform_point3(Vec3::new(0.4, 0., 0.3));
+            assert!(reference.cast_hit(seat + Vec3::Y, 2.).is_some());
+            for offset in [Vec3::ZERO, Vec3::X * 0.2, Vec3::Z * 30.] {
+                for lift in [-0.5, 0., 0.5, 2.] {
+                    let point = seat + offset + Vec3::Y * lift;
+                    for reach in [0., 1., 10., f32::INFINITY] {
+                        assert_eq!(
+                            posed.cast_hit(point, reach),
+                            reference.cast_hit(point, reach)
+                        );
+                        assert_eq!(
+                            posed.cast_decal_hit(point, reach),
+                            base.cast_decal_hit(point, reach),
+                        );
+                    }
+                    assert_eq!(posed.entity_outdoors(point), base.entity_outdoors(point));
+                }
+            }
+        }
+
+        let slope = [
+            Vec3::new(0., -0.25, 0.),
+            Vec3::new(0., -0.25, 2.),
+            Vec3::new(2., 1.75, 0.),
+        ];
+        let layered = SourceGroundQuery::with_positioned_body_overlay(
+            base.clone(),
+            [
+                (piece, shifted),
+                (Arc::new(PreparedGroundPiece::new(&[slope])), shifted),
+            ],
+        );
+        let point = shifted.transform_point3(Vec3::new(0.25, 3., 0.25));
+        assert_eq!(
+            layered.cast_hit(point, 4.),
+            Some(GroundHit {
+                height: 6.,
+                normal: Vec3::Y
+            }),
+            "the first piece keeps its own normal at equal height",
+        );
+        let empty = SourceGroundQuery::with_positioned_body_overlay(
+            base.clone(),
+            [(Arc::new(PreparedGroundPiece::new(&[])), shifted)],
+        );
+        assert!(Arc::ptr_eq(&empty, &base));
+    }
+
     #[test]
     fn entity_outdoors_uses_body_nearest_group_spell_flag_and_exact_terrain_race() {
         let feet = wow_to_render([-0.25, -0.25, 3.]);

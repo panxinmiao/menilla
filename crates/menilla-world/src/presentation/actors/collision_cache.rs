@@ -1,7 +1,14 @@
 //! Resident static colliders and the separately invalidated canonical GO overlay.
-use crate::runtime::camera::collision::{CollisionWorld, PreparedGoCameraPiece};
-use menilla_movement::{BodyGeometry, BodyShape, BodyWorld, collision::PreparedBodyShape};
-use myth::prelude::{Affine3A, NodeHandle, Vec3};
+use crate::{
+    interior::PositionedGroundPiece,
+    runtime::camera::collision::{CollisionWorld, PreparedGoCameraPiece},
+};
+use menilla_assets::source_wmo_portal::{PreparedGroundPiece, SourceGroundQuery};
+use menilla_movement::{
+    collision::{BodyPose, PreparedBodyShape},
+    BodyGeometry, BodyShape, BodyWorld,
+};
+use myth::prelude::{Affine3A, NodeHandle, Quat, Vec3};
 use std::{collections::VecDeque, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -10,6 +17,7 @@ pub struct ClientCollisionStats {
     pub dynamic_builds: u64,
     pub go_camera_piece_builds: u64,
     pub go_camera_piece_reuses: u64,
+    pub go_collision_pose_updates: u64,
     pub go_collision_parallel_pieces: u64,
     pub static_camera_builds: u64,
     pub go_creates: u64,
@@ -25,7 +33,7 @@ pub struct ClientCollisionStats {
     pub ground_publication: Duration,
 }
 pub(super) struct StaticBody {
-    pub geometry: BodyGeometry,
+    pub geometry: Arc<BodyGeometry>,
     pub ground: Arc<Vec<[Vec3; 3]>>,
     pub world: Arc<BodyWorld>,
     pub ground_query: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
@@ -34,6 +42,7 @@ pub(super) struct StaticBody {
 pub(super) struct DynamicBodies {
     pub revision: u64,
     pub ground: Arc<Vec<[Vec3; 3]>>,
+    pub positioned_ground: Arc<[PositionedGroundPiece]>,
     pub records: Vec<GoCollisionRecord>,
     /// One canonical GO per appended physical mesh, in its source-ID order.
     pub support_guids: Arc<[u64]>,
@@ -46,18 +55,38 @@ pub(super) struct GoCollisionKey {
     pub entity: NodeHandle,
     pub root: NodeHandle,
     pub model: String,
-    pub world: Affine3A,
+    pub shape_transform: Affine3A,
+    pub positioned: bool,
 }
 impl GoCollisionKey {
     pub fn order(&self) -> (u64, usize) {
         (self.guid, self.part)
     }
 }
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct GoCollisionPose {
+    pub rotation: Quat,
+    pub translation: Vec3,
+}
+impl GoCollisionPose {
+    fn body(self) -> BodyPose {
+        BodyPose {
+            translation: self.translation.to_array(),
+            rotation: self.rotation.to_array(),
+        }
+    }
+
+    pub(super) fn absolute(self, origin: Vec3) -> Affine3A {
+        Affine3A::from_rotation_translation(self.rotation, self.translation + origin)
+    }
+}
 #[derive(Clone)]
 pub(super) struct GoCollisionRecord {
     pub key: GoCollisionKey,
+    pub pose: Option<GoCollisionPose>,
     pub shape: Option<BodyShape>,
     pub ground: Arc<Vec<[Vec3; 3]>>,
+    pub ground_piece: Option<Arc<PreparedGroundPiece>>,
     pub camera: Arc<PreparedGoCameraPiece>,
     pub body_pin: Option<PreparedBodyShape>,
 }
@@ -105,7 +134,6 @@ impl ClientCollisionCache {
 /// The same ordered assembly is used by the synchronous fallback and the
 /// residency worker. Shape pins, body IDs and the Binned tree input stay equal.
 pub(super) struct PreparedBodyOverlay {
-    pub geometry: BodyGeometry,
     pub world: Arc<BodyWorld>,
     pub ground_query: Arc<menilla_assets::source_wmo_portal::SourceGroundQuery>,
     pub geometry_clone: Duration,
@@ -115,31 +143,34 @@ pub(super) struct PreparedBodyOverlay {
 pub(super) fn prepare_body_overlay(
     base: &StaticBody,
     dynamic: &mut DynamicBodies,
+    origin: Vec3,
 ) -> anyhow::Result<PreparedBodyOverlay> {
     let started = std::time::Instant::now();
-    let mut geometry = base.geometry.clone();
+    let first_mesh = base.geometry.meshes.len();
+    let mut meshes = Vec::new();
+    let mut poses = Vec::new();
     let mut support_guids = Vec::new();
     for record in &dynamic.records {
         if let Some(shape) = &record.shape {
-            geometry.meshes.push(menilla_movement::BodyMesh {
-                source_id: geometry.meshes.len() as u64,
+            meshes.push(menilla_movement::BodyMesh {
+                source_id: (first_mesh + meshes.len()) as u64,
                 audience: menilla_movement::BodyAudience::M2,
                 shape: shape.clone(),
             });
+            poses.push(record.pose.map(GoCollisionPose::body));
             support_guids.push(record.key.guid);
         }
     }
     dynamic.support_guids = support_guids.into();
     let geometry_clone = started.elapsed();
     let started = std::time::Instant::now();
-    let meshes = &geometry.meshes[base.geometry.meshes.len()..];
     let previous = dynamic
         .records
         .iter()
         .filter(|record| record.shape.is_some())
         .map(|record| record.body_pin.as_ref());
     let pins = PreparedBodyShape::for_meshes(meshes.iter().zip(previous))?;
-    let world = BodyWorld::with_prepared_appended(&base.world, meshes, &pins)?;
+    let world = BodyWorld::with_positioned_appended(&base.world, &meshes, &pins, &poses)?;
     for (record, pin) in dynamic
         .records
         .iter_mut()
@@ -150,11 +181,41 @@ pub(super) fn prepare_body_overlay(
     }
     let prepared_overlay = started.elapsed();
     let started = std::time::Instant::now();
-    let ground_query = menilla_assets::source_wmo_portal::SourceGroundQuery::with_body_overlay(
-        base.ground_query.clone(), &dynamic.ground,
-    );
+    let ground_query = if dynamic.records.iter().any(|record| record.pose.is_some()) {
+        dynamic.ground = Arc::default();
+        dynamic.positioned_ground = dynamic
+            .records
+            .iter_mut()
+            .map(|record| {
+                let transform = record
+                    .pose
+                    .map_or(Affine3A::IDENTITY, |pose| pose.absolute(origin));
+                let piece = record
+                    .ground_piece
+                    .get_or_insert_with(|| Arc::new(PreparedGroundPiece::new(&record.ground)));
+                (piece.clone(), transform)
+            })
+            .collect();
+        SourceGroundQuery::with_positioned_body_overlay(
+            base.ground_query.clone(),
+            dynamic.positioned_ground.iter().cloned(),
+        )
+    } else {
+        dynamic.positioned_ground = Arc::default();
+        dynamic.ground = Arc::new(
+            dynamic
+                .records
+                .iter()
+                .flat_map(|record| record.ground.iter().copied())
+                .collect(),
+        );
+        SourceGroundQuery::with_body_overlay(base.ground_query.clone(), &dynamic.ground)
+    };
     Ok(PreparedBodyOverlay {
-        geometry, world, ground_query, geometry_clone, prepared_overlay,
+        world,
+        ground_query,
+        geometry_clone,
+        prepared_overlay,
         ground_prepare: started.elapsed(),
     })
 }

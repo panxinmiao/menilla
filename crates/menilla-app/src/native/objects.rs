@@ -104,6 +104,12 @@ impl TransportFrameProfile {
                 "session/collision_go_piece_builds_delta",
                 after.go_camera_piece_builds.saturating_sub(before.go_camera_piece_builds),
             ),
+            (
+                "session/collision_go_piece_pose_updates_delta",
+                after
+                    .go_collision_pose_updates
+                    .saturating_sub(before.go_collision_pose_updates),
+            ),
         ] {
             profile.counter(name, count);
         }
@@ -139,7 +145,7 @@ fn refresh_motion_world_profiled(
     let before = profiling.then(|| (world.client_collision_stats(), parallel_body_shapes()));
     let revision = world.client_collision_revision();
     let started = timer();
-    let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
+    let geometry = world.client_motion_collision_source(engine)?;
     if let (Some(profile), Some(started), Some((before, shapes_before))) =
         (profile.as_deref_mut(), started, before)
     {

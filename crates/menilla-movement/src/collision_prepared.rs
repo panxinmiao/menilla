@@ -11,6 +11,12 @@ use std::{
 pub(super) struct PreparedBody {
     source: BodyMesh,
     pub shape: SharedShape,
+    digest: OnceLock<u64>,
+}
+impl PreparedBody {
+    pub(super) fn shape_digest(&self) -> u64 {
+        *self.digest.get_or_init(|| shape_digest(&self.source.shape))
+    }
 }
 pub(super) type Cache = HashMap<u64, Vec<Weak<PreparedBody>>>;
 
@@ -80,6 +86,7 @@ pub(super) fn build(mesh: &BodyMesh) -> Result<Arc<PreparedBody>, GeometryError>
     Ok(Arc::new(PreparedBody {
         source: mesh.clone(),
         shape,
+        digest: OnceLock::new(),
     }))
 }
 
@@ -97,7 +104,24 @@ pub(super) fn fingerprint(mesh: &BodyMesh) -> u64 {
     };
     word(mesh.source_id);
     word(mesh.audience as u64);
-    match &mesh.shape {
+    word(shape_digest(&mesh.shape));
+    hash
+}
+
+fn shape_digest(shape: &BodyShape) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    let mut word = |value: u64| {
+        for byte in value.to_le_bytes() {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    hash_shape(shape, &mut word);
+    hash
+}
+
+pub(super) fn hash_shape(shape: &BodyShape, word: &mut impl FnMut(u64)) {
+    match shape {
         BodyShape::Triangles(triangles) => {
             word(0);
             word(triangles.len() as u64);
@@ -113,7 +137,6 @@ pub(super) fn fingerprint(mesh: &BodyMesh) -> u64 {
             }
         }
     }
-    hash
 }
 
 #[cfg(test)]

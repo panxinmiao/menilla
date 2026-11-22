@@ -20,13 +20,25 @@ fn shared_ground_publications_keep_old_queries_and_reject_an_old_overlay_worker(
     let (_, first_publication) = rooms.rebuild_inputs();
     let stale = PreparedRoomRebuild::prepare(raw.clone(), first_publication.clone()).unwrap();
 
-    let next_overlay = Arc::new(vec![floor(4.)]);
-    let next_query = SourceGroundQuery::with_body_overlay(base_query.clone(), &next_overlay);
-    rooms.publish_prepared_body_overlay(base.clone(), next_overlay.clone(), next_query.clone());
+    let next_overlay: Arc<[_]> = [(
+        Arc::new(PreparedGroundPiece::new(&[floor(0.)])),
+        Affine3A::from_translation(Vec3::Y * 4.),
+    )]
+    .into();
+    let next_query = SourceGroundQuery::with_positioned_body_overlay(
+        base_query.clone(),
+        next_overlay.iter().cloned(),
+    );
+    rooms.publish_prepared_ground_overlay(
+        base.clone(),
+        Arc::default(),
+        next_overlay.clone(),
+        next_query.clone(),
+    );
     let (_, next_publication) = rooms.rebuild_inputs();
     assert!(Arc::ptr_eq(&first_publication.base, &next_publication.base));
     assert!(Arc::ptr_eq(&first_publication.overlay, &first_overlay));
-    assert!(Arc::ptr_eq(&next_publication.overlay, &next_overlay));
+    assert!(Arc::ptr_eq(&next_publication.positioned, &next_overlay));
     assert_eq!(first_publication.flatten(), [floor(0.), floor(2.)]);
     assert_eq!(next_publication.flatten(), [floor(0.), floor(4.)]);
     assert!(!rooms.publish_rebuild(stale));

@@ -17,7 +17,8 @@ use menilla_assets::{
     source_wmo_portal::{
         body::{BodyVisibilityFrame, UnitRoomClaim},
         visibility::{ExteriorGate, PieceLane, VisibilityFrame},
-        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, SourceGroundQuery,
+        Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, PreparedGroundPiece,
+        SourceGroundQuery,
     },
     source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
     surface_material::WowSurfaceMaterial,
@@ -374,18 +375,22 @@ struct TerrainPart {
     bound: Option<Aabb>,
 }
 
+pub(crate) type PositionedGroundPiece = (Arc<PreparedGroundPiece>, Affine3A);
+
 /// One immutable ground publication, with resident faces before its GO overlay.
 /// Workers retain this token so replacing either segment invalidates their result.
 #[derive(Default)]
 pub(crate) struct BodyHullPublication {
     base: Arc<Vec<[Vec3; 3]>>,
     overlay: Arc<Vec<[Vec3; 3]>>,
+    positioned: Arc<[PositionedGroundPiece]>,
 }
 impl BodyHullPublication {
     fn from_hulls(base: Arc<Vec<[Vec3; 3]>>) -> Self {
         Self {
             base,
             overlay: Arc::default(),
+            positioned: Arc::default(),
         }
     }
 
@@ -394,7 +399,20 @@ impl BodyHullPublication {
         let mut faces = Vec::with_capacity(self.base.len() + self.overlay.len());
         faces.extend_from_slice(&self.base);
         faces.extend_from_slice(&self.overlay);
+        faces.extend(
+            self.positioned
+                .iter()
+                .flat_map(|(piece, pose)| piece.transformed_faces(*pose)),
+        );
         faces
+    }
+    fn ground_query(&self, raw: Arc<RegionEnvironment>) -> Arc<SourceGroundQuery> {
+        if self.positioned.is_empty() {
+            Arc::new(SourceGroundQuery::with_body_hulls(raw, &self.flatten()))
+        } else {
+            let base = Arc::new(SourceGroundQuery::with_body_hulls(raw, &self.base));
+            SourceGroundQuery::with_positioned_body_overlay(base, self.positioned.iter().cloned())
+        }
     }
 }
 
@@ -502,10 +520,7 @@ impl PreparedRoomRebuild {
         body_hulls: Arc<BodyHullPublication>,
     ) -> Result<Self> {
         let prepared = PreparedEnvironment::new(raw.clone())?;
-        let ground = Arc::new(SourceGroundQuery::with_body_hulls(
-            raw.clone(),
-            &body_hulls.flatten(),
-        ));
+        let ground = body_hulls.ground_query(raw.clone());
         let lights = source_world_lights::region_wmo_lights(&raw)?;
         Ok(Self {
             raw,
@@ -603,13 +618,28 @@ impl WorldRooms {
     }
     /// Publish a query built from these exact shared resident/GO segments.
     /// No resident faces are copied on an ordinary dynamic-body publication.
+    #[cfg(test)]
     pub(crate) fn publish_prepared_body_overlay(
         &mut self,
         base: Arc<Vec<[Vec3; 3]>>,
         overlay: Arc<Vec<[Vec3; 3]>>,
         ground: Arc<SourceGroundQuery>,
     ) {
-        self.body_hulls = Arc::new(BodyHullPublication { base, overlay });
+        self.publish_prepared_ground_overlay(base, overlay, Arc::default(), ground);
+    }
+
+    pub(crate) fn publish_prepared_ground_overlay(
+        &mut self,
+        base: Arc<Vec<[Vec3; 3]>>,
+        overlay: Arc<Vec<[Vec3; 3]>>,
+        positioned: Arc<[PositionedGroundPiece]>,
+        ground: Arc<SourceGroundQuery>,
+    ) {
+        self.body_hulls = Arc::new(BodyHullPublication {
+            base,
+            overlay,
+            positioned,
+        });
         *self.ground.write() = Some(ground);
     }
     #[allow(dead_code)] // Explicit constructor for hosts that do not use Default.
@@ -889,10 +919,7 @@ impl WorldRooms {
         for id in std::mem::take(&mut self.forgotten) {
             fresh.reset_liquid_visits(id);
         }
-        *self.ground.write() = Some(Arc::new(SourceGroundQuery::with_body_hulls(
-            raw,
-            &self.body_hulls.flatten(),
-        )));
+        *self.ground.write() = Some(self.body_hulls.ground_query(raw));
         self.prepared = Some(fresh);
         self.wmo_lights = source_world_lights::region_wmo_lights(self.source())?;
         self.generation = self.generation.wrapping_add(1);

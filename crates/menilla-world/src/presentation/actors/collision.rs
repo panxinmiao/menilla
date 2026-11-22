@@ -2,14 +2,17 @@
 use crate::WorldView;
 use anyhow::{ensure, Context, Result};
 use menilla_assets::source_wmo_portal::SourceGroundQuery;
-use menilla_movement::{BodyGeometry, BodyShape};
+use menilla_movement::{BodyAudience, BodyGeometry, BodyMesh, BodyShape};
 use myth::prelude::*;
 use std::sync::Arc;
 #[path = "collision_cache.rs"]
 mod cache;
 pub(crate) use cache::ClientCollisionCache;
 pub use cache::ClientCollisionStats;
-use cache::{DynamicBodies, GoCollisionKey, GoCollisionRecord, StaticBody, prepare_body_overlay};
+use cache::{
+    prepare_body_overlay, DynamicBodies, GoCollisionKey, GoCollisionPose, GoCollisionRecord,
+    StaticBody,
+};
 #[cfg(not(target_arch = "wasm32"))]
 #[path = "collision_prepare.rs"]
 mod prepare;
@@ -130,13 +133,15 @@ impl WorldView {
             cache.dynamic.revision == self.collision_revision,
             "GO collision overlay is stale"
         );
-        let world = crate::runtime::camera::collision::CollisionWorld::with_prepared_dynamic(
+        let world = crate::runtime::camera::collision::CollisionWorld::with_positioned_dynamic(
             base,
-            cache
-                .dynamic
-                .records
-                .iter()
-                .map(|record| record.camera.clone()),
+            cache.dynamic.records.iter().map(|record| {
+                let (rotation, translation) =
+                    record.pose.map_or((Quat::IDENTITY, Vec3::ZERO), |pose| {
+                        (pose.rotation, pose.translation)
+                    });
+                (record.camera.clone(), rotation, translation)
+            }),
         );
         drop(cache);
         self.client_collision_parts
@@ -214,10 +219,56 @@ impl WorldView {
     /// Current ADT/WMO walking faces and physical hulls, preserving source mesh
     /// order/IDs. GO changes rebuild only their overlay and cheap publication.
     pub fn client_collision_geometry(&mut self, engine: &Engine) -> Result<BodyGeometry> {
-        if let Some((revision, geometry)) = self.client_collision_cache.take() {
-            if revision == self.collision_revision {
-                return Ok(geometry);
-            }
+        self.prepare_client_collision(engine)?;
+        let cache = self.client_collision_parts.borrow();
+        let mut geometry = (*cache.body.as_ref().unwrap().geometry).clone();
+        for record in &cache.dynamic.records {
+            let Some(shape) = &record.shape else { continue };
+            let shape = if let Some(pose) = record.pose {
+                let world = pose.absolute(Vec3::ZERO);
+                let place =
+                    |point: [f32; 3]| world.transform_point3(Vec3::from_array(point)).to_array();
+                match shape {
+                    BodyShape::Triangles(faces) => BodyShape::Triangles(
+                        faces
+                            .iter()
+                            .map(|face| face.map(place))
+                            .collect::<Vec<_>>()
+                            .into(),
+                    ),
+                    BodyShape::ConvexHull(points) => BodyShape::ConvexHull(
+                        points.iter().copied().map(place).collect::<Vec<_>>().into(),
+                    ),
+                }
+            } else {
+                shape.clone()
+            };
+            geometry.meshes.push(BodyMesh {
+                source_id: geometry.meshes.len() as u64,
+                audience: BodyAudience::M2,
+                shape,
+            });
+        }
+        Ok(geometry)
+    }
+
+    /// Publish complete body and ground queries, then share the static source
+    /// data used for origin, residency and liquid lookups by the motion owner.
+    pub fn client_motion_collision_source(&mut self, engine: &Engine) -> Result<Arc<BodyGeometry>> {
+        self.prepare_client_collision(engine)?;
+        Ok(self
+            .client_collision_parts
+            .borrow()
+            .body
+            .as_ref()
+            .unwrap()
+            .geometry
+            .clone())
+    }
+
+    fn prepare_client_collision(&mut self, engine: &Engine) -> Result<()> {
+        if self.collision_ready_revision == Some(self.collision_revision) {
+            return Ok(());
         }
         let mut cache = self.client_collision_parts.take();
         cache.seat_epoch(self.client_static_collision_revision);
@@ -251,7 +302,7 @@ impl WorldView {
                 &ground,
             );
             cache.body = Some(StaticBody {
-                geometry,
+                geometry: Arc::new(geometry),
                 ground: ground.into(),
                 world,
                 ground_query,
@@ -277,7 +328,7 @@ impl WorldView {
             let mut changed = Vec::new();
             // The body precedes its solid MODD occurrences in the same GO.
             // Generations, source model and actual affine still govern reuse.
-            for (key, path) in sources {
+            for (key, path, pose) in sources {
                 while previous.peek().is_some_and(|record| record.key.order() < key.order()) {
                     previous.next();
                 }
@@ -289,7 +340,9 @@ impl WorldView {
                 } else {
                     None
                 };
-                if let Some(record) = old.filter(|record| record.key == key) {
+                if let Some(mut record) = old.filter(|record| record.key == key) {
+                    cache.stats.go_collision_pose_updates += u64::from(record.pose != pose);
+                    record.pose = pose;
                     cache.stats.go_camera_piece_reuses += 1;
                     records.push(Some(record));
                     continue;
@@ -299,7 +352,7 @@ impl WorldView {
                 let path_key = path.to_ascii_lowercase();
                 let loaded = self.ensure_client_collision_mesh(&path, &path_key);
                 let failed = loaded.is_err();
-                changed.push(loaded.map(|()| (key, path, path_key)));
+                changed.push(loaded.map(|()| (key, path, path_key, pose)));
                 records.push(None);
                 if failed {
                     break;
@@ -308,7 +361,7 @@ impl WorldView {
             let inputs: Vec<_> = changed
                 .into_iter()
                 .map(|source| {
-                    let (key, path, path_key) = source?;
+                    let (key, path, path_key, pose) = source?;
                     let physical = self
                         .collision_models
                         .get(&path_key)
@@ -323,13 +376,19 @@ impl WorldView {
                     } else {
                         physical
                     };
-                    Ok(GoCollisionInput { key, path, physical, camera, wmo })
+                    Ok(GoCollisionInput {
+                        key,
+                        path,
+                        physical,
+                        camera,
+                        wmo,
+                        pose,
+                    })
                 })
                 .collect();
             let (built, parallel_pieces) = prepare_go_collision_pieces(inputs, self.origin);
             cache.stats.go_collision_parallel_pieces += parallel_pieces as u64;
             let mut built = built.into_iter();
-            let mut ground = Vec::new();
             for record in records {
                 let record = match record {
                     Some(record) => record,
@@ -339,31 +398,34 @@ impl WorldView {
                         record
                     }
                 };
-                ground.extend_from_slice(&record.ground);
                 dynamic.records.push(record);
             }
-            dynamic.ground = Arc::new(ground);
             cache.dynamic = dynamic;
             cache.stats.dynamic_builds += 1;
             cache.stats.dynamic_prepare = started.elapsed();
         }
         let base = cache.body.as_ref().unwrap();
-        let overlay = prepare_body_overlay(base, &mut cache.dynamic)?;
+        let overlay = prepare_body_overlay(base, &mut cache.dynamic, self.origin)?;
         cache.stats.geometry_clone = overlay.geometry_clone;
         cache.stats.prepared_overlay = overlay.prepared_overlay;
         let started = std::time::Instant::now();
-        self.rooms.publish_prepared_body_overlay(
-            base.ground.clone(), cache.dynamic.ground.clone(), overlay.ground_query,
+        self.rooms.publish_prepared_ground_overlay(
+            base.ground.clone(),
+            cache.dynamic.ground.clone(),
+            cache.dynamic.positioned_ground.clone(),
+            overlay.ground_query,
         );
         cache.stats.ground_publication = overlay.ground_prepare + started.elapsed();
         cache.prepared = Some(overlay.world);
-        let geometry = overlay.geometry;
         self.collision_ready_revision = Some(self.collision_revision);
         self.client_collision_parts.replace(cache);
-        Ok(geometry)
+        Ok(())
     }
 
-    fn client_go_collision_sources(&self, scene: &Scene) -> Vec<(GoCollisionKey, String)> {
+    fn client_go_collision_sources(
+        &self,
+        scene: &Scene,
+    ) -> Vec<(GoCollisionKey, String, Option<GoCollisionPose>)> {
         let mut sources = Vec::new();
         for (&guid, actor) in &self.client_actors.actors {
             if actor.kind != benilla_protocol::EntityKind::GameObject {
@@ -372,28 +434,46 @@ impl WorldView {
             let (Some(root), Some(model)) = (actor.root, actor.model_key.as_ref()) else {
                 continue;
             };
-            let (Some(world), Some(entry)) = (node_world(scene, root), self.models.get(model)) else {
+            let Some(entry) = self.models.get(model) else {
                 continue;
             };
-            sources.push((
-                GoCollisionKey { guid, part: 0, entity: actor.entity, root, model: model.clone(), world },
-                entry.model.path.clone(),
-            ));
+            let anchor = actor.transport_rotation.and_then(|_| {
+                let node = scene.node(actor.entity)?;
+                let transform = &node.transform;
+                (node.parent().is_none() && transform.rotation.is_normalized()).then_some((
+                    GoCollisionPose {
+                        rotation: transform.rotation,
+                        translation: transform.position,
+                    },
+                    Affine3A::from_scale(transform.scale),
+                ))
+            });
+            let source = |part, root, model: String, path| {
+                let (shape_transform, pose) = match anchor.and_then(|(pose, scale)| {
+                    node_transform(scene, root, Some(actor.entity))
+                        .map(|relative| (scale * relative, Some(pose)))
+                }) {
+                    Some(positioned) => positioned,
+                    None => (node_world(scene, root)?, None),
+                };
+                Some((
+                    GoCollisionKey {
+                        guid,
+                        part,
+                        entity: actor.entity,
+                        root,
+                        model,
+                        shape_transform,
+                        positioned: pose.is_some(),
+                    },
+                    path,
+                    pose,
+                ))
+            };
+            sources.extend(source(0, root, model.clone(), entry.model.path.clone()));
             if let Some(carrier) = self.client_actors.carriers.get(&root) {
                 for (index, prop, key, path) in carrier.hulls() {
-                    if let Some(world) = node_world(scene, prop) {
-                        sources.push((
-                            GoCollisionKey {
-                                guid,
-                                part: index + 1,
-                                entity: actor.entity,
-                                root: prop,
-                                model: key.to_owned(),
-                                world,
-                            },
-                            path.to_owned(),
-                        ));
-                    }
+                    sources.extend(source(index + 1, prop, key.to_owned(), path.to_owned()));
                 }
             }
         }
@@ -471,28 +551,38 @@ struct GoCollisionInput<'a> {
     physical: &'a benilla_formats::CollisionMesh,
     camera: &'a benilla_formats::CollisionMesh,
     wmo: bool,
+    pose: Option<GoCollisionPose>,
 }
 
 impl GoCollisionInput<'_> {
     fn prepare(self, origin: Vec3) -> Result<GoCollisionRecord> {
+        // Keep the authored scale and children in the collider geometry. Only
+        // the carrier's rigid transform travels with the published pose.
+        let origin = if self.pose.is_some() {
+            Vec3::ZERO
+        } else {
+            origin
+        };
         let mut ground = Vec::new();
         let shape = physical_shape(
             self.physical,
-            self.key.world,
+            self.key.shape_transform,
             origin,
             self.wmo || self.key.part != 0,
             &self.path,
             &mut ground,
         )?;
         let mut camera = Vec::new();
-        append_triangles(self.camera, self.key.world, &mut camera);
+        append_triangles(self.camera, self.key.shape_transform, &mut camera);
         let body = ground
             .iter()
             .map(|triangle| triangle.map(|p| p - origin))
             .collect();
         Ok(GoCollisionRecord {
             key: self.key,
+            pose: self.pose,
             shape,
+            ground_piece: None,
             ground: Arc::new(ground),
             body_pin: None,
             camera: Arc::new(
@@ -564,18 +654,22 @@ fn physical_shape(
 }
 
 fn node_world(scene: &Scene, node: NodeHandle) -> Option<Affine3A> {
+    node_transform(scene, node, None)
+}
+
+fn node_transform(scene: &Scene, node: NodeHandle, parent: Option<NodeHandle>) -> Option<Affine3A> {
     let mut chain = Vec::new();
     let mut current = Some(node);
     for _ in 0..128 {
-        let Some(node) = current else {
+        if current == parent {
             return Some(
                 chain
                     .into_iter()
                     .rev()
                     .fold(Affine3A::IDENTITY, |world, local| world * local),
             );
-        };
-        let value = scene.node(node)?;
+        }
+        let value = scene.node(current?)?;
         chain.push(Affine3A::from_scale_rotation_translation(
             value.transform.scale,
             value.transform.rotation,
