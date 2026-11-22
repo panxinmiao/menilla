@@ -1120,6 +1120,15 @@ impl NativeSession {
         });
         if !reloading {
             let font = combat_text_input::source_font(&ui.script);
+            // Resolve the login-bound face after AddOn loading, before the first
+            // combat string needs to read the file and register it with the atlas.
+            #[cfg(not(test))]
+            let prewarm = true;
+            #[cfg(test)]
+            let prewarm = std::env::var_os("MENILLA_TEST_COLD_DAMAGE_FONT").is_none();
+            if let Some(path) = font.as_deref().filter(|_| prewarm) {
+                ui.font_atlas.lock().face_for(Some(path));
+            }
             self.shared
                 .borrow_mut()
                 .combat_presentation
