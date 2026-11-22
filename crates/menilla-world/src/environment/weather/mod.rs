@@ -129,7 +129,18 @@ pub struct WeatherFrame<'a> {
     pub ground: &'a dyn Fn(Vec3, f32) -> Option<f32>,
 }
 
-pub struct Precipitation {
+#[derive(Clone, Copy)]
+pub(crate) struct PrecipitationInput {
+    pub now: f64,
+    pub delta_seconds: f32,
+    pub eye: Vec3,
+    pub wind_position: Vec3,
+    pub wind_facing: Vec3,
+    pub wind_planar_speed: f32,
+    pub indoors: bool,
+}
+
+pub(crate) struct PrecipitationSimulation {
     rain: Pool,
     snow: Pool,
     mist: Mist,
@@ -137,6 +148,23 @@ pub struct Precipitation {
     wind: WeatherWind,
     rng: u32,
     last_cut: u32,
+}
+impl Default for PrecipitationSimulation {
+    fn default() -> Self {
+        Self {
+            rain: Pool::default(),
+            snow: Pool::default(),
+            mist: Mist::default(),
+            heights: HeightCache::default(),
+            wind: WeatherWind::default(),
+            rng: 0x9E37_79B9,
+            last_cut: 0,
+        }
+    }
+}
+
+pub struct Precipitation {
+    pub(crate) simulation: PrecipitationSimulation,
     pub pass: WowEffectPass,
     /// Source snowpoint vertices remain camera-relative through projection.
     pub snow_pass: WowEffectPass,
@@ -157,13 +185,7 @@ impl Precipitation {
         data: &menilla_assets::environment::atmosphere_assets::WeatherAssets,
     ) -> Self {
         Self {
-            rain: Pool::default(),
-            snow: Pool::default(),
-            mist: Mist::default(),
-            heights: HeightCache::default(),
-            wind: WeatherWind::default(),
-            rng: 0x9E37_79B9,
-            last_cut: 0,
+            simulation: PrecipitationSimulation::default(),
             pass: WowEffectPass::new(data.textures.clone()),
             snow_pass: WowEffectPass::new(data.textures.clone()),
             mist_pass: WowEffectPass::new(data.textures.clone()),
@@ -179,74 +201,43 @@ impl Precipitation {
     }
 
     pub fn sync(&mut self, weather: &WeatherState, f: WeatherFrame<'_>) {
+        self.simulation.advance(
+            weather,
+            PrecipitationInput {
+                now: f.now,
+                delta_seconds: f.delta_seconds,
+                eye: f.eye,
+                wind_position: f.wind_position,
+                wind_facing: f.wind_facing,
+                wind_planar_speed: f.wind_planar_speed,
+                indoors: f.indoors,
+            },
+            f.ground,
+        );
+        self.publish(f);
+    }
+
+    pub(crate) fn publish(&mut self, f: WeatherFrame<'_>) {
         let mut main = FxFrame::default();
         let mut snow_frame = FxFrame::default();
         let mut mist_frame = FxFrame::default();
-        // Preserved source benilla behavior: this whole effect freezes indoors.
-        if !f.indoors && f.delta_seconds > 0. {
-            self.wind.update(
-                f.wind_position,
-                f.wind_facing,
-                f.wind_planar_speed,
-                f.delta_seconds,
-            );
-            if weather.cut_seq != self.last_cut {
-                self.last_cut = weather.cut_seq;
-                self.rain.cut(f.now as f32);
-                self.snow.cut(f.now as f32);
-                self.mist.cut();
-            }
-            run_kind(
-                &mut self.rain,
-                WeatherKind::Rain,
-                weather,
-                &self.wind,
-                &mut self.heights,
-                f.ground,
-                &mut self.rng,
-                f.now as f32,
-                f.delta_seconds,
-                f.eye,
-            );
-            run_kind(
-                &mut self.snow,
-                WeatherKind::Snow,
-                weather,
-                &self.wind,
-                &mut self.heights,
-                f.ground,
-                &mut self.rng,
-                f.now as f32,
-                f.delta_seconds,
-                f.eye,
-            );
-            run_mist(
-                &mut self.mist,
-                weather,
-                &self.wind,
-                &mut self.heights,
-                f.ground,
-                &mut self.rng,
-                f.delta_seconds,
-                f.eye,
-            );
-        }
+        let simulation = &self.simulation;
         if !f.indoors {
             let mut vertices = vec![];
-            push_streaks(&mut vertices, &self.rain.drops, self.wind.tilt, f.eye);
+            push_streaks(&mut vertices, &simulation.rain.drops, simulation.wind.tilt, f.eye);
             if self.available[0] {
                 append(&mut main, vertices, 0, FxBlend::Mod2x, true, false);
             }
             let mut vertices = vec![];
-            push_patters(&mut vertices, &self.rain.patters, f.right, f.up);
+            push_patters(&mut vertices, &simulation.rain.patters, f.right, f.up);
             if self.available[1] {
                 append(&mut main, vertices, 1, FxBlend::Mod2x, true, false);
             }
             let mut vertices = vec![];
             push_flakes(
                 &mut vertices,
-                &self.snow.drops,
-                &self.snow.patters,
+                &simulation.snow.drops,
+                &simulation.snow.patters,
                 &FlakeView {
                     eye: f.eye,
                     forward: f.forward,
@@ -261,7 +252,7 @@ impl Precipitation {
             let mut vertices = vec![];
             push_mist(
                 &mut vertices,
-                &self.mist,
+                &simulation.mist,
                 f.right,
                 f.up,
                 f.eye,
@@ -283,7 +274,78 @@ impl Precipitation {
         self.mist_pass.set_frame(mist_frame, f.view_projection);
     }
     pub fn stats(&self) -> serde_json::Value {
-        serde_json::json!({"rain":self.rain.drops.len(),"rain_pending":self.rain.pending_len(),"rain_ground":self.rain.patters.len(),"snow":self.snow.drops.len(),"snow_pending":self.snow.pending_len(),"mist":self.mist.len(),"missing":self.missing})
+        let simulation = &self.simulation;
+        serde_json::json!({"rain":simulation.rain.drops.len(),"rain_pending":simulation.rain.pending_len(),"rain_ground":simulation.rain.patters.len(),"snow":simulation.snow.drops.len(),"snow_pending":simulation.snow.pending_len(),"mist":simulation.mist.len(),"missing":self.missing})
+    }
+}
+
+impl PrecipitationSimulation {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn has_active_work(&self, weather: &WeatherState, input: PrecipitationInput) -> bool {
+        !input.indoors
+            && input.delta_seconds > 0.
+            && (weather.effect_density > 0.
+                || [&self.rain, &self.snow].into_iter().any(|pool| {
+                    !pool.drops.is_empty() || !pool.patters.is_empty() || pool.pending_len() > 0
+                })
+                || self.mist.len() != 0)
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        weather: &WeatherState,
+        f: PrecipitationInput,
+        ground: &dyn Fn(Vec3, f32) -> Option<f32>,
+    ) {
+        // Preserved source benilla behavior: this whole effect freezes indoors.
+        if !f.indoors && f.delta_seconds > 0. {
+            self.wind.update(
+                f.wind_position,
+                f.wind_facing,
+                f.wind_planar_speed,
+                f.delta_seconds,
+            );
+            if weather.cut_seq != self.last_cut {
+                self.last_cut = weather.cut_seq;
+                self.rain.cut(f.now as f32);
+                self.snow.cut(f.now as f32);
+                self.mist.cut();
+            }
+            run_kind(
+                &mut self.rain,
+                WeatherKind::Rain,
+                weather,
+                &self.wind,
+                &mut self.heights,
+                ground,
+                &mut self.rng,
+                f.now as f32,
+                f.delta_seconds,
+                f.eye,
+            );
+            run_kind(
+                &mut self.snow,
+                WeatherKind::Snow,
+                weather,
+                &self.wind,
+                &mut self.heights,
+                ground,
+                &mut self.rng,
+                f.now as f32,
+                f.delta_seconds,
+                f.eye,
+            );
+            run_mist(
+                &mut self.mist,
+                weather,
+                &self.wind,
+                &mut self.heights,
+                ground,
+                &mut self.rng,
+                f.delta_seconds,
+                f.eye,
+            );
+        }
     }
 }
 

@@ -36,7 +36,10 @@ use interior::WorldRooms;
 use menilla_assets::{
     LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
     material_animation::ModelAnimationKind,
-    model_lighting::{LightingSampleInput, ModelLightHeader, WmoCrossfade, sample_model_lighting},
+    model_lighting::{
+        LightingSampleInput, ModelLightHeader, ResolvedModelLighting, WmoCrossfade,
+        sample_model_lighting,
+    },
     myth_to_wow,
     source_light_gpu::SourceLightPublisher,
     wow_to_myth,
@@ -1101,27 +1104,14 @@ impl WorldView {
         );
         self.last_light = Some(light);
         self.update_phase_times[1] = phase.elapsed();
-        let phase = Instant::now();
-        if let Some(scene) = engine.scene_manager.active_scene_mut() {
-            self.rooms
-                .publish_models(scene, self.origin, dt, &mut self.lights, &light)?;
-        }
-        self.update_phase_times[2] = phase.elapsed();
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-        let actor_lod_started = Instant::now();
-        self.update_client_actor_lod(engine, dt)?;
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-        {
-            self.diagnostic_update_phase_times[2] = actor_lod_started.elapsed();
-        }
-        let phase = Instant::now();
-        self.effects.set_room_policies(&self.rooms);
-        self.lights.publish_frame(
-            &ModelLightHeader::pack(&light, true),
-            self.camera.position + self.origin,
-            self.rooms.point_lights(),
-        )?;
-        self.update_phase_times[3] = phase.elapsed();
+        #[cfg(not(target_arch = "wasm32"))]
+        let precipitation_simulated =
+            self.publish_lighting_with_precipitation(engine, absolute, &verdict, dt, &light)?;
+        #[cfg(target_arch = "wasm32")]
+        let precipitation_simulated = {
+            self.publish_models_and_lights(engine, dt, &light)?;
+            false
+        };
         let phase = Instant::now();
         // Native skybox, liquid and FFX read source Time<Virtual>; weather's
         // state reads Time<Real>. The standalone viewer keeps its free environment.
@@ -1135,7 +1125,7 @@ impl WorldView {
                 .rooms
                 .ground_query()
                 .context("source ground unavailable")?;
-            atmosphere.sync_world_time(
+            atmosphere.sync_world_time_with_precipitation(
                 engine,
                 self.rooms
                     .prepared()
@@ -1151,6 +1141,7 @@ impl WorldView {
                 &light,
                 self.wmo_fog.t(),
                 &ground,
+                precipitation_simulated,
             )?;
         }
         self.update_phase_times[4] = phase.elapsed();
@@ -1159,6 +1150,72 @@ impl WorldView {
             scene.set_background_color(color[0], color[1], color[2]);
         }
         self.consumed_world_time = Some(time);
+        Ok(())
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn publish_lighting_with_precipitation(
+        &mut self,
+        engine: &mut Engine,
+        absolute_eye: Vec3,
+        verdict: &menilla_assets::source_wmo_portal::CameraVerdict,
+        dt: f32,
+        light: &ResolvedModelLighting,
+    ) -> Result<bool> {
+        let work = if self.client_mode && self.client_external_clock {
+            self.rooms.ground_query().and_then(|ground| {
+                self.atmosphere
+                    .as_mut()?
+                    .take_active_precipitation(self.origin, absolute_eye, verdict, self.wall_seconds, dt)
+                    .map(|(simulation, weather, input)| (ground, simulation, weather, input))
+            })
+        } else {
+            None
+        };
+        let Some((ground, mut simulation, weather, input)) = work else {
+            self.publish_models_and_lights(engine, dt, light)?;
+            return Ok(false);
+        };
+        // Room/actor/light publication does not replace the camera or source
+        // ground captured above. The worker touches only precipitation state.
+        let published = rayon::in_place_scope(|scope| {
+            scope.spawn(|_| {
+                simulation.advance(&weather, input, &|point, drop| ground.cast_down(point, drop));
+            });
+            self.publish_models_and_lights(engine, dt, light)
+        });
+        self.atmosphere.as_mut().unwrap().restore_precipitation(simulation);
+        published?;
+        Ok(true)
+    }
+
+    fn publish_models_and_lights(
+        &mut self,
+        engine: &mut Engine,
+        dt: f32,
+        light: &ResolvedModelLighting,
+    ) -> Result<()> {
+        let phase = Instant::now();
+        if let Some(scene) = engine.scene_manager.active_scene_mut() {
+            self.rooms
+                .publish_models(scene, self.origin, dt, &mut self.lights, light)?;
+        }
+        self.update_phase_times[2] = phase.elapsed();
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        let actor_lod_started = Instant::now();
+        self.update_client_actor_lod(engine, dt)?;
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        {
+            self.diagnostic_update_phase_times[2] = actor_lod_started.elapsed();
+        }
+        let phase = Instant::now();
+        self.effects.set_room_policies(&self.rooms);
+        self.lights.publish_frame(
+            &ModelLightHeader::pack(light, true),
+            self.camera.position + self.origin,
+            self.rooms.point_lights(),
+        )?;
+        self.update_phase_times[3] = phase.elapsed();
         Ok(())
     }
 

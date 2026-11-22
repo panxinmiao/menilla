@@ -11,7 +11,7 @@ use super::{
         reticle::{ReticleDraw, RETICLE_RUNG},
         water_foam::{FOAM_RUNG, WaterFoamDraw},
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
-        weather::{Precipitation, WeatherFrame, WeatherTimeline},
+        weather::{Precipitation, PrecipitationInput, WeatherFrame, WeatherTimeline},
     },
 };
 use crate::{
@@ -21,6 +21,8 @@ use crate::{
         source_target_ring::RING_RUNG,
     },
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::environment::weather::{PrecipitationSimulation, WeatherState};
 use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
@@ -539,6 +541,52 @@ impl Atmosphere {
         )
     }
 
+    fn precipitation_input(
+        &self,
+        origin: Vec3,
+        eye: Vec3,
+        verdict: &CameraVerdict,
+        now: f64,
+        delta_seconds: f32,
+    ) -> PrecipitationInput {
+        let wind = self.wind.unwrap_or(AtmosphereWind {
+            position: origin,
+            facing: Vec3::NEG_Z,
+            planar_speed: 0.,
+        });
+        PrecipitationInput {
+            now,
+            delta_seconds,
+            eye,
+            wind_position: wind.position,
+            wind_facing: wind.facing,
+            wind_planar_speed: wind.planar_speed,
+            indoors: verdict.claim.is_some_and(|c| !c.exterior_visible),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_active_precipitation(
+        &mut self,
+        origin: Vec3,
+        eye: Vec3,
+        verdict: &CameraVerdict,
+        now: f64,
+        delta_seconds: f32,
+    ) -> Option<(PrecipitationSimulation, WeatherState, PrecipitationInput)> {
+        let input = self.precipitation_input(origin, eye, verdict, now, delta_seconds);
+        let weather = self.weather.state;
+        let simulation = &mut self.precipitation.simulation;
+        simulation.has_active_work(&weather, input).then(|| {
+            (std::mem::take(simulation), weather, input)
+        })
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn restore_precipitation(&mut self, simulation: PrecipitationSimulation) {
+        self.precipitation.simulation = simulation;
+    }
+
     /// Publish the same session time sample used by model lighting. `now` is
     /// weather's real clock; skybox, liquid and FFX use `animation_seconds`,
     /// the native source Time<Virtual> elapsed sample, without advancing it.
@@ -559,6 +607,30 @@ impl Atmosphere {
         wmo_weight: f32,
         ground: &SourceGroundQuery,
     ) -> Result<()> {
+        self.sync_world_time_with_precipitation(
+            engine, env, verdict, catalog, map, time, now, animation_seconds, dt, origin,
+            light, wmo_weight, ground, false,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn sync_world_time_with_precipitation(
+        &mut self,
+        engine: &mut Engine,
+        env: &PreparedEnvironment,
+        verdict: &CameraVerdict,
+        catalog: &LightCatalog,
+        map: u32,
+        time: WorldTime,
+        now: f64,
+        animation_seconds: f64,
+        dt: f32,
+        origin: Vec3,
+        light: &ResolvedModelLighting,
+        wmo_weight: f32,
+        ground: &SourceGroundQuery,
+        precipitation_simulated: bool,
+    ) -> Result<()> {
         ffx::configure_source_view(engine);
         let scene = engine
             .scene_manager
@@ -578,6 +650,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
+            precipitation_simulated,
         )
     }
 
@@ -640,6 +713,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
+            false,
         )
     }
 
@@ -659,6 +733,7 @@ impl Atmosphere {
         light: &ResolvedModelLighting,
         wmo_weight: f32,
         ground: &SourceGroundQuery,
+        precipitation_simulated: bool,
     ) -> Result<()> {
         ffx::configure_source_scene(scene);
         let (transform, camera) = scene
@@ -722,33 +797,31 @@ impl Atmosphere {
         );
         self.liquid
             .sync(scene, animation_seconds as f32, Some((verdict, abs_vp)));
-        let wind = self.wind.unwrap_or(AtmosphereWind {
-            position: origin,
-            facing: Vec3::NEG_Z,
-            planar_speed: 0.,
-        });
+        let input = self.precipitation_input(origin, eye + origin, verdict, now, dt);
         let ground_ray = |p: Vec3, max_drop: f32| ground.cast_down(p, max_drop);
-        self.precipitation.sync(
-            &self.weather.state,
-            WeatherFrame {
-                now,
-                delta_seconds: dt,
-                eye: eye + origin,
-                forward,
-                right,
-                up,
-                fov_y,
-                wind_position: wind.position,
-                wind_facing: wind.facing,
-                wind_planar_speed: wind.planar_speed,
-                indoors: verdict.claim.is_some_and(|c| !c.exterior_visible),
-                fog_color: Vec3::from_array(light.scene_fog.color),
-                light: &header,
-                view_projection: abs_vp.to_cols_array_2d(),
-                relative_view_projection: relative_vp.to_cols_array_2d(),
-                ground: &ground_ray,
-            },
-        );
+        let frame = WeatherFrame {
+            now: input.now,
+            delta_seconds: input.delta_seconds,
+            eye: input.eye,
+            forward,
+            right,
+            up,
+            fov_y,
+            wind_position: input.wind_position,
+            wind_facing: input.wind_facing,
+            wind_planar_speed: input.wind_planar_speed,
+            indoors: input.indoors,
+            fog_color: Vec3::from_array(light.scene_fog.color),
+            light: &header,
+            view_projection: abs_vp.to_cols_array_2d(),
+            relative_view_projection: relative_vp.to_cols_array_2d(),
+            ground: &ground_ray,
+        };
+        if precipitation_simulated {
+            self.precipitation.publish(frame);
+        } else {
+            self.precipitation.sync(&self.weather.state, frame);
+        }
         self.drift.sync(DriftFrame {
             submersion: verdict.liquid.submersion,
             particulates: self.config.particulates,
