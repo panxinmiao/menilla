@@ -866,6 +866,8 @@ mod stable;
 mod world_map;
 #[path = "missile_log.rs"]
 mod missile_log;
+#[path = "ground_reticle.rs"]
+mod ground_reticle;
 #[path = "weather.rs"]
 mod weather;
 #[path = "exploration_sound.rs"]

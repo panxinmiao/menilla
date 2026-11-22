@@ -60,6 +60,28 @@ fn mesh(triangles: Vec<[Vec3; 3]>) -> anyhow::Result<Option<TriMesh>> {
     })?))
 }
 impl CollisionWorld {
+    /// Reuse the resident ADT/WMO receiver BVH. Separate camera, water and body
+    /// doodad hulls do not belong to the pinned GroundDecalSurface audience.
+    pub(crate) fn visit_decal_receivers(
+        &self,
+        min: Vec3,
+        max: Vec3,
+        visit: &mut impl FnMut([Vec3; 3]),
+    ) {
+        if let Some(base) = &self.base {
+            base.visit_decal_receivers(min, max, visit);
+        }
+        if let Some(body) = &self.body {
+            let bounds = Aabb::new(p(min), p(max));
+            let mut ids: Vec<_> = body.bvh().intersect_aabb(&bounds).collect();
+            ids.sort_unstable();
+            for id in ids {
+                let tri = body.triangle(id);
+                visit([tri.a, tri.b, tri.c].map(|p| Vec3::from_array(p.to_array())));
+            }
+        }
+    }
+
     /// Mouse world trace (`target/hover.rs::OcclusionTrace`), not the one-sided
     /// character-ground query. The body audience contains terrain and authored
     /// WMO walk-bake faces; water and camera-only faces are not pick occluders.

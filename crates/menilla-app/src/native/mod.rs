@@ -1775,6 +1775,12 @@ impl Client {
             self.world.as_mut(), &self.picking, retained_pick_world, &mut self.profile,
         );
         pointer_result?;
+        if let Some(world) = &mut self.world {
+            let preview = (self.was_focused && !self.cover.active && world.client_pick_ready())
+                .then_some(self.pointer.facts.reticle)
+                .flatten();
+            world.present_ground_reticle(engine, &self.picking, preview);
+        }
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         if let Some([acquire, discard, reset]) = self.picking.take_world_preparation_timings() {
             self.profile.record("pointer_world_acquire", acquire);

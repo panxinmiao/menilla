@@ -1,0 +1,43 @@
+{
+  "repository": "https://github.com/samwhosung/benilla",
+  "upstream_commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    {
+      "path": "crates/benilla-app/src/target/reticle.rs",
+      "functions": "Location-word admission, projector footprint, and the two source textures",
+      "sha256_lf": "e30c883f707b7f6cbfef781ffb5ed2e8361424ee1e93144a3868c35d0e2bc861"
+    },
+    {
+      "path": "crates/benilla-app/src/spell/targeting/cursor.rs",
+      "functions": "ground_point_in_range and ground_cast_radius",
+      "sha256_lf": "bce494fc86b7b491bb629a9c1c431f56de3760b26af937f45a1096aa28714147"
+    },
+    {
+      "path": "crates/benilla-app/src/target/hover.rs",
+      "functions": "OcclusionTrace and the word-gated world ray",
+      "sha256_lf": "da502480ce8eea0a1f5c7147d40b1eaf4726176f39d3bc8cbec936d430453b53"
+    },
+    {
+      "path": "crates/benilla-world/src/decal.rs",
+      "functions": "DecalFrame projection and six-plane clip",
+      "sha256_lf": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100"
+    },
+    {
+      "path": "crates/benilla-world/src/sky_order.rs",
+      "functions": "RETICLE and DECAL_RASTER",
+      "sha256_lf": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+    }
+  ],
+  "bindings": [
+    "The live SOURCE/DEST word asks the existing native world ray for a ground point. A location-only word skips unit and GameObject candidates. Range is advisory and uses the actual caster position, range row, reach rules and modifier op 5. The preview reads the standing word even when its cursor mode has been hidden.",
+    "The radius takes the first two SpellRadius.dbc effect rows at the live player level, applies modifier op 6 and clamps to 20 yards. An out-of-range or zero radius uses the 1.3888889-yard default. A no-hit or cancelled word shows nothing.",
+    "The immutable native ADT/WMO query supplies receiver triangles without another index. It uses the same six-plane clip as selection shadows, the fixed +/-2-yard vertical slab and white vertex RGB and vertical alpha. The existing alpha-blended EffectPass uses the original raster bias at the pre-water reticle rung.",
+    "The two original BLPs load from the read-only MPQ chain on first real projection. The WorldView owns the geometry and pass with the scene. Cursor, cover and residency gates clear its display."
+  ],
+  "boundary": "Matches pinned Benilla's solid-terrain/WMO preview. The separate liquid pass and object-placement preview model are outside the pinned implementation.",
+  "validation": {
+    "installed_inputs": "zhCN spell 2120 radius=5, max range=30; both source SpellShadow BLPs resolved through MPQ.",
+    "installed_vulkan_probe": "installed_native_ground_spell_reticle_uses_live_pointer_and_cancels"
+  }
+}

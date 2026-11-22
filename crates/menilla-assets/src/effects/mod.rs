@@ -349,12 +349,16 @@ impl WowEffectPass {
         self.light = light.map_or([[0.; 4]; 21], |f| f.rows);
         self.view_from_world = myth::prelude::Mat4::look_at_rh(eye, target, up).to_cols_array_2d();
     }
+    pub fn set_view_projection(&mut self, view_projection: [[f32; 4]; 4]) {
+        self.view_projection = view_projection;
+    }
+
     pub fn set_frame(&mut self, frame: FxFrame, view_projection: [[f32; 4]; 4]) {
         self.vertices.clear();
         self.indices.clear();
         self.draws.clear();
         self.draw_rows.clear();
-        self.view_projection = view_projection;
+        self.set_view_projection(view_projection);
         for batch in frame.batches {
             if batch.indices.is_empty() || batch.vertices.is_empty() {
                 continue;

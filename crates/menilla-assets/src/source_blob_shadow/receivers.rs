@@ -1,6 +1,6 @@
 //! GroundDecalSurface backend: original raw terrain and WMO walking triangles.
 //! The BVH is an adapter broad phase only; it does not filter or modify faces.
-use super::{decal::clip_to_frame, DecalFrame, DecalVertex};
+use super::{DecalFrame, DecalVertex};
 use benilla_formats::environment::RegionEnvironment;
 use glam::{Quat, Vec3};
 use std::collections::HashMap;
@@ -207,24 +207,7 @@ impl SourceDecalReceivers {
                 if !Bounds3::triangle(&tri).intersects(gather) {
                     continue;
                 }
-                let (poly, n) = clip_to_frame(tri, frame);
-                if n < 3 {
-                    continue;
-                }
-                let vert = |p: Vec3| {
-                    let (u, v) = frame.in_frame(p);
-                    let a = alpha(Vec3::new(u, p.y - frame.center.y, v));
-                    DecalVertex {
-                        position: p.to_array(),
-                        uv: uv(u, v),
-                        color: [1., 1., 1., a],
-                    }
-                };
-                for k in 1..n - 1 {
-                    out.push(vert(poly[0]));
-                    out.push(vert(poly[k]));
-                    out.push(vert(poly[k + 1]));
-                }
+                frame.append_triangle(out, tri, &alpha, &uv);
             }
         }
         out.len() > start

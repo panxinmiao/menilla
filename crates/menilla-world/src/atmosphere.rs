@@ -7,6 +7,7 @@ use super::{
             self, FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
             graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
         },
+        reticle::{ReticleDraw, RETICLE_RUNG},
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
@@ -175,6 +176,7 @@ pub struct Atmosphere {
     pub weather: WeatherTimeline,
     precipitation: Precipitation,
     drift: UnderwaterDrift,
+    pub(crate) reticle: ReticleDraw,
     ffx: SourceFfxGraph,
     decode: Option<TemplateFullscreenPass>,
     frame: FfxFrame,
@@ -270,6 +272,7 @@ impl Atmosphere {
             weather: WeatherTimeline::default(),
             precipitation: Precipitation::from_assets(&data.weather),
             drift: UnderwaterDrift::from_assets(&data.drift),
+            reticle: ReticleDraw::default(),
             ffx: SourceFfxGraph::gamma_ui_ground(),
             decode: None,
             frame: ffx::frame(Self::ffx_input(None, None, 0.)),
@@ -822,6 +825,7 @@ impl Atmosphere {
         self.liquid.sync(scene, 0., None);
         self.precipitation.hide();
         self.drift.hide();
+        self.reticle.hide();
         self.frame = ffx::frame(Self::ffx_input(None, None, 0.));
         self.published = false;
     }
@@ -909,6 +913,7 @@ impl Atmosphere {
         let (far, near) = effects.passes();
         let precipitation = &mut self.precipitation;
         let drift = &mut self.drift;
+        let reticle = self.reticle.pass_mut();
         let glare = &mut self.sky.celestial.glare_pass;
         let ffx = &mut self.ffx;
         let frame = self.frame;
@@ -950,6 +955,26 @@ impl Atmosphere {
                     world_labels,
                 )
             });
+        let composer = if let Some(reticle) = reticle {
+            composer.add_custom_pass(
+                HookStage::AfterTransparentDepth(RETICLE_RUNG),
+                move |graph, bb| {
+                    let Some(color) = bb.scene_color else {
+                        return bb;
+                    };
+                    let (color, depth) = reticle
+                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .expect("source ground reticle graph");
+                    GraphBlackboard {
+                        scene_color: Some(color),
+                        scene_depth: depth,
+                        ..bb
+                    }
+                },
+            )
+        } else {
+            composer
+        };
         let composer = match (retained, cohort) {
             (Some(retained), Some(cohort)) => {
                 let ticket = cohort.id();

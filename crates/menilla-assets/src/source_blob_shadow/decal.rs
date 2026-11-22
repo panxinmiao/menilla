@@ -1,6 +1,6 @@
 //! Direct pinned benilla-world/decal.rs frame and six-plane clipping.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::receivers::Bounds3;
+use super::{receivers::Bounds3, DecalVertex};
 use glam::{Vec2, Vec3};
 #[derive(Clone, Copy, Debug)]
 pub struct DecalFrame {
@@ -29,6 +29,28 @@ impl DecalFrame {
             (x - self.min_x) / (self.max_x - self.min_x),
             (z - self.min_z) / (self.max_z - self.min_z),
         ]
+    }
+
+    /// Append one receiver clipped to this projector, keeping the original plane.
+    pub fn append_triangle(
+        &self,
+        out: &mut Vec<DecalVertex>,
+        triangle: [Vec3; 3],
+        alpha: impl Fn(Vec3) -> f32,
+        uv: impl Fn(f32, f32) -> [f32; 2],
+    ) {
+        let (poly, count) = clip_to_frame(triangle, self);
+        let vertex = |p: Vec3| {
+            let (u, v) = self.in_frame(p);
+            DecalVertex {
+                position: p.to_array(),
+                uv: uv(u, v),
+                color: [1., 1., 1., alpha(Vec3::new(u, p.y - self.center.y, v))],
+            }
+        };
+        for i in 1..count.saturating_sub(1) {
+            out.extend([vertex(poly[0]), vertex(poly[i]), vertex(poly[i + 1])]);
+        }
     }
 
     /// The world-axis-aligned gather AABB bounding the rotated box (for the BVH broad phase).

@@ -5,6 +5,7 @@ use super::*;
 use crate::client::gameobjects::npc::{self, ServiceArm};
 use menilla_world::{
     effects::client::Owner,
+    environment::reticle::GroundReticle,
     runtime::source_picking::TargetPickOutcome,
     ui::{world_hover::UnitHover, StockUi},
 };
@@ -15,6 +16,7 @@ pub(crate) struct Facts {
     pub hovered: Option<Owner>,
     pub selected: Option<Owner>,
     pub targeting: bool,
+    pub reticle: Option<GroundReticle>,
 }
 impl Default for Facts {
     fn default() -> Self {
@@ -23,6 +25,7 @@ impl Default for Facts {
             hovered: None,
             selected: None,
             targeting: false,
+            reticle: None,
         }
     }
 }
@@ -189,6 +192,7 @@ fn read(host: &ClientHost, hovered: Option<u64>, shift: bool, dist_sq: Option<f3
         hovered: hovered.and_then(|g| identity(&s, g)),
         selected,
         targeting: s.spell_state.targeting.shown(),
+        reticle: None,
     }
 }
 
@@ -213,6 +217,144 @@ pub(crate) fn pick_at(
             super::facts(&s, &host.catalogs, guid)
         })
         .map(Some)
+}
+
+fn location_trace(
+    engine: &Engine,
+    world: &WorldView,
+    host: &ClientHost,
+    cache: &mut ClientPicking,
+    pixel: [f32; 2],
+    word: u16,
+) -> anyhow::Result<(Option<TargetPickOutcome>, Option<myth::prelude::Vec3>)> {
+    let Some(ray) = world
+        .client_camera_projection(engine, engine.size())
+        .and_then(|projection| projection.ray(pixel))
+    else {
+        return Ok((None, None));
+    };
+    let s = host.shared.borrow();
+    let targets = if word & 0xcf8e != 0 {
+        super::pick_guids(&s)
+    } else {
+        Vec::new()
+    };
+    let outcome = world.client_pick_ray(
+        engine,
+        cache,
+        ray,
+        targets.into_iter().filter(|&guid| {
+            let Some(record) = s.objects.object(guid) else {
+                return false;
+            };
+            match record.body {
+                ObjectBody::World {
+                    kind: EntityKind::GameObject,
+                    ..
+                } => word & 0x4800 != 0,
+                ObjectBody::World {
+                    kind: EntityKind::Corpse,
+                    ..
+                } => word & 0x8600 != 0,
+                _ => word & 0x878e != 0,
+            }
+        }),
+        |guid| super::facts(&s, &host.catalogs, guid),
+    )?;
+    Ok((
+        Some(outcome.into()),
+        outcome
+            .world_distance
+            .map(|distance| ray.origin + ray.direction * distance),
+    ))
+}
+
+/// Read the same live range verdict for the cursor and decal. Hover is advisory
+/// and does not affect BindLocation or what the server can accept.
+fn location_preview(
+    host: &ClientHost,
+    world: &WorldView,
+    engine: &Engine,
+    point: myth::prelude::Vec3,
+) -> Option<GroundReticle> {
+    use benilla_formats::{RangeTargets, RangeUnit};
+    let s = host.shared.borrow();
+    let (id, commit, word) = s.spell_state.targeting.pending()?;
+    if word & 0x60 == 0 {
+        return None;
+    }
+    let active = s.objects.active_player();
+    let caster = commit.unit_caster().or(active);
+    let spells = host.catalogs.spells.as_ref();
+    let spell = spells.and_then(|spells| spells.catalog.get(id));
+    let modifiers = &s.spell_state.modifiers;
+    let acceptable = caster.is_some_and(|caster| {
+        let Some(position) = engine
+            .scene_manager
+            .get_scene(world.client_actor_scene_handle())
+            .and_then(|scene| {
+                menilla_world::runtime::source_visibility::live_world(
+                    scene,
+                    world.client_actor_entity(caster)?,
+                )
+            })
+            .map(|world| world.translation)
+        else {
+            return false;
+        };
+        let Some((spell, row)) = spell.zip(spells).and_then(|(spell, spells)| {
+            spells.ranges.get(spell.range_index).map(|row| (spell, row))
+        }) else {
+            return true;
+        };
+        let facts = ActualFacts::from_state(&s);
+        let range_caster = if active == Some(caster) {
+            facts.range_caster()
+        } else {
+            facts
+                .range_unit(caster)
+                .unwrap_or_else(|| RangeUnit::still(1.5))
+        };
+        let targets = RangeTargets {
+            target: None,
+            attack_target: s
+                .attack
+                .attack_target(caster)
+                .and_then(|target| facts.range_unit(target)),
+        };
+        let (min, max) = modifiers
+            .min_max_range(spell, Some(row), range_caster, targets)
+            .unwrap_or_default();
+        let distance = point.distance_squared(position.into());
+        min * min <= distance && distance <= max * max
+    });
+    let level = active
+        .and_then(|guid| s.objects.object(guid))
+        .and_then(|object| object.fields.unit_level())
+        .unwrap_or(1);
+    let radius = spell.zip(spells).map_or(0., |(spell, spells)| {
+        let candidate = |slot| {
+            let index = spell.effect_radius_index[slot];
+            if index == 0 {
+                return 0.;
+            }
+            spells
+                .radii
+                .get(index)
+                .map_or(0., |row| row.radius + level as f32 * row.per_level)
+        };
+        let first = candidate(0);
+        let second = candidate(1);
+        let radius = if first > second { first } else { second };
+        modifiers
+            .apply_float(spell, crate::client::spells::mods::OP_RADIUS, radius)
+            .min(20.)
+    });
+    Some(GroundReticle {
+        point,
+        radius,
+        acceptable,
+    })
 }
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn frame(
@@ -280,7 +422,7 @@ fn frame_impl(
     record: &mut dyn FnMut(&'static str, std::time::Duration),
 ) -> anyhow::Result<Facts> {
     let over_ui = position.is_some_and(|p| ui.hit_test_pixel(p));
-    let pick = if !looking && !covered && !over_ui {
+    let (pick, ground_point) = if !looking && !covered && !over_ui {
         match world.zip(position) {
             Some((world, pixel)) => {
                 #[cfg(all(
@@ -288,7 +430,19 @@ fn frame_impl(
                     any(feature = "test-support", feature = "rdg-profile")
                 ))]
                 let started = std::time::Instant::now();
-                let result = pick_at(engine, world, &ui.host, cache, pixel);
+                let word = ui
+                    .host
+                    .shared
+                    .borrow()
+                    .spell_state
+                    .targeting
+                    .pending()
+                    .map_or(0, |(_, _, word)| word);
+                let result = if word & 0x60 != 0 {
+                    location_trace(engine, world, &ui.host, cache, pixel, word)
+                } else {
+                    pick_at(engine, world, &ui.host, cache, pixel).map(|pick| (pick, None))
+                };
                 #[cfg(all(
                     not(target_arch = "wasm32"),
                     any(feature = "test-support", feature = "rdg-profile")
@@ -296,10 +450,10 @@ fn frame_impl(
                 record("pointer_pick_at", started.elapsed());
                 result?
             }
-            None => None,
+            None => (None, None),
         }
     } else {
-        None
+        (None, None)
     };
     #[cfg(all(
         not(target_arch = "wasm32"),
@@ -397,7 +551,25 @@ fn frame_impl(
         any(feature = "test-support", feature = "rdg-profile")
     ))]
     let result_started = std::time::Instant::now();
-    let facts = read(&ui.host, hovered, shift, dist_sq);
+    let mut facts = read(&ui.host, hovered, shift, dist_sq);
+    if let Some(world) = world.filter(|_| !looking && !covered && !over_ui) {
+        facts.reticle =
+            ground_point.and_then(|point| location_preview(&ui.host, world, engine, point));
+        if facts.targeting
+            && ui
+                .host
+                .shared
+                .borrow()
+                .spell_state
+                .targeting
+                .wants_location()
+        {
+            facts.stem = stemmed(
+                "Cast",
+                facts.reticle.is_none_or(|preview| !preview.acceptable),
+            );
+        }
+    }
     #[cfg(all(
         not(target_arch = "wasm32"),
         any(feature = "test-support", feature = "rdg-profile")

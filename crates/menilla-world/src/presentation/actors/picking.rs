@@ -94,6 +94,33 @@ impl ClientProjection {
 }
 
 impl WorldView {
+    pub fn present_ground_reticle(
+        &mut self,
+        engine: &Engine,
+        picking: &ClientPicking,
+        preview: Option<crate::environment::reticle::GroundReticle>,
+    ) {
+        let Some(preview) = preview else {
+            if let Some(atmosphere) = &mut self.atmosphere {
+                atmosphere.reticle.hide();
+            }
+            return;
+        };
+        let projection = self.client_camera_projection(engine, engine.size());
+        let Some(atmosphere) = &mut self.atmosphere else {
+            return;
+        };
+        let revision = self.client_static_collision_revision;
+        if let (Some(world), Some(projection)) = (
+            picking.world.as_ref().filter(|_| picking.revision == Some((self.scene_handle, revision))),
+            projection,
+        ) {
+            atmosphere.reticle.update(&self.chain, preview, world, revision, projection.view_projection);
+        } else {
+            atmosphere.reticle.hide();
+        }
+    }
+
     /// A native input owner must defer world queries while a stream is between
     /// resident publications. This does not mark incomplete geometry as ready.
     pub fn client_pick_ready(&self) -> bool {
