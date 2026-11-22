@@ -6,8 +6,8 @@
   "fork_branch": "myth-backend",
   "license": "MIT OR Apache-2.0",
   "backend": "Myth Engine",
-  "engine_revision": "5d41665928dc4f610950bf40b9ca759f268ee8a5",
-  "engine_revision_scope": "MT2 review of native scene parallel kernels and extracted-view pipelining. Menilla parallel-scene is opt-in and keeps source callbacks and the full compositor ordered; ordinary builds remain serial. NativeFramePipeline does not yet support the full WoW custom-material, transparency and effect composition.",
+  "engine_revision": "6dbdbbd2912a2cf32e3fd88749afa0c1d20949ca",
+  "engine_revision_scope": "Game-support adds frame-local transparent companion draws for M2 depth fill in live and detached views. Menilla parallel-scene remains opt-in.",
   "engine_free_policy": "Retain pinned native algorithms; documented Web platform and transport extensions in docs/WEB.md",
   "adaptation_policy": "This pin identifies the shared source baseline, not completion of every Myth port. Each adapted mechanism retains its own actual source revision until its changed behavior has been ported and verified.",
   "upstream_binding_crates": [

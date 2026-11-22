@@ -5,10 +5,11 @@ use menilla_assets::surface_material::WowSurfaceMaterial;
 use myth::{
     assets::MaterialHandle,
     renderer::{
+        GpuDrivenMode, RenderPath, RendererInitConfig, RendererSettings, TransparentCompanion,
         graph::core::{
-            HookStage, RdgAttemptOutcome, RdgSceneSubmissionBackend, RdgSceneSubmissionFamily,
+            HookStage, RdgAttemptOutcome, RdgRenderWorldRebuildReason, RdgSceneSubmissionBackend,
+            RdgSceneSubmissionFamily,
         },
-        GpuDrivenMode, RenderPath, RendererInitConfig, RendererSettings,
     },
     resources::AntiAliasingMode,
     scene::{BehaviorMetadata, BehaviorOwner},
@@ -129,6 +130,7 @@ impl Fixture {
         self.engine
             .compose_frame()
             .unwrap()
+            .with_transparent_companions(order.depth_companions())
             .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
             .render();
         self.center_pixel()
@@ -139,13 +141,19 @@ impl Fixture {
             &self.engine.assets,
             self.camera_world,
         );
-        self.render(cohort, false)
+        self.render(cohort, false, order.depth_companions())
     }
-    fn render(&mut self, order: TransparentOrderCohort, segmented: bool) -> [u8; 4] {
+    fn render(
+        &mut self,
+        order: TransparentOrderCohort,
+        segmented: bool,
+        companions: &[TransparentCompanion],
+    ) -> [u8; 4] {
         let composer = self
             .engine
             .compose_frame()
             .unwrap()
+            .with_transparent_companions(companions)
             .with_transparent_order(order);
         if segmented {
             composer
@@ -155,6 +163,14 @@ impl Fixture {
             composer.render();
         }
         self.center_pixel()
+    }
+    fn topology_epoch(&self) -> u64 {
+        self.engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .render_mutations()
+            .topology_epoch
     }
     fn center_pixel(&mut self) -> [u8; 4] {
         let pixels = self
@@ -226,8 +242,11 @@ fn assert_frozen_source_order_pixels(use_depth_prime: bool) {
             "visible primed surface: {center:?}"
         );
         assert_eq!(order.depth_primes(), 1);
-        let twin = order.primes.twin(fixture.red).unwrap();
-        assert_eq!(order.last_order(), &[(twin, true), (fixture.red, false)]);
+        assert_eq!(order.depth_companions()[0].source, fixture.red);
+        assert_eq!(
+            order.last_order(),
+            &[(fixture.red, true), (fixture.red, false)]
+        );
     } else {
         red_after_blue(center);
         assert_eq!(
@@ -262,7 +281,14 @@ fn assert_frozen_source_order_pixels(use_depth_prime: bool) {
         let frozen = order.freeze(&publication, camera_world).unwrap();
         engine
             .renderer
-            .extract_view(&publication, &mut view, &sample, &engine.assets, time)
+            .extract_view_with_transparent_companions(
+                &publication,
+                &mut view,
+                &sample,
+                &engine.assets,
+                time,
+                frozen.depth_companions(),
+            )
             .unwrap()
             .with_transparent_order_provider(move |accepted| {
                 let cohort = frozen.resolve(accepted.frame, accepted.draws).unwrap();
@@ -287,7 +313,7 @@ fn assert_frozen_source_order_pixels(use_depth_prime: bool) {
     assert_eq!(
         applied_count.get(),
         2,
-        "both source meshes must reach the sealed draw order"
+        "both draws originally accepted by the sealed view must survive later edits"
     );
     assert!(
         engine.readback_pixels().unwrap() == reference,
@@ -693,14 +719,15 @@ fn source_order_segments_nonmonotonic_depths_and_rejects_stale_material_identity
     let red = fixture.entry(fixture.red, -3.);
     let blue = fixture.entry(fixture.blue, -7.);
     // The application order is deliberately nonmonotonic in real view depth.
-    blue_after_red(fixture.render(fixture.cohort(vec![red, blue]), false));
-    red_after_blue(fixture.render(fixture.cohort(vec![red, blue]), true));
+    blue_after_red(fixture.render(fixture.cohort(vec![red, blue]), false, &[]));
+    red_after_blue(fixture.render(fixture.cohort(vec![red, blue]), true, &[]));
     let mut stale_red = fixture.entry(fixture.red, -5.);
     stale_red.draw.material = blue.draw.material;
     // A stale material on the correct live leaf must not enter the cohort.
     blue_after_red(fixture.render(
         fixture.cohort(vec![fixture.entry(fixture.blue, -5.), stale_red]),
         false,
+        &[],
     ));
 }
 
@@ -719,7 +746,7 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .set_visible(false);
     // Source alpha episodes select different steady/fading handles on this
     // same leaf. The steady opaque draw belongs to Main, while fading colour
-    // and its depth twin belong to the source transparent subsequence.
+    // and its depth companion belong to the source transparent subsequence.
     let steady = surface(Vec3::X, true);
     steady.set_instance(Vec4::ONE);
     steady.settings_mut().alpha_mode = AlphaMode::Opaque;
@@ -740,6 +767,7 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     let steady_control = fixture.source(&mut preview);
     let mut world = SourceOrder::default();
     let steady_world = fixture.source(&mut world);
+    let topology_epoch = fixture.topology_epoch();
     assert_eq!(world.depth_primes(), 0);
     assert!(!world
         .last_order()
@@ -766,10 +794,11 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         "visible control: {reference:?}"
     );
     let primed = fixture.source(&mut world);
+    assert_eq!(fixture.topology_epoch(), topology_epoch);
     assert_eq!(world.depth_primes(), 1);
     assert_eq!(
-        world.last_order().iter().filter(|(_, copy)| *copy).count(),
-        1
+        world.last_order(),
+        &[(fixture.red, true), (fixture.red, false)]
     );
     for channel in 0..4 {
         assert!(
@@ -781,6 +810,46 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     for channel in 0..4 {
         assert!(eager[channel].abs_diff(primed[channel]) <= 2);
     }
+    // The authored comparator places blue before the red colour draw. Put
+    // blue farther away and require the leading prime to mask it. Rendering
+    // the same colour order alone provides a live, non-occluded control.
+    {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        scene
+            .edit_node(fixture.blue)
+            .set_visible(true)
+            .set_position(0., 0., -0.5);
+    }
+    let color_only = fixture.cohort(vec![
+        fixture.entry(fixture.blue, -5.),
+        fixture.entry(fixture.red, -5.),
+    ]);
+    let unprimed_overlap = fixture.render(color_only, false, &[]);
+    assert!(
+        unprimed_overlap[2] > 15,
+        "visible farther blue: {unprimed_overlap:?}"
+    );
+    let primed_overlap = fixture.source(&mut world);
+    assert_eq!(
+        world.last_order(),
+        &[
+            (fixture.red, true),
+            (fixture.blue, false),
+            (fixture.red, false)
+        ]
+    );
+    assert!(
+        primed_overlap[0] > 30 && primed_overlap[2] < 5,
+        "masked depth must occlude farther blue before red colour: {primed_overlap:?}"
+    );
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(fixture.blue)
+        .set_visible(false);
+
     // Frustum exclusion never owns the alpha episode or its depth-copy lease.
     fixture
         .engine
@@ -813,7 +882,7 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .set_instance(Vec4::new(1., 1., 1., 0.5));
     fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 1, "offscreen entry arms the prime");
-    let offscreen_twin = world.primes.twin(fixture.red).unwrap();
+    let offscreen_companion = world.primes.material(fixture.red).unwrap();
     fixture
         .engine
         .scene_manager
@@ -822,7 +891,10 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .edit_node(fixture.red)
         .set_position(0., 0., 0.);
     let first_reentry = fixture.source(&mut world);
-    assert_eq!(world.primes.twin(fixture.red), Some(offscreen_twin));
+    assert_eq!(
+        world.primes.material(fixture.red),
+        Some(offscreen_companion)
+    );
     for channel in 0..4 {
         assert!(first_reentry[channel].abs_diff(primed[channel]) <= 2);
     }
@@ -874,17 +946,9 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         "an ordinary model retains its depth fill"
     );
     // With the blue node already hidden, hiding the red mesh leaves no live
-    // source batches. An empty same-view census must still retire the old
-    // derived node/material, then admit a fresh prime when red is restored.
-    let hidden_twin = world.primes.twin(fixture.red).unwrap();
-    let hidden_material = fixture
-        .engine
-        .scene_manager
-        .active_scene()
-        .unwrap()
-        .mesh(hidden_twin)
-        .unwrap()
-        .material;
+    // source batches. The draw must retire and return with the same wrapper
+    // when the original red mesh is restored.
+    let hidden_material = world.primes.material(fixture.red).unwrap();
     fixture
         .engine
         .scene_manager
@@ -896,25 +960,8 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     let hidden = fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 0);
     assert!(world.last_order().is_empty());
-    assert!(
-        fixture
-            .engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(hidden_twin)
-            .is_none(),
-        "all-hidden retirement removes the physical depth twin"
-    );
-    assert!(
-        fixture
-            .engine
-            .assets
-            .materials
-            .get(hidden_material)
-            .is_none(),
-        "all-hidden retirement releases the private depth material"
-    );
+    assert!(world.depth_companions().is_empty());
+    assert_eq!(fixture.topology_epoch(), topology_epoch);
     assert!(
         hidden[..3].iter().all(|channel| *channel < 5),
         "hidden original leaves and their retired prime draw no colour: {hidden:?}"
@@ -929,21 +976,13 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         .visible = true;
     let restored = fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 1);
-    assert_ne!(world.primes.twin(fixture.red), Some(hidden_twin));
+    assert_eq!(world.primes.material(fixture.red), Some(hidden_material));
     for channel in 0..4 {
         assert!(restored[channel].abs_diff(reference[channel]) <= 2);
     }
     // Raw node storage bypasses the narrow visibility setter. Its physical
-    // disappearance must still retire the alpha lease and its private assets.
-    let raw_hidden_twin = world.primes.twin(fixture.red).unwrap();
-    let raw_hidden_material = fixture
-        .engine
-        .scene_manager
-        .active_scene()
-        .unwrap()
-        .mesh(raw_hidden_twin)
-        .unwrap()
-        .material;
+    // disappearance must still retire the frame's companion draw.
+    let raw_hidden_material = world.primes.material(fixture.red).unwrap();
     fixture
         .engine
         .scene_manager
@@ -956,25 +995,7 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     let raw_hidden = fixture.source(&mut world);
     assert_eq!(world.depth_primes(), 0);
     assert!(world.last_order().is_empty());
-    assert!(
-        fixture
-            .engine
-            .scene_manager
-            .active_scene()
-            .unwrap()
-            .node(raw_hidden_twin)
-            .is_none(),
-        "raw-hidden retirement removes the physical prime"
-    );
-    assert!(
-        fixture
-            .engine
-            .assets
-            .materials
-            .get(raw_hidden_material)
-            .is_none(),
-        "raw-hidden retirement releases the private material"
-    );
+    assert!(world.depth_companions().is_empty());
     assert!(
         raw_hidden[..3].iter().all(|channel| *channel < 5),
         "raw-hidden source draws no colour: {raw_hidden:?}"
@@ -1006,21 +1027,16 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         1,
         "raw-visible recovery re-arms the alpha lease"
     );
-    assert_ne!(world.primes.twin(fixture.red), Some(raw_hidden_twin));
+    assert_eq!(
+        world.primes.material(fixture.red),
+        Some(raw_hidden_material)
+    );
     let raw_control = fixture.source(&mut preview);
     for channel in 0..4 {
         assert!(raw_restored[channel].abs_diff(reference[channel]) <= 2);
         assert!(raw_restored[channel].abs_diff(raw_control[channel]) <= 2);
     }
-    let previous_twin = world.primes.twin(fixture.red).unwrap();
-    let previous_material = fixture
-        .engine
-        .scene_manager
-        .active_scene()
-        .unwrap()
-        .mesh(previous_twin)
-        .unwrap()
-        .material;
+    let previous_material = world.primes.material(fixture.red).unwrap();
     fixture
         .engine
         .assets
@@ -1033,8 +1049,8 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     let replaced = fixture.source(&mut world);
     assert!(replaced[0].abs_diff(primed[0]) <= 2);
     assert_ne!(
-        world.primes.twin(fixture.red),
-        Some(previous_twin),
+        world.primes.material(fixture.red),
+        Some(previous_material),
         "replacing a material at the same handle replaces the delegated source"
     );
     assert!(
@@ -1117,7 +1133,52 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
         assert!(direct_full[channel].abs_diff(full_blend[channel]) <= 2);
     }
 
-    // Source Blend/custom twins intentionally stay CPU-direct. Exercise the
+    // Repeated material-alpha transitions should add only a view-local draw.
+    // Neither the Scene topology nor its persistent item membership may grow.
+    let topology_epoch = fixture.topology_epoch();
+    let persistent_items = fixture
+        .engine
+        .renderer
+        .latest_rdg_diagnostics()
+        .unwrap()
+        .render_world()
+        .render_item_count();
+    let material = material.as_custom::<WowSurfaceMaterial>().unwrap();
+    let reusable = {
+        material.set_instance(Vec4::new(1., 1., 1., 0.5));
+        fixture.source(&mut world);
+        world.primes.material(fixture.red).unwrap()
+    };
+    for (alpha, expected) in [
+        (1., full_blend),
+        (0.5, primed),
+        (1., full_blend),
+        (0.5, primed),
+    ] {
+        material.set_instance(Vec4::new(1., 1., 1., alpha));
+        let pixel = fixture.source(&mut world);
+        assert_eq!(
+            world.primes.material(fixture.red),
+            (alpha < 1.).then_some(reusable)
+        );
+        let render_world = fixture
+            .engine
+            .renderer
+            .latest_rdg_diagnostics()
+            .unwrap()
+            .render_world();
+        assert_eq!(fixture.topology_epoch(), topology_epoch);
+        assert_eq!(render_world.render_item_count(), persistent_items);
+        assert_ne!(
+            render_world.rebuild_reason(),
+            Some(RdgRenderWorldRebuildReason::TopologyChanged)
+        );
+        for channel in 0..4 {
+            assert!(pixel[channel].abs_diff(expected[channel]) <= 2);
+        }
+    }
+
+    // Source Blend/custom companions intentionally stay CPU-direct. Exercise the
     // same generic colour-write policy through a real GPU-Scene-compatible
     // rigid opaque material, with post-DPE backend facts rather than a mode
     // flag standing in for actual GPU submission.
@@ -1155,6 +1216,11 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
             .set_receive_shadows(false);
     }
     let direct_masked = fixture.source(&mut world);
+    assert!(
+        world.depth_companions().is_empty(),
+        "a retired source has no draw"
+    );
+    assert!(world.last_order().is_empty());
     assert_main_backend(&fixture.engine, RdgSceneSubmissionBackend::CpuDirect);
     assert!(
         direct_masked[..3].iter().all(|&channel| channel < 5),
@@ -1181,6 +1247,74 @@ fn source_order_depth_prime_masks_colour_preserves_later_colour_and_retires() {
     assert!(
         gpu_visible[1] > 30 && gpu_visible[0] < 5 && gpu_visible[2] < 5,
         "removing the mask exposes the same real GPU Scene blocker: {gpu_visible:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn source_order_depth_companion_uses_the_current_skin() {
+    use myth::{
+        resources::geometry::Attribute,
+        scene::{BindMode, Skeleton},
+    };
+
+    let mut fixture = Fixture::new(true);
+    let mut geometry = Geometry::new_plane(2., 2.);
+    let vertices = geometry.attributes()["position"].count as usize;
+    geometry.set_attribute(
+        "joints",
+        Attribute::new_planar(&vec![[0_u16; 4]; vertices], wgpu::VertexFormat::Uint16x4),
+    );
+    geometry.set_attribute(
+        "weights",
+        Attribute::new_planar(
+            &vec![[1_f32, 0., 0., 0.]; vertices],
+            wgpu::VertexFormat::Float32x4,
+        ),
+    );
+    let geometry = fixture.engine.assets.geometries.add(geometry);
+    let bone = {
+        let scene = fixture.engine.scene_manager.active_scene_mut().unwrap();
+        scene.mesh_mut(fixture.red).unwrap().geometry = geometry;
+        scene.edit_node(fixture.blue).set_position(0., 0., -0.5);
+        let bone = scene.add_node(Node::new());
+        let skin = scene.add_skeleton(Skeleton::new(
+            "depth companion source skin",
+            vec![bone],
+            vec![Affine3A::IDENTITY],
+            0,
+        ));
+        scene.bind_skeleton(fixture.red, skin, BindMode::Attached);
+        bone
+    };
+    fixture.engine.update(0.);
+    let mut order = SourceOrder::default();
+    let occluded = fixture.source(&mut order);
+    assert!(
+        occluded[0] > 30 && occluded[2] < 5,
+        "the skinned foreground prime must occlude the farther blue surface: {occluded:?}"
+    );
+    assert_eq!(order.last_order().first(), Some(&(fixture.red, true)));
+
+    let before = fixture.topology_epoch();
+    fixture
+        .engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(bone)
+        .set_position(1.5, 0., 0.);
+    fixture.engine.update(0.);
+    let uncovered = fixture.source(&mut order);
+    assert_eq!(fixture.topology_epoch(), before);
+    assert_eq!(
+        order.last_order().first(),
+        Some(&(fixture.red, true)),
+        "the skinned prime is still in view after its pose moves"
+    );
+    assert!(
+        uncovered[0] < 5 && uncovered[2] > 30,
+        "both the colour and depth must follow the moving skin: {uncovered:?}"
     );
 }
 

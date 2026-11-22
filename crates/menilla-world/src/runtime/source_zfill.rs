@@ -1,8 +1,7 @@
-//! Source depth-prime copies: live only during an instance alpha episode.
-//! The wrapper reads the same live material; clocks, lighting and cutout logic
-//! are never sampled a second time.
-use myth::assets::{AssetServer, MaterialHandle, ASSET_READ_BATCH_WIDTH};
-use myth::prelude::*;
+//! Source depth primes are transient transparent draws of the same mesh.
+//! Keep the material wrapper across alpha episodes. The source node owns the
+//! geometry, transform, skin, morph weights, clocks and cutout state.
+use myth::assets::{ASSET_READ_BATCH_WIDTH, AssetServer, MaterialHandle};
 use myth::resources::material::{
     CanonicalMaterialBindingStamp, MaterialPipelineOverrides, MaterialPublicationGate,
     MaterialSettings, ShaderTemplateMode, SharedStorageMaterialBindingSnapshot,
@@ -10,10 +9,9 @@ use myth::resources::material::{
 use myth::resources::texture::TextureSource;
 use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines};
 use myth::resources::{Material, MaterialTrait, RenderableMaterialTrait};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::{Arc, Weak},
-};
+use myth::{prelude::*, renderer::TransparentCompanion};
+use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::sync::{Arc, Weak};
 
 #[derive(Debug)]
 struct DepthPrimeMaterial {
@@ -94,11 +92,9 @@ impl RenderableMaterialTrait for DepthPrimeMaterial {
             .shared_storage_binding_snapshot()
     }
 }
-struct Twin {
-    node: NodeHandle,
-    material: MaterialHandle,
-    source: MaterialHandle,
-    source_material: Arc<Material>,
+struct PrimeMaterial {
+    handle: MaterialHandle,
+    source: Weak<Material>,
 }
 struct AlphaEpisode {
     material: Weak<Material>,
@@ -108,34 +104,39 @@ struct AlphaEpisode {
 }
 #[derive(Default)]
 pub struct DepthPrimes {
-    twins: HashMap<NodeHandle, Twin>,
+    materials: HashMap<MaterialHandle, PrimeMaterial>,
+    by_source: HashMap<NodeHandle, MaterialHandle>,
+    draws: Vec<TransparentCompanion>,
     alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
     assets: Option<AssetServer>,
+    asset_epoch: u64,
 }
 impl DepthPrimes {
     /// `0 < alpha < 1` is the source tag's translucent band. Only the authored
     /// z-writing/tested, non-multiply batches are eligible.
     pub fn sync(
         &mut self,
-        scene: &mut Scene,
+        scene: &Scene,
         assets: &AssetServer,
         batches: impl IntoIterator<Item = menilla_assets::source_order_metadata::Batch>,
         depth_fill: bool,
     ) {
         self.assets.get_or_insert_with(|| assets.clone());
+        self.draws.clear();
+        self.by_source.clear();
+        self.prune_materials(assets);
         for episode in self.alpha_episodes.values_mut() {
             episode.seen = false;
         }
-        let mut active = HashSet::new();
+        let mut active = HashSet::default();
         let mut candidates = batches.into_iter().filter_map(|batch| {
             // The authored fill predicate is immutable; reject it before
-            // opening the current material. Still run stale-twin cleanup
-            // below when fill is disabled for this view or instance.
+            // opening the current material. Eligibility is independent of the view frustum.
             if !depth_fill || !batch.primes_depth {
                 return None;
             }
             // Same live-leaf predicate as render extraction, before opening
-            // material state. The stale-twin cleanup below still runs.
+            // material state.
             if !scene.node(batch.node)?.visible {
                 return None;
             }
@@ -225,17 +226,6 @@ impl DepthPrimes {
             }
         }
         self.alpha_episodes.retain(|_, episode| episode.seen);
-        let stale: Vec<_> = self
-            .twins
-            .keys()
-            .copied()
-            .filter(|node| !active.contains(node))
-            .collect();
-        for node in stale {
-            let twin = self.twins.remove(&node).unwrap();
-            scene.remove_node(twin.node);
-            assets.materials.remove(twin.material);
-        }
         for node in active {
             let Some(handle) = scene.mesh(node).map(|mesh| mesh.material) else {
                 continue;
@@ -243,106 +233,67 @@ impl DepthPrimes {
             let Some(source) = assets.materials.get(handle) else {
                 continue;
             };
-            if self
-                .twins
-                .get(&node)
-                .is_some_and(|t| t.source != handle || !Arc::ptr_eq(&t.source_material, &source))
-            {
-                let twin = self.twins.remove(&node).unwrap();
-                scene.remove_node(twin.node);
-                assets.materials.remove(twin.material);
-            }
-            if !self.twins.contains_key(&node) {
-                let Some(mut copy) = scene.mesh(node).cloned() else {
-                    continue;
-                };
-                let material = assets
+            let entry = self
+                .materials
+                .entry(handle)
+                .or_insert_with(|| PrimeMaterial {
+                    handle: assets
+                        .materials
+                        .add(Material::new_custom(DepthPrimeMaterial {
+                            source: source.clone(),
+                        })),
+                    source: Arc::downgrade(&source),
+                });
+            // Source identity can change at a reserved asset slot.
+            if entry.source.as_ptr() != Arc::as_ptr(&source) {
+                assets.materials.remove(entry.handle);
+                entry.handle = assets
                     .materials
                     .add(Material::new_custom(DepthPrimeMaterial {
                         source: source.clone(),
                     }));
-                copy.material = material;
-                copy.cast_shadows = false;
-                let twin = scene.add_mesh_to_parent(copy, node);
-                if let Some(binding) = scene.skin_binding(node).cloned() {
-                    scene.bind_skeleton(twin, binding.skeleton, binding.bind_mode);
-                }
-                self.twins.insert(
-                    node,
-                    Twin {
-                        node: twin,
-                        material,
-                        source: handle,
-                        source_material: source,
-                    },
-                );
+                entry.source = Arc::downgrade(&source);
             }
-            sync_twin_mesh(scene, node, self.twins[&node].node);
+            self.by_source.insert(node, entry.handle);
+            self.draws.push(TransparentCompanion {
+                source: node,
+                material: entry.handle,
+            });
         }
     }
-    pub fn twin(&self, node: NodeHandle) -> Option<NodeHandle> {
-        self.twins.get(&node).map(|t| t.node)
-    }
-    /// Resolve an accepted depth copy through the existing live lease owners.
-    pub fn source_for(&self, twin: NodeHandle) -> Option<NodeHandle> {
-        self.twins
-            .iter()
-            .find_map(|(&source, lease)| (lease.node == twin).then_some(source))
-    }
-    pub fn len(&self) -> usize {
-        self.twins.len()
-    }
-    pub fn is_empty(&self) -> bool {
-        self.twins.is_empty()
-    }
-}
 
-// Both mutable Scene APIs conservatively publish RENDERABLE and morph dirtiness.
-// Inspect the existing owners first; no-op twins must not manufacture mutations.
-fn sync_twin_mesh(scene: &mut Scene, source: NodeHandle, twin: NodeHandle) {
-    // None preserves the old twin weights. Some([]) is an authored component,
-    // distinct from no component, and still replaces a missing/nonempty one.
-    let weights = scene
-        .morph_weights(source)
-        .filter(|weights| scene.morph_weights(twin) != Some(*weights))
-        .map(<[f32]>::to_vec);
-    if let Some(weights) = weights {
-        scene.set_morph_weights(twin, weights);
-    }
-
-    let (geometry, influences) = {
-        let (Some(source), Some(target)) = (scene.mesh(source), scene.mesh(twin)) else {
+    fn prune_materials(&mut self, assets: &AssetServer) {
+        let epoch = assets.materials.global_version();
+        if self.asset_epoch == epoch {
             return;
-        };
-        let source_weights = source.morph_target_influences();
-        let target_weights = target.morph_target_influences();
-        // Match Mesh::set_morph_target_influences: it writes only the common
-        // prefix and does not resize the target's morph layout.
-        let count = source_weights.len().min(target_weights.len());
-        (
-            (source.geometry != target.geometry).then_some(source.geometry),
-            (source_weights[..count] != target_weights[..count])
-                .then(|| source_weights[..count].to_vec()),
-        )
-    };
-    if geometry.is_none() && influences.is_none() {
-        return;
+        }
+        self.materials.retain(|&handle, prime| {
+            let live = assets
+                .materials
+                .get(handle)
+                .is_some_and(|current| prime.source.as_ptr() == Arc::as_ptr(&current));
+            if !live {
+                assets.materials.remove(prime.handle);
+            }
+            live
+        });
+        self.asset_epoch = epoch;
     }
-    if let Some(target) = scene.mesh_mut(twin) {
-        if let Some(geometry) = geometry {
-            target.geometry = geometry;
-        }
-        if let Some(influences) = influences {
-            target.set_morph_target_influences(&influences);
-        }
+
+    pub fn material(&self, source: NodeHandle) -> Option<MaterialHandle> {
+        self.by_source.get(&source).copied()
+    }
+
+    pub fn draws(&self) -> &[TransparentCompanion] {
+        &self.draws
     }
 }
 
 impl Drop for DepthPrimes {
     fn drop(&mut self) {
         if let Some(assets) = &self.assets {
-            for twin in self.twins.values() {
-                assets.materials.remove(twin.material);
+            for prime in self.materials.values() {
+                assets.materials.remove(prime.handle);
             }
         }
     }
@@ -351,145 +302,69 @@ impl Drop for DepthPrimes {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use menilla_assets::{
-        source_order_metadata::Batch,
-        surface_material::WowSurfaceMaterial,
-    };
-    use myth::scene::SceneMutationFlags;
+    use menilla_assets::{source_order_metadata::Batch, surface_material::WowSurfaceMaterial};
 
-    fn mesh(assets: &AssetServer, targets: u32) -> Mesh {
+    #[test]
+    fn depth_prime_episodes_keep_scene_topology_and_reuse_the_live_material() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
         let geometry = assets.geometries.add(Geometry::new_plane(1., 1.));
-        let surface = WowSurfaceMaterial::default();
-        surface.set_instance(Vec4::new(1., 1., 1., 0.5));
-        let material = assets.materials.add(Material::new_custom(surface));
-        let mut mesh = Mesh::new(geometry, material);
-        mesh.init_morph_targets(targets, 4);
-        mesh
-    }
+        let fade = assets
+            .materials
+            .add(Material::new_custom(WowSurfaceMaterial::default()));
+        let opaque = assets
+            .materials
+            .add(Material::new_custom(WowSurfaceMaterial::default()));
+        let mut mesh = Mesh::new(geometry, fade);
+        mesh.init_morph_targets(2, 4);
+        let source = scene.add_mesh(mesh);
+        scene.set_morph_weights(source, vec![0.25, 0.75]);
+        let set_alpha = |alpha| {
+            assets
+                .materials
+                .get(fade)
+                .unwrap()
+                .as_custom::<WowSurfaceMaterial>()
+                .unwrap()
+                .set_instance(Vec4::new(1., 1., 1., alpha));
+        };
+        set_alpha(0.5);
+        scene.flush_render_state();
+        let cursor = scene.render_mutations().cursor;
+        assert!(scene.acknowledge_render_mutations(cursor));
+        let topology = scene.render_mutations().topology_epoch;
 
-    fn batch(node: NodeHandle) -> Batch {
-        Batch {
-            node,
+        let batch = Batch {
+            node: source,
             order: Default::default(),
             pivot: Vec3::ZERO,
             instance: 1,
             primes_depth: true,
-        }
-    }
-
-    fn acknowledge(scene: &mut Scene) {
-        scene.flush_render_state();
-        let cursor = scene.render_mutations().cursor;
-        assert!(scene.acknowledge_render_mutations(cursor));
-        assert!(!scene.render_mutations().requires_full_rebuild);
+        };
+        let mut primes = DepthPrimes::default();
+        primes.sync(&scene, &assets, [batch], true);
+        let first = primes
+            .material(source)
+            .expect("the translucent source primes");
         assert!(scene.render_mutations().entries.is_empty());
-    }
+        assert_eq!(primes.draws()[0].source, source);
+        let epoch = assets.materials.global_version();
 
-    #[test]
-    fn unchanged_depth_prime_sync_preserves_render_mutation_frontier() {
-        let assets = AssetServer::new();
-        let mut scene = Scene::new();
-        let source = scene.add_mesh(mesh(&assets, 2));
-        scene.set_morph_weights(source, vec![0.25, 0.75]);
-        scene.flush_render_state();
-        let mut primes = DepthPrimes::default();
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        let twin = primes.twin(source).unwrap();
-        acknowledge(&mut scene);
-        let cursor = scene.render_mutations().cursor;
-        let revision = scene.mesh(twin).unwrap().morph_revision();
+        scene.mesh_mut(source).unwrap().material = opaque;
+        primes.sync(&scene, &assets, [batch], true);
+        assert!(primes.draws().is_empty());
+        scene.mesh_mut(source).unwrap().material = fade;
+        set_alpha(0.25);
+        primes.sync(&scene, &assets, [batch], true);
+        assert_eq!(primes.material(source), Some(first));
+        assert_eq!(assets.materials.global_version(), epoch);
+        assert_eq!(scene.render_mutations().topology_epoch, topology);
+        assert_eq!(scene.morph_weights(source), Some(&[0.25, 0.75][..]));
 
-        for _ in 0..3 {
-            primes.sync(&mut scene, &assets, [batch(source)], true);
-            scene.flush_render_state();
-            assert_eq!(scene.render_mutations().cursor, cursor);
-            assert!(scene.render_mutations().entries.is_empty());
-            assert_eq!(scene.mesh(twin).unwrap().morph_revision(), revision);
-            assert_eq!(scene.morph_weights(twin), Some(&[0.25, 0.75][..]));
-        }
-    }
-
-    #[test]
-    fn depth_prime_sync_propagates_changed_geometry_and_both_weight_owners() {
-        let assets = AssetServer::new();
-        let mut scene = Scene::new();
-        let source = scene.add_mesh(mesh(&assets, 2));
-        scene.set_morph_weights(source, vec![0.25, 0.75]);
-        scene.flush_render_state();
-        let mut primes = DepthPrimes::default();
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        let twin = primes.twin(source).unwrap();
-        acknowledge(&mut scene);
-
-        let geometry = assets.geometries.add(Geometry::new_plane(2., 2.));
-        scene.mesh_mut(source).unwrap().geometry = geometry;
-        scene.set_morph_weights(source, vec![0.5, 0.125]);
-        // Remove the source edits from the journal so the following mutation
-        // witness can only be produced by syncing the existing twin.
-        acknowledge(&mut scene);
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        assert!(scene.render_mutations().entries.iter().any(|mutation| {
-            mutation.node == twin && mutation.flags.contains(SceneMutationFlags::RENDERABLE)
-        }));
-        assert_eq!(scene.mesh(twin).unwrap().geometry, geometry);
-        assert_eq!(scene.morph_weights(twin), Some(&[0.5, 0.125][..]));
-        scene.flush_render_state();
-        assert_eq!(scene.mesh(twin).unwrap().morph_target_influences(), [0.5, 0.125]);
-
-        // With no source-level component the old path leaves the twin's
-        // component alone, but a real mesh influence edit must still mirror.
-        let source = scene.add_mesh(mesh(&assets, 2));
-        let mut target_mesh = scene.mesh(source).unwrap().clone();
-        target_mesh.init_morph_targets(1, 4);
-        let target = scene.add_mesh(target_mesh);
-        scene.mesh_mut(source).unwrap().set_morph_target_influences(&[0.75, 0.25]);
-        acknowledge(&mut scene);
-        sync_twin_mesh(&mut scene, source, target);
-        assert_eq!(scene.mesh(target).unwrap().morph_target_influences(), [0.75]);
-        assert_eq!(scene.morph_weights(target), None);
-        assert!(scene.render_mutations().entries.iter().any(|mutation| mutation.node == target));
-        acknowledge(&mut scene);
-        let cursor = scene.render_mutations().cursor;
-        sync_twin_mesh(&mut scene, source, target);
-        assert_eq!(scene.render_mutations().cursor, cursor,
-            "different morph layouts with an equal effective prefix are idle");
-    }
-
-    #[test]
-    fn depth_prime_sync_preserves_absent_and_empty_scene_weights_and_retirement() {
-        let assets = AssetServer::new();
-        let mut scene = Scene::new();
-        let source = scene.add_mesh(mesh(&assets, 1));
-        let target = scene.add_mesh(mesh(&assets, 1));
-        scene.set_morph_weights(target, vec![0.5]);
-        acknowledge(&mut scene);
-        sync_twin_mesh(&mut scene, source, target);
-        assert_eq!(scene.morph_weights(target), Some(&[0.5][..]),
-            "an absent source component must not clear the target component");
-        scene.set_morph_weights(source, Vec::new());
-        acknowledge(&mut scene);
-        sync_twin_mesh(&mut scene, source, target);
-        assert_eq!(scene.morph_weights(target), Some(&[][..]));
-        let empty_target = scene.add_mesh(mesh(&assets, 1));
-        sync_twin_mesh(&mut scene, source, empty_target);
-        assert_eq!(scene.morph_weights(empty_target), Some(&[][..]),
-            "Some(empty) must also create a missing target component");
-        acknowledge(&mut scene);
-        let cursor = scene.render_mutations().cursor;
-        sync_twin_mesh(&mut scene, source, target);
-        assert_eq!(scene.render_mutations().cursor, cursor);
-
-        let mut primes = DepthPrimes::default();
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        let twin = primes.twin(source).unwrap();
-        primes.sync(&mut scene, &assets, [batch(source)], false);
-        assert_eq!(primes.twin(source), None);
-        assert!(scene.node(twin).is_none());
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        let twin = primes.twin(source).unwrap();
         scene.remove_node(source);
-        primes.sync(&mut scene, &assets, [batch(source)], true);
-        assert_eq!(primes.twin(source), None);
-        assert!(scene.node(twin).is_none());
+        assets.materials.remove(fade);
+        primes.sync(&scene, &assets, [batch], true);
+        assert!(primes.draws().is_empty());
+        assert!(assets.materials.get(first).is_none());
     }
 }

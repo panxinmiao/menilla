@@ -210,6 +210,7 @@ impl Mixed {
         let order = &mut self.order;
         let gx = &mut self.live_gx;
         Ok(composer
+            .with_transparent_companions(order.depth_companions())
             .with_transparent_order_provider(move |view| order.visible_order(view, camera))
             .with_opaque_draw_replacement(cohort)
             .add_custom_pass_with_depth(

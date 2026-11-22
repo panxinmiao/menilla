@@ -842,6 +842,7 @@ impl Stage {
             dither: false,
         });
         composer
+            .with_transparent_companions(order.depth_companions())
             .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
             .add_custom_pass(HookStage::BeforePostProcess, |_, bb| {
                 color.set(bb.scene_color);

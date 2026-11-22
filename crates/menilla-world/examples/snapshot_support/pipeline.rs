@@ -358,8 +358,14 @@ impl TimingFixture<'_> {
                 continue;
             }
 
-            let view = capture.capture(&frame, &sample, &self.engine.assets, time)?;
             let order = self.mixed.freeze_order(&frame, camera_world)?;
+            let view = capture.capture_with_transparent_companions(
+                &frame,
+                &sample,
+                &self.engine.assets,
+                time,
+                order.depth_companions(),
+            )?;
             drop(frame);
             let packet = OwnedFrame {
                 view,

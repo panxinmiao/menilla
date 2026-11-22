@@ -7,7 +7,7 @@ use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
     prelude::*,
     renderer::{
-        TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderDraw,
+        TransparentCompanion, TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderDraw,
         TransparentOrderEntry, TransparentOrderView,
     },
     scene::{NodeVisibilityCursor, SceneFrame, SceneFrameId},
@@ -106,9 +106,14 @@ impl Key {
 pub struct FrozenSourceOrder {
     frame_id: SceneFrameId,
     keys: Vec<Key>,
+    companions: Vec<TransparentCompanion>,
 }
 
 impl FrozenSourceOrder {
+    pub fn depth_companions(&self) -> &[TransparentCompanion] {
+        &self.companions
+    }
+
     /// Apply accepted pipeline facts after physical draw preparation.
     pub fn resolve(
         &self,
@@ -162,14 +167,16 @@ impl SourceOrder {
         }
     }
     pub fn depth_primes(&self) -> usize {
-        self.primes.len()
+        self.depth_companions().len()
+    }
+    pub fn depth_companions(&self) -> &[TransparentCompanion] {
+        self.primes.draws()
     }
     /// Last resolved M2 subsequence for this view, with each depth-copy flag.
     pub fn last_order(&self) -> &[(NodeHandle, bool)] {
         &self.last
     }
-    /// Synchronize source metadata and depth-copy lifetimes before publication.
-    /// Camera culling never gates these owners or their retirement.
+    /// Publish source metadata and this frame's depth draws before culling.
     pub fn prepare_scene(&mut self, scene: &mut Scene, assets: &AssetServer) {
         self.phase_times = [Duration::ZERO; 5];
         self.last.clear();
@@ -269,8 +276,7 @@ impl SourceOrder {
                 .min(u64::MAX as u128)
                 as u64;
         }
-        // DepthPrimes owns live leaf admission and retires old twins even
-        // when the catalog is empty or depth fill is disabled.
+        // Only current eligible leaves contribute view-local depth draws.
         record_phase(&mut probe, &mut self.phase_times[0]);
         self.primes.sync(
             scene,
@@ -282,8 +288,7 @@ impl SourceOrder {
             !self.no_depth_fill,
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
-        // Flush late billboard/attachment transforms and new twins without
-        // advancing simulation, source curves, material clocks or events.
+        // Flush late billboard/attachment transforms without advancing clocks.
         scene.flush_render_state();
         record_phase(&mut probe, &mut self.phase_times[2]);
     }
@@ -338,8 +343,7 @@ impl SourceOrder {
                 }
             }
         }
-        // Keep this pre-sync frontier: twin lifetime writes and the later
-        // render-state flush must remain visible to the next call.
+        // Keep the pre-flush frontier for any subsequent render-state edits.
         self.leaf_visibility_cursor = Some(cursor);
     }
 
@@ -367,6 +371,7 @@ impl SourceOrder {
         Ok(FrozenSourceOrder {
             frame_id: frame.id(),
             keys: self.capture_keys(scene, camera_world, |_| Some(0.), 0..self.catalog.len()),
+            companions: self.depth_companions().to_vec(),
         })
     }
 
@@ -383,11 +388,6 @@ impl SourceOrder {
         for draw in accepted.keys() {
             if let Some(ordinals) = self.catalog_rows.get(&draw.node) {
                 rows.extend_from_slice(ordinals);
-            }
-            if let Some(source) = self.primes.source_for(draw.node) {
-                if let Some(ordinals) = self.catalog_rows.get(&source) {
-                    rows.extend_from_slice(ordinals);
-                }
             }
         }
         // A source and its prime can both select the same row. Distinct rows
@@ -472,31 +472,24 @@ impl SourceOrder {
         let mut roots = HashMap::default();
         for row in rows {
             let (root, parent, batch) = self.catalog[row];
-            if !(scene.node(batch.node).is_some_and(|node| node.visible)
-                && scene.mesh(batch.node).is_some_and(|mesh| mesh.visible))
-            {
+            let Some(mesh) = scene.mesh(batch.node).filter(|mesh| {
+                mesh.visible && scene.node(batch.node).is_some_and(|node| node.visible)
+            }) else {
                 continue;
-            }
+            };
             // Preserve catalog order before the stable source sort, including
-            // complete ties. Hidden/opaque parents retain their key metadata.
+            // complete ties. Both passes share the live source geometry.
             let draws = [
-                Some((batch.node, false)),
-                self.primes.twin(batch.node).map(|node| (node, true)),
+                (Some(mesh.material), false),
+                (self.primes.material(batch.node), true),
             ]
-            .map(|source| {
-                let (node, copy) = source?;
-                let draw = scene.mesh(node)?;
-                // The source orders the view's live Transparent3d phase. Keep
-                // every parent's metadata, but never inspect a hidden leaf's material.
-                if !draw.visible || !scene.node(node)?.visible {
-                    return None;
-                }
+            .map(|(material, fill_copy)| {
                 let identity = TransparentDrawIdentity {
-                    node,
-                    geometry: draw.geometry,
-                    material: draw.material,
+                    node: batch.node,
+                    geometry: mesh.geometry,
+                    material: material?,
                 };
-                Some((identity, copy, band_for(identity)?))
+                Some((identity, fill_copy, band_for(identity)?))
             });
             if draws.iter().all(Option::is_none) {
                 continue;
@@ -504,9 +497,6 @@ impl SourceOrder {
             let Some(world) = scene.world_transform(batch.node) else {
                 continue;
             };
-            if scene.mesh(batch.node).is_none() {
-                continue;
-            }
             let center = world
                 .transform_point3(menilla_assets::wow_to_myth(batch.order.center()) - batch.pivot);
             let Some(facts) = *roots.entry((root, parent)).or_insert_with(|| {

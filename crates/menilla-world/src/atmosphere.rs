@@ -946,6 +946,7 @@ impl Atmosphere {
         let assets = engine.assets.clone();
         let composer = engine
             .compose_frame()?
+            .with_transparent_companions(source_order.depth_companions())
             .with_transparent_order_provider(move |view| {
                 source_order.visible_order(view, camera_world)
             })

@@ -731,8 +731,8 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     settle(&mut synchronous, &mut engine, adjacent);
     let expected_pixels = super::super::tests::render(&mut synchronous, &mut engine);
     let expected_inputs = render_inputs(&synchronous, &engine);
-    // Source composition publishes real depth-prime twins. Both routes must
-    // finish that same render work before comparing their full scene payload.
+    // Both routes must submit equivalent source depth-order draws before
+    // comparing their scene payloads and pixel output.
     let expected = super::super::tests::payload(&synchronous, &engine);
     let expected_owners = synchronous.rooms.assert_probe_owners(
         engine.scene_manager.get_scene(synchronous.scene_handle).unwrap(), &engine.assets, &synchronous.lights);

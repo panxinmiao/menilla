@@ -551,6 +551,7 @@ impl ActorPreview {
         let source = &source;
         let ffx = &mut self.ffx;
         composer
+            .with_transparent_companions(source_order.depth_companions())
             .with_transparent_order_provider(move |view| {
                 source_order.visible_order(view, camera_world)
             })

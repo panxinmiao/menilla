@@ -17,28 +17,34 @@
     "crates/menilla-assets/src/model_runtime.rs": "76d7389f1f4ebc500c0bb09b8b95b4a1fe12858cdfb07b243f87b3f986c9ac4f",
     "crates/menilla-assets/src/model_material.rs": "230e07abceee34e68839bc6d521928ec817c6ea861844a058db7f35a9914bd8f",
     "crates/menilla-assets/src/appearance/equipment.rs": "75bfa20ff8e0de7176e422f4bbe66c694d4567c59b0a8d5c1de6dfaa0d621aa9",
-    "crates/menilla-world/src/runtime/source_order.rs": "b1d0c24429473711b7dbd446a7239f984458261c7435fccbd972dae4e38cd8de",
-    "crates/menilla-world/src/runtime/source_zfill.rs": "3149a8269a235225d3f02e8c5ef8fec5bd74494726a4ca68d56787bcc6362bbb",
-    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "ef1130290d4ccb4cc6e5b6ba748c72c038e145e596d4e7885fed17303c3bbb27",
-    "crates/menilla-world/src/atmosphere.rs": "5d561d3aa750c1b04eafa04b0cbf34e179d0f2f6684440953fe892b6f963af87",
-    "crates/menilla-world/src/presentation/preview.rs": "8a087738f14f269ddc7821e4aac7de6482ffc11637675231b0950696210b66d6",
-    "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af"
+    "crates/menilla-world/src/runtime/source_order.rs": "3eb446b2d81d38234994d50b73b06ee1ff1bbae2befdb4ad2c814d9fddf5fcab",
+    "crates/menilla-world/src/runtime/source_zfill.rs": "f21f6f18f7aaf94916c1ef2e3d61c7a5ee3006321fa1e406b6026dd82ca45237",
+    "crates/menilla-world/src/runtime/source_order/gpu_tests.rs": "1d1e8eb2c32d99f233499bd542d21281ef89ba11b42c521f9b2668eb6e43b569",
+    "crates/menilla-world/src/atmosphere.rs": "39923f16e27e13f9c70d9f9b5d6fb1f223f28366997c78fc2d68198c093e7c9c",
+    "crates/menilla-world/src/presentation/preview.rs": "329692c930eb912b63aa43202e1401226e5d5f6822ee9aead97b575ec9185f48",
+    "crates/benilla-formats/src/models/sort_order.rs": "f81f72c21eb54b5646216e7c7ec1a436a349255cb8e41b81e16909d1f35472af",
+    "crates/menilla-app/src/client/glue_scene.rs": "e1ee2aca9353b506f2ce4d80a31c09b4aa4b3d898ebd3b354cb11269dd67ac1f",
+    "crates/menilla-world/examples/snapshot_support/mixed.rs": "ea20e23cbe642b52675606e53792ffeae15605f04264b13311e1f1dc2406bfac",
+    "crates/menilla-world/examples/snapshot_support/pipeline.rs": "aa7a0b3d675642a5e4f3d4ddbbe7ce98254368bbfeaef09c8d63a14587a6c25b",
+    "crates/menilla-world/src/loading/stream_tests.rs": "606f905e50f17063f715ff789a561507d3a488a667d4aeede667b5e355a47e77",
+    "crates/menilla-world/src/runtime/source_order/tests.rs": "c8e58b925901cabed10f2ecf4ab7f49fd2e9d34d055d255871628511bdd4e710"
   },
   "behavior": [
     "Use the unchanged benilla-formats BatchOrder/transparent_cmp, including signed planes, fill-copy priority, shader, squared batch/instance distance, fixed instance key, layer and opaque-tail keys. Preserve source band comparison and stable depth head-merge with ordinary accepted scene draws.",
     "Capture each instantiated batch leaf rather than its shared material. Generic Myth ordering matches generational node, geometry and material only after source acceptance. The cohort cannot admit dead, hidden or stale-identity draws; each rendering view owns its own cohort.",
-    "Reject a same-view leaf whose actual mesh.visible or node.visible is false before opening its material, both for keys and depth-prime admission. This follows Myth's actual render extraction predicate and pinned order_m2_transparents over the view's accepted Transparent3d phase. Keep the complete parent/root metadata map, stale-twin cleanup and live material checks for accepted leaves; add no frustum, distance, alpha-threshold, comparator, culling or clock change.",
-    "Build parent keys once per nonempty Bindings, preserving hidden/opaque roots and last-binding-wins membership. In the same prepare, census only source leaf existence and physical mesh/node visibility before the later twin/key traversals; feed depth-prime admission by iterator without another Batch vector. The twin pass and render settlement do not change original leaf visibility, and both downstream stages retain their own guards and live material reads. Even an empty live census must retire prior twin nodes/materials. No cross-frame visibility, material, geometry or transform cache is introduced.",
+    "Reject a same-view leaf whose actual mesh.visible or node.visible is false before opening its material, both for keys and depth-prime admission. This follows Myth's actual render extraction predicate and pinned order_m2_transparents over the view's accepted Transparent3d phase. Keep the complete parent/root metadata map, source allocation and live material checks for accepted leaves; add no frustum, distance, alpha-threshold, comparator, culling or clock change.",
+    "Build parent keys once per nonempty Bindings, preserving hidden/opaque roots and last-binding-wins membership. In the same prepare, census only source leaf existence and physical mesh/node visibility before the later depth/key traversals; feed depth-prime admission by iterator without another Batch vector. The depth pass and render settlement leave source leaf visibility intact. An empty census emits no depth draws. The material wrapper can live across alpha episodes while its exact source allocation remains loaded.",
     "Ordinary M2 batches use source band zero, replacing the former batch-index float bias. WMO batch biases and source sky bands retain their separate law.",
     "Retain compact prepared-appearance attachment ranges in PublishedModel so equipment retains its own instance ID while sharing its parent origin key. Move an attached batch authored centre with the same bind-mesh translation as its vertices.",
     "Under depth fill use the parent instance origin key and f32::MAX batch depth for authored depth writers. Preview views use each batch centre and create no depth copies. Like the pinned upstream adapter, centres are bind-pose points transformed by their batch frame, not independently resampled centre-bone poses. Myth native leaves retain full model-local skinned vertices, so no billboard pivot is subtracted unless the actual representation was rebased.",
-    "During 0<instance alpha<1 clone only authored depth-tested/writing non-multiply batches. Copy the live skin/geometry/morph binding, delegate the same material uniforms/textures/publication gate, mask all main colour attachments, write depth with reverse-Z raster bias -8 and retire copies/materials after the fade episode.",
+    "During 0<instance alpha<1 submit a depth companion for each eligible depth-tested/writing non-multiply batch. It shares source geometry, skin, morph state and transform, delegates the same material uniforms/textures/publication gate, masks all main colour attachments and writes depth with reverse-Z raster bias -8.",
     "Native Atmosphere and ActorPreview call the consumer before frame publication; render-only settlement advances no source clocks or simulation. Myth stable-filters nonmonotonic composite draw streams by explicit hook depth segment, preserving the application subsequence inside each segment.",
     "The existing depth-prime GPU case also probes the generic colour mask with a built-in rigid opaque UnlitMaterial: Off masked pixels must equal Required masked pixels, then removing the mask must expose the same blocker. Post-DPE MainPrepass diagnostics must report submitted GPU-only work with no CPU fallback for both Required frames.",
     "Mixed model-frame views use each accepted root's AtomicBool NoDepthFill snapshot as well as the whole-view preview switch. A NoDepthFill root uses authored batch-centre keys and creates no depth-prime twins; ordinary standing roots in that same view retain parent-origin/depth-fill keys. Setting the bit changes no authored material colour/depth-write policy."
   ],
   "generic_engine_seams": [
     "myth_render::TransparentOrderCohort and FrameComposer::with_transparent_order; accepted physical command frame-source identity, exact merge depth, and range submission.",
+    "TransparentCompanion submits a frame-local draw from the original mesh and an override material. It shares the source's culling and deformation facts and stays out of persistent Scene membership.",
     "MaterialPipelineOverrides::color_write_mask applied to direct and GPU-scene main colour targets. No WoW keys or zfill rules reside in Myth."
   ],
   "remaining_differences": [
@@ -114,5 +120,15 @@
     "engine_revision": "819c8504531550be2ea0805075b69a2a24945240",
     "validation": "Existing GPU depth-prime fixture verifies all-hidden actual pixels, twin/private-material retirement and restored generational prime. Typed timing evidence and limitations are recorded by P21-PUBLICATION-PROVENANCE.json.",
     "manifest": "crates/menilla-world/src/runtime/P21-PUBLICATION-PROVENANCE.json"
+  },
+  "frame_local_depth_companions": {
+    "engine_revision": "6dbdbbd2912a2cf32e3fd88749afa0c1d20949ca",
+    "baseline_client": "a5e7c830",
+    "source_site": "crates/benilla-world/src/zfill.rs",
+    "scope": "The ordinary M2 draw supplies geometry, deformation, and visibility for the additional view-local depth draw. The depth pass does not add, remove, or hide Scene nodes during fade changes. Myth refreshes coherent in-place material changes only on affected retained draws.",
+    "validation": "Fixed-clock GPU checks cover the active depth mask, source ordering, live skin pose, detached snapshot, and installed-content streaming. Four isolated release processes per arm used the same native zhCN-data hearthstone-and-walk fixture in alternating ABBAABBA order.",
+    "landing_walk_p50_p95_p99_ms": "14.59/17.36/18.31 to 12.34/14.44/15.95",
+    "resident_walk_p50_p95_p99_ms": "13.60/17.82/20.10 to 12.22/13.99/15.01",
+    "resident_turn_p50_p95_p99_ms": "11.63/15.68/18.64 to 11.22/15.18/16.28"
   }
 }

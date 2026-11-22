@@ -56,11 +56,18 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     let (far_root, far) = add_batch("far", -8., true);
     let mut order = SourceOrder::default();
     order.prepare_scene(&mut scene, &assets);
-    let twin = order
-        .primes
-        .twin(far)
-        .expect("half-alpha authored depth twin");
-    let view_draws = [near, far, twin].map(|node| accepted_draw(&scene, node));
+    let topology = scene.render_mutations().topology_epoch;
+    let [companion] = order.depth_companions() else {
+        panic!("the half-alpha source publishes one depth companion");
+    };
+    assert_eq!(companion.source, far);
+    let mut depth_draw = accepted_draw(&scene, far);
+    depth_draw.draw.material = companion.material;
+    let view_draws = [
+        accepted_draw(&scene, near),
+        accepted_draw(&scene, far),
+        depth_draw,
+    ];
     let camera_world = Affine3A::IDENTITY;
     let camera = Camera::new_perspective(60., 1., 0.1).extract_render_camera();
     let describe = |keys: Vec<Key>| {
@@ -83,17 +90,18 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
         assert_eq!(live.len(), 3);
         assert_eq!(
             order.last_order(),
-            &[(twin, true), (far, false), (near, false)]
+            &[(far, true), (far, false), (near, false)]
         );
         assert_eq!(describe(owned.sorted_keys(&view_draws)), order.last_order());
         (publication.id(), owned)
     };
 
-    // New pose and source mode retire the twin and reverse the live order.
+    // New pose and source mode retire the requested draw and reverse the live order.
     scene.edit_node(near_root).set_position(0., 0., -12.);
     set_no_depth_fill(&scene, far_root, true);
     order.prepare_scene(&mut scene, &assets);
-    assert!(scene.node(twin).is_none());
+    assert!(order.depth_companions().is_empty());
+    assert_eq!(scene.render_mutations().topology_epoch, topology);
     let next_frame = scene.publish_frame();
     let new_live = order.visible_order(
         TransparentOrderView {
@@ -109,7 +117,7 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     assert_eq!(owned.resolve(frame_id, &view_draws).unwrap().len(), 3);
     assert_eq!(
         describe(owned.sorted_keys(&view_draws)),
-        &[(twin, true), (far, false), (near, false)]
+        &[(far, true), (far, false), (near, false)]
     );
 
     // Only physically sealed identities and alpha modes qualify. A changed
@@ -121,6 +129,6 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     assert_eq!(keys[0].entry().merge_depth.to_bits(), (-6_f32).to_bits());
     biased[0].alpha_mode = AlphaMode::Opaque;
     biased[1].draw.geometry = assets.geometries.add(Geometry::new_plane(2., 2.));
-    assert_eq!(describe(owned.sorted_keys(&biased)), &[(twin, true)]);
+    assert_eq!(describe(owned.sorted_keys(&biased)), &[(far, true)]);
     assert_eq!(owned.resolve(frame_id, &biased[..2]).unwrap().len(), 0);
 }
