@@ -215,6 +215,127 @@ pub(super) fn setup_with_state(state_home: Option<PathBuf>) -> (NativeSession, t
     );
     (s, h, t)
 }
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
+fn installed_mage_experience_bar_refreshes_after_each_server_packet() {
+    let (mut session, harness, mut elapsed) = setup();
+    lua::<()>(
+        &mut session,
+        r#"
+        XP_UPDATES = {}
+        REST_UPDATES = {}
+        local watcher = CreateFrame('Frame')
+        watcher:RegisterEvent('PLAYER_XP_UPDATE')
+        watcher:RegisterEvent('UPDATE_EXHAUSTION')
+        watcher:RegisterEvent('PLAYER_LEVEL_UP')
+        watcher:SetScript('OnEvent', function()
+            if event == 'PLAYER_XP_UPDATE' then
+                table.insert(XP_UPDATES, arg1 .. ':' .. UnitXP(arg1) .. ':' .. UnitXPMax(arg1))
+            elseif event == 'UPDATE_EXHAUSTION' then
+                table.insert(REST_UPDATES, tostring(arg1) .. ':' .. tostring(GetXPExhaustion()))
+            elseif event == 'PLAYER_LEVEL_UP' then
+                DING = {arg1, arg2, arg3, arg4, arg5, arg6, arg7, arg8, arg9}
+            end
+        end)
+        "#,
+    );
+    let values = |pairs| {
+        send(
+            &harness,
+            SessionEvent::ObjectValues {
+                guid: ME,
+                fields: ObjectFields::from_pairs(pairs),
+            },
+        );
+        send(&harness, SessionEvent::ObjectUpdateEnd);
+    };
+
+    // Unmodified MainMenuBar.xml reads both authoritative words in its event
+    // handler. Several packets in one pump must expose their own boundaries.
+    values(&[(716, 100), (717, 1000)]);
+    values(&[(716, 250)]);
+    values(&[(717, 1200)]);
+    values(&[(716, 250), (717, 1200)]);
+    pump(&mut session, &mut elapsed);
+    let bar_values = lua::<(u32, u32, u32, u32)>(
+        &mut session,
+        "local _, hi = MainMenuExpBar:GetMinMaxValues() \
+         return UnitXP('player'), UnitXPMax('player'), MainMenuExpBar:GetValue(), hi",
+    );
+    let (bar_text, prefix) = lua::<(String, Option<String>)>(
+        &mut session,
+        "return MainMenuBarExpText:GetText(), MainMenuExpBar.prefix",
+    );
+    let expected_text = prefix.map_or_else(
+        || "250 / 1200".into(),
+        |text| format!("{text} 250 / 1200"),
+    );
+    let xp_updates = lua::<Vec<String>>(&mut session, "return XP_UPDATES");
+
+    values(&[(194, 1 << 24), (1175, 150)]);
+    pump(&mut session, &mut elapsed);
+    let rest_updates = lua::<Vec<String>>(&mut session, "return REST_UPDATES");
+    let rested_bar = lua::<bool>(
+        &mut session,
+        "local r, g, b = MainMenuExpBar:GetStatusBarColor() \
+         return ExhaustionTick:IsShown() and r == 0 and math.abs(g - 0.39) < 0.01 \
+             and math.abs(b - 0.88) < 0.01",
+    );
+
+    values(&[(34, 59)]);
+    pump(&mut session, &mut elapsed);
+    let before_ding = lua::<(bool, bool, bool)>(
+        &mut session,
+        "return DING == nil, not not MainMenuExpBar:IsShown(), \
+         not not MainMenuBarMaxLevelBar:IsShown()",
+    );
+    send(
+        &harness,
+        SessionEvent::LevelUp(benilla_protocol::messages::LevelUpInfo {
+            level: 60,
+            health: 22,
+            powers: [15, 0, 0, 0, 0],
+            stats: [1, 2, 3, 4, -5],
+        }),
+    );
+    pump(&mut session, &mut elapsed);
+    let ding = lua::<Option<Vec<i32>>>(&mut session, "return DING");
+    // At cap the watched reputation bar takes the XP slot when present.
+    let watching_reputation = lua::<bool>(&mut session, "return GetWatchedFactionInfo() ~= nil");
+    let after_ding = lua::<(bool, bool, bool, bool)>(
+        &mut session,
+        "return not not MainMenuExpBar:IsShown(), not not MainMenuBarMaxLevelBar:IsShown(), \
+         not not ExhaustionTick:IsShown(), not not ReputationWatchBar:IsShown()",
+    );
+
+    // Observe every adjacent state before asserting so failures include the
+    // live values, localized text, and both sides of the stock bar transition.
+    assert_eq!(
+        (
+            bar_values,
+            bar_text,
+            xp_updates,
+            rest_updates,
+            rested_bar,
+            before_ding,
+            ding,
+            after_ding,
+        ),
+        (
+            (250, 1200, 250, 1200),
+            expected_text,
+            ["player:100:1000", "player:100:1000", "player:250:1000", "player:250:1200"]
+                .map(str::to_owned)
+                .to_vec(),
+            ["nil:300", "player:300"].map(str::to_owned).to_vec(),
+            true,
+            (true, true, false),
+            Some(vec![60, 22, 15, 1, 1, 2, 3, 4, -5]),
+            (false, !watching_reputation, false, watching_reputation),
+        ),
+    );
+}
+
 fn go(id: u32, target: u64) -> SessionEvent {
     SessionEvent::SpellGo {
         caster: ME,

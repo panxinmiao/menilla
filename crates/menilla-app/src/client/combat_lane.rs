@@ -13,6 +13,7 @@ use std::time::Instant;
 mod world_cut_tests;
 
 pub(super) enum CombatNotice {
+    LevelUp(benilla_protocol::messages::LevelUpInfo),
     ChestTarget {
         caster: u64,
         spell_id: u32,
@@ -42,6 +43,16 @@ impl NativeSession {
         let time = s.game_time.on_message(event, tick).is_some();
         let aura = s.auras.event(event, now);
         let item = s.casting_items.event(event);
+        let level_up = if let SessionEvent::LevelUp(info) = event {
+            // SMSG_LEVELUP_INFO (0x5e38c0) owes a packet-place notice for the held player.
+            if s.objects.active_player().is_some() {
+                self.combat_lane
+                    .push((super::group::stamp(), CombatNotice::LevelUp(*info)));
+            }
+            true
+        } else {
+            false
+        };
         let SharedState {
             objects,
             spell_state,
@@ -186,7 +197,7 @@ impl NativeSession {
             self.combat_lane
                 .push((super::group::stamp(), CombatNotice::Feedback(event.clone())));
         }
-        cast || action || aura || item || time || feedback || has_floating
+        cast || action || aura || item || time || feedback || has_floating || level_up
     }
     pub(super) fn combat_object_notice(
         &mut self,
@@ -366,6 +377,7 @@ impl NativeSession {
             return;
         };
         ui.script.host_out(|script| match notice {
+            CombatNotice::LevelUp(info) => ui.host.deliver_level_up(script, info),
             CombatNotice::ChestTarget { .. } => unreachable!("chest tail dispatched above"),
             CombatNotice::ItemRefusal { .. } => unreachable!("refusal walker dispatched above"),
             CombatNotice::ItemRecord { entry, known } => {
@@ -685,6 +697,40 @@ impl ClientHost {
             script.hosted(self, |s| snapshot.publish(s, auras::Publish::Entry));
         }
     }
+    fn deliver_level_up(
+        &mut self,
+        script: &mut UiScript,
+        info: benilla_protocol::messages::LevelUpInfo,
+    ) {
+        let level = info.level as i32;
+        // 0x5e4086-0x5e410e: the level tutorials run ahead of the event.
+        for &(threshold, id) in &super::tutorial::LEVEL_TRIGGERS {
+            if level >= threshold {
+                super::host::trigger_tutorial(script, &self.shared, id);
+                script.signal_point(self);
+            }
+        }
+        let [strength, agility, stamina, intellect, spirit] = info.stats;
+        script.fire_event(
+            "PLAYER_LEVEL_UP",
+            [
+                level,
+                info.health,
+                info.powers[0],
+                i32::from(level >= 10),
+                strength,
+                agility,
+                stamina,
+                intellect,
+                spirit,
+            ]
+            .into_iter()
+            .map(|value| ScriptValue::Int(i64::from(value)))
+            .collect(),
+        );
+        script.signal_point(self);
+    }
+
     pub(super) fn deliver_vital(&mut self, script: &mut UiScript, n: combat_watch::VitalNotice) {
         use combat_watch::VitalNotice as N;
         match n {
@@ -692,6 +738,27 @@ impl ClientHost {
             N::Global(event) => {
                 script.fire_event(event, vec![]);
                 script.signal_point(self);
+            }
+            N::Player(event) => {
+                script.fire_event(event, vec![ScriptValue::Str("player".into())]);
+                script.signal_point(self);
+            }
+            N::RestState(state) => {
+                script.fire_event("UPDATE_EXHAUSTION", vec![]);
+                script.signal_point(self);
+                let key = match state {
+                    1 => Some("ERR_EXHAUSTION_RESTED"),
+                    2 => Some("ERR_EXHAUSTION_NORMAL"),
+                    _ => None,
+                };
+                if let Some(key) = key {
+                    super::host::display_key(script, &self.shared, key);
+                    script.signal_point(self);
+                }
+                if state == 1 {
+                    super::host::trigger_tutorial(script, &self.shared, super::tutorial::id::RESTED);
+                    script.signal_point(self);
+                }
             }
             N::Signal {
                 guid,

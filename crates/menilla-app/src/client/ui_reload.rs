@@ -625,6 +625,9 @@ impl NativeSession {
             self.shared.borrow_mut().professions.world_enter(&mut ui.script);
             ui.script.host_out(|s| ui.host.progression_world_enter(s));
             ui.script.host_out(|s| ui.host.stable_world_enter(s));
+            // 0x4909d3 rebuilds reputation and selects the stock XP or max-level bar.
+            ui.script
+                .hosted(&mut ui.host, |s| s.fire_world_enter_rebuilds());
             let bound = bindings.after_world_enter_events(guid, ui);
             ui.script.host_out(|s| ui.host.death_world_enter_here(s));
             ui.script.host_out(|s| {

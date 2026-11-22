@@ -52,6 +52,18 @@ pub(crate) mod id {
     pub(crate) const KEYRINGS: u32 = 0x31;
 }
 
+/// Level thresholds in SMSG_LEVELUP_INFO's reference handler order.
+pub(super) const LEVEL_TRIGGERS: [(i32, u32); 8] = [
+    (3, id::CHATTING),
+    (4, id::TRAINERS),
+    (4, id::CAMERAS),
+    (5, 0x26), // Groups
+    (7, id::FRIENDS),
+    (7, 0x25), // Professions
+    (8, 0x20), // Jumping
+    (10, id::LEARNING_TALENTS),
+];
+
 /// What StopAttack (`0x5ecac0`) reads of the active player for its two tutorials, the stop's
 /// own site (`0x5ecaf7`-`0x5ecb54`): Food (`0x0a`) below half health, Drink (`0x0b`) for a mana
 /// user (`UNIT_FIELD_BYTES_0` byte 3 zero, `0x5ecb22`) below half mana, or with no maximum at all

@@ -22,6 +22,8 @@ pub(crate) enum VitalNotice {
         bridge: bool,
     },
     Global(&'static str),
+    Player(&'static str),
+    RestState(u8),
     InputTick,
     AutoMoveStop {
         guid: u64,
@@ -190,6 +192,20 @@ pub(crate) fn notice(
     {
         push(1222, true, VitalNotice::Usable);
         push(1222, true, VitalNotice::Global("PLAYER_COMBO_POINTS"));
+    }
+    if own && kind == ObjectType::Player {
+        // 0x5dd8a0's active-player mirror watches the two XP words independently.
+        if let Some((old, new)) = block.edge(index) {
+            match index {
+                716 | 717 => push(index, true, VitalNotice::Player("PLAYER_XP_UPDATE")),
+                1175 => push(index, true, VitalNotice::Player("UPDATE_EXHAUSTION")),
+                // 0x5de4e0 watches only byte 3 of PLAYER_BYTES_2.
+                194 if (old ^ new) & 0xff00_0000 != 0 => {
+                    push(index, true, VitalNotice::RestState((new >> 24) as u8));
+                }
+                _ => {}
+            }
+        }
     }
     if bridged {
         let event = match index {
