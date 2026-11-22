@@ -83,7 +83,8 @@ fn clamped_rotated_frames_ramps_and_cache_match_executed_source() {
             "x" => b.feet.x = v,
             "alpha" => b.alpha = v,
             "minx" => b.box_min.x = v,
-            "surfaces" => b.surfaces = v as usize,
+            // The pinned source keys receiver changes by count; the host uses a revision.
+            "surfaces" => b.receiver_revision = v as u64,
             "yaw" => b.rotation = Quat::from_rotation_y(v),
             _ => panic!(),
         };
