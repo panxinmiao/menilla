@@ -684,6 +684,18 @@ impl WorldView {
     /// An interactive host supplies its real clock independently of any engine
     /// animation-step clamp. Headless callers use update's deterministic clock.
     pub fn update_at(&mut self, engine: &mut Engine, dt: f32, now: f64) -> Result<()> {
+        self.update_at_with_weather(engine, dt, now, None)
+    }
+
+    /// A networked host supplies its process weather state after the packet and real-time tick.
+    /// The standalone viewer leaves the sample absent and advances its own scripted weather.
+    pub fn update_at_with_weather(
+        &mut self,
+        engine: &mut Engine,
+        dt: f32,
+        now: f64,
+        weather: Option<&environment::weather::WeatherState>,
+    ) -> Result<()> {
         ensure!(
             now.is_finite() && now >= self.wall_seconds,
             "nonmonotonic source wall clock"
@@ -719,7 +731,15 @@ impl WorldView {
             self.diagnostic_update_phase_times[4] = retired_actors_started.elapsed();
         }
         if let Some(atmosphere) = &mut self.atmosphere {
-            atmosphere.weather.tick(self.wall_seconds);
+            if let Some(weather) = weather {
+                if self.source_config.weather_density != weather.weather_density {
+                    self.source_config.weather_density = weather.weather_density;
+                    atmosphere.set_source_config(self.source_config);
+                }
+                atmosphere.weather.state = *weather;
+            } else {
+                atmosphere.weather.tick(self.wall_seconds);
+            }
         }
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {

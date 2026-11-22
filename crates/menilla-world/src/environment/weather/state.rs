@@ -64,6 +64,7 @@ impl Channel {
 
 /// The zone weather, the reference's `CMapWeather` manager.
 
+#[derive(Clone, Copy)]
 pub struct WeatherState {
     /// The latest wire type (`Fine` included).
     pub kind: WeatherKind,

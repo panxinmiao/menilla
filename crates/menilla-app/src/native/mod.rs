@@ -29,6 +29,7 @@ mod spell_fx_consequences;
 mod transport;
 mod transport_state;
 mod unit_fx;
+mod weather;
 mod zone_audio;
 
 use crate::{
@@ -296,6 +297,7 @@ struct Client {
     sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
     zone_audio: zone_audio::ZoneAudioFacts,
+    weather: weather::WeatherVisual,
     transports: transport_state::Transports,
     motion: Option<crate::client::BodyMotionWorld>,
     minimap_environment: Option<(SceneHandle, u64)>,
@@ -422,6 +424,7 @@ impl Client {
             session.cvar("SoundBufferSize").as_deref(),
         )?;
         session.park_camera_controls(options.capture.is_some());
+        let weather = weather::WeatherVisual::new(session.cvar("weatherDensity").as_deref());
         Ok(Self {
             session,
             glue,
@@ -449,6 +452,7 @@ impl Client {
             sheath_audio,
             packet_audio: Default::default(),
             zone_audio,
+            weather,
             transports,
             motion: None,
             minimap_environment: None,
@@ -734,6 +738,7 @@ impl Client {
                 pointer: &mut self.pointer,
                 packet_audio: &mut self.packet_audio,
                 zone_audio: &mut self.zone_audio,
+                weather: &mut self.weather,
                 audio: &mut self.audio,
                 cinematic: &mut self.cinematic,
                 hard_landings: &mut self.hard_landings,
@@ -838,6 +843,9 @@ impl Client {
                     }
                 }
                 HostAction::Cvar(change) if change.is("gamma") => {}
+                HostAction::Cvar(change) if change.is("weatherDensity") => {
+                    self.weather.set_density(&change.new);
+                }
                 HostAction::Cvar(change) if self.combat_fx.cvar(&change, &self.session) => {}
                 HostAction::Glue(request) if self.audio.glue_request(&request) => {}
                 HostAction::SoundCue(cue) => {
@@ -1092,6 +1100,8 @@ impl Client {
                 self.loading = None;
             }
         }
+        let real_now = ui_frame.elapsed.as_secs_f64();
+        self.weather.tick(real_now);
         self.advance_cinematic(dt);
         let landings = self
             .hard_landings
@@ -1375,7 +1385,7 @@ impl Client {
             let stream_was_pending = world
                 .stream_load_progress()
                 .is_some_and(|progress| !progress.complete);
-            world.update_at(engine, dt, ui_frame.elapsed.as_secs_f64())?;
+            world.update_at_with_weather(engine, dt, real_now, Some(self.weather.state()))?;
             self.profile.record("world_update", world_started.elapsed());
             for (name, duration) in world.update_timings() {
                 self.profile.record(name, duration);

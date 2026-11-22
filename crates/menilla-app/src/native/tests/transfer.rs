@@ -866,6 +866,8 @@ mod stable;
 mod world_map;
 #[path = "missile_log.rs"]
 mod missile_log;
+#[path = "weather.rs"]
+mod weather;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     transfer_fixture_with_state(start, None)
@@ -874,6 +876,14 @@ fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, S
 fn transfer_fixture_with_state(
     start: Destination,
     state_home: Option<PathBuf>,
+) -> (Client, Engine, Duration, Harness, SessionEvent) {
+    transfer_fixture_with_initial_events(start, state_home, [])
+}
+
+fn transfer_fixture_with_initial_events(
+    start: Destination,
+    state_home: Option<PathBuf>,
+    initial_events: impl IntoIterator<Item = SessionEvent>,
 ) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_entry_session_with_state;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
@@ -899,6 +909,9 @@ fn transfer_fixture_with_state(
     let mut client = Client::with_session(&mut engine, &options, session).unwrap();
     let mut elapsed = client.session.ui_frame().elapsed;
     let send = |event| harness.events.send(event).unwrap();
+    for event in initial_events {
+        send(event);
+    }
     send(SessionEvent::Worldport {
         map_id: start.map,
         position: start.position,

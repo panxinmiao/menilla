@@ -1,0 +1,32 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native server weather through the existing Myth CMapWeather, sky/light and precipitation implementation.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/net/world.rs": "ae626711afad38d735de43bcce35e088f95fdfbbd0c3622ef61e72fcfb63e7f7",
+    "crates/benilla-app/src/sound/weather.rs": "cdf0e938615bb2a807a48b346815664320e49817f7d8025dbe937357112fbb8f",
+    "crates/benilla-world/src/weather/mod.rs": "f13322865e527ea7d999140ed5b79cef3ae4f0ba0c695e64a767932939521f6b",
+    "crates/benilla-world/src/weather/precip/mod.rs": "df897e6b1e47db977f53a5c3a29438f86c98fc8e022f2f38dbcc485a3188f4ac"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/weather.rs": "828d75d3cc56611464b0a062233e6604e35bb71fb239656d75b7b64d1c86b470",
+    "crates/menilla-world/src/environment/weather/mod.rs": "064393c66cd5d483a184cb185facaacab451f07cdd956900f02e3c7e97b63b61",
+    "crates/menilla-world/src/environment/weather/state.rs": "897f036cfe51c2909b3fbfe59ad66bd6afbc1ad9546668d6d01b374852326552"
+  },
+  "contracts": [
+    "The packet presenter forwards every SMSG_WEATHER command even with no atmosphere. One session owner retains both ramps and the cut sequence across scene replacement. Weather type, grade and instant apply in receipt order at the current Time<Real> tick.",
+    "The renderer consumes the resolved snapshot before the same frame's room lighting and precipitation publication. Existing weatherDensity values scale spawn rates; the camera's WMO exterior visibility and existing effect clock still govern precipitation.",
+    "An armed source-style WOW_WEATHER override consumes server commands. When multiple scheduled steps are due together, the last drives the panel state.",
+    "Sound continues to follow the raw wire sound kit through the zone ambience owner."
+  ],
+  "validation": {
+    "selector": "installed_native_weather_keeps_early_packets_and_ramps_on_the_real_clock",
+    "scope": "Installed assets, channel transport, native headless render loop and independently sampled real/virtual clocks."
+  },
+  "boundaries": [
+    "Existing pinned weather shader policy remains the shader path. This node adds no alternate precipitation draw mode.",
+    "The fixture checks installed outdoor publication and does not use an external realm or physical audio device."
+  ]
+}

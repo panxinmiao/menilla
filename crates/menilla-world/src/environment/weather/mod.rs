@@ -57,6 +57,7 @@ pub fn parse_script(value: &str) -> Vec<WeatherStep> {
 pub struct WeatherTimeline {
     pub state: WeatherState,
     steps: Vec<WeatherStep>,
+    forced: bool,
 }
 impl Default for WeatherTimeline {
     fn default() -> Self {
@@ -65,6 +66,7 @@ impl Default for WeatherTimeline {
             steps: std::env::var("WOW_WEATHER")
                 .map(|s| parse_script(&s))
                 .unwrap_or_default(),
+            forced: false,
         }
     }
 }
@@ -73,18 +75,34 @@ impl WeatherTimeline {
         Self {
             state: WeatherState::default(),
             steps: parse_script(value),
+            forced: false,
         }
     }
 
     pub fn tick(&mut self, now: f64) {
+        self.tick_wire(now, std::iter::empty());
+    }
+
+    /// Apply this frame's commands in server order at the real clock sample.
+    /// A scripted panel override stays armed and consumes wire commands.
+    pub fn tick_wire(&mut self, now: f64, commands: impl IntoIterator<Item = (u32, f32, bool)>) {
+        let mut override_step = None;
         while self.steps.first().is_some_and(|step| step.at <= now) {
-            let step = self.steps.remove(0);
+            override_step = Some(self.steps.remove(0));
+        }
+        if let Some(step) = override_step {
+            self.forced = true;
             self.state.apply(
                 WeatherKind::from_wire(step.kind),
                 step.grade,
                 step.instant,
                 now,
             );
+        }
+        if !self.forced {
+            for (kind, grade, instant) in commands {
+                self.state.apply(WeatherKind::from_wire(kind), grade, instant, now);
+            }
         }
         self.state.resolve(now);
     }

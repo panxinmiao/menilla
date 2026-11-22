@@ -92,6 +92,7 @@ pub(super) struct Presentation<'a> {
     pub hard_landings: &'a mut super::hard_landing::HardLandings,
     pub packet_audio: &'a mut super::packet_audio::PacketAudio,
     pub zone_audio: &'a mut super::zone_audio::ZoneAudioFacts,
+    pub weather: &'a mut super::weather::WeatherVisual,
     pub audio: &'a mut crate::sound::ViewerAudio,
     pub cinematic: &'a mut super::cinematic::Cinematic,
     pub camera: &'a mut super::camera::FollowCamera,
@@ -498,6 +499,7 @@ impl WorldHost for Presentation<'_> {
         }
         self.transports.observe(event);
         self.zone_audio.weather(event);
+        self.weather.observe(event);
         if let Some(world) = self.world.as_ref() {
             self.packet_audio.capture(world, event);
             use super::creature_audio::CreaturePacket as C;
