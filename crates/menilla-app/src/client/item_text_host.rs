@@ -7,10 +7,10 @@ use super::{
     npc_text,
     query_cache::{Ask, QueryCache},
     selection::ObjectRef,
-    ClientCatalogs, ClientHost,
+    wdb, ClientCatalogs, ClientHost,
 };
 use benilla_protocol::{
-    messages::{ObjectType, BAG_PLAYER_INVENTORY},
+    messages::{opcode, ObjectType, BAG_PLAYER_INVENTORY},
     ObjectFields, SessionEvent,
 };
 use benilla_ui::script::{
@@ -93,7 +93,7 @@ impl Notice {
     }
 }
 
-struct Page {
+pub(super) struct Page {
     text: String,
     next: u32,
 }
@@ -142,9 +142,8 @@ impl Reader {
         self.pages.clear_pending();
     }
 
-    pub(super) fn clear_session(&mut self) {
-        self.forget();
-        self.pages.clear();
+    fn remember_page(&mut self, id: u32, text: String, next: u32) {
+        self.pages.insert(id, Page { text, next });
     }
 
     fn page(&self, id: u32, guid: Guid, ask: Ask<'_>) -> Option<&Page> {
@@ -164,6 +163,32 @@ impl Reader {
             creators: Vec::new(),
             shown: String::new(),
         });
+    }
+}
+
+impl wdb::SavedCache for Reader {
+    const FILE: &'static str = "pagetextcache.bin";
+    const TAG: u32 = 0x5750_5458;
+    const ANSWER: u16 = opcode::SMSG_PAGE_TEXT_QUERY_RESPONSE;
+    type Record = Page;
+
+    fn store(&self) -> &QueryCache<u32, Self::Record> {
+        &self.pages
+    }
+
+    fn store_mut(&mut self) -> &mut QueryCache<u32, Self::Record> {
+        &mut self.pages
+    }
+
+    fn install(&mut self, answer: SessionEvent) {
+        if let SessionEvent::PageText {
+            page_id,
+            text,
+            next_page_id,
+        } = answer
+        {
+            self.remember_page(page_id, text, next_page_id);
+        }
     }
 }
 
@@ -569,8 +594,7 @@ impl ClientHost {
                 self.shared
                     .borrow_mut()
                     .item_text
-                    .pages
-                    .insert(id, Page { text, next });
+                    .remember_page(id, text, next);
                 if let Some(script) = script {
                     self.item_text_answer(script, Record::Page(id), true);
                 }

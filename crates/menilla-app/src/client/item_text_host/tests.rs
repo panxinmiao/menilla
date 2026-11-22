@@ -1,10 +1,14 @@
 use super::*;
 use crate::client::{
-    casting_integration_tests::{lua, pump, send, setup, ME},
+    casting_integration_tests::{lua, pump, send, setup, setup_with_state, ME},
     inventory_integration_tests::{info, item, put_guid, template, values},
     tests::Harness,
 };
-use benilla_protocol::{guid, EntityKind};
+use benilla_protocol::{
+    guid,
+    messages::{opcode, parse_server},
+    EntityKind, RealmInfo, RosterCause,
+};
 
 const BOOK_ENTRY: u32 = 9_610_021;
 const LETTER_ENTRY: u32 = 9_610_022;
@@ -25,17 +29,18 @@ fn page(h: &Harness, page_id: u32, text: &str, next_page_id: u32) {
     );
 }
 
-#[test]
-#[ignore = "requires installed read-only FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
-fn installed_item_text_reads_books_letters_and_signs_in_packet_order() {
-    let (mut session, h, mut elapsed) = setup();
-    let mut book = info(&session, "Field Notes");
+fn install_readables(
+    session: &mut super::super::NativeSession,
+    h: &Harness,
+    elapsed: &mut std::time::Duration,
+) {
+    let mut book = info(session, "Field Notes");
     book.page_text = 7001;
-    template(&h, BOOK_ENTRY, book);
-    template(&h, LETTER_ENTRY, info(&session, "Sealed Letter"));
-    send(&h, item(BOOK, BOOK_ENTRY, 1, false, &[]));
+    template(h, BOOK_ENTRY, book);
+    template(h, LETTER_ENTRY, info(session, "Sealed Letter"));
+    send(h, item(BOOK, BOOK_ENTRY, 1, false, &[]));
     send(
-        &h,
+        h,
         item(
             LETTER,
             LETTER_ENTRY,
@@ -47,10 +52,17 @@ fn installed_item_text_reads_books_letters_and_signs_in_packet_order() {
     let mut slots = Vec::new();
     put_guid(&mut slots, 532, BOOK);
     put_guid(&mut slots, 534, LETTER);
-    send(&h, values(ME, &slots));
-    send(&h, SessionEvent::ObjectUpdateEnd);
-    pump(&mut session, &mut elapsed);
+    send(h, values(ME, &slots));
+    send(h, SessionEvent::ObjectUpdateEnd);
+    pump(session, elapsed);
     h.commands.try_iter().for_each(drop);
+}
+
+#[test]
+#[ignore = "requires installed read-only FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_item_text_reads_books_letters_and_signs_in_packet_order() {
+    let (mut session, h, mut elapsed) = setup();
+    install_readables(&mut session, &h, &mut elapsed);
 
     lua::<()>(
         &mut session,
@@ -269,4 +281,141 @@ fn installed_item_text_reads_books_letters_and_signs_in_packet_order() {
         "CloseItemText(); assert(ItemTextGetItem()==nil)",
     );
     assert!(session.shared.borrow().interaction_guid.is_none());
+}
+
+fn text_answer(h: &Harness, opcode: u16, id: u32, text: &str, next_page: Option<u32>) {
+    let mut body = id.to_le_bytes().to_vec();
+    body.extend_from_slice(text.as_bytes());
+    body.push(0);
+    if let Some(next_page) = next_page {
+        body.extend_from_slice(&next_page.to_le_bytes());
+    }
+    let packet = parse_server(opcode, &body).unwrap();
+    // The real IO sends the original body before the decoder's normal notification.
+    send(h, SessionEvent::SavedAnswer { opcode, body });
+    for event in benilla_protocol::decode(packet) {
+        send(h, event);
+    }
+}
+
+#[test]
+#[ignore = "requires installed read-only FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_item_text_cache_reuses_books_and_letters_on_next_launch() {
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("menilla-text-wdb-{:016x}", rand::random::<u64>()));
+    {
+        let (mut session, h, mut elapsed) = setup_with_state(Some(home.clone()));
+        install_readables(&mut session, &h, &mut elapsed);
+
+        lua::<()>(&mut session, "UseContainerItem(0, 1)");
+        assert!(h.commands.try_iter().any(|command| matches!(
+            command,
+            ClientCommand::PageTextQuery {
+                page_id: 7001,
+                guid: BOOK
+            }
+        )));
+        text_answer(
+            &h,
+            opcode::SMSG_PAGE_TEXT_QUERY_RESPONSE,
+            7001,
+            "第一页",
+            Some(7002),
+        );
+        text_answer(
+            &h,
+            opcode::SMSG_PAGE_TEXT_QUERY_RESPONSE,
+            7002,
+            "第二页",
+            Some(0),
+        );
+        pump(&mut session, &mut elapsed);
+
+        lua::<()>(&mut session, "UseContainerItem(0, 2)");
+        assert!(h.commands.try_iter().any(|command| matches!(
+            command,
+            ClientCommand::ItemTextQuery {
+                text_id: 7120,
+                key: LETTER
+            }
+        )));
+        text_answer(
+            &h,
+            opcode::SMSG_ITEM_TEXT_QUERY_RESPONSE,
+            7120,
+            "信件正文",
+            None,
+        );
+        pump(&mut session, &mut elapsed);
+        session.shutdown().unwrap();
+    }
+
+    let (mut session, h, mut elapsed) = setup_with_state(Some(home.clone()));
+    install_readables(&mut session, &h, &mut elapsed);
+
+    lua::<()>(&mut session, "UseContainerItem(0, 1)");
+    send(&h, SessionEvent::ReadItemOk { guid: BOOK });
+    pump(&mut session, &mut elapsed);
+    assert_eq!(
+        lua::<String>(&mut session, "return ItemTextGetText()"),
+        "第一页"
+    );
+    assert_eq!(
+        lua::<String>(&mut session, "ItemTextNextPage(); return ItemTextGetText()"),
+        "第二页"
+    );
+    assert_eq!(
+        lua::<String>(
+            &mut session,
+            "UseContainerItem(0, 2); return ItemTextGetText()"
+        ),
+        "信件正文"
+    );
+    assert!(!h.commands.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::PageTextQuery { .. } | ClientCommand::ItemTextQuery { .. }
+    )));
+
+    send(
+        &h,
+        SessionEvent::CharacterList {
+            characters: vec![super::super::tests::character()],
+            realm: Some(RealmInfo {
+                name: "Independent Text Realm".into(),
+                address: "127.0.0.1:8085".into(),
+                realm_type: 0,
+                flags: 0,
+                population: 1.0,
+                characters: 1,
+                category: 1,
+                id: 1,
+            }),
+            cause: RosterCause::Unasked,
+            epoch: 0,
+            generation: 0,
+        },
+    );
+    pump(&mut session, &mut elapsed);
+    pump(&mut session, &mut elapsed);
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(&mut session, "CloseItemText(); UseContainerItem(0, 1)");
+    assert!(h.commands.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::PageTextQuery {
+            page_id: 7001,
+            guid: BOOK
+        }
+    )));
+    lua::<()>(&mut session, "UseContainerItem(0, 2)");
+    assert!(h.commands.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::ItemTextQuery {
+            text_id: 7120,
+            key: LETTER
+        }
+    )));
+    session.shutdown().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
 }

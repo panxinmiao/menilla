@@ -1,17 +1,17 @@
-//! Source wdb.rs quest container. Original server bodies are never re-encoded.
+//! Source wdb.rs file container. Original server bodies are never re-encoded.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
-const TAG: u32 = 0x5751_5354;
 const BUILD: u32 = 0x16f3;
 const FORMAT: u32 = 1;
 
 pub(super) fn encode<'a>(
+    tag: u32,
     locale: u32,
     realm: &str,
     entries: impl Iterator<Item = (u32, &'a [u8])>,
 ) -> Vec<u8> {
     let mut out = Vec::new();
-    for word in [TAG, BUILD, locale, FORMAT, realm.len() as u32] {
+    for word in [tag, BUILD, locale, FORMAT, realm.len() as u32] {
         out.extend_from_slice(&word.to_le_bytes());
     }
     out.extend_from_slice(realm.as_bytes());
@@ -30,7 +30,12 @@ fn take_u32(bytes: &mut &[u8]) -> Option<u32> {
     Some(u32::from_le_bytes(*head))
 }
 
-pub(super) fn decode(bytes: &[u8], locale: u32, realm: &str) -> Option<Vec<(u32, Vec<u8>)>> {
+pub(super) fn decode(
+    bytes: &[u8],
+    tag: u32,
+    locale: u32,
+    realm: &str,
+) -> Option<Vec<(u32, Vec<u8>)>> {
     let mut bytes = bytes;
     let header = [
         take_u32(&mut bytes)?,
@@ -38,7 +43,7 @@ pub(super) fn decode(bytes: &[u8], locale: u32, realm: &str) -> Option<Vec<(u32,
         take_u32(&mut bytes)?,
         take_u32(&mut bytes)?,
     ];
-    if header != [TAG, BUILD, locale, FORMAT] {
+    if header != [tag, BUILD, locale, FORMAT] {
         return None;
     }
     let len = take_u32(&mut bytes)? as usize;

@@ -5,11 +5,11 @@ use super::{
     inventory::{items::RollCatalogs, live::LiveItem},
     npc_text,
     query_cache::{Ask, QueryCache},
-    ClientCatalogs, ClientHost,
+    wdb, ClientCatalogs, ClientHost,
 };
 use benilla_formats::{Chain, PackageRow, StationeryCatalog};
 use benilla_protocol::{
-    messages::{mail_action, mail_error, mail_message_type, mail_text_key, MailListEntry},
+    messages::{mail_action, mail_error, mail_message_type, mail_text_key, opcode, MailListEntry},
     SessionEvent,
 };
 use benilla_ui::script::{
@@ -94,9 +94,26 @@ impl Mailbox {
         self.detach();
         self.rows.clear();
     }
-    pub(super) fn end_session(&mut self) {
-        self.reset();
-        self.bodies.clear();
+}
+
+impl wdb::SavedCache for Mailbox {
+    const FILE: &'static str = "itemtextcache.bin";
+    const TAG: u32 = 0x5749_5458;
+    const ANSWER: u16 = opcode::SMSG_ITEM_TEXT_QUERY_RESPONSE;
+    type Record = String;
+
+    fn store(&self) -> &QueryCache<u32, String> {
+        &self.bodies
+    }
+
+    fn store_mut(&mut self) -> &mut QueryCache<u32, String> {
+        &mut self.bodies
+    }
+
+    fn install(&mut self, answer: SessionEvent) {
+        if let SessionEvent::MailItemText { text_id, text } = answer {
+            self.bodies.insert(text_id, text);
+        }
     }
 }
 

@@ -42,7 +42,9 @@ use crate::{
     sound::ViewerAudio,
 };
 use anyhow::{Context, Result, bail};
-use benilla_formats::{Chain, LoadingScreenCatalog, MapCatalog};
+use benilla_formats::{
+    Chain, ItemGesture, ItemGroupSoundsCatalog, LoadingScreenCatalog, MapCatalog,
+};
 use benilla_protocol::SessionEvent;
 use clap::Parser;
 use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::ClipboardRequest};
@@ -274,6 +276,7 @@ struct Client {
     session: NativeSession,
     glue: GlueSceneRenderer,
     audio: ViewerAudio,
+    item_group_sounds: Option<ItemGroupSoundsCatalog>,
     movie_audio: movie::Tracks,
     cover: cover::Cover,
     cinematic: cinematic::Cinematic,
@@ -419,6 +422,9 @@ impl Client {
         let cinematic = cinematic::Cinematic::new(&mut chain);
         let transports = transport_state::Transports::load(&mut chain);
         let camera = camera::FollowCamera::new(session.camera_rig());
+        let item_group_sounds = benilla_formats::load_item_group_sounds(&mut chain)
+            .map_err(|error| log::warn!("ItemGroupSounds unavailable: {error:#}"))
+            .ok();
         let audio = ViewerAudio::from_chain_at_with_sound_buffer(
             chain,
             &options.data()?,
@@ -431,6 +437,7 @@ impl Client {
             session,
             glue,
             audio,
+            item_group_sounds,
             movie_audio: Default::default(),
             cover,
             cinematic,
@@ -852,6 +859,30 @@ impl Client {
                 }
                 HostAction::SoundKit(kit) => {
                     self.audio.play_kit(kit)?;
+                }
+                HostAction::Inventory(cue) => {
+                    let display_id = cue.auto_equip_display_id();
+                    let (Some(displays), Some(sounds)) = (
+                        &self.session.catalogs.item_displays,
+                        &self.item_group_sounds,
+                    ) else {
+                        continue;
+                    };
+                    let group = displays.get(display_id).map_or(0, |row| row.group_sounds);
+                    // The synthetic SetCursorItem then ClearCursor plays both gestures.
+                    for gesture in [ItemGesture::Pickup, ItemGesture::PutDown] {
+                        let Some(kit) = sounds.kit(group, gesture) else {
+                            continue;
+                        };
+                        if let Err(error) = self.audio.source_play_kit(
+                            kit,
+                            None,
+                            menilla_audio::Bus::Sfx,
+                            Default::default(),
+                        ) {
+                            log::debug!("auto-equip {gesture:?} sound {kit}: {error:#}");
+                        }
+                    }
                 }
                 HostAction::MessageSound(row) => {
                     if usize::from(row.type_tag) == benilla_formats::VOCAL_UI_LINES {

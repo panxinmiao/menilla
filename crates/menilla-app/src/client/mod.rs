@@ -132,6 +132,7 @@ mod minimap_host;
 mod world_dialog;
 mod world_map;
 mod world_services;
+mod wdb;
 mod trainer;
 pub(crate) mod unit_fx_receipts;
 pub(crate) mod video;
@@ -328,6 +329,8 @@ pub struct NativeSession {
     creature_file: names_store::CreatureStoreFile,
     gameobject_file: gameobjects::store::GameObjectStoreFile,
     quest_file: quest_log::store::QuestStoreFile,
+    page_text_file: wdb::WdbFile<item_text_host::Reader>,
+    item_text_file: wdb::WdbFile<mail_host::Mailbox>,
     name_lane: Vec<(u64, relation_host::FieldNotice)>,
     reputation_lane: Vec<(u64, reputation_host::ReputationNotice)>,
     group_lane: Vec<GroupDebt>,
@@ -402,6 +405,8 @@ impl NativeSession {
         let gameobject_file =
             gameobjects::store::GameObjectStoreFile::new(store.clone(), chain.locale());
         let quest_file = quest_log::store::QuestStoreFile::new(store.clone(), chain.locale());
+        let page_text_file = wdb::WdbFile::new(store.clone(), chain.locale());
+        let item_text_file = wdb::WdbFile::new(store.clone(), chain.locale());
         manager.set_notices(
             GlueNotice::ALL
                 .map(|notice| NoticeState::from_cvar(cvars.get(notice.cvar()).unwrap_or("0"))),
@@ -560,6 +565,8 @@ impl NativeSession {
             creature_file,
             gameobject_file,
             quest_file,
+            page_text_file,
+            item_text_file,
             name_lane: Vec::new(),
             reputation_lane: Vec::new(),
             group_lane: Vec::new(),
@@ -836,6 +843,17 @@ impl NativeSession {
             output
                 .errors
                 .push(format!("save creature cache: {error:#}"));
+        }
+        {
+            let shared = self.shared.borrow();
+            for (name, result) in [
+                ("page text", self.page_text_file.flush(&shared.item_text)),
+                ("item text", self.item_text_file.flush(&shared.mail)),
+            ] {
+                if let Err(error) = result {
+                    output.errors.push(format!("save {name} cache: {error:#}"));
+                }
+            }
         }
         if let Err(error) = self.quest_file.flush(&self.shared.borrow().quest_log) {
             output.errors.push(format!("save quest cache: {error:#}"));
@@ -1398,13 +1416,13 @@ impl NativeSession {
         // This is a character/session exit, including kept-link LoggedOut
         // (source net::session::disconnect), never a UI-only reload/worldport.
         self.shared.borrow_mut().casting_items.clear_session();
-        self.shared.borrow_mut().mail.end_session();
+        self.shared.borrow_mut().mail.reset();
         self.shared.borrow_mut().players.clear();
         self.shared.borrow_mut().auction = Default::default();
         self.shared.borrow_mut().stable = Default::default();
         self.shared.borrow_mut().social.clear_session();
         self.shared.borrow_mut().professions.clear();
-        self.shared.borrow_mut().item_text.clear_session();
+        self.shared.borrow_mut().item_text.forget();
         self.shared.borrow_mut().afk = false;
         self.death_session_clear();
         self.shared.borrow_mut().spell_state.session_end();
@@ -1621,6 +1639,23 @@ impl NativeSession {
         #[cfg(feature = "test-support")]
         let cache_maintenance_started = std::time::Instant::now();
         if let Some((realm, _)) = self.cache_identity.identity() {
+            {
+                let mut shared = self.shared.borrow_mut();
+                for (name, result) in [
+                    (
+                        "page text",
+                        self.page_text_file.load_realm(&realm, &mut shared.item_text),
+                    ),
+                    (
+                        "item text",
+                        self.item_text_file.load_realm(&realm, &mut shared.mail),
+                    ),
+                ] {
+                    if let Err(error) = result {
+                        output.errors.push(format!("load {name} cache: {error:#}"));
+                    }
+                }
+            }
             if let Err(error) = self
                 .quest_file
                 .load_realm(&realm, &mut self.shared.borrow_mut().quest_log)
@@ -1642,6 +1677,17 @@ impl NativeSession {
                 output
                     .errors
                     .push(format!("load creature cache: {error:#}"));
+            }
+        }
+        {
+            let shared = self.shared.borrow();
+            for (name, result) in [
+                ("page text", self.page_text_file.tick(dt, &shared.item_text)),
+                ("item text", self.item_text_file.tick(dt, &shared.mail)),
+            ] {
+                if let Err(error) = result {
+                    output.errors.push(format!("save {name} cache: {error:#}"));
+                }
             }
         }
         if let Err(error) = self.creature_file.tick(dt, &self.shared.borrow().names) {
@@ -2141,6 +2187,8 @@ impl NativeSession {
             let saved_name = self.creature_file.keep_answer(event);
             let saved_go = self.gameobject_file.keep_answer(event);
             let saved_quest = self.quest_file.keep_answer(event);
+            let saved_text =
+                self.page_text_file.keep_answer(event) || self.item_text_file.keep_answer(event);
             let name_debts = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState { names, objects, .. } = &mut *shared;
@@ -2401,6 +2449,7 @@ impl NativeSession {
                 && !saved_name
                 && !saved_go
                 && !saved_quest
+                && !saved_text
                 && !matches!(
                     event,
                     SessionEvent::Connected { .. }

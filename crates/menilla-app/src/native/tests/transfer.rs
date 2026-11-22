@@ -889,6 +889,8 @@ mod weather;
 mod water_foam;
 #[path = "exploration_sound.rs"]
 mod exploration_sound;
+#[path = "equip_sound.rs"]
+mod equip_sound;
 #[path = "addon_media.rs"]
 mod addon_media;
 #[path = "blob_shadow.rs"]

@@ -26,6 +26,13 @@ pub enum InventoryBoundary {
     AutoEquipSound { display_id: u32 },
 }
 
+impl InventoryBoundary {
+    pub(crate) fn auto_equip_display_id(self) -> u32 {
+        let Self::AutoEquipSound { display_id } = self;
+        display_id
+    }
+}
+
 fn rolls<'a>(s: &'a SharedState, c: &'a ClientCatalogs) -> inventory::items::RollCatalogs<'a> {
     inventory::items::RollCatalogs {
         props: c.inventory.random.as_ref(),
