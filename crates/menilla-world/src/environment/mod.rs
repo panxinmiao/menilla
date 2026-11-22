@@ -4,4 +4,5 @@ pub mod drift;
 pub mod ffx;
 pub mod reticle;
 pub mod sky;
+pub(crate) mod water_foam;
 pub mod weather;

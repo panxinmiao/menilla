@@ -9,13 +9,17 @@ use super::{
             graph::{SceneDomain, SceneStage, SourceFfxGraph, SourceGammaScene},
         },
         reticle::{ReticleDraw, RETICLE_RUNG},
+        water_foam::{FOAM_RUNG, WaterFoamDraw},
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
 };
 use crate::{
     presentation::actors::selection_ring::TargetRingDraw,
-    runtime::source_target_ring::RING_RUNG,
+    runtime::{
+        source_surface_feedback::footprints::{FootprintDraw, FOOTPRINT_RUNG},
+        source_target_ring::RING_RUNG,
+    },
 };
 use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
@@ -181,9 +185,11 @@ pub struct Atmosphere {
     pub weather: WeatherTimeline,
     precipitation: Precipitation,
     pub(crate) blob_shadows: BlobDraw,
+    pub(crate) footprints: FootprintDraw,
     drift: UnderwaterDrift,
     pub(crate) target_ring: TargetRingDraw,
     pub(crate) reticle: ReticleDraw,
+    pub(crate) water_foam: WaterFoamDraw,
     ffx: SourceFfxGraph,
     decode: Option<TemplateFullscreenPass>,
     frame: FfxFrame,
@@ -279,9 +285,11 @@ impl Atmosphere {
             weather: WeatherTimeline::default(),
             precipitation: Precipitation::from_assets(&data.weather),
             blob_shadows: BlobDraw::default(),
+            footprints: FootprintDraw::default(),
             drift: UnderwaterDrift::from_assets(&data.drift),
             target_ring: TargetRingDraw::default(),
             reticle: ReticleDraw::default(),
+            water_foam: WaterFoamDraw::default(),
             ffx: SourceFfxGraph::gamma_ui_ground(),
             decode: None,
             frame: ffx::frame(Self::ffx_input(None, None, 0.)),
@@ -834,9 +842,11 @@ impl Atmosphere {
         self.liquid.sync(scene, 0., None);
         self.precipitation.hide();
         self.blob_shadows.hide();
+        self.footprints.hide();
         self.drift.hide();
         self.target_ring.hide();
         self.reticle.hide();
+        self.water_foam.hide();
         self.frame = ffx::frame(Self::ffx_input(None, None, 0.));
         self.published = false;
     }
@@ -924,9 +934,11 @@ impl Atmosphere {
         let (far, near) = effects.passes();
         let precipitation = &mut self.precipitation;
         let shadows = self.blob_shadows.pass_mut();
+        let footprints = self.footprints.pass_mut();
         let drift = &mut self.drift;
         let ring = self.target_ring.pass_mut();
         let reticle = self.reticle.pass_mut();
+        let foam = self.water_foam.pass_mut();
         let glare = &mut self.sky.celestial.glare_pass;
         let ffx = &mut self.ffx;
         let frame = self.frame;
@@ -1008,6 +1020,26 @@ impl Atmosphere {
         } else {
             composer
         };
+        let composer = if let Some(footprints) = footprints {
+            composer.add_custom_pass(
+                HookStage::AfterTransparentDepth(FOOTPRINT_RUNG),
+                move |graph, bb| {
+                    let Some(color) = bb.scene_color else {
+                        return bb;
+                    };
+                    let (color, depth) = footprints
+                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .expect("source footprint graph");
+                    GraphBlackboard {
+                        scene_color: Some(color),
+                        scene_depth: depth,
+                        ..bb
+                    }
+                },
+            )
+        } else {
+            composer
+        };
         let composer = if let Some(reticle) = reticle {
             composer.add_custom_pass(
                 HookStage::AfterTransparentDepth(RETICLE_RUNG),
@@ -1018,6 +1050,26 @@ impl Atmosphere {
                     let (color, depth) = reticle
                         .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
                         .expect("source ground reticle graph");
+                    GraphBlackboard {
+                        scene_color: Some(color),
+                        scene_depth: depth,
+                        ..bb
+                    }
+                },
+            )
+        } else {
+            composer
+        };
+        let composer = if let Some(foam) = foam {
+            composer.add_custom_pass(
+                HookStage::AfterTransparentDepth(FOAM_RUNG),
+                move |graph, bb| {
+                    let Some(color) = bb.scene_color else {
+                        return bb;
+                    };
+                    let (color, depth) = foam
+                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .expect("source water foam graph");
                     GraphBlackboard {
                         scene_color: Some(color),
                         scene_depth: depth,
@@ -1089,8 +1141,10 @@ impl Atmosphere {
             "celestial_fallbacks":self.sky.celestial.fallback_assets,
             "wdl":self.sky.wdl.available(),"wdl_tiles":self.sky.wdl.loaded_tiles(),
             "liquid_surfaces":self.liquid.surfaces.len(),
+            "water_foam":self.water_foam.diagnostics(),
             "liquid_missing_frame_sets":self.liquid.skipped_frame_sets,"liquid_missing":self.liquid_missing,
             "blob_shadow_vertices":self.blob_shadows.vertex_count(),
+            "footprints":self.footprints.diagnostics(),
             "target_ring_vertices":self.target_ring.vertex_count(),
             "weather_state":{"kind":format!("{:?}",state.kind),"effect_kind":format!("{:?}",state.effect_kind),
                 "intensity":state.intensity_a,"effect_density":state.effect_density,

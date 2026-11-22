@@ -1,8 +1,8 @@
 //! Pinned source water foam and visual footprint pools over resident query geometry.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-mod footprints;
+pub(crate) mod footprints;
 mod params;
-mod water;
+pub(crate) mod water;
 use anyhow::Result;
 use benilla_formats::{self as bf, Chain};
 use menilla_assets::{

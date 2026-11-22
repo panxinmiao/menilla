@@ -874,12 +874,16 @@ mod ground_reticle;
 mod selection_ring;
 #[path = "weather.rs"]
 mod weather;
+#[path = "water_foam.rs"]
+mod water_foam;
 #[path = "exploration_sound.rs"]
 mod exploration_sound;
 #[path = "addon_media.rs"]
 mod addon_media;
 #[path = "blob_shadow.rs"]
 mod blob_shadow;
+#[path = "footprints.rs"]
+mod footprints;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     transfer_fixture_with_state(start, None)

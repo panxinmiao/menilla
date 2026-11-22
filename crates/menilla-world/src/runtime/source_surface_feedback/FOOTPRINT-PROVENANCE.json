@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/footprints.rs": "2a9b8b293227f52ed8aeb8ccfc628f9bd5586b27d19c95f7401bf91e14f90fd0",
+    "crates/benilla-app/src/creature_anim/events.rs": "887b7f433aa5316351bec98d6aa0e503e70aa224e7632567c499cd484be684f5",
+    "crates/benilla-app/src/sound/footsteps.rs": "21f0384b811aa310967f086dd49560909b784eb6ec6150b9b3b00af044ab3369",
+    "crates/benilla-world/src/decal.rs": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100",
+    "crates/benilla-world/src/sky_order.rs": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/native/model_events.rs": "ef0ef061d7bd7b004d7fc86e53ce6117d6e224fb0162cdf8addbcc5e324bf476",
+    "crates/menilla-app/src/native/tests/footprints.rs": "70ba32ee70c726d6d792eb1d8fb82ecbb6bd061db4c637ee39b38c941c08f54e",
+    "crates/menilla-world/src/presentation/actors/model_events.rs": "cd19a330cb5929558de217fc2def4296fc20565280389e4af1a990754c4e46a4",
+    "crates/menilla-world/src/runtime/source_surface_feedback/footprints.rs": "79394ce1a3200d653c96254c03e0d44d30b41aaae5aa6642b2e77e4d065eff03",
+    "crates/menilla-world/src/sound/body_events.rs": "cf107ec5e9fbd22fbf347f9297304347a5c903ac788412adee7e0ac93e249186"
+  },
+  "scope": [
+    "Consume independent authored left/right footplant crossings from the actual actor or mount before visual replacement.",
+    "Resolve the current unit surface through the existing WMO/ADT footstep tables and TerrainType.Flags bit zero. Use the stepping body's CreatureModelData ink and inches-to-yard size with the rider's descriptor scale and suppression flags.",
+    "Load the original BLPs lazily through read-only MPQs. Stamp the six-plane footprint slab against the resident solid ADT/WMO BVH. Retain the two native scene pools, right-foot UV mirror and source six-second byte fade at the -50000 pass."
+  ],
+  "boundary": [
+    "The pinned Benilla source leaves showfootprints and the uv1 edge-fade ramp unwired. This adapter follows the pinned behavior.",
+    "The installed test covers authored left and right crossings on snowy ADT with a retained scene and does not exercise ridden or indoor visual acceptance."
+  ],
+  "validation": "installed_native_authored_footplants_project_on_snow_and_expire"
+}

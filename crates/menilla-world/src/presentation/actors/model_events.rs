@@ -1,6 +1,9 @@
 //! Read-only actual-Entity model event facts; no GUID rebinding or event clock.
 use super::*;
-use crate::{runtime::actor_pose::CastAnimationEvent, WorldView};
+use crate::{
+    runtime::{actor_pose::CastAnimationEvent, source_surface_feedback::FootPlant},
+    WorldView,
+};
 
 #[derive(Clone, Debug)]
 pub struct ActorModelFrame {
@@ -22,6 +25,7 @@ pub struct ActorModelAudioEvents {
     pub sounds: Vec<CastAnimationEvent>,
     pub vocals: Vec<CastAnimationEvent>,
     pub footsteps: Vec<CastAnimationEvent>,
+    pub footplants: Vec<CastAnimationEvent>,
     pub shakes: Vec<CastAnimationEvent>,
 }
 impl ActorModelAudioEvents {
@@ -30,6 +34,7 @@ impl ActorModelAudioEvents {
             sounds: pose.drain_sound_events(),
             vocals: pose.drain_vocal_events(),
             footsteps: pose.drain_footstep_events(),
+            footplants: pose.drain_footplant_events(),
             shakes: pose.drain_model_shake_events(),
         }
     }
@@ -38,6 +43,7 @@ impl ActorModelAudioEvents {
         self.sounds.is_empty()
             && self.vocals.is_empty()
             && self.footsteps.is_empty()
+            && self.footplants.is_empty()
             && self.shakes.is_empty()
     }
 }
@@ -147,7 +153,7 @@ impl WorldView {
             source_driven: actor.pose.is_some(),
         })
     }
-    /// These independent readers never consume combat/death/footprint/missile lanes.
+    /// Each model feedback lane drains independently of combat, death and missile events.
     pub fn drain_client_actor_model_audio_events(
         &self,
         entity: NodeHandle,
@@ -192,6 +198,39 @@ impl WorldView {
             },
             display_scale: mount.scale,
         })
+    }
+
+    pub fn client_footprint_yaw(&self, engine: &Engine, model: NodeHandle) -> Option<f32> {
+        let scene = engine.scene_manager.get_scene(self.scene_handle)?;
+        let rotation = crate::runtime::source_visibility::live_world(scene, model)?
+            .to_scale_rotation_translation().1;
+        Some(rotation.to_euler(EulerRot::YXZ).0)
+    }
+
+    pub fn present_client_footprints(
+        &mut self,
+        engine: &Engine,
+        plants: Vec<FootPlant>,
+        now: f32,
+    ) -> anyhow::Result<()> {
+        let Some(atmosphere) = &self.atmosphere else {
+            return Ok(());
+        };
+        if plants.is_empty() && atmosphere.footprints.is_empty() {
+            return Ok(());
+        }
+        let collision = if !plants.is_empty() && self.client_pick_ready() {
+            Some(self.client_static_camera_collision(engine)?)
+        } else {
+            None
+        };
+        let view = self.client_camera_projection(engine, engine.size()).map(|view| {
+            (view.eye, self.camera_pose().1 * Vec3::NEG_Z, view.view_projection)
+        });
+        if let Some(atmosphere) = &mut self.atmosphere {
+            atmosphere.footprints.update(&mut self.chain, collision.as_deref(), plants, view, now);
+        }
+        Ok(())
     }
 
     pub fn client_mount_source_attachment_point(

@@ -1,4 +1,4 @@
-//! Independent pinned631 model audio/shake readers on actual live/retained Entities.
+//! Independent pinned631 model audio, shake and footprint readers on actual world entities.
 use crate::{client::NativeSession, sound::ViewerAudio};
 use benilla_protocol::EntityKind;
 use menilla_assets::source_wmo_portal::{AudioEnvironmentFrame, UnitSurface};
@@ -6,7 +6,8 @@ use menilla_world::{
     presentation::actors::{ActorEntity, ActorModelAudioEvents},
     runtime::{
         source_footfall::{Display, FootfallFrame, FootfallKind},
-        source_model_shakes::{ModelEntityKind, ModelShakeEvent},
+        source_model_shakes::{footfall_side, ModelEntityKind, ModelShakeEvent},
+        source_surface_feedback::{FootPlant, FootprintSpec},
     },
     sound::{
         body_events::{BodyCue, BodyEventTables},
@@ -108,7 +109,7 @@ impl ModelEvents {
     pub fn frame(
         &mut self,
         engine: &Engine,
-        world: &WorldView,
+        world: &mut WorldView,
         session: &NativeSession,
         audio: &mut ViewerAudio,
         consequences: &mut super::spell_fx_consequences::SpellConsequences,
@@ -145,6 +146,7 @@ impl ModelEvents {
             .collect();
         let mut model_sounds = vec![];
         let mut shakes = vec![];
+        let mut footprints = vec![];
         // Keep the old placed-model namespace/book. Only source-driven actor
         // roots use the independent source scanner, never a second mixer event.
         for marker in world.take_model_events() {
@@ -242,6 +244,9 @@ impl ModelEvents {
             let Some(mut facts) = session.model_event_facts(world, captured.actor) else {
                 continue;
             };
+            // Visual ink belongs to the stepping body, while the print pool,
+            // wire scale and suppression flags are always the root rider's.
+            let (footprint_local, footprint_scale) = (facts.is_self, facts.scale);
             if let Some(mount) = mount {
                 // Collision and foley are the stepping child's. Hover,
                 // stealth and ghost still belong to the root rider.
@@ -314,6 +319,32 @@ impl ModelEvents {
                 environment,
                 world.client_ground_effect_at(environment.feet_absolute_render.into()),
             );
+            if !captured.audio.footplants.is_empty()
+                && terrain.is_some_and(|id| tables.terrain_leaves_footprints(id))
+            {
+                let ink = frame.display.and_then(|id| session.catalogs.creatures.footprint(id));
+                if let (Some(ink), Some(yaw)) = (ink, world.client_footprint_yaw(engine, frame.entity)) {
+                    let spec = FootprintSpec {
+                        texture_id: ink.texture_id,
+                        length: ink.length,
+                        width: ink.width,
+                    };
+                    footprints.extend(captured.audio.footplants.iter().filter_map(|event| {
+                        Some(FootPlant {
+                            local: footprint_local,
+                            point: point(event),
+                            yaw,
+                            scale: footprint_scale,
+                            spec,
+                            side: footfall_side(&event.ident)?,
+                            admitted: true,
+                            hover: rider.movement_flags & 0x4000_0000 != 0,
+                            stealth: facts.stealth,
+                            ghost: facts.ghost,
+                        })
+                    }));
+                }
+            }
             let current = frame
                 .display
                 .and_then(|id| {
@@ -418,6 +449,7 @@ impl ModelEvents {
             &mut self.cues,
             &mut self.failures,
         );
+        world.present_client_footprints(engine, footprints, now as f32)?;
         consequences.model_reader(
             model_sounds,
             model_live,

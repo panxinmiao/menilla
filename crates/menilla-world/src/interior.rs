@@ -704,6 +704,10 @@ impl WorldRooms {
     pub fn prepared(&self) -> Option<&PreparedEnvironment> {
         self.prepared.as_ref()
     }
+    pub(crate) fn preparation_generation(&self) -> u32 {
+        self.generation
+    }
+
     pub fn verdict(&self) -> Option<&CameraVerdict> {
         self.frame.as_ref()
     }

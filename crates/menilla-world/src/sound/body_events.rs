@@ -61,6 +61,10 @@ impl BodyEventTables {
             }
         }
     }
+    pub fn terrain_leaves_footprints(&self, terrain: u32) -> bool {
+        self.steps.as_ref().is_some_and(|steps| steps.terrain_leaves_footprints(terrain))
+    }
+
     pub fn footsteps(
         &self,
         frame: FootfallFrame,

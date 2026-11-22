@@ -52,11 +52,20 @@ pub struct CameraVerdict {
     pub terrain_z: Option<f32>,
 }
 
+/// The resident authoring identity used by effects that can outlive a liquid list.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum FoamSurfaceId {
+    /// An MCLQ chunk's lattice origin and liquid class.
+    Terrain([u32; 3], u8),
+    Wmo(PlacementId, u16),
+}
+
 pub struct PreparedEnvironment {
     raw: Arc<RegionEnvironment>,
     models: Vec<WmoModel>,
     instances: Vec<(PlacementId, WmoPortalInstance)>,
     liquids: Vec<WaterChunkInfo>,
+    foam_keys: Vec<Option<FoamSurfaceId>>,
     liquid_index: LiquidIndex,
     terrain: super::terrain::TerrainIndex,
     footprints: Vec<super::lighting::FootprintIndex>,
@@ -67,6 +76,11 @@ impl PreparedEnvironment {
     pub fn liquid_surfaces(&self) -> &[WaterChunkInfo] {
         &self.liquids
     }
+    /// Aligned with the same current liquid grids used by the camera and mover.
+    pub fn foam_keys(&self) -> &[Option<FoamSurfaceId>] {
+        &self.foam_keys
+    }
+
     /// Residency rebuilds preserve the source ever-visited water latch for
     /// unchanged placements; removing and recreating an identity starts fresh.
     pub fn inherit_liquid_visits(&mut self, previous: &Self) {
@@ -150,7 +164,11 @@ impl PreparedEnvironment {
         }
         let mut instances = Vec::new();
         let mut liquids = Vec::new();
+        let mut foam_keys = Vec::new();
         for l in &raw.adt_liquids {
+            foam_keys.push(l.mesh.positions.first().map(|p| {
+                FoamSurfaceId::Terrain(p.map(f32::to_bits), l.mesh.kind as u8)
+            }));
             liquids.push(source_liquid::wet_footprint(
                 &l.mesh,
                 &PlacementTransform::IDENTITY,
@@ -184,6 +202,7 @@ impl PreparedEnvironment {
                         group: gi as u16,
                     });
                     let pool = WmoPool::new(owner, &transform, g.bounds.as_ref());
+                    foam_keys.push(Some(FoamSurfaceId::Wmo(p.id, gi as u16)));
                     liquids.push(source_liquid::wet_footprint(
                         liquid,
                         &transform,
@@ -231,6 +250,7 @@ impl PreparedEnvironment {
             models,
             instances,
             liquids,
+            foam_keys,
             liquid_index,
             terrain,
             footprints,

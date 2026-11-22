@@ -21,7 +21,9 @@ pub mod visibility;
 use column_grid::ColumnGrid;
 pub use frustum::{Aabb, Frustum};
 pub use runtime::{AudioEnvironmentFrame, UnitSurface, WmoInteriorKeys};
-pub use runtime::{CameraQuery, CameraVerdict, InteriorClaim, PlacementPvs, PreparedEnvironment};
+pub use runtime::{
+    CameraQuery, CameraVerdict, FoamSurfaceId, InteriorClaim, PlacementPvs, PreparedEnvironment,
+};
 pub use runtime::{GroundHit, SourceGroundQuery};
 use seed::dominant_axes;
 pub use seed::{DownRaySeeds, down_ray_seeds, down_ray_seeds_scored, floor_z_at};

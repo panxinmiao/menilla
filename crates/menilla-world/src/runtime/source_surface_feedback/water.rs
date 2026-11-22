@@ -1,6 +1,6 @@
 use super::params::{
-    foam_params, foam_uv, rand01, record_alpha, record_size, wake_cooldown, WadeState,
-    RING_INTERVAL,
+    RING_INTERVAL, WadeState, foam_params, foam_uv, rand01, record_alpha, record_size,
+    wake_cooldown,
 };
 use super::*;
 use std::collections::HashMap;
@@ -62,9 +62,15 @@ struct Record {
     peak: f32,
     born: f32,
     ring: bool,
-    verts: Vec<Vec3>,
+    patch: Vec<WetPatch>,
     chunk: usize,
 }
+
+struct WetPatch {
+    chunk: usize,
+    vertices: Vec<Vec3>,
+}
+
 struct Unit {
     last_pos: Option<Vec3>,
     last_yaw: Option<f32>,
@@ -85,7 +91,7 @@ impl Unit {
         }
     }
 }
-pub(super) struct WaterFoam {
+pub(crate) struct WaterFoam {
     pool: Vec<Option<Record>>,
     self_cursor: usize,
     other_cursor: usize,
@@ -103,14 +109,14 @@ fn patch(
     size: f32,
     chunks: &[WaterChunkInfo],
     candidates: &[usize],
-) -> Option<(Vec<Vec3>, usize)> {
+) -> Option<(Vec<WetPatch>, usize)> {
     let (lo_x, hi_x, lo_y, hi_y) = (
         center[0] - size,
         center[0] + size,
         center[1] - size,
         center[1] + size,
     );
-    let mut verts = vec![];
+    let mut parts = Vec::new();
     let mut host = None;
     for &id in candidates {
         let info = chunks.get(id)?;
@@ -120,6 +126,7 @@ fn patch(
         if host.is_none() && info.contains(center[0], center[1]) {
             host = Some(id)
         }
+        let mut vertices = Vec::new();
         info.for_each_wet_cell(|[tl, tr, bl, br]| {
             let x = [tl[0], tr[0], bl[0], br[0]];
             let y = [tl[1], tr[1], bl[1], br[1]];
@@ -134,14 +141,20 @@ fn patch(
             if cx1 < lo_x || cx0 > hi_x || cy1 < lo_y || cy0 > hi_y {
                 return;
             }
-            verts.extend([tl, bl, br, tl, br, tr].map(menilla_assets::wow_to_myth));
+            vertices.extend([tl, bl, br, tl, br, tr].map(menilla_assets::wow_to_myth));
         });
+        if !vertices.is_empty() {
+            parts.push(WetPatch {
+                chunk: id,
+                vertices,
+            });
+        }
     }
     let host = host?;
-    (!verts.is_empty()).then_some((verts, host))
+    (!parts.is_empty()).then_some((parts, host))
 }
 impl WaterFoam {
-    pub(super) fn new(chunks: &[WaterChunkInfo]) -> Self {
+    pub(crate) fn new(chunks: &[WaterChunkInfo]) -> Self {
         Self {
             pool: (0..POOL_SIZE).map(|_| None).collect(),
             self_cursor: 0,
@@ -151,7 +164,32 @@ impl WaterFoam {
             emitted: 0,
         }
     }
-    pub(super) fn sync(
+    /// Keep only resident receivers when the publisher replaces or reorders the liquid list.
+    pub(crate) fn rebind(&mut self, chunks: &[WaterChunkInfo], next: &[Option<usize>]) {
+        self.index = WaterIndex::new(chunks);
+        for slot in &mut self.pool {
+            let Some(record) = slot else {
+                continue;
+            };
+            let Some(host) = next.get(record.chunk).copied().flatten() else {
+                *slot = None;
+                continue;
+            };
+            record.chunk = host;
+            record.patch.retain_mut(|part| {
+                let Some(index) = next.get(part.chunk).copied().flatten() else {
+                    return false;
+                };
+                part.chunk = index;
+                true
+            });
+            if record.patch.is_empty() {
+                *slot = None;
+            }
+        }
+    }
+
+    pub(crate) fn sync(
         &mut self,
         chunks: &[WaterChunkInfo],
         units: impl IntoIterator<Item = SurfaceUnit>,
@@ -235,7 +273,7 @@ impl WaterFoam {
                 [center[0] - size, center[1] - size],
                 [center[0] + size, center[1] + size],
             );
-            if let Some((verts, chunk)) = patch(center, size, chunks, &candidates) {
+            if let Some((patch, chunk)) = patch(center, size, chunks, &candidates) {
                 if ripples != 0 {
                     let cursor = if unit.local {
                         &mut self.self_cursor
@@ -256,7 +294,7 @@ impl WaterFoam {
                         peak: p.peak,
                         born: now,
                         ring: p.ring,
-                        verts,
+                        patch,
                         chunk,
                     });
                     self.emitted += 1;
@@ -277,7 +315,7 @@ impl WaterFoam {
             }
         }
     }
-    pub(super) fn frame(
+    pub(crate) fn frame(
         &self,
         textures: &SurfaceTextures,
         origin: Vec3,
@@ -297,7 +335,7 @@ impl WaterFoam {
             for r in records {
                 let size = record_size(r.size0, r.growth, r.born, now);
                 let alpha = record_alpha(r.peak, r.lifetime, r.born, now);
-                for &v in &r.verts {
+                for &v in r.patch.iter().flat_map(|part| &part.vertices) {
                     let w = menilla_assets::myth_to_wow(v);
                     let pos = v - origin;
                     centroid += pos;
@@ -327,8 +365,23 @@ impl WaterFoam {
         });
         out
     }
-    pub(super) fn diagnostics(&self) -> Value {
-        json!({"live":self.pool.iter().flatten().count(),"emitted":self.emitted,"units":self.units.len(),"capacity":[SELF_SLOTS,POOL_SIZE-SELF_SLOTS],"cold_index_cells":self.index.cells.len()})
+    pub(crate) fn diagnostics(&self) -> Value {
+        let (rings, wakes) = self
+            .pool
+            .iter()
+            .flatten()
+            .fold((0, 0), |(rings, wakes), record| {
+                (
+                    rings + usize::from(record.ring),
+                    wakes + usize::from(!record.ring),
+                )
+            });
+        json!({
+            "live": rings + wakes, "rings": rings, "wakes": wakes,
+            "emitted": self.emitted, "units": self.units.len(),
+            "capacity": [SELF_SLOTS, POOL_SIZE - SELF_SLOTS],
+            "cold_index_cells": self.index.cells.len(),
+        })
     }
 }
 fn root_seed(root: NodeHandle) -> u32 {
@@ -372,6 +425,49 @@ mod tests {
         foam.sync(&chunks, [unit()], 3., 1., 1);
         assert_eq!(foam.emitted, 2);
     }
+    #[test]
+    fn residency_reindexes_foam_and_removes_only_released_wet_patches() {
+        use menilla_assets::source_liquid::LiquidSource;
+
+        let chunk = |x: f32| {
+            WaterChunkInfo::new(
+                LiquidSource::AdtChunk,
+                benilla_formats::LiquidKind::Still,
+                [2, 2],
+                vec![[x, 0., 1.], [x + 4., 0., 1.], [x, 4., 1.], [x + 4., 4., 1.]],
+                vec![true],
+            )
+        };
+        let original = [chunk(-4.), chunk(0.)];
+        let mut foam = WaterFoam::new(&original);
+        let mut scene = Scene::new();
+        let unit = SurfaceUnit {
+            root: scene.create_node(),
+            local: true,
+            position: menilla_assets::wow_to_myth([-0.2, 2., 0.1]),
+            yaw: 0.,
+            scale: 1.,
+            height: 2.,
+            movement_flags: Some(0),
+        };
+        foam.sync(&original, [unit], 0., 0., 1);
+        assert_eq!(foam.pool[0].as_ref().unwrap().patch.len(), 2);
+
+        foam.rebind(&[chunk(0.), chunk(-4.)], &[Some(1), Some(0)]);
+        assert_eq!(foam.pool[0].as_ref().unwrap().chunk, 1);
+        foam.rebind(&[chunk(-4.)], &[None, Some(0)]);
+        let remaining = &foam.pool[0].as_ref().unwrap().patch;
+        assert_eq!(remaining.len(), 1);
+        assert!(
+            remaining[0]
+                .vertices
+                .iter()
+                .all(|p| menilla_assets::myth_to_wow(*p)[0] <= 0.)
+        );
+        foam.rebind(&[chunk(40.)], &[None]);
+        assert!(foam.pool[0].is_none());
+    }
+
     #[test]
     fn partitions_rotate_without_eviction_between_mover_and_peers() {
         let (mut a, mut b) = (0, 0);

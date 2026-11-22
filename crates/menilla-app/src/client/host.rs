@@ -41,6 +41,7 @@ pub enum HostAction {
 
 pub(super) struct SharedState {
     pub cvars: Cvars,
+    pub world_options: menilla_world::runtime::source_environment_config::SourceWorldOptions,
     pub display: super::video::Display,
     pub realmlist: Realmlist,
     pub actions: Vec<HostAction>,
@@ -443,6 +444,11 @@ impl CallHost for ClientHost {
         }
         if let ScriptCall::Reputation(call) = &call {
             return super::reputation_host::apply_call(&self.shared, *call);
+        }
+        if let ScriptCall::Console(line) = &call {
+            if self.shared.borrow_mut().world_options.console(line) {
+                return Some(Box::new(|_| {}));
+            }
         }
         if matches!(call, ScriptCall::CvarWritten) {
             self.shared.borrow_mut().sync_cvars(script);

@@ -410,6 +410,7 @@ impl NativeSession {
         let camera = camera_control::new_camera(&cvars);
         let shared = Rc::new(RefCell::new(SharedState {
             cvars,
+            world_options: Default::default(),
             display,
             realmlist,
             actions: Vec::new(),
@@ -731,6 +732,12 @@ impl NativeSession {
 
     pub fn arrived(&self) -> bool {
         self.arrived
+    }
+
+    pub(crate) fn source_world_options(
+        &self,
+    ) -> menilla_world::runtime::source_environment_config::SourceWorldOptions {
+        self.shared.borrow().world_options
     }
 
     pub fn set_interface_covered(&mut self, covered: bool) {

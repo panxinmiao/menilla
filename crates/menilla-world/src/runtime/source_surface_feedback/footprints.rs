@@ -1,5 +1,9 @@
 use super::*;
-use menilla_assets::source_blob_shadow::DecalFrame;
+use crate::runtime::camera::collision::CollisionWorld;
+use menilla_assets::{
+    effects::{FxTexture, WowEffectPass},
+    source_blob_shadow::{DecalFrame, DecalVertex},
+};
 use std::collections::VecDeque;
 const LIFETIME: f32 = 6.;
 const OWN_CAP: usize = 64;
@@ -33,12 +37,32 @@ impl Footprints {
         eye: Vec3,
         now: f32,
     ) {
+        self.sync_projected(
+            receivers.map(|_| plants).into_iter().flatten(),
+            origin,
+            eye,
+            now,
+            |out, frame, mirror| {
+                if let Some(receivers) = receivers {
+                    receivers.project(out, frame, |_| 1., |x, z| stamp_uv(frame, mirror, x, z));
+                }
+            },
+        );
+    }
+
+    fn sync_projected(
+        &mut self,
+        plants: impl IntoIterator<Item = FootPlant>,
+        origin: Vec3,
+        eye: Vec3,
+        now: f32,
+        mut project: impl FnMut(&mut Vec<DecalVertex>, &DecalFrame, bool),
+    ) {
         for pool in [&mut self.own, &mut self.shared] {
             while pool.front().is_some_and(|p| now - p.spawned >= LIFETIME) {
                 pool.pop_front();
             }
         }
-        let Some(receivers) = receivers else { return };
         for p in plants {
             let d = |a: f32, b: f32| a as f64 - b as f64;
             let (x, y, z) = (
@@ -73,16 +97,8 @@ impl Footprints {
                 max_y: 1.,
             };
             let mut raw = vec![];
-            let mirror = p.side == b'R';
-            if !receivers.project(
-                &mut raw,
-                &frame,
-                |_| 1.,
-                |x, z| {
-                    let [u, v] = frame.rect_uv(x, z);
-                    [if mirror { 1. - u } else { u }, v]
-                },
-            ) {
+            project(&mut raw, &frame, p.side == b'R');
+            if raw.is_empty() {
                 continue;
             }
             let verts = raw
@@ -162,6 +178,159 @@ impl Footprints {
         json!({"own":self.own.len(),"shared":self.shared.len(),"spawned":self.spawned,"capacity":[OWN_CAP,SHARED_CAP]})
     }
 }
+fn stamp_uv(frame: &DecalFrame, mirror: bool, x: f32, z: f32) -> [f32; 2] {
+    let [u, v] = frame.rect_uv(x, z);
+    [if mirror { 1. - u } else { u }, v]
+}
+
+pub(crate) const FOOTPRINT_RUNG: i32 = -50_000;
+
+/// One scene owns the original ink textures and the two lifetime rings.
+#[derive(Default)]
+pub(crate) struct FootprintDraw {
+    prints: Footprints,
+    ink_paths: Option<std::collections::HashMap<u32, String>>,
+    unavailable: std::collections::BTreeSet<u32>,
+    textures: SurfaceTextures,
+    pass: Option<WowEffectPass>,
+    vertices: usize,
+}
+
+impl FootprintDraw {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.prints.own.is_empty() && self.prints.shared.is_empty()
+    }
+
+    pub(crate) fn update(
+        &mut self,
+        chain: &mut Chain,
+        collision: Option<&CollisionWorld>,
+        plants: Vec<FootPlant>,
+        view: Option<(Vec3, Vec3, Mat4)>,
+        now: f32,
+    ) {
+        self.hide();
+        let (eye, forward, vp) = view.unwrap_or((Vec3::ZERO, Vec3::NEG_Z, Mat4::IDENTITY));
+        let mut admitted = Vec::new();
+        if collision.is_some() && view.is_some() {
+            admitted.extend(
+                plants
+                    .into_iter()
+                    .filter(|plant| plant.admitted && self.load_ink(chain, plant.spec.texture_id)),
+            );
+        }
+        self.prints
+            .sync_projected(admitted, Vec3::ZERO, eye, now, |raw, frame, mirror| {
+                let Some(world) = collision else { return };
+                // The footprint box is symmetric and centered on the resolved bone point.
+                let (w, l) = (frame.max_x, frame.max_z);
+                let bounds = Vec3::new(
+                    w * frame.cos.abs() + l * frame.sin.abs(),
+                    frame.max_y,
+                    l * frame.cos.abs() + w * frame.sin.abs(),
+                );
+                world.visit_decal_receivers(
+                    frame.center - bounds,
+                    frame.center + bounds,
+                    &mut |tri| {
+                        frame.append_triangle(
+                            raw,
+                            tri,
+                            |_| 1.,
+                            |x, z| stamp_uv(frame, mirror, x, z),
+                        );
+                    },
+                );
+            });
+        if let Some(pass) = self.pass.as_mut().filter(|_| view.is_some()) {
+            let frame = self
+                .prints
+                .frame(&self.textures, Vec3::ZERO, eye, forward, now);
+            self.vertices = frame.batches.iter().map(|batch| batch.vertices.len()).sum();
+            pass.set_frame(frame, vp.to_cols_array_2d());
+        }
+    }
+
+    pub(crate) fn hide(&mut self) {
+        self.vertices = 0;
+    }
+
+    pub(crate) fn pass_mut(&mut self) -> Option<&mut WowEffectPass> {
+        if self.vertices == 0 {
+            return None;
+        }
+        self.pass.as_mut()
+    }
+
+    pub(crate) fn diagnostics(&self) -> Value {
+        let mut data = self.prints.diagnostics();
+        data["vertices"] = json!(self.vertices);
+        data["pass"] = self.pass.as_ref().map_or(Value::Null, WowEffectPass::stats);
+        data["last_shared_ink"] = json!(self.prints.shared.back().map(|print| {
+            (
+                print.texture,
+                self.ink_paths
+                    .as_ref()
+                    .and_then(|paths| paths.get(&print.texture)),
+            )
+        }));
+        data["last_shared_point"] = json!(
+            self.prints
+                .shared
+                .back()
+                .map(|print| print.anchor.to_array())
+        );
+        data
+    }
+
+    fn load_ink(&mut self, chain: &mut Chain, id: u32) -> bool {
+        if self.textures.inks.contains_key(&id) {
+            return true;
+        }
+        if self.unavailable.contains(&id) {
+            return false;
+        }
+        let paths = self.ink_paths.get_or_insert_with(|| {
+            bf::load_footprint_textures(chain).unwrap_or_else(|error| {
+                log::warn!("footprint texture catalog: {error:#}");
+                Default::default()
+            })
+        });
+        let Some(path) = paths.get(&id) else {
+            self.unavailable.insert(id);
+            return false;
+        };
+        match ink_texture(chain, path) {
+            Ok(texture) => {
+                let slot = self.textures.inks.len();
+                self.pass
+                    .get_or_insert_with(|| WowEffectPass::new(vec![]))
+                    .extend_textures([texture]);
+                self.textures.inks.insert(id, slot);
+                true
+            }
+            Err(error) => {
+                log::warn!("footprint ink {path}: {error:#}");
+                self.unavailable.insert(id);
+                false
+            }
+        }
+    }
+}
+
+fn ink_texture(chain: &Chain, path: &str) -> Result<FxTexture> {
+    use anyhow::Context;
+    let decoded = benilla_blp::decode(&chain.read(&format!("{path}.blp"))?)?;
+    let mut mips = decoded.mips.into_iter();
+    let base = mips.next().context("empty source footprint texture")?;
+    Ok(FxTexture {
+        width: base.width,
+        height: base.height,
+        rgba: base.rgba,
+        mipmaps: mips.map(|m| m.rgba).collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
