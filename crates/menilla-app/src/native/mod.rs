@@ -422,6 +422,7 @@ impl Client {
             chain,
             &options.data()?,
             session.cvar("SoundBufferSize").as_deref(),
+            session.addon_files(),
         )?;
         session.park_camera_controls(options.capture.is_some());
         let weather = weather::WeatherVisual::new(session.cvar("weatherDensity").as_deref());

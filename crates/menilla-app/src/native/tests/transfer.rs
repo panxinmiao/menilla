@@ -876,6 +876,8 @@ mod selection_ring;
 mod weather;
 #[path = "exploration_sound.rs"]
 mod exploration_sound;
+#[path = "addon_media.rs"]
+mod addon_media;
 #[path = "blob_shadow.rs"]
 mod blob_shadow;
 

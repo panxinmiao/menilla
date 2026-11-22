@@ -104,6 +104,7 @@ pub fn publish_terrain_tile_cached(
     source_terrain::publish_tile(assets, &tile, origin, lights)
 }
 
+pub mod addon_files;
 pub mod material_contract;
 pub mod source_auras;
 pub mod source_blob_shadow;

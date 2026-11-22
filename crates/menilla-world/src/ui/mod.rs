@@ -2,6 +2,7 @@
 //! this module supplies MPQ, input, font metrics and Myth GPU IO. See ui/PROVENANCE.json.
 use anyhow::{Context, Result};
 use benilla_formats::Chain;
+use menilla_assets::addon_files::AddonFiles;
 use benilla_ui::script::{
     BlendMode, ExtractedQuad, MusicRequest, QuadContent, ScriptCall, ScriptValue, SoundRequest,
     TexCoords, UiScript, UnitState, ZoneTexts,
@@ -24,6 +25,7 @@ pub mod notifications;
 pub mod source_config;
 pub mod world_hover;
 use source_config::{SourceUiConfig, UiScreen};
+mod addon_texture;
 mod draw;
 pub mod files;
 mod portraits;
@@ -74,6 +76,9 @@ pub trait UiHost: benilla_ui::script::CallHost {
     fn source_state(&self) -> &nameplates::SourceHostState;
     fn source_state_mut(&mut self) -> &mut nameplates::SourceHostState;
     fn diagnostics(&self) -> serde_json::Value;
+    fn addon_files(&self) -> AddonFiles {
+        AddonFiles::default()
+    }
 }
 impl UiHost for ViewerHost {
     fn source_state(&self) -> &nameplates::SourceHostState {
@@ -125,6 +130,7 @@ impl MinimapCatalog {
 pub struct StockUi<H: UiHost = ViewerHost> {
     frame_profile: timings::UiFrameProfile,
     chain: Arc<Chain>,
+    addon_files: AddonFiles,
     pub script: UiScript,
     pub host: H,
     pub size: (u32, u32),
@@ -359,14 +365,25 @@ impl<H: UiHost> StockUi<H> {
             Some(atlas) => atlas,
             None => source_text::load_chain(chain.clone())?,
         };
+        let addon_files = host.addon_files();
+        font_atlas.bind_addon_files(addon_files.clone());
         script.set_text_measurer(Box::new(source_text::AtlasMeasurer::new(
             font_atlas.engine(),
             height.max(1.) / 768.,
         )));
         let probe = chain.clone();
-        script.set_texture_probe(Box::new(move |p| texture_path(&probe, p).is_some()));
+        let texture_files = addon_files.clone();
+        let texture_probe = addon_texture::Probe::default();
+        script.set_texture_probe(Box::new(move |p| {
+            if AddonFiles::is_addon_path(p) {
+                texture_probe.found(&probe, &texture_files, p)
+            } else {
+                texture_path(&probe, p).is_some()
+            }
+        }));
         let probe = chain.clone();
-        script.set_font_probe(Box::new(move |p| probe.contains(p)));
+        let font_files = addon_files.clone();
+        script.set_font_probe(Box::new(move |p| font_files.contains_font(&probe, p)));
         script.register_cvars(
             include_str!("../../../../reference/cvars.tsv")
                 .lines()
@@ -527,6 +544,7 @@ impl<H: UiHost> StockUi<H> {
         let mut ui = Self {
             frame_profile: Default::default(),
             chain,
+            addon_files,
             script,
             host,
             size,
@@ -1276,9 +1294,17 @@ return names[1], cooldown:GetName()
     }
     fn texture_wrapped(&mut self, path: &str, wrap: bool) -> Option<usize> {
         let emblem_mask = benilla_ui::script::emblem_mask_path(path);
+        let addon = emblem_mask.is_none() && AddonFiles::is_addon_path(path);
         let path_key = emblem_mask.unwrap_or(path).replace('/', "\\").to_lowercase();
         let key = if emblem_mask.is_some() {
             format!("emblem-mask:{path_key}")
+        } else if addon {
+            format!(
+                "addon:{}:{}:{}",
+                u8::from(wrap),
+                u8::from(!path.contains('/')),
+                addon_texture::stem(path),
+            )
         } else {
             format!("{}:{path_key}", u8::from(wrap))
         };
@@ -1288,19 +1314,32 @@ return names[1], cooldown:GetName()
         if self.missing.contains(&key) {
             return None;
         }
-        let bytes = self
-            .chain
-            .read(&path_key)
-            .or_else(|_| self.chain.read(&format!("{path_key}.blp")));
-        match bytes.ok().and_then(|b| benilla_blp::decode(&b).ok()) {
-            Some(mut image) if !image.mips.is_empty() => {
-                let mut mip = image.mips.remove(0);
+        let pixels = if addon {
+            addon_texture::pixels(&self.chain, &self.addon_files, path)
+        } else {
+            let bytes = self
+                .chain
+                .read(&path_key)
+                .or_else(|_| self.chain.read(&format!("{path_key}.blp")));
+            bytes
+                .ok()
+                .and_then(|b| benilla_blp::decode(&b).ok())
+                .and_then(|image| {
+                    image
+                        .mips
+                        .into_iter()
+                        .next()
+                        .map(|mip| (mip.width, mip.height, mip.rgba))
+                })
+        };
+        match pixels {
+            Some((width, height, mut rgba)) => {
                 if emblem_mask.is_some() {
-                    for texel in mip.rgba.chunks_exact_mut(4) {
+                    for texel in rgba.chunks_exact_mut(4) {
                         texel[..3].fill(0xFF);
                     }
                 }
-                let id = self.push_texture(mip.width, mip.height, mip.rgba);
+                let id = self.push_texture(width, height, rgba);
                 self.textures[id].wrap = wrap;
                 self.texture_ids.insert(key, id);
                 Some(id)

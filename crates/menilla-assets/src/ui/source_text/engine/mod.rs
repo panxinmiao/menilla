@@ -109,9 +109,10 @@ struct CacheStats {
 
 // ── The engine ──
 
-/// The shipping bundle/patch chain; arbitrary loose-addon font loading is not enabled.
+/// The shipping bundle/patch chain plus the host's optional guarded profile files.
 struct FontSource {
     chain: Arc<Mutex<Arc<benilla_formats::Chain>>>,
+    addons: crate::addon_files::AddonFiles,
 }
 
 /// The font engine: faces, the two caches, and the texture sheet.
@@ -167,6 +168,7 @@ impl TextEngine {
         let mut path_to_face = HashMap::new();
         let source = FontSource {
             chain: Arc::new(Mutex::new(chain.into())),
+            addons: Default::default(),
         };
         for &path in CLIENT_FONTS {
             let Some(bytes) = read_font_bytes(&source, path) else {
@@ -729,6 +731,11 @@ impl UiFontAtlas {
             ellipsis: super::EllipsisMemo::default(),
         })
     }
+    pub fn bind_addon_files(&self, addons: crate::addon_files::AddonFiles) {
+        if let Some(source) = self.lock().source.as_mut() {
+            source.addons = addons;
+        }
+    }
     pub fn begin_frame(&mut self, dpi: f32) {
         let (generation, dpi_moved) = {
             let mut e = self.lock();
@@ -781,15 +788,13 @@ impl UiFontAtlas {
     }
 }
 
-/// Read a font as a face opens it. Shipping adaptation uses the owned bundle chain;
-/// upstream loose-addon search is deliberately outside this host.
+/// Read a font as a face opens it using the bound native profile when present.
 fn read_font_bytes(source: &FontSource, path: &str) -> Option<Vec<u8>> {
-    source
+    let chain = source
         .chain
         .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .read(path)
-        .ok()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    source.addons.read_font(&chain, path)
 }
 
 /// A real-font engine for a test, the client faces off the patch chain; `None` without an install

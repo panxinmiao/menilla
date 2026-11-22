@@ -4,12 +4,13 @@ use std::{
     collections::HashSet,
     fs,
     io::ErrorKind,
-    path::{Component, Path, PathBuf},
+    path::PathBuf,
     sync::Arc,
 };
 
 use benilla_formats::Chain;
 use benilla_ui::script::{AddOnInfo, AddonStateFiles, EnableStore, UiScript};
+use menilla_assets::addon_files::{AddonFiles, plain_name};
 
 use super::{
     account_data::Identity,
@@ -157,15 +158,15 @@ pub(super) fn register(
         }
     }
     let enables = EnableStore::load(realm, &names, &files);
-    let profile = addon_root(&files);
-    let mut addons = registry(&chain, profile.as_deref());
+    let profile = addon_files(&files);
+    let mut addons = registry(&chain, &profile);
     for addon in &mut addons {
         addon.enabled = enables.enabled_for(&addon.name, addon.default_state, character);
     }
     let [account, character_dir] = saved_dirs(&files, identity);
-    if let Some(root) = profile {
+    if profile.root().is_some() {
         let fallback = chain.clone();
-        script.set_addon_loose_reader(Box::new(move |path| read_addon(&root, &fallback, path)));
+        script.set_addon_loose_reader(Box::new(move |path| profile.read_relative(&fallback, path)));
     }
     script.set_addon_chain_reader(Box::new(move |path| chain.read(path).ok()));
     let saves = store.clone();
@@ -183,8 +184,12 @@ pub(super) fn register(
 /// The character-selection AddOns window reads and writes the same profile state.
 pub(super) fn register_glue(script: &mut UiScript, chain: &Chain, store: &StateStore) {
     let files = EnableFiles::new(store);
-    let root = addon_root(&files);
-    script.register_addons(registry(chain, root.as_deref()), None, None, None);
+    script.register_addons(
+        registry(chain, &addon_files(&files)),
+        None,
+        None,
+        None,
+    );
     script.set_addon_state_files(Box::new(files));
 }
 
@@ -223,69 +228,16 @@ pub(super) fn save(
     files.errors.into_inner()
 }
 
-fn addon_root(files: &EnableFiles) -> Option<PathBuf> {
-    let path = files.store.home()?.join("AddOns");
+fn addon_files(files: &EnableFiles) -> AddonFiles {
+    let Some(home) = files.store.home() else {
+        return AddonFiles::default();
+    };
+    let path = home.join("AddOns");
     if let Err(error) = files.store.guard(&path) {
         files.report(format!("access add-ons {}: {error:#}", path.display()));
-        return None;
+        return AddonFiles::default();
     }
-    std::fs::canonicalize(path)
-        .ok()
-        .filter(|root| root.is_dir())
-}
-
-fn plain_name(name: &str) -> bool {
-    !name.starts_with('.')
-        && !name.contains(['/', '\\', ':'])
-        && matches!(
-            Path::new(name).components().next(),
-            Some(Component::Normal(_))
-        )
-}
-
-fn loose_file(root: &Path, parts: &[&str]) -> Option<PathBuf> {
-    let mut path = root.to_owned();
-    for part in parts {
-        let direct = path.join(part);
-        path = if direct.exists() {
-            direct
-        } else {
-            fs::read_dir(&path)
-                .ok()?
-                .flatten()
-                .find(|entry| {
-                    entry
-                        .file_name()
-                        .to_str()
-                        .is_some_and(|name| name.eq_ignore_ascii_case(part))
-                })?
-                .path()
-        };
-    }
-    let path = fs::canonicalize(path).ok()?;
-    (path.starts_with(root) && path.is_file()).then_some(path)
-}
-
-fn read_addon(root: &Path, chain: &Chain, relative: &str) -> Option<Vec<u8>> {
-    let relative = relative.replace('\\', "/");
-    let parts: Vec<_> = relative.split('/').collect();
-    if !parts.iter().all(|p| plain_name(p)) {
-        return None;
-    }
-    let from_archive = || chain.read(&format!("Interface/AddOns/{relative}")).ok();
-    // A loose Blizzard copy with its own TOC is skipped without moving the user's files.
-    let package = *parts.first()?;
-    let moved_aside = package
-        .get(..8)
-        .is_some_and(|s| s.eq_ignore_ascii_case("blizzard"))
-        && loose_file(root, &[package, &format!("{package}.toc")]).is_some();
-    if moved_aside {
-        return from_archive();
-    }
-    match loose_file(root, &parts) {
-        Some(path) => fs::read(path).ok(),
-        None => from_archive(),
-    }
+    AddonFiles::for_profile(Some(home), None)
 }
 
 fn collation_key(name: &str) -> (Vec<u16>, Vec<u16>) {
@@ -305,7 +257,7 @@ fn collation_key(name: &str) -> (Vec<u16>, Vec<u16>) {
     )
 }
 
-fn registry(chain: &Chain, root: Option<&Path>) -> Vec<AddOnInfo> {
+fn registry(chain: &Chain, profile: &AddonFiles) -> Vec<AddOnInfo> {
     let locale = chain.locale().index();
     let mut addons: Vec<_> = PACKAGES
         .iter()
@@ -315,7 +267,7 @@ fn registry(chain: &Chain, root: Option<&Path>) -> Vec<AddOnInfo> {
             addon.load_on_demand.then_some(addon)
         })
         .collect();
-    let Some(root) = root else {
+    let Some(root) = profile.root() else {
         return addons;
     };
     let Ok(entries) = fs::read_dir(root) else {
@@ -338,7 +290,7 @@ fn registry(chain: &Chain, root: Option<&Path>) -> Vec<AddOnInfo> {
             continue;
         }
         // A folder must have its own TOC. Chain fallback applies to its file loads.
-        let read = |file: &str| fs::read(loose_file(root, &[&name, file])?).ok();
+        let read = |file: &str| fs::read(profile.find_relative(&[&name, file])?).ok();
         if let Some(addon) = info(&name, locale, false, read) {
             seen.insert(name.to_ascii_lowercase());
             addons.push(addon);

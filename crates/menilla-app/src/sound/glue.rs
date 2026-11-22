@@ -8,6 +8,7 @@ use anyhow::{Context, Result};
 use benilla_formats::{Chain, LooseIndexCell, LooseOpen};
 use benilla_ui::script::GlueRequest;
 use menilla_audio::{AudioEngine, Bus, Playback, PreparedStream, VoiceId};
+use menilla_assets::addon_files::AddonFiles;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::Path, sync::Arc, time::Duration};
 
@@ -24,21 +25,36 @@ const CREDITS_TRACKS: [&str; 7] = [
     r"Sound\Music\CityMusic\Ironforge\tinkertownintro_moment.mp3",
 ];
 
-pub(super) struct GlueStreamSource(Arc<LooseIndexCell>);
+pub(super) struct GlueStreamSource {
+    install: Arc<LooseIndexCell>,
+    addons: AddonFiles,
+}
 impl GlueStreamSource {
     pub fn install() -> Arc<Self> {
-        Arc::new(Self(benilla_formats::install_index()))
+        Arc::new(Self {
+            install: benilla_formats::install_index(),
+            addons: AddonFiles::default(),
+        })
     }
     pub fn for_data(data: &Path) -> Arc<Self> {
+        Self::for_data_with_addons(data, AddonFiles::default())
+    }
+    pub fn for_data_with_addons(data: &Path, addons: AddonFiles) -> Arc<Self> {
         let data = data.to_path_buf();
-        Arc::new(Self(Arc::new(LooseIndexCell::new(move || {
-            benilla_formats::LooseIndex::build(data.parent(), &data)
-        }))))
+        Arc::new(Self {
+            install: Arc::new(LooseIndexCell::new(move || {
+                benilla_formats::LooseIndex::build(data.parent(), &data)
+            })),
+            addons,
+        })
     }
 }
 impl StreamSource for GlueStreamSource {
     fn read(&self, chain: &Chain, name: &str) -> Result<Vec<u8>> {
-        if let Some(file) = self.0.get().resolve(name, LooseOpen::Index) {
+        if AddonFiles::is_addon_path(name) {
+            return self.addons.read(chain, name);
+        }
+        if let Some(file) = self.install.get().resolve(name, LooseOpen::Index) {
             // A loose entry's failed open does not fall through to an archive.
             return file
                 .read()
@@ -47,7 +63,10 @@ impl StreamSource for GlueStreamSource {
         chain.read(name)
     }
     fn contains(&self, chain: &Chain, name: &str) -> bool {
-        self.0.get().resolve(name, LooseOpen::Index).is_some() || chain.contains(name)
+        if AddonFiles::is_addon_path(name) {
+            return self.addons.contains(chain, name);
+        }
+        self.install.get().resolve(name, LooseOpen::Index).is_some() || chain.contains(name)
     }
 }
 

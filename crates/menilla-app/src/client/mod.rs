@@ -292,6 +292,7 @@ pub struct NativeSession {
     pub io: NetHandles,
     chain: Arc<Chain>,
     source_data: PathBuf,
+    addon_files: menilla_assets::addon_files::AddonFiles,
     movie_source: Rc<benilla_formats::LooseIndex>,
     shared: Rc<RefCell<SharedState>>,
     policy: LoginPolicy,
@@ -514,6 +515,10 @@ impl NativeSession {
             io: handles,
             chain: Arc::new(chain),
             source_data: options.data.clone(),
+            addon_files: menilla_assets::addon_files::AddonFiles::for_profile(
+                store.home(),
+                Some(&options.data),
+            ),
             movie_source: glue_movie::loose_source(&options.data),
             shared,
             policy: LoginPolicy::new(options.environment),
@@ -595,7 +600,8 @@ impl NativeSession {
             self.chain.clone(),
             self.size.0 as f32,
             self.size.1 as f32,
-            ClientHost::new(self.shared.clone(), self.catalogs.clone()),
+            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                .with_addon_files(self.addon_files.clone()),
             atlas,
             move |script, _| {
                 glue_movie::bind_reader(script, movie_chain, movie_source);
@@ -712,6 +718,10 @@ impl NativeSession {
 
     pub fn chain(&self) -> Arc<Chain> {
         self.chain.clone()
+    }
+
+    pub(crate) fn addon_files(&self) -> menilla_assets::addon_files::AddonFiles {
+        self.addon_files.clone()
     }
 
     pub fn selected_character(&self) -> Option<Character> {
@@ -895,7 +905,8 @@ impl NativeSession {
             self.chain.clone(),
             self.size.0 as f32,
             self.size.1 as f32,
-            ClientHost::new(self.shared.clone(), self.catalogs.clone()),
+            ClientHost::new(self.shared.clone(), self.catalogs.clone())
+                .with_addon_files(self.addon_files.clone()),
             atlas,
             move |script, host| {
                 interface_files::install_macro_icons(script, addon_chain.clone(), source_data);

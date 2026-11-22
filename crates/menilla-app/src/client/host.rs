@@ -185,6 +185,7 @@ pub struct ClientHost {
     source: SourceHostState,
     unavailable: u64,
     pub(super) catalogs: Rc<ClientCatalogs>,
+    addon_files: menilla_assets::addon_files::AddonFiles,
 }
 
 pub(super) fn trigger_tutorial(script: &mut UiScript, shared: &Rc<RefCell<SharedState>>, id: u32) {
@@ -303,7 +304,13 @@ impl ClientHost {
             source: SourceHostState::default(),
             unavailable: 0,
             catalogs,
+            addon_files: Default::default(),
         }
+    }
+
+    pub(super) fn with_addon_files(mut self, files: menilla_assets::addon_files::AddonFiles) -> Self {
+        self.addon_files = files;
+        self
     }
 }
 
@@ -938,6 +945,9 @@ impl CallHost for ClientHost {
 }
 
 impl UiHost for ClientHost {
+    fn addon_files(&self) -> menilla_assets::addon_files::AddonFiles {
+        self.addon_files.clone()
+    }
     fn source_state(&self) -> &SourceHostState {
         &self.source
     }

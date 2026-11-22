@@ -2,6 +2,7 @@
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, SoundKitCatalog};
 use benilla_ui::script::{MusicRequest, SoundRequest};
+use menilla_assets::addon_files::AddonFiles;
 use menilla_audio::{
     AudioConfig, AudioEngine, AudioStats, AudioStatus, Bus, ClipId, Playback, PreparedStream,
     VoiceId,
@@ -66,13 +67,18 @@ impl ViewerAudio {
         chain: Chain,
         data: &Path,
         size_ms: Option<&str>,
+        addons: AddonFiles,
     ) -> Result<Self> {
         // Pinned Benilla's mixer latches SoundBufferSize in ms when opening the device.
         let mix_ahead_ms = size_ms
             .and_then(|value| value.trim().parse::<f64>().ok())
             .filter(|ms| ms.is_finite())
             .map(|ms| ms.round().clamp(10.0, 1000.0) as u32);
-        Self::from_chain_source(chain, glue::GlueStreamSource::for_data(data), mix_ahead_ms)
+        Self::from_chain_source(
+            chain,
+            glue::GlueStreamSource::for_data_with_addons(data, addons),
+            mix_ahead_ms,
+        )
     }
     fn from_chain_source(
         mut chain: Chain,
@@ -131,7 +137,13 @@ impl ViewerAudio {
                     None => Ok(None),
                 }
             }
-            SoundRequest::File(path) => self.source_play_file(&path),
+            SoundRequest::File(path) => match self.source_play_file(&path) {
+                Err(error) if AddonFiles::is_addon_path(&path) => {
+                    log::debug!("add-on sound {path}: {error:#}");
+                    Ok(None)
+                }
+                result => result,
+            },
         }
     }
 
@@ -176,8 +188,7 @@ impl ViewerAudio {
             return Ok(clip);
         }
         let bytes = self
-            .chain
-            .read(path)
+            .read_audio_file(path)
             .with_context(|| format!("reading audio {path}"))?;
         let clip = self
             .engine
@@ -192,12 +203,20 @@ impl ViewerAudio {
             .context("PlaySoundFile channel refused")
     }
 
+    fn read_audio_file(&self, path: &str) -> Result<Vec<u8>> {
+        if AddonFiles::is_addon_path(path) {
+            self.stream_source.read(&self.chain, path)
+        } else {
+            self.chain.read(path)
+        }
+    }
+
     pub fn music_request(&mut self, request: MusicRequest) -> Result<()> {
         if let Some(voice) = self.music.take() {
             self.engine.stop_voice_fade(voice, Duration::from_secs(4));
         }
         if let MusicRequest::Play(path) = request {
-            let bytes: Arc<[u8]> = self.chain.read(&path)?.into();
+            let bytes: Arc<[u8]> = self.read_audio_file(&path)?.into();
             let stream = PreparedStream::from_bytes(bytes)?;
             self.music = Some(self.engine.play_stream(
                 stream,
