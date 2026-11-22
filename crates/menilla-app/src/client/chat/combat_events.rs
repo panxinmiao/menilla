@@ -538,6 +538,7 @@ enum Emission {
     Feedback(combat::UnitCombat),
     Flash(u64),
     Info(String),
+    ActionSpellSlots(u32),
 }
 
 fn short_periodic_heal(row: Option<&benilla_formats::SpellDuration>, level: u32) -> bool {
@@ -833,11 +834,17 @@ impl NativeSession {
         &self,
         compose: impl FnOnce(PacketFacts<'_>) -> Vec<Emission>,
     ) -> Vec<Emission> {
-        let Some(ui) = self
-            .world_ui
-            .as_ref()
-            .filter(|_| self.arrived && !self.interface_covered)
-        else {
+        if !self.arrived || self.interface_covered {
+            return Vec::new();
+        }
+        self.compose_in_world_vm(compose)
+    }
+
+    fn compose_in_world_vm(
+        &self,
+        compose: impl FnOnce(PacketFacts<'_>) -> Vec<Emission>,
+    ) -> Vec<Emission> {
+        let Some(ui) = self.world_ui.as_ref() else {
             return Vec::new();
         };
         let state = self.shared.borrow();
@@ -1023,6 +1030,12 @@ impl NativeSession {
                 Emission::Flash(guid) => {
                     if let Some(ui) = &mut self.world_ui {
                         ui.script.flash_nameplate(guid);
+                    }
+                }
+                Emission::ActionSpellSlots(spell) => {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script
+                            .host_out(|script| ui.host.notify_aura_spell_slots(script, spell));
                     }
                 }
                 Emission::Info(text) => {

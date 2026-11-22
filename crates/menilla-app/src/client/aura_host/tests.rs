@@ -12,6 +12,86 @@ use crate::client::{
 
 #[test]
 #[ignore = "requires installed WoW FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet"]
+fn installed_local_aura_refreshes_matching_spell_and_macro_slots_in_source_order() {
+    const FROST_ARMOR: u32 = 168;
+    let (mut session, net, mut elapsed) = setup();
+    session.set_interface_covered(false);
+    let name = &session
+        .catalogs
+        .spells
+        .as_ref()
+        .unwrap()
+        .catalog
+        .get(FROST_ARMOR)
+        .unwrap()
+        .name;
+    let body = format!("/cast {name}");
+    {
+        let ui = session.world_ui.as_mut().unwrap();
+        ui.script
+            .hosted(&mut ui.host, |script| {
+                script.run_binding(&format!(
+                    "local id=CreateMacro('Armor',1,{body:?}); PickupMacro(id); PlaceAction(4)"
+                ))
+            })
+            .unwrap();
+    }
+    net.commands.try_iter().for_each(drop);
+    lua::<()>(
+        &mut session,
+        r#"
+        AuraSlotTrace={}
+        local f=CreateFrame('Frame')
+        f:RegisterEvent('ACTIONBAR_SLOT_CHANGED')
+        f:RegisterEvent('CHAT_MSG_SPELL_PERIODIC_SELF_BUFFS')
+        f:RegisterEvent('CHAT_MSG_SPELL_AURA_GONE_SELF')
+        f:SetScript('OnEvent', function()
+            if event=='ACTIONBAR_SLOT_CHANGED' then
+                table.insert(AuraSlotTrace,tostring(arg1))
+            elseif event=='CHAT_MSG_SPELL_PERIODIC_SELF_BUFFS' then
+                table.insert(AuraSlotTrace,'gain')
+            else
+                table.insert(AuraSlotTrace,'fade')
+            end
+        end)
+        "#,
+    );
+
+    let apply = |guid| {
+        values(
+            guid,
+            &[(FIELD_UNIT_AURA, FROST_ARMOR), (FIELD_UNIT_AURAFLAGS, 8)],
+        )
+    };
+    let clear = || values(ME, &[(FIELD_UNIT_AURA, 0), (FIELD_UNIT_AURAFLAGS, 0)]);
+    let flush = |session: &mut NativeSession, elapsed: &mut _| {
+        send(&net, SessionEvent::ObjectUpdateEnd);
+        pump(session, elapsed);
+    };
+    send(&net, apply(ENEMY));
+    flush(&mut session, &mut elapsed);
+    send(&net, apply(ME));
+    flush(&mut session, &mut elapsed);
+    send(&net, values(ME, &[(FIELD_UNIT_AURAAPPLICATIONS, 1)]));
+    flush(&mut session, &mut elapsed);
+    send(&net, clear());
+    flush(&mut session, &mut elapsed);
+    let trace: String = lua(&mut session, "return table.concat(AuraSlotTrace, ',')");
+    assert_eq!(trace, "gain,2,4,2,4,fade");
+
+    session.set_interface_covered(true);
+    send(&net, apply(ME));
+    flush(&mut session, &mut elapsed);
+    let trace: String = lua(&mut session, "return table.concat(AuraSlotTrace, ',')");
+    assert_eq!(trace, "gain,2,4,2,4,fade,2,4");
+    assert!(!net
+        .commands
+        .try_iter()
+        .any(|cmd| matches!(cmd, menilla_session::ClientCommand::SetActionButton { .. })));
+}
+
+#[test]
+#[ignore = "requires installed WoW FrameXML/DBCs via MYTH_WOW_DATA; MemoryNet"]
 fn installed_aura_hover_shows_source_description_duration_dispel_and_stacks() {
     const INTELLECT: u32 = 1459;
     const TRACK_BEASTS: u32 = 1494;

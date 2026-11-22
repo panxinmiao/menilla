@@ -203,7 +203,7 @@ impl NativeSession {
             }
             FieldNotice::Aura(n) => {
                 if let super::auras::AuraNotice::Watch(watch) = &n {
-                    self.emit_aura_lines(watch);
+                    self.emit_aura_watch(watch);
                 }
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|s| ui.host.deliver_aura(s, n));

@@ -85,7 +85,7 @@ fn fade_event(class: UnitClass) -> &'static str {
 }
 
 impl PacketFacts<'_> {
-    fn aura_watch(&self, watch: &AuraWatch) -> Vec<Emission> {
+    fn aura_watch(&self, watch: &AuraWatch, show_lines: bool) -> Vec<Emission> {
         if !self
             .state
             .objects
@@ -95,16 +95,14 @@ impl PacketFacts<'_> {
             return Vec::new();
         }
         let class = self.class(watch.guid);
-        if !self.in_range(watch.guid, class) {
+        let mine = self.state.objects.self_guid() == Some(watch.guid);
+        let show_lines = show_lines && self.in_range(watch.guid, class);
+        if !show_lines && !mine {
             return Vec::new();
         }
-        let name = self.name(watch.guid);
-        let mine = class == UnitClass::Me;
+        let name = show_lines.then(|| self.name(watch.guid));
         let mut out = Vec::new();
         for removing in [true, false] {
-            if removing && watch.health as i32 <= 0 {
-                continue;
-            }
             let (before, after) = if removing {
                 (&watch.new, &watch.old)
             } else {
@@ -115,43 +113,63 @@ impl PacketFacts<'_> {
                 else {
                     continue;
                 };
-                let Some(spell) = self.spell(id).filter(|spell| !spell.passive) else {
-                    continue;
-                };
-                let helpful = slot < 32;
-                let word = match (removing, helpful) {
-                    (true, true) => "AURA_END",
-                    (true, false) => "AURA_END_HARMFUL",
-                    (false, true) => "AURA_START",
-                    (false, false) => "AURA_START_HARMFUL",
-                };
-                let word = mine.then(|| Word::with(word, &spell.name));
-                if removing {
-                    let args = [Arg::S(&spell.name), Arg::S(&name)];
-                    out.extend(self.formatted(
-                        fade_event(class),
-                        &format!("AURAREMOVED{}", person(class)),
-                        if mine { &args[..1] } else { &args },
-                        word,
-                    ));
-                } else {
-                    let report = if helpful {
-                        Report::PeriodicBuff
-                    } else {
-                        Report::PeriodicDamage
-                    };
-                    let tone = if helpful { "HELPFUL" } else { "HARMFUL" };
-                    let args = [Arg::S(&name), Arg::S(&spell.name)];
-                    out.extend(self.formatted(
-                        chat_event(class, class, report),
-                        &format!("AURAADDED{}{tone}", person(class)),
-                        if mine { &args[1..] } else { &args },
-                        word,
-                    ));
+                if removing && mine {
+                    out.push(Emission::ActionSpellSlots(id));
+                }
+                if let Some(name) = name
+                    .as_deref()
+                    .filter(|_| !removing || watch.health as i32 > 0)
+                {
+                    out.extend(self.aura_line(class, name, id, slot < 32, removing));
+                }
+                if !removing && mine {
+                    out.push(Emission::ActionSpellSlots(id));
                 }
             }
         }
         out
+    }
+
+    fn aura_line(
+        &self,
+        class: UnitClass,
+        name: &str,
+        id: u32,
+        helpful: bool,
+        removing: bool,
+    ) -> Option<Emission> {
+        let spell = self.spell(id).filter(|spell| !spell.passive)?;
+        let word = match (removing, helpful) {
+            (true, true) => "AURA_END",
+            (true, false) => "AURA_END_HARMFUL",
+            (false, true) => "AURA_START",
+            (false, false) => "AURA_START_HARMFUL",
+        };
+        let mine = class == UnitClass::Me;
+        let word = mine.then(|| Word::with(word, &spell.name));
+        if removing {
+            let args = [Arg::S(&spell.name), Arg::S(name)];
+            self.formatted(
+                fade_event(class),
+                &format!("AURAREMOVED{}", person(class)),
+                if mine { &args[..1] } else { &args },
+                word,
+            )
+        } else {
+            let report = if helpful {
+                Report::PeriodicBuff
+            } else {
+                Report::PeriodicDamage
+            };
+            let tone = if helpful { "HELPFUL" } else { "HARMFUL" };
+            let args = [Arg::S(name), Arg::S(&spell.name)];
+            self.formatted(
+                chat_event(class, class, report),
+                &format!("AURAADDED{}{tone}", person(class)),
+                if mine { &args[1..] } else { &args },
+                word,
+            )
+        }
     }
 
     fn field_combat(&self, field: FieldLine) -> Vec<Emission> {
@@ -276,8 +294,9 @@ impl NativeSession {
         self.emit_combat(emissions);
     }
 
-    pub(in crate::client) fn emit_aura_lines(&mut self, watch: &AuraWatch) {
-        let emissions = self.capture_combat(|ctx| ctx.aura_watch(watch));
+    pub(in crate::client) fn emit_aura_watch(&mut self, watch: &AuraWatch) {
+        let show_lines = self.arrived && !self.interface_covered;
+        let emissions = self.compose_in_world_vm(|ctx| ctx.aura_watch(watch, show_lines));
         self.emit_combat(emissions);
     }
 

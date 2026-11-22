@@ -455,6 +455,35 @@ impl ClientHost {
             })
     }
 
+    /// NotifySpellSlots (0x4e5de0) recomputes the affected slots before signalling them.
+    pub(super) fn notify_aura_spell_slots(&mut self, script: &mut UiScript, spell: u32) {
+        for action in 1..=120 {
+            // Resolve each slot when reached because an earlier handler can rewrite it.
+            let binding = {
+                let shared = self.shared.borrow();
+                let items = ItemView {
+                    inventory: &shared.casting_items,
+                    displays: self.catalogs.item_displays.as_ref(),
+                    commands: &shared.commands,
+                };
+                shared
+                    .action_state
+                    .slots
+                    .button(action)
+                    .and_then(|button| actions::live::slot_spell(button, script, &items))
+            };
+            if binding != Some((spell, false)) {
+                continue;
+            }
+            self.push_action_state(script, action, true);
+            script.fire_event(
+                "ACTIONBAR_SLOT_CHANGED",
+                vec![ScriptValue::Int(i64::from(action))],
+            );
+            script.signal_point(self);
+        }
+    }
+
     /// The real record callback and item count/durability field owner call
     /// this only for the entry their source recount just reached.
     pub(super) fn recount_action_entry(&mut self, script: &mut UiScript, entry: u32) {

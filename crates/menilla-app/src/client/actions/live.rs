@@ -146,6 +146,28 @@ fn resolve(button: &ActionButton, record: Option<MacroBinding>) -> Resolved {
         _ => Resolved::Other,
     }
 }
+/// GetActionSlotSpell reads the current word and the bar's item or macro record.
+pub(crate) fn slot_spell(
+    button: &ActionButton,
+    script: &UiScript,
+    items: &impl ItemReads,
+) -> Option<(u32, bool)> {
+    if button.kind == ACTION_KIND_ITEM {
+        return items
+            .template(button.action, true)?
+            .use_spell
+            .map(|spell| (spell.spell_id, false));
+    }
+    let macro_binding = macro_slot_id(button.kind, button.action).and_then(|id| {
+        script.macros().by_id(id)?;
+        script.macro_binding(id)
+    });
+    match resolve(button, macro_binding) {
+        Resolved::Spell(id, pet_book) => Some((id, pet_book)),
+        _ => None,
+    }
+}
+
 fn pair(
     button: &ActionButton,
     record: Option<MacroBinding>,

@@ -27,7 +27,9 @@
     "crates/benilla-app/src/spell/cooldowns/live.rs": "02ef434794f491430607da058ed259c2fba39f6c969861fdc8074440849a9b6f",
     "crates/benilla-app/src/ui_items/feed.rs": "516d7b13921c93f0bee7c37771ffb9c09bcdbd808a5ddc27cf420bff44508455",
     "crates/benilla-app/src/ui_action/recount.rs": "7e7c5cd1b6f9ad8dc22d0e0aca94024456b6d6e20df78e4c463e3e914618675d",
-    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab"
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
+    "crates/benilla-app/src/ui_chat/combat/watch.rs": "6b39e8157679c995952e50ee420572bf99aa53f2831bcf6489e699df54c5fa00"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/actions.rs": "1eee2808515f28effcf91936de74efef9bcedb25603570fd06f11d0c50714075",
@@ -85,5 +87,17 @@
       "crates/menilla-app/src/client/action_host.rs"
     ],
     "note": "Current adapters include P7. Previous node validation remains historical; P7 report records current bounded gates."
+  },
+  "aura_refresh": {
+    "behavior": "Run the active player's 120-slot walk at the original aura watcher edge. Check the live spell, item on-use spell or existing macro binding as each slot is reached. Only player-book matches recompute their state and signal ACTIONBAR_SLOT_CHANGED. Removals notify before the combat line and gains after it.",
+    "validation_selector": "installed_local_aura_refreshes_matching_spell_and_macro_slots_in_source_order",
+    "adapted_sha256_lf": {
+      "crates/menilla-app/src/client/action_host.rs": "7853091e7fe932ca81e13da4499e1ea3b3011f13cfe68f8a58e917628faf3ebf",
+      "crates/menilla-app/src/client/actions/live.rs": "a8603e3cf8573da46455944d80aca64b8465d89e7c5757994f6868f6ca2fe105",
+      "crates/menilla-app/src/client/aura_host/tests.rs": "b2c4f71be7dd709fe303d71141e87d4dd6e705fffbec332d4853b012a6cf24aa",
+      "crates/menilla-app/src/client/chat/combat_events.rs": "7c1b20d70bc5a14f3c892061571756347cccc4f2300c70888c8a52f71bbb4cf6",
+      "crates/menilla-app/src/client/chat/combat_events/watch.rs": "a59d493d3e8f4b4077b187f4e585538ba6b2df32aea20dd0b1d69d2522c61018",
+      "crates/menilla-app/src/client/relation_host.rs": "263ddab8d57966783e46f0eb30afb980674449405c05b0f73be1d77ecebc086c"
+    }
   }
 }
