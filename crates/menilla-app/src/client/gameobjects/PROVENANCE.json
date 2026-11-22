@@ -54,7 +54,7 @@
     "Player refusal order is door substate/autoclose, dead/ghost, control, no-lock-row mount/form, combat column, immune/chest. Destroyed and range tests retain source order; missing global strings remain silent while catalog message sound debt remains real. Lock refusal inspects slot0 and formats mixed args with unchanged engine-independent SStrPrintf.",
     "NPC service dispatch uses actual questgiver status and first-match flag priority. GOSSIP outranks quest, quest status outside0/1 outranks vendor; repair bit14 has no service arm. Vendor cursor sale uses the actual item slot/guid and clears cursor without unlocking after its real send; no cursor item sends ListInventory. All taken arms, including silent spirit arms, owe a source talk gesture.",
     "QuestStatuses is the minimal ui_quest status owner: actual unit GUIDs accepted, nonunit refusals retained, unknown is NONE. Multiple-status wire decoding already yields the same per-entry SessionEvent. Status1 pays the source unavailable tutorial listeners before re-reading the ladder. The actual NPC latch remains Shared.interaction_guid; no shadow interaction latch is added.",
-    "GO state/substate currently use source go_anim(None,descriptor) fallback, matching the existing native static/rest GO renderer. The full GoAnim transient/predicted state machine is not fabricated or silently declared complete.",
+    "Interaction uses the descriptor fallback. Native visual state now plays server-confirmed state transitions on the attached model. Local click/spell/loot prediction, custom and despawn plays and their release hold remain separate.",
     "Matched no-VM precast tail uses the same three source close branches (moving close; at-rest disenchant sweep owed; ordinary interaction close), then pays release/engine deselection and drops UI-only steps. It constructs no temporary VM and does not require a still-held loot latch."
   ],
   "api": {
@@ -122,5 +122,15 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "native_wire_animation": {
+    "behavior": "Seed rest directly from the first live descriptor at M2 attachment. The pinned handler types play Open, Close, Destroy and Rebuild for their corresponding wire state edges, resolving authored variations through the animation RNG. A completed window arms the current state's rest. Existing GameObject collision follows the wire independently.",
+    "validation_selector": "installed_gameobject_chest_plays_wire_open_and_close_before_their_rest_poses",
+    "adapted_sha256_lf": {
+      "crates/menilla-world/src/presentation/actors/gameobject_animation.rs": "e0fdd7e387e7f695ccc35b4a55e99a30c66e8cd008840e4ec172717c3bd48e87",
+      "crates/menilla-world/src/presentation/actors/source.rs": "d9907bb19f8b83c94bff4ab6290f42c76b0bce5d8e029d8c557b73d9c6c01f63",
+      "crates/menilla-world/src/presentation/actors/world.rs": "7313352b18490a2ac1e2d8258b2fde9198c9b49cbdf44d32a3a3c1dba23f00c4",
+      "crates/menilla-app/src/native/tests/gameobject_animation.rs": "29e83c7e55ef633b75148928d360251350288bce37e24e9af9acd8ee7ce991a9"
+    }
   }
 }

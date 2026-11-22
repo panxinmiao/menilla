@@ -86,7 +86,7 @@ pub(super) struct PreparedModel {
 pub(super) struct PreparedAncillary {
     pub effects: crate::effects::PreparedModelEffects,
     pub lights: Option<Arc<menilla_assets::source_world_lights::StaticM2LightInput>>,
-    pub go_rests: [Option<menilla_assets::source_gameobject::RestingAnimation>; 3],
+    pub go_animations: Option<Arc<super::gameobject_animation::Sequences>>,
 }
 pub(super) fn display(input: ActorInput<'_>) -> u32 {
     match input.kind {
@@ -363,24 +363,20 @@ pub(super) fn prepare(
     let ancillary = if ancillary {
         let effects = crate::effects::PreparedModelEffects::read(chain, path, &decoded)?;
         let mut lights = None;
-        let mut go_rests = [None; 3];
+        let mut go_animations = None;
         if let Some(file) = benilla_formats::m2_file_name(path) {
             let bytes = chain.read(&file)?;
             lights = Some(Arc::new(
                 menilla_assets::source_world_lights::StaticM2LightInput::from_m2(&bytes)?,
             ));
             if request.kind == EntityKind::GameObject {
-                let format = benilla_m2::parse_m2(&mut std::io::Cursor::new(&bytes))
-                    .map_err(|error| anyhow::anyhow!("GameObject animation model: {error}"))?;
-                go_rests = std::array::from_fn(|state| {
-                    menilla_assets::source_gameobject::resolve_rest(format.model(), state as u32)
-                });
+                go_animations = Some(Arc::new(super::gameobject_animation::Sequences::read(&bytes)?));
             }
         }
         Some(PreparedAncillary {
             effects,
             lights,
-            go_rests,
+            go_animations,
         })
     } else {
         None

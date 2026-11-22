@@ -12,6 +12,7 @@ pub use collision::ClientCollisionStats;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use collision::{PreparedStaticCollision, PreparedStaticOverlay, StaticCollisionInputs};
 mod combat;
+mod gameobject_animation;
 mod lifecycle;
 mod melee_audio;
 mod model_events;
@@ -130,6 +131,7 @@ pub(crate) struct ActorState {
     scale: ScaleEase,
     /// Current timetable rotation in the render basis for this GO allocation.
     transport_rotation: Option<Quat>,
+    gameobject_animation: Option<Box<gameobject_animation::GameObjectAnimation>>,
     driver: Option<crate::runtime::source_creature_animation::SourceCreatureAnimation>,
     sheath: Option<menilla_assets::source_creature_animation::SheathInput>,
     pose: Option<crate::runtime::actor_pose::ActorPoseHandle>,

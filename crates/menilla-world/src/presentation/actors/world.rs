@@ -81,6 +81,7 @@ impl WorldView {
                 status: ActorStatus::NoDisplay,
                 scale: ScaleEase::new(source::scale(input)),
                 transport_rotation: None,
+                gameobject_animation: None,
                 driver: None,
                 sheath: None,
                 pose: None,
@@ -212,6 +213,7 @@ impl WorldView {
                             }
                         }
                         actor.model_key = None;
+                        actor.gameobject_animation = None;
                         actor.driver = None;
                         actor.pose = None;
                         actor.decoded = None;
@@ -344,6 +346,26 @@ impl WorldView {
                     .set_scale(scale);
                 if let Some(cause) = collision_change {
                     self.note_go_collision_change(input.guid, cause);
+                }
+            }
+            if let ActorChange::Field {
+                index: benilla_protocol::field::FIELD_GAMEOBJECT_STATE,
+                new,
+                ..
+            } = change
+            {
+                if let (Some(animation), Some(rig), Some(root)) = (
+                    &mut actor.gameobject_animation,
+                    actor.decoded.as_ref().and_then(|model| model.source_rig.as_ref()),
+                    actor.root,
+                ) {
+                    if let Some(mixer) = engine
+                        .scene_manager
+                        .get_scene_mut(self.scene_handle)
+                        .and_then(|scene| scene.animation_mixers.get_mut(root))
+                    {
+                        animation.update_state(new, mixer, rig, &mut self.client_actors.rng);
+                    }
                 }
             }
             if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
@@ -559,6 +581,7 @@ impl WorldView {
             .set_scale(1.);
         let mut driver = None;
         let mut pose = None;
+        let mut go_animation = None;
         let installed = (|| {
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let runtime_started = web_time::Instant::now();
@@ -675,40 +698,29 @@ impl WorldView {
                     }
                 }
             } else if input.kind == EntityKind::GameObject {
+                use super::gameobject_animation::{GameObjectAnimation, Sequences, handles};
+                use std::sync::Arc;
+
                 let path = &self.models[&key].model.path;
                 let state = input.fields.gameobject_state().unwrap_or(0);
-                let rest = if let Some(ancillary) = &prepared.ancillary {
-                    usize::try_from(state)
-                        .ok()
-                        .and_then(|state| ancillary.go_rests.get(state).copied())
-                        .flatten()
+                let sequences = if let Some(ancillary) = &prepared.ancillary {
+                    ancillary.go_animations.clone()
                 } else if let Some(file) = benilla_formats::m2_file_name(path) {
-                    let bytes = self.chain.read(&file)?;
-                    let format = benilla_m2::parse_m2(&mut std::io::Cursor::new(&bytes))
-                        .map_err(|error| anyhow::anyhow!("GameObject animation model: {error}"))?;
-                    menilla_assets::source_gameobject::resolve_rest(format.model(), state)
+                    Some(Arc::new(Sequences::read(&self.chain.read(&file)?)?))
                 } else {
                     None
                 };
-                if let Some(rest) = rest {
-                    if let Some(clip) = rest.slot.and_then(|slot| {
-                        self.models[&key]
-                            .model
-                            .clips
-                            .iter()
-                            .find(|clip| clip.sequence == slot)
-                    }) {
-                        if let Some(action) = scene
-                            .animation_mixers
-                            .get_mut(root)
-                            .and_then(|m| m.action(&clip.name))
-                        {
-                            action
-                                .play()
-                                .set_loop_mode(LoopMode::Once)
-                                .set_time(0.)
-                                .set_time_scale(if rest.frozen { 0. } else { 1. });
-                        }
+                if let (Some(sequences), Some(rig), Some(mixer)) = (
+                    sequences,
+                    decoded.source_rig.as_ref(),
+                    scene.animation_mixers.get_mut(root),
+                ) {
+                    if handles(input.fields.gameobject_type_id()) {
+                        go_animation = Some(Box::new(GameObjectAnimation::new(
+                            sequences, state, mixer, rig, &mut self.client_actors.rng,
+                        )));
+                    } else {
+                        sequences.seat(state, mixer, rig);
                     }
                 }
             }
@@ -736,6 +748,7 @@ impl WorldView {
         }
         actor.model_key = Some(key);
         actor.driver = driver;
+        actor.gameobject_animation = go_animation;
         actor.pose = pose;
         actor.pick_model = Some(prepared.picking.clone());
         actor.decoded = Some(decoded);
@@ -1232,6 +1245,15 @@ impl WorldView {
                         changed.push(guid);
                     }
                     scene.edit_node(root).set_scale(scale);
+                    if let (Some(animation), Some(rig), Some(root)) = (
+                        &mut actor.gameobject_animation,
+                        actor.decoded.as_ref().and_then(|model| model.source_rig.as_ref()),
+                        actor.root,
+                    ) {
+                        if let Some(mixer) = scene.animation_mixers.get_mut(root) {
+                            animation.tick(mixer, rig, &mut self.client_actors.rng);
+                        }
+                    }
                 }
             }
             for retired in self.client_actors.retired.values_mut() {
