@@ -1,6 +1,6 @@
 //! GameObject animation from the live descriptor and authored M2 sequences.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use menilla_assets::{
     PreparedRig,
@@ -8,6 +8,7 @@ use menilla_assets::{
     source_gameobject::{RestingAnimation, remap_missing, resolve_rest, rest_animation},
 };
 use myth::animation::{AnimationMixer, LoopMode};
+use parking_lot::Mutex;
 
 pub(super) struct Sequences {
     lookup: Vec<u16>,
@@ -67,6 +68,38 @@ fn motion(old: u32, new: u32) -> Option<u16> {
     }
 }
 
+/// Authoritative client-side state for an attached GameObject.
+struct Control {
+    state: u32,
+    substate: Option<u16>,
+    custom: Option<u16>,
+}
+
+/// An application's access to the same state the animation driver reads.
+/// The host also verifies its live object allocation before using this handle.
+#[derive(Clone)]
+pub struct GameObjectAnimationHandle(Weak<Mutex<Control>>);
+
+impl GameObjectAnimationHandle {
+    pub fn facts(&self) -> Option<(u32, Option<u16>)> {
+        let control = self.0.upgrade()?;
+        let control = control.lock();
+        Some((control.state, control.substate))
+    }
+
+    pub fn set_state(&self, state: u32) {
+        if let Some(control) = self.0.upgrade() {
+            control.lock().state = state;
+        }
+    }
+
+    pub fn custom(&self, index: u32) {
+        if let Some(control) = self.0.upgrade().filter(|_| index < 4) {
+            control.lock().custom = Some(153 + index as u16);
+        }
+    }
+}
+
 struct Window {
     slot: usize,
     remapped_id: u16,
@@ -75,9 +108,8 @@ struct Window {
 }
 
 pub(super) struct GameObjectAnimation {
-    sequences: Arc<Sequences>,
-    state: u32,
-    window: Option<Window>,
+    control: Arc<Mutex<Control>>,
+    driver: Driver,
 }
 
 impl GameObjectAnimation {
@@ -89,26 +121,27 @@ impl GameObjectAnimation {
         rng: &mut AnimRng,
     ) -> Self {
         let mut animation = Self {
-            sequences,
-            state,
-            window: None,
+            control: Arc::new(Mutex::new(Control {
+                state,
+                substate: None,
+                custom: None,
+            })),
+            driver: Driver {
+                sequences,
+                shown: None,
+                window: None,
+            },
         };
-        animation.arm(None, mixer, rig, rng);
+        animation.tick(mixer, rig, rng);
         animation
     }
 
-    pub(super) fn update_state(
-        &mut self,
-        state: u32,
-        mixer: &mut AnimationMixer,
-        rig: &PreparedRig,
-        rng: &mut AnimRng,
-    ) {
-        if self.state == state {
-            return;
-        }
-        let old = std::mem::replace(&mut self.state, state);
-        self.arm(motion(old, state), mixer, rig, rng);
+    pub(super) fn handle(&self) -> GameObjectAnimationHandle {
+        GameObjectAnimationHandle(Arc::downgrade(&self.control))
+    }
+
+    pub(super) fn wire_state(&self, state: u32) {
+        self.control.lock().state = state;
     }
 
     pub(super) fn tick(
@@ -117,46 +150,95 @@ impl GameObjectAnimation {
         rig: &PreparedRig,
         rng: &mut AnimRng,
     ) {
+        self.driver.tick(&mut self.control.lock(), mixer, rig, rng);
+    }
+}
+
+struct Driver {
+    sequences: Arc<Sequences>,
+    shown: Option<u32>,
+    window: Option<Window>,
+}
+
+impl Driver {
+    fn tick(
+        &mut self,
+        control: &mut Control,
+        mixer: &mut AnimationMixer,
+        rig: &PreparedRig,
+        rng: &mut AnimRng,
+    ) {
+        if self.shown == Some(control.state)
+            && self.window.as_ref().is_some_and(|window| {
+                !window.frozen
+                    && mixer
+                        .get_action(&rig.names[&window.slot])
+                        .is_none_or(|action| action.is_finished())
+            })
+        {
+            self.shown = None;
+        }
+        if self.shown != Some(control.state) {
+            let transition = self
+                .shown
+                .replace(control.state)
+                .and_then(|old| motion(old, control.state));
+            let id = transition.or_else(|| rest_animation(control.state));
+            control.substate = id;
+            if let Some(id) = id {
+                let rest = transition.is_none().then_some(control.state);
+                self.arm(id, rest, false, mixer, rig, rng);
+            } else {
+                self.window = None;
+            }
+        } else {
+            self.update_blend(mixer, rig);
+        }
+        // Slot 15 runs after the state arm, so Custom0 wins a same-frame state flip.
+        if let Some(id) = control.custom.take().filter(|&id| self.sequences.owns(id)) {
+            control.substate = Some(id);
+            self.arm(id, None, true, mixer, rig, rng);
+        }
+    }
+
+    fn update_blend(&mut self, mixer: &mut AnimationMixer, rig: &PreparedRig) {
         let Some(window) = &mut self.window else {
             return;
         };
-        if window.frozen {
-            return;
-        }
-        let name = &rig.names[&window.slot];
-        let Some(action) = mixer.get_action(name) else {
-            self.window = None;
+        let Some((outgoing_slot, blend)) = window.outgoing else {
             return;
         };
-        if action.is_finished() {
-            self.arm(None, mixer, rig, rng);
-        } else if let Some((outgoing_slot, blend)) = window.outgoing {
-            let outgoing = &rig.names[&outgoing_slot];
-            let weight = (action.time / blend).clamp(0., 1.);
-            if let Some(incoming) = mixer.action(name) {
-                incoming.set_weight(weight);
-            }
-            if weight >= 1. {
-                mixer.stop(outgoing);
-                window.outgoing = None;
-            } else if let Some(outgoing) = mixer.action(outgoing) {
-                outgoing.set_weight(1. - weight);
-            }
+        let name = &rig.names[&window.slot];
+        let outgoing = &rig.names[&outgoing_slot];
+        let Some(action) = mixer.get_action(name) else {
+            return;
+        };
+        let weight = (action.time / blend).clamp(0., 1.);
+        if let Some(incoming) = mixer.action(name) {
+            incoming.set_weight(weight);
+        }
+        if weight >= 1. {
+            mixer.stop(outgoing);
+            window.outgoing = None;
+        } else if let Some(outgoing) = mixer.action(outgoing) {
+            outgoing.set_weight(1. - weight);
         }
     }
 
     fn arm(
         &mut self,
-        transition: Option<u16>,
+        requested: u16,
+        rest: Option<u32>,
+        custom: bool,
         mixer: &mut AnimationMixer,
         rig: &PreparedRig,
         rng: &mut AnimRng,
     ) {
-        let Some(requested) = transition.or_else(|| rest_animation(self.state)) else {
-            self.window = None;
-            return;
+        let (id, frozen) = if custom {
+            (requested, false)
+        } else {
+            remap_missing(requested, |id| self.sequences.owns(id))
         };
-        let (id, frozen) = remap_missing(requested, |id| self.sequences.owns(id));
         if id != 0
             && !self.sequences.owns(requested)
             && self
@@ -178,15 +260,14 @@ impl GameObjectAnimation {
         let Some(clip) = choice.or_else(|| {
             // Keep the existing published rest-slot fallback for rows whose
             // playable-id directory resolves to a different animation family.
-            if transition.is_some() {
-                return None;
-            }
-            let rest = self.sequences.rests.get(self.state as usize)?.as_ref()?;
+            let rest = self.sequences.rests.get(rest? as usize)?.as_ref()?;
             rig.animations
                 .iter()
                 .find(|clip| Some(clip.seq_index) == rest.slot)
         }) else {
-            self.window = None;
+            if !custom {
+                self.window = None;
+            }
             return;
         };
         let Some(name) = rig.names.get(&clip.seq_index) else {
@@ -196,7 +277,7 @@ impl GameObjectAnimation {
             if let Some((earlier, _)) = old.outgoing.take() {
                 mixer.stop(&rig.names[&earlier]);
             }
-            (transition.is_some() && clip.blend_time > 0. && old.slot != clip.seq_index)
+            (rest.is_none() && clip.blend_time > 0. && old.slot != clip.seq_index)
                 .then_some((old.slot, clip.blend_time))
         });
         if play(

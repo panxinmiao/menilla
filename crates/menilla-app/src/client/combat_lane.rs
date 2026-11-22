@@ -253,20 +253,22 @@ impl NativeSession {
         } = notice
         {
             let mut s = self.shared.borrow_mut();
-            if s.objects.self_guid() == Some(caster)
-                && self
-                    .catalogs
-                    .spells
-                    .as_ref()
-                    .and_then(|s| s.catalog.get(spell_id))
-                    .is_some_and(|d| d.open_lock.is_some())
-                && s.objects.object(guid).is_some_and(|r| {
-                    r.fields.object_type()
+            let opens = self.catalogs.spells.as_ref()
+                .and_then(|spells| spells.catalog.get(spell_id))
+                .is_some_and(|spell| spell.open_lock.is_some());
+            if opens {
+                if let Some(object) = s.objects.object(guid).filter(|record| {
+                    record.fields.object_type()
                         == Some(benilla_protocol::messages::ObjectType::GameObject)
-                        && r.fields.gameobject_type_id() == 3
-                })
-            {
-                s.loot_latch.0 = Some(guid);
+                }) {
+                    let target = super::selection::ObjectRef::of(guid, object);
+                    let loot = s.objects.self_guid() == Some(caster)
+                        && object.fields.gameobject_type_id() == 3;
+                    s.gameobject_animations.open(target);
+                    if loot {
+                        s.loot_latch.0 = Some(guid);
+                    }
+                }
             }
             return;
         }

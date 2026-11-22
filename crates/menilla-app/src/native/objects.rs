@@ -694,13 +694,28 @@ impl WorldHost for Presentation<'_> {
             return;
         };
         let objects = ui.host.objects();
+        let mut go_actor = None;
+        let attaching = matches!(&change, ActorChange::Create | ActorChange::ReactivatedEnd);
         if let Some(object) = objects.object(guid) {
             world.set_client_actor_tabard(guid, ui.host.tabard_for(guid, ui.script.tabard_design()));
             if let Err(error) = publish(world, self.engine, guid, object, change) {
                 self.errors.push(format!("object presentation: {error:#}"));
             } else {
                 self.portraits.body_ready(guid, object, world);
+                if attaching
+                    && object.fields.object_type()
+                        == Some(benilla_protocol::messages::ObjectType::GameObject)
+                {
+                    go_actor = Some(menilla_world::effects::client::Owner {
+                        guid,
+                        allocation: object.allocation,
+                    });
+                }
             }
+        }
+        drop(objects);
+        if let Some(owner) = go_actor {
+            ui.host.bind_gameobject_animation(owner, world);
         }
     }
     fn object_display_records(&mut self, guid: u64, records: Option<u32>) {

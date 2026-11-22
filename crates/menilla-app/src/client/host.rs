@@ -78,6 +78,7 @@ pub(super) struct SharedState {
     pub death: super::death::DeathState,
     pub casting_items: super::casting_inventory::CastingInventory,
     pub gameobjects: super::gameobjects::GameObjectTemplates,
+    pub(super) gameobject_animations: super::gameobjects::animation::Animations,
     pub quest_statuses: super::gameobjects::npc::QuestStatuses,
     pub quest_queries: super::quest_markers::Queries,
     pub quest_relations_changed: bool,

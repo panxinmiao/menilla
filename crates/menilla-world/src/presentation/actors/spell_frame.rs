@@ -76,15 +76,18 @@ impl WorldView {
             // open a source file merely to read a transform already in Scene.
             menilla_assets::source_attachments::endpoint(scene, root, None, None, 0., request)
         } else {
+            let Some(rig) = &model.source_rig else {
+                return Ok(None);
+            };
+            // The generic M2 decoder used by GameObjects records the actual
+            // archive path under source; character composition uses source_m2.
             let source = model.metadata["source_m2"]
                 .as_str()
+                .or_else(|| model.metadata["source"].as_str())
                 .context("spell actor source path missing")?;
             let file =
                 benilla_formats::m2_file_name(source).context("spell actor source is not M2")?;
             if !endpoints.contains_key(&file) {
-                let Some(rig) = &model.source_rig else {
-                    return Ok(None);
-                };
                 let prepared = SourceEndpoints::from_prepared_or_else(
                     model.source_info.as_deref(),
                     &rig.skeleton,

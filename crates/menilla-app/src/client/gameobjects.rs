@@ -5,6 +5,7 @@ use crossbeam_channel::Sender;
 use log::debug;
 use menilla_session::{ClientCommand, world::ObjectWorld};
 pub(crate) mod action;
+pub(crate) mod animation;
 pub(crate) mod lock;
 pub(crate) mod npc;
 pub(crate) mod store;
@@ -436,7 +437,7 @@ pub(crate) fn spell_opens(
         d,
         lock::go_facts(Some((
             &go.fields,
-            strategy::ResolvedState::descriptor(&go.fields).state,
+            animation::resolved(s, guid, go).state,
         ))),
         item,
     )
@@ -537,7 +538,7 @@ pub(crate) fn cursor_at_distance(
     let me = s.objects.object(me_guid)?;
     let fields = &go.fields;
     let ty = fields.gameobject_type_id();
-    let state = strategy::ResolvedState::descriptor(fields);
+    let state = animation::resolved(s, guid, go);
     let tmpl = s.gameobjects.of(fields);
     let lock_id = tmpl.map_or(0, |t| t.lock_id);
     let slots = c

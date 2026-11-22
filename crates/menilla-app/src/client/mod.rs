@@ -447,6 +447,7 @@ impl NativeSession {
             game_time: Default::default(),
             casting_items: Default::default(),
             gameobjects: Default::default(),
+            gameobject_animations: Default::default(),
             quest_statuses: Default::default(),
             quest_queries: Default::default(),
             quest_relations_changed: false,
@@ -1178,6 +1179,7 @@ impl NativeSession {
         self.set_service_area(None);
         {
             let mut shared = self.shared.borrow_mut();
+            shared.gameobject_animations = Default::default();
             shared.binder = None;
             shared.respec = Default::default();
             shared.trainer.reset_world();
@@ -1269,6 +1271,7 @@ impl NativeSession {
         self.forget_freed_inventory();
         {
             let mut shared = self.shared.borrow_mut();
+            shared.gameobject_animations = Default::default();
             shared.selection.clear_with_no_world();
             shared.attack.reset();
             shared.sheaths.clear();
@@ -1903,7 +1906,13 @@ impl NativeSession {
             };
             let craft_changes = profession_host::book_change(&self.shared.borrow(), event, &self.catalogs);
             let combat_handled = self.combat_event(event);
-            let gameobjects_handled = self.shared.borrow_mut().gameobjects.event(event);
+            let gameobjects_handled = {
+                let mut shared = self.shared.borrow_mut();
+                let SharedState {
+                    gameobjects, gameobject_animations, objects, ..
+                } = &mut *shared;
+                gameobjects.event(event) || gameobject_animations.packet(objects, event)
+            };
             let quest_status_handled = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -2386,6 +2395,7 @@ impl NativeSession {
                 {
                     let mut shared = self.shared.borrow_mut();
                     shared.reconcile_afk(notice);
+                    shared.gameobject_animations.notice(notice);
                     let SharedState {
                         objects,
                         selection,

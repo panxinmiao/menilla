@@ -1,8 +1,7 @@
 //! Adapted from pinned631. Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use benilla_protocol::ObjectFields;
 
-/// Source go_anim::{go_state,substate_anim} with no animated handler attached.
-/// The native static GO path currently reads this exact descriptor fallback.
+/// Source go_anim::{go_state,substate_anim}, with a descriptor fallback for static objects.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ResolvedState {
     pub(crate) state: u32,

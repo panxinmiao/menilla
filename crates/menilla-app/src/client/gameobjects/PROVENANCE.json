@@ -26,7 +26,10 @@
     "crates/benilla-ui/src/strings.rs": "8b87a2de4654e540c4d99d02353d17ffc9e1545368e6b1457efa91384498eaf9",
     "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
     "crates/benilla-app/src/spell/targeting/world.rs": "431ddbf191a2da3fc57d6a438420829f01b93bf21030f0025cffdc65922ae1c6",
-    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863"
+    "crates/benilla-app/src/spell/net.rs": "fe382e9a1c265091cf9b4fa6d52d029559a5e052d4853eb8c36afc3d6f40e863",
+    "crates/benilla-app/src/net/objects.rs": "4ec0787c8643d7b2b88ba2942500192cd95e73ef82d5091a576b07b7cba36717",
+    "crates/benilla-app/src/entities/attach/mod.rs": "b14cf3d3fc14f1ce5418218d02e3194382fdebe86750312f419a53fce9efbe94",
+    "crates/benilla-app/src/ui_loot/mod.rs": "743b65a4e628ec8b8e78defafcbfd91418cf11b62268c702b38e627f50173a4d"
   },
   "adapted_sha256_lf": {
     "crates/menilla-app/src/client/gameobjects.rs": "0df70f39cd343087c7e8f61e3f244283414dc78b4ebfe31a30d9937338aa2e0d",
@@ -54,7 +57,7 @@
     "Player refusal order is door substate/autoclose, dead/ghost, control, no-lock-row mount/form, combat column, immune/chest. Destroyed and range tests retain source order; missing global strings remain silent while catalog message sound debt remains real. Lock refusal inspects slot0 and formats mixed args with unchanged engine-independent SStrPrintf.",
     "NPC service dispatch uses actual questgiver status and first-match flag priority. GOSSIP outranks quest, quest status outside0/1 outranks vendor; repair bit14 has no service arm. Vendor cursor sale uses the actual item slot/guid and clears cursor without unlocking after its real send; no cursor item sends ListInventory. All taken arms, including silent spirit arms, owe a source talk gesture.",
     "QuestStatuses is the minimal ui_quest status owner: actual unit GUIDs accepted, nonunit refusals retained, unknown is NONE. Multiple-status wire decoding already yields the same per-entry SessionEvent. Status1 pays the source unavailable tutorial listeners before re-reading the ladder. The actual NPC latch remains Shared.interaction_guid; no shadow interaction latch is added.",
-    "Interaction uses the descriptor fallback. Native visual state now plays server-confirmed state transitions on the attached model. Local click/spell/loot prediction, custom and despawn plays and their release hold remain separate.",
+    "Interaction reads the same attached GameObject state and substate as the native M2 driver. Static and not yet attached objects use the descriptor fallback.",
     "Matched no-VM precast tail uses the same three source close branches (moving close; at-rest disenchant sweep owed; ordinary interaction close), then pays release/engine deselection and drops UI-only steps. It constructs no temporary VM and does not require a still-held loot latch."
   ],
   "api": {
@@ -72,7 +75,7 @@
     "limits": "No real account/server, new GPU/OS click, visual GO animation or full-client acceptance claimed by these source/CPU checks."
   },
   "remaining_boundaries": [
-    "Full GO animation transient/custom/despawn/prediction and collision-state lifecycle remain unimplemented in the native static GO presentation; descriptor fallback is explicit, including its door-substate limit.",
+    "Despawn and object-release holds, Spawn on update type 3, GAMEOBJECT_ANIMPROGRESS and GameObject animation-event sound callbacks remain separate. Door and button collision continues to follow the wire state.",
     "Click-to-Move GameObject approach/arrival is a typed debt. Because no walk starts, an out-of-range click retains ERR_USE_TOO_FAR. No invented travel success or fake distance is used.",
     "Mailbox use reaches the stock mail window locally. Its MAIL_SHOW listener requests the inbox. Readable text enters the stock item-text window, while meeting-stone use keeps its typed local window request.",
     "Complete questgiver panels/markers/status-query reask/field teardown, trainer old-close/list request, binder/spirit healer gates/events, spirit-guide adoption and source talk animation/vocal consumers remain separate owner nodes. Basic Gossip/ListInventory and other pure service send arms are real commands.",
@@ -132,5 +135,19 @@
       "crates/menilla-world/src/presentation/actors/world.rs": "7313352b18490a2ac1e2d8258b2fde9198c9b49cbdf44d32a3a3c1dba23f00c4",
       "crates/menilla-app/src/native/tests/gameobject_animation.rs": "29e83c7e55ef633b75148928d360251350288bce37e24e9af9acd8ee7ce991a9"
     }
+  },
+  "native_prediction_and_custom": {
+    "behavior": "Resolve the actual open-lock SpellGo target, then predict ACTIVE in Present for its still-matching live allocation. A departed loot source predicts READY immediately in the same Present drive without a release response. A reset packet restores the descriptor state. Apply state arms before Custom0–3 and play only authored clips once; their completion returns to the current effective rest.",
+    "validation_selector": "installed_gameobject_prediction_and_custom_animation_use_the_live_chest",
+    "adapted_sha256_lf": {
+      "crates/menilla-app/src/client/gameobjects/animation.rs": "2fcc5ac669268f54eea22c9a8d3d8ccf44c84277b273398d6a30107a8a663daf",
+      "crates/menilla-app/src/client/combat_lane.rs": "3dc30ae6d08515295ad51c6ea0d0e42b7b398a73815aa0a2e3216c9ca9fb906e",
+      "crates/menilla-app/src/client/interaction_host.rs": "3c406a5b218ffc5c6ad23cc1080fdc5eda186d5a8d45bfc8930e1c19f45fe2d9",
+      "crates/menilla-world/src/presentation/actors/gameobject_animation.rs": "8e012c26e43f7f333e52a3dce9586e86529473e800f05ed1e7a4c802af3c8352",
+      "crates/menilla-world/src/presentation/actors/world.rs": "9a10d1ae4852587a7c124813b8cf93bcf597baa069b1c0bcbabb7a5ac3570a22",
+      "crates/menilla-app/src/native/tests/gameobject_animation.rs": "3f11ff2bb81567606f68c265f87d6861be1d4ef93766a15461463a6f20055f83",
+      "crates/menilla-world/src/presentation/actors/spell_frame.rs": "18169c4109a134d6f810391e136bdf873900644f92c836a3691eb2fd3f82b1df"
+    },
+    "spell_endpoint": "The endpoint reader accepts the actual generic M2 archive path emitted for GameObjects and keeps the existing authored attachment resolver."
   }
 }

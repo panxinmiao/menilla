@@ -1316,6 +1316,7 @@ impl Client {
             }
             drop(objects);
             self.session.commit_actor_displays(world);
+            self.session.present_gameobject_animations(world, &visual_guids);
             self.profile.record("actor_poses", actors_started.elapsed());
             let revision = world.client_collision_revision();
             let collision_ready = self.loading.is_none()

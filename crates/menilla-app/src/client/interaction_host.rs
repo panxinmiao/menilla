@@ -7,7 +7,7 @@ use super::{
         self,
         action::{self, FillArg, GoAction, LockError},
         npc::{self, ServiceAction, ServiceArm},
-        strategy::{self, ResolvedState},
+        strategy,
     },
     host::{self, HostAction},
     selection::ObjectRef,
@@ -104,7 +104,7 @@ impl ClientHost {
                 return;
             };
             let fields = &go.fields;
-            let state = ResolvedState::descriptor(fields);
+            let state = gameobjects::animation::resolved(&s, object.guid, go);
             let tmpl = s.gameobjects.of(fields);
             let lock_id = tmpl.map_or(0, |t| t.lock_id);
             let has_lock_row = lock_id != 0

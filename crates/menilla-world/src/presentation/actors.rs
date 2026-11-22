@@ -14,6 +14,7 @@ pub use collision::ClientCollisionStats;
 pub(crate) use collision::{PreparedStaticCollision, PreparedStaticOverlay, StaticCollisionInputs};
 mod combat;
 mod gameobject_animation;
+pub use gameobject_animation::GameObjectAnimationHandle;
 mod lifecycle;
 mod melee_audio;
 mod model_events;

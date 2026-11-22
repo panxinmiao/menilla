@@ -354,18 +354,8 @@ impl WorldView {
                 ..
             } = change
             {
-                if let (Some(animation), Some(rig), Some(root)) = (
-                    &mut actor.gameobject_animation,
-                    actor.decoded.as_ref().and_then(|model| model.source_rig.as_ref()),
-                    actor.root,
-                ) {
-                    if let Some(mixer) = engine
-                        .scene_manager
-                        .get_scene_mut(self.scene_handle)
-                        .and_then(|scene| scene.animation_mixers.get_mut(root))
-                    {
-                        animation.update_state(new, mixer, rig, &mut self.client_actors.rng);
-                    }
+                if let Some(animation) = &actor.gameobject_animation {
+                    animation.wire_state(new);
                 }
             }
             if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
@@ -1230,6 +1220,15 @@ impl WorldView {
     pub fn unload(self, engine: &mut Engine) {
         engine.scene_manager.remove_scene(self.scene_handle);
     }
+    pub fn client_gameobject_animation(
+        &self,
+        owner: crate::effects::client::Owner,
+    ) -> Option<GameObjectAnimationHandle> {
+        let actor = self.client_actors.actors.get(&owner.guid)?;
+        (actor.owner == Some(owner)).then_some(())?;
+        actor.gameobject_animation.as_ref().map(|animation| animation.handle())
+    }
+
     pub(crate) fn tick_client_scales(&mut self, engine: &mut Engine, dt: f32) {
         let mut changed = Vec::new();
         if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
