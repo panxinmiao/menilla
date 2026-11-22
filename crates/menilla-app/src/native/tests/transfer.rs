@@ -862,6 +862,8 @@ fn installed_native_ratchet_booty_bay_worldport_waits_for_fresh_deck_sample() {
 
 #[path = "gnomeregan_pack.rs"]
 mod gnomeregan_pack;
+#[path = "combat_route.rs"]
+mod combat_route;
 #[path = "lethal_swing.rs"]
 mod lethal_swing;
 #[path = "inspect.rs"]
@@ -910,19 +912,28 @@ fn transfer_fixture_with_initial_events(
     state_home: Option<PathBuf>,
     initial_events: impl IntoIterator<Item = SessionEvent>,
 ) -> (Client, Engine, Duration, Harness, SessionEvent) {
+    transfer_fixture_at_size(start, state_home, initial_events, (512, 384))
+}
+
+fn transfer_fixture_at_size(
+    start: Destination,
+    state_home: Option<PathBuf>,
+    initial_events: impl IntoIterator<Item = SessionEvent>,
+    size: (u32, u32),
+) -> (Client, Engine, Duration, Harness, SessionEvent) {
     use crate::client::world_input::pointer::tests::source_entry_session_with_state;
     use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
 
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));
     // Let the actual presenter consume entry and its first server position together.
     let (session, harness) =
-        source_entry_session_with_state(data.clone(), (512, 384), state_home.clone());
+        source_entry_session_with_state(data.clone(), size, state_home.clone());
     let display = session.catalogs.create.body_display(1, 0).unwrap();
     let options = Options {
         data: Some(data),
         state: state_home,
         host: None,
-        size: Some("512x384".into()),
+        size: Some(format!("{}x{}", size.0, size.1)),
         fullscreen: false,
         silent: true,
         capture: None,
@@ -930,7 +941,7 @@ fn transfer_fixture_with_initial_events(
         check: 1.,
     };
     let mut engine = Engine::default();
-    pollster::block_on(engine.init_headless(512, 384, None)).unwrap();
+    pollster::block_on(engine.init_headless(size.0, size.1, None)).unwrap();
     let mut client = Client::with_session(&mut engine, &options, session).unwrap();
     let mut elapsed = client.session.ui_frame().elapsed;
     let send = |event| harness.events.send(event).unwrap();

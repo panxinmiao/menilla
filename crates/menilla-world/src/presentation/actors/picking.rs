@@ -8,6 +8,11 @@ use crate::{
 };
 use anyhow::{ensure, Context, Result};
 use myth::prelude::*;
+use std::cell::RefCell;
+
+#[path = "picking/static_hover.rs"]
+mod static_hover;
+use static_hover::StaticHoverIndex;
 
 #[derive(Clone, Copy)]
 pub struct ClientPickFacts {
@@ -22,6 +27,7 @@ pub struct ClientPicking {
     state: PickState,
     world: Option<std::sync::Arc<CollisionWorld>>,
     revision: Option<(myth::assets::SceneHandle, u64)>,
+    static_hover: RefCell<StaticHoverIndex>,
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     preparation_timings: std::cell::Cell<Option<[std::time::Duration; 3]>>,
 }
@@ -54,6 +60,7 @@ impl ClientPicking {
         self.state.reset();
         self.world = None;
         self.revision = None;
+        *self.static_hover.get_mut() = StaticHoverIndex::default();
     }
 }
 
@@ -126,6 +133,15 @@ impl WorldView {
     pub fn client_pick_ready(&self) -> bool {
         self.client_mode && self.collision_ready_revision == Some(self.collision_revision)
     }
+    /// Prepare the native hover index while the newly entered world is covered.
+    pub fn prewarm_client_static_picks(&self, engine: &Engine, picking: &mut ClientPicking) {
+        if self.client_pick_ready() && !self.rooms.has_native_cells() {
+            if let Some(scene) = engine.scene_manager.get_scene(self.scene_handle) {
+                let _ = picking.static_hover.get_mut().prepare(self, scene);
+            }
+        }
+    }
+
     /// Use the view's actual camera at the press, including an unpropagated local
     /// edit. DPI-to-physical-pixel conversion remains the native input owner's.
     pub fn client_camera_projection(
@@ -367,8 +383,16 @@ impl WorldView {
         let lazy_statics=|| statics().collect();
         let registered=|root| self.rooms.is_model_root(root);
         let static_parts=|root,model:&menilla_assets::PublishedModel| self.rooms.logical_pick_parts(root,model);
-        let native=NativePickSources {parts:&owned,published:&lazy_statics,
-            published_parts:Some(&static_parts),registered_root:&registered};
+        let static_hover = &picking.static_hover;
+        let indexed_statics = || static_hover.borrow_mut().indexed(self, scene);
+        let has_native_cells = self.rooms.has_native_cells();
+        let native = NativePickSources {
+            parts: &owned,
+            published: &lazy_statics,
+            published_parts: has_native_cells.then_some(&static_parts),
+            indexed_published: (!has_native_cells).then_some(&indexed_statics),
+            registered_root: &registered,
+        };
         if need_world_distance {
             // Full press preserves eager world-distance order; native static
             // capabilities additionally describe non-rendering logical leaves.

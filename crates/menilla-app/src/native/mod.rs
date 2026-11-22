@@ -1750,7 +1750,11 @@ impl Client {
             self.profile
                 .record("spell_fx/consequences", consequences_started.elapsed());
             self.profile.record("spell_fx", fx_started.elapsed());
+            #[cfg(test)]
+            let combat_text_started = Instant::now();
             self.combat_text.frame(engine, world, &self.session)?;
+            #[cfg(test)]
+            self.profile.record("combat_text_frame", combat_text_started.elapsed());
             world.finish_client_spell_frame();
         } else {
             if self.cover.active {
@@ -1871,7 +1875,11 @@ impl Client {
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
                 if let Some((projection, origin)) = text_projection {
+                    #[cfg(test)]
+                    let started = Instant::now();
                     self.combat_text.prepare(ui, &projection, origin);
+                    #[cfg(test)]
+                    self.profile.record("combat_text_prepare", started.elapsed());
                 }
                 let started = Instant::now();
                 ui.prepare_render(engine);
@@ -1922,6 +1930,8 @@ impl Client {
                     .record("world_compose_pre_rdg", compose_started.elapsed());
                 if let Some((composer, gamma)) = composition {
                     composed = true;
+                    #[cfg(test)]
+                    let started = Instant::now();
                     composer
                         .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
                             if cover.active {
@@ -1933,6 +1943,8 @@ impl Client {
                             }
                         })
                         .render();
+                    #[cfg(test)]
+                    self.profile.record("world_draw", started.elapsed());
                 }
             }
             if let Some(timings) = world.source_order_timings() {
@@ -2016,6 +2028,7 @@ impl Client {
                         self.resident_gx_prewarm_completed_scene =
                             Some(world.client_actor_scene_handle());
                         world.cancel_resident_gx_prewarm();
+                        world.prewarm_client_static_picks(engine, &mut self.picking);
                     }
                     self.cover.dismiss();
                 }

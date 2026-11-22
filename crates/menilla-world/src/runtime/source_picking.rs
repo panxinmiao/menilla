@@ -453,12 +453,12 @@ impl PublishedInstance {
         scene: &Scene,
         root: NodeHandle,
         identity: &Arc<benilla_formats::RenderSubmesh>,
-        roots: &HashSet<NodeHandle>,
+        foreign: impl Fn(NodeHandle) -> bool,
     ) -> Self {
         let mut pending = vec![root];
         let mut batches = Vec::new();
         while let Some(node) = pending.pop() {
-            if node != root && roots.contains(&node) {
+            if node != root && foreign(node) {
                 continue;
             }
             if let Some(view) = scene.node(node) {
@@ -561,6 +561,7 @@ pub struct PickState {
     queries: Cell<u32>,
     published: RefCell<HashMap<NodeHandle, PublishedInstance>>,
     roots: RefCell<HashSet<NodeHandle>>,
+    indexed_static_roots: RefCell<Option<Arc<HashSet<NodeHandle>>>>,
     #[cfg(any(test, feature = "rdg-profile"))]
     envelope_diagnostics: Cell<PickEnvelopeDiagnostics>,
 }
@@ -574,6 +575,7 @@ impl PickState {
         self.model_spheres.borrow_mut().clear();
         self.published.borrow_mut().clear();
         self.roots.borrow_mut().clear();
+        self.indexed_static_roots.borrow_mut().take();
         self.sticky_unit.set(None);
         self.sticky_object.set(None);
         #[cfg(any(test, feature = "rdg-profile"))]
@@ -792,7 +794,8 @@ impl PickState {
         let mut instances = self.instances.borrow_mut();
         let mut published = self.published.borrow_mut();
         let mut previous_roots = self.roots.borrow_mut();
-        if !native_active && *previous_roots != roots {
+        let mut previous_static_roots = self.indexed_static_roots.borrow_mut();
+        if !native_active && (previous_static_roots.take().is_some() || *previous_roots != roots) {
             // A separately published attachment/mount owns its own batch ids;
             // its leaves must not also be interpreted as its parent's batches.
             #[cfg(any(test, feature = "rdg-profile"))]
@@ -871,34 +874,59 @@ impl PickState {
                      instances: &mut HashMap<NodeHandle, Instance>,
                      published: &mut HashMap<NodeHandle, PublishedInstance>,
                      model_spheres: &mut HashMap<usize, ModelSphere>| {
-            let lazy_published = native_active.then(|| (native.as_ref().unwrap().published)());
-            let published_statics=lazy_published.as_deref().unwrap_or(&published_statics);
+            let indexed = if native_active {
+                native.as_ref().and_then(|source| source.indexed_published).and_then(|build| build())
+            } else {
+                None
+            };
+            let lazy_published = (native_active && indexed.is_none())
+                .then(|| (native.as_ref().unwrap().published)());
+            let published_statics = indexed
+                .as_ref()
+                .map(|result| result.visible.as_slice())
+                .or(lazy_published.as_deref())
+                .unwrap_or(&published_statics);
+            let static_roots = indexed.as_ref().map(|result| &result.roots);
             let lazy_roots;
-            let roots=if native_active {
-                lazy_roots=candidates.iter().map(|c|c.geometry.root)
-                    .chain(statics.iter().map(|c|c.root))
-                    .chain(published_statics.iter().map(|c|c.root)).collect::<HashSet<_>>();
-                #[cfg(any(test, feature = "rdg-profile"))] {
-                    let mut value=self.envelope_diagnostics.get();
-                    value.query_root_count=Some(lazy_roots.len() as u64);
+            let roots = if native_active {
+                lazy_roots = candidates.iter().map(|c| c.geometry.root)
+                    .chain(statics.iter().map(|c| c.root))
+                    .chain(published_statics.iter().filter(|_| static_roots.is_none()).map(|c| c.root))
+                    .collect::<HashSet<_>>();
+                let static_scope_changed = match (previous_static_roots.as_ref(), static_roots) {
+                    (Some(previous), Some(current)) => !Arc::ptr_eq(previous, current),
+                    (None, None) => false,
+                    _ => true,
+                };
+                #[cfg(any(test, feature = "rdg-profile"))]
+                {
+                    let mut value = self.envelope_diagnostics.get();
+                    let count = static_roots.map_or(lazy_roots.len(), |statics| {
+                        statics.len() + lazy_roots.iter().filter(|root| !statics.contains(*root)).count()
+                    });
+                    value.query_root_count = Some(count as u64);
                     self.envelope_diagnostics.set(value);
                 }
-                if *previous_roots != lazy_roots {
-                    #[cfg(any(test, feature = "rdg-profile"))] {
-                        let mut value=self.envelope_diagnostics.get();
-                        value.roots_changed=1;
-                        value.full_clear_instances=instances.values().filter(|i|i.batches.is_some()).count() as u64;
-                        value.full_clear_published=published.len() as u64;
+                if static_scope_changed || *previous_roots != lazy_roots {
+                    #[cfg(any(test, feature = "rdg-profile"))]
+                    {
+                        let mut value = self.envelope_diagnostics.get();
+                        value.roots_changed = 1;
+                        value.full_clear_instances =
+                            instances.values().filter(|i| i.batches.is_some()).count() as u64;
+                        value.full_clear_published = published.len() as u64;
                         self.envelope_diagnostics.set(value);
                     }
-                    // Exact native leaves do not depend on the global root set.
-                    // Keep their metadata for the second lane's halo cast.
-                    instances.retain(|_,i|i.batches.is_none());
+                    // Exact native leaves are independent of the static root set.
+                    instances.retain(|_, i| i.batches.is_none());
                     published.clear();
-                    *previous_roots=lazy_roots.clone();
+                    *previous_roots = lazy_roots.clone();
+                    *previous_static_roots = static_roots.cloned();
                 }
                 &lazy_roots
-            } else { &roots };
+            } else {
+                &roots
+            };
             trace_occlusion(
                 scene,
                 ray,
@@ -906,6 +934,7 @@ impl PickState {
                 &statics,
                 published_statics,
                 roots,
+                static_roots.map(Arc::as_ref),
                 worlds,
                 instances,
                 published,
@@ -1052,6 +1081,7 @@ fn trace_occlusion<'a>(
     statics: &[StaticModel<'_>],
     published_statics: &[PublishedStaticModel<'a>],
     roots: &HashSet<NodeHandle>,
+    indexed_static_roots: Option<&HashSet<NodeHandle>>,
     worlds: &mut LiveWorlds<'_>,
     instances: &mut HashMap<NodeHandle, Instance>,
     published: &mut HashMap<NodeHandle, PublishedInstance>,
@@ -1116,6 +1146,8 @@ fn trace_occlusion<'a>(
     record_phase(diagnostics, started, |d| &mut d.static_occlusion_ns);
     #[cfg(any(test, feature = "rdg-profile"))]
     let started = Instant::now();
+    let foreign = |node| roots.contains(&node)
+        || indexed_static_roots.is_some_and(|statics| statics.contains(&node));
     for c in published_statics {
         if !visible(scene, c.root) {
             continue;
@@ -1128,22 +1160,22 @@ fn trace_occlusion<'a>(
             .or_insert_with(|| {
                 #[cfg(any(test, feature = "rdg-profile"))]
                 record_attach(diagnostics, true, false);
-                PublishedInstance::attach(scene, c.root, &identity, roots)
+                PublishedInstance::attach(scene, c.root, &identity, foreign)
             });
         if !entry.identity.ptr_eq(&Arc::downgrade(&identity)) {
             #[cfg(any(test, feature = "rdg-profile"))]
             record_attach(diagnostics, true, true);
-            *entry = PublishedInstance::attach(scene, c.root, &identity, roots);
+            *entry = PublishedInstance::attach(scene, c.root, &identity, foreign);
         }
         let owned=native.and_then(|native|native.published_parts)
             .and_then(|parts|parts(c.root,c.model))
-            .filter(|parts|parts.within_root(scene,c.root,|node|roots.contains(&node)
+            .filter(|parts|parts.within_root(scene,c.root,|node|foreign(node)
                 || native.is_some_and(|native|(native.registered_root)(node))));
         if entry.native_logical!=owned.is_some() {
             // Materializing a cell can keep the same root/model allocation,
             // including a previously mixed physical/logical subtree. Its old
             // legacy traversal is never a valid negative/partial cache entry.
-            *entry=PublishedInstance::attach(scene,c.root,&identity,roots);
+            *entry=PublishedInstance::attach(scene,c.root,&identity,foreign);
             entry.native_logical=owned.is_some();
         }
         if let Some(t) = entry.cast(
@@ -1218,9 +1250,17 @@ fn native_instance<'a>(
 /// Call-local native capabilities. Missing identity/ancestry falls back to the
 /// original complete roots/traversal path. Static enumeration is lazy only
 /// after all current native entity leaves have been proven.
+pub(crate) struct IndexedStaticPicks<'a> {
+    /// Complete resident root membership, shared across visibility-only changes.
+    pub roots: Arc<HashSet<NodeHandle>>,
+    /// Conservative shortlist of currently visible static blockers.
+    pub visible: Vec<PublishedStaticModel<'a>>,
+}
+
 pub(crate) struct NativePickSources<'a,'s> {
     pub parts: &'s dyn Fn(&Candidate<'a>)->Option<crate::interior::BoundPickParts<'a>>,
     pub published: &'s dyn Fn()->Vec<PublishedStaticModel<'a>>,
+    pub indexed_published: Option<&'s dyn Fn() -> Option<IndexedStaticPicks<'a>>>,
     pub published_parts:Option<&'s dyn Fn(NodeHandle,&PublishedModel)->Option<crate::interior::BoundPickParts<'a>>>,
     pub registered_root: &'s dyn Fn(NodeHandle)->bool,
 }

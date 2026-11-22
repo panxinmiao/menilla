@@ -2295,10 +2295,10 @@ fn installed_native_static_cells_preserve_source_owners_queries_and_policy_fallb
         let published_parts=|root,model:&menilla_assets::PublishedModel|view.rooms.logical_pick_parts(root,model);
         let registered=|root|view.rooms.is_model_root(root);
         let full=picker.pick_source_with_native(scene,ray,&empty_world,candidates(),|_|None,
-            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+            NativePickSources {parts:&parts,published:&published,indexed_published:None,published_parts:Some(&published_parts),registered_root:&registered});
         let diagnostics=picker.envelope_diagnostics();
         let hover=picker.pick_targets_with_native(scene,ray,&empty_world,candidates(),|_|None,
-            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+            NativePickSources {parts:&parts,published:&published,indexed_published:None,published_parts:Some(&published_parts),registered_root:&registered});
         (full,hover,diagnostics)
     };
     for mounted in [false,true] {
@@ -2430,9 +2430,9 @@ fn installed_native_static_cells_preserve_source_owners_queries_and_policy_fallb
         let published_parts=|root,model:&menilla_assets::PublishedModel|view.rooms.logical_pick_parts(root,model);
         let registered=|root|view.rooms.is_model_root(root);
         let full=picker.pick_source_with_native(scene,reparent_ray,&empty_world,candidate(),|_|None,
-            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+            NativePickSources {parts:&parts,published:&published,indexed_published:None,published_parts:Some(&published_parts),registered_root:&registered});
         let hover=picker.pick_targets_with_native(scene,reparent_ray,&empty_world,candidate(),|_|None,
-            NativePickSources {parts:&parts,published:&published,published_parts:Some(&published_parts),registered_root:&registered});
+            NativePickSources {parts:&parts,published:&published,indexed_published:None,published_parts:Some(&published_parts),registered_root:&registered});
         let fresh=PickState::default().pick_source(scene,reparent_ray,&empty_world,candidate(),[],published());
         assert_eq!(full,fresh,"A to registered B must use fresh original full/press traversal");
         assert_eq!((hover.unit,hover.object,hover.nearest),(fresh.unit,fresh.object,fresh.nearest),"hover must use the same current generic ownership boundaries");
