@@ -57,6 +57,18 @@ pub fn select_variant(
     request: PlayRequest,
     variant: Option<usize>,
 ) -> Option<SelectedKit> {
+    select_file_variation(kit, pool, rng, request, variant, None)
+}
+
+/// Select from a confirmed localized subset in authored order.
+pub fn select_file_variation(
+    kit: &SoundKit,
+    pool: &mut Vec<u32>,
+    rng: &mut u32,
+    request: PlayRequest,
+    variant: Option<usize>,
+    eligible: Option<&[usize]>,
+) -> Option<SelectedKit> {
     if request.position.is_some_and(|p| {
         kit.distance_cutoff > 0.
             && !(kit.distance_cutoff * kit.distance_cutoff
@@ -67,7 +79,11 @@ pub fn select_variant(
     }) {
         return None;
     }
-    let weights: Vec<_> = kit.files.iter().map(|(_, w)| *w).collect();
+    let count = eligible.map_or(kit.files.len(), <[usize]>::len);
+    let file_index = |i| eligible.map_or(i, |choices| choices[i]);
+    let weights: Vec<_> = (0..count)
+        .map(|i| kit.files.get(file_index(i)).map(|(_, weight)| *weight))
+        .collect::<Option<_>>()?;
     if weights.is_empty() {
         return None;
     }
@@ -77,7 +93,7 @@ pub fn select_variant(
         None => choose_variation(pool, &weights, rng),
     };
     Some(SelectedKit {
-        path: kit.files[index].0.clone(),
+        path: kit.files[file_index(index)].0.clone(),
         flags: kit.flags,
         volume: kit.volume,
         min_distance: kit.min_distance,

@@ -9,7 +9,7 @@ fn audio() -> ViewerAudio {
     assert!(!audio.status().device_active);
     audio
 }
-fn extras(bus: u8) -> SourcePlay {
+fn extras(bus: u8) -> SourcePlay<'static> {
     SourcePlay {
         bus,
         dedupe_exempt: true,

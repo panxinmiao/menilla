@@ -1,0 +1,31 @@
+{
+  "upstream_commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/sound/vocal.rs": "2109f79e69bf7fa213cabb4f2e17d03130a8bf5498b020be7e25e2cfeb585db9",
+    "crates/benilla-app/src/sound/kit.rs": "3ea49dc817b245bdefd977356b6aa75a53c9d3578ce419d9a91c63e766941eac",
+    "crates/benilla-formats/src/chain.rs": "9be0bd5bc4f37e41fc12edf1d795d49bdc30445e0fe6565f023869cd9b4c3a9f"
+  },
+  "adapted_sha256_lf": {
+    "crates/benilla-formats/src/chain.rs": "02c9b4b9040deeb7566dc50b212eb92930718dcae0ebe03d36e02080c92f3149",
+    "crates/menilla-audio/src/lib.rs": "6dce577a1dbd10887c4bb48b1e1804601346a7c3abb48ef2f8c41628718d5b17",
+    "crates/menilla-world/src/sound/kit.rs": "016ac226a9375a5bc11708ee75be8aadd9f6915a0485870ada31ba39b9423052",
+    "crates/menilla-app/src/sound/error_speech.rs": "c9c0b51d766030a6927cc89d322ba32ed92391433059491df2523bd263ae662d",
+    "crates/menilla-app/src/sound/source_channels.rs": "1246a7290accc1071f6902c4dea19cd712fe6c47c4d10acec52266c8bec2f229"
+  },
+  "behavior": [
+    "Keep the pinned VocalUISounds race/sex mapping, shared voice bus and weighted variation pool. On the fourth normal play, arm the annoyed bank and reset its variant index to zero.",
+    "Only in a mixed-language native installation, omit an error-voice recording when its path and decoded waveform match the base speech archive. Keep authored order and weights on the remaining files. The UI still displays the usual error text when every recording is a confirmed fallback.",
+    "Compare only when the original interface.MPQ and winning patch-chain Wow.ini identify different spoken languages. Matching an encoding container or choosing a different numbered patch is insufficient."
+  ],
+  "installed_source_evidence": [
+    "Base interface.MPQ declares enGB and the winning Wow.ini declares zhCN. All examined archive locales were neutral.",
+    "The locally prepared PCM audio overlay and its localized Vorbis source decode to matching content for the audited samples. Human male spellcooldown02 gave a same-rate, same-length 0.999999959 cosine similarity against base speech. Dwarf male outofrange05 and Orc male abilitycooldown02 also match the English base."
+  ],
+  "validation_selectors": [
+    "installed_zhcn_error_voices_skip_recordings_reused_from_the_english_base",
+    "installed_error_speech_escalation_restarts_at_authored_first_variant",
+    "installed_taxi_refusal_speaks_the_player_line_on_the_source_voice_bus"
+  ],
+  "boundary": "An unprovable match keeps the source choice. A standalone same-language installation, other audio categories, archive precedence and the Web reader do not use this filter. No subtitle changes or bundled audio."
+}

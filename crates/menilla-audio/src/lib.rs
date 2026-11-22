@@ -33,6 +33,34 @@ use std::{
     time::Duration,
 };
 
+/// Compare short alternate encodings of one recording, allowing codec quantization.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn same_pcm_recording(first: &[u8], second: &[u8]) -> bool {
+    if first == second {
+        return !first.is_empty();
+    }
+    let (Ok(first), Ok(second)) = (
+        StaticSoundData::from_cursor(Cursor::new(first)),
+        StaticSoundData::from_cursor(Cursor::new(second)),
+    ) else {
+        return false;
+    };
+    if first.sample_rate != second.sample_rate || first.frames.len() != second.frames.len() {
+        return false;
+    }
+    let (mut product, mut first_power, mut second_power) = (0., 0., 0.);
+    for (a, b) in first.frames.iter().zip(second.frames.iter()) {
+        for (a, b) in [(a.left, b.left), (a.right, b.right)] {
+            let (a, b) = (f64::from(a), f64::from(b));
+            product += a * b;
+            first_power += a * a;
+            second_power += b * b;
+        }
+    }
+    let power = (first_power * second_power).sqrt();
+    power > 0. && product > 0.9999 * power
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ClipId(u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

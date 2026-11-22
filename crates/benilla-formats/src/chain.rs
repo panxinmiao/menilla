@@ -121,6 +121,31 @@ impl Chain {
         self.locale
     }
 
+    /// The base speech archive when the overlay's language differs from its installation.
+    /// Native vocal UI can use it as a reference for untranslated recordings.
+    pub fn foreign_base_speech(&self) -> Option<Archive> {
+        let archive = |name| {
+            self.archives.iter().find(|entry| {
+                entry
+                    .path()
+                    .file_name()
+                    .and_then(|file| file.to_str())
+                    .is_some_and(|file| file.eq_ignore_ascii_case(name))
+            })
+        };
+        let ini = archive("interface.MPQ")?.read_file("Wow.ini").ok()?;
+        let base = crate::wow_ini::locale_from_ini(&ini).tag().to_be_bytes();
+        let current = self.locale.tag().to_be_bytes();
+        let (base, current) = (&base[..2], &current[..2]);
+        if !base.iter().all(u8::is_ascii_alphabetic)
+            || !current.iter().all(u8::is_ascii_alphabetic)
+            || base.eq_ignore_ascii_case(current)
+        {
+            return None;
+        }
+        archive("speech.MPQ").cloned()
+    }
+
     /// The same archives read as another locale, for a test of the column a loader reads.
     #[cfg(test)]
     pub(crate) fn with_locale(mut self, locale: Locale) -> Self {

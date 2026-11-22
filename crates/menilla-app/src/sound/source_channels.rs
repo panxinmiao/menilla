@@ -19,7 +19,7 @@ pub(crate) enum SourceLatch {
     EmoteVoice,
 }
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SourcePlay {
+pub(crate) struct SourcePlay<'a> {
     pub source: Option<SourceSoundOwner>,
     pub latch: SourceLatch,
     pub bus: u8,
@@ -27,8 +27,9 @@ pub(crate) struct SourcePlay {
     pub dedupe_exempt: bool,
     pub volume_mult: f32,
     pub variant: Option<usize>,
+    pub eligible: Option<&'a [usize]>,
 }
-impl Default for SourcePlay {
+impl Default for SourcePlay<'_> {
     fn default() -> Self {
         Self {
             source: None,
@@ -38,6 +39,7 @@ impl Default for SourcePlay {
             dedupe_exempt: false,
             volume_mult: 1.,
             variant: None,
+            eligible: None,
         }
     }
 }
@@ -129,7 +131,7 @@ impl ViewerAudio {
         id: u32,
         position: Option<[f32; 3]>,
         category: Bus,
-        extras: SourcePlay,
+        extras: SourcePlay<'_>,
     ) -> Result<Option<VoiceId>> {
         if self.source_channels.world_hold {
             return Ok(None);
@@ -138,7 +140,7 @@ impl ViewerAudio {
             return Ok(None);
         };
         let (min_distance, cutoff) = (kit.min_distance, kit.distance_cutoff);
-        let Some(selected) = menilla_world::sound::kit::select_variant(
+        let Some(selected) = menilla_world::sound::kit::select_file_variation(
             kit,
             self.remaining.entry(id).or_default(),
             &mut self.rng,
@@ -150,6 +152,7 @@ impl ViewerAudio {
                 volume_mult: extras.volume_mult,
             },
             extras.variant,
+            extras.eligible,
         ) else {
             return Ok(None);
         };
