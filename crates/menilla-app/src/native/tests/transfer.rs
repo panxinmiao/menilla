@@ -217,7 +217,7 @@ fn same_map(
     harness: &Harness,
     destination: Destination,
     counter: u32,
-) -> usize {
+) -> (usize, bool) {
     phase(client, "begin-near", destination);
     // The original failure required a real cursor: a cursor-less fixture never
     // entered the hover picker while streaming replaced its resident snapshot.
@@ -271,11 +271,19 @@ fn same_map(
     let deadline = started + Duration::from_secs(180);
     let mut guarded_partial = 0;
     let mut first_submit = None;
+    let mut progress_shown = false;
     loop {
         let world = client.world.as_ref().unwrap();
         let facts = world.client_load_facts();
         if client.frames > shown_frames && first_submit.is_none() {
             first_submit = Some((started.elapsed().as_millis(), facts.presentable));
+        }
+        if !progress_shown && client.cover.near_reload_visible() {
+            assert!(client.present_held() && !client.cover.active);
+            assert_eq!(client.picking.publication(), Some(old_pick));
+            assert!(client.frames > shown_frames);
+            assert!(engine.renderer.readback_pixels().unwrap() != shown);
+            progress_shown = true;
         }
         if world.residency_key() == tile
             && facts.presentable
@@ -325,6 +333,7 @@ fn same_map(
     }
     // The first revealed frame admits a fresh current-camera/current-publication query.
     step(client, engine, elapsed);
+    assert!(!client.cover.near_reload_visible());
     assert!(client.world.as_ref().unwrap().client_pick_ready());
     assert_ne!(client.picking.publication(), Some(old_pick));
     eprintln!(
@@ -336,13 +345,13 @@ fn same_map(
     let (first_submit_ms, first_submit_ready) =
         first_submit.unwrap_or_else(|| (started.elapsed().as_millis(), true));
     eprintln!(
-        "NATIVE_NEAR_TIMING {} first_submit_ms={first_submit_ms} first_submit_ready={first_submit_ready} ready_ms={}",
+        "NATIVE_NEAR_TIMING {} first_submit_ms={first_submit_ms} first_submit_ready={first_submit_ready} progress_shown={progress_shown} ready_ms={}",
         destination.label,
         started.elapsed().as_millis()
     );
     phase(client, "ready-near", destination);
     capture(client, engine, destination.label);
-    guarded_partial
+    (guarded_partial, progress_shown)
 }
 fn worldport(
     client: &mut Client,
@@ -992,14 +1001,15 @@ fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
         orientation: 4.71239,
         label: "gm-gnomeregan-back-exterior",
     };
-    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture(Destination {
+    let (mut client, mut engine, mut elapsed, harness, mut create) = transfer_fixture(Destination {
         map: 0,
         position: [-8949.95, -132.493, 83.5312],
         orientation: 0.,
         label: "Elwynn before local teleport",
     });
+    equip_before_worldport(&mut client, &mut engine, &mut elapsed, &harness, &mut create);
     let transfer_start = Instant::now();
-    same_map(
+    let (_, progress_shown) = same_map(
         &mut client,
         &mut engine,
         &mut elapsed,
@@ -1007,6 +1017,7 @@ fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
         destination,
         523,
     );
+    assert!(progress_shown, "the slow outdoor reload should present progress");
     let ready_seconds = transfer_start.elapsed().as_secs_f32();
 
     let position = |client: &Client| {
@@ -1058,6 +1069,22 @@ fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
     assert!(
         moves.contains(&MoveKind::StartBackward) && moves.contains(&MoveKind::Stop),
         "{moves:?}"
+    );
+
+    // Once the player touches trigger 523, the server transfers to the
+    // distinct instance map and waits for the normal worldport ACK.
+    worldport(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        &harness,
+        &create,
+        Destination {
+            map: 90,
+            position: [-733.636, 1.86838, -249.09],
+            orientation: 3.14159,
+            label: "gnomeregan-back-door-worldport",
+        },
     );
 }
 
@@ -1311,7 +1338,7 @@ pub(super) fn exercise(
         ),
     ] {
         assert!(
-            same_map(client, engine, elapsed, harness, destination, counter) > 0,
+            same_map(client, engine, elapsed, harness, destination, counter).0 > 0,
             "the actual destination exercised partially published resident geometry"
         );
     }

@@ -10,8 +10,14 @@ use myth::{
     renderer::{graph::FrameComposer, view::ViewInstance},
 };
 
+use std::time::Duration;
+
 mod route;
 mod tip;
+
+// Deviation: after a long same-map reload, show progress while the original
+// settle/input hold owns the scene. Quick teleports keep the original frame.
+const NEAR_RELOAD_DELAY: Duration = Duration::from_millis(300);
 
 pub(super) struct Cover {
     pub active: bool,
@@ -19,8 +25,11 @@ pub(super) struct Cover {
     pub ready_frames: u32,
     pub snapped: bool,
     pub displayed: f32,
+    near_reload_started: Option<Duration>,
+    near_reload_visible: bool,
     art_map: Option<u32>,
     art: Option<usize>,
+    map_art_textures: std::collections::HashMap<u32, usize>,
     border: Option<usize>,
     fill: Option<usize>,
     routes: Option<route::Tables>,
@@ -41,8 +50,11 @@ impl Cover {
             ready_frames: 0,
             snapped: false,
             displayed: 0.,
+            near_reload_started: None,
+            near_reload_visible: false,
             art_map: None,
             art: None,
+            map_art_textures: Default::default(),
             border: None,
             fill: None,
             routes: None,
@@ -167,12 +179,10 @@ impl Cover {
         screens: &LoadingScreenCatalog,
         map: Option<u32>,
     ) {
+        self.end_near_reload();
         if !self.active {
             self.art_map = map;
-            self.art = map
-                .and_then(|map| maps.loading_screen_id(map))
-                .and_then(|id| screens.path(id))
-                .and_then(|path| self.texture(chain, path).ok());
+            self.art = self.map_art(chain, maps, screens, map);
         }
         self.active = true;
         self.presented = 0;
@@ -180,7 +190,67 @@ impl Cover {
         self.snapped = false;
         self.displayed = 0.;
     }
+    fn map_art(
+        &mut self,
+        chain: &Chain,
+        maps: &MapCatalog,
+        screens: &LoadingScreenCatalog,
+        map: Option<u32>,
+    ) -> Option<usize> {
+        let id = maps.loading_screen_id(map?)?;
+        if let Some(&art) = self.map_art_textures.get(&id) {
+            return Some(art);
+        }
+        let art = self.texture(chain, screens.path(id)?).ok()?;
+        self.map_art_textures.insert(id, art);
+        Some(art)
+    }
+
+    pub(super) fn begin_near_reload(&mut self, now: Duration) {
+        if !self.active {
+            self.end_near_reload();
+            self.near_reload_started = Some(now);
+        }
+    }
+
+    pub(super) fn near_reload_due(&self, now: Duration) -> bool {
+        self.near_reload_started
+            .is_some_and(|started| now.saturating_sub(started) >= NEAR_RELOAD_DELAY)
+    }
+
+    pub(super) fn show_near_reload(
+        &mut self,
+        chain: &Chain,
+        maps: &MapCatalog,
+        screens: &LoadingScreenCatalog,
+        map: u32,
+        [ready, total]: [usize; 2],
+    ) {
+        if !self.near_reload_visible {
+            self.art = self.map_art(chain, maps, screens, Some(map));
+            self.displayed = 0.;
+            self.near_reload_visible = true;
+        }
+        if total > 0 {
+            self.displayed = self.displayed.max((ready as f32 / total as f32).clamp(0., 1.));
+        }
+    }
+
+    pub(super) fn end_near_reload(&mut self) {
+        self.near_reload_started = None;
+        if std::mem::take(&mut self.near_reload_visible) {
+            self.art = None;
+            self.displayed = 0.;
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn near_reload_visible(&self) -> bool {
+        self.near_reload_visible
+    }
+
     pub fn dismiss(&mut self) {
+        self.end_near_reload();
         self.active = false;
         self.art = None;
         self.tip.clear();

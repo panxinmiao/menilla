@@ -974,6 +974,9 @@ impl Client {
                     if self.session.objects().mover() == Some(*guid) =>
                 {
                     self.cover.snapped = true;
+                    if self.session.controller().borrow().world_reload() {
+                        self.cover.begin_near_reload(ui_frame.elapsed);
+                    }
                 }
                 SessionEvent::Disconnected { .. }
                 | SessionEvent::LoggedOut
@@ -1763,12 +1766,14 @@ impl Client {
                 .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
         }
         if self.present_held() {
-            // Source loading_screen::hold leaves the last presented image in
-            // the window. Net, stream, Engine and effect clocks still advanced.
+            // Keep the old frame on short reloads. On slow reloads present an
+            // opaque progress layer without extracting a partly loaded world.
+            self.render_near_reload(engine, widescreen, display_gamma);
             self.profile
                 .record("client_render", render_started.elapsed());
             return Ok(());
         }
+        self.cover.end_near_reload();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let _ = self.picking.take_world_preparation_timings();
         let pointer_started = Instant::now();
