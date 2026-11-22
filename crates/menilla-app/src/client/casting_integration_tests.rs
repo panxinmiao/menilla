@@ -944,3 +944,217 @@ fn installed_on_update_reads_the_real_frame_game_clock_after_net_before_ui() {
     assert_eq!(s.ui_frame().delta, real);
     assert_eq!(s.shared.borrow().ui_clock.borrow().reading().ui_now, now);
 }
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and MemoryNet"]
+fn installed_handbook_item_ack_releases_the_next_warrior_action() {
+    use super::gameobject_integration_tests::ClickMoveFloor;
+    use super::inventory_integration_tests::{binding, info, item, put_guid, template, values};
+    use benilla_protocol::messages::opcode::{SMSG_CAST_RESULT, SMSG_INVENTORY_CHANGE_FAILURE};
+    use benilla_protocol::messages::{GossipOption, ItemSpellEntry, ItemUseSpell, NpcTextBlock};
+
+    const ENTRY: u32 = 900100;
+    const HANDBOOK: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x84;
+    const SPELL: u32 = 2479;
+    const BLOODRAGE: u32 = 2687;
+    const BATTLE_SHOUT: u32 = 6673;
+    let (mut session, harness, elapsed) = setup();
+    let mut floor = ClickMoveFloor::new(&session, elapsed);
+    let mut record = info(&session, "GM Handbook");
+    record.class = 15;
+    record.flags = benilla_protocol::messages::ITEM_FLAG_PLAYERCAST;
+    record.spells.push(ItemSpellEntry {
+        index: 0,
+        spell_id: SPELL,
+        trigger: 0,
+        charges: 0,
+        cooldown_ms: 0,
+        category: 0,
+        category_cooldown_ms: 0,
+    });
+    record.use_spell = Some(ItemUseSpell {
+        spell_id: SPELL,
+        cooldown_ms: 0,
+        category: 0,
+        category_cooldown_ms: 0,
+    });
+    template(&harness, ENTRY, record);
+    send(&harness, item(HANDBOOK, ENTRY, 1, false, &[]));
+    let mut player = vec![(24, 1000), (30, 1000), (34, 60), (36, 0x0100_0101)];
+    put_guid(&mut player, 532, HANDBOOK);
+    send(&harness, values(ME, &player));
+    send(
+        &harness,
+        SessionEvent::SpellBook {
+            spell_ids: vec![BLOODRAGE, BATTLE_SHOUT],
+            cooldowns: vec![],
+        },
+    );
+    send(&harness, SessionEvent::ObjectUpdateEnd);
+    floor.advance(&mut session, 3);
+    for (variable, spell_id) in [("TEST_BLOODRAGE", BLOODRAGE), ("TEST_BATTLE_SHOUT", BATTLE_SHOUT)] {
+        let name = session
+            .catalogs
+            .spells
+            .as_ref()
+            .unwrap()
+            .catalog
+            .get(spell_id)
+            .unwrap()
+            .name
+            .clone();
+        session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .lua()
+            .globals()
+            .set(variable, name)
+            .unwrap();
+    }
+    harness.commands.try_iter().for_each(drop);
+    let pending = |s: &NativeSession| s.shared.borrow().spell_state.pending.current();
+    let send_packet = |opcode, payload: &[u8]| {
+        let packet = benilla_protocol::messages::parse_server(opcode, payload).unwrap();
+        for event in benilla_protocol::decode(packet) {
+            send(&harness, event);
+        }
+    };
+    let item_ack = |first: u64, second: u64| {
+        let mut payload = vec![59]; // VMaNGOS EQUIP_ERR_NONE carries both item GUIDs.
+        payload.extend_from_slice(&first.to_le_bytes());
+        payload.extend_from_slice(&second.to_le_bytes());
+        payload.push(0);
+        send_packet(SMSG_INVENTORY_CHANGE_FAILURE, &payload);
+    };
+
+    binding(&mut session, "UseContainerItem(0,1)");
+    assert!(harness.commands.try_iter().any(|command| matches!(
+        command,
+        ClientCommand::UseItem {
+            bag_index: 255,
+            slot: 23,
+            spell_index: 0,
+            ..
+        }
+    )));
+    assert_eq!(pending(&session), Some(SPELL));
+    item_ack(HANDBOOK + 1, HANDBOOK);
+    floor.advance(&mut session, 1);
+    assert_eq!(
+        pending(&session),
+        Some(SPELL),
+        "only the first item GUID owns the cast"
+    );
+
+    item_ack(HANDBOOK, 0);
+    send(
+        &harness,
+        SessionEvent::GossipMenu {
+            npc: HANDBOOK,
+            text_id: ENTRY,
+            options: vec![GossipOption {
+                index: 0,
+                icon: 0,
+                coded: false,
+                message: "Select destination".into(),
+            }],
+            quests: vec![],
+        },
+    );
+    send(
+        &harness,
+        SessionEvent::NpcGreeting {
+            text_id: ENTRY,
+            blocks: vec![NpcTextBlock {
+                probability: 1.,
+                male: "Choose an entrance".into(),
+                ..Default::default()
+            }],
+        },
+    );
+    floor.advance(&mut session, 1);
+    assert_eq!(
+        pending(&session),
+        None,
+        "the named unlock is the item's terminal response"
+    );
+    let failed: u32 = lua(&mut session, "return CAST_TRACE.failed");
+    assert_eq!(
+        failed, 1,
+        "the stock failed listeners run inside the item packet"
+    );
+    assert_eq!(session.shared.borrow().gossip.npc, Some(HANDBOOK));
+    binding(&mut session, "SelectGossipOption(1)");
+    let commands: Vec<_> = harness.commands.try_iter().collect();
+    assert!(commands.iter().any(|command| matches!(
+        command,
+        ClientCommand::GossipSelectOption {
+            guid: HANDBOOK,
+            option: 0,
+            ..
+        }
+    )));
+    assert!(!commands
+        .iter()
+        .any(|command| matches!(command, ClientCommand::CancelCast { .. })));
+
+    send(&harness, SessionEvent::GossipComplete);
+    send(
+        &harness,
+        SessionEvent::Teleport {
+            guid: ME,
+            counter: 9,
+            position: [2., 0., 0.],
+            orientation: 0.,
+        },
+    );
+    floor.advance(&mut session, 3);
+    assert!(harness.commands.try_iter().any(|command| {
+        matches!(
+            command,
+            ClientCommand::TeleportAck {
+                guid: ME,
+                counter: 9,
+                ..
+            }
+        )
+    }));
+
+    binding(&mut session, "CastSpellByName(TEST_BLOODRAGE, true)");
+    assert!(harness.commands.try_iter().any(|command| {
+        matches!(
+            command,
+            ClientCommand::CastSpell {
+                spell_id: BLOODRAGE,
+                ..
+            }
+        )
+    }));
+    assert_eq!(pending(&session), Some(BLOODRAGE));
+    item_ack(HANDBOOK, 0);
+    floor.advance(&mut session, 1);
+    assert_eq!(
+        pending(&session),
+        Some(BLOODRAGE),
+        "an item ack cannot clear a regular cast"
+    );
+
+    let mut success = BLOODRAGE.to_le_bytes().to_vec();
+    success.push(0);
+    send_packet(SMSG_CAST_RESULT, &success);
+    send(&harness, go(BLOODRAGE, ME));
+    floor.advance(&mut session, 1);
+    assert_eq!(pending(&session), None);
+    binding(&mut session, "CastSpellByName(TEST_BATTLE_SHOUT, true)");
+    assert!(harness.commands.try_iter().any(|command| {
+        matches!(
+            command,
+            ClientCommand::CastSpell {
+                spell_id: BATTLE_SHOUT,
+                ..
+            }
+        )
+    }));
+}

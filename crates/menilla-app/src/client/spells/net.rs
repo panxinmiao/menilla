@@ -252,6 +252,20 @@ impl SpellState {
                 }
                 self.finish_result(*spell_id, *success, *reason, def(*spell_id), commands);
             }
+            SessionEvent::InventoryFailure { item_guid, .. } => {
+                // The item verdict also ends its matching cast (0x5e3a45–0x5e3ab3).
+                // EQUIP_ERR_NONE carries an item GUID even when it displays no line.
+                if *item_guid != 0
+                    && super::inflight::inflight_item(&self.pending, &self.queued, &self.targeting)
+                        == Some(*item_guid)
+                {
+                    if let Some(player) = objects.active_player() {
+                        self.cancel_reaping(
+                            true, false, 0x17, spells.map(|s| &s.catalog), Some(player), commands,
+                        );
+                    }
+                }
+            }
             SessionEvent::SpellFailedOther { caster, spell_id } => {
                 if objects.object(*caster).is_some() {
                     self.end_precast(*caster, Some(*spell_id));
