@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Native profile AddOn discovery, startup and demand loading, character-select enable choices, and account and character SavedVariables.",
+  "source_sha256_lf": {
+    "crates/benilla-app/src/ui_script/addons.rs": "5864a7fee313e8f8e7ba18be485c9e3e357abfdcf4d3cd86d667bce8e1daf0d2",
+    "crates/benilla-app/src/ui_script/manifest.rs": "28000d2fd27ddd636ec082453a2aa07cb916c8828d3ddd9e0cb01dccc8ec7c0d",
+    "crates/benilla-app/src/ui_script/glue_mgr.rs": "15661ab2dd5baed5cadeb4eceeba71ba45269ab66ddc1ef154688cd9ee308372",
+    "crates/benilla-assets/src/world_assets/mod.rs": "707d5c438086ffa98ce4decc7388d3b9e5eee477782600de5e9eccc80bec5618",
+    "crates/benilla-ui/src/script/addon.rs": "99fb0bd1beeb3a67e96d8df43a10a5025ba76f20da14fa9cdeb0260a6321ba98",
+    "crates/benilla-ui/src/script/addon_enable.rs": "f2bfe9b42643b70a43f996089ed2b56f124a1839f4c042c9095e0d5d08b1ec00",
+    "crates/benilla-ui/src/script/glue_addons.rs": "f668412d23598bef4e2692d3588b0c9d3312f28adde5984680ff4c0c3a4bcdc8"
+  },
+  "adapted_sha256_lf": {
+    "crates/menilla-app/src/client/stock_addons.rs": "f32519db7d9e3ffa2b2d9a322314726e461225ce938feec3e6f3ee75f33fcf20",
+    "crates/menilla-app/src/client/stock_addons/tests.rs": "64b27d105b20ee9192636297c4b796eab53365aee3136a454e942ee2c44156ee",
+    "crates/benilla-ui/src/script/addon.rs": "33a57049695ae62617b97693dee936ac1069417a4730e76d9ddc0e439f566e7b",
+    "crates/benilla-ui/src/script/model.rs": "2e80ad5287696dc35d3b23ec1e5bddb8adb9c12aacb9752d704117c0db2f9a67"
+  },
+  "bindings": [
+    "The native registry takes the known archive packages in pinned listfile order, then the configured profile's AddOns directory in case-insensitive UTF-16 collation order. A loose folder requires its own matching TOC. Loose Blizzard copies are skipped without moving the user's files.",
+    "The native profile source resolves relative AddOn paths case-insensitively with confinement to the profile AddOns directory. Sibling library paths and archive fallback keep the same namespace. A loose copy cannot be trusted as an archive-signed package.",
+    "The shared script module exposes optional native file and save-path adapters and a startup entry into the existing shared LoadAddOn implementation. The startup pass follows original FrameXML and precedes VARIABLES_LOADED, with a fresh instruction budget for each top-level candidate.",
+    "The original registry gate owns default states, enable choices, version checks, optional and required dependencies, LoadWith, bindings, and ADDON_LOADED. The name index still waits for the actual server reply.",
+    "The Glue AddOns screen and the selected character's world VM share the same guarded profile enable files. SavedVariables execute after addon files and before ADDON_LOADED. The account file runs first and loaded addon variables flush on UI reload or exit. Failed or refused saves are held."
+  ],
+  "boundaries": [
+    "Benilla places user addons under <profile>/AddOns. The normal client install and its Interface folder remain read-only and are not scanned for third-party startup addons.",
+    "This migration loads TOCs, Lua, XML and addon bindings. Third-party texture, font and audio source bindings are separate. Menilla's world auth continues sending the pinned stock addon list."
+  ],
+  "validation": {
+    "selector": "installed_loose_addons_start_in_order_and_keep_glue_choices_and_saved_variables",
+    "scope": "Original installed FrameXML with MemoryNet and isolated Menilla-authored fixtures. Observes case-folded files, dependency and launch event order, demand/version gates, the stock Glue enable API and persistence through ReloadUI."
+  }
+}

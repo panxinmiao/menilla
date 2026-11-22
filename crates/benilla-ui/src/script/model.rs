@@ -122,6 +122,8 @@ pub(crate) struct Model {
     pub(crate) addons_root: Option<std::path::PathBuf>,
     /// The host's reader for chain-sourced addon files; without one such an addon is `MISSING`.
     pub(crate) addons_chain_reader: Option<super::addon::SharedChainReader>,
+    /// The native host's scoped source for loose addon files.
+    pub(crate) addons_loose_reader: Option<super::addon::SharedChainReader>,
     /// The host's font engine, so a metric answers inside the asking call, not a frame later.
     pub(crate) measurer: Option<super::measure::SharedMeasurer>,
     /// The tooltip sizer's measures by key ([`super::tooltip`]): the clear's width reset and the
@@ -149,6 +151,7 @@ pub(crate) struct Model {
     /// Saved-variables folders, one `<Addon>.lua` each: the account's, then this character's.
     pub(crate) addons_saved_account: Option<std::path::PathBuf>,
     pub(crate) addons_saved_character: Option<std::path::PathBuf>,
+    pub(crate) addons_save_guard: Option<super::addon::SharedSaveGuard>,
     /// FrameXML templates, global across files as the client's (`0x6ee500`); held here so the
     /// loader runs from a bare `&Lua`, which lets `LoadAddOn` load inside a binding.
     pub(crate) framexml_templates: std::cell::RefCell<crate::framexml::Templates>,
@@ -1342,6 +1345,7 @@ impl Model {
             addon_enable_saved: Default::default(),
             addons_root: None,
             addons_chain_reader: None,
+            addons_loose_reader: None,
             measurer: None,
             tooltip_measures: HashMap::new(),
             texture_probe: None,
@@ -1352,6 +1356,7 @@ impl Model {
             movies: Default::default(),
             addons_saved_account: None,
             addons_saved_character: None,
+            addons_save_guard: None,
             framexml_templates: Default::default(),
             exec_context: Default::default(),
             framexml_debug: Default::default(),

@@ -4,7 +4,10 @@
 //! `getglobal("ADDON_"..reason)` (`UIParent.lua:642`), so its spelling is the contract. Verdicts
 //! come from [`super::addon_gate`], the reference's `AddOn_CanLoad` (`0x51e780`).
 
-use std::path::PathBuf;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use mlua::{Lua, MultiValue, Value};
 
@@ -18,6 +21,8 @@ pub type AddonChainReader = Box<dyn Fn(&str) -> Option<Vec<u8>>>;
 
 /// [`AddonChainReader`], shared so a load can call it without holding the model.
 pub(crate) type SharedChainReader = std::rc::Rc<dyn Fn(&str) -> Option<Vec<u8>>>;
+
+pub(crate) type SharedSaveGuard = std::rc::Rc<dyn Fn(&Path) -> bool>;
 
 /// The security state `[rec+0x24]`, indexing the table at `0x85367c`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -508,7 +513,7 @@ pub(super) fn install(lua: &Lua) -> mlua::Result<()> {
                 .expect("model")
                 .load_log
                 .demand_depth += 1;
-            let mut host = DemandLoad { lua };
+            let mut host = ReadAddon { lua, startup: None };
             let version_check = version_check(&lua.app_data_ref::<Model>().expect("model"));
             let loaded = load_row(lua, &mut host, i, true, version_check);
             {
@@ -659,13 +664,13 @@ fn failing_dependency(model: &Model, i: usize, demand: bool, version_check: bool
         .unwrap_or_default()
 }
 
-/// `LoadAddOn`'s way to run an addon: from the AddOns folder, or the patch chain for Blizzard's
-/// own, into the demand-load record.
-struct DemandLoad<'a> {
+/// Run one registry row from its file source into the current load record.
+struct ReadAddon<'a> {
     lua: &'a Lua,
+    startup: Option<HashSet<usize>>,
 }
 
-impl DemandLoad<'_> {
+impl ReadAddon<'_> {
     /// The reader for row `i`'s files; `None` when its source is absent (a capture has no folder,
     /// a bare VM no chain).
     fn reader(&self, i: usize) -> Option<Reader> {
@@ -676,13 +681,16 @@ impl DemandLoad<'_> {
                 reader(&format!("Interface/AddOns/{req}"))
             }))
         } else {
+            if let Some(reader) = model.addons_loose_reader.clone() {
+                return Some(Box::new(move |req: &str| reader(req)));
+            }
             let root = model.addons_root.clone()?;
             Some(Box::new(move |req: &str| read_under(&root, req)))
         }
     }
 }
 
-impl AddonLoad for DemandLoad<'_> {
+impl AddonLoad for ReadAddon<'_> {
     fn available(&self, i: usize) -> bool {
         self.reader(i).is_some()
     }
@@ -711,12 +719,33 @@ impl AddonLoad for DemandLoad<'_> {
         {
             let mut model = lua.app_data_mut::<Model>().expect("model");
             let banner = crate::status::addon_banner(&name);
-            own.close_into(&mut model.load_log.demand, debug, banner);
+            let log = if self.startup.is_some() {
+                &mut model.load_log.ui
+            } else {
+                &mut model.load_log.demand
+            };
+            own.close_into(log, debug, banner);
         }
         // `Bindings.xml` loads between the files and the saved variables.
         load_bindings(lua, &name, &read);
         load_saved_variables(lua, i);
         swap_exec_context(lua, outer);
+    }
+
+    fn dep_failed(&mut self, i: usize, dep: &str) {
+        if self
+            .startup
+            .as_mut()
+            .is_some_and(|reported| reported.insert(i))
+        {
+            let name = self.lua.app_data_ref::<Model>().expect("model").addons[i]
+                .name
+                .clone();
+            load_failure(
+                self.lua,
+                &format!("{name}: required add-on {dep} could not load"),
+            );
+        }
     }
 }
 
@@ -743,12 +772,13 @@ fn load_bindings(lua: &Lua, name: &str, read: &Reader) {
 /// and `ADDON_LOADED` so saved values win. A file runs whenever it exists (`0x51f4a2`), whatever
 /// the toc declares, which gates only the write; a missing file is skipped (`0x51f4a9`, `0x51f530`).
 fn load_saved_variables(lua: &Lua, i: usize) {
-    let (name, account, character) = {
+    let (name, account, character, guard) = {
         let model = lua.app_data_ref::<Model>().expect("model");
         (
             model.addons[i].name.clone(),
             model.addons_saved_account.clone(),
             model.addons_saved_character.clone(),
+            model.addons_save_guard.clone(),
         )
     };
     let hold = |path: std::path::PathBuf| {
@@ -759,6 +789,14 @@ fn load_saved_variables(lua: &Lua, i: usize) {
     };
     for dir in [account, character].into_iter().flatten() {
         let path = dir.join(format!("{name}.lua"));
+        if guard.as_ref().is_some_and(|guard| !guard(&path)) {
+            load_failure(
+                lua,
+                &format!("refused saved-variable path {}", path.display()),
+            );
+            hold(path);
+            continue;
+        }
         #[cfg(not(target_arch = "wasm32"))]
         let loaded = std::fs::read(&path);
         #[cfg(target_arch = "wasm32")]
@@ -936,6 +974,41 @@ impl super::UiScript {
     /// Seat the reader chain-sourced addons (`AddOnInfo::chain`) are read through.
     pub fn set_addon_chain_reader(&self, reader: AddonChainReader) {
         self.model_mut().addons_chain_reader = Some(std::rc::Rc::from(reader));
+    }
+
+    /// Seat the native host's byte reader for relative paths under the AddOns directory.
+    pub fn set_addon_loose_reader(&self, reader: AddonChainReader) {
+        self.model_mut().addons_loose_reader = Some(std::rc::Rc::from(reader));
+    }
+
+    /// Validate each local saved-variable file immediately before the VM opens it.
+    pub fn set_addon_save_guard(&self, guard: impl Fn(&Path) -> bool + 'static) {
+        self.model_mut().addons_save_guard = Some(std::rc::Rc::new(guard));
+    }
+
+    /// Perform the 0x51f600 walk after FrameXML and before VARIABLES_LOADED.
+    /// Startup and Lua LoadAddOn use the same file, binding and saved-variable pipeline.
+    pub fn load_startup_addons(&self) {
+        let (candidates, check) = {
+            let model = self.model_ref();
+            let candidates = model
+                .addons
+                .iter()
+                .enumerate()
+                .filter_map(|(i, addon)| (!addon.load_on_demand).then_some(i))
+                .collect::<Vec<_>>();
+            (candidates, version_check(&model))
+        };
+        let mut host = ReadAddon {
+            lua: self.lua(),
+            startup: Some(HashSet::new()),
+        };
+        for row in candidates {
+            // Arm a fresh budget for each top-level package, including its dependency walk.
+            self.set_instruction_budget(200_000_000);
+            self.load_addon_row(&mut host, row, false, check);
+        }
+        self.clear_instruction_budget();
     }
     /// Replace the AddOn registry; called once at world entry, after discovery.
     pub fn register_addons(

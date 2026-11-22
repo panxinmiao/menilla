@@ -1,5 +1,12 @@
-//! Built-in load-on-demand packages shipped in the selected patch chain.
-use std::{cell::RefCell, fs, io::ErrorKind, path::PathBuf, sync::Arc};
+//! Native AddOn registry and guarded profile files, pinned to Benilla's AddOn scan.
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    fs,
+    io::ErrorKind,
+    path::{Component, Path, PathBuf},
+    sync::Arc,
+};
 
 use benilla_formats::Chain;
 use benilla_ui::script::{AddOnInfo, AddonStateFiles, EnableStore, UiScript};
@@ -10,25 +17,38 @@ use super::{
 };
 
 const PACKAGES: &[&str] = &[
-    "Blizzard_BindingUI",
-    "Blizzard_MacroUI",
-    "Blizzard_TrainerUI",
     "Blizzard_AuctionUI",
     "Blizzard_BattlefieldMinimap",
-    "Blizzard_InspectUI",
+    "Blizzard_BindingUI",
+    "Blizzard_CombatText",
+    "Blizzard_CraftUI",
     "Blizzard_GMSurveyUI",
+    "Blizzard_InspectUI",
+    "Blizzard_MacroUI",
     "Blizzard_RaidUI",
     "Blizzard_TalentUI",
-    "Blizzard_CraftUI",
     "Blizzard_TradeSkillUI",
+    "Blizzard_TrainerUI",
 ];
 
-struct EnableFiles<'a> {
-    store: &'a StateStore,
+struct EnableFiles {
+    store: StateStore,
     errors: RefCell<Vec<String>>,
 }
 
-impl EnableFiles<'_> {
+impl EnableFiles {
+    fn new(store: &StateStore) -> Self {
+        Self {
+            store: store.clone(),
+            errors: Default::default(),
+        }
+    }
+
+    fn report(&self, error: String) {
+        log::warn!("{error}");
+        self.errors.borrow_mut().push(error);
+    }
+
     fn path(&self, realm: &str, character: &str) -> Option<PathBuf> {
         Some(
             self.store
@@ -39,7 +59,7 @@ impl EnableFiles<'_> {
     }
 }
 
-impl AddonStateFiles for EnableFiles<'_> {
+impl AddonStateFiles for EnableFiles {
     fn read(&self, realm: &str, character: &str) -> Option<Vec<(String, bool)>> {
         let path = self.path(realm, character)?;
         let result = self
@@ -67,9 +87,7 @@ impl AddonStateFiles for EnableFiles<'_> {
                     .collect()
             }),
             Err(error) => {
-                self.errors
-                    .borrow_mut()
-                    .push(format!("read add-on state {}: {error:#}", path.display()));
+                self.report(format!("read add-on state {}: {error:#}", path.display()));
                 None
             }
         }
@@ -79,6 +97,12 @@ impl AddonStateFiles for EnableFiles<'_> {
         let Some(path) = self.path(realm, character) else {
             return;
         };
+        // Recheck the file before replacing it. A failed read is not an absent file.
+        let errors = self.errors.borrow().len();
+        self.read(realm, character);
+        if self.errors.borrow().len() != errors {
+            return;
+        }
         let mut text = String::new();
         for (name, enabled) in rows {
             text.push_str(name);
@@ -89,15 +113,13 @@ impl AddonStateFiles for EnableFiles<'_> {
             });
         }
         if let Err(error) = self.store.write_atomic(&path, text.as_bytes()) {
-            self.errors
-                .borrow_mut()
-                .push(format!("write add-on state {}: {error:#}", path.display()));
+            self.report(format!("write add-on state {}: {error:#}", path.display()));
         }
     }
 }
 
-fn saved_dirs(files: &EnableFiles<'_>, identity: Option<&Identity>) -> [Option<PathBuf>; 2] {
-    let store = files.store;
+fn saved_dirs(files: &EnableFiles, identity: Option<&Identity>) -> [Option<PathBuf>; 2] {
+    let store = &files.store;
     let account = store.home().map(|home| home.join("saved"));
     let character = account
         .as_ref()
@@ -105,17 +127,8 @@ fn saved_dirs(files: &EnableFiles<'_>, identity: Option<&Identity>) -> [Option<P
         .map(|(account, (realm, character))| account.join(character_key(realm, character)));
     [account, character].map(|dir| {
         dir.filter(|dir| {
-            // LoadAddOn reads these paths itself, so guard both the dir and each stock filename.
-            let guard = store.guard(dir).and_then(|()| {
-                PACKAGES
-                    .iter()
-                    .try_for_each(|name| store.guard(&dir.join(format!("{name}.lua"))))
-            });
-            if let Err(error) = guard {
-                files
-                    .errors
-                    .borrow_mut()
-                    .push(format!("access add-on saves {}: {error:#}", dir.display()));
+            if let Err(error) = store.guard(dir) {
+                files.report(format!("access add-on saves {}: {error:#}", dir.display()));
                 return false;
             }
             true
@@ -123,7 +136,7 @@ fn saved_dirs(files: &EnableFiles<'_>, identity: Option<&Identity>) -> [Option<P
     })
 }
 
-/// The original LoD files and declared save scopes are owned by the stock VM.
+/// The selected character's registry, file sources and saved-variable scopes.
 pub(super) fn register(
     script: &mut UiScript,
     chain: Arc<Chain>,
@@ -131,10 +144,7 @@ pub(super) fn register(
     identity: Option<&Identity>,
     roster: &[String],
 ) -> Vec<String> {
-    let files = EnableFiles {
-        store,
-        errors: Default::default(),
-    };
+    let files = EnableFiles::new(store);
     let realm = identity.map_or("", |(realm, _)| realm);
     let character = identity.map(|(_, character)| character.as_str());
     let mut names = roster.to_vec();
@@ -147,17 +157,19 @@ pub(super) fn register(
         }
     }
     let enables = EnableStore::load(realm, &names, &files);
-    let addons = PACKAGES
-        .iter()
-        .filter_map(|name| {
-            let mut addon = info(&chain, name)?;
-            addon.enabled = enables.enabled_for(name, addon.default_state, character);
-            Some(addon)
-        })
-        .collect();
-
+    let profile = addon_root(&files);
+    let mut addons = registry(&chain, profile.as_deref());
+    for addon in &mut addons {
+        addon.enabled = enables.enabled_for(&addon.name, addon.default_state, character);
+    }
     let [account, character_dir] = saved_dirs(&files, identity);
-    script.set_addon_chain_reader(Box::new(move |name| chain.read(name).ok()));
+    if let Some(root) = profile {
+        let fallback = chain.clone();
+        script.set_addon_loose_reader(Box::new(move |path| read_addon(&root, &fallback, path)));
+    }
+    script.set_addon_chain_reader(Box::new(move |path| chain.read(path).ok()));
+    let saves = store.clone();
+    script.set_addon_save_guard(move |path| saves.guard(path).is_ok());
     script.register_addons(addons, None, account, character_dir);
     script.set_addon_enable_hash(
         character
@@ -168,21 +180,23 @@ pub(super) fn register(
     files.errors.into_inner()
 }
 
+/// The character-selection AddOns window reads and writes the same profile state.
+pub(super) fn register_glue(script: &mut UiScript, chain: &Chain, store: &StateStore) {
+    let files = EnableFiles::new(store);
+    let root = addon_root(&files);
+    script.register_addons(registry(chain, root.as_deref()), None, None, None);
+    script.set_addon_state_files(Box::new(files));
+}
+
 pub(super) fn save(
     script: &UiScript,
     store: &StateStore,
     identity: Option<&Identity>,
 ) -> Vec<String> {
-    let files = EnableFiles {
-        store,
-        errors: Default::default(),
-    };
+    let files = EnableFiles::new(store);
     let dirs = saved_dirs(&files, identity);
     for (name, account, character) in script.addon_saved_variable_sets() {
-        if !PACKAGES
-            .iter()
-            .any(|stock| name.eq_ignore_ascii_case(stock))
-        {
+        if !plain_name(&name) {
             continue;
         }
         for (dir, names) in dirs.iter().zip([account, character]) {
@@ -204,30 +218,163 @@ pub(super) fn save(
         }
     }
     if let Some(((realm, character), rows)) = identity.zip(script.take_addon_enable_rows()) {
-        // Read the existing file again before replacing it; a failed read is not
-        // an absent file and should never be replaced with the default table.
-        let errors = files.errors.borrow().len();
-        files.read(realm, character);
-        if files.errors.borrow().len() == errors {
-            files.write(realm, character, &rows);
-        }
+        files.write(realm, character, &rows);
     }
     files.errors.into_inner()
 }
 
-fn info(chain: &Chain, name: &str) -> Option<AddOnInfo> {
-    let bytes = chain
-        .read(&format!("Interface/AddOns/{name}/{name}.toc"))
-        .ok()?;
-    let toc = benilla_ui::toc::Toc::parse(&benilla_ui::source::decode(&bytes));
+fn addon_root(files: &EnableFiles) -> Option<PathBuf> {
+    let path = files.store.home()?.join("AddOns");
+    if let Err(error) = files.store.guard(&path) {
+        files.report(format!("access add-ons {}: {error:#}", path.display()));
+        return None;
+    }
+    std::fs::canonicalize(path)
+        .ok()
+        .filter(|root| root.is_dir())
+}
+
+fn plain_name(name: &str) -> bool {
+    !name.starts_with('.')
+        && !name.contains(['/', '\\', ':'])
+        && matches!(
+            Path::new(name).components().next(),
+            Some(Component::Normal(_))
+        )
+}
+
+fn loose_file(root: &Path, parts: &[&str]) -> Option<PathBuf> {
+    let mut path = root.to_owned();
+    for part in parts {
+        let direct = path.join(part);
+        path = if direct.exists() {
+            direct
+        } else {
+            fs::read_dir(&path)
+                .ok()?
+                .flatten()
+                .find(|entry| {
+                    entry
+                        .file_name()
+                        .to_str()
+                        .is_some_and(|name| name.eq_ignore_ascii_case(part))
+                })?
+                .path()
+        };
+    }
+    let path = fs::canonicalize(path).ok()?;
+    (path.starts_with(root) && path.is_file()).then_some(path)
+}
+
+fn read_addon(root: &Path, chain: &Chain, relative: &str) -> Option<Vec<u8>> {
+    let relative = relative.replace('\\', "/");
+    let parts: Vec<_> = relative.split('/').collect();
+    if !parts.iter().all(|p| plain_name(p)) {
+        return None;
+    }
+    let from_archive = || chain.read(&format!("Interface/AddOns/{relative}")).ok();
+    // A loose Blizzard copy with its own TOC is skipped without moving the user's files.
+    let package = *parts.first()?;
+    let moved_aside = package
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("blizzard"))
+        && loose_file(root, &[package, &format!("{package}.toc")]).is_some();
+    if moved_aside {
+        return from_archive();
+    }
+    match loose_file(root, &parts) {
+        Some(path) => fs::read(path).ok(),
+        None => from_archive(),
+    }
+}
+
+fn collation_key(name: &str) -> (Vec<u16>, Vec<u16>) {
+    let upper: String = name
+        .chars()
+        .map(|c| {
+            let mut uppercase = c.to_uppercase();
+            match (uppercase.next(), uppercase.next()) {
+                (Some(u), None) => u,
+                _ => c,
+            }
+        })
+        .collect();
+    (
+        upper.encode_utf16().collect(),
+        name.encode_utf16().collect(),
+    )
+}
+
+fn registry(chain: &Chain, root: Option<&Path>) -> Vec<AddOnInfo> {
     let locale = chain.locale().index();
+    let mut addons: Vec<_> = PACKAGES
+        .iter()
+        .filter_map(|name| {
+            let read = |file: &str| chain.read(&format!("Interface/AddOns/{name}/{file}")).ok();
+            let addon = info(name, locale, true, read)?;
+            addon.load_on_demand.then_some(addon)
+        })
+        .collect();
+    let Some(root) = root else {
+        return addons;
+    };
+    let Ok(entries) = fs::read_dir(root) else {
+        return addons;
+    };
+    let mut names: Vec<_> = entries
+        .flatten()
+        .filter(|entry| entry.path().is_dir())
+        .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| plain_name(name))
+        .collect();
+    names.sort_by_cached_key(|name| collation_key(name));
+    let mut seen: HashSet<_> = addons.iter().map(|a| a.name.to_ascii_lowercase()).collect();
+    for name in names {
+        if name
+            .get(..8)
+            .is_some_and(|s| s.eq_ignore_ascii_case("blizzard"))
+            || seen.contains(&name.to_ascii_lowercase())
+        {
+            continue;
+        }
+        // A folder must have its own TOC. Chain fallback applies to its file loads.
+        let read = |file: &str| fs::read(loose_file(root, &[&name, file])?).ok();
+        if let Some(addon) = info(&name, locale, false, read) {
+            seen.insert(name.to_ascii_lowercase());
+            addons.push(addon);
+        }
+    }
+    addons
+}
+
+fn info(
+    name: &str,
+    locale: usize,
+    chain: bool,
+    mut read: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Option<AddOnInfo> {
+    let bytes = read(&format!("{name}.toc"))?;
+    let toc = benilla_ui::toc::Toc::parse(&benilla_ui::source::decode(&bytes));
+    let url = toc
+        .secure()
+        .then(|| read(&format!("{name}.url")))
+        .flatten()
+        .and_then(|bytes| {
+            let value = bytes.split(|&b| b == 0).next()?;
+            let body = &value[value.iter().position(|&b| b == b'=')? + 1..];
+            let end = body
+                .iter()
+                .rposition(|&b| !matches!(b, b'\r' | b'\n' | b' '))
+                .map_or(0, |i| i + 1);
+            Some(benilla_ui::source::decode(&body[..end]).into_owned())
+        });
     Some(benilla_ui::script::AddOnInfo {
         name: name.to_owned(),
         title: toc.metadata_value(name, "Title", locale),
         notes: toc.metadata_value(name, "Notes", locale),
-        url: None,
+        url,
         claims_secure: toc.secure(),
-        signature_ok: toc.secure(),
+        signature_ok: chain && toc.secure(),
         installed_revision: toc.revision(),
         security: benilla_ui::script::AddonSecurity::Insecure,
         corrupt: false,
@@ -259,6 +406,9 @@ fn info(chain: &Chain, name: &str) -> Option<AddOnInfo> {
         saved_enabled: true,
         loaded: false,
         interface: toc.interface_version(),
-        chain: true,
+        chain,
     })
 }
+
+#[cfg(test)]
+mod tests;

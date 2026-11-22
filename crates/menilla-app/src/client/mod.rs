@@ -587,6 +587,8 @@ impl NativeSession {
         let manager = self.manager.clone();
         let catalogs = self.catalogs.clone();
         let addon_reply = self.addon_reply.clone();
+        let addon_chain = self.chain.clone();
+        let addon_store = self.store.clone();
         let movie_chain = self.chain.clone();
         let movie_source = self.movie_source.clone();
         let mut ui = StockUi::load_glue_with_external_scene(
@@ -604,6 +606,7 @@ impl NativeSession {
                 script.set_glue_create_catalog(Rc::new(catalogs.creation()));
                 manager.seat(script, Some(&catalogs.realms));
                 seed_realmlist(script, &shared.borrow().realmlist)?;
+                stock_addons::register_glue(script, &addon_chain, &addon_store);
                 if let Some(records) = &addon_reply {
                     script.note_addon_info_records(
                         records
@@ -981,6 +984,7 @@ impl NativeSession {
                 Ok(())
             },
             move |script, host| {
+                script.hosted(host, |script| script.load_startup_addons());
                 store.read_saved_variables(script)?;
                 script.hosted(host, |script| {
                     benilla_ui::script::origin::within(
