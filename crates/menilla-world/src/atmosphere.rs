@@ -1257,12 +1257,9 @@ fn wire_complete_world<'a>(
         (&mut precipitation.pass, "rain"),
         (&mut precipitation.snow_pass, "snow"),
         (&mut precipitation.mist_pass, "mist"),
+        (&mut drift.pass, "drift"),
+        (glare, "glare"),
     ] {
-        (color, depth) = pass
-            .wire_weather_gamma_hdr(graph, color, depth)
-            .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));
-    }
-    for (pass, label) in [(&mut drift.pass, "drift"), (glare, "glare")] {
         (color, depth) = pass
             .wire_gamma_hdr_with_depth(graph, color, depth)
             .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));

@@ -506,7 +506,6 @@ impl WowEffectPass {
                     gamma,
                     scratch_depth,
                     target: Some(target),
-                    load_shared_attachments: false,
                     gamma_format: wgpu::TextureFormat::Rgba8Unorm,
                     source_is_gamma: false,
                     width: out_desc.size.width,
@@ -548,66 +547,6 @@ impl WowEffectPass {
     ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
         self.wire_source_gamma_with_depth(graph, source, depth, wgpu::TextureFormat::Rgba16Float)
     }
-    /// Draw depth-read-only weather over the existing authored HDR attachments.
-    /// Keep the sampled copy path for other inputs and for texture prewarming.
-    pub fn wire_weather_gamma_hdr<'a>(
-        &'a mut self,
-        graph: &mut RenderGraph<'a>,
-        source: TextureNodeId,
-        depth: Option<TextureNodeId>,
-    ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
-        let color_desc = graph.texture_desc(source);
-        let compatible_depth = depth.filter(|&depth| {
-            let desc = graph.texture_desc(depth);
-            desc.format == wgpu::TextureFormat::Depth32Float
-                && desc.size == color_desc.size
-                && desc.dimension == wgpu::TextureDimension::D2
-                && desc.sample_count == 1
-                && desc.mip_level_count == 1
-                && desc.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
-        });
-        let Some(depth_id) = compatible_depth else {
-            return self.wire_gamma_hdr_with_depth(graph, source, depth);
-        };
-        if color_desc.format != wgpu::TextureFormat::Rgba16Float
-            || color_desc.dimension != wgpu::TextureDimension::D2
-            || color_desc.size.depth_or_array_layers != 1
-            || color_desc.sample_count != 1
-            || color_desc.mip_level_count != 1
-            || !color_desc.usage.contains(
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            )
-            || self.draws.is_empty()
-            || !self.textures_ready()
-            || self.draws.iter().any(|draw| draw.key.depth_write)
-        {
-            return self.wire_gamma_hdr_with_depth(graph, source, depth);
-        }
-
-        Ok(graph.add_pass("WoW source HDR weather", |builder| {
-            let gamma = builder.mutate_texture(source, "WoW gamma with weather");
-            builder.read_texture(depth_id);
-            (
-                EffectNode {
-                    pass: self,
-                    source,
-                    depth,
-                    depth_kind: 1,
-                    gamma,
-                    scratch_depth: depth_id,
-                    target: None,
-                    load_shared_attachments: true,
-                    gamma_format: color_desc.format,
-                    source_is_gamma: true,
-                    width: color_desc.size.width,
-                    height: color_desc.size.height,
-                    output_format: color_desc.format,
-                },
-                (gamma, depth),
-            )
-        }))
-    }
-
     /// FrameXML model tiles blend in source byte gamma and clamp every write.
     /// The caller establishes this domain; no HDR accumulation or decode occurs here.
     pub fn wire_gamma_unorm<'a>(
@@ -693,7 +632,6 @@ impl WowEffectPass {
                     gamma,
                     scratch_depth,
                     target: None,
-                    load_shared_attachments: false,
                     gamma_format: format,
                     source_is_gamma: true,
                     width: desc.size.width,
@@ -730,7 +668,6 @@ struct EffectNode<'a> {
     gamma: TextureNodeId,
     scratch_depth: TextureNodeId,
     target: Option<TextureNodeId>,
-    load_shared_attachments: bool,
     gamma_format: wgpu::TextureFormat,
     source_is_gamma: bool,
     width: u32,
@@ -769,9 +706,6 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                     self.gamma_format,
                 ));
             }
-        }
-        if self.load_shared_attachments {
-            return;
         }
         let background_key = (self.depth_kind, self.gamma_format, self.source_is_gamma);
         if gpu.background_kind != Some(background_key) {
@@ -837,11 +771,7 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: if self.load_shared_attachments {
-                    wgpu::LoadOp::Load
-                } else {
-                    wgpu::LoadOp::Clear(wgpu::Color::BLACK)
-                },
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                 store: wgpu::StoreOp::Store,
             },
         };
@@ -851,8 +781,7 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 color_attachments: &[Some(gamma_color)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: ctx.get_texture_view(self.scratch_depth),
-                    // `None` declares a read-only depth attachment in wgpu.
-                    depth_ops: (!self.load_shared_attachments).then_some(wgpu::Operations {
+                    depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
                         // Source HDR/UI lanes publish this attachment's SSA to
                         // the next world pass; a discarded depth has no contents
@@ -869,20 +798,18 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            if !self.load_shared_attachments {
-                pass.set_pipeline(
-                    gpu.background_pipeline
-                        .as_ref()
-                        .expect("background pipeline"),
-                );
-                pass.set_bind_group(0, &gpu.view_group, &[]);
-                pass.set_bind_group(
-                    1,
-                    gpu.background_group.as_ref().expect("background group"),
-                    &[],
-                );
-                pass.draw(0..3, 0..1);
-            }
+            pass.set_pipeline(
+                gpu.background_pipeline
+                    .as_ref()
+                    .expect("background pipeline"),
+            );
+            pass.set_bind_group(0, &gpu.view_group, &[]);
+            pass.set_bind_group(
+                1,
+                gpu.background_group.as_ref().expect("background group"),
+                &[],
+            );
+            pass.draw(0..3, 0..1);
             pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
             pass.set_index_buffer(gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             for draw in &self.pass.draws {
