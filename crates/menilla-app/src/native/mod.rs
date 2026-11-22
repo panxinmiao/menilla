@@ -410,7 +410,7 @@ impl Client {
         cover.load_game_tips(&mut chain);
         let profile = crate::profiling::FrameProfile::default();
         profile.configure_renderer(&mut engine.renderer);
-        let pointer = pointer::PointerHost::new(session.chain(), &options.data()?);
+        let pointer = pointer::PointerHost::new(session.cursor_files());
         let hard_landings = hard_landing::HardLandings::new(&mut chain);
         let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
@@ -631,9 +631,6 @@ impl Client {
         self.virtual_delta = dt;
         self.movie_audio.feed(self.session.glue.as_mut().map(|ui| &mut ui.script), &mut self.audio, focused);
         self.portraits.deliver_pending(&mut self.session);
-        if let Some(ui) = self.session.active_ui_mut() {
-            self.pointer.seat_ui(ui);
-        }
         if let Some(world) = &mut self.world {
             world.begin_client_actor_frame();
             // Packet-place creation/redress captures this same process clock.
@@ -737,7 +734,6 @@ impl Client {
                 camera: &mut self.camera,
                 minimap_environment: &mut self.minimap_environment,
                 spell_consequences: &mut self.spell_consequences,
-                pointer: &mut self.pointer,
                 packet_audio: &mut self.packet_audio,
                 zone_audio: &mut self.zone_audio,
                 weather: &mut self.weather,
@@ -2255,9 +2251,6 @@ impl AppHandler for NativeClient {
         if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) {
             self.cursor = None;
             client.cursor = None;
-        }
-        if let Some(ui) = client.session.active_ui_mut() {
-            client.pointer.seat_ui(ui);
         }
         if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
             if !self.cursor_grabbed {

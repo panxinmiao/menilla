@@ -41,7 +41,7 @@
   ],
   "boundaries": [
     "Benilla places user addons under <profile>/AddOns. The normal client install and its Interface folder remain read-only and are not scanned for third-party startup addons.",
-    "Menilla's world auth continues sending the pinned stock addon list. Stock assembly, custom cursor image opens, asset lookup outside Interface\\AddOns and Web hosting retain their previous boundaries."
+    "Menilla's world auth continues sending the pinned stock addon list. Stock assembly, asset lookup outside Interface\\AddOns and Web hosting retain their previous boundaries. The native pointer provenance records custom and held AddOn pictures."
   ],
   "validation": {
     "selector": "installed_loose_addons_start_in_order_and_keep_glue_choices_and_saved_variables",

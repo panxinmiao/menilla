@@ -1,23 +1,25 @@
 //! Pinned631 cursor's two mode writers, one pointer-device flag and independent
 //! hover/selection highlight reasons on actual allocation-owned Myth roots.
 use crate::client::{
-    world_input::{self, pointer::Facts},
     ClientHost,
+    world_input::{self, pointer::Facts},
 };
 use anyhow::Result;
-use benilla_formats::Chain;
 use benilla_ui::script::{UiCursorMode, UiScript};
 use menilla_world::{
-    presentation::actors::picking::ClientPicking,
-    ui::{cursor::stock::StockCursor, StockUi},
     WorldView,
+    presentation::actors::picking::ClientPicking,
+    ui::{
+        StockUi,
+        cursor::stock::{CursorFiles, StockCursor},
+    },
 };
 use myth::{
     app::Window,
     assets::SceneHandle,
     prelude::{Engine, NodeHandle},
 };
-use std::{collections::BTreeSet, path::Path, sync::Arc};
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 struct Device {
@@ -123,7 +125,6 @@ pub(super) struct PointerHost {
     lit_scene: Option<SceneHandle>,
     lit: BTreeSet<NodeHandle>,
     pub facts: Facts,
-    probe_session: u64,
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     frame_timings: [Option<std::time::Duration>; 7],
 }
@@ -145,15 +146,14 @@ impl PointerHost {
         std::array::from_fn(|i| (names[i], values[i]))
     }
 
-    pub fn new(chain: Arc<Chain>, data: &Path) -> Self {
+    pub fn new(files: CursorFiles) -> Self {
         Self {
             device: Device::default(),
             mode: Mode::default(),
-            pictures: StockCursor::new(chain, data),
+            pictures: StockCursor::new(files),
             lit_scene: None,
             lit: BTreeSet::new(),
             facts: Facts::default(),
-            probe_session: 0,
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             frame_timings: [None; 7],
         }
@@ -180,7 +180,6 @@ impl PointerHost {
         // transitions still follow ordinary input without tracing geometry.
         let query_held = !covered && world.is_some_and(|world| !world.client_pick_ready());
         if let Some(ui) = ui {
-            self.seat_ui(ui);
             if !query_held {
                 let shift = ui
                     .script
@@ -325,12 +324,6 @@ impl PointerHost {
             self.frame_timings[6] = Some(highlight_started.elapsed());
         }
         Ok(())
-    }
-    pub fn seat_ui(&mut self, ui: &mut StockUi<ClientHost>) {
-        if self.probe_session != ui.script.session() {
-            ui.script.set_cursor_size_probe(self.pictures.size_probe());
-            self.probe_session = ui.script.session();
-        }
     }
     pub fn append_ui(&self, ui: &mut StockUi<ClientHost>) {
         let draw = self.pictures.prepare_ui_draw(

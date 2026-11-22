@@ -1,9 +1,12 @@
 //! Full stock cursor pictures. The native host owns mode/device policy; this
 //! output owns decoded install pictures, the window-local OS cursor and the
 //! identical source-UI capture draw. No egui or second fullscreen pass.
-use benilla_formats::{Chain, LooseIndex};
+use benilla_formats::{Chain, LooseIndex, LooseIndexCell};
 use benilla_ui::script::{BlendMode, UiScript};
-use menilla_assets::ui::{Draw, FULL_UV, RenderData, TexturePixels};
+use menilla_assets::{
+    addon_files::AddonFiles,
+    ui::{Draw, FULL_UV, RenderData, TexturePixels},
+};
 use myth::app::Window;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -49,9 +52,67 @@ struct Picture {
     rgba: Vec<u8>,
 }
 
-pub struct StockCursor {
+/// The source picture open (0x449610) shared by synchronous SetCursor and output.
+#[derive(Clone)]
+pub struct CursorFiles {
     chain: Arc<Chain>,
-    loose: Arc<LooseIndex>,
+    install: Arc<LooseIndexCell>,
+    addons: AddonFiles,
+}
+impl CursorFiles {
+    pub fn new(chain: Arc<Chain>, data: &Path, addons: AddonFiles) -> Self {
+        let data = data.to_owned();
+        let install = Arc::new(LooseIndexCell::new(move || {
+            LooseIndex::build(data.parent(), &data)
+        }));
+        Self {
+            chain,
+            install,
+            addons,
+        }
+    }
+
+    pub fn size_probe(&self) -> Box<benilla_ui::script::TextureSizeFn> {
+        let files = self.clone();
+        Box::new(move |path| {
+            files
+                .decode(path)
+                .map(|picture| (picture.size[0] as u32, picture.size[1] as u32))
+        })
+    }
+
+    fn decode(&self, path: &str) -> Option<Picture> {
+        // A forward slash bypasses the loose index (0x647f37).
+        let archive_only = path.contains('/');
+        let mut stem = path.replace('/', "\\");
+        if stem.len() >= 4 && stem.as_bytes()[stem.len() - 4] == b'.' {
+            stem.truncate(stem.len() - 4);
+        }
+        let path = format!("{stem}.blp");
+        let bytes = if archive_only {
+            self.chain.read(&path).ok()?
+        } else if AddonFiles::is_addon_path(&path) {
+            self.addons.read(&self.chain, &path).ok()?
+        } else if let Some(file) = self.install.get().get(&path) {
+            file.read()?
+        } else {
+            self.chain.read(&path).ok()?
+        };
+        let decoded = benilla_blp::decode(&bytes).ok()?;
+        let mip = decoded.mips.into_iter().next()?;
+        let (w, h) = (mip.width as usize, mip.height as usize);
+        if w == 0 || h == 0 || w > 4096 || h > 4096 || mip.rgba.len() != w * h * 4 {
+            return None;
+        }
+        Some(Picture {
+            size: [w, h],
+            rgba: mip.rgba,
+        })
+    }
+}
+
+pub struct StockCursor {
+    files: CursorFiles,
     images: BTreeMap<String, Picture>,
     failed: HashSet<String>,
     current: Option<String>,
@@ -68,10 +129,9 @@ pub struct StockCursor {
     native_attempted: bool,
 }
 impl StockCursor {
-    pub fn new(chain: Arc<Chain>, data: &Path) -> Self {
+    pub fn new(files: CursorFiles) -> Self {
         let mut output = Self {
-            chain,
-            loose: Arc::new(LooseIndex::build(data.parent(), data)),
+            files,
             images: BTreeMap::new(),
             failed: HashSet::new(),
             current: None,
@@ -94,15 +154,6 @@ impl StockCursor {
         output.current = output.images.contains_key("Point").then(|| "Point".into());
         output
     }
-    fn rgba(&self, path: &str) -> Option<Picture> {
-        decode_rgba(&self.chain, &self.loose, path)
-    }
-    pub fn size_probe(&self) -> Box<benilla_ui::script::TextureSizeFn> {
-        let (chain, loose) = (self.chain.clone(), self.loose.clone());
-        Box::new(move |path| {
-            decode_rgba(&chain, &loose, path).map(|p| (p.size[0] as u32, p.size[1] as u32))
-        })
-    }
     fn load(&mut self, key: &str, path: &str, payload: bool, custom: bool) -> bool {
         if self.images.contains_key(key) {
             return true;
@@ -110,7 +161,7 @@ impl StockCursor {
         if self.failed.contains(key) {
             return false;
         }
-        let image = self.rgba(path).and_then(|mut image| {
+        let image = self.files.decode(path).and_then(|mut image| {
             if payload {
                 image.rgba = super::payload::opaque_payload(
                     image.size[0] as u32,
@@ -134,29 +185,6 @@ impl StockCursor {
             false
         }
     }
-}
-fn decode_rgba(chain: &Chain, loose: &LooseIndex, path: &str) -> Option<Picture> {
-    // file_texture_rgba's three-letter extension replacement, BLP only.
-    let mut stem = path.replace('/', "\\");
-    if stem.len() >= 4 && stem.as_bytes()[stem.len() - 4] == b'.' {
-        stem.truncate(stem.len() - 4);
-    }
-    let path = format!("{stem}.blp");
-    let bytes = if let Some(file) = loose.get(&path) {
-        file.read()?
-    } else {
-        chain.read(&path).ok()?
-    };
-    let decoded = benilla_blp::decode(&bytes).ok()?;
-    let mip = decoded.mips.first()?;
-    let (w, h) = (mip.width as usize, mip.height as usize);
-    if w == 0 || h == 0 || w > 4096 || h > 4096 || mip.rgba.len() != w * h * 4 {
-        return None;
-    }
-    Some(Picture {
-        size: [w, h],
-        rgba: mip.rgba.clone(),
-    })
 }
 impl StockCursor {
     #[allow(clippy::too_many_arguments)]

@@ -131,11 +131,32 @@ fn actual_world_leave_show_releases_cinematic_hide_without_an_empty_world_snapsh
 #[ignore = "requires read-only installed stock FrameXML/BLPs and a headless GPU; no network/account"]
 fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_without_atlas_aliases() {
     use myth::{prelude::*, renderer::graph::core::HookStage};
-    use std::path::PathBuf;
+    use std::{path::PathBuf, time::Duration};
     std::env::set_var("WOW_NOSOUND", "1");
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("MYTH_WOW_DATA"));
+    let profile = CursorProfile::new();
     let (mut session, _harness) =
-        crate::client::world_input::pointer::tests::source_world_session(data.clone(), (320, 240));
+        crate::client::world_input::pointer::tests::source_entry_session_with_state(
+            data,
+            (320, 240),
+            Some(profile.0.clone()),
+        );
+    let connected = session.pump(Duration::from_millis(10), 0.01).unwrap();
+    assert!(connected.errors.is_empty(), "{:?}", connected.errors);
+    session.entry_cover_presented();
+    let installed = session.pump(Duration::from_millis(20), 0.01).unwrap();
+    assert!(installed.errors.is_empty(), "{:?}", installed.errors);
+    assert_eq!(
+        session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .eval::<Option<i64>>("return MenillaCursorAtLoad")
+            .unwrap(),
+        Some(1),
+        "the actual AddOn's top-level SetCursor must work before input/render"
+    );
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(320, 240, None)).unwrap();
     let scene = engine.scene_manager.create_active();
@@ -143,7 +164,7 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
     scene.active_camera = Some(camera);
     scene.set_background_color(0., 0., 0.);
     engine.update(0.);
-    let mut pointer = PointerHost::new(session.chain(), &data);
+    let mut pointer = PointerHost::new(session.cursor_files());
     let mut picking = ClientPicking::default();
     let mut gamma = menilla_world::presentation::SourceGammaPresentation::default();
     let render =
@@ -163,7 +184,7 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
             engine.renderer.readback_pixels().unwrap()
         };
     let ui = session.active_ui_mut().unwrap();
-    pointer.seat_ui(ui);
+    ui.script.run("ResetCursor()").unwrap();
     pointer
         .frame(
             &engine,
@@ -259,8 +280,49 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
     );
     let custom = render(ui, &pointer, &mut engine, &mut gamma);
     assert_ne!(custom, inspect);
-    // A genuine script payload owns its UI host slot; the BLP remains installed
-    // source art. No inventory/network authority is inferred by this fixture.
+
+    let addon_cursor = r"interface\ADDONS\CURSORPROBE\Picture.tga";
+    assert!(
+        ui.script
+            .eval::<bool>(&format!("return SetCursor([[{addon_cursor}]]) == 1"))
+            .unwrap()
+    );
+    assert!(
+        ui.script
+            .eval::<bool>(
+                r"return SetCursor([[Interface/AddOns/CursorProbe/Picture.tga]]) == nil
+                    and SetCursor([[Interface\AddOns\CursorProbe\OnlyTga.tga]]) == nil
+                    and SetCursor([[Interface\AddOns\CursorProbe\TooSmall.blp]]) == nil",
+            )
+            .unwrap(),
+        "archive-only, TGA-only and non-32px pictures leave the cursor unchanged"
+    );
+    pointer
+        .frame(
+            &engine,
+            None,
+            Some(ui),
+            &mut picking,
+            Some([12., 12.]),
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+    let addon_key = format!("custom:{addon_cursor}");
+    assert_eq!(pointer.pictures.selected_key(), Some(addon_key.as_str()));
+    let (size, rgba) = pointer.pictures.picture(&addon_key).unwrap();
+    assert_eq!(size, [32, 32]);
+    assert_eq!(&rgba[..4], &[247, 19, 217, 255]);
+    let loose = render(ui, &pointer, &mut engine, &mut gamma);
+    let color = &loose[(16 * 320 + 16) * 4..][..4];
+    assert!(
+        color[0] > 220 && color[1] < 40 && color[2] > 180,
+        "{color:?}"
+    );
+
+    // A genuine script payload owns its UI host slot and loads loose art even
+    // when its reference names a different extension.
     ui.script.set_container(
         0,
         Some(benilla_ui::script::ContainerState {
@@ -271,7 +333,7 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
                     item_id: 6948,
                     guid: 0x6948,
                     count: 1,
-                    texture: Some(r"Interface\Icons\INV_Misc_Rune_01".into()),
+                    texture: Some(r"Interface\AddOns\CursorProbe\Hold.dds".into()),
                     ..Default::default()
                 },
             )]
@@ -297,9 +359,14 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
     assert!(key.starts_with("payload:"));
     let (size, rgba) = pointer.pictures.picture(key).unwrap();
     assert_eq!(size, [32, 32]);
+    assert_eq!(&rgba[..4], &[13, 239, 219, 255]);
     assert!(rgba.iter().skip(3).step_by(4).all(|a| *a == 255));
     let payload = render(ui, &pointer, &mut engine, &mut gamma);
-    assert_ne!(payload, custom);
+    let color = &payload[(16 * 320 + 16) * 4..][..4];
+    assert!(
+        color[0] < 35 && color[1] > 200 && color[2] > 185,
+        "{color:?}"
+    );
     assert_eq!(
         ui.textures.len(),
         ui.render.textures.len(),
@@ -349,4 +416,56 @@ fn installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_witho
         unpointed,
         "absent physical cursor adds no capture pointer"
     );
+}
+
+struct CursorProfile(std::path::PathBuf);
+
+impl CursorProfile {
+    fn new() -> Self {
+        let home = std::env::temp_dir().join(format!(
+            "menilla-addon-cursor-{:016x}",
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir(&home).unwrap();
+        let profile = Self(home);
+        let dir = profile.0.join("AddOns").join("CursorProbe");
+        std::fs::create_dir_all(&dir).unwrap();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(dir.join(name), bytes).unwrap();
+        write("CursorProbe.toc", b"## Interface: 11200\nCursor.lua\n");
+        write(
+            "Cursor.lua",
+            br"MenillaCursorAtLoad = SetCursor([[interface\addons\cursorprobe\picture.tga]])",
+        );
+        write("Picture.BLP", &cursor_blp(32, [247, 19, 217]));
+        write("TooSmall.BLP", &cursor_blp(16, [13, 239, 219]));
+        write("Hold.BLP", &cursor_blp(16, [13, 239, 219]));
+        let mut tga = vec![0; 18];
+        tga[2] = 2; // Uncompressed RGBA.
+        tga[12] = 32;
+        tga[14] = 32;
+        tga[16] = 32;
+        tga[17] = 0x28;
+        tga.extend([219, 239, 13, 255].repeat(32 * 32));
+        write("Picture.tga", &tga);
+        write("OnlyTga.tga", &tga);
+        profile
+    }
+}
+impl Drop for CursorProfile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn cursor_blp(size: u32, rgb: [u8; 3]) -> Vec<u8> {
+    let mut bytes = vec![0; 1172 + (size * size) as usize];
+    bytes[..4].copy_from_slice(b"BLP2");
+    bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
+    bytes[8] = 1;
+    bytes[12..16].copy_from_slice(&size.to_le_bytes());
+    bytes[16..20].copy_from_slice(&size.to_le_bytes());
+    bytes[20..24].copy_from_slice(&1172u32.to_le_bytes());
+    bytes[84..88].copy_from_slice(&(size * size).to_le_bytes());
+    bytes[148..151].copy_from_slice(&[rgb[2], rgb[1], rgb[0]]);
+    bytes
 }

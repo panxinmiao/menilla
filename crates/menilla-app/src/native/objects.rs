@@ -98,7 +98,6 @@ pub(super) struct Presentation<'a> {
     pub camera: &'a mut super::camera::FollowCamera,
     pub minimap_environment: &'a mut Option<(myth::assets::SceneHandle, u64)>,
     pub spell_consequences: &'a mut super::spell_fx_consequences::SpellConsequences,
-    pub pointer: &'a mut super::pointer::PointerHost,
     pub retiring: &'a mut RetiringMotions,
     pub data: &'a std::path::Path,
     pub maps: &'a benilla_formats::MapCatalog,
@@ -367,9 +366,8 @@ impl WorldHost for Presentation<'_> {
         self.camera.reload_ui();
         self.spell_consequences.clear_camera_shakes();
     }
-    fn ui_reloaded(&mut self, ui: &mut StockUi<ClientHost>) {
+    fn ui_reloaded(&mut self, _: &mut StockUi<ClientHost>) {
         self.portraits.invalidate_ui();
-        self.pointer.seat_ui(ui);
     }
     fn caster_outdoors(&self, objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
         let guid = objects.active_player()?;

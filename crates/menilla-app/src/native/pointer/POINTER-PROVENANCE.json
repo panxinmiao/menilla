@@ -49,7 +49,7 @@
     "Original VM world-mouseover publication precedes source tooltip callbacks. Unit tokens use live state; corpses and GO publish held GUIDs without a transient None and without inventing UPDATE_MOUSEOVER_UNIT. Eligible bone piles and GO floating tooltip use the existing descriptor/template policies.",
     "The one displayed mode remains sticky between FrameXML writes, restores Repair/Cast/Point base on UI entry/base change and resets its memo by UiScript::session. Cover forces Point before consuming queued mode writes and suppresses a held payload without altering its ownership.",
     "PointerDevice applies actual look edge, actual VM cinematic state edge, then the existing pointer-call FIFO in last-call order. At NativeSession::load_world, after old-world leave sweep/listeners and before new object packets, queue_pointer_call(true) records the unconditional LeaveWorldUI show. HideCursor/ShowCursor belong only to the source Glue VM; the world VM must not invent these Lua globals. There is no empty-world snapshot inference or duplicate end_world/glue show. Only a look-owned hide yields while focus releases the look.",
-    "All 31 pinned source mode stems are loaded from real install BLPs. Payload precedes custom/mode, box-downsamples to opaque 32x32, and custom admission/output require original 32x32 RGBA with original alpha. Both use source file_texture_rgba extension replacement, loose index before MPQ and top-left (0,0) hotspot; missing unable image falls through base stem then Point.",
+    "All 31 pinned source mode stems are loaded from real install BLPs. Payload precedes custom/mode and box-downsamples to opaque 32x32. Custom admission and output require a decoded 32x32 picture and preserve its alpha. Both use the source .blp extension replacement, guarded profile lookup for Interface\\AddOns, install index for other backslash paths and MPQ fallback. The hotspot stays at the top left. A missing unable image falls through to its base stem and then Point.",
     "Native Win32 output reuses the existing window-local WM_SETCURSOR owner. A changed full stock picture creates/selects its replacement before dropping the selected old HCURSOR; dropping the hook restores the window procedure and unselects all owned images. No per-frame image recreation or repeated failed factory is introduced. Headless/other-window fallback appends the same decoded image to the original source UI pass.",
     "The cursor occupies a separate single-tail RenderData owner. StockUi retains a dedicated host_pointer quad and appends it after its real wire-time publish_render_frame, so publication cannot erase the output. Ordinary RenderData.publish_frame semantics are unchanged; explicit None clears the host owner, and repeated source publishes never accumulate cursor draws. Texture prefixes remain synchronized; no second fullscreen UI pass is added.",
     "Highlight uses exact current canonical (guid,allocation), never a selected GUID rebound or retired owner. Validate client_actor_root_for_owner, then walk the actual stable Entity and descendants, including actual attached bodies. Track the source world SceneHandle so a scene switch cannot clear a coincidentally reused root in another scene.",
@@ -57,7 +57,7 @@
     "The assets InstanceMaterials lease owns cloned per-instance material handles, including disabled constant behaviors. Only those actual own handles (or existing legacy LiveMaterials steady/fading handles) are changed. Shared PublishedModel/prefab/appearance cache material handles remain untouched; no full-scene material-value registry or second light publisher is added."
   ],
   "native_hooks": [
-    "Client owns PointerHost::new(session.chain(), &data); call seat_ui before native UI event dispatch so custom SetCursor sees the real decoded size probe. frame also seats once per VM as a fallback.",
+    "NativeSession shares a cursor picture reader between PointerHost and the synchronous size probe. Bind it while constructing the Lua VM before stock files and startup AddOns, using the same path on ReloadUI.",
     "After world.prepare_render and current FX/material publication, before UI prepare/compose: pointer.frame(engine, world.as_ref(), session.active_ui_mut(), picking, cursor, looking, covering, focused). CursorLeft must clear client/host OS pointer position.",
     "After ui.prepare_render: pointer.append_ui(ui). After cover.prepare and pointer.frame: pointer.append_cover(cover,size). Cover absent cursor stays absent in captures.",
     "On the real window thread call pointer.window(window) before and after client.render, keeping existing grab/restore-position behavior but removing its direct set_cursor_visible writes. The final call applies the same-frame picture. Include pointer.diagnostics in native audit.",
@@ -164,5 +164,18 @@
     ],
     "engine_revision": "0bf7a0f1427273a50ec861c55c9e080c0ee67f76",
     "note": "Current composition digests only; source/mechanism revisions, historical engine deltas and acceptance scopes remain historical."
+  },
+  "profile_cursor_media": {
+    "source": "Pinned benilla-assets world_assets::file_texture_rgba (0x449610, 0x449590, 0x647f37) and benilla-app ui_script::lifecycle::bind_asset_probes (0x523c98).",
+    "selector": "installed_stock_pointer_outputs_original_modes_custom_payload_and_cover_without_atlas_aliases",
+    "scope": "Original installed FrameXML, an isolated profile with authored BLP and TGA controls, startup Lua admission and GPU pixel readback of the custom and held pictures.",
+    "source_sha256_lf": {
+      "crates/benilla-app/src/ui_script/lifecycle.rs": "c628ebc7bdadbacb8bc3196dd4ac5d27148fecb19b426c404ba258961e6d90b2"
+    },
+    "adapted_sha256_lf": {
+      "crates/menilla-app/src/native/pointer.rs": "5e23c9ce531092203efa5adc3e737749ba79a8b5148f208354ab9789c3844eb2",
+      "crates/menilla-app/src/native/pointer/tests.rs": "4f88ef82b18d581cc44e21f6cdb70132c3ec171032de981d38aa816c308b0c83",
+      "crates/menilla-world/src/ui/cursor/stock.rs": "4f74a03b700b83cf25190ab623af0f86e7ad59dad50c6cfc007512aa3af359b6"
+    }
   }
 }

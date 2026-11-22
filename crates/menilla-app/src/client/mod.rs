@@ -149,7 +149,7 @@ use menilla_session::{
     realm::RunModeRealm,
     world::{InboundHold, ObjectNotice, ObjectWorld},
 };
-use menilla_world::ui::{StockUi, source_text};
+use menilla_world::ui::{StockUi, cursor::stock::CursorFiles, source_text};
 use std::{
     cell::RefCell,
     collections::BTreeMap,
@@ -293,6 +293,7 @@ pub struct NativeSession {
     chain: Arc<Chain>,
     source_data: PathBuf,
     addon_files: menilla_assets::addon_files::AddonFiles,
+    cursor_files: CursorFiles,
     movie_source: Rc<benilla_formats::LooseIndex>,
     shared: Rc<RefCell<SharedState>>,
     policy: LoginPolicy,
@@ -505,6 +506,12 @@ impl NativeSession {
             far_sight: Default::default(),
             commands: handles.commands.clone(),
         }));
+        let chain = Arc::new(chain);
+        let addon_files = menilla_assets::addon_files::AddonFiles::for_profile(
+            store.home(),
+            Some(&options.data),
+        );
+        let cursor_files = CursorFiles::new(chain.clone(), &options.data, addon_files.clone());
         let mut session = Self {
             glue: None,
             world_ui: None,
@@ -515,12 +522,10 @@ impl NativeSession {
                 GlueScreen::CharSelect => ClientState::CharSelect,
             },
             io: handles,
-            chain: Arc::new(chain),
+            chain,
             source_data: options.data.clone(),
-            addon_files: menilla_assets::addon_files::AddonFiles::for_profile(
-                store.home(),
-                Some(&options.data),
-            ),
+            addon_files,
+            cursor_files,
             movie_source: glue_movie::loose_source(&options.data),
             shared,
             policy: LoginPolicy::new(options.environment),
@@ -598,6 +603,7 @@ impl NativeSession {
         let addon_store = self.store.clone();
         let movie_chain = self.chain.clone();
         let movie_source = self.movie_source.clone();
+        let cursor_probe = self.cursor_files.size_probe();
         let mut ui = StockUi::load_glue_with_external_scene(
             self.chain.clone(),
             self.size.0 as f32,
@@ -607,6 +613,7 @@ impl NativeSession {
             atlas,
             move |script, _| {
                 glue_movie::bind_reader(script, movie_chain, movie_source);
+                script.set_cursor_size_probe(cursor_probe);
                 ui_clock.borrow_mut().seed_vm(script);
                 shared.borrow().cvars.seed_vm(script);
                 shared.borrow().display.seed_caps(script);
@@ -724,6 +731,10 @@ impl NativeSession {
 
     pub(crate) fn addon_files(&self) -> menilla_assets::addon_files::AddonFiles {
         self.addon_files.clone()
+    }
+
+    pub(crate) fn cursor_files(&self) -> CursorFiles {
+        self.cursor_files.clone()
     }
 
     pub fn selected_character(&self) -> Option<Character> {
@@ -905,6 +916,7 @@ impl NativeSession {
         let addon_store = self.store.clone();
         let addon_identity = file_identity.clone();
         let addon_roster = self.cache_identity.character_names();
+        let cursor_probe = self.cursor_files.size_probe();
         for name in benilla_ui::script::IN_WORLD_READ_ONLY_CVARS {
             self.shared.borrow_mut().cvars.set_read_only(name, true);
         }
@@ -917,6 +929,7 @@ impl NativeSession {
                 .with_addon_files(self.addon_files.clone()),
             atlas,
             move |script, host| {
+                script.set_cursor_size_probe(cursor_probe);
                 interface_files::install_macro_icons(script, addon_chain.clone(), source_data);
                 let errors = stock_addons::register(
                     script,
