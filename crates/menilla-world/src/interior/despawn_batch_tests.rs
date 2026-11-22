@@ -38,7 +38,7 @@ fn states(rooms: &WorldRooms) -> Vec<State> {
                 .collect(),
             writer_reusable: binding
                 .writer_memo
-                .can_reuse(true, true, PartGate::default()),
+                .can_reuse(0, true, PartGate::default(), || PartVisibilityKey::Scene(0)),
             writer_any: binding.writer_memo.any(),
             writer_visible_parts: binding.writer_memo.visible_parts(),
         })
@@ -109,7 +109,13 @@ impl Fixture {
                     .iter()
                     .map(|part| (part.node, 0.875))
                     .collect();
-                binding.writer_memo.remember(PartGate::default(), true, 3);
+                binding.writer_memo.remember(
+                    0,
+                    PartVisibilityKey::Scene(0),
+                    PartGate::default(),
+                    true,
+                    3,
+                );
             }
         }
     }

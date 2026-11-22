@@ -42,6 +42,8 @@ mod native_cells;
 mod constant_visibility;
 mod visibility_reuse;
 use constant_visibility::ConstantVisibilityMemo;
+#[cfg(test)]
+use visibility_reuse::PartVisibilityKey;
 use visibility_reuse::{PartWriterMemo, SceneVisibilityMemo};
 
 /// Opt-in measurements of the existing publication walk; no decisions change.
@@ -710,7 +712,11 @@ impl WorldRooms {
         }).collect();
     }
     pub(crate) fn clear_frame(&mut self) {
-        self.frame = None;
+        if self.frame.take().is_some() {
+            for binding in &mut self.bindings {
+                binding.writer_memo.invalidate();
+            }
+        }
         self.query = None;
         self.point_lights.clear();
         self.visibility_scene.invalidate();
@@ -1754,7 +1760,7 @@ impl WorldRooms {
             profile.classification_sample_phase = self.classification_sample_phase;
             self.classification_sample_phase = (self.classification_sample_phase + 1) & 63;
         }
-        let (_, scene_reused) =
+        let (visibility_epoch, scene_reused) =
             self.visibility_scene
                 .observe(query, frame, origin, self.generation);
         #[cfg(test)]
@@ -2093,10 +2099,18 @@ impl WorldRooms {
                 profile.times[0] += t.elapsed();
                 phase = Some(Instant::now());
             }
+            let placement = binding.placement;
+            let visibility_key = || {
+                self.visibility_scene
+                    .part_key(self.generation, placement, &frame.windows)
+            };
             let reuse_writer = reuse_enabled
-                && binding
-                    .writer_memo
-                    .can_reuse(scene_reused, !geometry_changed, common)
+                && binding.writer_memo.can_reuse(
+                    visibility_epoch,
+                    !geometry_changed,
+                    common,
+                    &visibility_key,
+                )
                 && (binding.early_assets.is_none()
                     || self.constant_visibility.current_or_validate(binding_index, || {
                         binding.parts.iter().all(|part| constant_leaf_current(part, scene))
@@ -2111,6 +2125,9 @@ impl WorldRooms {
                 profile.parts += binding.parts.len() as u64;
             }
             if reuse_writer {
+                if !scene_reused {
+                    binding.writer_memo.accept_scene(visibility_epoch);
+                }
                 if counting {
                     profile.writer_reuses += 1;
                     profile.visible_parts += binding.writer_memo.visible_parts();
@@ -2205,10 +2222,11 @@ impl WorldRooms {
                         }
                     }
                 }
-                // Do not copy a common state on continuously moving frames. A
-                // stopped row fills once, then reuses its gate vector and admission.
-                if reuse_enabled && scene_reused && !geometry_changed {
-                    binding.writer_memo.remember(common, any, visible_parts);
+                // Outdoors, another placement's portal changes cannot
+                // invalidate this part; windowed exterior still uses the view.
+                let key = visibility_key();
+                if reuse_enabled && key.can_remember(scene_reused) && !geometry_changed {
+                    binding.writer_memo.remember(visibility_epoch, key, common, any, visible_parts);
                 } else {
                     binding.writer_memo.invalidate();
                 }

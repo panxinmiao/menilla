@@ -57,16 +57,19 @@ impl Fixture {
         groups: Option<&[u16]>,
         exterior: bool,
     ) -> (PieceVerdict, bool) {
-        let (_, scene_still) =
+        let (epoch, scene_still) =
             self.scene
                 .observe(self.query, &self.frame, self.origin, self.generation);
-        let moved = self.last_world != Some(self.world);
+        let key = self.scene.part_key(self.generation, placement, &self.frame.windows);
+        let mut absolute = self.world;
+        absolute.translation += myth::math::Vec3A::from(self.origin);
+        let moved = self.last_world != Some(absolute);
         if self.last_placement != placement || self.last_groups.as_deref() != groups {
             self.binding.invalidate();
         }
         let common = super::super::PartGate::default();
-        let reused = self.binding.can_reuse(scene_still, !moved, common) && self.verdict.is_some();
-        self.last_world = Some(self.world);
+        let reused = self.binding.can_reuse(epoch, !moved, common, || key) && self.verdict.is_some();
+        self.last_world = Some(absolute);
         self.last_placement = placement;
         self.last_groups = groups.map(<[u16]>::to_vec);
         let frame = VisibilityFrame::new(&self.frame, self.query.clip_from_world);
@@ -75,7 +78,7 @@ impl Fixture {
             placement.zip(groups),
             PieceLane::Model,
             exterior,
-            &self.world,
+            &absolute,
             Some(&bounds),
         );
         let cached = if reused { self.verdict.unwrap() } else { full };
@@ -84,9 +87,10 @@ impl Fixture {
             "the cached route must equal the actual full source query"
         );
         self.verdict = Some(cached);
-        if scene_still && !moved {
-            self.binding
-                .remember(common, cached.visible(), u64::from(cached.visible()));
+        if reused {
+            self.binding.accept_scene(epoch);
+        } else if key.can_remember(scene_still) && !moved {
+            self.binding.remember(epoch, key, common, cached.visible(), u64::from(cached.visible()));
         } else {
             self.binding.invalidate();
         }
@@ -232,6 +236,21 @@ fn unrestricted_model_gate_retains_live_portal_fog_and_row_inputs() {
     f.evaluate(Some(placement), Some(&[0]), true);
     f.query.rotation = Quat::from_rotation_y(1.);
     assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
+    f.frame.placements.insert(
+        0,
+        PlacementPvs {
+            id: PlacementId(98),
+            visible: vec![true],
+            interior_fog: vec![true],
+            liquid_visited: vec![false],
+            iters: 1,
+        },
+    );
+    let (part, reused) = f.evaluate(Some(placement), Some(&[0]), true);
+    assert!(part.visible() && reused);
+    assert_eq!(part.interior_fog, Some(false));
+    f.frame.placements.remove(0);
+    assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
     f.frame.placements[0].visible[0] = false;
     let (verdict, reused) = f.evaluate(Some(placement), Some(&[0]), true);
     assert!(!verdict.visible() && !reused);
@@ -246,7 +265,7 @@ fn unrestricted_model_gate_retains_live_portal_fog_and_row_inputs() {
         },
         exterior_visible: false,
     });
-    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
     f.origin = Vec3::X;
     assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
     f.generation += 1;
@@ -255,13 +274,51 @@ fn unrestricted_model_gate_retains_live_portal_fog_and_row_inputs() {
     assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
     f.evaluate(Some(placement), Some(&[0]), true);
     let common = super::super::PartGate::default();
-    assert!(f.binding.can_reuse(true, true, common));
+    let key = f.scene.part_key(f.generation, Some(placement), &f.frame.windows);
+    assert!(f.binding.can_reuse(f.scene.epoch, true, common, || key));
     assert!(!f.binding.can_reuse(
-        true,
+        f.scene.epoch,
         true,
         super::super::PartGate {
             alpha: 0.5,
             ..common
-        }
+        },
+        || key,
     ));
+}
+
+
+#[test]
+fn unlinked_outdoor_parts_keep_their_verdict_through_unrelated_portal_changes() {
+    let mut f = Fixture::new();
+    f.frame.windows = ExteriorWindows::Unrestricted;
+    f.frame.placements.push(PlacementPvs {
+        id: PlacementId(17),
+        visible: vec![true],
+        interior_fog: vec![false],
+        liquid_visited: vec![false],
+        iters: 1,
+    });
+    f.evaluate(None, None, true);
+    f.evaluate(None, None, true);
+    for group_visible in [false, true, false] {
+        f.query.rotation *= Quat::from_rotation_y(0.4);
+        f.frame.placements[0].visible[0] = group_visible;
+        f.frame.placements[0].interior_fog[0] = !group_visible;
+        let previous_epoch = f.scene.epoch;
+        let (part, reused) = f.evaluate(None, None, true);
+        assert_ne!(previous_epoch, f.scene.epoch);
+        assert!(part.visible() && reused);
+        assert_eq!(part.interior_fog, None);
+    }
+
+    f.frame.windows = ExteriorWindows::Windows(Vec::new());
+    let (hidden, reused) = f.evaluate(None, None, true);
+    assert!(!hidden.visible() && !reused);
+    f.frame.windows = ExteriorWindows::Unrestricted;
+    let (shown, reused) = f.evaluate(None, None, true);
+    assert!(shown.visible() && !reused);
+    assert!(f.evaluate(None, None, true).1);
+    f.generation += 1;
+    assert!(!f.evaluate(None, None, true).1);
 }
