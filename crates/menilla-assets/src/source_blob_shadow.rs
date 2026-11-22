@@ -52,7 +52,7 @@ struct ShadowKey {
     box_min: Vec3,
     box_max: Vec3,
     alpha: f32,
-    surfaces: usize,
+    receiver_revision: u64,
     shown: bool,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +89,49 @@ impl SourceBlobShadow {
         }
     }
     pub fn sync(&mut self, pose: BlobPose, receivers: &SourceDecalReceivers) {
+        self.sync_projected(
+            pose,
+            receivers.receiver_count() as u64,
+            |vertices, frame, alpha| {
+                receivers.project(
+                    vertices,
+                    frame,
+                    |p| projected_alpha(frame, alpha, p.y),
+                    |x, z| frame.rect_uv(x, z),
+                )
+            },
+        );
+    }
+
+    /// Query the host's resident solid receivers in the same scene space as the pose.
+    pub fn sync_with_receivers(
+        &mut self,
+        pose: BlobPose,
+        receiver_revision: u64,
+        visit: impl FnOnce(Vec3, Vec3, &mut dyn FnMut([Vec3; 3])),
+    ) {
+        self.sync_projected(pose, receiver_revision, |vertices, frame, alpha| {
+            // The blob's rotated box was already axis-aligned by projection_frame.
+            let min = frame.center + Vec3::new(frame.min_x, frame.min_y, frame.min_z);
+            let max = frame.center + Vec3::new(frame.max_x, frame.max_y, frame.max_z);
+            visit(min, max, &mut |tri| {
+                frame.append_triangle(
+                    vertices,
+                    tri,
+                    |p| projected_alpha(frame, alpha, p.y),
+                    |x, z| frame.rect_uv(x, z),
+                );
+            });
+            !vertices.is_empty()
+        });
+    }
+
+    fn sync_projected(
+        &mut self,
+        pose: BlobPose,
+        receiver_revision: u64,
+        project: impl FnOnce(&mut Vec<DecalVertex>, &DecalFrame, f32) -> bool,
+    ) {
         if !pose.drawn {
             return self.hide(BlobState::Undrawn);
         }
@@ -121,7 +164,7 @@ impl SourceBlobShadow {
             box_min: bmin,
             box_max: bmax,
             alpha,
-            surfaces: receivers.receiver_count(),
+            receiver_revision,
             shown: true,
         };
         if self.key.shown && !key_changed(&self.key, &next) {
@@ -131,13 +174,7 @@ impl SourceBlobShadow {
         let frame = projection_frame(pose.feet, pose.rotation, bmin, bmax);
         let span_v = frame.max_y - frame.min_y;
         self.vertices.clear();
-        let projected = span_v > 0.
-            && receivers.project(
-                &mut self.vertices,
-                &frame,
-                |p| alpha * shadow_ramp((p.y - frame.min_y) / span_v),
-                |x, z| frame.rect_uv(x, z),
-            );
+        let projected = span_v > 0. && project(&mut self.vertices, &frame, alpha);
         self.key = next;
         self.key.shown = projected;
         self.rebuilds += 1;
@@ -200,8 +237,12 @@ fn key_changed(a: &ShadowKey, b: &ShadowKey) -> bool {
         || (a.box_min - b.box_min).abs().max_element() > POS_EPS
         || (a.box_max - b.box_max).abs().max_element() > POS_EPS
         || (a.alpha - b.alpha).abs() > 1. / 255.
-        || a.surfaces != b.surfaces
+        || a.receiver_revision != b.receiver_revision
 }
+fn projected_alpha(frame: &DecalFrame, alpha: f32, y: f32) -> f32 {
+    alpha * shadow_ramp((y - frame.min_y) / (frame.max_y - frame.min_y))
+}
+
 fn shadow_ramp(u: f32) -> f32 {
     let x = 12. * u.clamp(0., 1.);
     if x < 2. {

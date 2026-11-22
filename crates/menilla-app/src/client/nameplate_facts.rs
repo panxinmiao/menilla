@@ -5,7 +5,8 @@ use benilla_protocol::messages::ObjectType;
 use benilla_ui::script::RankTitle;
 use menilla_session::ClientCommand;
 use menilla_world::{
-    presentation::actors::ClientProjection,
+    effects::client::Owner,
+    presentation::actors::{ClientProjection, ClientTargetRing},
     runtime::source_target_ring::{ring_variant, PlayerPath, SelectorInput},
     ui::nameplates::{NameplateUnit, NameplateView},
 };
@@ -62,10 +63,31 @@ fn displayed_level(level: u32, drunk: u8, can_attack: bool) -> u32 {
     (level as i32 - cut).max(1) as u32
 }
 
+fn selection_palette(
+    relation: &super::relations::Relations<'_>,
+    unit: &super::relations::RelUnit,
+    me: Option<&super::relations::RelUnit>,
+    dead: bool,
+) -> SelectorInput {
+    if unit.is_player {
+        SelectorInput::Player(PlayerPath {
+            attacks_us: me.is_some_and(|me| relation.can_attack(unit, me)),
+            attackable: me.is_some_and(|me| relation.can_attack(me, unit)),
+            pvp: relation.is_pvp(unit),
+            in_party: relation.in_party(unit.guid),
+        })
+    } else {
+        SelectorInput::Npc {
+            rank: me.map_or(3, |me| relation.reaction(unit, me)),
+            dead,
+        }
+    }
+}
+
 impl NativeSession {
     /// CGUnit OnUpdate (0x607f60): target, the player's live melee word,
     /// and the ordinary CanAttack relation elect the one pulsing unit.
-    pub(crate) fn floating_name_flash_target(&self) -> Option<u64> {
+    pub(crate) fn melee_flash_target(&self) -> Option<u64> {
         let shared = self.shared.borrow();
         let target = shared.selection.guid?;
         if !shared.attack.engaged(shared.objects.self_guid()?) {
@@ -76,6 +98,31 @@ impl NativeSession {
         relations.get().can_attack(&me, &unit).then_some(target)
     }
 
+    pub(crate) fn target_ring_facts(&self, flash: Option<(u64, f32)>) -> Option<ClientTargetRing> {
+        let shared = self.shared.borrow();
+        let guid = shared.selection.guid?;
+        let record = shared
+            .objects
+            .object(guid)
+            .filter(|record| record.is_unit())?;
+        let relations = shared.relations(&self.catalogs);
+        let unit = relations.unit_of(guid, &record.fields);
+        Some(ClientTargetRing {
+            owner: Owner {
+                guid,
+                allocation: record.allocation,
+            },
+            relation: selection_palette(
+                &relations.get(),
+                &unit,
+                relations.me().as_ref(),
+                record.fields.unit_is_dead(),
+            ),
+            combat_flash: flash
+                .filter(|(target, _)| *target == guid)
+                .map(|(_, green)| [1., green, 0.]),
+        })
+    }
 
     /// Source ShouldShowName (0x6070a0). The native caller supplies actual
     /// body visibility and the current V-key widget gate.
@@ -130,19 +177,7 @@ impl NativeSession {
                     .filter(|line| !line.trim().is_empty())
             };
             let unit = relations.unit_of(guid, fields);
-            let selector = if is_player {
-                SelectorInput::Player(PlayerPath {
-                    attacks_us: me.as_ref().is_some_and(|me| rel.can_attack(&unit, me)),
-                    attackable: me.as_ref().is_some_and(|me| rel.can_attack(me, &unit)),
-                    pvp: rel.is_pvp(&unit),
-                    in_party: rel.in_party(guid),
-                })
-            } else {
-                SelectorInput::Npc {
-                    rank: me.as_ref().map_or(3, |me| rel.reaction(&unit, me)),
-                    dead,
-                }
-            };
+            let selector = selection_palette(&rel, &unit, me.as_ref(), dead);
             emit(FloatingName {
                 guid,
                 allocation: record.allocation,

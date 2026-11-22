@@ -1587,6 +1587,12 @@ impl Client {
         crate::client::transfer_trace::sample(&self.session, self.world.as_ref());
         Ok(())
     }
+    fn shadow_bias(&self) -> f32 {
+        self.session.cvar("shadowBias").map_or(0.1, |value| {
+            benilla_ui::script::scanf_f_prefix(&value).map_or(0., |(bias, _)| bias)
+        })
+    }
+
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
         self.audio.source_world_hold(self.cover.active);
         if self.cover.active {
@@ -1616,10 +1622,21 @@ impl Client {
         }
         let mut composed = false;
         let fx_resident = !self.fx_waiting_for_world;
+        let shadows = !self.cover.active
+            && self.session.cvar("shadowLOD").is_none_or(|value| {
+                benilla_ui::script::scanf_d(&value) == Some(1)
+            });
+        let shadow_bias = self.shadow_bias();
+        let own_camera_fade = self
+            .session
+            .objects()
+            .self_guid()
+            .map(|guid| (guid, self.camera.rig().self_fade_alpha()));
         if let Some(world) = self.world.as_mut().filter(|_| fx_resident) {
             let prepare_started = Instant::now();
             world.begin_client_spell_frame();
             world.prepare_render(engine)?;
+            world.present_client_blob_shadows(engine, shadows, shadow_bias, own_camera_fade);
             self.profile
                 .record("world_prepare", prepare_started.elapsed());
             for boundary in self
@@ -1822,6 +1839,9 @@ impl Client {
             self.cover.active || self.cinematic.playing(),
         )?;
         let self_faded = self.camera.rig().self_fade_alpha() <= 0.;
+        let flash = self
+            .nameplates
+            .sample_melee_flash(&self.session, self.virtual_elapsed);
         self.nameplates.prepare_floating_names(
             engine,
             self.world.as_ref(),
@@ -1829,7 +1849,18 @@ impl Client {
             self.cover.active || self.cinematic.playing(),
             self_faded,
             self.virtual_elapsed.as_secs_f64(),
+            flash,
         )?;
+        let covered = self.cover.active || self.cinematic.playing();
+        let selected = if covered {
+            None
+        } else {
+            self.session.target_ring_facts(flash)
+        };
+        let ring_bias = menilla_world::environment::blob_shadow::decal_depth_bias(self.shadow_bias());
+        if let Some(world) = &mut self.world {
+            world.present_client_target_ring(engine, selected, ring_bias)?;
+        }
         if !self.cover.active {
             if let Some(ui) = self.session.active_ui_mut() {
                 if let Some((projection, origin)) = text_projection {

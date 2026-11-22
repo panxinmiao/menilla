@@ -870,10 +870,14 @@ mod gameobject_animation;
 mod missile_log;
 #[path = "ground_reticle.rs"]
 mod ground_reticle;
+#[path = "selection_ring.rs"]
+mod selection_ring;
 #[path = "weather.rs"]
 mod weather;
 #[path = "exploration_sound.rs"]
 mod exploration_sound;
+#[path = "blob_shadow.rs"]
+mod blob_shadow;
 
 fn transfer_fixture(start: Destination) -> (Client, Engine, Duration, Harness, SessionEvent) {
     transfer_fixture_with_state(start, None)

@@ -1,5 +1,6 @@
 //! Source unit blob shadows on real resident receivers and published owner facts.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::camera::collision::CollisionWorld;
 use menilla_assets::{
     effects::{FxBatch, FxBlend, FxFrame, FxVertex},
     source_blob_shadow::{
@@ -50,12 +51,41 @@ impl SourceBlobShadows {
         }
     }
     pub fn sync<'a>(&mut self, scene: &Scene, subjects: impl IntoIterator<Item = BlobSubject<'a>>) {
-        self.serial = self.serial.wrapping_add(1);
-        let Some(receivers) = self.receivers.as_ref() else {
+        let Some(receivers) = self.receivers.clone() else {
             self.instances.clear();
             return;
         };
-        for subject in subjects {
+        self.sync_subjects(
+            scene,
+            subjects.into_iter().map(|subject| (subject, 1.)),
+            |shadow, pose| shadow.sync(pose, &receivers),
+        );
+    }
+
+    // The native actor's optional landed mount selects its decoded Stand box and
+    // scale before projecting on the same immutable ADT/WMO query as picking.
+    pub(crate) fn sync_resident<'a>(
+        &mut self,
+        scene: &Scene,
+        collision: &CollisionWorld,
+        revision: u64,
+        subjects: impl IntoIterator<Item = (BlobSubject<'a>, f32)>,
+    ) {
+        self.sync_subjects(scene, subjects, |shadow, pose| {
+            shadow.sync_with_receivers(pose, revision, |min, max, emit| {
+                collision.visit_decal_receivers(min, max, emit);
+            });
+        });
+    }
+
+    fn sync_subjects<'a>(
+        &mut self,
+        scene: &Scene,
+        subjects: impl IntoIterator<Item = (BlobSubject<'a>, f32)>,
+        mut project: impl FnMut(&mut SourceBlobShadow, BlobPose),
+    ) {
+        self.serial = self.serial.wrapping_add(1);
+        for (subject, display_scale) in subjects {
             let Some(world) = super::source_visibility::live_world(scene, subject.root) else {
                 continue;
             };
@@ -93,16 +123,16 @@ impl SourceBlobShadows {
                 .expect("installed blob owner");
             instance.seen = self.serial;
             let (scale, rotation, position) = world.to_scale_rotation_translation();
-            instance.shadow.sync(
+            project(
+                &mut instance.shadow,
                 BlobPose {
                     feet: position + self.origin,
                     rotation,
-                    scale_x: scale.x,
+                    scale_x: scale.x * display_scale,
                     alpha: subject.alpha,
                     drawn: subject.drawn,
                     mount: subject.mount,
                 },
-                receivers,
             );
         }
         self.instances
@@ -112,6 +142,16 @@ impl SourceBlobShadows {
     /// Fixed pre-water rung2, after the additive selection ring. The existing
     /// source FX Multiply lane implements c.rgb*c.a with DST/ONE_MINUS_SRC_ALPHA.
     pub fn frame(&self, texture: usize, eye: Vec3, forward: Vec3) -> FxFrame {
+        self.frame_with_bias(texture, eye, forward, DECAL_RASTER)
+    }
+
+    pub(crate) fn frame_with_bias(
+        &self,
+        texture: usize,
+        eye: Vec3,
+        forward: Vec3,
+        depth_bias: i32,
+    ) -> FxFrame {
         let forward = forward.normalize_or(Vec3::NEG_Z);
         let mut owners: Vec<_> = self
             .instances
@@ -144,7 +184,7 @@ impl SourceBlobShadows {
                 owner_sort_key: Some(SHADOW_SORT),
                 texture,
                 blend: FxBlend::Multiply,
-                depth_bias: DECAL_RASTER,
+                depth_bias,
                 indices: (0..vertices.len() as u32).collect(),
                 vertices,
                 ..Default::default()

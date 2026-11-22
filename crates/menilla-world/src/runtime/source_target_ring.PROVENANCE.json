@@ -34,5 +34,39 @@
     "presentation/wow_world/interaction.rs::ring_projector",
     "presentation/wow_world/interaction.rs camera-angle/radius/palette/projection/texture implementation"
   ],
-  "validation": "The existing slope/camera-relative UV consumer test now exercises SourceTargetRing over the existing triangle fixture. No new fixture/test matrix. Native/Web build and background acceptance owned by parent task."
+  "validation": "The existing slope/camera-relative UV consumer test now exercises SourceTargetRing over the existing triangle fixture. No new fixture/test matrix. Native/Web build and background acceptance owned by parent task.",
+  "native_client": {
+    "upstream_commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+    "files": [
+      {
+        "path": "crates/benilla-app/src/target/ring.rs",
+        "functions": "selection_variant; update_ring; project_ring; push_ring",
+        "sha256": "143a7a39ae106eeae1345c7c5cd7435012a95a813af49d3137fc5750b9acd641"
+      },
+      {
+        "path": "crates/benilla-app/src/target/flash.rs",
+        "functions": "wave_g; drive_flash",
+        "sha256": "2722a463f99f609524eada74209f734e6b90f19861437b452f867e40f4cffedb"
+      },
+      {
+        "path": "crates/benilla-app/src/blob_shadow.rs",
+        "functions": "ShadowSettings::decal_raster",
+        "sha256": "40b7f1904ea1fcdf195028dd45ad91fe8b2f05a80c575861f6d414b2d97d22ad"
+      },
+      {
+        "path": "crates/benilla-world/src/decal.rs",
+        "functions": "DecalFrame; WorldDecal::project",
+        "sha256": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100"
+      },
+      {
+        "path": "crates/benilla-world/src/sky_order.rs",
+        "functions": "Rung::RING; Rung::DECAL_RASTER",
+        "sha256": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+      }
+    ],
+    "binding": "The current selected allocation supplies the actual network root, live render scale and prepared body or mount model bounds. The source palette and single melee wave are also read by the overhead names. A retiring allocation has no ring. Neither the UI nameplate nor the world pointer owns its logical selection.",
+    "drawing": "The native camera-owned static collision publication provides original ADT and WMO walking faces and a resident revision, and the shared six-plane projector clips a local rotated slab. The original UnitSelectTexture BLP is resolved by the MPQ chain. The additive depth-tested gamma pass uses RING -54000 and the live shadowBias raster constant.",
+    "validation_selector": "installed_native_target_ring_projects_and_releases_a_live_selection",
+    "boundary": "The selected-target fixture observes stock Lua selection, terrain publication, controlled Vulkan pixels and logical destruction. Mounted radius and WMO continuity follow the same source paths and need separate interaction and visual coverage."
+  }
 }

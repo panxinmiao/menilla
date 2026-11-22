@@ -66,7 +66,7 @@ impl CollisionWorld {
         &self,
         min: Vec3,
         max: Vec3,
-        visit: &mut impl FnMut([Vec3; 3]),
+        visit: &mut (impl FnMut([Vec3; 3]) + ?Sized),
     ) {
         if let Some(base) = &self.base {
             base.visit_decal_receivers(min, max, visit);

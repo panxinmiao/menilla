@@ -2,6 +2,7 @@
 use super::{
     effects::EffectsRuntime,
     environment::{
+        blob_shadow::{BlobDraw, SHADOW_RUNG},
         drift::{DriftFrame, UnderwaterDrift},
         ffx::{
             self, FfxFrame, FfxGlow, FfxInput, FfxSwitches, GlueFfx,
@@ -11,6 +12,10 @@ use super::{
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
         weather::{Precipitation, WeatherFrame, WeatherTimeline},
     },
+};
+use crate::{
+    presentation::actors::selection_ring::TargetRingDraw,
+    runtime::source_target_ring::RING_RUNG,
 };
 use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
@@ -175,7 +180,9 @@ pub struct Atmosphere {
     liquid_definition: Option<Arc<Vec<u8>>>,
     pub weather: WeatherTimeline,
     precipitation: Precipitation,
+    pub(crate) blob_shadows: BlobDraw,
     drift: UnderwaterDrift,
+    pub(crate) target_ring: TargetRingDraw,
     pub(crate) reticle: ReticleDraw,
     ffx: SourceFfxGraph,
     decode: Option<TemplateFullscreenPass>,
@@ -271,7 +278,9 @@ impl Atmosphere {
             liquid_definition: None,
             weather: WeatherTimeline::default(),
             precipitation: Precipitation::from_assets(&data.weather),
+            blob_shadows: BlobDraw::default(),
             drift: UnderwaterDrift::from_assets(&data.drift),
+            target_ring: TargetRingDraw::default(),
             reticle: ReticleDraw::default(),
             ffx: SourceFfxGraph::gamma_ui_ground(),
             decode: None,
@@ -824,7 +833,9 @@ impl Atmosphere {
         self.sky.hide(scene);
         self.liquid.sync(scene, 0., None);
         self.precipitation.hide();
+        self.blob_shadows.hide();
         self.drift.hide();
+        self.target_ring.hide();
         self.reticle.hide();
         self.frame = ffx::frame(Self::ffx_input(None, None, 0.));
         self.published = false;
@@ -912,7 +923,9 @@ impl Atmosphere {
         let output = gamma.clone();
         let (far, near) = effects.passes();
         let precipitation = &mut self.precipitation;
+        let shadows = self.blob_shadows.pass_mut();
         let drift = &mut self.drift;
+        let ring = self.target_ring.pass_mut();
         let reticle = self.reticle.pass_mut();
         let glare = &mut self.sky.celestial.glare_pass;
         let ffx = &mut self.ffx;
@@ -955,6 +968,46 @@ impl Atmosphere {
                     world_labels,
                 )
             });
+        let composer = if let Some(ring) = ring {
+            composer.add_custom_pass(
+                HookStage::AfterTransparentDepth(RING_RUNG),
+                move |graph, bb| {
+                    let Some(color) = bb.scene_color else {
+                        return bb;
+                    };
+                    let (color, depth) = ring
+                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .expect("source selection ring graph");
+                    GraphBlackboard {
+                        scene_color: Some(color),
+                        scene_depth: depth,
+                        ..bb
+                    }
+                },
+            )
+        } else {
+            composer
+        };
+        let composer = if let Some(shadows) = shadows {
+            composer.add_custom_pass(
+                HookStage::AfterTransparentDepth(SHADOW_RUNG),
+                move |graph, bb| {
+                    let Some(color) = bb.scene_color else {
+                        return bb;
+                    };
+                    let (color, depth) = shadows
+                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .expect("source blob shadow graph");
+                    GraphBlackboard {
+                        scene_color: Some(color),
+                        scene_depth: depth,
+                        ..bb
+                    }
+                },
+            )
+        } else {
+            composer
+        };
         let composer = if let Some(reticle) = reticle {
             composer.add_custom_pass(
                 HookStage::AfterTransparentDepth(RETICLE_RUNG),
@@ -1037,6 +1090,8 @@ impl Atmosphere {
             "wdl":self.sky.wdl.available(),"wdl_tiles":self.sky.wdl.loaded_tiles(),
             "liquid_surfaces":self.liquid.surfaces.len(),
             "liquid_missing_frame_sets":self.liquid.skipped_frame_sets,"liquid_missing":self.liquid_missing,
+            "blob_shadow_vertices":self.blob_shadows.vertex_count(),
+            "target_ring_vertices":self.target_ring.vertex_count(),
             "weather_state":{"kind":format!("{:?}",state.kind),"effect_kind":format!("{:?}",state.effect_kind),
                 "intensity":state.intensity_a,"effect_density":state.effect_density,
                 "sky_density":state.sky_density,"quality":state.weather_density,"cut_seq":state.cut_seq},

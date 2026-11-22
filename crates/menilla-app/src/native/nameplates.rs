@@ -29,11 +29,22 @@ pub(super) struct Nameplates {
     drawn: Vec<DrawnBody>,
     endpoints: BTreeMap<String, SourceEndpoints>,
     floating: floating::FloatingNames,
+    flash: floating::CombatFlash,
     raid_marks: raid_marks::RaidMarks,
     bubbles: bubbles::Bubbles,
 }
 
 impl Nameplates {
+    pub(super) fn sample_melee_flash(
+        &mut self,
+        session: &NativeSession,
+        time: std::time::Duration,
+    ) -> Option<(u64, f32)> {
+        let guid = session.melee_flash_target()?;
+        let green = f32::from(self.flash.sample(time.as_millis() as u32)) / 255.;
+        Some((guid, green))
+    }
+
     pub(super) fn prepare_floating_names(
         &mut self,
         engine: &Engine,
@@ -42,6 +53,7 @@ impl Nameplates {
         covered: bool,
         self_faded: bool,
         time: f64,
+        flash: Option<(u64, f32)>,
     ) -> Result<()> {
         self.bubbles.sync(engine, world, session, covered, time);
         self.floating.prepare(
@@ -52,6 +64,7 @@ impl Nameplates {
             covered,
             self_faded,
             time,
+            flash,
             |guid| self.bubbles.has_live(guid),
         )?;
         self.raid_marks.prepare(

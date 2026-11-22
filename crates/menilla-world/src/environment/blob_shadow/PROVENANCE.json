@@ -1,0 +1,51 @@
+{
+  "schema": 1,
+  "upstream": "https://github.com/samwhosung/benilla",
+  "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
+  "license": "MIT OR Apache-2.0",
+  "scope": "Normal native unit blob shadow presentation on resident ADT and WMO surfaces.",
+  "sources": [
+    {
+      "path": "crates/benilla-app/src/blob_shadow.rs",
+      "functions": "sync_shadows, update_shadows, push_shadows, ShadowSettings",
+      "sha256_lf": "40b7f1904ea1fcdf195028dd45ad91fe8b2f05a80c575861f6d414b2d97d22ad"
+    },
+    {
+      "path": "crates/benilla-world/src/model_fade.rs",
+      "functions": "UnitRenderAlpha and model_render_alpha",
+      "sha256_lf": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c"
+    },
+    {
+      "path": "crates/benilla-world/src/decal.rs",
+      "functions": "source ADT and WMO receiver projection",
+      "sha256_lf": "ec998d193a0f4bf95d860c274095c0d06661f90f3f84819043d51c8f6010f100"
+    },
+    {
+      "path": "crates/benilla-world/src/sky_order.rs",
+      "functions": "RING, SHADOW_SORT, DECAL_RASTER",
+      "sha256_lf": "2a18cc059e4bfca8364ecedf19d3706593b42199d2ed94e299f9afd7835db8de"
+    }
+  ],
+  "adapted_sha256_lf": {
+    "crates/menilla-assets/src/source_blob_shadow.rs": "d2311623451915f4b69a45a62d11b289eb5e2be81446263945c41cb9eb30b437",
+    "crates/menilla-world/src/runtime/source_blob_shadow.rs": "c9853fd59acb92d537795574ed66b8c02ad3f9c690cb3409906587b78d86185b",
+    "crates/menilla-world/src/environment/blob_shadow.rs": "25c8ba0056d2a1186fc1defa210bbf4e21b882eb37ea1c9ed141c5c9a2d00fe7",
+    "crates/menilla-world/src/environment/blob_shadow/native.rs": "fbb83b0c42ddaf33f10d9b713cb684225a67eda54ded3d610d63b961067bb46c",
+    "crates/menilla-world/src/presentation/actors/blob_shadows.rs": "0c71ea390fca85b106fa9633dfff663e9b727ee67b28b59e7fd7c63760a631e3",
+    "crates/menilla-app/src/native/tests/blob_shadow.rs": "2f927bab637652811a88175ac76806dc16c213d6c43d1cbe0da99e562231ee98"
+  },
+  "bindings": [
+    "One shadow per published unit or player model. The actual landed mount contributes its Stand bounds and display scale while the owning unit supplies the ground transform. The live body and its retained predecessor keep independent lifetimes.",
+    "The scene's inherited visibility and room effect policy gate the decal. The existing model-wide aura and retirement alpha feed the shadow, with the owning player's camera fade. Authored M2 material tracks do not enter the shadow alpha.",
+    "Use the resident static collision BVH's ADT and WMO walking faces with the existing Stand-box projector, vertical alpha ramp and motion thresholds. The native cache also invalidates on published resident geometry revisions.",
+    "The original textures/shadowblob.blp comes from the source chain. One same-state multiply batch preserves owner depth order at hook rung -52000, following the selection ring and before the ground spell reticle. The live shadowLOD gate and linear shadowBias use the pinned CVar rules."
+  ],
+  "validation": {
+    "selector": "installed_native_blob_shadow_follows_shadowlod_on_original_terrain",
+    "scope": "Windows Vulkan MemoryNet fixture with original installed Elwynn terrain and player. Toggle the real UI CVar on the same camera and compare steady world output for projected vertices and darkened pixels."
+  },
+  "boundaries": [
+    "The pinned renderer uses the vertical ramp because the second-stage texture combine is untraced. Liquid receivers, corpse shadows and the reference's depth Equal compare at zero bias are absent in the source pin and remain absent here.",
+    "Skin, mount, stealth and retirement follow the existing native body publication. This work adds no separate appear-fade state."
+  ]
+}

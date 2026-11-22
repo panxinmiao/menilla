@@ -1,5 +1,8 @@
 //! World-owned source blobs: raw texture, multiply, original raster/rung policy.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+mod native;
+pub(crate) use native::BlobDraw;
+
 use super::sky::resources::{node, SkyResources};
 use benilla_formats::environment::RegionEnvironment;
 pub use menilla_assets::source_blob_shadow::BlobPose;
@@ -15,6 +18,17 @@ use myth::resources::{material::MaterialSettings, myth_material, Attribute, Boun
 use myth::{assets::AssetServer, prelude::*};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+
+pub(crate) const SHADOW_RUNG: i32 = SHADOW_SORT as i32;
+
+/// The reference's 0x6d7480 decal bias, relative to its registered 0.1 default.
+pub fn decal_depth_bias(bias: f32) -> i32 {
+    if bias <= 0. {
+        0
+    } else {
+        (DECAL_RASTER as f32 * (bias / 0.1)).round() as i32
+    }
+}
 
 pub const BLOB_SHADER: &str = menilla_assets::source_blob_shadow::BLOB_SHADOW_SHADER;
 #[myth_material(shader="wow/source_blob_shadow",shader_template_src=BLOB_SHADER,depth_shader_template_src=BLOB_SHADER,crate_path="myth::resources")]

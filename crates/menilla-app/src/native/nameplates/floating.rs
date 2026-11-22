@@ -30,11 +30,10 @@ pub(super) struct FloatingNames {
     font: Option<(u64, u64, u32)>,
     scene: Option<SceneHandle>,
     time: Option<f64>,
-    flash: CombatFlash,
 }
 
 #[derive(Default)]
-struct CombatFlash {
+pub(super) struct CombatFlash {
     last_reset_ms: u32,
     rising: bool,
 }
@@ -42,7 +41,7 @@ struct CombatFlash {
 impl CombatFlash {
     // 0x607f67 uses one process-wide phase. A qualifying frame that
     // reaches the end resets at now rather than catching up to its boundary.
-    fn sample(&mut self, now: u32) -> u8 {
+    pub(super) fn sample(&mut self, now: u32) -> u8 {
         if now.wrapping_sub(self.last_reset_ms) >= 500 {
             self.rising = !self.rising;
             self.last_reset_ms = now;
@@ -209,6 +208,7 @@ impl FloatingNames {
         covered: bool,
         self_faded: bool,
         time: f64,
+        flash: Option<(u64, f32)>,
         bubble_is_live: impl Fn(u64) -> bool,
     ) -> Result<()> {
         self.pass.vertices.clear();
@@ -217,12 +217,6 @@ impl FloatingNames {
             .time
             .replace(time)
             .map_or(0., |old| (time - old).max(0.)) as f32;
-        let flash = session.floating_name_flash_target().map(|guid| {
-            (
-                guid,
-                f32::from(self.flash.sample((time * 1000.) as u64 as u32)) / 255.,
-            )
-        });
         let Some((world, ui)) = world.filter(|_| !covered).zip(session.world_ui.as_ref()) else {
             self.labels.clear();
             return Ok(());

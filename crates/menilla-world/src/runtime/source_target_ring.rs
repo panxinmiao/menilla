@@ -1,5 +1,6 @@
 //! Fixed benilla target/ring.rs palette, sizing, camera UV and decal policy.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::camera::collision::CollisionWorld;
 use anyhow::{Context, Result};
 use menilla_assets::{
     effects::{FxBatch, FxBlend, FxFrame, FxTexture, FxVertex},
@@ -9,7 +10,7 @@ use myth::prelude::Vec3;
 use serde_json::Value;
 
 pub const RING_TEXTURE: &str = "Textures\\UnitSelectTexture.blp";
-const RING_SORT: f32 = -5.4e4;
+pub(crate) const RING_RUNG: i32 = -54_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RingVariant {
@@ -118,7 +119,29 @@ struct RingKey {
     feet: Vec3,
     radius: f32,
     angle: f32,
-    surfaces: usize,
+    receiver_revision: u64,
+}
+
+impl RingKey {
+    fn frame(self) -> DecalFrame {
+        let (sin, cos) = self.angle.sin_cos();
+        let vertical = 2. * self.radius;
+        DecalFrame {
+            center: self.feet,
+            sin,
+            cos,
+            min_x: -self.radius,
+            max_x: self.radius,
+            min_z: -self.radius,
+            max_z: self.radius,
+            min_y: -vertical,
+            max_y: vertical,
+        }
+    }
+
+    fn alpha(self, p: Vec3) -> f32 {
+        ((2. * self.radius - p.y.abs()) / (1.5 * self.radius)).clamp(0., 1.)
+    }
 }
 
 #[derive(Default)]
@@ -164,10 +187,66 @@ impl SourceTargetRing {
     }
     pub fn update(&mut self, subject: Option<RingSubject>, eye: Vec3, forward: Vec3) {
         let Some(subject) = subject else {
-            self.key = None;
-            self.vertices.clear();
+            self.hide();
             return;
         };
+        let surfaces = self
+            .receivers
+            .as_ref()
+            .map_or(0, |receivers| receivers.receiver_count());
+        if let Some(key) = self.advance(subject, eye, forward, surfaces as u64) {
+            if let Some(receivers) = &self.receivers {
+                let frame = key.frame();
+                receivers.project(
+                    &mut self.vertices,
+                    &frame,
+                    |p| key.alpha(p),
+                    |x, z| frame.rect_uv(x, z),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn hide(&mut self) {
+        self.key = None;
+        self.vertices.clear();
+    }
+
+    /// The native view owns a resident ADT/WMO BVH in scene-local space.
+    /// Reuse it and invalidate on publication even when the face count is unchanged.
+    pub(crate) fn update_native(
+        &mut self,
+        subject: RingSubject,
+        eye: Vec3,
+        forward: Vec3,
+        world: &CollisionWorld,
+        revision: u64,
+    ) -> bool {
+        let previous_color = self.color;
+        let Some(key) = self.advance(subject, eye, forward, revision) else {
+            return self.color != previous_color;
+        };
+        let frame = key.frame();
+        let side = key.radius * (frame.sin.abs() + frame.cos.abs());
+        let extent = Vec3::new(side, frame.max_y, side);
+        world.visit_decal_receivers(frame.center - extent, frame.center + extent, &mut |tri| {
+            frame.append_triangle(
+                &mut self.vertices,
+                tri,
+                |p| key.alpha(p),
+                |x, z| frame.rect_uv(x, z),
+            );
+        });
+        true
+    }
+
+    fn advance(
+        &mut self,
+        subject: RingSubject,
+        eye: Vec3,
+        forward: Vec3,
+        receiver_revision: u64,
+    ) -> Option<RingKey> {
         let flat = Vec3::new(forward.x, 0., forward.z);
         if flat.length_squared() >= 1e-6 {
             self.angle = -std::f32::consts::FRAC_PI_2 - flat.z.atan2(flat.x);
@@ -179,45 +258,27 @@ impl SourceTargetRing {
             feet: subject.feet + self.origin,
             radius: local * (subject.scale_x * mount_scale).max(0.01),
             angle: self.angle,
-            surfaces: self
-                .receivers
-                .as_ref()
-                .map_or(0, |receivers| receivers.receiver_count()),
+            receiver_revision,
         };
-        if self.key != Some(key) {
-            self.key = Some(key);
-            self.vertices.clear();
-            if let Some(receivers) = &self.receivers {
-                let (sin, cos) = key.angle.sin_cos();
-                let vertical = 2. * key.radius;
-                let frame = DecalFrame {
-                    center: key.feet,
-                    sin,
-                    cos,
-                    min_x: -key.radius,
-                    max_x: key.radius,
-                    min_z: -key.radius,
-                    max_z: key.radius,
-                    min_y: -vertical,
-                    max_y: vertical,
-                };
-                receivers.project(
-                    &mut self.vertices,
-                    &frame,
-                    |p| ((vertical - p.y.abs()) / (1.5 * key.radius)).clamp(0., 1.),
-                    |x, z| frame.rect_uv(x, z),
-                );
-            }
-        }
         self.color = subject
             .combat_flash
             .unwrap_or_else(|| ring_variant(subject.relation).color());
-        self.sort_key = -(subject.feet - eye).dot(forward.normalize_or(Vec3::NEG_Z)) + RING_SORT;
+        self.sort_key =
+            -(subject.feet - eye).dot(forward.normalize_or(Vec3::NEG_Z)) + RING_RUNG as f32;
+        if self.key == Some(key) {
+            return None;
+        }
+        self.key = Some(key);
+        self.vertices.clear();
+        Some(key)
     }
     pub fn vertex_count(&self) -> usize {
         self.vertices.len()
     }
     pub fn frame(&self, texture_base: usize) -> FxFrame {
+        self.frame_with_depth_bias(texture_base, DECAL_RASTER)
+    }
+    pub(crate) fn frame_with_depth_bias(&self, texture_base: usize, depth_bias: i32) -> FxFrame {
         if self.vertices.is_empty() {
             return FxFrame::default();
         }
@@ -237,7 +298,7 @@ impl SourceTargetRing {
                 blend: FxBlend::Add,
                 vertices,
                 indices: (0..self.vertices.len() as u32).collect(),
-                depth_bias: DECAL_RASTER,
+                depth_bias,
                 ..Default::default()
             }],
         }

@@ -5,6 +5,7 @@ use menilla_assets::{appearance::virtual_items::VirtualItem, source_creature_ani
 use myth::prelude::*;
 use std::collections::BTreeMap;
 
+mod blob_shadows;
 mod collision;
 mod carrier;
 pub(crate) use collision::ClientCollisionCache;
@@ -26,6 +27,8 @@ mod mount;
 pub use locomotion::{ActorFacingFrame, ActorFacingReport};
 pub mod picking;
 pub mod quest_markers;
+pub(crate) mod selection_ring;
+pub use selection_ring::ClientTargetRing;
 mod spell_body;
 pub mod spell_frame;
 pub use picking::{ClientPickFacts, ClientPicking, ClientProjection};
