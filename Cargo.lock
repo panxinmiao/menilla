@@ -4962,6 +4962,7 @@ dependencies = [
  "benilla-formats",
  "glam 0.32.1",
  "parry3d",
+ "rayon",
  "serde",
  "serde_json",
 ]
@@ -5017,6 +5018,7 @@ dependencies = [
  "parking_lot",
  "parry3d",
  "pollster",
+ "rayon",
  "rustc-hash 2.1.2",
  "serde",
  "serde_json",

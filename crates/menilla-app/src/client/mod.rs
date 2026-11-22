@@ -80,6 +80,7 @@ mod names_watch;
 mod npc_session;
 mod npc_text;
 mod packet_trace;
+pub(crate) mod pump_profile;
 pub mod policy;
 pub(crate) mod portraits;
 mod query_cache;
@@ -1618,6 +1619,29 @@ impl NativeSession {
         ui_frame: clock::UiFrame,
         bindings: &mut impl WorldHost,
     ) -> Result<SessionFrame> {
+        self.pump_with_ui_frame_profiled(elapsed, dt, real_delta, ui_frame, bindings, None)
+    }
+
+    pub(crate) fn pump_with_ui_frame_profiled(
+        &mut self,
+        elapsed: Duration,
+        dt: f32,
+        real_delta: Duration,
+        ui_frame: clock::UiFrame,
+        bindings: &mut impl WorldHost,
+        mut profile: Option<&mut pump_profile::PumpProfile>,
+    ) -> Result<SessionFrame> {
+        use pump_profile::Stage;
+        let profiling = profile.is_some();
+        let clock = || profiling.then(std::time::Instant::now);
+        macro_rules! measure {
+            ($stage:ident, $started:ident) => {
+                if let (Some(profile), Some(start)) = (profile.as_deref_mut(), $started) {
+                    profile.record(Stage::$stage, start);
+                }
+            };
+        }
+
         anyhow::ensure!(dt.is_finite() && dt >= 0., "invalid client virtual delta");
         self.ui_clock.borrow_mut().begin_frame(ui_frame);
         {
@@ -1625,17 +1649,22 @@ impl NativeSession {
             shared.ui_frame = shared.ui_frame.wrapping_add(1);
         }
         self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
+        let outdoors_started = clock();
         let outdoors = bindings.caster_outdoors(&self.shared.borrow().objects);
+        measure!(CasterOutdoors, outdoors_started);
+        let glue_load_started = clock();
         if let Some(outdoors) = outdoors {
             self.shared.borrow_mut().caster_outdoors = Some(outdoors);
         }
         if let Some(screen) = self.pending_glue_load.take() {
             self.install_glue(screen)?;
         }
+        measure!(Lifecycle, glue_load_started);
         let mut output = SessionFrame::default();
         // Source saved-store PreUpdate is independent of world/UI state. Its
         // identity is the raw roster's pending pick, not a stale player snapshot
         // or GlueMgr's filtered/displayed roster.
+        let cache_started = clock();
         #[cfg(feature = "test-support")]
         let cache_maintenance_started = std::time::Instant::now();
         if let Some((realm, _)) = self.cache_identity.identity() {
@@ -1713,6 +1742,8 @@ impl NativeSession {
                 .as_nanos()
                 .min(u64::MAX as u128) as u64;
         }
+        measure!(Cache, cache_started);
+        let lifecycle_started = clock();
         let posted = std::mem::take(&mut self.worldports);
         if !posted.is_empty() {
             let posted = posted
@@ -1783,19 +1814,27 @@ impl NativeSession {
         if let (Some(notice), Some(ui)) = (duel_tick, &mut self.world_ui) {
             ui.script.host_out(|script| ui.host.player_interaction_notice(Some(script), notice));
         }
+        measure!(Lifecycle, lifecycle_started);
+        let receive_started = clock();
         let mut news = self.inbound.release(self.pending_entry_load, false);
         for event in self.io.events.try_iter() {
             self.inbound.admit(event, &mut news);
+        }
+        measure!(Receive, receive_started);
+        if let Some(profile) = profile.as_deref_mut() {
+            profile.admitted_events = news.len();
         }
         // Source UiTick precedes UiDrain::drive_glue_mgr: Glue OnUpdate sees the
         // manager's previous frame before this drain's login/authentication news.
         // A VM rebuilt by a lifecycle edge first ticks on the following frame.
         if let Some(glue) = &mut self.glue {
+            let glue_started = clock();
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let tick_started = std::time::Instant::now();
             self.ui_clock.borrow().prepare_tick(&mut glue.script);
             glue.tick_paced(ui_frame.delta);
             self.ui_clock.borrow_mut().finish_tick(&glue.script);
+            measure!(GlueTick, glue_started);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 output.diagnostic_pump_timings[0] = tick_started.elapsed();
@@ -1804,12 +1843,15 @@ impl NativeSession {
         // Account-data digests run in the net phase, before SessionEdges drains
         // this batch's roster/character edges. Only metadata is copied here;
         // all object/name reads and packet callbacks remain live per packet.
+        let packets_started = clock();
         let account_identity_at_net = self.cache_identity.identity();
         // Pinned631 net::handlers::dispatch flushes already-stamped work
         // before its first handler (216), then again at each packet end. An
         // empty ingress uses the later frame lane between feeds and UiTick.
         if !news.is_empty() {
+            let notices_started = clock();
             self.drain_ui_notices(bindings, &mut output);
+            measure!(Notices, notices_started);
         }
         // Source SessionEdges drains raw roster metadata before the GlueMgr's
         // accepted rename applier. Even a stale list in this drain precedes that
@@ -1834,7 +1876,9 @@ impl NativeSession {
             ) {
                 // The original verify handler ignores the current entry map
                 // (0x401de0). Keep the objects already received on this map.
+                let notices_started = clock();
                 self.drain_ui_notices(bindings, &mut output);
+                measure!(Notices, notices_started);
                 continue;
             }
             if self.entry_destination.is_some()
@@ -1896,6 +1940,7 @@ impl NativeSession {
                 .map(|ui| ui.script.unknown_object_text());
             let mut retiring_facts = Vec::new();
             let death_handled = self.death_net_event(event);
+            let object_apply_started = clock();
             let notices = {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {
@@ -1955,6 +2000,7 @@ impl NativeSession {
                     },
                 )
             };
+            measure!(ObjectApply, object_apply_started);
             let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
             for handoff in departing_motion {
                 let driver = retiring_facts
@@ -2256,6 +2302,7 @@ impl NativeSession {
                 shared.names.creature_store_mut().clear_pending();
                 shared.gameobjects.clear_pending();
             }
+            let packet_files_started = clock();
             #[cfg(feature = "test-support")]
             let account_files_started = std::time::Instant::now();
             output.errors.extend(self.account_data.borrow_mut().event(
@@ -2264,6 +2311,7 @@ impl NativeSession {
                 &mut *self.account_files.borrow_mut(),
                 &self.io.commands,
             ));
+            measure!(Files, packet_files_started);
             #[cfg(feature = "test-support")]
             {
                 output.account_files_ns = output.account_files_ns.saturating_add(
@@ -2468,6 +2516,9 @@ impl NativeSession {
                 output.unbound_events.push(event.clone());
             }
             let notices = notices.unwrap_or_default();
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.object_notices += notices.len();
+            }
             for notice in &notices {
                 self.shared.borrow_mut().quest_queries.notice(notice);
                 {
@@ -2653,7 +2704,9 @@ impl NativeSession {
                     {
                         output.errors.push("The world command owner closed".into());
                     }
+                    let observer_started = clock();
                     bindings.object_notice(notice, self.world_ui.as_mut());
+                    measure!(PacketObservers, observer_started);
                     let control_output = self.controller().borrow_mut().arrival(*guid);
                     self.shared.borrow_mut().merchant.owe_world_reset();
                     if let Some(ui) = &mut self.world_ui {
@@ -2711,10 +2764,12 @@ impl NativeSession {
                             .death_world_enter_without_vm();
                     }
                 } else {
+                    let observer_started = clock();
                     bindings.object_notice(notice, self.world_ui.as_mut());
                     if let ObjectNotice::Reactivated(guid) = notice {
                         bindings.object_display_records(*guid, self.names_watch.held_record(*guid));
                     }
+                    measure!(PacketObservers, observer_started);
                 }
             }
             output.object_notices.extend(notices.iter().cloned());
@@ -2824,16 +2879,25 @@ impl NativeSession {
                 }
                 _ => {}
             }
+            let observer_started = clock();
             bindings.event(
                 event,
                 &notices,
                 menilla_session::world::ends_its_packet(event),
                 self.world_ui.as_mut(),
             );
+            measure!(PacketObservers, observer_started);
             if menilla_session::world::ends_its_packet(event) {
+                if let Some(profile) = profile.as_deref_mut() {
+                    profile.packet_ends += 1;
+                }
+                let notices_started = clock();
                 self.drain_ui_notices(bindings, &mut output);
+                measure!(Notices, notices_started);
             }
         }
+        measure!(Packets, packets_started);
+        let net_tail_started = clock();
         self.flush_world_services();
         // Warm the selected map even if the first packet burst has yet to arrive.
         self.open_picked_world(bindings, &mut output)?;
@@ -2844,7 +2908,9 @@ impl NativeSession {
             .iter()
             .any(|(_, notice)| matches!(notice, relation_host::PacketNotice::UiReload(_)))
         {
+            let notices_started = clock();
             self.drain_ui_notices(bindings, &mut output);
+            measure!(Notices, notices_started);
         }
         self.flush_idle_portrait_updates(bindings, &mut output);
         // Source game_time::tick_game_time follows net ingress in WorldStage::Net,
@@ -2875,6 +2941,8 @@ impl NativeSession {
             }
         };
         self.observe_camera_scope(false);
+        measure!(NetTail, net_tail_started);
+        let transport_started = clock();
         let departing_motion = self.shared.borrow_mut().objects.take_deactivated_motion();
         for handoff in departing_motion {
             bindings.deactivating_motion(handoff, None);
@@ -2892,29 +2960,37 @@ impl NativeSession {
                 motion_now,
             )?;
         }
+        measure!(Transport, transport_started);
+        let motion_prepare_started = clock();
         let motion_frame = self
             .shared
             .borrow_mut()
             .objects
             .begin_motion_frame(motion_now);
+        measure!(MotionPrepare, motion_prepare_started);
+        let motion_retired_started = clock();
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let retired_started = std::time::Instant::now();
         bindings.retired_motion_frame(&self.shared.borrow().objects, motion_now, real_delta);
+        measure!(MotionRetired, motion_retired_started);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
             output.diagnostic_pump_timings[1] = retired_started.elapsed();
         }
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let live_started = std::time::Instant::now();
+        let motion_live_started = clock();
         self.shared.borrow_mut().objects.finish_motion_frame(
             motion_frame,
             real_delta,
             bindings.motion_world(),
         );
+        measure!(MotionLive, motion_live_started);
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
             output.diagnostic_pump_timings[2] = live_started.elapsed();
         }
+        let motion_tail_started = clock();
         {
             let mut s = self.shared.borrow_mut();
             let SharedState {
@@ -2937,9 +3013,11 @@ impl NativeSession {
                 output.unbound_motion.push(effect);
             }
         }
+        measure!(MotionTail, motion_tail_started);
         // The carried NEW_WORLD already owns the seat. An old-map physics
         // step between ingress and the posted cut could predict a disembark.
         let carried_port_posted = self.worldports.iter().any(|port| port.transport_entry.is_some());
+        let control_started = clock();
         let control_output = if carried_port_posted {
             Default::default()
         } else {
@@ -2950,6 +3028,8 @@ impl NativeSession {
             bindings.control_frame(&mut shared.objects, &commands, far_sight)
         };
         self.control_effects(control_output.effects);
+        measure!(Control, control_started);
+        let ui_feeds_started = clock();
         // Source area_trigger runs after Input has committed the pose which
         // its heartbeat reports, gated by the same uncovered InWorld state.
         if self.state == ClientState::InWorld && !self.interface_covered {
@@ -3012,6 +3092,7 @@ impl NativeSession {
             ClientHost::new(self.shared.clone(), self.catalogs.clone())
                 .watch_interaction_without_vm();
         }
+        measure!(UiFeeds, ui_feeds_started);
         if let Some(ui) = &mut self.world_ui {
             let published = self
                 .shared
@@ -3030,6 +3111,7 @@ impl NativeSession {
             }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let tick_started = std::time::Instant::now();
+            let ui_tick_started = clock();
             self.ui_clock.borrow().prepare_tick(&mut ui.script);
             if self.interface_covered {
                 ui.tick_covered(ui_frame.delta);
@@ -3038,12 +3120,15 @@ impl NativeSession {
             }
             self.ui_clock.borrow_mut().finish_tick(&ui.script);
             self.shared.borrow_mut().chat_logs.record_shown_lines(&mut ui.script);
+            measure!(UiTick, ui_tick_started);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 output.diagnostic_pump_timings[3] = tick_started.elapsed();
             }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let post_tick_started = std::time::Instant::now();
+            let ui_post_started = clock();
+            let ui_files_started = clock();
             #[cfg(feature = "test-support")]
             let account_files_started = std::time::Instant::now();
             output
@@ -3067,6 +3152,7 @@ impl NativeSession {
                     false,
                 ));
             }
+            measure!(Files, ui_files_started);
             #[cfg(feature = "test-support")]
             {
                 output.account_files_ns = output.account_files_ns.saturating_add(
@@ -3085,15 +3171,18 @@ impl NativeSession {
                 .host_out(|script| ui.host.refresh_action_usable(script, true));
             output.errors.extend(ui.errors.iter().cloned());
             output.errors.extend(ui.script.errors());
+            measure!(UiPost, ui_post_started);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 output.diagnostic_pump_timings[4] = post_tick_started.elapsed();
             }
         }
+        let tail_started = clock();
         ClientHost::new(self.shared.clone(), self.catalogs.clone()).quest_query_frame();
         self.flush_pending_melee_feedback();
         self.chat_idle_frame(ui_frame.elapsed);
         self.chat_frame();
+        let tail_files_started = clock();
         if let Some(ui) = &mut self.world_ui {
             if let Err(error) = chat::save(&self.shared, &self.chat_reader, &mut ui.script, false) {
                 output.errors.push(format!("save chat settings: {error:#}"));
@@ -3117,6 +3206,7 @@ impl NativeSession {
                 );
             }
         }
+        measure!(Files, tail_files_started);
         let frame = FrameContext {
             now_ms: elapsed.as_millis() as u32,
             generation: self.io.login_abandon.load(Ordering::SeqCst),
@@ -3166,11 +3256,13 @@ impl NativeSession {
             shared
                 .cvars
                 .set(menilla_session::CVAR_LAST_CHARACTER, &index.to_string());
+            let files_started = clock();
             #[cfg(feature = "test-support")]
             let state_save_started = std::time::Instant::now();
             if let Err(error) = self.store.save(&mut shared.cvars, true) {
                 output.errors.push(error.to_string());
             }
+            measure!(Files, files_started);
             #[cfg(feature = "test-support")]
             {
                 output.state_save_ns = state_save_started
@@ -3228,11 +3320,13 @@ impl NativeSession {
         if shared.logout.take_exit() {
             output.exit = Some(PolicyExit::Success);
         }
+        let files_started = clock();
         #[cfg(feature = "test-support")]
         let state_save_started = std::time::Instant::now();
         if let Err(error) = self.store.save(&mut shared.cvars, false) {
             output.errors.push(error.to_string());
         }
+        measure!(Files, files_started);
         #[cfg(feature = "test-support")]
         {
             output.state_save_ns = output.state_save_ns.saturating_add(
@@ -3244,6 +3338,7 @@ impl NativeSession {
         }
         output.actions = std::mem::take(&mut shared.actions);
         output.errors.extend(std::mem::take(&mut shared.errors));
+        measure!(Tail, tail_started);
         Ok(output)
     }
 }

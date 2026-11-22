@@ -12,14 +12,15 @@ pub(super) struct PreparedBody {
     source: BodyMesh,
     pub shape: SharedShape,
 }
-type Cache = HashMap<u64, Vec<Weak<PreparedBody>>>;
+pub(super) type Cache = HashMap<u64, Vec<Weak<PreparedBody>>>;
+
+pub(super) fn lock_cache() -> MutexGuard<'static, Cache> {
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(Cache::new())).lock().unwrap()
+}
 
 pub(super) fn cache() -> MutexGuard<'static, Cache> {
-    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
-    let mut cache = CACHE
-        .get_or_init(|| Mutex::new(Cache::new()))
-        .lock()
-        .unwrap();
+    let mut cache = lock_cache();
     // Only live BodyWorlds retain shapes or source vertices. Dead publications
     // leave at most their weak metadata until the next preparation begins.
     cache.retain(|_, bucket| {
@@ -34,16 +35,23 @@ pub(super) fn prepare(
     cache: &mut Cache,
 ) -> Result<(Arc<PreparedBody>, bool), GeometryError> {
     let key = fingerprint(mesh);
-    if let Some(found) = cache.get(&key).and_then(|bucket| {
-        bucket.iter().find_map(|entry| {
-            let entry = entry.upgrade()?;
-            // The hash is only a bucket. Identity, audience and every placed vertex
-            // and authored face must agree; no approximate spatial cache is used.
-            (entry.source == *mesh).then_some(entry)
-        })
-    }) {
+    if let Some(found) = lookup(cache, key, mesh) {
         return Ok((found, true));
     }
+    let prepared = build(mesh)?;
+    publish(cache, key, &prepared);
+    Ok((prepared, false))
+}
+
+pub(super) fn lookup(cache: &Cache, key: u64, mesh: &BodyMesh) -> Option<Arc<PreparedBody>> {
+    cache.get(&key)?.iter().find_map(|entry| {
+        let entry = entry.upgrade()?;
+        // Bucket hashes are only a lookup aid. Keep the full source comparison.
+        (entry.source == *mesh).then_some(entry)
+    })
+}
+
+pub(super) fn build(mesh: &BodyMesh) -> Result<Arc<PreparedBody>, GeometryError> {
     let shape = match &mesh.shape {
         BodyShape::Triangles(triangles) => {
             let vertices = triangles
@@ -69,18 +77,17 @@ pub(super) fn prepare(
             })?
         }
     };
-    let prepared = Arc::new(PreparedBody {
+    Ok(Arc::new(PreparedBody {
         source: mesh.clone(),
         shape,
-    });
-    cache
-        .entry(key)
-        .or_default()
-        .push(Arc::downgrade(&prepared));
-    Ok((prepared, false))
+    }))
 }
 
-fn fingerprint(mesh: &BodyMesh) -> u64 {
+pub(super) fn publish(cache: &mut Cache, key: u64, prepared: &Arc<PreparedBody>) {
+    cache.entry(key).or_default().push(Arc::downgrade(prepared));
+}
+
+pub(super) fn fingerprint(mesh: &BodyMesh) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let mut word = |value: u64| {
         for byte in value.to_le_bytes() {

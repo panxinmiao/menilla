@@ -3,11 +3,12 @@ use crate::client::{control, BodyMotionWorld, ClientCatalogs, ClientHost, WorldH
 use anyhow::{Context, Result};
 use menilla_session::world::{ObjectBody, ObjectNotice, ObjectRecord, ObjectWorld};
 use menilla_world::{
-    presentation::actors::{ActorChange, ActorInput},
+    presentation::actors::{ActorChange, ActorInput, ClientCollisionStats},
     ui::StockUi,
     WorldView,
 };
 use myth::prelude::Engine;
+use std::time::{Duration, Instant};
 #[path = "objects/combat_trace.rs"]
 pub(super) mod combat_trace;
 #[path = "objects/retiring.rs"]
@@ -52,22 +53,126 @@ pub(super) fn refresh_motion_world(
     motion: &mut Option<BodyMotionWorld>,
     catalogs: &std::rc::Rc<ClientCatalogs>,
 ) -> Result<()> {
+    refresh_motion_world_profiled(engine, world, motion, catalogs, None)
+}
+
+#[derive(Default)]
+pub(super) struct TransportFrameProfile {
+    pass: Option<Duration>,
+    refresh: Option<MotionRefreshProfile>,
+}
+
+#[derive(Default)]
+struct MotionRefreshProfile {
+    total: Duration,
+    geometry: Duration,
+    controller: Duration,
+    retirement: Duration,
+    collision_stats: (ClientCollisionStats, ClientCollisionStats),
+    parallel_body_shapes: u64,
+    body_top_level_bvh: Duration,
+}
+
+impl TransportFrameProfile {
+    pub(super) fn report(self, profile: &mut crate::profiling::FrameProfile) {
+        if let Some(elapsed) = self.pass {
+            profile.record("session/transport_frame", elapsed);
+        }
+        profile.counter("session/transport_refresh_events", self.refresh.is_some() as u64);
+        let Some(refresh) = self.refresh else { return };
+        for (name, duration) in [
+            ("session/transport_refresh", refresh.total),
+            ("session/transport_body_geometry", refresh.geometry),
+            ("session/transport_controller_world", refresh.controller),
+            ("session/transport_retirement", refresh.retirement),
+        ] {
+            profile.record(name, duration);
+        }
+        let (before, after) = refresh.collision_stats;
+        let dynamic_builds = after.dynamic_builds.saturating_sub(before.dynamic_builds);
+        let static_builds = after.static_body_builds.saturating_sub(before.static_body_builds);
+        for (name, count) in [
+            ("session/collision_parallel_body_shapes", refresh.parallel_body_shapes),
+            (
+                "session/collision_parallel_go_pieces",
+                after.go_collision_parallel_pieces.saturating_sub(before.go_collision_parallel_pieces),
+            ),
+            ("session/collision_dynamic_builds_delta", dynamic_builds),
+            ("session/collision_dynamic_builds_total", after.dynamic_builds),
+            ("session/collision_static_builds_delta", static_builds),
+            (
+                "session/collision_go_piece_builds_delta",
+                after.go_camera_piece_builds.saturating_sub(before.go_camera_piece_builds),
+            ),
+        ] {
+            profile.counter(name, count);
+        }
+        if dynamic_builds != 0 {
+            profile.record("session/collision_dynamic_prepare", after.dynamic_prepare);
+            profile.record("session/collision_body_top_level_bvh", refresh.body_top_level_bvh);
+        }
+        // Prepared collision may already be cached. In that case its old stage
+        // times do not belong to this consumer's synchronous geometry call.
+        let rebuilt = dynamic_builds != 0 || static_builds != 0;
+        for (name, before, after) in [
+            ("session/collision_geometry_clone", before.geometry_clone, after.geometry_clone),
+            ("session/collision_prepared_overlay", before.prepared_overlay, after.prepared_overlay),
+            ("session/collision_ground_publication", before.ground_publication, after.ground_publication),
+        ] {
+            if rebuilt || before != after {
+                profile.record(name, after);
+            }
+        }
+    }
+}
+
+fn refresh_motion_world_profiled(
+    engine: &mut Engine,
+    world: &mut WorldView,
+    motion: &mut Option<BodyMotionWorld>,
+    catalogs: &std::rc::Rc<ClientCatalogs>,
+    mut profile: Option<&mut MotionRefreshProfile>,
+) -> Result<()> {
+    let profiling = profile.is_some();
+    let timer = || profiling.then(Instant::now);
+    let parallel_body_shapes = menilla_movement::collision::PreparedBodyShape::parallel_overlay_shape_count;
+    let before = profiling.then(|| (world.client_collision_stats(), parallel_body_shapes()));
     let revision = world.client_collision_revision();
+    let started = timer();
     let geometry = std::sync::Arc::new(world.client_collision_geometry(engine)?);
+    if let (Some(profile), Some(started), Some((before, shapes_before))) =
+        (profile.as_deref_mut(), started, before)
+    {
+        profile.geometry = started.elapsed();
+        profile.collision_stats = (before, world.client_collision_stats());
+        profile.parallel_body_shapes = parallel_body_shapes().saturating_sub(shapes_before);
+    }
+    let started = timer();
     let ground = world
         .client_ground_query()
         .context("resident world has no source ground query")?;
+    let body = world
+        .client_prepared_body_world()
+        .context("resident collision publication has no prepared body world")?;
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.body_top_level_bvh = body.preparation_stats().top_level_bvh;
+    }
     let updated = BodyMotionWorld::new_with_prepared(
         geometry,
         ground,
         catalogs.clone(),
         revision,
-        world
-            .client_prepared_body_world()
-            .context("resident collision publication has no prepared body world")?,
+        body,
     )?;
+    if let Some((profile, started)) = profile.as_deref_mut().zip(started) {
+        profile.controller = started.elapsed();
+    }
+    let started = timer();
     if let Some(previous) = motion.replace(updated) {
         world.retire_body_query_data(vec![previous.into_retired_query_data()]);
+    }
+    if let Some((profile, started)) = profile.zip(started) {
+        profile.retirement = started.elapsed();
     }
     Ok(())
 }
@@ -83,8 +188,8 @@ pub(super) struct Presentation<'a> {
     pub clock: control::ControlClock,
     pub mouse: control::MouseHandoff,
     /// Diagnostic only; nested in NativeClient's session_pump interval.
-    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-    pub control_frame_time: &'a mut std::time::Duration,
+    pub control_frame_time: Option<&'a mut std::time::Duration>,
+    pub transport_profile: Option<&'a mut TransportFrameProfile>,
     pub empty_scene: myth::assets::SceneHandle,
     pub loading: bool,
     pub portraits: &'a mut super::portraits::Portraits,
@@ -221,6 +326,7 @@ impl WorldHost for Presentation<'_> {
     ) -> Result<()> {
         if let Some(world) = self.world.as_mut() {
             let ridden = self.controller.borrow().ridden_transport();
+            let pass_started = self.transport_profile.is_some().then(Instant::now);
             let resident_deck = self.transports.frame(
                 objects,
                 ship_path,
@@ -248,6 +354,9 @@ impl WorldHost for Presentation<'_> {
                     })
                 },
             )?;
+            if let Some((profile, started)) = self.transport_profile.as_deref_mut().zip(pass_started) {
+                profile.pass = Some(started.elapsed());
+            }
             if let Some(focus) = self.transports.take_arrival_focus(objects)? {
                 *self.world_load = Some(world.start_client_load(self.engine, focus)?);
                 self.loading = true;
@@ -267,7 +376,18 @@ impl WorldHost for Presentation<'_> {
                     .as_ref()
                     .is_some_and(|motion| motion.revision() != world.client_collision_revision())
             {
-                refresh_motion_world(self.engine, world, self.motion, self.catalogs)?;
+                let profiling = self.transport_profile.is_some();
+                let mut refresh = profiling.then(MotionRefreshProfile::default);
+                let started = profiling.then(Instant::now);
+                refresh_motion_world_profiled(
+                    self.engine, world, self.motion, self.catalogs, refresh.as_mut(),
+                )?;
+                if let (Some(profile), Some(mut refresh), Some(started)) =
+                    (self.transport_profile.as_deref_mut(), refresh, started)
+                {
+                    refresh.total = started.elapsed();
+                    profile.refresh = Some(refresh);
+                }
             }
         }
         Ok(())
@@ -442,8 +562,10 @@ impl WorldHost for Presentation<'_> {
                 engine: self.engine,
                 world,
             });
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-        let control_started = std::time::Instant::now();
+        let control_started = self
+            .control_frame_time
+            .as_ref()
+            .map(|_| std::time::Instant::now());
         let out = self.controller.borrow_mut().frame_with_deck_contacts(
             objects,
             if self.loading {
@@ -460,9 +582,10 @@ impl WorldHost for Presentation<'_> {
                 .as_ref()
                 .map(|contacts| contacts as &dyn control::DeckContacts),
         );
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        if let (Some(start), Some(total)) =
+            (control_started, self.control_frame_time.as_deref_mut())
         {
-            *self.control_frame_time += control_started.elapsed();
+            *total += start.elapsed();
         }
         if let Some(world) = self.world.as_ref() {
             for &(guid, descent) in &out.hard_landings {

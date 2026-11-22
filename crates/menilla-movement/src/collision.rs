@@ -12,7 +12,7 @@ use parry3d::{
 use serde::{Deserialize, Serialize};
 use std::{
     sync::{
-        Arc, Mutex, OnceLock, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -124,7 +124,19 @@ pub struct PreparedBodyShape {
     source: BodyMesh,
     prepared: Option<Arc<prepared::PreparedBody>>,
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+thread_local! {
+    static PARALLEL_OVERLAY_SHAPES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 impl PreparedBodyShape {
+    /// Shapes submitted to the parallel preparation lane by this caller thread.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn parallel_overlay_shape_count() -> u64 {
+        PARALLEL_OVERLAY_SHAPES.get()
+    }
+
     fn shares_payload(&self, mesh: &BodyMesh) -> bool {
         self.source.audience == mesh.audience
             && match (&self.source.shape, &mesh.shape) {
@@ -136,19 +148,119 @@ impl PreparedBodyShape {
     /// A changed source ID is rebound on the output body, not on its immutable
     /// geometric shape. Face order and vertices must still be the same Arc.
     pub fn for_mesh(mesh: &BodyMesh, previous: Option<&Self>) -> Result<Self, GeometryError> {
-        if matches!(&mesh.shape, BodyShape::Triangles(faces) if faces.is_empty()) {
-            return Ok(Self {
-                source: mesh.clone(),
-                prepared: None,
-            });
+        Self::for_mesh_cached(mesh, previous, &mut None)
+    }
+
+    /// Prepare one overlay in source order. Already-pinned and empty bodies
+    /// never lock the global cache; misses share one lock and weak-entry sweep.
+    pub fn for_meshes<'a>(
+        meshes: impl IntoIterator<Item = (&'a BodyMesh, Option<&'a Self>)>,
+    ) -> Result<Vec<Self>, GeometryError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            static PARALLEL: OnceLock<bool> = OnceLock::new();
+            if *PARALLEL.get_or_init(|| std::env::var("WOW_PARALLEL_BODY_OVERLAY").as_deref() == Ok("1")) {
+                return Self::for_meshes_parallel(meshes);
+            }
         }
-        if let Some(previous) = previous.filter(|pin| pin.shares_payload(mesh)) {
-            return Ok(Self {
-                source: mesh.clone(),
-                prepared: previous.prepared.clone(),
-            });
+        Self::for_meshes_serial(meshes)
+    }
+
+    fn for_meshes_serial<'a>(
+        meshes: impl IntoIterator<Item = (&'a BodyMesh, Option<&'a Self>)>,
+    ) -> Result<Vec<Self>, GeometryError> {
+        let mut cache = None;
+        meshes
+            .into_iter()
+            .map(|(mesh, previous)| Self::for_mesh_cached(mesh, previous, &mut cache))
+            .collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn for_meshes_parallel<'a>(
+        meshes: impl IntoIterator<Item = (&'a BodyMesh, Option<&'a Self>)>,
+    ) -> Result<Vec<Self>, GeometryError> {
+        use rayon::prelude::*;
+        const MIN_MISSES: usize = 16;
+
+        let meshes = meshes.into_iter();
+        if meshes.size_hint().1.is_some_and(|upper| upper < MIN_MISSES) {
+            return Self::for_meshes_serial(meshes);
         }
-        let (prepared, _) = prepared::prepare(mesh, &mut prepared::cache())?;
+
+        let mut cache = None;
+        let mut missing = Vec::new();
+        let mut pins: Vec<_> = meshes
+            .enumerate()
+            .map(|(position, (mesh, previous))| {
+                if let Some(pin) = Self::reused_pin(mesh, previous) {
+                    return Some(pin);
+                }
+                let key = prepared::fingerprint(mesh);
+                let cache = cache.get_or_insert_with(prepared::cache);
+                if let Some(found) = prepared::lookup(cache, key, mesh) {
+                    return Some(Self {
+                        source: mesh.clone(),
+                        prepared: Some(found),
+                    });
+                }
+                missing.push((position, mesh, key));
+                None
+            })
+            .collect();
+
+        // Release the cache before constructing independent shapes. Preserve
+        // result order, including which error is returned if multiple builds fail.
+        let mut built = if missing.len() >= MIN_MISSES {
+            drop(cache.take());
+            let built: Vec<_> = missing
+                .par_iter()
+                .map(|(_, mesh, _)| prepared::build(mesh))
+                .collect();
+            PARALLEL_OVERLAY_SHAPES.set(Self::parallel_overlay_shape_count() + built.len() as u64);
+            cache = Some(prepared::lock_cache());
+            Some(built.into_iter())
+        } else {
+            None
+        };
+
+        for (position, mesh, key) in missing {
+            let candidate = built.as_mut().and_then(Iterator::next);
+            let cache = cache.as_mut().expect("missing pins have a cache");
+            // A worker on another overlay or an identical earlier input may
+            // have published while the lock was released.
+            let shape = if let Some(found) = prepared::lookup(cache, key, mesh) {
+                found
+            } else {
+                let prepared = match candidate {
+                    Some(result) => result?,
+                    None => prepared::build(mesh)?,
+                };
+                prepared::publish(cache, key, &prepared);
+                prepared
+            };
+            pins[position] = Some(Self { source: mesh.clone(), prepared: Some(shape) });
+        }
+        Ok(pins.into_iter().map(|pin| pin.expect("every input has a pin")).collect())
+    }
+
+    fn reused_pin(mesh: &BodyMesh, previous: Option<&Self>) -> Option<Self> {
+        let prepared = match &mesh.shape {
+            BodyShape::Triangles(faces) if faces.is_empty() => None,
+            _ => previous.filter(|pin| pin.shares_payload(mesh))?.prepared.clone(),
+        };
+        Some(Self { source: mesh.clone(), prepared })
+    }
+
+    fn for_mesh_cached(
+        mesh: &BodyMesh,
+        previous: Option<&Self>,
+        cache: &mut Option<MutexGuard<'static, prepared::Cache>>,
+    ) -> Result<Self, GeometryError> {
+        if let Some(pin) = Self::reused_pin(mesh, previous) {
+            return Ok(pin);
+        }
+        let (prepared, _) = prepared::prepare(mesh, cache.get_or_insert_with(prepared::cache))?;
         Ok(Self {
             source: mesh.clone(),
             prepared: Some(prepared),

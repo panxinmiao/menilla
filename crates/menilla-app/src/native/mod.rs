@@ -721,9 +721,14 @@ impl Client {
         let mut glue_entry = self.session.state != ClientState::InWorld;
         let loading = self.loading.is_some() || self.transports.arrival_pending();
         let catalogs = self.session.catalogs.clone();
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-        let mut control_frame_time = Duration::ZERO;
-        let frame = self.session.pump_with_ui_frame(
+        let profiling_session = self.profile.enabled();
+        let mut control_frame_time = (profiling_session
+            || cfg!(any(feature = "test-support", feature = "rdg-profile")))
+        .then_some(Duration::ZERO);
+        let mut session_profile =
+            profiling_session.then(crate::client::pump_profile::PumpProfile::default);
+        let mut transport_profile = profiling_session.then(objects::TransportFrameProfile::default);
+        let frame = self.session.pump_with_ui_frame_profiled(
             ui_frame.elapsed,
             dt,
             real_delta,
@@ -757,16 +762,28 @@ impl Client {
                     delta: Duration::from_secs_f32(dt),
                 },
                 mouse,
-                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-                control_frame_time: &mut control_frame_time,
+                control_frame_time: control_frame_time.as_mut(),
+                transport_profile: transport_profile.as_mut(),
                 empty_scene: self.empty_scene,
                 loading,
             },
+            session_profile.as_mut(),
         )?;
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let mut frame = frame;
         self.profile
             .record("session_pump", session_started.elapsed());
+        if let Some(profile) = transport_profile {
+            profile.report(&mut self.profile);
+        }
+        if let Some(profile) = session_profile {
+            self.profile.counter("session/admitted_events", profile.admitted_events as u64);
+            self.profile.counter("session/object_notices", profile.object_notices as u64);
+            self.profile.counter("session/packet_ends", profile.packet_ends as u64);
+            for (name, elapsed) in profile.timings() {
+                self.profile.record(name, elapsed);
+            }
+        }
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         for (name, duration) in frame
             .take_pump_timings()
@@ -775,9 +792,9 @@ impl Client {
         {
             self.profile.record(name, duration);
         }
-        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-        self.profile
-            .record("controller_body_update", control_frame_time);
+        if let Some(elapsed) = control_frame_time {
+            self.profile.record("controller_body_update", elapsed);
+        }
         #[cfg(feature = "test-support")]
         {
             self.profile.record(

@@ -273,7 +273,8 @@ impl WorldView {
                 .get_scene(self.scene_handle)
                 .context("GO collision scene removed")?;
             let sources = self.client_go_collision_sources(scene);
-            let mut ground = Vec::new();
+            let mut records = Vec::with_capacity(sources.len());
+            let mut changed = Vec::new();
             // The body precedes its solid MODD occurrences in the same GO.
             // Generations, source model and actual affine still govern reuse.
             for (key, path) in sources {
@@ -288,43 +289,54 @@ impl WorldView {
                 } else {
                     None
                 };
-                let record = if let Some(record) = old.filter(|record| record.key == key) {
+                if let Some(record) = old.filter(|record| record.key == key) {
                     cache.stats.go_camera_piece_reuses += 1;
-                    record
-                } else {
-                    let mut go_ground = Vec::new();
-                    let shape = self.client_physical_shape(
-                        engine, key.root, &path, key.part != 0, &mut go_ground,
-                    )?;
-                    let path_key = path.to_ascii_lowercase();
-                    let mesh = if path_key.ends_with(".wmo") {
+                    records.push(Some(record));
+                    continue;
+                }
+                // Asset reads and cache writes stay with the scene owner. Keep
+                // the result in source order alongside pure geometry preparation.
+                let path_key = path.to_ascii_lowercase();
+                let loaded = self.ensure_client_collision_mesh(&path, &path_key);
+                let failed = loaded.is_err();
+                changed.push(loaded.map(|()| (key, path, path_key)));
+                records.push(None);
+                if failed {
+                    break;
+                }
+            }
+            let inputs: Vec<_> = changed
+                .into_iter()
+                .map(|source| {
+                    let (key, path, path_key) = source?;
+                    let physical = self
+                        .collision_models
+                        .get(&path_key)
+                        .context("GO physical hull not prepared")?;
+                    let wmo = path_key.ends_with(".wmo");
+                    let camera = if wmo {
                         &self
                             .wmo_sources
                             .get(&path_key)
                             .context("GO WMO camera faces not resident")?
                             .camera
                     } else {
-                        self.collision_models
-                            .get(&path_key)
-                            .context("GO physical hull not prepared")?
+                        physical
                     };
-                    let mut camera = Vec::new();
-                    append_triangles(mesh, key.world, &mut camera);
-                    let body = go_ground
-                        .iter()
-                        .map(|triangle| triangle.map(|p| p - self.origin))
-                        .collect();
-                    cache.stats.go_camera_piece_builds += 1;
-                    GoCollisionRecord {
-                        key,
-                        shape,
-                        ground: Arc::new(go_ground),
-                        body_pin: None,
-                        camera: Arc::new(
-                            crate::runtime::camera::collision::PreparedGoCameraPiece::new(
-                                camera, body,
-                            )?,
-                        ),
+                    Ok(GoCollisionInput { key, path, physical, camera, wmo })
+                })
+                .collect();
+            let (built, parallel_pieces) = prepare_go_collision_pieces(inputs, self.origin);
+            cache.stats.go_collision_parallel_pieces += parallel_pieces as u64;
+            let mut built = built.into_iter();
+            let mut ground = Vec::new();
+            for record in records {
+                let record = match record {
+                    Some(record) => record,
+                    None => {
+                        let record = built.next().expect("one result per changed GO piece")?;
+                        cache.stats.go_camera_piece_builds += 1;
+                        record
                     }
                 };
                 ground.extend_from_slice(&record.ground);
@@ -404,49 +416,27 @@ impl WorldView {
             return Ok(None);
         };
         let key = path.to_ascii_lowercase();
-        let wmo = key.ends_with(".wmo");
-        if !self.collision_models.contains_key(&key) {
-            let mesh = if wmo {
+        self.ensure_client_collision_mesh(path, &key)?;
+        physical_shape(
+            &self.collision_models[&key],
+            world,
+            self.origin,
+            key.ends_with(".wmo") || carrier_prop,
+            path,
+            ground,
+        )
+    }
+
+    fn ensure_client_collision_mesh(&mut self, path: &str, key: &str) -> Result<()> {
+        if !self.collision_models.contains_key(key) {
+            let mesh = if key.ends_with(".wmo") {
                 self.prepared_wmo(path)?.physical.clone()
             } else {
                 benilla_formats::load_m2_collision_hull(&mut self.chain, path)?
             };
-            self.collision_models.insert(key.clone(), mesh);
+            self.collision_models.insert(key.to_owned(), mesh);
         }
-        let mesh = &self.collision_models[&key];
-        if mesh.is_empty() {
-            return Ok(None);
-        }
-        let points = mesh
-            .positions
-            .iter()
-            .map(|p| {
-                world
-                    .transform_point3(menilla_assets::wow_to_myth(*p))
-                    .to_array()
-            })
-            .collect::<Vec<_>>();
-        ensure!(
-            points.iter().flatten().all(|v| v.is_finite()),
-            "nonfinite resident physical hull {path}"
-        );
-        let triangles = mesh
-            .indices
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|triangle| triangle.map(|i| points[i as usize]))
-            .collect::<Vec<_>>();
-        ground.extend(
-            triangles
-                .iter()
-                .map(|triangle| triangle.map(|p| Vec3::from(p) + self.origin)),
-        );
-        Ok(Some(if wmo || carrier_prop {
-            BodyShape::Triangles(triangles.into())
-        } else {
-            BodyShape::ConvexHull(points.into())
-        }))
+        Ok(())
     }
 
     pub fn client_static_collision_revision(&self) -> u64 {
@@ -475,6 +465,104 @@ impl WorldView {
             .note(self.collision_revision, guid, cause);
     }
 }
+struct GoCollisionInput<'a> {
+    key: GoCollisionKey,
+    path: String,
+    physical: &'a benilla_formats::CollisionMesh,
+    camera: &'a benilla_formats::CollisionMesh,
+    wmo: bool,
+}
+
+impl GoCollisionInput<'_> {
+    fn prepare(self, origin: Vec3) -> Result<GoCollisionRecord> {
+        let mut ground = Vec::new();
+        let shape = physical_shape(
+            self.physical,
+            self.key.world,
+            origin,
+            self.wmo || self.key.part != 0,
+            &self.path,
+            &mut ground,
+        )?;
+        let mut camera = Vec::new();
+        append_triangles(self.camera, self.key.world, &mut camera);
+        let body = ground
+            .iter()
+            .map(|triangle| triangle.map(|p| p - origin))
+            .collect();
+        Ok(GoCollisionRecord {
+            key: self.key,
+            shape,
+            ground: Arc::new(ground),
+            body_pin: None,
+            camera: Arc::new(
+                crate::runtime::camera::collision::PreparedGoCameraPiece::new(camera, body)?,
+            ),
+        })
+    }
+}
+
+fn prepare_go_collision_pieces(
+    inputs: Vec<Result<GoCollisionInput<'_>>>,
+    origin: Vec3,
+) -> (Vec<Result<GoCollisionRecord>>, usize) {
+    let prepare = |input: Result<GoCollisionInput<'_>>| input.and_then(|piece| piece.prepare(origin));
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        use rayon::prelude::*;
+        static PARALLEL: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if inputs.len() >= 16
+            && *PARALLEL
+                .get_or_init(|| std::env::var("WOW_PARALLEL_BODY_OVERLAY").as_deref() == Ok("1"))
+        {
+            let count = inputs.len();
+            return (inputs.into_par_iter().map(prepare).collect(), count);
+        }
+    }
+    (inputs.into_iter().map(prepare).collect(), 0)
+}
+
+// Keep the original placed float arithmetic and face order for both the
+// synchronous static audience and the independently prepared GO pieces.
+fn physical_shape(
+    mesh: &benilla_formats::CollisionMesh,
+    world: Affine3A,
+    origin: Vec3,
+    triangle_mesh: bool,
+    path: &str,
+    ground: &mut Vec<[Vec3; 3]>,
+) -> Result<Option<BodyShape>> {
+    if mesh.is_empty() {
+        return Ok(None);
+    }
+    let points = mesh
+        .positions
+        .iter()
+        .map(|p| world.transform_point3(menilla_assets::wow_to_myth(*p)).to_array())
+        .collect::<Vec<_>>();
+    ensure!(
+        points.iter().flatten().all(|v| v.is_finite()),
+        "nonfinite resident physical hull {path}"
+    );
+    let triangles = mesh
+        .indices
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|triangle| triangle.map(|i| points[i as usize]))
+        .collect::<Vec<_>>();
+    ground.extend(
+        triangles
+            .iter()
+            .map(|triangle| triangle.map(|p| Vec3::from(p) + origin)),
+    );
+    Ok(Some(if triangle_mesh {
+        BodyShape::Triangles(triangles.into())
+    } else {
+        BodyShape::ConvexHull(points.into())
+    }))
+}
+
 fn node_world(scene: &Scene, node: NodeHandle) -> Option<Affine3A> {
     let mut chain = Vec::new();
     let mut current = Some(node);

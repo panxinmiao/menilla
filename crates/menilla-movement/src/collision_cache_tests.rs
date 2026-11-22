@@ -199,3 +199,50 @@ fn owner_pins_rebind_ids_but_changed_payloads_and_empty_faces_keep_full_query_se
         hit(&full, from, Vec3::NEG_Y * 20.)
     );
 }
+
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn parallel_overlay_keeps_source_order_and_reuses_duplicate_meshes() {
+    let (first, count) = (0x1f00_0000, 20);
+    let mut meshes: Vec<_> = (0..count)
+        .rev()
+        .map(|index| {
+            let x = index as f32 * 4.;
+            BodyMesh {
+                source_id: first + index,
+                audience: BodyAudience::WmoWalk,
+                shape: BodyShape::Triangles(
+                    vec![[[x - 1., 3., -1.], [x - 1., 3., 1.], [x + 1., 3., -1.]]].into(),
+                ),
+            }
+        })
+        .collect();
+    meshes.push(meshes[0].clone());
+
+    // Cold unique identities cross the threshold independently of the opt-in env.
+    let input = || meshes.iter().map(|mesh| (mesh, None));
+    let pins = PreparedBodyShape::for_meshes_parallel(input()).unwrap();
+    assert_eq!(
+        pins.iter().map(|pin| pin.source.source_id).collect::<Vec<_>>(),
+        meshes.iter().map(|mesh| mesh.source_id).collect::<Vec<_>>()
+    );
+    assert!(Arc::ptr_eq(
+        pins[0].prepared.as_ref().unwrap(),
+        pins.last().unwrap().prepared.as_ref().unwrap(),
+    ));
+
+    let mut resident = BodyGeometry::flat_floor(100.);
+    let base = Arc::new(BodyWorld::new(&resident).unwrap());
+    let split = BodyWorld::with_prepared_appended(&base, &meshes, &pins).unwrap();
+    resident.meshes.extend(meshes);
+    let complete = BodyWorld::new(&resident).unwrap();
+    assert_eq!(split.fingerprint(), complete.fingerprint());
+    for index in 0..count {
+        let from = Vec3::new(index as f32 * 4. - 0.5, 8., -0.5);
+        let movement = Vec3::NEG_Y * 10.;
+        let actual = hit(&split, from, movement);
+        assert_eq!(actual, hit(&complete, from, movement));
+        assert_eq!(actual.unwrap().0, first + index);
+    }
+}

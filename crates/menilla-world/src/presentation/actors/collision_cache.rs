@@ -10,6 +10,7 @@ pub struct ClientCollisionStats {
     pub dynamic_builds: u64,
     pub go_camera_piece_builds: u64,
     pub go_camera_piece_reuses: u64,
+    pub go_collision_parallel_pieces: u64,
     pub static_camera_builds: u64,
     pub go_creates: u64,
     pub go_moves: u64,
@@ -131,21 +132,22 @@ pub(super) fn prepare_body_overlay(
     dynamic.support_guids = support_guids.into();
     let geometry_clone = started.elapsed();
     let started = std::time::Instant::now();
-    let mut pins = Vec::new();
-    let mut meshes = geometry.meshes[base.geometry.meshes.len()..].iter();
-    for record in &mut dynamic.records {
-        if record.shape.is_some() {
-            let mesh = meshes.next().expect("one source mesh per physical GO");
-            let pin = PreparedBodyShape::for_mesh(mesh, record.body_pin.as_ref())?;
-            record.body_pin = Some(pin.clone());
-            pins.push(pin);
-        }
+    let meshes = &geometry.meshes[base.geometry.meshes.len()..];
+    let previous = dynamic
+        .records
+        .iter()
+        .filter(|record| record.shape.is_some())
+        .map(|record| record.body_pin.as_ref());
+    let pins = PreparedBodyShape::for_meshes(meshes.iter().zip(previous))?;
+    let world = BodyWorld::with_prepared_appended(&base.world, meshes, &pins)?;
+    for (record, pin) in dynamic
+        .records
+        .iter_mut()
+        .filter(|record| record.shape.is_some())
+        .zip(pins)
+    {
+        record.body_pin = Some(pin);
     }
-    let world = BodyWorld::with_prepared_appended(
-        &base.world,
-        &geometry.meshes[base.geometry.meshes.len()..],
-        &pins,
-    )?;
     let prepared_overlay = started.elapsed();
     let started = std::time::Instant::now();
     let ground_query = menilla_assets::source_wmo_portal::SourceGroundQuery::with_body_overlay(
