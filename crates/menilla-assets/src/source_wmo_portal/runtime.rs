@@ -949,12 +949,15 @@ impl SourceGroundQuery {
                 .map(|(height, normal)| GroundHit { height, normal }),
         };
         let mut consider = |face: &[[f32; 3]; 3]| {
-            if let Some((height, normal)) =
-                super::terrain::triangle_sample(face, wow).filter(|hit| valid(hit.0))
-            {
-                if best.is_none_or(|old| height > old.height) {
-                    best = Some(GroundHit { height, normal });
-                }
+            // A column bin supplies candidates. Only a face that can replace
+            // the current hit needs the source one-sided normal test.
+            let Some(height) = benilla_formats::triangle_z_at(face, wow[0], wow[1])
+                .filter(|&height| valid(height) && best.is_none_or(|old| height > old.height))
+            else {
+                return;
+            };
+            if let Some(normal) = super::terrain::down_facing_normal(face) {
+                best = Some(GroundHit { height, normal });
             }
         };
         let mut consider_stored = |i: usize| {

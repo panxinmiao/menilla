@@ -114,11 +114,16 @@ fn chunk_sample_at(chunk: &TerrainGeometry, wow: [f32; 3]) -> Option<(f32, Vec3)
 // WorldCollision::ray_body's source one-sided facing gate. The height and
 // normal are from one authored triangle, not a resampled heightfield gradient.
 pub(super) fn triangle_sample(tri: &[[f32; 3]; 3], wow: [f32; 3]) -> Option<(f32, Vec3)> {
+    let height = triangle_z_at(tri, wow[0], wow[1])?;
+    down_facing_normal(tri).map(|normal| (height, normal))
+}
+
+pub(super) fn down_facing_normal(tri: &[[f32; 3]; 3]) -> Option<Vec3> {
     let axis = |p: [f32; 3]| Vec3::new(-p[1], p[2], -p[0]);
     let [a, b, c] = tri.map(axis);
     let normal = (b - a).cross(c - a).normalize_or_zero();
     if normal.dot(Vec3::NEG_Y) > f32::from_bits(0xb727_c5ac) {
         return None;
     }
-    triangle_z_at(tri, wow[0], wow[1]).map(|height| (height, normal))
+    Some(normal)
 }
