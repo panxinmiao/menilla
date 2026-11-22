@@ -237,6 +237,30 @@ impl WorldView {
         })
     }
 
+    fn accepts_static_collision(&self, prepared: &PreparedStaticCollision) -> bool {
+        prepared.scene == self.scene_handle
+            && prepared.epoch == self.client_static_collision_revision
+            && self.rooms.shared_source_snapshot()
+                .is_some_and(|source| Arc::ptr_eq(&source, &prepared.source))
+    }
+
+    /// The source, rooms and static collision are one streamed publication.
+    pub(crate) fn publish_stream_rooms_and_collision(
+        &mut self,
+        rooms: crate::interior::PreparedRoomRebuild,
+        mut collision: PreparedStaticCollision,
+    ) -> bool {
+        if !self.rooms.accepts_rebuild(&rooms) || !self.accepts_static_collision(&collision) {
+            if let Some(overlay) = collision.overlay.take() {
+                self.retire_prepared_collision_overlay(overlay);
+            }
+            return false;
+        }
+        assert!(self.rooms.publish_rebuild(rooms));
+        assert!(self.publish_client_static_collision(collision));
+        true
+    }
+
     /// The new room source and physical queries become authoritative together.
     /// GO changes remain a separate overlay over this prepared static base.
     pub(crate) fn publish_client_static_collision(
@@ -244,10 +268,7 @@ impl WorldView {
         mut prepared: PreparedStaticCollision,
     ) -> bool {
         let overlay = prepared.overlay.take();
-        if prepared.scene != self.scene_handle
-            || prepared.epoch != self.client_static_collision_revision
-            || !Arc::ptr_eq(&self.rooms.source_snapshot(), &prepared.source)
-        {
+        if !self.accepts_static_collision(&prepared) {
             if let Some(overlay) = overlay {
                 self.retire_prepared_collision_overlay(overlay);
             }
@@ -258,10 +279,15 @@ impl WorldView {
             Some(stale) => (None, Some(stale)),
             None => (None, None),
         };
+        let mut cache = self.client_collision_parts.borrow_mut();
+        let (ground, positioned) = if overlay.is_none() && cache.dynamic.revision == self.collision_revision {
+            (cache.dynamic.ground.clone(), cache.dynamic.positioned_ground.clone())
+        } else {
+            (Arc::default(), Arc::default())
+        };
         self.collision_revision = self.collision_revision.wrapping_add(1);
         self.client_static_collision_revision =
             self.client_static_collision_revision.wrapping_add(1);
-        let mut cache = self.client_collision_parts.borrow_mut();
         cache.seat_epoch(self.client_static_collision_revision);
         cache.body = Some(prepared.body);
         cache.camera = Some(prepared.camera);
@@ -285,6 +311,17 @@ impl WorldView {
             cache.dynamic = overlay.dynamic;
             cache.prepared = Some(overlay.prepared.world);
             self.collision_ready_revision = Some(self.collision_revision);
+        } else {
+            // A moving GO may invalidate the worker's dynamic snapshot while
+            // the static work is still valid. Seat the latest ground overlay
+            // over the new terrain; the next body refresh rebuilds support IDs.
+            let base = cache.body.as_ref().unwrap();
+            let query = SourceGroundQuery::with_body_overlay(base.ground_query.clone(), &ground);
+            let query = SourceGroundQuery::with_positioned_body_overlay(
+                query,
+                positioned.iter().cloned(),
+            );
+            self.rooms.publish_prepared_ground_overlay(base.ground.clone(), ground, positioned, query);
         }
         drop(cache);
         if let Some(retired) = retired {

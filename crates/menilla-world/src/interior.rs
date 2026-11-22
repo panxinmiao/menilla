@@ -498,9 +498,8 @@ pub struct WorldRooms {
 /// Immutable source queries prepared away from the scene/window owner.
 pub(crate) struct PreparedRoomRebuild {
     raw: Arc<RegionEnvironment>,
-    body_hulls: Arc<BodyHullPublication>,
     prepared: PreparedEnvironment,
-    ground: Arc<SourceGroundQuery>,
+    ground: Option<(Arc<BodyHullPublication>, Arc<SourceGroundQuery>)>,
     lights: Vec<source_world_lights::PlacedPointLight>,
 }
 
@@ -521,12 +520,27 @@ impl PreparedRoomRebuild {
         raw: Arc<RegionEnvironment>,
         body_hulls: Arc<BodyHullPublication>,
     ) -> Result<Self> {
+        Self::prepare_inner(raw, Some(body_hulls))
+    }
+
+    /// During streaming, the sibling static collision worker owns the ground
+    /// rebuild. A moving deck's current hulls belong to the publication frame.
+    pub(crate) fn prepare_for_stream(raw: Arc<RegionEnvironment>) -> Result<Self> {
+        Self::prepare_inner(raw, None)
+    }
+
+    fn prepare_inner(
+        raw: Arc<RegionEnvironment>,
+        hulls: Option<Arc<BodyHullPublication>>,
+    ) -> Result<Self> {
         let prepared = PreparedEnvironment::new(raw.clone())?;
-        let ground = body_hulls.ground_query(raw.clone());
+        let ground = hulls.map(|hulls| {
+            let ground = hulls.ground_query(raw.clone());
+            (hulls, ground)
+        });
         let lights = source_world_lights::region_wmo_lights(&raw)?;
         Ok(Self {
             raw,
-            body_hulls,
             prepared,
             ground,
             lights,
@@ -934,12 +948,18 @@ impl WorldRooms {
     pub(crate) fn rebuild_inputs(&mut self) -> (Arc<RegionEnvironment>, Arc<BodyHullPublication>) {
         (self.source_snapshot(), self.body_hulls.clone())
     }
-    /// An intervening residency or physical-body change invalidates the whole
-    /// prepared query; liquid visit latches are inherited only at publication.
+    /// A source replacement invalidates prepared rooms. A captured physical
+    /// query also needs its exact hull publication. Streaming builds its
+    /// physical query in the static collision publication on this same turn.
+    pub(crate) fn accepts_rebuild(&self, fresh: &PreparedRoomRebuild) -> bool {
+        self.shared_raw
+            .as_ref()
+            .is_some_and(|source| Arc::ptr_eq(source, &fresh.raw))
+            && fresh.ground.as_ref().is_none_or(|(hulls, _)| Arc::ptr_eq(&self.body_hulls, hulls))
+    }
+
     pub(crate) fn publish_rebuild(&mut self, mut fresh: PreparedRoomRebuild) -> bool {
-        if !Arc::ptr_eq(&self.source_snapshot(), &fresh.raw)
-            || !Arc::ptr_eq(&self.body_hulls, &fresh.body_hulls)
-        {
+        if !self.accepts_rebuild(&fresh) {
             return false;
         }
         if let Some(old) = &self.prepared {
@@ -948,7 +968,9 @@ impl WorldRooms {
         for id in std::mem::take(&mut self.forgotten) {
             fresh.prepared.reset_liquid_visits(id);
         }
-        *self.ground.write() = Some(fresh.ground);
+        if let Some((_, ground)) = fresh.ground {
+            *self.ground.write() = Some(ground);
+        }
         self.prepared = Some(fresh.prepared);
         self.wmo_lights = fresh.lights;
         self.generation = self.generation.wrapping_add(1);

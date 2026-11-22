@@ -733,7 +733,7 @@ impl ClientWorldStream {
                 if self.cpu_busy.load(Ordering::Acquire) {
                     return Ok((false, "waiting_for_source_worker"));
                 }
-                let (source, hulls) = view.rooms.rebuild_inputs();
+                let source = view.rooms.source_snapshot();
                 let collision = view.client_static_collision_inputs(engine)?;
                 let paths = view.atmosphere.as_ref().map(|a| a.residency_sky_paths());
                 let liquid = view
@@ -762,7 +762,7 @@ impl ClientWorldStream {
                         let result = (|| {
                             ensure!(!cancel.load(Ordering::Relaxed), "stream demand canceled");
                             let rooms =
-                                interior::PreparedRoomRebuild::prepare(source.clone(), hulls)?;
+                                interior::PreparedRoomRebuild::prepare_for_stream(source.clone())?;
                             let mut chain = Chain::open(&data)?;
                             let collision = collision.prepare(&mut chain, source.clone())?;
                             #[cfg(feature = "ui")]
@@ -818,16 +818,10 @@ impl ClientWorldStream {
                 Ok((true, "environment_ready"))
             }
             2 => {
-                if !view
-                    .rooms
-                    .publish_rebuild(self.prepared.as_mut().unwrap().rooms.take().unwrap())
-                {
-                    self.prepared = None;
-                    self.phase = 0;
-                    return Ok((true, "environment_invalidated"));
-                }
-                if !view.publish_client_static_collision(
-                    self.prepared.as_mut().unwrap().collision.take().unwrap(),
+                let prepared = self.prepared.as_mut().unwrap();
+                if !view.publish_stream_rooms_and_collision(
+                    prepared.rooms.take().unwrap(),
+                    prepared.collision.take().unwrap(),
                 ) {
                     self.prepared = None;
                     self.phase = 0;

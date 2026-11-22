@@ -65,6 +65,32 @@ fn shared_ground_publications_keep_old_queries_and_reject_an_old_overlay_worker(
 }
 
 #[test]
+fn streamed_static_rooms_accept_source_while_a_deck_updates_ground() {
+    let mut rooms = WorldRooms::default();
+    let source = rooms.source_snapshot();
+    let fresh = PreparedRoomRebuild::prepare_for_stream(source.clone()).unwrap();
+    let old_query = Arc::new(SourceGroundQuery::new(source.clone()));
+    let deck = Arc::new(PreparedGroundPiece::new(&[floor(0.)]));
+    let pieces: Arc<[_]> = [(deck, Affine3A::from_translation(Vec3::Y * 5.))].into();
+    let live = SourceGroundQuery::with_positioned_body_overlay(
+        old_query,
+        pieces.iter().cloned(),
+    );
+    rooms.publish_prepared_ground_overlay(Arc::default(), Arc::default(), pieces, live.clone());
+
+    assert!(rooms.publish_rebuild(fresh));
+    assert!(Arc::ptr_eq(&rooms.ground_query().unwrap(), &live));
+    assert_eq!(
+        live.cast_down(Vec3::new(-0.25, 10., -0.25), 20.),
+        Some(5.)
+    );
+
+    let stale = PreparedRoomRebuild::prepare_for_stream(source).unwrap();
+    rooms.remove_tile("old.adt");
+    assert!(!rooms.publish_rebuild(stale));
+}
+
+#[test]
 fn worker_detach_keeps_empty_source_and_current_go_queries_without_publishing() {
     let source = Arc::new(RegionEnvironment::default());
     let base = Arc::new(vec![floor(0.)]);
