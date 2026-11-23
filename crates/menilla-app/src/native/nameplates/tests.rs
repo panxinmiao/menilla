@@ -205,7 +205,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     run(&mut client, "SetCVar('UnitNameNPC', '1')");
     client.render(&mut engine).unwrap();
     assert!(client.nameplates.shows_floating_name(ENEMY));
-    let glyphs = &client.nameplates.floating.pass.vertices;
+    let glyphs = client.nameplates.floating.vertices.as_slice();
     assert!(
         glyphs.len() >= 72,
         "the actual name and subtitle both produce glyphs"
@@ -245,16 +245,19 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     });
     step(&mut client, &mut engine);
     let marked = engine.renderer.readback_pixels().unwrap();
-    let marks = &client.nameplates.raid_marks.pass;
-    assert_eq!(marks.vertices.len(), 6);
-    assert_eq!(marks.vertices[0].uv, [0., 0.]);
-    assert!(marks.atlas.is_some(), "read the original raid-target BLP");
+    let marks = client.nameplates.raid_marks.vertices.as_slice();
+    assert_eq!(marks.len(), 6);
+    assert_eq!(marks[0].uv, [0., 0.]);
+    assert!(
+        client.nameplates.raid_marks.atlas.is_some(),
+        "read the original raid-target BLP"
+    );
     let pixel = |v: &menilla_assets::world_text::GlyphVertex| {
         let [x, y, _, w] = v.clip;
         ((x / w + 1.) * 256., (1. - y / w) * 192.)
     };
-    let (left, top) = pixel(&marks.vertices[0]);
-    let (right, bottom) = pixel(&marks.vertices[5]);
+    let (left, top) = pixel(&marks[0]);
+    let (right, bottom) = pixel(&marks[5]);
     let star_pixels = marked
         .chunks_exact(4)
         .zip(with_name.chunks_exact(4))
@@ -277,7 +280,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
 
     run(&mut client, "SetCVar('UnitNameNPC', '0')");
     client.render(&mut engine).unwrap();
-    let no_name = &client.nameplates.raid_marks.pass.vertices;
+    let no_name = client.nameplates.raid_marks.vertices.as_slice();
     assert_eq!(no_name.len(), 6);
     assert!(
         pixel(&no_name[5]).1 > bottom + 1.,
@@ -289,7 +292,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         entries: vec![(7, ENEMY), (1, 0x2044)],
     });
     step(&mut client, &mut engine);
-    let marks = &client.nameplates.raid_marks.pass.vertices;
+    let marks = client.nameplates.raid_marks.vertices.as_slice();
     assert_eq!(marks.len(), 6, "the unstreamed GUID does not draw a mark");
     assert_eq!(
         marks[0].uv,
@@ -390,7 +393,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         "the live V-key widget replaces the floating name"
     );
     assert!(
-        client.nameplates.raid_marks.pass.vertices.is_empty(),
+        client.nameplates.raid_marks.vertices.as_slice().is_empty(),
         "the active plate owns the icon"
     );
     assert!(client
@@ -433,7 +436,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     assert_eq!(visible_bar(&client), None);
     assert!(client.nameplates.shows_floating_name(ENEMY));
     assert_eq!(
-        client.nameplates.raid_marks.pass.vertices.len(),
+        client.nameplates.raid_marks.vertices.as_slice().len(),
         6,
         "V toggles the world marker back on"
     );
@@ -445,5 +448,5 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
     step(&mut client, &mut engine);
     assert_eq!(visible_bar(&client), None);
     assert!(!client.nameplates.shows_floating_name(ENEMY));
-    assert!(client.nameplates.raid_marks.pass.vertices.is_empty());
+    assert!(client.nameplates.raid_marks.vertices.as_slice().is_empty());
 }

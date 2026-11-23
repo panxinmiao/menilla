@@ -126,12 +126,12 @@ impl Fixture {
             self.engine.scene_manager.active_scene_mut().unwrap(),
             &self.engine.assets,
         );
-        let camera_world = self.camera_world;
+        let prepared = order.publish_for_composition(self.camera_world);
         self.engine
             .compose_frame()
             .unwrap()
-            .with_transparent_companions(order.depth_companions())
-            .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
+            .with_transparent_companions(prepared.depth_companions())
+            .with_transparent_order_provider(move |view| order.resolve_prepared(prepared, view))
             .render();
         self.center_pixel()
     }
@@ -619,7 +619,7 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         "hidden duplicate: {hidden:?}"
     );
     assert_eq!(world.last_order(), &[(fixture.blue, false)]);
-    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    let rows = world.catalog.rows_by_node.get(&fixture.red).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.spilled());
     assert!(rows.iter().all(|&row| !world.leaf_visibility[row]));
@@ -636,7 +636,7 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         fixture.engine.scene_manager.active_scene_mut().unwrap(),
         &fixture.engine.assets,
     );
-    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    let rows = world.catalog.rows_by_node.get(&fixture.red).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.iter().all(|&row| world.leaf_visibility[row]));
     assert!(fixture
@@ -650,7 +650,7 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         world.last_order(),
         &[(fixture.blue, false), (fixture.red, false)]
     );
-    let rows = world.catalog_rows.get(&fixture.red).unwrap();
+    let rows = world.catalog.rows_by_node.get(&fixture.red).unwrap();
     assert_eq!(rows.len(), 1);
     assert!(!rows.spilled());
 

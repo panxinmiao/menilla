@@ -27,7 +27,7 @@ use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
 use menilla_assets::{
-    effects::WowEffectPass,
+    effects::{FxPaint, WowEffectPass},
     environment::{
         atmosphere_assets::{EnvironmentAssets, load_environment_assets},
         liquid_assets::load_liquid_assets,
@@ -175,7 +175,7 @@ pub type GammaGround = Rc<Cell<Option<TextureNodeId>>>;
 pub(crate) struct PreparedAtmosphereFrame<'a> {
     atmosphere: &'a mut Atmosphere,
     engine: &'a mut Engine,
-    camera_world: Affine3A,
+    source_order: crate::runtime::source_order::PreparedSourceOrder,
 }
 
 impl<'a> PreparedAtmosphereFrame<'a> {
@@ -184,12 +184,12 @@ impl<'a> PreparedAtmosphereFrame<'a> {
         effects: &'a mut EffectsRuntime,
         retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
-        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+        world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
         self.atmosphere.compose_prepared(
             effects,
             self.engine,
-            self.camera_world,
+            self.source_order,
             retained,
             cohort,
             world_labels,
@@ -1011,10 +1011,11 @@ impl Atmosphere {
         scene.flush_render_state();
         let camera_world = scene.world_transform(scene.active_camera?)?;
         self.source_order.prepare_scene(scene, &engine.assets);
+        let source_order = self.source_order.publish_for_composition(camera_world);
         Some(PreparedAtmosphereFrame {
             atmosphere: self,
             engine,
-            camera_world,
+            source_order,
         })
     }
 
@@ -1022,15 +1023,17 @@ impl Atmosphere {
         &'a mut self,
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
-        camera_world: Affine3A,
+        order_frame: crate::runtime::source_order::PreparedSourceOrder,
         retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
-        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+        world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
         let source_order = &mut self.source_order;
         let gamma = Rc::new(Cell::new(None));
         let output = gamma.clone();
         let (far, near) = effects.passes();
+        let far_paint = far.capture_paint();
+        let near_paint = near.capture_paint();
         let precipitation = &mut self.precipitation;
         let shadows = self.blob_shadows.pass_mut();
         let footprints = self.footprints.pass_mut();
@@ -1045,9 +1048,9 @@ impl Atmosphere {
         let assets = engine.assets.clone();
         let composer = engine
             .compose_frame()?
-            .with_transparent_companions(source_order.depth_companions())
+            .with_transparent_companions(order_frame.depth_companions())
             .with_transparent_order_provider(move |view| {
-                source_order.visible_order(view, camera_world)
+                source_order.resolve_prepared(order_frame, view)
             })
             .add_custom_pass(
                 HookStage::AfterTransparentDepth(-57_000),
@@ -1056,7 +1059,7 @@ impl Atmosphere {
                         return bb;
                     };
                     let (color, depth) = far
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
+                        .wire_published_gamma_hdr(far_paint, graph, color, bb.scene_depth)
                         .expect("source far FX graph");
                     GraphBlackboard {
                         scene_color: Some(color),
@@ -1069,7 +1072,7 @@ impl Atmosphere {
                 wire_complete_world(
                     graph,
                     bb,
-                    Some(near),
+                    Some((near, near_paint)),
                     precipitation,
                     drift,
                     glare,
@@ -1260,7 +1263,7 @@ impl Atmosphere {
 fn wire_complete_world<'a>(
     graph: &mut RenderGraph<'a>,
     bb: GraphBlackboard,
-    near: Option<&'a mut WowEffectPass>,
+    near: Option<(&'a mut WowEffectPass, FxPaint)>,
     precipitation: &'a mut Precipitation,
     drift: &'a mut UnderwaterDrift,
     glare: &'a mut WowEffectPass,
@@ -1268,15 +1271,15 @@ fn wire_complete_world<'a>(
     frame: FfxFrame,
     decode: &'a TemplateFullscreenPass,
     output: Option<GammaGround>,
-    world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+    world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
 ) -> GraphBlackboard {
     let Some(mut color) = bb.scene_color else {
         return bb;
     };
     let mut depth = bb.scene_depth;
-    if let Some(near) = near {
+    if let Some((near, paint)) = near {
         (color, depth) = near
-            .wire_gamma_hdr_with_depth(graph, color, depth)
+            .wire_published_gamma_hdr(paint, graph, color, depth)
             .expect("source near FX graph");
     }
     for (pass, label) in [

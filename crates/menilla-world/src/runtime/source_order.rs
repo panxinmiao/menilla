@@ -1,7 +1,7 @@
 //! M2 batch order (`0x70ae10`) for actual Myth scene draws. Native particles
 //! and ribbons keep their existing far/near passes; this is not cross-kind FX
 //! interleaving. Each view computes its own distances without changing clocks.
-use super::source_zfill::DepthPrimes;
+use super::source_zfill::{DepthPrimes, PublishedDepthCompanions};
 use benilla_formats::{BatchOrder, TransparentElement, transparent_cmp};
 use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
@@ -14,6 +14,7 @@ use myth::{
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use smallvec::SmallVec;
+use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
 
@@ -56,15 +57,37 @@ pub struct SourceOrder {
     primes: DepthPrimes,
     last: Vec<(NodeHandle, bool)>,
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
-    catalog: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
-    catalog_rows: HashMap<NodeHandle, SmallVec<[usize; 1]>>,
+    catalog: Arc<OrderCatalog>,
     leaf_visibility_cursor: Option<NodeVisibilityCursor>,
     leaf_visibility: Vec<bool>,
-    parents: HashMap<NodeHandle, Option<NodeHandle>>,
-    no_fill_roots: HashSet<NodeHandle>,
     phase_times: [Duration; 5],
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     collect_diagnostics: SourceOrderCollectDiagnostics,
+}
+
+#[derive(Default)]
+struct OrderCatalog {
+    batches: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
+    rows_by_node: HashMap<NodeHandle, SmallVec<[usize; 1]>>,
+    depth_candidates: Vec<(usize, NodeHandle)>,
+    parents: HashMap<NodeHandle, Option<NodeHandle>>,
+    no_fill_roots: HashSet<NodeHandle>,
+}
+
+/// Sort metadata and depth-companion requests for a prepared world view.
+/// The main window still reads transforms from the matching borrowed scene
+/// once its draw preparation has determined which leaves it needs to sort.
+pub(crate) struct PreparedSourceOrder {
+    scene_id: u32,
+    camera_world: Affine3A,
+    catalog: Arc<OrderCatalog>,
+    companions: Arc<PublishedDepthCompanions>,
+}
+
+impl PreparedSourceOrder {
+    pub(crate) fn depth_companions(&self) -> &[TransparentCompanion] {
+        self.companions.draws()
+    }
 }
 #[derive(Clone, Copy)]
 struct RootFacts {
@@ -220,10 +243,15 @@ impl SourceOrder {
                 self.collect_diagnostics.behaviors_scanned = revision.4;
             }
             self.leaf_visibility_cursor = None;
-            self.catalog.clear();
-            self.catalog_rows.clear();
-            self.parents.clear();
-            self.no_fill_roots.clear();
+            if Arc::get_mut(&mut self.catalog).is_none() {
+                self.catalog = Arc::default();
+            }
+            let catalog = Arc::get_mut(&mut self.catalog).unwrap();
+            catalog.batches.clear();
+            catalog.rows_by_node.clear();
+            catalog.depth_candidates.clear();
+            catalog.parents.clear();
+            catalog.no_fill_roots.clear();
             for source in scene
                 .behavior_instances()
                 .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
@@ -236,22 +264,26 @@ impl SourceOrder {
                 let root = source.root();
                 let no_fill = self.no_depth_fill || source.no_depth_fill();
                 if no_fill {
-                    self.no_fill_roots.insert(root);
+                    catalog.no_fill_roots.insert(root);
                 }
                 let parent = source.parent_key();
                 // Hidden/opaque parents retain membership and duplicate roots
                 // retain the original behavior order's last-binding-wins rule.
                 if !source.batches().is_empty() {
-                    self.parents.insert(root, parent);
+                    catalog.parents.insert(root, parent);
                 }
                 for mut batch in source.batches().iter().copied() {
                     batch.primes_depth &= !no_fill;
-                    let ordinal = self.catalog.len();
-                    self.catalog_rows
+                    let ordinal = catalog.batches.len();
+                    if batch.primes_depth {
+                        catalog.depth_candidates.push((ordinal, batch.node));
+                    }
+                    catalog
+                        .rows_by_node
                         .entry(batch.node)
                         .or_default()
                         .push(ordinal);
-                    self.catalog.push((root, parent, batch));
+                    catalog.batches.push((root, parent, batch));
                 }
             }
             // Keep the pre-scan revision: a concurrent change in another scene
@@ -276,16 +308,17 @@ impl SourceOrder {
                 .min(u64::MAX as u128)
                 as u64;
         }
-        // Only current eligible leaves contribute view-local depth draws.
+        // The catalog already excludes author-disabled fill. Walk those compact
+        // rows and leave current leaf, asset and alpha checks to DepthPrimes.
         record_phase(&mut probe, &mut self.phase_times[0]);
-        self.primes.sync(
+        let visible = &self.leaf_visibility;
+        self.primes.sync_nodes(
             scene,
             assets,
             self.catalog
+                .depth_candidates
                 .iter()
-                .zip(&self.leaf_visibility)
-                .filter_map(|((_, _, batch), visible)| visible.then_some(*batch)),
-            !self.no_depth_fill,
+                .filter_map(|&(ordinal, node)| visible[ordinal].then_some(node)),
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
         // Flush late billboard/attachment transforms without advancing clocks.
@@ -317,11 +350,12 @@ impl SourceOrder {
                     .as_ref()
                     .is_some_and(|changes| changes.full_scan_needed);
                 self.collect_diagnostics.visibility_full_scan = true;
-                self.collect_diagnostics.visibility_rows_scanned = self.catalog.len();
+                self.collect_diagnostics.visibility_rows_scanned = self.catalog.batches.len();
             }
             self.leaf_visibility.clear();
             self.leaf_visibility.extend(
                 self.catalog
+                    .batches
                     .iter()
                     .map(|(_, _, batch)| scene.node(batch.node).is_some_and(|node| node.visible)),
             );
@@ -331,7 +365,7 @@ impl SourceOrder {
                 {
                     self.collect_diagnostics.visibility_events_scanned += 1;
                 }
-                if let Some(rows) = self.catalog_rows.get(&node) {
+                if let Some(rows) = self.catalog.rows_by_node.get(&node) {
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     {
                         self.collect_diagnostics.visibility_rows_updated += rows.len();
@@ -345,6 +379,35 @@ impl SourceOrder {
         }
         // Keep the pre-flush frontier for any subsequent render-state edits.
         self.leaf_visibility_cursor = Some(cursor);
+    }
+
+    pub(crate) fn publish_for_composition(&self, camera_world: Affine3A) -> PreparedSourceOrder {
+        PreparedSourceOrder {
+            scene_id: self.catalog_revision.expect("prepared source order").0,
+            camera_world,
+            catalog: Arc::clone(&self.catalog),
+            companions: Arc::clone(self.primes.publication()),
+        }
+    }
+
+    pub(crate) fn resolve_prepared(
+        &mut self,
+        frame: PreparedSourceOrder,
+        view: TransparentOrderView<'_>,
+    ) -> TransparentOrderCohort {
+        assert_eq!(
+            frame.scene_id,
+            view.scene.id(),
+            "prepared source order belongs to another scene"
+        );
+        let probe = profile_order().then(Instant::now);
+        let keys = frame.catalog.visible_keys(
+            view.scene,
+            frame.camera_world,
+            &frame.companions,
+            view.draws,
+        );
+        self.finish_order(frame.scene_id, keys, probe)
     }
 
     /// Capture owned per-view order inputs. Call `prepare_scene` before
@@ -370,7 +433,13 @@ impl SourceOrder {
         );
         Ok(FrozenSourceOrder {
             frame_id: frame.id(),
-            keys: self.capture_keys(scene, camera_world, |_| Some(0.), 0..self.catalog.len()),
+            keys: self.catalog.capture_keys(
+                scene,
+                camera_world,
+                self.primes.publication(),
+                |_| Some(0.),
+                0..self.catalog.batches.len(),
+            ),
             companions: self.depth_companions().to_vec(),
         })
     }
@@ -383,24 +452,13 @@ impl SourceOrder {
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         let probe = profile_order().then(Instant::now);
-        let accepted = accepted_bands(view.draws);
-        let mut rows = Vec::new();
-        for draw in accepted.keys() {
-            if let Some(ordinals) = self.catalog_rows.get(&draw.node) {
-                rows.extend_from_slice(ordinals);
-            }
-        }
-        // A source and its prime can both select the same row. Distinct rows
-        // sharing a leaf/root keep their original ordinal and stable tie order.
-        rows.sort_unstable();
-        rows.dedup();
-        self.order_keys(
+        let keys = self.catalog.visible_keys(
             view.scene,
             camera_world,
-            |draw| accepted.get(&draw).copied(),
-            probe,
-            &rows,
-        )
+            self.primes.publication(),
+            view.draws,
+        );
+        self.finish_order(view.scene.id(), keys, probe)
     }
 
     /// Eager compatibility path; production views resolve after physical acceptance.
@@ -412,10 +470,11 @@ impl SourceOrder {
         camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         self.prepare_scene(scene, assets);
-        let rows: Vec<_> = (0..self.catalog.len()).collect();
-        self.order_keys(
+        let probe = profile_order().then(Instant::now);
+        let keys = self.catalog.capture_keys(
             scene,
             camera_world,
+            self.primes.publication(),
             |draw| {
                 let material = assets.materials.get(draw.material)?;
                 matches!(
@@ -429,34 +488,61 @@ impl SourceOrder {
                         .unwrap_or(0.)
                 })
             },
-            profile_order().then(Instant::now),
-            &rows,
-        )
+            0..self.catalog.batches.len(),
+        );
+        self.finish_order(scene.id(), keys, probe)
     }
 
-    fn order_keys(
+    fn finish_order(
         &mut self,
-        scene: &Scene,
-        camera_world: Affine3A,
-        band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
+        scene_id: u32,
+        mut keys: Vec<Key>,
         mut probe: Option<Instant>,
-        rows: &[usize],
     ) -> TransparentOrderCohort {
-        let mut keys = self.capture_keys(scene, camera_world, band_for, rows.iter().copied());
         record_phase(&mut probe, &mut self.phase_times[3]);
         sort_keys(&mut keys);
         self.last = keys.iter().map(|k| (k.draw.node, k.fill_copy)).collect();
         let cohort =
-            TransparentOrderCohort::new(scene.id(), keys.into_iter().map(Key::entry).collect())
+            TransparentOrderCohort::new(scene_id, keys.into_iter().map(Key::entry).collect())
                 .expect("finite source view and distinct M2 mesh leaves");
         record_phase(&mut probe, &mut self.phase_times[4]);
         cohort
+    }
+}
+
+impl OrderCatalog {
+    fn visible_keys(
+        &self,
+        scene: &Scene,
+        camera_world: Affine3A,
+        companions: &PublishedDepthCompanions,
+        draws: &[TransparentOrderDraw],
+    ) -> Vec<Key> {
+        let accepted = accepted_bands(draws);
+        let mut rows = Vec::new();
+        for draw in accepted.keys() {
+            if let Some(ordinals) = self.rows_by_node.get(&draw.node) {
+                rows.extend_from_slice(ordinals);
+            }
+        }
+        // A source and its prime can both select the same row. Distinct rows
+        // sharing a leaf/root keep their original ordinal and stable tie order.
+        rows.sort_unstable();
+        rows.dedup();
+        self.capture_keys(
+            scene,
+            camera_world,
+            companions,
+            |draw| accepted.get(&draw).copied(),
+            rows,
+        )
     }
 
     fn capture_keys(
         &self,
         scene: &Scene,
         camera_world: Affine3A,
+        companions: &PublishedDepthCompanions,
         mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
         rows: impl IntoIterator<Item = usize>,
     ) -> Vec<Key> {
@@ -471,7 +557,7 @@ impl SourceOrder {
         // give the same root different parents, so both are part of the key.
         let mut roots = HashMap::default();
         for row in rows {
-            let (root, parent, batch) = self.catalog[row];
+            let (root, parent, batch) = self.batches[row];
             let Some(mesh) = scene.mesh(batch.node).filter(|mesh| {
                 mesh.visible && scene.node(batch.node).is_some_and(|node| node.visible)
             }) else {
@@ -481,7 +567,7 @@ impl SourceOrder {
             // complete ties. Both passes share the live source geometry.
             let draws = [
                 (Some(mesh.material), false),
-                (self.primes.material(batch.node), true),
+                (companions.material(batch.node), true),
             ]
             .map(|(material, fill_copy)| {
                 let identity = TransparentDrawIdentity {

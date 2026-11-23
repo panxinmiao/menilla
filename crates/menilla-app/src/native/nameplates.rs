@@ -3,11 +3,15 @@
 use crate::client::NativeSession;
 use anyhow::Result;
 use benilla_ui::script::{PLATE_BIT_ENEMY, PLATE_BIT_FRIEND};
-use menilla_assets::source_attachments::{Endpoint, SourceEndpoints};
+use menilla_assets::{
+    source_attachments::{Endpoint, SourceEndpoints},
+    world_text::{WorldText, WorldTextDraw, WorldTextPaint},
+};
 use menilla_world::{ui::UiHost, WorldView};
 use myth::{
     assets::SceneHandle,
     prelude::{Engine, NodeHandle, Vec3},
+    renderer::Renderer,
     scene::Frustum,
 };
 use std::collections::BTreeMap;
@@ -31,6 +35,7 @@ pub(super) struct Nameplates {
     floating: floating::FloatingNames,
     flash: floating::CombatFlash,
     raid_marks: raid_marks::RaidMarks,
+    text_renderer: [WorldText; 2],
     bubbles: bubbles::Bubbles,
 }
 
@@ -55,6 +60,9 @@ impl Nameplates {
         time: f64,
         flash: Option<(u64, f32)>,
     ) -> Result<()> {
+        for renderer in &mut self.text_renderer {
+            renderer.release_paint();
+        }
         self.bubbles.sync(engine, world, session, covered, time);
         self.floating.prepare(
             engine,
@@ -86,11 +94,27 @@ impl Nameplates {
         self.floating.shows(guid)
     }
 
-    pub(super) fn world_labels(
+    pub(super) fn capture_world_labels(&self) -> [Option<WorldTextPaint>; 2] {
+        [
+            self.floating.vertices.stock_paint(),
+            self.raid_marks
+                .atlas
+                .as_ref()
+                .and_then(|atlas| self.raid_marks.vertices.raid_paint(atlas)),
+        ]
+    }
+
+    pub(super) fn bind_world_labels(
         &mut self,
-    ) -> [Option<&mut menilla_assets::world_text::WorldText>; 2] {
-        [&mut self.floating.pass, &mut self.raid_marks.pass]
-            .map(|pass| (!pass.vertices.is_empty()).then_some(pass))
+        [names, marks]: [Option<WorldTextPaint>; 2],
+        renderer: &Renderer,
+        stock_font: Option<wgpu::Texture>,
+    ) -> [Option<WorldTextDraw<'_>>; 2] {
+        let [name_renderer, mark_renderer] = &mut self.text_renderer;
+        [
+            names.and_then(|paint| name_renderer.bind(paint, renderer, stock_font)),
+            marks.and_then(|paint| mark_renderer.bind(paint, renderer, None)),
+        ]
     }
 
     /// The plate's SceneDrawn predicate observes the last successful main

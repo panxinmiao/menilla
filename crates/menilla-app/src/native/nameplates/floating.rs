@@ -8,7 +8,7 @@ use benilla_ui::script::{JustifyH, JustifyV, Outline, RankTitle, UiScript};
 use menilla_assets::{
     source_attachments::SourceEndpoints,
     ui::source_text::{layout_text_quads, FontSpec, Justify, Rect, TextSeat, UiFontAtlas},
-    world_text::{GlyphVertex, WorldText},
+    world_text::{GlyphVertex, WorldTextVertices},
 };
 use menilla_world::WorldView;
 use myth::{assets::SceneHandle, prelude::*, scene::Frustum};
@@ -24,7 +24,7 @@ const PREFIXES: [(u32, &str); 3] = [
 
 #[derive(Default)]
 pub(super) struct FloatingNames {
-    pub(super) pass: WorldText,
+    pub(super) vertices: WorldTextVertices,
     labels: BTreeMap<(u64, u64), Label>,
     presented: BTreeSet<u64>,
     font: Option<(u64, u64, u32)>,
@@ -203,7 +203,7 @@ impl FloatingNames {
         &mut self,
         engine: &Engine,
         world: Option<&WorldView>,
-        session: &mut NativeSession,
+        session: &NativeSession,
         endpoints: &mut BTreeMap<String, SourceEndpoints>,
         covered: bool,
         self_faded: bool,
@@ -211,7 +211,7 @@ impl FloatingNames {
         flash: Option<(u64, f32)>,
         bubble_is_live: impl Fn(u64) -> bool,
     ) -> Result<()> {
-        self.pass.vertices.clear();
+        let vertices = self.vertices.begin_frame();
         self.presented.clear();
         let dt = self
             .time
@@ -288,7 +288,7 @@ impl FloatingNames {
                     for i in [0, 2, 1, 0, 3, 2] {
                         let offset = glyph.offsets[i] * scale;
                         let position = anchor + right * offset.x + up * offset.y;
-                        self.pass.vertices.push(GlyphVertex {
+                        vertices.push(GlyphVertex {
                             clip: (transform * position.extend(1.)).to_array(),
                             uv: glyph.uv[i],
                             color,
@@ -302,12 +302,6 @@ impl FloatingNames {
             },
         )?;
         self.labels.retain(|key, _| seen.contains(key));
-        if !self.pass.vertices.is_empty() {
-            self.pass.atlas = session
-                .world_ui
-                .as_mut()
-                .and_then(|ui| ui.world_font_texture(engine));
-        }
         Ok(())
     }
 

@@ -5,18 +5,18 @@ use crate::client::NativeSession;
 use anyhow::Result;
 use menilla_assets::{
     source_attachments::SourceEndpoints,
-    world_text::{GlyphVertex, WorldText},
+    world_text::{GlyphVertex, RaidMarkAtlas, WorldTextVertices},
 };
 use menilla_world::WorldView;
 use myth::prelude::*;
-use std::collections::BTreeMap;
-use wgpu::util::DeviceExt;
+use std::{collections::BTreeMap, sync::Arc};
 
 const ATLAS: &str = r"Interface\TargetingFrame\UI-RaidTargetingIcons.blp";
 
 #[derive(Default)]
 pub(super) struct RaidMarks {
-    pub(super) pass: WorldText,
+    pub(super) vertices: WorldTextVertices,
+    pub(super) atlas: Option<Arc<RaidMarkAtlas>>,
     atlas_missing: bool,
 }
 
@@ -30,7 +30,7 @@ impl RaidMarks {
         names: &floating::FloatingNames,
         covered: bool,
     ) -> Result<()> {
-        self.pass.vertices.clear();
+        let vertices = self.vertices.begin_frame();
         let board = session.raid_mark_board();
         if self.atlas_missing || board == [0; 8] || covered {
             return Ok(());
@@ -87,61 +87,34 @@ impl RaidMarks {
             let v = (slot >> 2) as f32 * 0.25;
             let uv = [[u, v], [u + 0.25, v], [u + 0.25, v + 0.25], [u, v + 0.25]];
             for i in [0, 1, 3, 3, 1, 2] {
-                self.pass.vertices.push(GlyphVertex {
+                vertices.push(GlyphVertex {
                     clip: (transform * positions[i].extend(1.)).to_array(),
                     uv: uv[i],
                     color: [1.; 4],
                 });
             }
         }
-        if self.pass.vertices.is_empty() || self.pass.atlas.is_some() {
+        if vertices.is_empty() || self.atlas.is_some() {
             return Ok(());
         }
-        let (Some(device), Some(queue)) = (engine.renderer.device(), engine.renderer.queue())
-        else {
-            return Ok(());
-        };
-        match load_atlas(device, queue, &session.chain()) {
-            Ok(atlas) => self.pass.atlas = Some(atlas),
+        match load_atlas(&session.chain()) {
+            Ok(atlas) => self.atlas = Some(Arc::new(atlas)),
             Err(error) => {
                 log::warn!("raid marker atlas {ATLAS}: {error:#}");
                 self.atlas_missing = true;
-                self.pass.vertices.clear();
+                vertices.clear();
             }
         }
         Ok(())
     }
 }
 
-fn load_atlas(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    chain: &benilla_formats::Chain,
-) -> Result<wgpu::Texture> {
+fn load_atlas(chain: &benilla_formats::Chain) -> Result<RaidMarkAtlas> {
     let decoded = benilla_blp::decode(&chain.read(ATLAS)?)?;
-    let rgba: Vec<u8> = decoded
-        .mips
-        .iter()
-        .flat_map(|mip| mip.rgba.iter().copied())
-        .collect();
-    Ok(device.create_texture_with_data(
-        queue,
-        &wgpu::TextureDescriptor {
-            label: Some("Source raid-target atlas"),
-            size: wgpu::Extent3d {
-                width: decoded.width,
-                height: decoded.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: decoded.mips.len() as u32,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            // Raw gamma bytes blend in the same pre-FFX world pass as names.
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        },
-        wgpu::util::TextureDataOrder::LayerMajor,
-        &rgba,
-    ))
+    Ok(RaidMarkAtlas {
+        width: decoded.width,
+        height: decoded.height,
+        levels: decoded.mips.len() as u32,
+        rgba: decoded.mips.into_iter().flat_map(|mip| mip.rgba).collect(),
+    })
 }

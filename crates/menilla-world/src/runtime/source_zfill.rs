@@ -103,10 +103,25 @@ struct AlphaEpisode {
     seen: bool,
 }
 #[derive(Default)]
-pub struct DepthPrimes {
-    materials: HashMap<MaterialHandle, PrimeMaterial>,
+pub(super) struct PublishedDepthCompanions {
     by_source: HashMap<NodeHandle, MaterialHandle>,
     draws: Vec<TransparentCompanion>,
+}
+
+impl PublishedDepthCompanions {
+    pub(super) fn material(&self, source: NodeHandle) -> Option<MaterialHandle> {
+        self.by_source.get(&source).copied()
+    }
+
+    pub(super) fn draws(&self) -> &[TransparentCompanion] {
+        &self.draws
+    }
+}
+
+#[derive(Default)]
+pub struct DepthPrimes {
+    materials: HashMap<MaterialHandle, PrimeMaterial>,
+    companions: Arc<PublishedDepthCompanions>,
     alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
     assets: Option<AssetServer>,
     asset_epoch: u64,
@@ -121,30 +136,45 @@ impl DepthPrimes {
         batches: impl IntoIterator<Item = menilla_assets::source_order_metadata::Batch>,
         depth_fill: bool,
     ) {
+        self.sync_nodes(
+            scene,
+            assets,
+            batches
+                .into_iter()
+                .filter_map(|batch| (depth_fill && batch.primes_depth).then_some(batch.node)),
+        );
+    }
+
+    /// The source catalog has already checked the authored fill predicate.
+    pub(super) fn sync_nodes(
+        &mut self,
+        scene: &Scene,
+        assets: &AssetServer,
+        nodes: impl IntoIterator<Item = NodeHandle>,
+    ) {
         self.assets.get_or_insert_with(|| assets.clone());
-        self.draws.clear();
-        self.by_source.clear();
         self.prune_materials(assets);
+        if Arc::get_mut(&mut self.companions).is_none() {
+            self.companions = Arc::default();
+        }
+        let companions = Arc::get_mut(&mut self.companions).unwrap();
+        companions.draws.clear();
+        companions.by_source.clear();
         for episode in self.alpha_episodes.values_mut() {
             episode.seen = false;
         }
         let mut active = HashSet::default();
-        let mut candidates = batches.into_iter().filter_map(|batch| {
-            // The authored fill predicate is immutable; reject it before
-            // opening the current material. Eligibility is independent of the view frustum.
-            if !depth_fill || !batch.primes_depth {
-                return None;
-            }
+        let mut candidates = nodes.into_iter().filter_map(|node| {
             // Same live-leaf predicate as render extraction, before opening
             // material state.
-            if !scene.node(batch.node)?.visible {
+            if !scene.node(node)?.visible {
                 return None;
             }
-            let mesh = scene.mesh(batch.node)?;
+            let mesh = scene.mesh(node)?;
             if !mesh.visible {
                 return None;
             }
-            Some((batch.node, mesh.material))
+            Some((node, mesh.material))
         });
         let mut chunk = Vec::with_capacity(ASSET_READ_BATCH_WIDTH);
         let mut deferred = Vec::new();
@@ -254,8 +284,8 @@ impl DepthPrimes {
                     }));
                 entry.source = Arc::downgrade(&source);
             }
-            self.by_source.insert(node, entry.handle);
-            self.draws.push(TransparentCompanion {
+            companions.by_source.insert(node, entry.handle);
+            companions.draws.push(TransparentCompanion {
                 source: node,
                 material: entry.handle,
             });
@@ -280,12 +310,16 @@ impl DepthPrimes {
         self.asset_epoch = epoch;
     }
 
+    pub(super) fn publication(&self) -> &Arc<PublishedDepthCompanions> {
+        &self.companions
+    }
+
     pub fn material(&self, source: NodeHandle) -> Option<MaterialHandle> {
-        self.by_source.get(&source).copied()
+        self.companions.material(source)
     }
 
     pub fn draws(&self) -> &[TransparentCompanion] {
-        &self.draws
+        self.companions.draws()
     }
 }
 

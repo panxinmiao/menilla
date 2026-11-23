@@ -10,7 +10,7 @@
 //! Scene depth is copied into a private depth attachment, preserving the scene's reverse Z
 //! and allowing opaque effect pieces to occlude their own subsequent transparent pieces.
 
-use std::{collections::HashMap, ops::Range};
+use std::{borrow::Borrow, collections::HashMap, ops::Range, sync::Arc};
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod depth_chain_tests;
@@ -66,7 +66,7 @@ impl FxTexture {
 #[cfg(any(target_arch = "wasm32", test))]
 #[cfg_attr(all(test, not(target_arch = "wasm32")), allow(dead_code))]
 fn texture_upload_end(
-    textures: &[FxTexture],
+    textures: &[Arc<FxTexture>],
     submitted: usize,
     byte_budget: usize,
     count_budget: usize,
@@ -286,16 +286,28 @@ struct GpuState {
     output_group: Option<wgpu::BindGroup>,
 }
 
-pub struct WowEffectPass {
-    textures: Vec<FxTexture>,
-    gpu: Option<GpuState>,
+#[derive(Default)]
+struct FxGeometry {
     vertices: Vec<GpuVertex>,
     draw_rows: Vec<[[f32; 4]; 16]>,
-    view_from_world: [[f32; 4]; 4],
-    light: [[f32; 4]; 21],
     indices: Vec<u32>,
     draws: Vec<Draw>,
+}
+
+/// Packed effect draw data for one view. Texture IDs refer to this stream's
+/// append-only catalogue. GPU resources and upload progress stay with the consumer.
+#[derive(Clone)]
+pub struct FxPaint {
+    textures: Arc<Vec<Arc<FxTexture>>>,
+    geometry: Arc<FxGeometry>,
+    view_from_world: [[f32; 4]; 4],
+    light: [[f32; 4]; 21],
     view_projection: [[f32; 4]; 4],
+}
+
+pub struct WowEffectPass {
+    paint: FxPaint,
+    gpu: Option<GpuState>,
     uploaded_textures: usize,
     frames_submitted: u64,
     rejected_batches: u64,
@@ -305,24 +317,24 @@ pub struct WowEffectPass {
 
 impl WowEffectPass {
     pub fn textures_ready(&self) -> bool {
-        self.uploaded_textures == self.textures.len()
+        self.uploaded_textures == self.paint.textures.len()
     }
 
     pub fn extend_textures(&mut self, textures: impl IntoIterator<Item = FxTexture>) {
-        self.textures.extend(textures);
+        Arc::make_mut(&mut self.paint.textures).extend(textures.into_iter().map(Arc::new));
     }
 
     pub fn new(textures: Vec<FxTexture>) -> Self {
+        let identity = myth::prelude::Mat4::IDENTITY.to_cols_array_2d();
         Self {
-            textures,
+            paint: FxPaint {
+                textures: Arc::new(textures.into_iter().map(Arc::new).collect()),
+                geometry: Arc::default(),
+                view_from_world: identity,
+                light: [[0.; 4]; 21],
+                view_projection: identity,
+            },
             gpu: None,
-            vertices: Vec::new(),
-            draw_rows: Vec::new(),
-            view_from_world: myth::prelude::Mat4::IDENTITY.to_cols_array_2d(),
-            light: [[0.; 4]; 21],
-            indices: Vec::new(),
-            draws: Vec::new(),
-            view_projection: myth::prelude::Mat4::IDENTITY.to_cols_array_2d(),
             uploaded_textures: 0,
             frames_submitted: 0,
             rejected_batches: 0,
@@ -346,20 +358,27 @@ impl WowEffectPass {
         target: myth::prelude::Vec3,
         up: myth::prelude::Vec3,
     ) {
-        self.light = light.map_or([[0.; 4]; 21], |f| f.rows);
-        self.view_from_world = myth::prelude::Mat4::look_at_rh(eye, target, up).to_cols_array_2d();
+        self.paint.light = light.map_or([[0.; 4]; 21], |f| f.rows);
+        self.paint.view_from_world =
+            myth::prelude::Mat4::look_at_rh(eye, target, up).to_cols_array_2d();
     }
     pub fn set_view_projection(&mut self, view_projection: [[f32; 4]; 4]) {
-        self.view_projection = view_projection;
+        self.paint.view_projection = view_projection;
     }
 
-    pub fn set_frame(&mut self, frame: FxFrame, view_projection: [[f32; 4]; 4]) {
-        self.vertices.clear();
-        self.indices.clear();
-        self.draws.clear();
-        self.draw_rows.clear();
+    pub fn set_frame(&mut self, frame: impl Borrow<FxFrame>, view_projection: [[f32; 4]; 4]) {
         self.set_view_projection(view_projection);
-        for batch in frame.batches {
+        if Arc::get_mut(&mut self.paint.geometry).is_none() {
+            // An earlier frame still owns its buffers. This frame replaces
+            // every row, so allocate empty storage instead of copying it.
+            self.paint.geometry = Arc::default();
+        }
+        let geometry = Arc::get_mut(&mut self.paint.geometry).unwrap();
+        geometry.vertices.clear();
+        geometry.indices.clear();
+        geometry.draws.clear();
+        geometry.draw_rows.clear();
+        for batch in &frame.borrow().batches {
             if batch.indices.is_empty() || batch.vertices.is_empty() {
                 continue;
             }
@@ -367,12 +386,12 @@ impl WowEffectPass {
                 .lighting
                 .as_ref()
                 .and_then(|l| l.texture1)
-                .is_some_and(|t| t >= self.textures.len())
+                .is_some_and(|t| t >= self.paint.textures.len())
                 || batch
                     .lighting
                     .as_ref()
                     .is_some_and(|l| l.sampler1 > 3 || (l.rows[6][0] > 0.5 && l.texture1.is_none()))
-                || batch.texture >= self.textures.len()
+                || batch.texture >= self.paint.textures.len()
                 || !batch.indices.len().is_multiple_of(3)
                 || batch
                     .indices
@@ -402,33 +421,41 @@ impl WowEffectPass {
                 self.rejected_batches += 1;
                 continue;
             }
-            let draw_index = self.draw_rows.len() as u32;
-            self.draw_rows
+            let draw_index = geometry.draw_rows.len() as u32;
+            geometry
+                .draw_rows
                 .push(batch.lighting.as_ref().map_or([[0.; 4]; 16], |l| l.rows));
-            let base = self.vertices.len() as u32;
-            let first = self.indices.len() as u32;
-            self.vertices
-                .extend(batch.vertices.into_iter().enumerate().map(|(i, vertex)| {
-                    GpuVertex {
-                        vertex,
-                        normal: batch
-                            .lighting
-                            .as_ref()
-                            .and_then(|l| l.normals.get(i))
-                            .copied()
-                            .unwrap_or([0.; 3]),
-                        point: batch
-                            .lighting
-                            .as_ref()
-                            .and_then(|l| l.points.get(i))
-                            .copied()
-                            .unwrap_or([0.; 4]),
-                        draw: draw_index,
-                    }
-                }));
-            self.indices
-                .extend(batch.indices.into_iter().map(|i| i + base));
-            self.draws.push(Draw {
+            let base = geometry.vertices.len() as u32;
+            let first = geometry.indices.len() as u32;
+            geometry
+                .vertices
+                .extend(
+                    batch
+                        .vertices
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .map(|(i, vertex)| GpuVertex {
+                            vertex,
+                            normal: batch
+                                .lighting
+                                .as_ref()
+                                .and_then(|l| l.normals.get(i))
+                                .copied()
+                                .unwrap_or([0.; 3]),
+                            point: batch
+                                .lighting
+                                .as_ref()
+                                .and_then(|l| l.points.get(i))
+                                .copied()
+                                .unwrap_or([0.; 4]),
+                            draw: draw_index,
+                        }),
+                );
+            geometry
+                .indices
+                .extend(batch.indices.iter().copied().map(|i| i + base));
+            geometry.draws.push(Draw {
                 texture: batch.texture,
                 texture1: batch.lighting.as_ref().and_then(|l| l.texture1),
                 sampler1: batch.lighting.as_ref().map_or(0, |l| l.sampler1),
@@ -444,9 +471,13 @@ impl WowEffectPass {
                     two_sided: batch.two_sided,
                     depth_bias: batch.depth_bias,
                 },
-                indices: first..self.indices.len() as u32,
+                indices: first..geometry.indices.len() as u32,
             });
         }
+    }
+
+    pub fn capture_paint(&self) -> FxPaint {
+        self.paint.clone()
     }
 
     /// Add after post-processing and before HUD composition. The optional second result is
@@ -461,7 +492,7 @@ impl WowEffectPass {
             return (blackboard, None);
         };
         // Upload resident source textures even before the first emitter births.
-        if self.draws.is_empty() && self.textures_ready() {
+        if self.paint.geometry.draws.is_empty() && self.textures_ready() {
             return (blackboard, None);
         }
         let out_desc = graph.texture_desc(blackboard.surface_out);
@@ -547,6 +578,20 @@ impl WowEffectPass {
     ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
         self.wire_source_gamma_with_depth(graph, source, depth, wgpu::TextureFormat::Rgba16Float)
     }
+
+    /// Use one source stream's paints in order. A new stream starts with an
+    /// empty consumer so texture indices cannot name another stream's cache.
+    pub fn wire_published_gamma_hdr<'a>(
+        &'a mut self,
+        paint: FxPaint,
+        graph: &mut RenderGraph<'a>,
+        source: TextureNodeId,
+        depth: Option<TextureNodeId>,
+    ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
+        self.paint = paint;
+        self.wire_gamma_hdr_with_depth(graph, source, depth)
+    }
+
     /// FrameXML model tiles blend in source byte gamma and clamp every write.
     /// The caller establishes this domain; no HDR accumulation or decode occurs here.
     pub fn wire_gamma_unorm<'a>(
@@ -583,7 +628,7 @@ impl WowEffectPass {
                 "source FX depth must match the resolved scene grid"
             );
         }
-        if self.draws.is_empty() && self.textures_ready() {
+        if self.paint.geometry.draws.is_empty() && self.textures_ready() {
             return Ok((source, depth));
         }
         let depth_kind = depth.map_or(0, |d| {
@@ -648,11 +693,11 @@ impl WowEffectPass {
             "backend":"Myth custom WoW effect pass",
             "blend_space":if self.submitted_gamma_hdr {"source gamma HDR Rgba16Float before FFX/UI"} else if self.submitted_ui_gamma {"source UI byte gamma Rgba8Unorm; per-write clamp"} else {"legacy 8-bit gamma after linear presentation"},
             "source_gamma_hdr_submitted":self.submitted_gamma_hdr,
-            "draws":self.draws.len(), "vertices":self.vertices.len(),
-            "triangles":self.indices.len()/3, "textures":self.textures.len(),
+            "draws":self.paint.geometry.draws.len(), "vertices":self.paint.geometry.vertices.len(),
+            "triangles":self.paint.geometry.indices.len()/3, "textures":self.paint.textures.len(),
             "textures_uploaded":self.uploaded_textures,
-            "mipmapped_textures":self.textures.iter().filter(|t| !t.mipmaps.is_empty()).count(),
-            "texture_mip_levels":self.textures.iter().map(|t|1+t.mipmaps.len()).sum::<usize>(),
+            "mipmapped_textures":self.paint.textures.iter().filter(|t| !t.mipmaps.is_empty()).count(),
+            "texture_mip_levels":self.paint.textures.iter().map(|t|1+t.mipmaps.len()).sum::<usize>(),
             "frames_submitted":self.frames_submitted,
             "rejected_batches":self.rejected_batches,
             "depth":"private reverse-Z copied from current scene depth",
@@ -681,19 +726,23 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
             self.pass.gpu = Some(GpuState::new(ctx.device));
         }
         let gpu = self.pass.gpu.as_mut().expect("effect GPU initialized");
-        gpu.upload_textures(ctx, &self.pass.textures, self.pass.uploaded_textures);
-        gpu.upload_frame(ctx, &self.pass.vertices, &self.pass.indices);
-        gpu.upload_draws(ctx, &self.pass.draw_rows);
-        gpu.prepare_stage1(ctx.device, &self.pass.draws);
+        gpu.upload_textures(ctx, &self.pass.paint.textures, self.pass.uploaded_textures);
+        gpu.upload_frame(
+            ctx,
+            &self.pass.paint.geometry.vertices,
+            &self.pass.paint.geometry.indices,
+        );
+        gpu.upload_draws(ctx, &self.pass.paint.geometry.draw_rows);
+        gpu.prepare_stage1(ctx.device, &self.pass.paint.geometry.draws);
         let uniforms = ViewUniform {
-            view_projection: self.pass.view_projection,
+            view_projection: self.pass.paint.view_projection,
             viewport: [self.width as f32, self.height as f32, 0.0, 0.0],
-            view_from_world: self.pass.view_from_world,
-            light: self.pass.light,
+            view_from_world: self.pass.paint.view_from_world,
+            light: self.pass.paint.light,
         };
         ctx.queue_writes
             .write_unmanaged_buffer(&gpu.view_buffer, 0, bytemuck::bytes_of(&uniforms));
-        for draw in &self.pass.draws {
+        for draw in &self.pass.paint.geometry.draws {
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 gpu.pipelines.entry((draw.key, self.gamma_format))
             {
@@ -812,7 +861,7 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
             pass.draw(0..3, 0..1);
             pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
             pass.set_index_buffer(gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for draw in &self.pass.draws {
+            for draw in &self.pass.paint.geometry.draws {
                 // Browser uploads are spread across frames. Never sample an
                 // uninitialized texture while the loading screen is active.
                 if draw.texture >= gpu.textures.len()
@@ -1017,7 +1066,12 @@ impl GpuState {
         }
     }
 
-    fn upload_textures(&mut self, ctx: &PrepareContext, textures: &[FxTexture], submitted: usize) {
+    fn upload_textures(
+        &mut self,
+        ctx: &PrepareContext,
+        textures: &[Arc<FxTexture>],
+        submitted: usize,
+    ) {
         #[cfg(target_arch = "wasm32")]
         let end = texture_upload_end(textures, submitted, 4 * 1024 * 1024, 8);
         #[cfg(not(target_arch = "wasm32"))]

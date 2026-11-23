@@ -235,7 +235,7 @@ pub struct PreparedWorldComposition<'a> {
 impl<'a> PreparedWorldComposition<'a> {
     pub fn compose(
         self,
-        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+        world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
     ) -> Option<(myth::renderer::graph::FrameComposer<'a>, atmosphere::GammaGround)> {
         let timing = self
             .timing
@@ -2040,7 +2040,7 @@ impl WorldView {
     pub fn compose_with_name_text<'a>(
         &'a mut self,
         engine: &'a mut Engine,
-        name_text: Option<&'a mut menilla_assets::world_text::WorldText>,
+        name_text: Option<menilla_assets::world_text::WorldTextDraw<'a>>,
     ) -> Option<(
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
@@ -2051,7 +2051,7 @@ impl WorldView {
     pub fn compose_with_world_labels<'a>(
         &'a mut self,
         engine: &'a mut Engine,
-        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+        world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
     ) -> Option<(
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,

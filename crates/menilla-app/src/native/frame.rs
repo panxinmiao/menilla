@@ -2,7 +2,7 @@
 use super::{cover, Client};
 use menilla_assets::{
     ui::{Draw, RenderData},
-    world_text::WorldText,
+    world_text::WorldTextDraw,
 };
 use menilla_world::{InitialTerrainUploads, PreparedWorldComposition};
 use myth::{
@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 enum WindowScene<'a> {
     World {
         prepared: Option<PreparedWorldComposition<'a>>,
-        labels: [Option<&'a mut WorldText>; 2],
+        labels: [Option<WorldTextDraw<'a>>; 2],
         started: Instant,
     },
     Backdrop {
@@ -129,15 +129,6 @@ impl Client {
         cinematic: &[Draw],
     ) -> WindowFrame<'a> {
         let cover = &mut self.cover;
-        let overlay = if cover.active {
-            cover.render.draws.extend_from_slice(cinematic);
-            Some(&mut cover.render)
-        } else {
-            self.session.active_ui_mut().map(|ui| {
-                ui.set_display_gamma(display_gamma);
-                ui.publish_for_render(cinematic)
-            })
-        };
         let isolate_cover = cover.active && cover::uses_backdrop_view();
         let scene = match self.world.as_mut() {
             Some(world)
@@ -153,9 +144,21 @@ impl Client {
                     world.request_resident_gx_prewarm(1);
                 }
                 let started = Instant::now();
+                let paints = self.nameplates.capture_world_labels();
+                let stock_font = if paints[0].is_some() {
+                    self.session
+                        .world_ui
+                        .as_mut()
+                        .and_then(|ui| ui.world_font_texture(engine))
+                } else {
+                    None
+                };
+                let labels =
+                    self.nameplates
+                        .bind_world_labels(paints, &engine.renderer, stock_font);
                 WindowScene::World {
                     prepared: world.prepare_composition(engine),
-                    labels: self.nameplates.world_labels(),
+                    labels,
                     started,
                 }
             }
@@ -170,6 +173,15 @@ impl Client {
                 };
                 WindowScene::Backdrop { composer, terrain }
             }
+        };
+        let overlay = if cover.active {
+            cover.render.draws.extend_from_slice(cinematic);
+            Some(&mut cover.render)
+        } else {
+            self.session.active_ui_mut().map(|ui| {
+                ui.set_display_gamma(display_gamma);
+                ui.publish_for_render(cinematic)
+            })
         };
         WindowFrame { scene, overlay }
     }

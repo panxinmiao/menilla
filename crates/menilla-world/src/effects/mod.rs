@@ -531,9 +531,9 @@ impl EffectsRuntime {
             }
         }
         self.pass
-            .set_frame(near.clone(), self.view_projection.to_cols_array_2d());
+            .set_frame(&near, self.view_projection.to_cols_array_2d());
         self.far_pass
-            .set_frame(far.clone(), self.view_projection.to_cols_array_2d());
+            .set_frame(&far, self.view_projection.to_cols_array_2d());
         self.latest_frame = near;
         self.latest_far = far;
     }

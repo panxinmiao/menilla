@@ -166,8 +166,9 @@ fn render_with_routing(
             let (mut color, mut depth) = (bb.scene_color.unwrap(), bb.scene_depth);
             let (far, near) = effects.passes();
             for pass in [far, near] {
+                let paint = pass.capture_paint();
                 (color, depth) = pass
-                    .wire_gamma_hdr_with_depth(graph, color, depth)
+                    .wire_published_gamma_hdr(paint, graph, color, depth)
                     .expect("shared source HDR/depth");
             }
             GraphBlackboard {
