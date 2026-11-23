@@ -40,6 +40,7 @@ use menilla_world::{
     },
 };
 use myth::{
+    assets::AssetServer,
     prelude::*,
     renderer::{
         graph::core::{GraphBlackboard, HookStage},
@@ -48,6 +49,7 @@ use myth::{
         Renderer,
     },
     resources::{AntiAliasingMode, Input},
+    scene::{CameraSample, SceneFrame},
 };
 use std::{
     cell::Cell,
@@ -256,20 +258,24 @@ impl GlueSceneRenderer {
         stage.publish_materials(engine);
         Ok(())
     }
-    /// Run before StockUi::prepare_render, on the same GPU as the main window.
-    pub fn render(&mut self, engine: &Engine) -> Result<()> {
-        if !self.visible {
-            return Ok(());
-        }
-        if let Some((_, stage)) = self
+    /// Publish the shown pane after its one update, before StockUi prepares its
+    /// draws. Consume the returned frame before reading the pane's texture.
+    pub fn prepare_render<'a>(&'a mut self, engine: &'a Engine) -> Option<PreparedGlueRender<'a>> {
+        let key = self.current.filter(|_| self.visible)?;
+        let (_, stage) = self
             .stages
             .iter_mut()
-            .find(|(k, _)| Some(*k) == self.current)
-        {
-            stage.render(engine, self.ffx, self.switches)?;
+            .find(|(current, _)| *current == key)?;
+        Some(stage.prepare_render(&engine.assets, self.ffx, self.switches))
+    }
+
+    pub fn render(&mut self, engine: &Engine) -> Result<()> {
+        if let Some(prepared) = self.prepare_render(engine) {
+            prepared.render();
         }
         Ok(())
     }
+
     /// Unorm view of the presented gamma bytes; UI composites in gamma and decodes once.
     pub fn texture_view(&self) -> Option<wgpu::TextureView> {
         if !self.visible {
@@ -795,7 +801,12 @@ impl Stage {
             }
         }
     }
-    fn render(&mut self, engine: &Engine, glue: GlueFfx, switches: FfxSwitches) -> Result<()> {
+    fn prepare_render<'a>(
+        &'a mut self,
+        assets: &'a AssetServer,
+        glue: GlueFfx,
+        switches: FfxSwitches,
+    ) -> PreparedGlueRender<'a> {
         self.camera.update_view_projection(&self.camera_world);
         self.effects.prepare_frame_with_axes(
             self.camera.unjittered_view_projection_matrix(),
@@ -809,26 +820,7 @@ impl Stage {
                 Vec3::ZERO,
             )),
         );
-        self.order.prepare_scene(&mut self.scene, &engine.assets);
-        let order = &mut self.order;
-        let camera_world = self.camera_world;
-        let publication = self.scene.publish_frame();
-        let Some(composer) = self.renderer.begin_view(
-            &publication,
-            &mut self.view,
-            &self.camera.sample(),
-            &engine.assets,
-            FrameTime {
-                frame_count: self.frame,
-                ..Default::default()
-            },
-        ) else {
-            return Ok(());
-        };
-        let color = Cell::new(None);
-        let depth = Cell::new(None);
-        let effects = self.effects.pass();
-        let ffx = &mut self.ffx;
+        self.order.prepare_scene(&mut self.scene, assets);
         let frame = ffx::frame(FfxInput {
             view: FfxGlow::GLUE_SCENE,
             world_live: false,
@@ -841,6 +833,67 @@ impl Stage {
             switches,
             dither: false,
         });
+        PreparedGlueRender {
+            publication: self.scene.publish_frame(),
+            renderer: &mut self.renderer,
+            view: &mut self.view,
+            camera: self.camera.sample(),
+            camera_world: self.camera_world,
+            assets,
+            order: &mut self.order,
+            effects: self.effects.pass(),
+            ffx: &mut self.ffx,
+            frame,
+            frame_count: &mut self.frame,
+        }
+    }
+}
+
+/// One source ModelFFX pane ready to draw on its same-device private target.
+#[must_use = "render or drop the prepared Glue scene"]
+pub struct PreparedGlueRender<'a> {
+    publication: SceneFrame<'a>,
+    renderer: &'a mut Renderer,
+    view: &'a mut ViewInstance,
+    camera: CameraSample,
+    camera_world: Affine3A,
+    assets: &'a AssetServer,
+    order: &'a mut SourceOrder,
+    effects: &'a mut menilla_assets::effects::WowEffectPass,
+    ffx: &'a mut SourceFfxGraph,
+    frame: ffx::FfxFrame,
+    frame_count: &'a mut u64,
+}
+
+impl PreparedGlueRender<'_> {
+    pub fn render(self) {
+        let Self {
+            publication,
+            renderer,
+            view,
+            camera,
+            camera_world,
+            assets,
+            order,
+            effects,
+            ffx,
+            frame,
+            frame_count,
+        } = self;
+        let Some(composer) = renderer.begin_view(
+            &publication,
+            view,
+            &camera,
+            assets,
+            FrameTime {
+                frame_count: *frame_count,
+                ..Default::default()
+            },
+        ) else {
+            return;
+        };
+        let color = Cell::new(None);
+        let depth = Cell::new(None);
         composer
             .with_transparent_companions(order.depth_companions())
             .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
@@ -866,8 +919,7 @@ impl Stage {
                 GraphBlackboard { surface_out, ..bb }
             })
             .render();
-        self.frame += 1;
-        Ok(())
+        *frame_count += 1;
     }
 }
 

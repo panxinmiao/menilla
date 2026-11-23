@@ -16,6 +16,7 @@ use menilla_assets::{
 #[cfg(not(target_arch = "wasm32"))]
 use myth::renderer::pipeline::PipelineCompilationMode;
 use myth::{
+    assets::AssetServer,
     prelude::*,
     renderer::{
         graph::core::{GraphBlackboard, HookStage, RdgAttemptOutcome},
@@ -24,6 +25,7 @@ use myth::{
         Renderer,
     },
     resources::{AntiAliasingMode, Input},
+    scene::{CameraSample, SceneFrame},
 };
 use std::{cell::Cell, sync::Arc};
 
@@ -432,7 +434,21 @@ impl ActorPreview {
         sample
     }
     pub fn render(&mut self, engine: &Engine, facing: f32, dt: f32) -> Result<()> {
-        let Some(root) = self.root else { return Ok(()) };
+        if let Some(prepared) = self.prepare_render(engine, facing, dt) {
+            prepared.render()?;
+        }
+        Ok(())
+    }
+
+    /// Publish the pose, material state and camera for one private view. A
+    /// reusable portrait or a preview without a model needs no new submission.
+    pub fn prepare_render<'a>(
+        &'a mut self,
+        engine: &'a Engine,
+        facing: f32,
+        dt: f32,
+    ) -> Option<PreparedPreviewRender<'a>> {
+        let root = self.root?;
         // Unknown raw-viewer runtime adapters keep their ordinary update path.
         // Typed source portraits freeze both pose and material clocks at zero.
         let frame = ffx::frame(FfxInput {
@@ -451,13 +467,14 @@ impl ActorPreview {
             elapsed_ms: 0,
             dither: false,
         });
-        let portrait_output = self.portrait_output_stamp(engine, facing, frame);
+        let portrait_output = (self.kind == PreviewKind::UnitPortrait && self.decoded.is_some())
+            .then(|| PortraitOutputStamp::capture(&engine.assets, facing, frame));
         if self.portrait_settling == 0
             && portrait_output.is_some()
             && portrait_output == self.portrait_output
         {
             self.portrait_reuses += 1;
-            return Ok(());
+            return None;
         }
         // An attempted render may overwrite the target before a later failure.
         // Its previous stamp can no longer authorize reuse of those pixels.
@@ -532,16 +549,72 @@ impl ActorPreview {
         self.camera.update_view_projection(&self.camera_world);
         self.source_order
             .prepare_scene(&mut self.scene, &engine.assets);
-        let source_order = &mut self.source_order;
-        let camera_world = self.camera_world;
-        let publication = self.scene.publish_frame();
-        let Some(composer) = self.renderer.begin_view(
+        Some(PreparedPreviewRender {
+            publication: self.scene.publish_frame(),
+            renderer: &mut self.renderer,
+            view: &mut self.view,
+            camera: self.camera.sample(),
+            camera_world: self.camera_world,
+            source_order: &mut self.source_order,
+            assets: &engine.assets,
+            ffx: &mut self.ffx,
+            frame,
+            facing,
+            frame_count: &mut self.frame,
+            portrait_output,
+            accepted_output: &mut self.portrait_output,
+            settling: &mut self.portrait_settling,
+        })
+    }
+    pub fn diagnostics(&self) -> serde_json::Value {
+        serde_json::json!({"model":self.model.as_ref().map(|m|&m.path),"kind":format!("{:?}",self.kind),"authored_camera":self.authored_camera,"frames":self.frame,"portrait_output_reuses":self.portrait_reuses,"source_light_domain":"independent","camera_node":format!("{:?}",self.camera_node),"root":format!("{:?}",self.root)})
+    }
+}
+
+/// One scene publication for the preview's same-device private target.
+#[must_use = "render or drop the prepared actor preview"]
+pub struct PreparedPreviewRender<'a> {
+    publication: SceneFrame<'a>,
+    renderer: &'a mut Renderer,
+    view: &'a mut ViewInstance,
+    camera: CameraSample,
+    camera_world: Affine3A,
+    source_order: &'a mut crate::runtime::source_order::SourceOrder,
+    assets: &'a AssetServer,
+    ffx: &'a mut SourceFfxGraph,
+    frame: ffx::FfxFrame,
+    facing: f32,
+    frame_count: &'a mut u64,
+    portrait_output: Option<PortraitOutputStamp>,
+    accepted_output: &'a mut Option<PortraitOutputStamp>,
+    settling: &'a mut u32,
+}
+
+impl PreparedPreviewRender<'_> {
+    pub fn render(self) -> Result<()> {
+        let Self {
+            publication,
+            renderer,
+            view,
+            camera,
+            camera_world,
+            source_order,
+            assets,
+            ffx,
+            frame,
+            facing,
+            frame_count,
+            portrait_output,
+            accepted_output,
+            settling,
+        } = self;
+        let Some(composer) = renderer.begin_view(
             &publication,
-            &mut self.view,
-            &self.camera.sample(),
-            &engine.assets,
+            view,
+            &camera,
+            assets,
             FrameTime {
-                frame_count: self.frame,
+                frame_count: *frame_count,
                 ..Default::default()
             },
         ) else {
@@ -549,7 +622,6 @@ impl ActorPreview {
         };
         let source = Cell::new(None);
         let source = &source;
-        let ffx = &mut self.ffx;
         composer
             .with_transparent_companions(source_order.depth_companions())
             .with_transparent_order_provider(move |view| {
@@ -574,8 +646,8 @@ impl ActorPreview {
             })
             .render();
         drop(publication);
-        self.frame += 1;
-        let pipeline_status = self.renderer.pipeline_compilation_status();
+        *frame_count += 1;
+        let pipeline_status = renderer.pipeline_compilation_status();
         if pipeline_status.failed > 0 {
             bail!(
                 "Background preview graphics pipeline compilation failed for {} request(s)",
@@ -584,50 +656,43 @@ impl ActorPreview {
         }
         // Pending pipelines, missing assets and failed submissions must retry.
         // Epochs bracket rendering so publication cannot bless stale output.
-        if self
-            .renderer
+        if renderer
             .latest_rdg_diagnostics()
             .is_some_and(|d| d.outcome() == RdgAttemptOutcome::Submitted)
             && pipeline_status.all_ready()
-            && portrait_output == self.portrait_output_stamp(engine, facing, frame)
+            && portrait_output
+                == portrait_output.map(|_| PortraitOutputStamp::capture(assets, facing, frame))
         {
-            self.portrait_output = portrait_output;
-            self.portrait_settling = self.portrait_settling.saturating_sub(1);
+            *accepted_output = portrait_output;
+            *settling = settling.saturating_sub(1);
         }
         Ok(())
     }
-    fn portrait_output_stamp(
-        &self,
-        engine: &Engine,
-        facing: f32,
-        frame: ffx::FfxFrame,
-    ) -> Option<PortraitOutputStamp> {
-        if self.kind != PreviewKind::UnitPortrait || self.decoded.is_none() {
-            return None;
-        }
-        Some(PortraitOutputStamp {
+}
+
+impl PortraitOutputStamp {
+    fn capture(assets: &AssetServer, facing: f32, frame: ffx::FfxFrame) -> Self {
+        Self {
             storage_domains: [
-                Arc::as_ptr(&engine.assets.geometries) as usize,
-                Arc::as_ptr(&engine.assets.materials) as usize,
-                Arc::as_ptr(&engine.assets.textures) as usize,
-                Arc::as_ptr(&engine.assets.images) as usize,
+                Arc::as_ptr(&assets.geometries) as usize,
+                Arc::as_ptr(&assets.materials) as usize,
+                Arc::as_ptr(&assets.textures) as usize,
+                Arc::as_ptr(&assets.images) as usize,
             ],
             asset_epochs: [
-                engine.assets.geometries.global_version(),
-                engine.assets.materials.global_version(),
-                engine.assets.textures.global_version(),
-                engine.assets.images.global_version(),
+                assets.geometries.global_version(),
+                assets.materials.global_version(),
+                assets.textures.global_version(),
+                assets.images.global_version(),
             ],
             facing: facing.to_bits(),
             ffx_uniform: frame.uniform.map(f32::to_bits),
             ffx_wave: frame.wave,
             ffx_filter: frame.filter,
-        })
-    }
-    pub fn diagnostics(&self) -> serde_json::Value {
-        serde_json::json!({"model":self.model.as_ref().map(|m|&m.path),"kind":format!("{:?}",self.kind),"authored_camera":self.authored_camera,"frames":self.frame,"portrait_output_reuses":self.portrait_reuses,"source_light_domain":"independent","camera_node":format!("{:?}",self.camera_node),"root":format!("{:?}",self.root)})
+        }
     }
 }
+
 fn framing(
     model: &PublishedModel,
     portrait: Option<crate::runtime::actor_pose::PreparedPortraitCamera>,

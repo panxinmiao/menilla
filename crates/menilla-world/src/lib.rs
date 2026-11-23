@@ -22,6 +22,8 @@ pub mod sound;
 mod static_world;
 #[cfg(not(target_arch = "wasm32"))]
 mod terrain_textures;
+#[cfg(not(target_arch = "wasm32"))]
+pub use terrain_textures::InitialTerrainUploads;
 #[cfg(feature = "ui")]
 pub mod ui;
 
@@ -215,6 +217,56 @@ pub struct WorldView {
     stream_load: Option<loading::ClientWorldStream>,
     #[cfg(not(target_arch = "wasm32"))]
     async_streaming: bool,
+}
+
+/// Published synchronous world inputs for one render composition. The world and
+/// scene stay borrowed until the graph is wired or this publication is dropped.
+#[must_use = "compose or drop the prepared world frame"]
+pub struct PreparedWorldComposition<'a> {
+    atmosphere: atmosphere::PreparedAtmosphereFrame<'a>,
+    effects: &'a mut EffectsRuntime,
+    retained: &'a mut menilla_assets::static_gx::StaticGxPass,
+    cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+    #[cfg(not(target_arch = "wasm32"))]
+    terrain_uploads: Option<terrain_textures::InitialTerrainUploads<'a>>,
+    timing: Option<(&'a mut Duration, &'a mut bool, Duration)>,
+}
+
+impl<'a> PreparedWorldComposition<'a> {
+    pub fn compose(
+        self,
+        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+    ) -> Option<(myth::renderer::graph::FrameComposer<'a>, atmosphere::GammaGround)> {
+        let timing = self
+            .timing
+            .map(|(elapsed, valid, preparation)| (elapsed, valid, preparation, Instant::now()));
+        let composed = self.atmosphere.compose(
+            self.effects,
+            Some(self.retained),
+            self.cohort,
+            world_labels,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        let composed = if let Some(prewarm) = self.terrain_uploads {
+            use myth::renderer::graph::core::HookStage;
+
+            composed.map(|(composer, gamma)| {
+                let composer =
+                    composer.add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
+                        prewarm.wire(graph);
+                        bb
+                    });
+                (composer, gamma)
+            })
+        } else {
+            composed
+        };
+        if let Some((elapsed, valid, preparation, started)) = timing {
+            *elapsed = preparation + started.elapsed();
+            *valid = composed.is_some();
+        }
+        composed
+    }
 }
 
 impl WorldView {
@@ -901,6 +953,18 @@ impl WorldView {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn initial_terrain_textures_pending(&self) -> bool {
         self.terrain_textures.is_pending()
+    }
+
+    /// Prepare the terrain contribution for a loading backdrop.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn prepare_initial_terrain_uploads(
+        &mut self,
+        assets: &myth::assets::AssetServer,
+    ) -> terrain_textures::InitialTerrainUploads<'_> {
+        terrain_textures::InitialTerrainUploads {
+            prewarm: &mut self.terrain_textures,
+            assets: assets.clone(),
+        }
     }
 
     /// A loading backdrop can submit terrain uploads while the world is still publishing.
@@ -1992,6 +2056,13 @@ impl WorldView {
         myth::renderer::graph::FrameComposer<'a>,
         atmosphere::GammaGround,
     )> {
+        self.prepare_composition(engine)?.compose(world_labels)
+    }
+
+    pub fn prepare_composition<'a>(
+        &'a mut self,
+        engine: &'a mut Engine,
+    ) -> Option<PreparedWorldComposition<'a>> {
         self.render_preparation_valid = false;
         let profiling = profile_render_preparation();
         let cohort = {
@@ -2016,39 +2087,30 @@ impl WorldView {
         };
         let atmosphere = self.atmosphere.as_mut()?;
         #[cfg(not(target_arch = "wasm32"))]
-        let terrain_assets = self
-            .terrain_textures
-            .is_pending()
-            .then(|| engine.assets.clone());
+        let terrain_uploads = self.terrain_textures.is_pending().then(|| {
+            terrain_textures::InitialTerrainUploads {
+                prewarm: &mut self.terrain_textures,
+                assets: engine.assets.clone(),
+            }
+        });
         let started = profiling.then(Instant::now);
-        let composed = atmosphere.compose_retained(
-            &mut self.effects,
-            engine,
-            &mut self.static_world.pass,
+        let atmosphere = atmosphere.prepare_composition(engine)?;
+        let timing = started.map(|started| {
+            (
+                &mut self.render_preparation_phase_times[2],
+                &mut self.render_preparation_valid,
+                started.elapsed(),
+            )
+        });
+        Some(PreparedWorldComposition {
+            atmosphere,
+            effects: &mut self.effects,
+            retained: &mut self.static_world.pass,
             cohort,
-            world_labels,
-        );
-        #[cfg(not(target_arch = "wasm32"))]
-        let composed = if let Some(assets) = terrain_assets {
-            use myth::renderer::graph::core::HookStage;
-
-            let prewarm = &mut self.terrain_textures;
-            composed.map(|(composer, gamma)| {
-                let composer =
-                    composer.add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
-                        prewarm.wire(graph, &assets);
-                        bb
-                    });
-                (composer, gamma)
-            })
-        } else {
-            composed
-        };
-        if let Some(started) = started {
-            self.render_preparation_phase_times[2] = started.elapsed();
-            self.render_preparation_valid = composed.is_some();
-        }
-        composed
+            #[cfg(not(target_arch = "wasm32"))]
+            terrain_uploads,
+            timing,
+        })
     }
     pub fn take_model_events(&self) -> Vec<effects::ModelEffectEvent> {
         self.effects.take_events()

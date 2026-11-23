@@ -12,6 +12,19 @@ pub(crate) struct TerrainTexturePrewarm {
     pending: VecDeque<[TextureHandle; 3]>,
 }
 
+/// The upload queue borrowed by a loading backdrop. The world can prepare
+/// this contribution without admitting its partially loaded view.
+pub struct InitialTerrainUploads<'a> {
+    pub(crate) prewarm: &'a mut TerrainTexturePrewarm,
+    pub(crate) assets: AssetServer,
+}
+
+impl<'a> InitialTerrainUploads<'a> {
+    pub fn wire(self, graph: &mut RenderGraph<'a>) {
+        self.prewarm.wire(graph, &self.assets);
+    }
+}
+
 impl TerrainTexturePrewarm {
     pub fn enqueue(&mut self, textures: [TextureHandle; 3]) {
         self.pending.push_back(textures);

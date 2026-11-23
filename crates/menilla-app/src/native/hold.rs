@@ -1,6 +1,5 @@
 //! Pinned631 loading_screen::hold: retain the shown frame/pointer and defer raw input.
-use super::{Client, cover};
-use myth::{prelude::Engine, renderer::graph::core::HookStage};
+use super::Client;
 use std::collections::VecDeque;
 use winit::event::WindowEvent;
 
@@ -8,18 +7,18 @@ impl Client {
     pub(super) fn present_held(&self) -> bool {
         !self.cover.active && self.session.controller().borrow().world_reload()
     }
-    pub(super) fn render_near_reload(
+    pub(super) fn prepare_near_reload(
         &mut self,
-        engine: &mut Engine,
+        size: (u32, u32),
         widescreen: bool,
         display_gamma: f32,
-    ) {
+    ) -> bool {
         let Some(world) = self
             .world
             .as_ref()
             .filter(|_| self.cover.near_reload_due(self.session.ui_frame().elapsed))
         else {
-            return;
+            return false;
         };
         let [ready, total, ..] = world.client_load_facts().counters;
         self.cover.show_near_reload(
@@ -29,23 +28,9 @@ impl Client {
             world.client_map_id(),
             [ready, total],
         );
-        self.cover.prepare(engine.size(), widescreen);
+        self.cover.prepare(size, widescreen);
         self.cover.render.set_display_gamma(display_gamma);
-        let Some(composer) = cover::compose_backdrop(engine, self.empty_scene, &mut self.cover_view)
-        else {
-            return;
-        };
-        let render = &mut self.cover.render;
-        composer
-            .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| render.wire(graph, bb, None))
-            .render();
-        if engine
-            .renderer
-            .latest_rdg_diagnostics()
-            .is_some_and(|frame| frame.queue_submitted())
-        {
-            self.frames += 1;
-        }
+        true
     }
 
     /// Only a presentation/lifecycle hold retains raw input. An in-flight

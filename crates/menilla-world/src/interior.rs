@@ -58,6 +58,7 @@ pub struct ModelPublicationProfile {
     pub part_writes: u64,
     pub scene_visibility_reused: bool,
     times: [Duration; 5],
+    legacy_timings_measured: bool,
     #[cfg(feature = "scene-profile")]
     pub classification_profiled: bool,
     #[cfg(feature = "scene-profile")]
@@ -101,16 +102,24 @@ pub struct ModelPublicationProfile {
     classification_times: [Duration; 7],
 }
 impl ModelPublicationProfile {
-    /// Sparse classification mode replaces, rather than zero-samples, these clocks.
+    /// The full per-binding clocks run only in legacy mode.
     pub fn legacy_timings_available(&self) -> bool {
-        #[cfg(feature = "scene-profile")]
-        {
-            !self.classification_profiled
-        }
-        #[cfg(not(feature = "scene-profile"))]
-        {
-            true
-        }
+        self.legacy_timings_measured
+    }
+
+    /// Explicit native observer mode. Existing profiling flags still select
+    /// their original behavior when the observer is off.
+    #[doc(hidden)]
+    pub fn observer_mode() -> Option<&'static str> {
+        static MODE: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+        *MODE.get_or_init(|| {
+            match std::env::var("MENILLA_MODEL_PUBLICATION_OBSERVER").as_deref() {
+                Ok("counts") => Some("counts"),
+                Ok("legacy") => Some("legacy"),
+                Ok("sparse") => Some("sparse"),
+                _ => None,
+            }
+        })
     }
 
     pub fn timings(&self) -> [(&'static str, Duration); 5] {
@@ -1763,13 +1772,18 @@ impl WorldRooms {
         lights: &mut SourceLightPublisher,
         light: &ResolvedModelLighting,
     ) -> Result<()> {
+        let observer = ModelPublicationProfile::observer_mode();
         #[cfg(feature = "scene-profile")]
-        let classification = profile_classification();
+        let classification = observer.map_or_else(profile_classification, |mode| mode == "sparse");
         #[cfg(not(feature = "scene-profile"))]
         let classification = false;
-        let profiling = profile_publication() && !classification;
-        let counting = profiling || classification;
-        let mut profile = ModelPublicationProfile::default();
+        let profiling = !classification
+            && observer.map_or_else(profile_publication, |mode| mode == "legacy");
+        let counting = profiling || classification || observer == Some("counts");
+        let mut profile = ModelPublicationProfile {
+            legacy_timings_measured: profiling,
+            ..Default::default()
+        };
         self.publication_profile = None;
         let (Some(environment), Some(frame), Some(query)) =
             (&self.prepared, &self.frame, self.query)

@@ -429,7 +429,9 @@ impl Portraits {
                 let p = b.preview.as_mut().expect("baked source booth");
                 if !p.settled() {
                     p.set_context(context);
-                    p.render(engine, 0., 0.)?;
+                    if let Some(prepared) = p.prepare_render(engine, 0., 0.) {
+                        prepared.render()?;
+                    }
                 }
                 if p.source_portrait_output_ready() {
                     let face = b.face.clone().expect("booth target");

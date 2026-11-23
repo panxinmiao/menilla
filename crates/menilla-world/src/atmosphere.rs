@@ -169,6 +169,34 @@ pub(crate) fn liquid_definition(env: &RegionEnvironment) -> Result<Arc<Vec<u8>>>
 }
 
 pub type GammaGround = Rc<Cell<Option<TextureNodeId>>>;
+
+/// Scene writes and the source-order camera sample have been published. Keep
+/// both owners borrowed until the matching graph has been wired.
+pub(crate) struct PreparedAtmosphereFrame<'a> {
+    atmosphere: &'a mut Atmosphere,
+    engine: &'a mut Engine,
+    camera_world: Affine3A,
+}
+
+impl<'a> PreparedAtmosphereFrame<'a> {
+    pub(crate) fn compose(
+        self,
+        effects: &'a mut EffectsRuntime,
+        retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
+        cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
+    ) -> Option<(FrameComposer<'a>, GammaGround)> {
+        self.atmosphere.compose_prepared(
+            effects,
+            self.engine,
+            self.camera_world,
+            retained,
+            cohort,
+            world_labels,
+        )
+    }
+}
+
 /// The host's actual avatar/ride inputs to the source wind state.
 #[derive(Clone, Copy)]
 pub struct AtmosphereWind {
@@ -969,38 +997,36 @@ impl Atmosphere {
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        self.compose_optional(effects, engine, None, None, [None, None])
+        self.prepare_composition(engine)?
+            .compose(effects, None, None, [None, None])
     }
 
-    pub(crate) fn compose_retained<'a>(
+    pub(crate) fn prepare_composition<'a>(
+        &'a mut self,
+        engine: &'a mut Engine,
+    ) -> Option<PreparedAtmosphereFrame<'a>> {
+        ffx::configure_source_view(engine);
+        self.prepare(engine);
+        let scene = engine.scene_manager.active_scene_mut()?;
+        scene.flush_render_state();
+        let camera_world = scene.world_transform(scene.active_camera?)?;
+        self.source_order.prepare_scene(scene, &engine.assets);
+        Some(PreparedAtmosphereFrame {
+            atmosphere: self,
+            engine,
+            camera_world,
+        })
+    }
+
+    fn compose_prepared<'a>(
         &'a mut self,
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
-        retained: &'a mut menilla_assets::static_gx::StaticGxPass,
-        cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
-        world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
-    ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        self.compose_optional(effects, engine, Some(retained), cohort, world_labels)
-    }
-
-    fn compose_optional<'a>(
-        &'a mut self,
-        effects: &'a mut EffectsRuntime,
-        engine: &'a mut Engine,
+        camera_world: Affine3A,
         retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
         world_labels: [Option<&'a mut menilla_assets::world_text::WorldText>; 2],
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        ffx::configure_source_view(engine);
-        self.prepare(engine);
-        let camera_world = {
-            let scene = engine.scene_manager.active_scene_mut()?;
-            scene.flush_render_state();
-            let camera = scene.active_camera?;
-            let world = scene.world_transform(camera)?;
-            self.source_order.prepare_scene(scene, &engine.assets);
-            world
-        };
         let source_order = &mut self.source_order;
         let gamma = Rc::new(Cell::new(None));
         let output = gamma.clone();

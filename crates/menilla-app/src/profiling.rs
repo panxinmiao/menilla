@@ -4,11 +4,157 @@ use std::{
     time::{Duration, Instant},
 };
 
+use menilla_world::ModelPublicationProfile;
 use myth::renderer::Renderer;
 use serde_json::{json, Value};
 
 const WARMUP: Duration = Duration::from_secs(10);
 const MAX_SAMPLES: usize = 2048;
+const MAX_MODEL_PUBLICATION_SAMPLES: usize = 16_384;
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn QueryPerformanceCounter(value: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(value: *mut i64) -> i32;
+}
+
+fn model_observer_qpc_frequency() -> Option<i64> {
+    #[cfg(windows)]
+    {
+        let mut frequency = 0;
+        // The OS call writes a counter frequency into this live out parameter.
+        (unsafe { QueryPerformanceFrequency(&mut frequency) } != 0 && frequency > 0)
+            .then_some(frequency)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn model_observer_qpc() -> Option<i64> {
+    #[cfg(windows)]
+    {
+        let mut tick = 0;
+        // The OS call writes the current QPC value into this live out parameter.
+        (unsafe { QueryPerformanceCounter(&mut tick) } != 0).then_some(tick)
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+fn elapsed_ns(elapsed: Duration) -> u64 {
+    elapsed.as_nanos().min(u64::MAX as u128) as u64
+}
+
+struct ModelPublicationSample {
+    engine_tick: u64,
+    qpc: Option<i64>,
+    elapsed: Duration,
+    publication: ModelPublicationProfile,
+}
+
+impl ModelPublicationSample {
+    fn report(&self) -> Value {
+        let publication = &self.publication;
+        let mut report = json!({
+            "engine_tick": self.engine_tick,
+            "qpc": self.qpc,
+            "elapsed_ns": elapsed_ns(self.elapsed),
+            "bindings": publication.bindings,
+            "parts": publication.parts,
+            "entities": publication.entities,
+            "constant_publications": publication.constant_publications,
+            "visible_parts": publication.visible_parts,
+            "writer_reuses": publication.writer_reuses,
+            "part_writes": publication.part_writes,
+            "scene_visibility_reused": publication.scene_visibility_reused,
+        });
+        if publication.legacy_timings_available() {
+            report["legacy_timings_ns"] = json!(publication
+                .timings()
+                .into_iter()
+                .map(|(stage, duration)| (stage, elapsed_ns(duration)))
+                .collect::<BTreeMap<_, _>>());
+        }
+        #[cfg(feature = "scene-profile")]
+        if publication.classification_profiled {
+            report["sampled_classification"] = json!({
+                "phase": publication.classification_sample_phase,
+                "stride": 64,
+                "samples": publication.classification_samples,
+                "missing_roots": publication.classification_missing_roots,
+                "light_models": publication.classification_light_models,
+                "geometry_changes": publication.classification_geometry_changes,
+                "entities": publication.classification_entities,
+                "fades": publication.classification_fades,
+                "fade_radius_le7": publication.classification_fade_radius_le7,
+                "fade_radius_gt7": publication.classification_fade_radius_gt7,
+                "fade_radius_nonfinite": publication.classification_fade_radius_nonfinite,
+                "no_authored_bounds": publication.classification_no_authored_bounds,
+                "pure_static_rows": publication.classification_pure_static_rows,
+                "props": publication.classification_props,
+                "ground": publication.classification_ground,
+                "empty_clock_pairs": publication.classification_empty_clock_pairs,
+                "empty_clock_time_ns": elapsed_ns(publication.classification_empty_clock_time),
+                "timing_sums_ns": publication.classification_timings().into_iter()
+                    .map(|(stage, duration)| (stage, elapsed_ns(duration)))
+                    .collect::<BTreeMap<_, _>>(),
+            });
+        }
+        report
+    }
+}
+
+struct ModelPublicationObserver {
+    mode: &'static str,
+    limit: usize,
+    qpc_frequency: Option<i64>,
+    last_tick: Option<u64>,
+    observed: u64,
+    samples: Vec<ModelPublicationSample>,
+}
+
+impl ModelPublicationObserver {
+    fn from_environment() -> Option<Self> {
+        let mode = ModelPublicationProfile::observer_mode()?;
+        let limit = std::env::var("MENILLA_MODEL_PUBLICATION_OBSERVER_MAX_SAMPLES")
+            .ok()
+            .and_then(|value| value.parse::<usize>().ok())
+            .map_or(MAX_MODEL_PUBLICATION_SAMPLES, |limit| {
+                limit.clamp(1, MAX_MODEL_PUBLICATION_SAMPLES)
+            });
+        Some(Self {
+            mode,
+            limit,
+            qpc_frequency: model_observer_qpc_frequency(),
+            last_tick: None,
+            observed: 0,
+            samples: Vec::new(),
+        })
+    }
+
+    fn report(&self) -> Value {
+        json!({
+            "mode": self.mode,
+            "supported": self.mode != "sparse" || cfg!(feature = "scene-profile"),
+            "qpc_frequency": self.qpc_frequency,
+            "engine_tick_semantics": "Upcoming Engine update tick immediately after NativeClient update",
+            "qpc_semantics": "Host capture after world update, not publication start or presentation",
+            "elapsed_semantics": "Whole publish_models call from WorldView; legacy and sparse timings are diagnostic children",
+            "sampled_classification_semantics": "Deterministic rotating 1/64 binding sample; counts overlap; timing sums cover sampled rows only and are not full-frame times",
+            "retention": "First samples after warmup; observed_samples includes later publications",
+            "sample_limit": self.limit,
+            "observed_samples": self.observed,
+            "retained_samples": self.samples.len(),
+            "dropped_at_sample_limit": self.observed.saturating_sub(self.samples.len() as u64),
+            "samples": self.samples.iter().map(ModelPublicationSample::report).collect::<Vec<_>>(),
+        })
+    }
+}
 
 struct Samples {
     values: Vec<f64>,
@@ -66,6 +212,7 @@ pub(crate) struct FrameProfile {
     counters: BTreeMap<String, Samples>,
     last_attempt: Option<u64>,
     renderer_state: Value,
+    model_publication: Option<ModelPublicationObserver>,
     #[cfg(any(test, feature = "test-support"))]
     current_stages: Option<BTreeMap<&'static str, u64>>,
     #[cfg(feature = "rdg-profile")]
@@ -90,6 +237,7 @@ impl Default for FrameProfile {
             counters: BTreeMap::new(),
             last_attempt: None,
             renderer_state: Value::Null,
+            model_publication: ModelPublicationObserver::from_environment(),
             #[cfg(any(test, feature = "test-support"))]
             current_stages: None,
             #[cfg(feature = "rdg-profile")]
@@ -123,6 +271,35 @@ impl FrameProfile {
     pub(crate) fn enabled(&self) -> bool {
         self.enabled
     }
+    pub(crate) fn model_publication_observer_enabled(&self) -> bool {
+        self.model_publication.is_some()
+    }
+
+    pub(crate) fn observe_model_publication(
+        &mut self,
+        engine_tick: u64,
+        elapsed: Duration,
+        publication: Option<ModelPublicationProfile>,
+    ) {
+        let (Some(observer), Some(publication)) = (&mut self.model_publication, publication)
+        else {
+            return;
+        };
+        if observer.last_tick == Some(engine_tick) || self.created.elapsed() < self.warmup {
+            return;
+        }
+        observer.last_tick = Some(engine_tick);
+        observer.observed = observer.observed.saturating_add(1);
+        if observer.samples.len() < observer.limit {
+            observer.samples.push(ModelPublicationSample {
+                engine_tick,
+                qpc: observer.qpc_frequency.and_then(|_| model_observer_qpc()),
+                elapsed,
+                publication,
+            });
+        }
+    }
+
     pub(crate) fn counter(&mut self, name: &'static str, value: u64) {
         if self.ready() {
             self.counters
@@ -251,6 +428,9 @@ impl FrameProfile {
             "last_renderer": self.renderer_state,
             "stage_relationship": "client/world/UI parents include child intervals; RDG detail phases may nest inside macro phases; do not sum overlapping stages",
         });
+        if let Some(observer) = &self.model_publication {
+            report["model_publication_observer"] = observer.report();
+        }
         #[cfg(feature = "rdg-profile")]
         {
             report["gpu_ms"] = self

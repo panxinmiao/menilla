@@ -7,8 +7,8 @@ impl<H: UiHost> StockUi<H> {
         Some(self.render.world_font_texture(engine.renderer.device()?))
     }
 
-    /// The native cursor is an output-owned overlay, appended only after the
-    /// actual wire-time source publication. None explicitly clears its owner.
+    /// The native cursor is an output-owned overlay, appended to the source
+    /// publication. None explicitly clears its owner.
     pub fn set_host_pointer_draw(&mut self, draw: Option<super::Draw>) {
         self.host_pointer = draw;
     }
@@ -46,8 +46,7 @@ impl<H: UiHost> StockUi<H> {
         bb: GraphBlackboard,
         gamma_source: Option<TextureNodeId>,
     ) -> GraphBlackboard {
-        self.publish_render_frame();
-        self.render.wire(graph, bb, gamma_source)
+        self.publish_for_render(&[]).wire(graph, bb, gamma_source)
     }
     /// Solid screen-space overlays over the existing stock UI publication.
     pub fn wire_with_solid_overlay<'a>(
@@ -57,30 +56,8 @@ impl<H: UiHost> StockUi<H> {
         gamma_source: Option<TextureNodeId>,
         overlay: &[super::Draw],
     ) -> GraphBlackboard {
-        if overlay.is_empty() {
-            return self.wire(graph, bb, gamma_source);
-        }
-        let texture = *self
-            .texture_ids
-            .entry("menilla:host-solid".into())
-            .or_insert_with(|| {
-                let index = self.textures.len();
-                self.textures.push(super::TexturePixels {
-                    wrap: false,
-                    width: 1,
-                    height: 1,
-                    rgba: vec![255; 4],
-                });
-                index
-            });
-        self.publish_render_frame();
-        self.render
-            .draws
-            .extend(overlay.iter().cloned().map(|mut draw| {
-                draw.texture = texture;
-                draw
-            }));
-        self.render.wire(graph, bb, gamma_source)
+        self.publish_for_render(overlay)
+            .wire(graph, bb, gamma_source)
     }
     pub fn wire_composite<'a>(
         &'a mut self,
@@ -88,10 +65,27 @@ impl<H: UiHost> StockUi<H> {
         bb: GraphBlackboard,
         gamma_source: Option<TextureNodeId>,
     ) -> GraphBlackboard {
-        self.publish_render_frame();
-        self.render.wire_composite(graph, bb, gamma_source)
+        self.publish_for_render(&[])
+            .wire_composite(graph, bb, gamma_source)
     }
-    fn publish_render_frame(&mut self) {
+    /// Seal the current paint and upload lists before graph construction. The
+    /// consumer needs only the persistent render data, never the Lua host.
+    pub fn publish_for_render(&mut self, overlay: &[super::Draw]) -> &mut RenderData {
+        let overlay_texture = (!overlay.is_empty()).then(|| {
+            *self
+                .texture_ids
+                .entry("menilla:host-solid".into())
+                .or_insert_with(|| {
+                    let index = self.textures.len();
+                    self.textures.push(super::TexturePixels {
+                        wrap: false,
+                        width: 1,
+                        height: 1,
+                        rgba: vec![255; 4],
+                    });
+                    index
+                })
+        });
         let mask = self.minimap_mask_texture();
         let (_, uploads) = self.font_atlas.take_uploads();
         self.render.publish_frame(
@@ -102,5 +96,14 @@ impl<H: UiHost> StockUi<H> {
             uploads,
         );
         self.render.set_pointer_draw(self.host_pointer.clone());
+        if let Some(texture) = overlay_texture {
+            self.render
+                .draws
+                .extend(overlay.iter().cloned().map(|mut draw| {
+                    draw.texture = texture;
+                    draw
+                }));
+        }
+        &mut self.render
     }
 }

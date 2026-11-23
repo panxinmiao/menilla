@@ -7,6 +7,7 @@ mod cover;
 mod creature_audio;
 mod death_loot;
 mod display;
+mod frame;
 mod hard_landing;
 mod hold;
 mod melee_audio;
@@ -51,8 +52,10 @@ use menilla_world::{WorldView, presentation::SourceGammaPresentation, ui::Clipbo
 use myth::{
     assets::SceneHandle,
     prelude::*,
-    renderer::{graph::core::HookStage, pipeline::PipelineCompilationMode, view::ViewInstance},
+    renderer::{pipeline::PipelineCompilationMode, view::ViewInstance},
 };
+#[cfg(test)]
+use myth::renderer::graph::core::HookStage;
 use std::{
     any::Any,
     path::PathBuf,
@@ -1447,7 +1450,15 @@ impl Client {
             for (name, duration) in world.diagnostic_update_timings() {
                 self.profile.record(name, duration);
             }
-            if let Some(profile) = world.model_publication_profile() {
+            let publication = world.model_publication_profile();
+            if self.profile.model_publication_observer_enabled() {
+                self.profile.observe_model_publication(
+                    engine.frame_count().saturating_add(1),
+                    world.update_timings()[2].1,
+                    publication,
+                );
+            }
+            if let Some(profile) = publication {
                 if profile.legacy_timings_available() {
                     for (name, duration) in profile.timings() {
                         self.profile.record(name, duration);
@@ -1658,7 +1669,9 @@ impl Client {
         }
         let render_started = Instant::now();
         let glue_render_started = Instant::now();
-        self.glue.render(engine)?;
+        if let Some(frame) = self.glue.prepare_render(engine) {
+            frame.render();
+        }
         self.profile
             .record("glue_scene_render", glue_render_started.elapsed());
         if let Some(ui) = &mut self.session.glue {
@@ -1673,7 +1686,6 @@ impl Client {
             self.cover.prepare(engine.size(), widescreen);
             self.cover.render.set_display_gamma(display_gamma);
         }
-        let mut composed = false;
         let fx_resident = !self.fx_waiting_for_world;
         let shadows = !self.cover.active
             && self.session.cvar("shadowLOD").is_none_or(|value| {
@@ -1816,7 +1828,13 @@ impl Client {
         if self.present_held() {
             // Keep the old frame on short reloads. On slow reloads present an
             // opaque progress layer without extracting a partly loaded world.
-            self.render_near_reload(engine, widescreen, display_gamma);
+            let previous = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+            let attempted = self
+                .publish_near_reload(engine, widescreen, display_gamma)
+                .is_some_and(|frame| frame.render().attempted);
+            if attempted && frame::submitted_since(engine, previous) {
+                self.frames += 1;
+            }
             self.profile
                 .record("client_render", render_started.elapsed());
             return Ok(());
@@ -1945,98 +1963,26 @@ impl Client {
             }
         }
         let cine_overlay = self.cinematic.overlay(engine.size());
-        let cover = &mut self.cover;
-        if cover.active {
-            cover.render.draws.extend_from_slice(&cine_overlay);
-        }
-        let ui = self.session.active_ui_mut();
-        let ui = ui.map(|ui| {
-            ui.set_display_gamma(display_gamma);
-            ui
-        });
-        let isolate_cover = cover.active && cover::uses_backdrop_view();
-        let loading_terrain_assets = self
-            .world
-            .as_ref()
-            .filter(|world| {
-                cover.active
-                    && world.initial_terrain_textures_pending()
-                    && (world.initial_load_progress().is_some() || (isolate_cover && !cover.snapped))
-            })
-            .map(|_| engine.assets.clone());
-        if let Some(world) = self
-            .world
-            .as_mut()
-            .filter(|w| w.initial_load_progress().is_none() && (!isolate_cover || cover.snapped))
-        {
-            if cover.active
-                && cover.snapped
-                && world.client_presentable()
-                && self.resident_gx_prewarm_completed_scene
-                    != Some(world.client_actor_scene_handle())
-                && !world.resident_gx_prewarm_status().requested
-            {
-                world.request_resident_gx_prewarm(1);
-            }
-            {
-                let compose_started = Instant::now();
-                let composition = world.compose_with_world_labels(engine, self.nameplates.world_labels());
-                // Includes atmosphere and depth-copy preparation; source keys
-                // resolve later from physically accepted transparent draws.
-                self.profile
-                    .record("world_compose_pre_rdg", compose_started.elapsed());
-                if let Some((composer, gamma)) = composition {
-                    composed = true;
-                    #[cfg(test)]
-                    let started = Instant::now();
-                    composer
-                        .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
-                            if cover.active {
-                                cover.render.wire(graph, bb, gamma.get())
-                            } else if let Some(ui) = ui {
-                                ui.wire_with_solid_overlay(graph, bb, gamma.get(), &cine_overlay)
-                            } else {
-                                bb
-                            }
-                        })
-                        .render();
-                    #[cfg(test)]
-                    self.profile.record("world_draw", started.elapsed());
-                }
-            }
-            if let Some(timings) = world.source_order_timings() {
+        let previous_attempt = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+        let frame = self.publish_window_frame(engine, display_gamma, &cine_overlay);
+        let frame = frame.render();
+        if let Some(elapsed) = frame.world_compose_time {
+            self.profile.record("world_compose_pre_rdg", elapsed);
+            if let Some(timings) = self.world.as_ref().and_then(WorldView::source_order_timings) {
                 for (name, duration) in timings {
                     self.profile.record(name, duration);
                 }
             }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-            if let Some(timings) = world.render_preparation_timings() {
+            if let Some(timings) = self.world.as_ref().and_then(WorldView::render_preparation_timings) {
                 for (name, duration) in timings {
                     self.profile.record(name, duration);
                 }
             }
-        } else if let Some(composer) = if isolate_cover {
-            cover::compose_backdrop(engine, self.empty_scene, &mut self.cover_view)
-        } else {
-            self.gamma.compose(engine)
-        } {
-            composed = true;
-            let loading_terrain =
-                loading_terrain_assets.and_then(|assets| self.world.as_mut().map(|w| (w, assets)));
-            composer
-                .add_custom_pass(HookStage::AfterPostProcess, move |graph, bb| {
-                    if let Some((world, assets)) = loading_terrain {
-                        world.wire_initial_terrain_textures(graph, &assets);
-                    }
-                    if cover.active {
-                        cover.render.wire(graph, bb, None)
-                    } else if let Some(ui) = ui {
-                        ui.wire_with_solid_overlay(graph, bb, None, &cine_overlay)
-                    } else {
-                        bb
-                    }
-                })
-                .render();
+        }
+        #[cfg(test)]
+        if let Some(elapsed) = frame.world_draw_time {
+            self.profile.record("world_draw", elapsed);
         }
         let pipeline_status = engine.renderer.pipeline_compilation_status();
         if pipeline_status.failed > 0 {
@@ -2045,12 +1991,7 @@ impl Client {
                 pipeline_status.failed
             );
         }
-        if composed
-            && engine
-                .renderer
-                .latest_rdg_diagnostics()
-                .is_some_and(|d| d.queue_submitted())
-        {
+        if frame.attempted && frame::submitted_since(engine, previous_attempt) {
             self.frames += 1;
             self.nameplates.capture(
                 engine,
@@ -2566,7 +2507,7 @@ impl AppHandler for NativeClient {
 
 impl Drop for Client {
     fn drop(&mut self) {
-        if self.profile.enabled() {
+        if self.profile.enabled() || self.profile.model_publication_observer_enabled() {
             let mut report = self.profile.report();
             // Keep actual runtime admission/load results beside the timings.
             // These contain counters and asset errors, never login form values.
