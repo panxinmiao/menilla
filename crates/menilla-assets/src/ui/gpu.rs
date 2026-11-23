@@ -1,6 +1,6 @@
 //! Ordered quad backend for benilla-ui, adapted from benilla-app/ui_pass.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{Draw, ServicePreview, TexturePixels};
+use super::{source_text::CellUpload, Draw, ServicePreview, TexturePixels};
 #[path = "gpu_font_atlas.rs"]
 mod font_atlas;
 #[path = "source_models_gpu.rs"]
@@ -11,7 +11,7 @@ use myth::renderer::graph::core::{
     ExecuteContext, GraphBlackboard, PassNode, PrepareContext, RenderGraph, TextureDesc,
     TextureNodeId,
 };
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -43,6 +43,7 @@ pub(super) struct Gpu {
     minimap_view: Option<wgpu::TextureView>,
     minimap_pipeline: Option<wgpu::RenderPipeline>,
     textures: Vec<GpuTexture>,
+    uploaded_textures: usize,
     font_atlas: Option<GpuTexture>,
     model_gpu: Vec<source_models::ModelGpu>,
     external_model_groups: Vec<Option<wgpu::BindGroup>>,
@@ -64,7 +65,136 @@ pub(super) struct Gpu {
     source_group: Option<wgpu::BindGroup>,
     output_group: Option<wgpu::BindGroup>,
 }
-/// Plain render data, kept separate from the single-threaded Lua VM.
+#[derive(Clone)]
+struct GlyphBatch {
+    sequence: u64,
+    cells: Arc<[CellUpload]>,
+}
+
+/// The ordered paint and resource inputs for one FrameXML frame. Install
+/// accepted packets in source order so atlas overwrites stay ordered. Pending
+/// glyph cells are retained by the publisher until the renderer accepts them.
+#[must_use = "install or drop the captured paint"]
+pub struct UiPaintFrame {
+    quads: [Vec<Draw>; 2],
+    minimap_mask: Option<usize>,
+    textures: Arc<Vec<Arc<TexturePixels>>>,
+    glyphs: Arc<Vec<GlyphBatch>>,
+    pointer_draw: Option<usize>,
+    display_gamma: Option<f32>,
+}
+
+impl UiPaintFrame {
+    pub fn set_pointer(&mut self, draw: Draw) {
+        debug_assert!(self.pointer_draw.is_none());
+        self.pointer_draw = Some(self.quads[0].len());
+        self.quads[0].push(draw);
+    }
+
+    pub fn append_overlay(&mut self, overlay: &[Draw], texture: usize) {
+        self.quads[0].extend(overlay.iter().cloned().map(|mut draw| {
+            draw.texture = texture;
+            draw
+        }));
+    }
+}
+
+/// Acknowledges that the renderer now owns pending writes through this
+/// sequence. GPU submission may still fail and retry on the renderer.
+#[must_use = "return the install acknowledgement to the paint publisher"]
+pub struct InstalledUiPaint {
+    glyph_sequence: u64,
+    quads: [Vec<Draw>; 2],
+}
+
+/// Source-side paint storage. Texture IDs are append-only for one StockUi.
+#[derive(Default)]
+pub struct UiPaintPublisher {
+    textures: Arc<Vec<Arc<TexturePixels>>>,
+    glyphs: Arc<Vec<GlyphBatch>>,
+    glyph_sequence: u64,
+    quads: [Vec<Draw>; 2],
+    display_gamma: Option<f32>,
+}
+
+impl UiPaintPublisher {
+    pub fn set_display_gamma(&mut self, gamma: f32) {
+        self.display_gamma = Some(normalize_gamma(gamma));
+    }
+
+    pub fn capture(
+        &mut self,
+        draws: &[Draw],
+        minimap_draws: &[Draw],
+        textures: &[TexturePixels],
+        minimap_mask: Option<usize>,
+        font_uploads: Vec<CellUpload>,
+    ) -> UiPaintFrame {
+        if !font_uploads.is_empty() {
+            self.glyph_sequence += 1;
+            Arc::make_mut(&mut self.glyphs).push(GlyphBatch {
+                sequence: self.glyph_sequence,
+                cells: font_uploads.into(),
+            });
+        }
+        let first_new_texture = self.textures.len();
+        if first_new_texture < textures.len() {
+            Arc::make_mut(&mut self.textures)
+                .extend(textures[first_new_texture..].iter().map(shared_texture));
+        }
+        let [ordinary, minimap] = &mut self.quads;
+        copy_paint_quads(ordinary, draws, minimap_mask);
+        minimap.clear();
+        minimap.extend_from_slice(minimap_draws);
+        UiPaintFrame {
+            quads: std::mem::take(&mut self.quads),
+            minimap_mask,
+            textures: Arc::clone(&self.textures),
+            glyphs: Arc::clone(&self.glyphs),
+            pointer_draw: None,
+            display_gamma: self.display_gamma,
+        }
+    }
+
+    pub fn acknowledge(&mut self, receipt: InstalledUiPaint) {
+        let accepted = self
+            .glyphs
+            .partition_point(|batch| batch.sequence <= receipt.glyph_sequence);
+        if accepted > 0 {
+            Arc::make_mut(&mut self.glyphs).drain(..accepted);
+        }
+        self.quads = receipt.quads;
+    }
+}
+
+fn normalize_gamma(gamma: f32) -> f32 {
+    if gamma.is_nan() {
+        1.
+    } else {
+        gamma.clamp(0.25, 4.)
+    }
+}
+
+fn shared_texture(texture: &TexturePixels) -> Arc<TexturePixels> {
+    Arc::new(TexturePixels {
+        wrap: texture.wrap,
+        width: texture.width,
+        height: texture.height,
+        rgba: texture.rgba.clone(),
+    })
+}
+
+fn copy_paint_quads(output: &mut Vec<Draw>, draws: &[Draw], minimap_mask: Option<usize>) {
+    output.clear();
+    output.extend(
+        draws
+            .iter()
+            .filter(|draw| minimap_mask.is_some() || draw.circle_rect.is_none())
+            .cloned(),
+    );
+}
+
+/// Persistent UI renderer, including texture and font writes waiting for submission.
 #[derive(Default)]
 pub struct RenderData {
     gpu: Option<Gpu>,
@@ -72,8 +202,9 @@ pub struct RenderData {
     pub model_frames: Vec<super::source_models::Frame>,
     pub external_model_views: Vec<Option<wgpu::TextureView>>,
     minimap_mask: Option<usize>,
-    pub textures: Vec<TexturePixels>,
-    pub font_uploads: Vec<super::source_text::CellUpload>,
+    pub textures: Vec<Arc<TexturePixels>>,
+    font_uploads: Vec<Arc<[CellUpload]>>,
+    accepted_glyph_sequence: u64,
     character_preview: Option<wgpu::TextureView>,
     character_preview_dirty: bool,
     inspect_preview: Option<wgpu::TextureView>,
@@ -101,11 +232,7 @@ impl RenderData {
     /// Benilla's continuous form of the 1.12 display gamma ramp. Applied once
     /// after painting the scene and UI in gamma bytes, never to a backdrop.
     pub fn set_display_gamma(&mut self, gamma: f32) {
-        self.display_gamma = Some(if gamma.is_nan() {
-            1.
-        } else {
-            gamma.clamp(0.25, 4.)
-        });
+        self.display_gamma = Some(normalize_gamma(gamma));
     }
 
     /// The same glyph sheet sampled by world name geometry. Stock UI graph
@@ -134,29 +261,59 @@ impl RenderData {
         minimap_draws: &[Draw],
         textures: &[TexturePixels],
         minimap_mask: Option<usize>,
-        mut font_uploads: Vec<super::source_text::CellUpload>,
+        font_uploads: Vec<CellUpload>,
     ) {
         self.minimap_mask = minimap_mask;
-        self.font_uploads.append(&mut font_uploads);
-        self.draws.clear();
+        if !font_uploads.is_empty() {
+            self.font_uploads.push(font_uploads.into());
+        }
         self.pointer_draw = None;
-        self.draws.extend(
-            draws
-                .iter()
-                .filter(|draw| minimap_mask.is_some() || draw.circle_rect.is_none())
-                .cloned(),
-        );
+        copy_paint_quads(&mut self.draws, draws, minimap_mask);
         self.minimap_draws.clear();
         self.minimap_draws.extend_from_slice(minimap_draws);
-        for texture in textures.iter().skip(self.textures.len()) {
-            self.textures.push(TexturePixels {
-                wrap: texture.wrap,
-                width: texture.width,
-                height: texture.height,
-                rgba: texture.rgba.clone(),
-            });
+        self.extend_texture_pixels(textures);
+    }
+
+    pub fn extend_texture_pixels(&mut self, textures: &[TexturePixels]) {
+        self.textures.extend(
+            textures
+                .iter()
+                .skip(self.textures.len())
+                .map(shared_texture),
+        );
+    }
+
+    /// Install the newest paint while retaining earlier writes that have not
+    /// reached the queue. One renderer consumes one source UI texture namespace.
+    pub fn install_paint(&mut self, paint: UiPaintFrame) -> InstalledUiPaint {
+        let UiPaintFrame {
+            quads: [draws, minimap_draws],
+            minimap_mask,
+            textures,
+            glyphs,
+            pointer_draw,
+            display_gamma,
+        } = paint;
+        self.minimap_mask = minimap_mask;
+        self.pointer_draw = pointer_draw;
+        self.display_gamma = display_gamma;
+        let first_pending =
+            glyphs.partition_point(|batch| batch.sequence <= self.accepted_glyph_sequence);
+        for batch in &glyphs[first_pending..] {
+            self.font_uploads.push(Arc::clone(&batch.cells));
+            self.accepted_glyph_sequence = batch.sequence;
+        }
+        self.textures
+            .extend(textures.iter().skip(self.textures.len()).cloned());
+        InstalledUiPaint {
+            glyph_sequence: self.accepted_glyph_sequence,
+            quads: [
+                std::mem::replace(&mut self.draws, draws),
+                std::mem::replace(&mut self.minimap_draws, minimap_draws),
+            ],
         }
     }
+
     pub fn set_unit_portrait(&mut self, slot: usize, view: Option<wgpu::TextureView>) {
         assert!(slot < super::portraits::SLOTS.len());
         self.portrait_views
@@ -356,6 +513,10 @@ pub fn presentation_sample_is_gamma(format: wgpu::TextureFormat) -> bool {
         )
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "gpu_paint_tests.rs"]
+mod paint_tests;
+
 #[cfg(test)]
 mod layered_background_tests {
     use super::*;
@@ -443,7 +604,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             .draws
             .iter()
             .any(|d| d.texture == super::FONT_ATLAS_TEXTURE);
-        gpu.publish_font_cells(ctx, &mut self.pass.font_uploads, needs_font);
+        gpu.publish_font_cells(ctx, &self.pass.font_uploads, needs_font);
         gpu.portrait_groups
             .resize_with(self.pass.portrait_views.len(), || None);
         for (index, view) in self.pass.portrait_views.iter().enumerate() {
@@ -629,21 +790,6 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
                 view_formats: &[],
             });
-            ctx.queue_writes.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &texture,
-                    mip_level: 0,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &tex.rgba,
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(tex.width * 4),
-                    rows_per_image: Some(tex.height),
-                },
-                texture.size(),
-            );
             let view = texture.create_view(&Default::default());
             let group = ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("WoW UI texture group"),
@@ -667,6 +813,27 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 _texture: texture,
                 group,
             });
+        }
+        // Allocation and upload have separate lifetimes. An aborted graph
+        // retains its allocations, but must stage their pixels again.
+        let first_pending = gpu.uploaded_textures;
+        for (source, target) in self
+            .pass
+            .textures
+            .iter()
+            .zip(&gpu.textures)
+            .skip(first_pending)
+        {
+            ctx.queue_writes.write_texture(
+                target._texture.as_image_copy(),
+                &source.rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(source.width * 4),
+                    rows_per_image: Some(source.height),
+                },
+                target._texture.size(),
+            );
         }
         let mask_id = self.pass.minimap_mask.unwrap_or(0);
         if !self.pass.draws.is_empty()
@@ -1028,7 +1195,10 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
         }
     }
     fn after_submit(&mut self) {
-        self.pass.gpu.as_mut().unwrap().uploaded_ramp = Some(self.display_gamma);
+        let gpu = self.pass.gpu.as_mut().unwrap();
+        gpu.uploaded_ramp = Some(self.display_gamma);
+        gpu.uploaded_textures = gpu.textures.len();
+        self.pass.font_uploads.clear();
         self.pass.submitted += 1;
     }
 }
@@ -1156,6 +1326,7 @@ impl Gpu {
             minimap_view: None,
             minimap_pipeline: None,
             textures: Vec::new(),
+            uploaded_textures: 0,
             font_atlas: None,
             model_gpu: Vec::new(),
             external_model_groups: Vec::new(),

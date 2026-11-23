@@ -3,6 +3,7 @@
 use super::super::source_text::{CellUpload, SHEET_SIZE};
 use super::{Gpu, GpuTexture};
 use myth::renderer::graph::core::PrepareContext;
+use std::sync::Arc;
 impl Gpu {
     pub(super) fn ensure_font_atlas(&mut self, device: &wgpu::Device) -> &GpuTexture {
         self.font_atlas.get_or_insert_with(|| {
@@ -47,14 +48,14 @@ impl Gpu {
     pub(super) fn publish_font_cells(
         &mut self,
         ctx: &mut PrepareContext<'_>,
-        cells: &mut Vec<CellUpload>,
+        batches: &[Arc<[CellUpload]>],
         needed: bool,
     ) {
-        if !needed && cells.is_empty() {
+        if !needed && batches.is_empty() {
             return;
         }
         let atlas = self.ensure_font_atlas(ctx.device);
-        for cell in cells.drain(..) {
+        for cell in batches.iter().flat_map(|batch| batch.iter()) {
             ctx.queue_writes.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &atlas._texture,

@@ -326,10 +326,9 @@ impl PointerHost {
         Ok(())
     }
     pub fn append_ui(&self, ui: &mut StockUi<ClientHost>) {
-        let draw = self.pictures.prepare_ui_draw(
+        let draw = self.pictures.prepare_source_draw(
             &mut ui.textures,
             &mut ui.texture_ids,
-            &mut ui.render,
             ui.size,
         );
         ui.set_host_pointer_draw(draw);

@@ -1,6 +1,8 @@
 //! Viewer host publication into the shared Menilla UI renderer.
 use super::{StockUi, UiHost};
-pub use menilla_assets::ui::gpu::{source_models, RenderData, WowUiNode};
+pub use menilla_assets::ui::gpu::{
+    source_models, InstalledUiPaint, RenderData, UiPaintFrame, UiPaintPublisher, WowUiNode,
+};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
     pub fn world_font_texture(&mut self, engine: &myth::prelude::Engine) -> Option<wgpu::Texture> {
@@ -13,7 +15,7 @@ impl<H: UiHost> StockUi<H> {
         self.host_pointer = draw;
     }
     pub fn set_display_gamma(&mut self, gamma: f32) {
-        self.render.set_display_gamma(gamma);
+        self.paint.set_display_gamma(gamma);
     }
     /// The source ModelFFX scene paints at its own ARTWORK callback in the
     /// original draw list, below its children and later strata.
@@ -69,8 +71,8 @@ impl<H: UiHost> StockUi<H> {
             .wire_composite(graph, bb, gamma_source)
     }
     /// Seal the current paint and upload lists before graph construction. The
-    /// consumer needs only the persistent render data, never the Lua host.
-    pub fn publish_for_render(&mut self, overlay: &[super::Draw]) -> &mut RenderData {
+    /// result owns its inputs and can be delivered in order to the UI renderer.
+    pub fn capture_paint(&mut self, overlay: &[super::Draw]) -> UiPaintFrame {
         let overlay_texture = (!overlay.is_empty()).then(|| {
             *self
                 .texture_ids
@@ -88,22 +90,31 @@ impl<H: UiHost> StockUi<H> {
         });
         let mask = self.minimap_mask_texture();
         let (_, uploads) = self.font_atlas.take_uploads();
-        self.render.publish_frame(
+        let mut paint = self.paint.capture(
             &self.draws,
             &self.minimap_draws,
             &self.textures,
             mask,
             uploads,
         );
-        self.render.set_pointer_draw(self.host_pointer.clone());
-        if let Some(texture) = overlay_texture {
-            self.render
-                .draws
-                .extend(overlay.iter().cloned().map(|mut draw| {
-                    draw.texture = texture;
-                    draw
-                }));
+        if let Some(pointer) = self.host_pointer.clone() {
+            paint.set_pointer(pointer);
         }
+        if let Some(texture) = overlay_texture {
+            paint.append_overlay(overlay, texture);
+        }
+        paint
+    }
+
+    /// Return the install receipt from the renderer consuming this UI's paint.
+    pub fn acknowledge_paint(&mut self, installed: InstalledUiPaint) {
+        self.paint.acknowledge(installed);
+    }
+
+    pub fn publish_for_render(&mut self, overlay: &[super::Draw]) -> &mut RenderData {
+        let paint = self.capture_paint(overlay);
+        let installed = self.render.install_paint(paint);
+        self.acknowledge_paint(installed);
         &mut self.render
     }
 }

@@ -268,13 +268,11 @@ impl StockCursor {
             self.last_visible = Some(visible);
         }
     }
-    /// Prepare the host-owned quad for the source UI's wire-time append. Keep
-    /// both texture prefixes identical: later source texture insertions share IDs.
-    pub fn prepare_ui_draw(
+    /// Prepare the quad and its source texture ID before the paint is captured.
+    pub fn prepare_source_draw(
         &self,
         textures: &mut Vec<TexturePixels>,
         ids: &mut HashMap<String, usize>,
-        render: &mut RenderData,
         size: (u32, u32),
     ) -> Option<Draw> {
         if let Some((key, image, position)) = self.software_picture() {
@@ -292,11 +290,23 @@ impl StockCursor {
                 ids.insert(cache_key, id);
                 id
             };
-            Self::sync_textures(textures, render);
             return Some(cursor_quad(index, image.size, position, size));
         }
         None
     }
+
+    pub fn prepare_ui_draw(
+        &self,
+        textures: &mut Vec<TexturePixels>,
+        ids: &mut HashMap<String, usize>,
+        render: &mut RenderData,
+        size: (u32, u32),
+    ) -> Option<Draw> {
+        let draw = self.prepare_source_draw(textures, ids, size)?;
+        render.extend_texture_pixels(textures);
+        Some(draw)
+    }
+
     /// The cover owns a separate texture prefix and has no source-UI ID map.
     pub fn append_cover(
         &self,
@@ -307,16 +317,6 @@ impl StockCursor {
     ) {
         let draw = self.prepare_ui_draw(textures, ids, render, size);
         render.set_pointer_draw(draw);
-    }
-    fn sync_textures(textures: &[TexturePixels], render: &mut RenderData) {
-        for image in &textures[render.textures.len()..] {
-            render.textures.push(TexturePixels {
-                wrap: image.wrap,
-                width: image.width,
-                height: image.height,
-                rgba: image.rgba.clone(),
-            });
-        }
     }
     fn software_picture(&self) -> Option<(&str, &Picture, [f32; 2])> {
         if !self.software || !self.focused || self.hidden {
