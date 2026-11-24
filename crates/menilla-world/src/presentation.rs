@@ -132,12 +132,7 @@ impl SourceGammaPresentation {
     pub fn compose<'a>(&'a mut self, engine: &'a mut Engine) -> Option<FrameComposer<'a>> {
         self.prepare(&mut engine.renderer);
         if let Some(scene) = engine.scene_manager.active_scene_mut() {
-            Self::configure_tone_mapping(scene);
-            scene.bloom.set_enabled(false);
-            scene.ssao.set_enabled(false);
-            scene.ssgi.set_enabled(false);
-            scene.ssr.set_enabled(false);
-            scene.ssss.set_enabled(false);
+            Self::configure_scene(scene);
         }
         Some(
             engine
@@ -146,6 +141,15 @@ impl SourceGammaPresentation {
                     self.wire(graph, blackboard)
                 }),
         )
+    }
+
+    pub fn configure_scene(scene: &mut Scene) {
+        Self::configure_tone_mapping(scene);
+        scene.bloom.set_enabled(false);
+        scene.ssao.set_enabled(false);
+        scene.ssgi.set_enabled(false);
+        scene.ssr.set_enabled(false);
+        scene.ssss.set_enabled(false);
     }
 }
 

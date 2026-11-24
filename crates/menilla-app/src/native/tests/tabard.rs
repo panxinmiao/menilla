@@ -56,13 +56,9 @@ fn installed_native_tabard_preview_updates_the_source_body_and_stock_pane() {
         (rect, ui.source_screen().stretch)
     };
     let worn = engine.renderer.readback_pixels().unwrap();
-    client
-        .session
-        .world_ui
-        .as_mut()
-        .unwrap()
-        .set_service_preview(ServicePreview::Tabard, None);
-    client.render(&mut engine).unwrap();
+    render_stock_pane_control(&mut client, &mut engine, |ui| {
+        ui.set_service_preview(ServicePreview::Tabard, None);
+    });
     let no_pane = engine.renderer.readback_pixels().unwrap();
     let (width, height) = engine.size();
     let scale = height as f32 / 768.;

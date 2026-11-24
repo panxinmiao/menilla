@@ -47,6 +47,7 @@ pub(super) struct Gpu {
     font_atlas: Option<GpuTexture>,
     model_gpu: Vec<source_models::ModelGpu>,
     external_model_groups: Vec<Option<wgpu::BindGroup>>,
+    retained_view_groups: HashMap<usize, (wgpu::TextureView, wgpu::BindGroup)>,
     premultiplied: HashMap<wgpu::TextureFormat, wgpu::RenderPipeline>,
     character_group: Option<wgpu::BindGroup>,
     inspect_group: Option<wgpu::BindGroup>,
@@ -88,6 +89,7 @@ pub struct UiPaintFrame {
     textures: Arc<Vec<Arc<TexturePixels>>>,
     glyphs: Arc<Vec<GlyphBatch>>,
     models: Arc<Vec<UiModelPaint>>,
+    retained_views: Arc<HashMap<usize, RetainedTextureView>>,
     pointer_draw: Option<usize>,
     display_gamma: Option<f32>,
 }
@@ -121,12 +123,38 @@ pub struct UiPaintPublisher {
     textures: Arc<Vec<Arc<TexturePixels>>>,
     glyphs: Arc<Vec<GlyphBatch>>,
     models: Arc<Vec<UiModelPaint>>,
+    retained_views: Arc<HashMap<usize, RetainedTextureView>>,
+    epoch: Arc<()>,
     glyph_sequence: u64,
     quads: [Vec<Draw>; 2],
     display_gamma: Option<f32>,
 }
 
 impl UiPaintPublisher {
+    /// Identifies the owning UI across loading, Lua reload and deferred replies.
+    pub fn epoch(&self) -> Arc<()> {
+        Arc::clone(&self.epoch)
+    }
+
+    pub fn set_view(&mut self, texture: usize, view: Option<RetainedTextureView>) {
+        match view {
+            Some(view) => {
+                if self.retained_views.get(&texture).is_none_or(|old| old.view() != view.view()) {
+                    Arc::make_mut(&mut self.retained_views).insert(texture, view);
+                }
+            }
+            None => {
+                if self.retained_views.contains_key(&texture) {
+                    Arc::make_mut(&mut self.retained_views).remove(&texture);
+                }
+            }
+        }
+    }
+
+    pub fn has_view(&self, texture: usize) -> bool {
+        self.retained_views.contains_key(&texture)
+    }
+
     pub fn set_models(&mut self, models: Vec<UiModelPaint>) {
         if !models.is_empty() || !self.models.is_empty() {
             self.models = Arc::new(models);
@@ -167,6 +195,7 @@ impl UiPaintPublisher {
             textures: Arc::clone(&self.textures),
             glyphs: Arc::clone(&self.glyphs),
             models: Arc::clone(&self.models),
+            retained_views: Arc::clone(&self.retained_views),
             pointer_draw: None,
             display_gamma: self.display_gamma,
         }
@@ -215,6 +244,7 @@ fn copy_paint_quads(output: &mut Vec<Draw>, draws: &[Draw], minimap_mask: Option
 pub struct RenderData {
     gpu: Option<Gpu>,
     models: Arc<Vec<UiModelPaint>>,
+    retained_views: Arc<HashMap<usize, RetainedTextureView>>,
     minimap_mask: Option<usize>,
     pub textures: Vec<Arc<TexturePixels>>,
     font_uploads: Vec<Arc<[CellUpload]>>,
@@ -306,6 +336,7 @@ impl RenderData {
             textures,
             glyphs,
             models,
+            retained_views,
             pointer_draw,
             display_gamma,
         } = paint;
@@ -313,6 +344,7 @@ impl RenderData {
         self.pointer_draw = pointer_draw;
         self.display_gamma = display_gamma;
         self.models = models;
+        self.retained_views = retained_views;
         let first_pending =
             glyphs.partition_point(|batch| batch.sequence <= self.accepted_glyph_sequence);
         for batch in &glyphs[first_pending..] {
@@ -632,6 +664,22 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 self.pass.portrait_dirty[index] = false;
             }
         }
+        gpu.retained_view_groups.retain(|id, _| self.pass.retained_views.contains_key(id));
+        for (&id, view) in self.pass.retained_views.as_ref() {
+            if gpu.retained_view_groups.get(&id).is_some_and(|(bound, _)| bound == view.view()) {
+                continue;
+            }
+            let sampler = if matches!(id, super::CHARACTER_PREVIEW_TEXTURE | super::INSPECT_PREVIEW_TEXTURE
+                | super::PLAYER_PORTRAIT_TEXTURE | super::TARGET_PORTRAIT_TEXTURE)
+                || ServicePreview::from_texture(id).is_some()
+            {
+                &gpu.sampler
+            } else {
+                &gpu.map_sampler
+            };
+            let group = ui_view_group(ctx.device, &gpu.texture_layout, view.view(), sampler);
+            gpu.retained_view_groups.insert(id, (view.view().clone(), group));
+        }
         gpu.model_gpu.truncate(self.pass.models.len());
         gpu.external_model_groups = self
             .pass
@@ -658,7 +706,8 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 &gpu.map_sampler,
             );
         }
-        if (!self.pass.models.is_empty() || self.pass.glue_scene.is_some())
+        if (!self.pass.models.is_empty() || self.pass.glue_scene.is_some()
+            || self.pass.retained_views.contains_key(&super::GLUE_SCENE_TEXTURE))
             && !gpu.premultiplied.contains_key(&self.gamma_format)
         {
             gpu.premultiplied.insert(
@@ -1132,7 +1181,9 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                     p.set_pipeline(&gpu.pipelines[&(d.blend, self.gamma_format)]);
                 }
 
-                let group = if let Some(slot) = super::source_models::texture_slot(d.texture) {
+                let group = if let Some((_, group)) = gpu.retained_view_groups.get(&d.texture) {
+                    group
+                } else if let Some(slot) = super::source_models::texture_slot(d.texture) {
                     let Some(group) = gpu
                         .external_model_groups
                         .get(slot)
@@ -1351,6 +1402,7 @@ impl Gpu {
             font_atlas: None,
             model_gpu: Vec::new(),
             external_model_groups: Vec::new(),
+            retained_view_groups: HashMap::new(),
             premultiplied: HashMap::new(),
             character_group: None,
             inspect_group: None,
@@ -1390,9 +1442,18 @@ fn ui_pipeline(
     )
 }
 fn map_group(device: &wgpu::Device, gpu: &Gpu, view: &wgpu::TextureView) -> wgpu::BindGroup {
+    ui_view_group(device, &gpu.texture_layout, view, &gpu.map_sampler)
+}
+
+fn ui_view_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+    sampler: &wgpu::Sampler,
+) -> wgpu::BindGroup {
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Original minimap tile"),
-        layout: &gpu.texture_layout,
+        label: Some("WoW sampled UI view"),
+        layout,
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
@@ -1400,7 +1461,7 @@ fn map_group(device: &wgpu::Device, gpu: &Gpu, view: &wgpu::TextureView) -> wgpu
             },
             wgpu::BindGroupEntry {
                 binding: 1,
-                resource: wgpu::BindingResource::Sampler(&gpu.map_sampler),
+                resource: wgpu::BindingResource::Sampler(sampler),
             },
         ],
     })

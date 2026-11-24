@@ -1,6 +1,6 @@
 //! Draw publication only: canonical token/subject/cache ownership stays in the app.
 use super::{StockUi, UiHost};
-use menilla_assets::ui::portraits;
+use menilla_assets::ui::{portraits, RetainedTextureView};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum PortraitSource {
     Live,
@@ -12,11 +12,11 @@ impl<H: UiHost> StockUi<H> {
     pub fn portrait_requests(&self) -> &[String] {
         &self.portrait_requests
     }
-    pub fn set_unit_portrait(&mut self, token: &str, view: wgpu::TextureView) {
+    pub fn set_unit_portrait(&mut self, token: &str, view: RetainedTextureView) {
         let Some(slot) = portraits::slot(token) else {
             return;
         };
-        self.render.set_unit_portrait(slot, Some(view));
+        self.paint.set_view(portraits::texture(slot), Some(view));
         self.portrait_sources
             .insert(token.to_owned(), PortraitSource::Live);
     }
@@ -28,20 +28,20 @@ impl<H: UiHost> StockUi<H> {
             PortraitSource::File(p.to_owned())
         });
         if self.portrait_sources.get(token) != Some(&source) {
-            self.render.set_unit_portrait(slot, None);
+            self.paint.set_view(portraits::texture(slot), None);
             self.portrait_sources.insert(token.to_owned(), source);
         }
     }
     pub fn clear_unit_portraits(&mut self) {
         for slot in 0..portraits::SLOTS.len() {
-            self.render.set_unit_portrait(slot, None);
+            self.paint.set_view(portraits::texture(slot), None);
         }
         self.portrait_sources.clear();
     }
     pub(super) fn portrait_texture(&mut self, token: &str, wrap: bool) -> Option<usize> {
         match self.portrait_sources.get(token).cloned() {
             Some(PortraitSource::Live) => portraits::slot(token)
-                .filter(|&s| self.render.has_unit_portrait(s))
+                .filter(|&s| self.paint.has_view(portraits::texture(s)))
                 .map(portraits::texture),
             Some(PortraitSource::File(path)) => self.texture_wrapped(&path, wrap),
             Some(PortraitSource::Empty) => None,

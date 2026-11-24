@@ -8,6 +8,7 @@ mod creature_audio;
 mod death_loot;
 mod display;
 mod frame;
+mod frame_worker;
 mod hard_landing;
 mod hold;
 mod melee_audio;
@@ -277,6 +278,7 @@ fn execute(options: Options, build: BuildId) -> Result<()> {
 
 struct Client {
     session: NativeSession,
+    window_dispatch: Option<frame_worker::Dispatch>,
     glue: GlueSceneRenderer,
     audio: ViewerAudio,
     item_group_sounds: Option<ItemGroupSoundsCatalog>,
@@ -483,6 +485,7 @@ impl Client {
             data: options.data()?,
             exit: false,
             frames: 0,
+            window_dispatch: None,
             errors: vec![],
             unbound_events: 0,
             unbound_arrivals: 0,
@@ -1658,6 +1661,23 @@ impl Client {
     }
 
     fn render(&mut self, engine: &mut Engine) -> Result<()> {
+        let mut dispatch = self.window_dispatch.take();
+        let result = self.render_frame(engine, dispatch.as_mut());
+        self.window_dispatch = dispatch;
+        result
+    }
+
+    fn render_frame(
+        &mut self,
+        engine: &mut Engine,
+        mut dispatch: Option<&mut frame_worker::Dispatch>,
+    ) -> Result<()> {
+        if let Some(dispatch) = dispatch.as_deref_mut() {
+            if dispatch.owns_surface() && !dispatch.eligible(self, engine) {
+                dispatch.receive(self, engine)?;
+                dispatch.release_surface(engine, true)?;
+            }
+        }
         self.audio.source_world_hold(self.cover.active);
         if self.cover.active {
             self.model_events.discard_held_events();
@@ -1669,13 +1689,18 @@ impl Client {
         }
         let render_started = Instant::now();
         let glue_render_started = Instant::now();
+        if self.session.state != ClientState::InWorld {
+            if let Some(dispatch) = dispatch.as_deref_mut() {
+                dispatch.receive(self, engine)?;
+            }
+        }
         if let Some(frame) = self.glue.prepare_render(engine) {
             frame.render();
         }
         self.profile
             .record("glue_scene_render", glue_render_started.elapsed());
         if let Some(ui) = &mut self.session.glue {
-            ui.set_glue_scene_view(self.glue.texture_view());
+            ui.set_glue_scene_view(self.glue.retained_view());
         }
         let widescreen = self
             .session
@@ -1826,6 +1851,10 @@ impl Client {
                 .source_model_events(std::iter::empty(), &[], self.virtual_delta)?;
         }
         if self.present_held() {
+            if let Some(dispatch) = dispatch.as_deref_mut() {
+                dispatch.receive(self, engine)?;
+                dispatch.release_surface(engine, true)?;
+            }
             // Keep the old frame on short reloads. On slow reloads present an
             // opaque progress layer without extracting a partly loaded world.
             let previous = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
@@ -1890,6 +1919,9 @@ impl Client {
             .record("pointer_picking", pointer_started.elapsed());
         if self.cover.active {
             self.pointer.append_cover(&mut self.cover, engine.size());
+        }
+        if let Some(dispatch) = dispatch.as_deref_mut() {
+            dispatch.receive(self, engine)?;
         }
         let portraits_started = Instant::now();
         if let Some(world) = &self.world {
@@ -1964,8 +1996,28 @@ impl Client {
         }
         let cine_overlay = self.cinematic.overlay(engine.size());
         let previous_attempt = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
-        let frame = self.publish_window_frame(engine, display_gamma, &cine_overlay);
-        let frame = frame.render();
+        let sync_world = self.window_world_active();
+        let turn = dispatch.as_deref().filter(|_| sync_world)
+            .and_then(|dispatch| dispatch.sample_turn(self, engine));
+        let started = Instant::now();
+        let sent = if let Some(dispatch) = dispatch.as_deref_mut().filter(|d| d.eligible(self, engine)) {
+            dispatch.submit(self, engine, display_gamma, &cine_overlay, turn)?
+        } else {
+            false
+        };
+        let frame = if sent {
+            frame::WindowFrameResult {
+                attempted: false,
+                world_compose_time: sync_world.then(|| started.elapsed()),
+                #[cfg(test)]
+                world_draw_time: None,
+            }
+        } else {
+            if let Some(dispatch) = dispatch.as_deref_mut() {
+                dispatch.release_surface(engine, true)?;
+            }
+            self.publish_window_frame(engine, display_gamma, &cine_overlay).render()
+        };
         if let Some(elapsed) = frame.world_compose_time {
             self.profile.record("world_compose_pre_rdg", elapsed);
             if let Some(timings) = self.world.as_ref().and_then(WorldView::source_order_timings) {
@@ -1993,6 +2045,16 @@ impl Client {
         }
         if frame.attempted && frame::submitted_since(engine, previous_attempt) {
             self.frames += 1;
+            if sync_world
+                && engine.renderer.latest_rdg_diagnostics().is_some_and(|frame| frame.presented())
+            {
+                if let Some(dispatch) = dispatch {
+                    dispatch.record_sync_world();
+                    if let Some(turn) = turn {
+                        dispatch.record_turn(turn, Instant::now());
+                    }
+                }
+            }
             self.nameplates.capture(
                 engine,
                 self.world.as_ref().filter(|world| {
@@ -2192,7 +2254,10 @@ impl AppHandler for NativeClient {
         });
         app.display = Some(display);
         match result {
-            Ok(c) => app.client = Some(c),
+            Ok(mut c) => {
+                c.window_dispatch = Some(frame_worker::Dispatch::from_process());
+                app.client = Some(c);
+            }
             Err(e) => app.fail(e),
         };
         let size = window.inner_size();
@@ -2210,11 +2275,18 @@ impl AppHandler for NativeClient {
     }
     fn on_lifecycle_changed(
         &mut self,
-        _engine: &mut Engine,
+        engine: &mut Engine,
         _window: &dyn Window,
-        _event: myth::app::AppLifecycleEvent,
+        event: myth::app::AppLifecycleEvent,
     ) {
         self.pacing.invalidate();
+        if event.current == myth::app::AppLifecycleState::Suspended {
+            if let Some(client) = &mut self.client {
+                if let Err(error) = client.release_window_worker(engine, false, false) {
+                    self.fail(error);
+                }
+            }
+        }
     }
     fn on_event(&mut self, engine: &mut Engine, window: &dyn Window, event: &dyn Any) -> bool {
         let Some(event) = event.downcast_ref::<winit::event::WindowEvent>() else {
@@ -2234,13 +2306,25 @@ impl AppHandler for NativeClient {
         let Some(client) = &mut self.client else {
             return false;
         };
+        if let Err(error) = client.poll_window_worker(engine) {
+            self.fail(error);
+            return true;
+        }
         // Stamp original raw records before a cover, edit box or pick hold can consume them.
+        if !self.replaying_input {
+            client.probe_window_turn(engine, event);
+        }
         if !self.replaying_input && self.idle_input.observe(event, self.cursor_grabbed) {
             client.session.note_idle_input(self.started.elapsed());
         }
         if let winit::event::WindowEvent::Resized(size) = event {
             if size.width > 0 && size.height > 0 {
                 client.resize((size.width, size.height));
+            } else {
+                if let Err(error) = client.release_window_worker(engine, true, false) {
+                    self.fail(error);
+                    return true;
+                }
             }
         }
         if let Some(display) = &mut self.display {
@@ -2276,7 +2360,8 @@ impl AppHandler for NativeClient {
             }
         }
         if matches!(event, winit::event::WindowEvent::CloseRequested) {
-            let result = client.session.shutdown();
+            let receipt = client.release_window_worker(engine, false, true);
+            let result = client.session.shutdown().and(receipt);
             client.audio.stop_all();
             self.exit = true;
             if let Err(error) = result {
@@ -2455,6 +2540,11 @@ impl AppHandler for NativeClient {
         }
     }
     fn render(&mut self, engine: &mut Engine, window: &dyn Window) {
+        let (width, height) = engine.size();
+        if width == 0 || height == 0 {
+            self.pacing.invalidate();
+            return;
+        }
         let surface_window = window
             .as_any()
             .downcast_ref::<winit::window::Window>()
@@ -2463,10 +2553,9 @@ impl AppHandler for NativeClient {
                 size.width != 0
                     && size.height != 0
                     && engine.lifecycle_state() == myth::app::AppLifecycleState::Active
-                    && engine
-                        .renderer
-                        .wgpu_ctx()
-                        .is_some_and(|ctx| ctx.surface.is_some())
+                    && (engine.renderer.wgpu_ctx().is_some_and(|ctx| ctx.surface.is_some())
+                        || self.client.as_ref().and_then(|c| c.window_dispatch.as_ref())
+                            .is_some_and(frame_worker::Dispatch::owns_surface))
             });
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         let present_policy_started = Instant::now();

@@ -3,16 +3,19 @@ use benilla_ui::{
     script::{movie_bitmap, MovieBitmap, UiScript},
     widget::FrameHandle,
 };
-use menilla_assets::ui::{RenderData, MOVIE_TEXTURE_BASE, MOVIE_TEXTURE_LIMIT};
+use menilla_assets::{
+    retained_texture::{RetainedTexturePool, RetainedTextureView},
+    ui::{gpu::UiPaintPublisher, MOVIE_TEXTURE_BASE, MOVIE_TEXTURE_LIMIT},
+};
 use myth::renderer::Renderer;
 use std::collections::HashMap;
 
 struct Image {
     run: u64,
-    serial: u64,
+    serial: Option<u64>,
     bitmap: MovieBitmap,
     slot: usize,
-    texture: wgpu::Texture,
+    output: RetainedTexturePool,
 }
 
 #[derive(Default)]
@@ -26,15 +29,20 @@ impl Images {
     pub(super) fn picture(&self, frame: FrameHandle) -> Option<(usize, MovieBitmap)> {
         self.images
             .get(&frame)
-            .map(|image| (image.slot, image.bitmap))
+            .and_then(|image| image.serial.map(|_| (image.slot, image.bitmap)))
     }
 
-    pub(super) fn sync(&mut self, script: &UiScript, render: &mut RenderData, renderer: &Renderer) {
+    pub(super) fn sync(
+        &mut self,
+        script: &UiScript,
+        paint: &mut UiPaintPublisher,
+        renderer: &Renderer,
+    ) {
         let pictures = script.movie_pictures();
         self.images.retain(|frame, image| {
             let live = pictures.iter().any(|picture| picture.frame == *frame);
             if !live {
-                render.set_movie_view(image.slot, None);
+                paint.set_view(image.slot, None);
             }
             live
         });
@@ -43,9 +51,9 @@ impl Images {
         };
         for picture in pictures {
             let previous = self.images.get(&picture.frame);
-            if previous
-                .is_some_and(|image| image.run == picture.id && image.serial == picture.serial)
-            {
+            if previous.is_some_and(|image| {
+                image.run == picture.id && image.serial == Some(picture.serial)
+            }) {
                 continue;
             }
             let Some(bitmap) = movie_bitmap(picture.width) else {
@@ -57,7 +65,7 @@ impl Images {
             if !fill_bitmap(bitmap, &self.decoded, picture.height, &mut self.bitmap) {
                 continue;
             }
-            if previous.is_none_or(|image| image.bitmap != bitmap) {
+            if previous.is_none_or(|image| image.bitmap != bitmap || image.run != picture.id) {
                 let slot = previous.map(|image| image.slot).or_else(|| {
                     (MOVIE_TEXTURE_BASE..MOVIE_TEXTURE_LIMIT)
                         .find(|slot| !self.images.values().any(|image| image.slot == *slot))
@@ -65,7 +73,24 @@ impl Images {
                 let Some(slot) = slot else {
                     continue;
                 };
-                let texture = device.create_texture(&wgpu::TextureDescriptor {
+                paint.set_view(slot, None);
+                self.images.insert(
+                    picture.frame,
+                    Image {
+                        run: picture.id,
+                        serial: None,
+                        bitmap,
+                        slot,
+                        output: RetainedTexturePool::default(),
+                    },
+                );
+            }
+            let image = self
+                .images
+                .get_mut(&picture.frame)
+                .expect("movie picture is seated");
+            let Some(target) = image.output.acquire(|| {
+                RetainedTextureView::new(device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("WoW MovieFrame decoded picture"),
                     size: wgpu::Extent3d {
                         width: bitmap.width,
@@ -78,35 +103,24 @@ impl Images {
                     format: wgpu::TextureFormat::Rgba8Unorm,
                     usage: wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::TEXTURE_BINDING,
                     view_formats: &[],
-                });
-                render.set_movie_view(slot, Some(texture.create_view(&Default::default())));
-                self.images.insert(
-                    picture.frame,
-                    Image {
-                        run: picture.id,
-                        serial: picture.serial,
-                        bitmap,
-                        slot,
-                        texture,
-                    },
-                );
-            }
-            let image = self
-                .images
-                .get_mut(&picture.frame)
-                .expect("movie picture is seated");
+                }))
+            }) else {
+                continue;
+            };
+            let texture = image.output.target(target).texture();
             queue.write_texture(
-                image.texture.as_image_copy(),
+                texture.as_image_copy(),
                 &self.bitmap,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(bitmap.width * 4),
                     rows_per_image: Some(bitmap.height),
                 },
-                image.texture.size(),
+                texture.size(),
             );
-            image.run = picture.id;
-            image.serial = picture.serial;
+            image.output.publish(target);
+            image.serial = Some(picture.serial);
+            paint.set_view(image.slot, image.output.current());
         }
     }
 }

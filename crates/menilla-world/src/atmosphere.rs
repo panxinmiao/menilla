@@ -45,17 +45,18 @@ use myth::{
     assets::AssetServer,
     prelude::*,
     renderer::{
-        HDR_TEXTURE_FORMAT, Renderer,
+        Renderer,
         graph::{
             FrameComposer,
-            core::{
-                GraphBlackboard, HookDepthRequirement, HookStage, RenderGraph, RenderPassBuilder,
-                RenderTargetOps, TemplateFullscreenPass, TextureDesc, TextureNodeId,
-            },
+            core::{GraphBlackboard, RenderGraph, TemplateFullscreenPass, TextureNodeId},
         },
     },
 };
 use std::{cell::Cell, collections::BTreeSet, rc::Rc, sync::Arc};
+
+#[path = "atmosphere_graph.rs"]
+mod graph;
+use graph::{EffectDraw, WorldEffects, build_decode, wire_complete_world, wire_static_gx, wire_world};
 
 const DECODE: &str = r#"
 struct VertexOutput{@builtin(position) position:vec4<f32>};
@@ -195,6 +196,99 @@ impl<'a> PreparedAtmosphereFrame<'a> {
             world_labels,
         )
     }
+}
+
+struct SourceWorldGraph<'a> {
+    source_order: &'a mut crate::runtime::source_order::SourceOrder,
+    effects: WorldEffects<Option<&'a mut WowEffectPass>>,
+    ffx: &'a mut SourceFfxGraph,
+    frame: FfxFrame,
+    decode: Option<&'a TemplateFullscreenPass>,
+}
+
+fn live_effect(pass: Option<&mut WowEffectPass>) -> Option<EffectDraw<'_>> {
+    pass.map(|pass| EffectDraw { pass, paint: None })
+}
+
+/// World effects and the exact FFX frame from the producer. Each pass retains
+/// immutable packed geometry and its source texture catalogue.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct AtmosphereEffectsFrame {
+    effects: WorldEffects<Option<FxPaint>>,
+    frame: FfxFrame,
+}
+
+/// The detached world keeps its own persistent GPU resources per source stream.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct AtmosphereRenderCache {
+    effects: WorldEffects<WowEffectPass>,
+    ffx: SourceFfxGraph,
+    decode: Option<TemplateFullscreenPass>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Default for AtmosphereRenderCache {
+    fn default() -> Self {
+        Self {
+            effects: WorldEffects {
+                transparent: std::array::from_fn(|_| WowEffectPass::new(Vec::new())),
+                post: std::array::from_fn(|_| WowEffectPass::new(Vec::new())),
+            },
+            ffx: SourceFfxGraph::gamma_ui_ground(),
+            decode: None,
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl AtmosphereRenderCache {
+    pub(crate) fn prepare(&mut self, renderer: &mut Renderer) {
+        renderer.set_render_path(myth::renderer::RenderPath::HighFidelity);
+        if self.decode.is_none() {
+            self.decode = Some(build_decode(renderer));
+        }
+    }
+
+    pub(crate) fn wire<'a>(
+        &'a mut self,
+        composer: myth::renderer::ExtractedView<'a>,
+        published: AtmosphereEffectsFrame,
+        world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
+    ) -> (myth::renderer::ExtractedView<'a>, GammaGround) {
+        let mut transparent = published.effects.transparent.into_iter();
+        let mut post = published.effects.post.into_iter();
+        let effects = WorldEffects {
+            transparent: self.effects.transparent.each_mut().map(|pass| {
+                transparent.next().unwrap().map(|paint| EffectDraw {
+                    pass,
+                    paint: Some(paint),
+                })
+            }),
+            post: self.effects.post.each_mut().map(|pass| {
+                post.next().unwrap().map(|paint| EffectDraw {
+                    pass,
+                    paint: Some(paint),
+                })
+            }),
+        };
+        wire_world(
+            composer,
+            effects,
+            &mut self.ffx,
+            published.frame,
+            self.decode.as_ref().expect("prepared atmosphere decode"),
+            world_labels,
+        )
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn wire_extracted_gx<'a>(
+    composer: myth::renderer::ExtractedView<'a>,
+    retained: &'a mut menilla_assets::static_gx::StaticGxPass,
+    cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
+) -> myth::renderer::ExtractedView<'a> {
+    wire_static_gx(composer, retained, cohort, None)
 }
 
 /// The host's actual avatar/ride inputs to the source wind state.
@@ -905,17 +999,7 @@ impl Atmosphere {
     pub fn prepare_renderer(&mut self, renderer: &mut Renderer) {
         renderer.set_render_path(myth::renderer::RenderPath::HighFidelity);
         if self.decode.is_none() {
-            self.decode = Some(
-                RenderPassBuilder::fullscreen("Menilla final source decode")
-                    .inline_shader_template("menilla/environment_decode", DECODE)
-                    .bind_texture_2d(0, 0, wgpu::ShaderStages::FRAGMENT, true)
-                    .color_target(wgpu::ColorTargetState {
-                        format: HDR_TEXTURE_FORMAT,
-                        blend: None,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })
-                    .build(renderer),
-            );
+            self.decode = Some(build_decode(renderer));
         }
     }
 
@@ -964,18 +1048,14 @@ impl Atmosphere {
         graph: &mut RenderGraph<'a>,
         bb: GraphBlackboard,
     ) -> GraphBlackboard {
+        let graph_inputs = self.graph_inputs(None);
         wire_complete_world(
             graph,
             bb,
-            None,
-            &mut self.precipitation,
-            &mut self.drift,
-            &mut self.sky.celestial.glare_pass,
-            &mut self.ffx,
-            self.frame,
-            self.decode
-                .as_ref()
-                .expect("prepare source atmosphere graph"),
+            graph_inputs.effects.post.map(live_effect),
+            graph_inputs.ffx,
+            graph_inputs.frame,
+            graph_inputs.decode.expect("prepare source atmosphere graph"),
             None,
             [None, None],
         )
@@ -1008,9 +1088,7 @@ impl Atmosphere {
         ffx::configure_source_view(engine);
         self.prepare(engine);
         let scene = engine.scene_manager.active_scene_mut()?;
-        scene.flush_render_state();
-        let camera_world = scene.world_transform(scene.active_camera?)?;
-        self.source_order.prepare_scene(scene, &engine.assets);
+        let camera_world = self.prepare_order(scene, &engine.assets)?;
         let source_order = self.source_order.publish_for_composition(camera_world);
         Some(PreparedAtmosphereFrame {
             atmosphere: self,
@@ -1028,187 +1106,100 @@ impl Atmosphere {
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
         world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
     ) -> Option<(FrameComposer<'a>, GammaGround)> {
-        let source_order = &mut self.source_order;
-        let gamma = Rc::new(Cell::new(None));
-        let output = gamma.clone();
-        let (far, near) = effects.passes();
-        let far_paint = far.capture_paint();
-        let near_paint = near.capture_paint();
-        let precipitation = &mut self.precipitation;
-        let shadows = self.blob_shadows.pass_mut();
-        let footprints = self.footprints.pass_mut();
-        let drift = &mut self.drift;
-        let ring = self.target_ring.pass_mut();
-        let reticle = self.reticle.pass_mut();
-        let foam = self.water_foam.pass_mut();
-        let glare = &mut self.sky.celestial.glare_pass;
-        let ffx = &mut self.ffx;
-        let frame = self.frame;
-        let decode = self.decode.as_ref()?;
+        let SourceWorldGraph {
+            source_order,
+            effects,
+            ffx,
+            frame,
+            decode,
+        } = self.graph_inputs(Some(effects));
+        let mut effects = effects.map(live_effect);
+        for slot in [&mut effects.transparent[0], &mut effects.post[0]] {
+            if let Some(effect) = slot {
+                effect.paint = Some(effect.pass.capture_paint());
+            }
+        }
+        let decode = decode?;
         let assets = engine.assets.clone();
         let composer = engine
             .compose_frame()?
             .with_transparent_companions(order_frame.depth_companions())
             .with_transparent_order_provider(move |view| {
                 source_order.resolve_prepared(order_frame, view)
-            })
-            .add_custom_pass(
-                HookStage::AfterTransparentDepth(-57_000),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = far
-                        .wire_published_gamma_hdr(far_paint, graph, color, bb.scene_depth)
-                        .expect("source far FX graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-            .add_custom_pass(HookStage::BeforePostProcess, move |graph, bb| {
-                wire_complete_world(
-                    graph,
-                    bb,
-                    Some((near, near_paint)),
-                    precipitation,
-                    drift,
-                    glare,
-                    ffx,
-                    frame,
-                    decode,
-                    Some(output),
-                    world_labels,
-                )
             });
-        let composer = if let Some(ring) = ring {
-            composer.add_custom_pass(
-                HookStage::AfterTransparentDepth(RING_RUNG),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = ring
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
-                        .expect("source selection ring graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-        } else {
-            composer
-        };
-        let composer = if let Some(shadows) = shadows {
-            composer.add_custom_pass(
-                HookStage::AfterTransparentDepth(SHADOW_RUNG),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = shadows
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
-                        .expect("source blob shadow graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-        } else {
-            composer
-        };
-        let composer = if let Some(footprints) = footprints {
-            composer.add_custom_pass(
-                HookStage::AfterTransparentDepth(FOOTPRINT_RUNG),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = footprints
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
-                        .expect("source footprint graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-        } else {
-            composer
-        };
-        let composer = if let Some(reticle) = reticle {
-            composer.add_custom_pass(
-                HookStage::AfterTransparentDepth(RETICLE_RUNG),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = reticle
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
-                        .expect("source ground reticle graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-        } else {
-            composer
-        };
-        let composer = if let Some(foam) = foam {
-            composer.add_custom_pass(
-                HookStage::AfterTransparentDepth(FOAM_RUNG),
-                move |graph, bb| {
-                    let Some(color) = bb.scene_color else {
-                        return bb;
-                    };
-                    let (color, depth) = foam
-                        .wire_gamma_hdr_with_depth(graph, color, bb.scene_depth)
-                        .expect("source water foam graph");
-                    GraphBlackboard {
-                        scene_color: Some(color),
-                        scene_depth: depth,
-                        ..bb
-                    }
-                },
-            )
-        } else {
-            composer
-        };
-        let composer = match (retained, cohort) {
-            (Some(retained), Some(cohort)) => {
-                let ticket = cohort.id();
-                composer
-                    .with_opaque_draw_replacement(cohort)
-                    .add_custom_pass_with_depth(
-                        HookStage::BeforeOpaque,
-                        HookDepthRequirement::OpaqueDepthAttachment,
-                        move |graph, bb| retained.wire(graph, bb, &assets, ticket),
-                    )
-            }
-            (Some(retained), None)
-                if {
-                    let status = retained.resident_prewarm_status();
-                    status.requested && !status.completed
-                } =>
-            {
-                // Hidden resident regions still need a submitted upload hook;
-                // absence of a color cohort never invents draw ownership.
-                composer.add_custom_pass(HookStage::BeforeOpaque, move |graph, bb| {
-                    retained.wire_prewarm(graph, bb, &assets)
-                })
-            }
-            _ => composer,
+        let (composer, gamma) = wire_world(composer, effects, ffx, frame, decode, world_labels);
+        let composer = match retained {
+            Some(retained) => wire_static_gx(composer, retained, cohort, Some(assets)),
+            None => composer,
         };
         Some((composer, gamma))
+    }
+
+    fn graph_inputs<'a>(&'a mut self, effects: Option<&'a mut EffectsRuntime>) -> SourceWorldGraph<'a> {
+        let (far, near) = effects.map_or((None, None), |effects| {
+            let (far, near) = effects.passes();
+            (Some(far), Some(near))
+        });
+        SourceWorldGraph {
+            source_order: &mut self.source_order,
+            effects: WorldEffects {
+                transparent: [
+                    far,
+                    self.target_ring.pass_mut(),
+                    self.blob_shadows.pass_mut(),
+                    self.footprints.pass_mut(),
+                    self.reticle.pass_mut(),
+                    self.water_foam.pass_mut(),
+                ],
+                post: [
+                    near,
+                    Some(&mut self.precipitation.pass),
+                    Some(&mut self.precipitation.snow_pass),
+                    Some(&mut self.precipitation.mist_pass),
+                    Some(&mut self.drift.pass),
+                    Some(&mut self.sky.celestial.glare_pass),
+                ],
+            },
+            ffx: &mut self.ffx,
+            frame: self.frame,
+            decode: self.decode.as_ref(),
+        }
+    }
+
+    fn prepare_order(&mut self, scene: &mut Scene, assets: &AssetServer) -> Option<Affine3A> {
+        scene.flush_render_state();
+        let camera_world = scene.world_transform(scene.active_camera?)?;
+        self.source_order.prepare_scene(scene, assets);
+        Some(camera_world)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepare_owned_order(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+    ) -> Option<Affine3A> {
+        ffx::configure_source_scene(scene);
+        Self::configure_scene(scene);
+        self.prepare_order(scene, assets)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn freeze_order(
+        &self,
+        frame: &myth::scene::SceneFrame<'_>,
+        camera_world: Affine3A,
+    ) -> Result<crate::runtime::source_order::FrozenSourceOrder> {
+        self.source_order.freeze(frame, camera_world)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn capture_effects(&mut self, effects: &mut EffectsRuntime) -> AtmosphereEffectsFrame {
+        let prepared = self.graph_inputs(Some(effects));
+        AtmosphereEffectsFrame {
+            effects: prepared.effects.map(|pass| pass.map(|pass| pass.capture_paint())),
+            frame: prepared.frame,
+        }
     }
 
     /// Read actual publication values, never reconstruct their clocks or curves.
@@ -1256,91 +1247,5 @@ impl Atmosphere {
             "source_config":self.config.diagnostics(),"ffx_frames":self.ffx.submitted_frames(),
             "ffx_uniform":self.frame.uniform
         })
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn wire_complete_world<'a>(
-    graph: &mut RenderGraph<'a>,
-    bb: GraphBlackboard,
-    near: Option<(&'a mut WowEffectPass, FxPaint)>,
-    precipitation: &'a mut Precipitation,
-    drift: &'a mut UnderwaterDrift,
-    glare: &'a mut WowEffectPass,
-    ffx: &'a mut SourceFfxGraph,
-    frame: FfxFrame,
-    decode: &'a TemplateFullscreenPass,
-    output: Option<GammaGround>,
-    world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
-) -> GraphBlackboard {
-    let Some(mut color) = bb.scene_color else {
-        return bb;
-    };
-    let mut depth = bb.scene_depth;
-    if let Some((near, paint)) = near {
-        (color, depth) = near
-            .wire_published_gamma_hdr(paint, graph, color, depth)
-            .expect("source near FX graph");
-    }
-    for (pass, label) in [
-        (&mut precipitation.pass, "rain"),
-        (&mut precipitation.snow_pass, "snow"),
-        (&mut precipitation.mist_pass, "mist"),
-        (&mut drift.pass, "drift"),
-        (glare, "glare"),
-    ] {
-        (color, depth) = pass
-            .wire_gamma_hdr_with_depth(graph, color, depth)
-            .unwrap_or_else(|e| panic!("source {label} FX graph: {e:#}"));
-    }
-    for label in world_labels.into_iter().flatten() {
-        let labels = label.wire(graph, GraphBlackboard {
-            scene_color: Some(color),
-            scene_depth: depth,
-            ..bb
-        });
-        color = labels.scene_color.expect("world label color retained");
-    }
-    let source = SourceGammaScene::checked(
-        graph,
-        color,
-        SceneDomain::AuthoredGamma,
-        SceneStage::CompleteWorldBeforeUi,
-    )
-    .expect("source world domain");
-    let gamma_texture = ffx.wire(graph, source, frame);
-    if let Some(output) = output {
-        output.set(Some(gamma_texture));
-    }
-    // Stock UI uses the explicit gamma ground; this linear path also
-    // makes --no-ui a complete source FFX presentation.
-    let desc = graph.texture_desc(gamma_texture);
-    let linear = graph.add_pass("Menilla source linear output", |b| {
-        b.read_texture(gamma_texture);
-        let target = b.create_texture(
-            "Menilla decoded source world",
-            TextureDesc::new_2d(
-                desc.size.width,
-                desc.size.height,
-                HDR_TEXTURE_FORMAT,
-                wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-            ),
-        );
-        let node = decode.build_node(
-            b,
-            "Menilla source linear output",
-            target,
-            RenderTargetOps::DontCare,
-            Some("Menilla authored gamma FFX"),
-            |bindings| {
-                bindings.bind_texture(0, 0, gamma_texture);
-            },
-        );
-        (node, target)
-    });
-    GraphBlackboard {
-        scene_color: Some(linear),
-        scene_depth: depth,
-        ..bb
     }
 }

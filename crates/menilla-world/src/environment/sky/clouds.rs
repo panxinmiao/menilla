@@ -75,7 +75,7 @@ pub const CLOUD_SHADER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../menilla-assets/src/environment/shaders/source_cloud_backend.wgsl"
 ));
-#[myth_material(shader="wow/source_cloud",shader_template_src=CLOUD_SHADER,depth_shader_template_src=CLOUD_SHADER,crate_path="myth::resources")]
+#[myth_material(shader="wow/source_cloud",shader_template_src=CLOUD_SHADER,depth_shader_template_src=CLOUD_SHADER,extracted_rendering,crate_path="myth::resources")]
 pub struct SourceCloudMaterial {
     #[texture]
     pub map: TextureSlot,

@@ -19,7 +19,7 @@ const SHADER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../menilla-assets/src/environment/shaders/source_celestial_backend.wgsl"
 ));
-#[myth_material(shader="wow/source_celestial",shader_template_src=SHADER,depth_shader_template_src=SHADER,crate_path="myth::resources")]
+#[myth_material(shader="wow/source_celestial",shader_template_src=SHADER,depth_shader_template_src=SHADER,extracted_rendering,crate_path="myth::resources")]
 pub struct SourceCelestialMaterial {
     /// Linear source StandardMaterial tint; sRGB textures decode before multiply.
     #[uniform(default = "Vec4::ONE")]

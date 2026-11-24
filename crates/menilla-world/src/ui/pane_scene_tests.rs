@@ -3,17 +3,19 @@ use super::*;
 const SIZE: [u32; 2] = [32, 32];
 
 fn publish(
-    pool: &mut PaneOutput,
+    pool: &mut RetainedTexturePool,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     color: wgpu::Color,
 ) -> RetainedTextureView {
-    let slot = pool.acquire(device, SIZE).expect("available pane target");
+    let slot = pool
+        .acquire(|| RetainedTextureView::new(create_pane_target(device, SIZE)))
+        .expect("available pane target");
     let mut encoder = device.create_command_encoder(&Default::default());
     {
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: pool.slots[slot].view(),
+                view: pool.target(slot).view(),
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
@@ -25,8 +27,8 @@ fn publish(
         });
     }
     queue.submit([encoder.finish()]);
-    pool.latest = Some(slot);
-    pool.latest().unwrap()
+    pool.publish(slot);
+    pool.current().unwrap()
 }
 
 fn sample(engine: &mut Engine, blit: &mut Blit, lease: &RetainedTextureView) -> [u8; 4] {
@@ -34,11 +36,7 @@ fn sample(engine: &mut Engine, blit: &mut Blit, lease: &RetainedTextureView) -> 
         .compose_frame()
         .unwrap()
         .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| {
-            let source = graph.import_external_texture(
-                "leased pane",
-                output_desc(SIZE),
-                lease.tracked_view(),
-            );
+            let source = lease.import_attachment(graph, "leased pane");
             let surface_out = blit.wire(graph, source, Some(bb.surface_out), false);
             GraphBlackboard { surface_out, ..bb }
         })
@@ -61,7 +59,7 @@ fn retained_model_pane_preserves_pixels_until_all_readers_release() {
     engine.update(0.);
     let device = engine.renderer.device().unwrap().clone();
     let queue = engine.renderer.queue().unwrap().clone();
-    let mut pool = PaneOutput::default();
+    let mut pool = RetainedTexturePool::default();
     let mut consumer = Blit::default();
     let red = publish(&mut pool, &device, &queue, wgpu::Color::RED);
     let red_target = red.tracked_view().id();
@@ -69,14 +67,16 @@ fn retained_model_pane_preserves_pixels_until_all_readers_release() {
     let blue = publish(&mut pool, &device, &queue, wgpu::Color::BLUE);
 
     assert!(
-        pool.acquire(&device, SIZE).is_none(),
+        pool.acquire(|| panic!("pool allocated past its bound"))
+            .is_none(),
         "all pane targets are leased"
     );
     assert_eq!(sample(&mut engine, &mut consumer, &red), [255, 0, 0, 255]);
     let old_reader = red.clone();
     drop(red);
     assert!(
-        pool.acquire(&device, SIZE).is_none(),
+        pool.acquire(|| panic!("pool allocated past its bound"))
+            .is_none(),
         "an older reader still holds the target"
     );
     drop(old_reader);

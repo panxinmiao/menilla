@@ -18,7 +18,8 @@ use myth::{
     prelude::{NodeHandle, Scene},
     resources::{
         material::{
-            AlphaMode, MaterialPipelineOverrides, MaterialPublicationGate, MaterialSettings, Side,
+            AlphaMode, MaterialPipelineOverrides, MaterialPublicationGate, MaterialSettings,
+            SharedStorageMaterialBindingSnapshot, Side,
         },
         myth_material,
         texture::TextureSource,
@@ -109,6 +110,12 @@ impl MaterialTrait for SourceLiquidMaterial {
     }
 }
 impl RenderableMaterialTrait for SourceLiquidMaterial {
+    fn supports_extracted_rendering(&self) -> bool {
+        // The material owns its frame-array handle and runtime uniforms.
+        // Source lighting contributes one immutable shared-storage generation.
+        true
+    }
+
     fn supports_forward_opaque_depth(&self) -> bool {
         // The opaque liquid variant uses liquid_surface in both passes.
         true
@@ -142,6 +149,12 @@ impl RenderableMaterialTrait for SourceLiquidMaterial {
     }
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
+    }
+    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
+        Some(SharedStorageMaterialBindingSnapshot::new(
+            self.base.canonical_binding_stamp()?,
+            [self.lights.frame.snapshot()],
+        ))
     }
     fn visit_textures(&self, f: &mut dyn FnMut(&TextureSource)) {
         f(&TextureSource::Asset(self.frames));

@@ -1112,7 +1112,7 @@ return names[1], cooldown:GetName()
         samples
     }
     pub fn prepare_render(&mut self, engine: &myth::prelude::Engine) {
-        self.movie_images.sync(&self.script, &mut self.render, &engine.renderer);
+        self.movie_images.sync(&self.script, &mut self.paint, &engine.renderer);
         self.rebuild();
         let panes = self.script.visible_model_panes();
         let models = self

@@ -137,6 +137,12 @@ impl MaterialTrait for NativeStaticCellMaterial {
     }
 }
 impl RenderableMaterialTrait for NativeStaticCellMaterial {
+    fn supports_extracted_rendering(&self) -> bool {
+        // The source publication owns the primary uniform, textures and
+        // lighting. The additional cell rows are immutable storage snapshots.
+        self.source.supports_extracted_rendering()
+    }
+
     fn shader_name(&self) -> &'static str {
         "wow/native_static_cell"
     }

@@ -9,6 +9,7 @@ use anyhow::{bail, Result};
 use menilla_assets::{
     material_animation::ModelAnimationKind,
     model_lighting::{pack_model_core_rows, prop_probe_coeffs, ModelLightHeader},
+    retained_texture::{RetainedTexturePool, RetainedTextureView},
     source_light_gpu::SourceLightPublisher,
     surface_material::WowSurfaceMaterial,
     PublishedModel, SharedSceneClock,
@@ -124,6 +125,35 @@ pub struct StockBodyView {
     pub root_scale: f32,
 }
 
+impl StockBodyView {
+    /// PlayerModel's raw camera 1, with the fixed rig at 0x505890 as fallback.
+    pub fn from_model(
+        bytes: &[u8],
+        bounds: benilla_formats::M2Bounds,
+        size: [u32; 2],
+        display_aspect: f32,
+    ) -> Self {
+        let authored = benilla_formats::parse_m2_pane_cameras(bytes)
+            .get(1)
+            .map(|camera| camera.still);
+        let target = std::array::from_fn(|i| (bounds.bbox_min[i] + bounds.bbox_max[i]) * 0.5);
+        let camera = authored.unwrap_or(benilla_formats::M2PortraitCamera {
+            position: [200. / 36., 0., 87. / 36.],
+            target,
+            roll: 0.,
+            fov: 0.5,
+            near_clip: 1. / 36.,
+            far_clip: 5000.,
+        });
+        let root_scale = if authored.is_some() {
+            1.
+        } else {
+            (5. / 3.) / (display_aspect * display_aspect + 1.).sqrt()
+        };
+        Self { size, camera, root_scale }
+    }
+}
+
 pub struct ActorPreview {
     source_order: crate::runtime::source_order::SourceOrder,
     renderer: Renderer,
@@ -150,6 +180,7 @@ pub struct ActorPreview {
     source_portrait: bool,
     stock_body: Option<StockBodyView>,
     portrait_settling: u32,
+    retained_output: Option<RetainedTexturePool>,
     #[cfg(feature = "scene-profile")]
     scene_update_serial: u64,
 }
@@ -245,6 +276,7 @@ impl ActorPreview {
             source_portrait,
             stock_body,
             portrait_settling: 0,
+            retained_output: None,
             #[cfg(feature = "scene-profile")]
             scene_update_serial: 0,
         })
@@ -421,6 +453,14 @@ impl ActorPreview {
                 ..Default::default()
             })
     }
+    /// Use versioned targets for a consumer that can retain an earlier frame.
+    pub fn enable_retained_output(&mut self) {
+        self.retained_output.get_or_insert_with(Default::default);
+    }
+
+    pub fn retained_view(&self) -> Option<RetainedTextureView> {
+        self.retained_output.as_ref()?.current()
+    }
     #[cfg(feature = "scene-profile")]
     pub fn scene_profile(&self) -> serde_json::Value {
         let mut sample = scene_profile_snapshot(&self.scene, self.scene_update_serial);
@@ -476,9 +516,6 @@ impl ActorPreview {
             self.portrait_reuses += 1;
             return None;
         }
-        // An attempted render may overwrite the target before a later failure.
-        // Its previous stamp can no longer authorize reuse of those pixels.
-        self.portrait_output = None;
         let dt = if self.kind == PreviewKind::UnitPortrait {
             0.
         } else {
@@ -549,6 +586,19 @@ impl ActorPreview {
         self.camera.update_view_projection(&self.camera_world);
         self.source_order
             .prepare_scene(&mut self.scene, &engine.assets);
+        let retained = if let Some(output) = &mut self.retained_output {
+            let texture = self.renderer.headless_texture()?;
+            let size = [texture.width(), texture.height()];
+            let device = self.renderer.device()?;
+            let slot = output.acquire(|| {
+                RetainedTextureView::srgb_output(device, size, "Source actor preview")
+            })?;
+            Some((output, slot))
+        } else {
+            None
+        };
+        // An attempted render can no longer reuse the previous stamp.
+        self.portrait_output = None;
         Some(PreparedPreviewRender {
             publication: self.scene.publish_frame(),
             renderer: &mut self.renderer,
@@ -564,6 +614,7 @@ impl ActorPreview {
             portrait_output,
             accepted_output: &mut self.portrait_output,
             settling: &mut self.portrait_settling,
+            retained,
         })
     }
     pub fn diagnostics(&self) -> serde_json::Value {
@@ -588,6 +639,7 @@ pub struct PreparedPreviewRender<'a> {
     portrait_output: Option<PortraitOutputStamp>,
     accepted_output: &'a mut Option<PortraitOutputStamp>,
     settling: &'a mut u32,
+    retained: Option<(&'a mut RetainedTexturePool, usize)>,
 }
 
 impl PreparedPreviewRender<'_> {
@@ -607,7 +659,9 @@ impl PreparedPreviewRender<'_> {
             portrait_output,
             accepted_output,
             settling,
+            retained,
         } = self;
+        let previous_attempt = renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
         let Some(composer) = renderer.begin_view(
             &publication,
             view,
@@ -622,6 +676,7 @@ impl PreparedPreviewRender<'_> {
         };
         let source = Cell::new(None);
         let source = &source;
+        let target = retained.as_ref().map(|(output, slot)| output.target(*slot));
         composer
             .with_transparent_companions(source_order.depth_companions())
             .with_transparent_order_provider(move |view| {
@@ -639,8 +694,11 @@ impl PreparedPreviewRender<'_> {
                     SceneStage::CompleteWorldBeforeUi,
                 )
                 .expect("source-only preview domain");
+                let destination = target.map_or(bb.surface_out, |target| {
+                    target.import_attachment(graph, "Source retained actor preview")
+                });
                 let surface_out = ffx
-                    .wire_into(graph, source, bb.surface_out, frame)
+                    .wire_into(graph, source, destination, frame)
                     .expect("source preview output");
                 GraphBlackboard { surface_out, ..bb }
             })
@@ -656,10 +714,18 @@ impl PreparedPreviewRender<'_> {
         }
         // Pending pipelines, missing assets and failed submissions must retry.
         // Epochs bracket rendering so publication cannot bless stale output.
-        if renderer
-            .latest_rdg_diagnostics()
-            .is_some_and(|d| d.outcome() == RdgAttemptOutcome::Submitted)
-            && pipeline_status.all_ready()
+        let diag = renderer.latest_rdg_diagnostics();
+        if diag
+            .as_ref()
+            .is_some_and(|d| Some(d.attempt_id()) != previous_attempt && d.queue_submitted())
+        {
+            if let Some((output, slot)) = retained {
+                output.publish(slot);
+            }
+        }
+        if diag.as_ref().is_some_and(|d| {
+            Some(d.attempt_id()) != previous_attempt && d.outcome() == RdgAttemptOutcome::Submitted
+        }) && pipeline_status.all_ready()
             && portrait_output
                 == portrait_output.map(|_| PortraitOutputStamp::capture(assets, facing, frame))
         {

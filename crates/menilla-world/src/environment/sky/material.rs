@@ -13,7 +13,7 @@ pub const SHADER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../menilla-assets/src/environment/shaders/source_sky_backend.wgsl"
 ));
-#[myth_material(shader="wow/source_sky", shader_template_src=SHADER, depth_shader_template_src=SHADER, opaque_far_background, crate_path="myth::resources")]
+#[myth_material(shader="wow/source_sky", shader_template_src=SHADER, depth_shader_template_src=SHADER, opaque_far_background, extracted_rendering, crate_path="myth::resources")]
 pub struct SourceSkyMaterial {
     #[uniform]
     pub sky0: Vec4,

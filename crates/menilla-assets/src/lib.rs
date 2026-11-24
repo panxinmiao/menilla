@@ -2,6 +2,7 @@
 //! Source WoW coordinates, material selection and keyframe order remain upstream-owned.
 pub mod billboard;
 pub mod world_text;
+pub mod retained_texture;
 pub mod client_redress;
 pub mod coords;
 pub mod effects;

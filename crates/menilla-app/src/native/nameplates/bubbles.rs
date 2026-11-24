@@ -192,6 +192,12 @@ struct Bubble {
 }
 
 #[derive(Default)]
+pub(super) struct DrawnBubbles {
+    units: BTreeSet<(u64, u64)>,
+    scene: Option<SceneHandle>,
+}
+
+#[derive(Default)]
 pub(super) struct Bubbles {
     live: BTreeMap<u64, Bubble>,
     stack: Vec<u64>,
@@ -205,6 +211,11 @@ pub(super) struct Bubbles {
 }
 
 impl Bubbles {
+    pub(super) fn swap_drawn(&mut self, witness: &mut DrawnBubbles) {
+        std::mem::swap(&mut self.drawn, &mut witness.units);
+        std::mem::swap(&mut self.drawn_scene, &mut witness.scene);
+    }
+
     pub(super) fn has_live(&self, guid: u64) -> bool {
         self.live.contains_key(&guid)
     }

@@ -203,7 +203,12 @@ impl FollowCamera {
         )?;
         // benilla-world/view.rs uses a diagonal FOV for the followed camera.
         let (w, h) = engine.size();
-        let aspect = w as f32 / h.max(1) as f32;
+        // A minimized window has no output extent. Keep the last valid lens
+        // while movement, streaming and network state continue updating.
+        if w == 0 || h == 0 {
+            return Ok(());
+        }
+        let aspect = w as f32 / h as f32;
         world.set_client_scoped_camera_lens(engine, aspect, near, self.pending_cut, fov_scale)?;
         self.pending_cut = false;
         Ok(())

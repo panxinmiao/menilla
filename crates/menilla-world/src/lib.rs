@@ -12,6 +12,8 @@ mod inspection;
 mod interior;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod loading;
+#[cfg(not(target_arch = "wasm32"))]
+mod owned_world;
 pub mod presentation;
 mod residency;
 pub mod runtime;
@@ -32,6 +34,8 @@ pub use interior::ModelPublicationProfile;
 #[cfg(not(target_arch = "wasm32"))]
 pub use loading::ClientWorldLoad;
 pub use menilla_assets::static_gx::ResidentPrewarmStatus;
+#[cfg(not(target_arch = "wasm32"))]
+pub use owned_world::{OwnedWorldComposition, WorldRenderCache};
 
 use anyhow::{Context, Result, ensure};
 use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};

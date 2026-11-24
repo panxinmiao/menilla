@@ -27,10 +27,19 @@ struct DrawnBody {
     root: NodeHandle,
 }
 
+/// The source visibility observations made before one main frame is submitted.
+#[derive(Default)]
+pub(super) struct DrawnWitness {
+    scene: Option<SceneHandle>,
+    plates: Vec<DrawnBody>,
+    bubbles: bubbles::DrawnBubbles,
+}
+
 #[derive(Default)]
 pub(super) struct Nameplates {
     scene: Option<SceneHandle>,
     drawn: Vec<DrawnBody>,
+    witness_scratch: DrawnWitness,
     endpoints: BTreeMap<String, SourceEndpoints>,
     floating: floating::FloatingNames,
     flash: floating::CombatFlash,
@@ -148,6 +157,33 @@ impl Nameplates {
                 });
             }
         }
+    }
+
+    /// Observe this frame's world without changing the last submitted result.
+    pub(super) fn capture_witness(
+        &mut self,
+        engine: &Engine,
+        world: Option<&WorldView>,
+        session: &NativeSession,
+        covered: bool,
+    ) -> DrawnWitness {
+        let mut witness = std::mem::take(&mut self.witness_scratch);
+        self.swap_witness(&mut witness);
+        self.capture(engine, world, session, covered);
+        self.swap_witness(&mut witness);
+        witness
+    }
+
+    /// Install observations only after the matching main frame submits.
+    pub(super) fn apply_witness(&mut self, mut witness: DrawnWitness) {
+        self.swap_witness(&mut witness);
+        self.witness_scratch = witness;
+    }
+
+    fn swap_witness(&mut self, witness: &mut DrawnWitness) {
+        std::mem::swap(&mut self.scene, &mut witness.scene);
+        std::mem::swap(&mut self.drawn, &mut witness.plates);
+        self.bubbles.swap_drawn(&mut witness.bubbles);
     }
 
     pub(super) fn sync(

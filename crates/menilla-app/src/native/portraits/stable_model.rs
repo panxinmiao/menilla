@@ -1,7 +1,6 @@
 //! PetStableModel is a display copy, independent of the live actor and of other panes.
 use crate::client::NativeSession;
 use anyhow::{Context, Result};
-use benilla_formats::M2PortraitCamera;
 use menilla_assets::{ui::ServicePreview, DecodedModel, PublishedModel};
 use menilla_world::presentation::preview::{ActorPreview, PreviewContext, StockBodyView};
 use myth::prelude::Engine;
@@ -81,9 +80,9 @@ impl StableModel {
         }
         view.preview.set_context(context);
         view.preview.render(engine, pane.facing, delta)?;
+        let ui = session.world_ui.as_mut().expect("PetStableModel's VM");
+        ui.set_service_preview(ServicePreview::Stable, view.preview.retained_view());
         if rebuild {
-            let ui = session.world_ui.as_mut().expect("PetStableModel's VM");
-            ui.set_service_preview(ServicePreview::Stable, Some(view.preview.texture_view()));
             ui.script.character_copy_built(pane.handle, pane.builds);
             view.build = Some(pane.builds);
         }
@@ -102,9 +101,6 @@ impl View {
         let model_path =
             benilla_formats::m2_file_name(&source.model_path).context("not an M2 model")?;
         let bytes = chain.read(&model_path)?;
-        let authored = benilla_formats::parse_m2_pane_cameras(&bytes)
-            .get(1)
-            .map(|camera| camera.still);
         let decoded = Arc::new(menilla_assets::decode_model(
             &chain,
             &source.model_path,
@@ -116,30 +112,10 @@ impl View {
             .as_ref()
             .and_then(|info| info.bounds)
             .context("stable display has no M2 bounds")?;
-        let centre = std::array::from_fn(|i| (bounds.bbox_min[i] + bounds.bbox_max[i]) * 0.5);
-        // Benilla's pane camera uses raw camera 1 before the fixed rig at 0x505890.
-        let camera = authored.unwrap_or(M2PortraitCamera {
-            position: [200. / 36., 0., 87. / 36.],
-            target: centre,
-            roll: 0.,
-            fov: 0.5,
-            near_clip: 1. / 36.,
-            far_clip: 5000.,
-        });
-        let root_scale = if authored.is_some() {
-            1.
-        } else {
-            (5. / 3.) / (aspect * aspect + 1.).sqrt()
-        };
         let model = menilla_assets::publish_decoded_model(&engine.assets, &decoded, None)?;
-        let preview = ActorPreview::stock_body(
-            engine,
-            StockBodyView {
-                size: PANE_SIZE,
-                camera,
-                root_scale,
-            },
-        )?;
+        let view = StockBodyView::from_model(&bytes, bounds, PANE_SIZE, aspect);
+        let mut preview = ActorPreview::stock_body(engine, view)?;
+        preview.enable_retained_output();
         Ok(Self {
             display,
             aspect,

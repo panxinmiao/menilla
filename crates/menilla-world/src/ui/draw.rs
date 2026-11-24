@@ -321,7 +321,7 @@ impl<H: UiHost> StockUi<H> {
                     && self.external_glue_scene
                     && self.script.glue_pane(handle).is_some() =>
             {
-                if self.render.has_glue_scene()
+                if self.paint.has_view(menilla_assets::ui::GLUE_SCENE_TEXTURE)
                     && self.script.glue_scene().is_some_and(|p| p.handle == handle)
                 {
                     // The source viewport rounds and clamps the pane to the window.
@@ -351,6 +351,8 @@ impl<H: UiHost> StockUi<H> {
                         && (owner == "InspectModelFrame"
                             || menilla_assets::ui::ServicePreview::for_frame(&owner).is_some())) =>
             {
+                let retained_doll = owner == "CharacterModelFrame"
+                    && self.paint.has_view(CHARACTER_PREVIEW_TEXTURE);
                 let (texture, ready, reserved) = if owner == "CharacterModelFrame" {
                     self.character_rect = Some(egui::Rect::from_min_max(
                         egui::pos2(r[0], r[1]),
@@ -358,21 +360,23 @@ impl<H: UiHost> StockUi<H> {
                     ));
                     (
                         CHARACTER_PREVIEW_TEXTURE,
-                        self.render.has_character_preview(),
+                        retained_doll || self.render.has_character_preview(),
                         self.character_reserved_fraction,
                     )
                 } else if let Some(pane) = menilla_assets::ui::ServicePreview::for_frame(&owner) {
-                    (pane.texture(), self.render.has_service_preview(pane), 0.0)
+                    (pane.texture(), self.paint.has_view(pane.texture()), 0.0)
                 } else {
                     (
                         menilla_assets::ui::INSPECT_PREVIEW_TEXTURE,
-                        self.render.has_inspect_preview(),
+                        self.paint.has_view(menilla_assets::ui::INSPECT_PREVIEW_TEXTURE),
                         0.0,
                     )
                 };
                 if ready {
                     let (mut preview, uv) = if owner == "PetStableModel" {
                         (source_r, FULL_UV)
+                    } else if retained_doll {
+                        (character_preview_rect(source_r, reserved), FULL_UV)
                     } else {
                         (
                             character_preview_rect(source_r, reserved),

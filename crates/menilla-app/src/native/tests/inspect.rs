@@ -98,13 +98,7 @@ fn installed_native_inspect_draws_the_peer_in_the_stock_model_pane() {
 
     // Compare the same frame's model region with only that GPU binding removed.
     let with_actor = engine.renderer.readback_pixels().unwrap();
-    client
-        .session
-        .world_ui
-        .as_mut()
-        .unwrap()
-        .set_inspect_preview(None);
-    client.render(&mut engine).unwrap();
+    render_stock_pane_control(&mut client, &mut engine, |ui| ui.set_inspect_preview(None));
     let control = engine.renderer.readback_pixels().unwrap();
     let (width, height) = engine.size();
     let scale = height as f32 / 768.;
@@ -119,5 +113,73 @@ fn installed_native_inspect_draws_the_peer_in_the_stock_model_pane() {
     assert!(
         changed > 500,
         "the stock pane drew {changed} changed pixels"
+    );
+}
+
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; MemoryNet"]
+fn installed_native_paperdoll_draws_the_player_in_the_stock_model_pane() {
+    let start = Destination {
+        map: 90,
+        position: [-733.636, 1.86838, -249.09],
+        orientation: std::f32::consts::PI,
+        label: "paperdoll native fixture",
+    };
+    let (mut client, mut engine, mut elapsed, _, _) = transfer_fixture(start);
+    assert!(client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .character_preview_rect()
+        .is_none());
+    {
+        let ui = client.session.world_ui.as_mut().unwrap();
+        ui.script
+            .hosted(&mut ui.host, |script| {
+                script.run(
+                    r#"ToggleCharacter("PaperDollFrame")
+                    CharacterModelFrame:SetRotation(0.61)"#,
+                )
+            })
+            .unwrap();
+    }
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "paperdoll pose ready",
+        |client| {
+            client.session.world_ui.as_ref().is_some_and(|ui| {
+                ui.script.character_panes().into_iter().any(|pane| {
+                    pane.name.as_deref() == Some("CharacterModelFrame")
+                        && pane.guid == 0x42
+                        && pane.copy.is_some()
+                })
+            })
+        },
+    );
+    let ui = client.session.world_ui.as_ref().unwrap();
+    let rect = ui
+        .character_preview_rect()
+        .expect("stock PaperDoll model rect");
+    assert!((ui.character_preview_facing() - 0.61).abs() < 0.0001);
+    let with_model = engine.renderer.readback_pixels().unwrap();
+    render_stock_pane_control(&mut client, &mut engine, |ui| {
+        ui.set_character_retained_preview(None);
+    });
+    let without_model = engine.renderer.readback_pixels().unwrap();
+    let (width, height) = engine.size();
+    let left = rect.min.x.max(0.) as u32;
+    let right = rect.max.x.min(width as f32) as u32;
+    let top = rect.min.y.max(0.) as u32;
+    let bottom = rect.max.y.min(height as f32) as u32;
+    let changed = (top..bottom)
+        .flat_map(|y| (left..right).map(move |x| ((y * width + x) * 4) as usize))
+        .filter(|&i| with_model[i..i + 3] != without_model[i..i + 3])
+        .count();
+    assert!(
+        changed > 500,
+        "the stock PaperDoll model drew {changed} changed pixels"
     );
 }

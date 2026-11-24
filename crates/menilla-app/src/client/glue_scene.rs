@@ -17,6 +17,7 @@ use menilla_assets::{
     },
     material_animation::ModelAnimationKind,
     model_lighting::{prop_probe_coeffs, ModelLightHeader},
+    retained_texture::{RetainedTexturePool, RetainedTextureView},
     source_light_gpu::SourceLightPublisher,
     source_world_lights::StaticM2LightInput,
     surface_material::WowSurfaceMaterial,
@@ -266,7 +267,7 @@ impl GlueSceneRenderer {
             .stages
             .iter_mut()
             .find(|(current, _)| *current == key)?;
-        Some(stage.prepare_render(&engine.assets, self.ffx, self.switches))
+        stage.prepare_render(&engine.assets, self.ffx, self.switches)
     }
 
     pub fn render(&mut self, engine: &Engine) -> Result<()> {
@@ -277,7 +278,7 @@ impl GlueSceneRenderer {
     }
 
     /// Unorm view of the presented gamma bytes; UI composites in gamma and decodes once.
-    pub fn texture_view(&self) -> Option<wgpu::TextureView> {
+    pub fn retained_view(&self) -> Option<RetainedTextureView> {
         if !self.visible {
             return None;
         }
@@ -286,16 +287,7 @@ impl GlueSceneRenderer {
             .iter()
             .find(|(k, _)| Some(*k) == self.current)?
             .1;
-        (stage.frame > 0).then(|| {
-            stage
-                .renderer
-                .headless_texture()
-                .expect("glue target")
-                .create_view(&wgpu::TextureViewDescriptor {
-                    format: Some(wgpu::TextureFormat::Rgba8Unorm),
-                    ..Default::default()
-                })
-        })
+        stage.output.current()
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"owner":"source ModelFFX","visible":self.visible,"vm":self.session,
@@ -356,6 +348,7 @@ struct Stage {
     scene_update_serial: u64,
     frame: u64,
     size: [u32; 2],
+    output: RetainedTexturePool,
     ffx: SourceFfxGraph,
     order: SourceOrder,
 }
@@ -514,6 +507,7 @@ impl Stage {
             scene_update_serial: 0,
             frame: 0,
             size,
+            output: RetainedTexturePool::default(),
             ffx: SourceFfxGraph::new(FfxExit::LinearDecoded, wgpu::TextureFormat::Rgba8UnormSrgb)?,
             order: SourceOrder::default(),
         })
@@ -522,6 +516,7 @@ impl Stage {
         if self.size != size {
             self.size = size;
             self.renderer.resize(size[0], size[1]);
+            self.output = RetainedTexturePool::default();
         }
     }
     fn sync_lighting(&mut self, _engine: &Engine, pane: &GlueScenePane, ghost: bool) -> Result<()> {
@@ -806,7 +801,11 @@ impl Stage {
         assets: &'a AssetServer,
         glue: GlueFfx,
         switches: FfxSwitches,
-    ) -> PreparedGlueRender<'a> {
+    ) -> Option<PreparedGlueRender<'a>> {
+        let device = self.renderer.device()?;
+        let slot = self.output.acquire(|| {
+            RetainedTextureView::srgb_output(device, self.size, "Source Glue model preview")
+        })?;
         self.camera.update_view_projection(&self.camera_world);
         self.effects.prepare_frame_with_axes(
             self.camera.unjittered_view_projection_matrix(),
@@ -833,7 +832,7 @@ impl Stage {
             switches,
             dither: false,
         });
-        PreparedGlueRender {
+        Some(PreparedGlueRender {
             publication: self.scene.publish_frame(),
             renderer: &mut self.renderer,
             view: &mut self.view,
@@ -845,7 +844,9 @@ impl Stage {
             ffx: &mut self.ffx,
             frame,
             frame_count: &mut self.frame,
-        }
+            output: &mut self.output,
+            slot,
+        })
     }
 }
 
@@ -863,6 +864,8 @@ pub struct PreparedGlueRender<'a> {
     ffx: &'a mut SourceFfxGraph,
     frame: ffx::FfxFrame,
     frame_count: &'a mut u64,
+    output: &'a mut RetainedTexturePool,
+    slot: usize,
 }
 
 impl PreparedGlueRender<'_> {
@@ -879,7 +882,10 @@ impl PreparedGlueRender<'_> {
             ffx,
             frame,
             frame_count,
+            output,
+            slot,
         } = self;
+        let previous_attempt = renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
         let Some(composer) = renderer.begin_view(
             &publication,
             view,
@@ -894,6 +900,7 @@ impl PreparedGlueRender<'_> {
         };
         let color = Cell::new(None);
         let depth = Cell::new(None);
+        let target = output.target(slot);
         composer
             .with_transparent_companions(order.depth_companions())
             .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
@@ -913,13 +920,20 @@ impl PreparedGlueRender<'_> {
                     SceneStage::CompleteWorldBeforeUi,
                 )
                 .expect("glue source scene domain");
+                let destination = target.import_attachment(graph, "Source retained Glue model");
                 let surface_out = ffx
-                    .wire_into(graph, source, bb.surface_out, frame)
+                    .wire_into(graph, source, destination, frame)
                     .expect("glue FFX output");
                 GraphBlackboard { surface_out, ..bb }
             })
             .render();
         *frame_count += 1;
+        if renderer
+            .latest_rdg_diagnostics()
+            .is_some_and(|d| Some(d.attempt_id()) != previous_attempt && d.queue_submitted())
+        {
+            output.publish(slot);
+        }
     }
 }
 

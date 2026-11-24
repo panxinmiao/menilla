@@ -869,6 +869,21 @@ mod lethal_swing;
 #[path = "inspect.rs"]
 mod inspect;
 
+// Keep the prepared model and world fixed while removing one published UI layer.
+fn render_stock_pane_control(
+    client: &mut Client,
+    engine: &mut Engine,
+    clear: impl FnOnce(&mut menilla_world::ui::StockUi<crate::client::ClientHost>),
+) {
+    let ui = client.session.world_ui.as_mut().expect("stock world UI");
+    clear(ui);
+    ui.rebuild();
+    let previous_attempt = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+    let gamma = client.session.display_gamma();
+    let result = client.publish_window_frame(engine, gamma, &[]).render();
+    assert!(result.attempted && frame::submitted_since(engine, previous_attempt));
+}
+
 #[path = "tabard.rs"]
 mod tabard;
 #[path = "stable.rs"]

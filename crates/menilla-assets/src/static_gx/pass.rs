@@ -224,6 +224,13 @@ impl StaticGxPass {
         Ok(())
     }
 
+    /// Move this publication to another renderer without copying the region states.
+    pub fn take_frame(&mut self) -> Option<StaticGxFrame> {
+        let frame = self.frame.take()?;
+        let region_keys = frame.regions.iter().map(|region| region.key).collect();
+        Some(StaticGxFrame { frame, region_keys })
+    }
+
     /// Install the packet on the renderer that owns this pass and its GPU cache.
     pub fn install_frame(&mut self, published: StaticGxFrame) {
         let StaticGxFrame { frame, region_keys } = published;

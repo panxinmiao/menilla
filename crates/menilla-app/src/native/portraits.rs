@@ -4,10 +4,11 @@ use crate::client::{
     portraits::{PortraitSubject, UnseenPortrait},
     NativeSession,
 };
-use anyhow::Result;
-use menilla_assets::ui::{portraits::SLOTS, ServicePreview};
+use anyhow::{Context, Result};
+use benilla_ui::script::CharacterPaneFrame;
+use menilla_assets::ui::{portraits::SLOTS, RetainedTextureView, ServicePreview};
 use menilla_world::{
-    presentation::preview::{ActorPreview, PreviewContext, PreviewKind},
+    presentation::preview::{ActorPreview, PreviewContext, PreviewKind, StockBodyView},
     WorldView,
 };
 use myth::{
@@ -69,7 +70,7 @@ impl PortraitMarks {
 #[derive(Clone)]
 struct Face {
     id: u64,
-    view: wgpu::TextureView,
+    view: RetainedTextureView,
 }
 struct GuidBakes<T = Face> {
     faces: HashMap<u64, T>,
@@ -158,15 +159,46 @@ impl Booth {
         self.preview.as_ref().is_some_and(ActorPreview::settled)
     }
 }
-struct InspectPreview {
+struct UnitPanePreview {
     preview: ActorPreview,
     look: Look,
     build: u64,
+    character_aspect: Option<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UnitPane {
+    Character,
+    Inspect,
+    Tabard,
+}
+
+impl UnitPane {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Character => "CharacterModelFrame",
+            Self::Inspect => "InspectModelFrame",
+            Self::Tabard => "TabardModel",
+        }
+    }
+
+    fn bind(
+        self,
+        ui: &mut menilla_world::ui::StockUi<crate::client::ClientHost>,
+        view: Option<RetainedTextureView>,
+    ) {
+        match self {
+            Self::Character => ui.set_character_retained_preview(view),
+            Self::Inspect => ui.set_inspect_preview(view),
+            Self::Tabard => ui.set_service_preview(ServicePreview::Tabard, view),
+        }
+    }
 }
 
 pub(super) struct Portraits {
-    inspect: Option<InspectPreview>,
-    tabard: Option<InspectPreview>,
+    character: Option<UnitPanePreview>,
+    inspect: Option<UnitPanePreview>,
+    tabard: Option<UnitPanePreview>,
     stable_model: stable_model::StableModel,
     booths: Vec<Booth>,
     guid: GuidBakes,
@@ -179,6 +211,7 @@ pub(super) struct Portraits {
 impl Default for Portraits {
     fn default() -> Self {
         Self {
+            character: None,
             inspect: None,
             tabard: None,
             stable_model: Default::default(),
@@ -273,6 +306,7 @@ impl Portraits {
         }));
     }
     pub fn invalidate_ui(&mut self) {
+        self.character = None;
         self.tabard = None;
         self.inspect = None;
         self.stable_model = Default::default();
@@ -356,8 +390,21 @@ impl Portraits {
         context: PreviewContext,
         delta: f32,
     ) -> Result<()> {
-        Self::sync_guid_pane(&mut self.inspect, engine, world, session, context, delta, false)?;
-        Self::sync_guid_pane(&mut self.tabard, engine, world, session, context, delta, true)?;
+        let panes = session
+            .world_ui
+            .as_ref()
+            .map(|ui| ui.script.character_panes())
+            .unwrap_or_default();
+        for (kind, stored) in [
+            (UnitPane::Character, &mut self.character),
+            (UnitPane::Inspect, &mut self.inspect),
+            (UnitPane::Tabard, &mut self.tabard),
+        ] {
+            let pane = panes.iter().find(|pane| {
+                pane.name.as_deref() == Some(kind.name()) && !pane.file && pane.guid != 0
+            });
+            Self::sync_guid_pane(stored, engine, world, session, context, delta, kind, pane)?;
+        }
         self.stable_model.sync(engine, session, context, delta)?;
         // Added VisualAttached / late Equipment settlement is observed only
         // after the real visuals phase has published the current body.
@@ -412,14 +459,10 @@ impl Portraits {
                     if !preview.set_model(engine, actor.model, None, Some(actor.decoded.clone()))? {
                         continue;
                     }
-                    self.next_face += 1;
-                    let face = Face {
-                        id: self.next_face,
-                        view: preview.texture_view(),
-                    };
+                    preview.enable_retained_output();
                     let b = &mut self.booths[index];
                     b.preview = Some(preview);
-                    b.face = Some(face);
+                    b.face = None;
                     b.look = Some(look);
                     b.unit = Some(unit);
                     b.party_guid = s.occupant;
@@ -434,6 +477,16 @@ impl Portraits {
                     }
                 }
                 if p.source_portrait_output_ready() {
+                    let view = p.retained_view().expect("submitted source booth");
+                    if b.face.as_ref().is_none_or(|face| {
+                        face.view.tracked_view().id() != view.tracked_view().id()
+                    }) {
+                        self.next_face += 1;
+                        b.face = Some(Face {
+                            id: self.next_face,
+                            view,
+                        });
+                    }
                     let face = b.face.clone().expect("booth target");
                     (Binding::Live(face.id), Some(face))
                 } else {
@@ -478,29 +531,15 @@ impl Portraits {
     }
 
     fn sync_guid_pane(
-        stored: &mut Option<InspectPreview>,
+        stored: &mut Option<UnitPanePreview>,
         engine: &Engine,
         world: &WorldView,
         session: &mut NativeSession,
         context: PreviewContext,
         delta: f32,
-        tabard: bool,
+        kind: UnitPane,
+        pane: Option<&CharacterPaneFrame>,
     ) -> Result<()> {
-        let bind = |ui: &mut menilla_world::ui::StockUi<crate::client::ClientHost>, view| {
-            if tabard {
-                ui.set_service_preview(ServicePreview::Tabard, view);
-            } else {
-                ui.set_inspect_preview(view);
-            }
-        };
-        let pane = session.world_ui.as_ref().and_then(|ui| {
-            let name = if tabard { "TabardModel" } else { "InspectModelFrame" };
-            let handle = ui.script.frame_handle(name)?;
-            ui.script
-                .character_panes()
-                .into_iter()
-                .find(|pane| pane.handle == handle && !pane.file && pane.guid != 0)
-        });
         let source = pane.and_then(|pane| {
             let allocation = session.objects().object(pane.guid)?.allocation;
             let unit = UnitKey::current(world, pane.guid, allocation)?;
@@ -510,36 +549,65 @@ impl Portraits {
         let Some((pane, unit, actor)) = source else {
             *stored = None;
             if let Some(ui) = &mut session.world_ui {
-                bind(ui, None);
+                kind.bind(ui, None);
             }
             return Ok(());
         };
-        let ui = session.world_ui.as_mut().expect("the character pane's VM");
-        if stored.as_ref().is_none_or(|cached| {
-            cached.look.unit != unit || cached.look.key != actor.key || cached.build != pane.builds
-        }) {
-            bind(ui, None);
+        let character_aspect = session
+            .world_ui
+            .as_ref()
+            .filter(|_| kind == UnitPane::Character)
+            .map(|ui| ui.source_screen().aspect);
+        let rebuild = stored.as_ref().is_none_or(|cached| {
+            cached.look.unit != unit
+                || cached.look.key != actor.key
+                || cached.build != pane.builds
+                || cached.character_aspect != character_aspect
+        });
+        if rebuild {
+            kind.bind(
+                session.world_ui.as_mut().expect("the character pane's VM"),
+                None,
+            );
             *stored = None;
-            let mut preview = ActorPreview::empty(engine, PreviewKind::CharacterPane)?;
+            let mut preview = if let Some(aspect) = character_aspect {
+                let path = benilla_formats::m2_file_name(&actor.model.path)
+                    .context("player body is not an M2 model")?;
+                let bytes = session.chain().read(&path)?;
+                let bounds = actor
+                    .model
+                    .authored_bounds
+                    .context("player body has no M2 bounds")?;
+                ActorPreview::stock_body(
+                    engine,
+                    StockBodyView::from_model(&bytes, bounds, [512, 640], aspect),
+                )?
+            } else {
+                ActorPreview::empty(engine, PreviewKind::CharacterPane)?
+            };
             if !preview.set_model(engine, actor.model, None, Some(actor.decoded.clone()))? {
                 return Ok(());
             }
-            preview.set_context(context);
-            preview.render(engine, pane.facing, delta)?;
-            bind(ui, Some(preview.texture_view()));
-            ui.script.character_copy_built(pane.handle, pane.builds);
-            *stored = Some(InspectPreview {
+            preview.enable_retained_output();
+            *stored = Some(UnitPanePreview {
                 preview,
                 look: Look {
                     unit,
                     key: actor.key.to_owned(),
                 },
                 build: pane.builds,
+                character_aspect,
             });
-        } else if let Some(cached) = stored {
-            cached.preview.set_context(context);
-            cached.preview.render(engine, pane.facing, delta)?;
         }
+        let cached = stored.as_mut().expect("loaded unit pane");
+        cached.preview.set_context(context);
+        cached.preview.render(engine, pane.facing, delta)?;
+        let ui = session.world_ui.as_mut().expect("the character pane's VM");
+        let view = cached.preview.retained_view();
+        if (rebuild || pane.pending) && view.is_some() {
+            ui.script.character_copy_built(pane.handle, pane.builds);
+        }
+        kind.bind(ui, view);
         Ok(())
     }
 }

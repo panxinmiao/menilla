@@ -31,7 +31,7 @@ pub fn decal_depth_bias(bias: f32) -> i32 {
 }
 
 pub const BLOB_SHADER: &str = menilla_assets::source_blob_shadow::BLOB_SHADOW_SHADER;
-#[myth_material(shader="wow/source_blob_shadow",shader_template_src=BLOB_SHADER,depth_shader_template_src=BLOB_SHADER,crate_path="myth::resources")]
+#[myth_material(shader="wow/source_blob_shadow",shader_template_src=BLOB_SHADER,depth_shader_template_src=BLOB_SHADER,extracted_rendering,crate_path="myth::resources")]
 pub struct SourceBlobMaterial {
     #[texture]
     pub map: TextureSlot,

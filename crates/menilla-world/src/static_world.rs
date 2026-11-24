@@ -75,6 +75,19 @@ impl StaticWorld {
             "last_error":self.last_error,"gpu":self.pass.stats()})
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn capture_owned(
+        &mut self,
+        scene: &Scene,
+        assets: &AssetServer,
+        rooms: &WorldRooms,
+        origin: Vec3,
+        lights: Arc<SourceLightBindings>,
+    ) -> (Option<menilla_assets::static_gx::StaticGxFrame>, Option<OpaqueDrawReplacementCohort>) {
+        let cohort = self.prepare(scene, assets, rooms, origin, lights);
+        (self.pass.take_frame(), cohort)
+    }
+
     pub fn prepare(
         &mut self,
         scene: &Scene,

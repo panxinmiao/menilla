@@ -3,6 +3,9 @@ use super::{StockUi, UiHost};
 pub use menilla_assets::ui::gpu::{
     source_models, InstalledUiPaint, RenderData, UiPaintFrame, UiPaintPublisher, WowUiNode,
 };
+use menilla_assets::ui::{
+    RetainedTextureView, CHARACTER_PREVIEW_TEXTURE, GLUE_SCENE_TEXTURE, INSPECT_PREVIEW_TEXTURE,
+};
 use myth::renderer::graph::core::{GraphBlackboard, RenderGraph, TextureNodeId};
 impl<H: UiHost> StockUi<H> {
     pub fn world_font_texture(&mut self, engine: &myth::prelude::Engine) -> Option<wgpu::Texture> {
@@ -19,8 +22,8 @@ impl<H: UiHost> StockUi<H> {
     }
     /// The source ModelFFX scene paints at its own ARTWORK callback in the
     /// original draw list, below its children and later strata.
-    pub fn set_glue_scene_view(&mut self, view: Option<wgpu::TextureView>) {
-        self.render.set_glue_scene_view(view);
+    pub fn set_glue_scene_view(&mut self, view: Option<RetainedTextureView>) {
+        self.paint.set_view(GLUE_SCENE_TEXTURE, view);
     }
     pub fn set_player_portrait(&mut self, view: wgpu::TextureView) {
         self.render.set_player_portrait(view);
@@ -32,15 +35,18 @@ impl<H: UiHost> StockUi<H> {
         self.render.set_character_preview(view);
         self.rebuild();
     }
-    pub fn set_inspect_preview(&mut self, view: Option<wgpu::TextureView>) {
-        self.render.set_inspect_preview(view);
+    pub fn set_character_retained_preview(&mut self, view: Option<RetainedTextureView>) {
+        self.paint.set_view(CHARACTER_PREVIEW_TEXTURE, view);
+    }
+    pub fn set_inspect_preview(&mut self, view: Option<RetainedTextureView>) {
+        self.paint.set_view(INSPECT_PREVIEW_TEXTURE, view);
     }
     pub fn set_service_preview(
         &mut self,
         pane: menilla_assets::ui::ServicePreview,
-        view: Option<wgpu::TextureView>,
+        view: Option<RetainedTextureView>,
     ) {
-        self.render.set_service_preview(pane, view);
+        self.paint.set_view(pane.texture(), view);
     }
     pub fn wire<'a>(
         &'a mut self,
@@ -104,6 +110,11 @@ impl<H: UiHost> StockUi<H> {
             paint.append_overlay(overlay, texture);
         }
         paint
+    }
+
+    /// Identifies this UI instance across asynchronous paint receipts.
+    pub fn paint_epoch(&self) -> std::sync::Arc<()> {
+        self.paint.epoch()
     }
 
     /// Return the install receipt from the renderer consuming this UI's paint.
