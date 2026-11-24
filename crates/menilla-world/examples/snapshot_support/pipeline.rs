@@ -313,15 +313,16 @@ impl TimingFixture<'_> {
             let frame = self.scene.publish_frame();
             let scene_frame = frame.id();
 
-            let producer_times = || ProducerTimes {
+            let producer_times = |source_order_anchor_capture| ProducerTimes {
                 tick: u64::from(time.frame_count),
                 scene_frame,
                 input,
                 world_ready,
                 producer_ready: Instant::now(),
+                source_order_anchor_capture,
             };
             if let TimingConsumer::Live(renderer, view) = &mut consumer {
-                let producer = producer_times();
+                let producer = producer_times(None);
                 let prepare_started = Instant::now();
                 let composer = renderer
                     .begin_view(&frame, view, &sample, &self.engine.assets, time)
@@ -358,7 +359,9 @@ impl TimingFixture<'_> {
                 continue;
             }
 
+            let anchor_started = Instant::now();
             let order = self.mixed.freeze_order(&frame, camera_world)?;
+            let anchor_capture = (anchor_started.elapsed(), order.anchor_count());
             let view = capture.capture_with_transparent_companions(
                 &frame,
                 &sample,
@@ -372,7 +375,7 @@ impl TimingFixture<'_> {
                 gx_and_order: Some((gx, order)),
                 report_gx: tick == total,
             };
-            let producer = producer_times();
+            let producer = producer_times(Some(anchor_capture));
             match &mut consumer {
                 TimingConsumer::Serial(owner) => {
                     record_consumed(

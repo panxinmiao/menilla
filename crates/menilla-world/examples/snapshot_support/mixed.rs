@@ -63,7 +63,7 @@ impl GxPublication {
         Ok(view
             .with_transparent_order_provider(move |view| {
                 let order = order
-                    .resolve(view.frame, view.draws)
+                    .resolve(view)
                     .expect("same projected publication and accepted draws");
                 ordered_count.set(order.len());
                 order

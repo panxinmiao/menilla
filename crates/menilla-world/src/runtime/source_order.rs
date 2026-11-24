@@ -7,8 +7,8 @@ use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
     prelude::*,
     renderer::{
-        TransparentCompanion, TransparentDrawIdentity, TransparentOrderCohort, TransparentOrderDraw,
-        TransparentOrderEntry, TransparentOrderView,
+        ExtractedTransparentOrderView, TransparentCompanion, TransparentDrawIdentity,
+        TransparentOrderCohort, TransparentOrderDraw, TransparentOrderEntry, TransparentOrderView,
     },
     scene::{NodeVisibilityCursor, SceneFrame, SceneFrameId},
 };
@@ -67,11 +67,17 @@ pub struct SourceOrder {
 
 #[derive(Default)]
 struct OrderCatalog {
-    batches: Vec<(NodeHandle, Option<NodeHandle>, Batch)>,
+    batches: Vec<CatalogBatch>,
+    roots: Vec<(NodeHandle, Option<NodeHandle>)>,
     rows_by_node: HashMap<NodeHandle, SmallVec<[usize; 1]>>,
     depth_candidates: Vec<(usize, NodeHandle)>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
+}
+
+struct CatalogBatch {
+    anchor: usize,
+    batch: Batch,
 }
 
 /// Sort metadata and depth-companion requests for a prepared world view.
@@ -90,11 +96,28 @@ impl PreparedSourceOrder {
     }
 }
 #[derive(Clone, Copy)]
+struct RootAnchor {
+    position: Vec3,
+    no_fill: bool,
+}
+
+#[derive(Clone, Copy)]
 struct RootFacts {
     no_fill: bool,
     key_depth: f32,
     view_depth: f32,
 }
+#[derive(Clone, Copy)]
+struct LeafDraw {
+    draw: TransparentDrawIdentity,
+    band: f32,
+}
+
+struct LeafDraws {
+    world: Affine3A,
+    draws: [Option<LeafDraw>; 2],
+}
+
 #[derive(Clone, Copy)]
 struct Key {
     order: BatchOrder,
@@ -125,10 +148,14 @@ impl Key {
     }
 }
 
-/// Per-view source keys owned by the exact scene publication they describe.
+/// Source metadata and anchors owned by the exact scene publication. The
+/// renderer supplies current leaf transforms and material ordering facts only
+/// for physically admitted transparent draws.
 pub struct FrozenSourceOrder {
     frame_id: SceneFrameId,
-    keys: Vec<Key>,
+    camera_world: Affine3A,
+    catalog: Arc<OrderCatalog>,
+    anchors: Vec<Option<RootAnchor>>,
     companions: Vec<TransparentCompanion>,
 }
 
@@ -137,36 +164,86 @@ impl FrozenSourceOrder {
         &self.companions
     }
 
-    /// Apply accepted pipeline facts after physical draw preparation.
+    pub fn anchor_count(&self) -> usize {
+        self.anchors.len()
+    }
+
+    /// Apply accepted pipeline facts and transforms after physical draw preparation.
     pub fn resolve(
+        &self,
+        view: ExtractedTransparentOrderView<'_>,
+    ) -> anyhow::Result<TransparentOrderCohort> {
+        let entries = self
+            .sorted_keys(
+                view.frame,
+                view.draws,
+                |index| view.world_transform(index),
+                |index| view.is_companion(index),
+            )?
+            .into_iter()
+            .map(Key::entry)
+            .collect();
+        Ok(TransparentOrderCohort::new(view.frame.scene_id(), entries)?)
+    }
+
+    fn sorted_keys(
         &self,
         frame_id: SceneFrameId,
         draws: &[TransparentOrderDraw],
-    ) -> anyhow::Result<TransparentOrderCohort> {
+        world_transform: impl Fn(usize) -> Option<Affine3A>,
+        is_companion: impl Fn(usize) -> Option<bool>,
+    ) -> anyhow::Result<Vec<Key>> {
         anyhow::ensure!(
             frame_id == self.frame_id,
             "source-order publication mismatch"
         );
-        let entries = self
-            .sorted_keys(draws)
-            .into_iter()
-            .map(Key::entry)
-            .collect();
-        Ok(TransparentOrderCohort::new(frame_id.scene_id(), entries)?)
-    }
-
-    fn sorted_keys(&self, draws: &[TransparentOrderDraw]) -> Vec<Key> {
-        let accepted = accepted_bands(draws);
-        let mut keys: Vec<_> = self
-            .keys
+        let companions: HashMap<_, _> = self
+            .companions
             .iter()
-            .filter_map(|&key| {
-                let band = *accepted.get(&key.draw)?;
-                Some(Key { band, ..key })
-            })
+            .map(|companion| (companion.source, companion.material))
             .collect();
+        let mut accepted = HashMap::<_, [Option<usize>; 2]>::default();
+        for (index, draw) in draws.iter().enumerate() {
+            if !self.catalog.rows_by_node.contains_key(&draw.draw.node)
+                || !matches!(draw.alpha_mode, AlphaMode::Blend | AlphaMode::BlendMask)
+            {
+                continue;
+            }
+            let companion =
+                is_companion(index).expect("accepted draw belongs to the extracted view");
+            if companion && companions.get(&draw.draw.node) != Some(&draw.draw.material) {
+                continue;
+            }
+            let slots = accepted.entry(draw.draw.node).or_default();
+            let slot = &mut slots[usize::from(companion)];
+            anyhow::ensure!(
+                slot.is_none(),
+                "multiple source draws in one accepted leaf role"
+            );
+            *slot = Some(index);
+        }
+        let rows = self.catalog.accepted_rows(accepted.keys().copied());
+        let mut keys = self.catalog.capture_keys(
+            self.camera_world,
+            rows,
+            |node| {
+                let indices = *accepted.get(&node)?;
+                let index = indices.into_iter().flatten().next()?;
+                Some(LeafDraws {
+                    world: world_transform(index).expect("accepted draw has a sealed transform"),
+                    draws: indices.map(|index| {
+                        let draw = draws.get(index?)?;
+                        Some(LeafDraw {
+                            draw: draw.draw,
+                            band: draw.transparent_sort_bias.unwrap_or(0.),
+                        })
+                    }),
+                })
+            },
+            |anchor| self.anchors[anchor],
+        );
         sort_keys(&mut keys);
-        keys
+        Ok(keys)
     }
 }
 impl SourceOrder {
@@ -248,10 +325,12 @@ impl SourceOrder {
             }
             let catalog = Arc::get_mut(&mut self.catalog).unwrap();
             catalog.batches.clear();
+            catalog.roots.clear();
             catalog.rows_by_node.clear();
             catalog.depth_candidates.clear();
             catalog.parents.clear();
             catalog.no_fill_roots.clear();
+            let mut anchors = HashMap::default();
             for source in scene
                 .behavior_instances()
                 .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Bindings>())
@@ -269,9 +348,15 @@ impl SourceOrder {
                 let parent = source.parent_key();
                 // Hidden/opaque parents retain membership and duplicate roots
                 // retain the original behavior order's last-binding-wins rule.
-                if !source.batches().is_empty() {
-                    catalog.parents.insert(root, parent);
+                if source.batches().is_empty() {
+                    continue;
                 }
+                catalog.parents.insert(root, parent);
+                let anchor = *anchors.entry((root, parent)).or_insert_with(|| {
+                    let index = catalog.roots.len();
+                    catalog.roots.push((root, parent));
+                    index
+                });
                 for mut batch in source.batches().iter().copied() {
                     batch.primes_depth &= !no_fill;
                     let ordinal = catalog.batches.len();
@@ -283,7 +368,7 @@ impl SourceOrder {
                         .entry(batch.node)
                         .or_default()
                         .push(ordinal);
-                    catalog.batches.push((root, parent, batch));
+                    catalog.batches.push(CatalogBatch { anchor, batch });
                 }
             }
             // Keep the pre-scan revision: a concurrent change in another scene
@@ -357,7 +442,7 @@ impl SourceOrder {
                 self.catalog
                     .batches
                     .iter()
-                    .map(|(_, _, batch)| scene.node(batch.node).is_some_and(|node| node.visible)),
+                    .map(|row| scene.node(row.batch.node).is_some_and(|node| node.visible)),
             );
         } else if let Some(changes) = &frontier {
             for node in changes.changed_nodes() {
@@ -410,9 +495,10 @@ impl SourceOrder {
         self.finish_order(frame.scene_id, keys, probe)
     }
 
-    /// Capture owned per-view order inputs. Call `prepare_scene` before
-    /// publishing, after the last edits to source sorting metadata. Draw
-    /// eligibility and sort bias are resolved at submission.
+    /// Capture one anchor per distinct source root/parent pair, before handing
+    /// the scene off. Each anchor follows the same bounded parent walks as the
+    /// live resolver. No leaf visit, culling, key generation or sort is done
+    /// here. Call `prepare_scene` before publishing, after the last metadata edits.
     pub fn freeze(
         &self,
         frame: &SceneFrame<'_>,
@@ -433,13 +519,11 @@ impl SourceOrder {
         );
         Ok(FrozenSourceOrder {
             frame_id: frame.id(),
-            keys: self.catalog.capture_keys(
-                scene,
-                camera_world,
-                self.primes.publication(),
-                |_| Some(0.),
-                0..self.catalog.batches.len(),
-            ),
+            camera_world,
+            catalog: Arc::clone(&self.catalog),
+            anchors: (0..self.catalog.roots.len())
+                .map(|anchor| self.catalog.resolve_anchor(scene, anchor))
+                .collect(),
             companions: self.depth_companions().to_vec(),
         })
     }
@@ -472,23 +556,24 @@ impl SourceOrder {
         self.prepare_scene(scene, assets);
         let probe = profile_order().then(Instant::now);
         let keys = self.catalog.capture_keys(
-            scene,
             camera_world,
-            self.primes.publication(),
-            |draw| {
-                let material = assets.materials.get(draw.material)?;
-                matches!(
-                    material.settings().alpha_mode,
-                    AlphaMode::Blend | AlphaMode::BlendMask
-                )
-                .then(|| {
-                    material
-                        .pipeline_overrides()
-                        .transparent_sort_bias
-                        .unwrap_or(0.)
+            0..self.catalog.batches.len(),
+            |node| {
+                scene_leaf(scene, node, self.primes.publication(), |draw| {
+                    let material = assets.materials.get(draw.material)?;
+                    matches!(
+                        material.settings().alpha_mode,
+                        AlphaMode::Blend | AlphaMode::BlendMask
+                    )
+                    .then(|| {
+                        material
+                            .pipeline_overrides()
+                            .transparent_sort_bias
+                            .unwrap_or(0.)
+                    })
                 })
             },
-            0..self.catalog.batches.len(),
+            |anchor| self.catalog.resolve_anchor(scene, anchor),
         );
         self.finish_order(scene.id(), keys, probe)
     }
@@ -519,9 +604,19 @@ impl OrderCatalog {
         draws: &[TransparentOrderDraw],
     ) -> Vec<Key> {
         let accepted = accepted_bands(draws);
+        let rows = self.accepted_rows(accepted.keys().map(|draw| draw.node));
+        self.capture_keys(
+            camera_world,
+            rows,
+            |node| scene_leaf(scene, node, companions, |draw| accepted.get(&draw).copied()),
+            |anchor| self.resolve_anchor(scene, anchor),
+        )
+    }
+
+    fn accepted_rows(&self, nodes: impl IntoIterator<Item = NodeHandle>) -> Vec<usize> {
         let mut rows = Vec::new();
-        for draw in accepted.keys() {
-            if let Some(ordinals) = self.rows_by_node.get(&draw.node) {
+        for node in nodes {
+            if let Some(ordinals) = self.rows_by_node.get(&node) {
                 rows.extend_from_slice(ordinals);
             }
         }
@@ -529,22 +624,43 @@ impl OrderCatalog {
         // sharing a leaf/root keep their original ordinal and stable tie order.
         rows.sort_unstable();
         rows.dedup();
-        self.capture_keys(
-            scene,
-            camera_world,
-            companions,
-            |draw| accepted.get(&draw).copied(),
-            rows,
-        )
+        rows
+    }
+
+    fn resolve_anchor(&self, scene: &Scene, anchor: usize) -> Option<RootAnchor> {
+        let (root, parent) = self.roots[anchor];
+        let mut key_root = parent.unwrap_or(root);
+        for _ in 0..64 {
+            if let Some(Some(next)) = self.parents.get(&key_root) {
+                key_root = *next;
+            } else {
+                break;
+            }
+        }
+        // A separately parented model inherits the enclosing model key.
+        if parent.is_none() {
+            let mut current = scene.node(root).and_then(|node| node.parent());
+            for _ in 0..64 {
+                let Some(node) = current else { break };
+                if self.parents.contains_key(&node) {
+                    key_root = node;
+                }
+                current = scene.node(node).and_then(|node| node.parent());
+            }
+        }
+        let world = scene.world_transform(key_root)?;
+        Some(RootAnchor {
+            position: Vec3::from(world.translation),
+            no_fill: self.no_fill_roots.contains(&key_root),
+        })
     }
 
     fn capture_keys(
         &self,
-        scene: &Scene,
         camera_world: Affine3A,
-        companions: &PublishedDepthCompanions,
-        mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
         rows: impl IntoIterator<Item = usize>,
+        mut leaf_for: impl FnMut(NodeHandle) -> Option<LeafDraws>,
+        mut anchor_for: impl FnMut(usize) -> Option<RootAnchor>,
     ) -> Vec<Key> {
         let eye = Vec3::from(camera_world.translation);
         let view = camera_world.inverse();
@@ -557,61 +673,18 @@ impl OrderCatalog {
         // give the same root different parents, so both are part of the key.
         let mut roots = HashMap::default();
         for row in rows {
-            let (root, parent, batch) = self.batches[row];
-            let Some(mesh) = scene.mesh(batch.node).filter(|mesh| {
-                mesh.visible && scene.node(batch.node).is_some_and(|node| node.visible)
-            }) else {
-                continue;
-            };
-            // Preserve catalog order before the stable source sort, including
-            // complete ties. Both passes share the live source geometry.
-            let draws = [
-                (Some(mesh.material), false),
-                (companions.material(batch.node), true),
-            ]
-            .map(|(material, fill_copy)| {
-                let identity = TransparentDrawIdentity {
-                    node: batch.node,
-                    geometry: mesh.geometry,
-                    material: material?,
-                };
-                Some((identity, fill_copy, band_for(identity)?))
-            });
-            if draws.iter().all(Option::is_none) {
-                continue;
-            }
-            let Some(world) = scene.world_transform(batch.node) else {
+            let CatalogBatch { anchor, batch } = &self.batches[row];
+            let Some(LeafDraws { world, draws }) = leaf_for(batch.node) else {
                 continue;
             };
             let center = world
                 .transform_point3(menilla_assets::wow_to_myth(batch.order.center()) - batch.pivot);
-            let Some(facts) = *roots.entry((root, parent)).or_insert_with(|| {
-                let mut key_root = parent.unwrap_or(root);
-                for _ in 0..64 {
-                    if let Some(Some(next)) = self.parents.get(&key_root) {
-                        key_root = *next;
-                    } else {
-                        break;
-                    }
-                }
-                // A separately parented model inherits the enclosing model key.
-                if parent.is_none() {
-                    let mut current = scene.node(root).and_then(|n| n.parent());
-                    for _ in 0..64 {
-                        let Some(node) = current else { break };
-                        if self.parents.contains_key(&node) {
-                            key_root = node;
-                        }
-                        current = scene.node(node).and_then(|n| n.parent());
-                    }
-                }
-                let anchor = scene
-                    .world_transform(key_root)
-                    .map(|t| Vec3::from(t.translation))?;
+            let Some(facts) = *roots.entry(*anchor).or_insert_with(|| {
+                let anchor = anchor_for(*anchor)?;
                 Some(RootFacts {
-                    no_fill: self.no_fill_roots.contains(&key_root),
-                    key_depth: squared(anchor),
-                    view_depth: view.transform_point3(anchor).z,
+                    no_fill: anchor.no_fill,
+                    key_depth: squared(anchor.position),
+                    view_depth: view.transform_point3(anchor.position).z,
                 })
             }) else {
                 continue;
@@ -621,7 +694,12 @@ impl OrderCatalog {
             } else {
                 (facts.key_depth, facts.view_depth)
             };
-            for (draw, copy, band) in draws.into_iter().flatten() {
+            // Ordinary source first, then its companion, including complete
+            // ties. The stable sort preserves the prior batch order.
+            for (role, draw) in draws.into_iter().enumerate() {
+                let Some(LeafDraw { draw, band }) = draw else {
+                    continue;
+                };
                 keys.push(Key {
                     order: batch.order,
                     key_depth,
@@ -630,7 +708,7 @@ impl OrderCatalog {
                     } else {
                         squared(center)
                     },
-                    fill_copy: copy,
+                    fill_copy: role == 1,
                     instance: batch.instance,
                     band,
                     view_depth,
@@ -640,6 +718,35 @@ impl OrderCatalog {
         }
         keys
     }
+}
+
+fn scene_leaf(
+    scene: &Scene,
+    node: NodeHandle,
+    companions: &PublishedDepthCompanions,
+    mut band_for: impl FnMut(TransparentDrawIdentity) -> Option<f32>,
+) -> Option<LeafDraws> {
+    let mesh = scene
+        .mesh(node)
+        .filter(|mesh| mesh.visible && scene.node(node).is_some_and(|node| node.visible))?;
+    let draws = [Some(mesh.material), companions.material(node)].map(|material| {
+        let draw = TransparentDrawIdentity {
+            node,
+            geometry: mesh.geometry,
+            material: material?,
+        };
+        Some(LeafDraw {
+            draw,
+            band: band_for(draw)?,
+        })
+    });
+    if draws.iter().all(Option::is_none) {
+        return None;
+    }
+    Some(LeafDraws {
+        world: scene.world_transform(node)?,
+        draws,
+    })
 }
 
 fn accepted_bands(draws: &[TransparentOrderDraw]) -> HashMap<TransparentDrawIdentity, f32> {

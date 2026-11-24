@@ -76,9 +76,11 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
             .collect::<Vec<_>>()
     };
 
-    let (frame_id, owned) = {
+    let (frame_id, owned, leaf_transforms) = {
         let publication = scene.publish_frame();
         let owned = order.freeze(&publication, camera_world).unwrap();
+        let leaf_transforms =
+            [near, far, far].map(|node| publication.scene().world_transform(node).unwrap());
         let live = order.visible_order(
             TransparentOrderView {
                 scene: publication.scene(),
@@ -92,9 +94,20 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
             order.last_order(),
             &[(far, true), (far, false), (near, false)]
         );
-        assert_eq!(describe(owned.sorted_keys(&view_draws)), order.last_order());
-        (publication.id(), owned)
+        (publication.id(), owned, leaf_transforms)
     };
+    let frozen_keys = |frame, draws: &[TransparentOrderDraw]| {
+        owned.sorted_keys(
+            frame,
+            draws,
+            |index| leaf_transforms.get(index).copied(),
+            |index| Some(index == 2),
+        )
+    };
+    assert_eq!(
+        describe(frozen_keys(frame_id, &view_draws).unwrap()),
+        order.last_order()
+    );
 
     // New pose and source mode retire the requested draw and reverse the live order.
     scene.edit_node(near_root).set_position(0., 0., -12.);
@@ -113,10 +126,9 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     );
     assert_eq!(new_live.len(), 2);
     assert_eq!(order.last_order(), &[(near, false), (far, false)]);
-    assert!(owned.resolve(next_frame.id(), &view_draws).is_err());
-    assert_eq!(owned.resolve(frame_id, &view_draws).unwrap().len(), 3);
+    assert!(frozen_keys(next_frame.id(), &view_draws).is_err());
     assert_eq!(
-        describe(owned.sorted_keys(&view_draws)),
+        describe(frozen_keys(frame_id, &view_draws).unwrap()),
         &[(far, true), (far, false), (near, false)]
     );
 
@@ -124,11 +136,15 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     // stored bias must reorder and shift time-of-merge depth for the old view.
     let mut biased = view_draws;
     biased[0].transparent_sort_bias = Some(-2.);
-    let keys = owned.sorted_keys(&biased);
+    let keys = frozen_keys(frame_id, &biased).unwrap();
     assert_eq!(keys[0].draw.node, near);
     assert_eq!(keys[0].entry().merge_depth.to_bits(), (-6_f32).to_bits());
     biased[0].alpha_mode = AlphaMode::Opaque;
-    biased[1].draw.geometry = assets.geometries.add(Geometry::new_plane(2., 2.));
-    assert_eq!(describe(owned.sorted_keys(&biased)), &[(far, true)]);
-    assert_eq!(owned.resolve(frame_id, &biased[..2]).unwrap().len(), 0);
+    biased[1].alpha_mode = AlphaMode::Opaque;
+    assert_eq!(
+        describe(frozen_keys(frame_id, &biased).unwrap()),
+        &[(far, true)]
+    );
+    biased[2].draw.material = material;
+    assert!(frozen_keys(frame_id, &biased).unwrap().is_empty());
 }

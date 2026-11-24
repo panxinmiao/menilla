@@ -2,7 +2,7 @@
 //! Queue acceptance is observed on return from successful submission. GPU
 //! completion is observed after an equal per-frame device fence in each mode.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail, ensure};
 use myth::scene::SceneFrameId;
@@ -70,6 +70,7 @@ pub struct ProducerTimes {
     pub world_ready: Instant,
     /// End of publication or snapshot capture, immediately before dispatch.
     pub producer_ready: Instant,
+    pub source_order_anchor_capture: Option<(Duration, usize)>,
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +166,12 @@ impl TimingRun {
                 input_ms: elapsed_ms(first_sample, producer.input),
                 world_ready_ms: elapsed_ms(first_sample, producer.world_ready),
                 producer_ready_ms: elapsed_ms(first_sample, producer.producer_ready),
+                source_order_anchor_capture_ms: producer
+                    .source_order_anchor_capture
+                    .map(|(duration, _)| duration.as_secs_f64() * 1000.),
+                source_order_anchor_count: producer
+                    .source_order_anchor_capture
+                    .map(|(_, count)| count),
                 prepare_started_ms: elapsed_ms(first_sample, render.prepare_started),
                 queue_accepted_ms: elapsed_ms(first_sample, render.queue_accepted),
                 gpu_complete_ms: render
@@ -213,6 +220,7 @@ impl TimingRun {
             "clock": "monotonic wall clock relative to the first sampled input",
             "input_ms": "fixed simulation tick starts on the producer",
             "producer_ready_ms": "publication or snapshot finished before dispatch",
+            "source_order_anchor_capture_ms": "owned source-order capture on the producer, inside publication",
             "queue_accepted_ms": "successful renderer submission returned",
             "gpu_complete_ms": "device fence returned, including GPU queue wait",
             "percentiles": "nearest rank",
@@ -240,6 +248,8 @@ struct Row {
     input_ms: f64,
     world_ready_ms: f64,
     producer_ready_ms: f64,
+    source_order_anchor_capture_ms: Option<f64>,
+    source_order_anchor_count: Option<usize>,
     prepare_started_ms: f64,
     queue_accepted_ms: f64,
     gpu_complete_ms: Option<f64>,

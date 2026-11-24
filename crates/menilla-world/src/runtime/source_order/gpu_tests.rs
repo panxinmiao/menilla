@@ -291,7 +291,7 @@ fn assert_frozen_source_order_pixels(use_depth_prime: bool) {
             )
             .unwrap()
             .with_transparent_order_provider(move |accepted| {
-                let cohort = frozen.resolve(accepted.frame, accepted.draws).unwrap();
+                let cohort = frozen.resolve(accepted).unwrap();
                 report_count.set(cohort.len());
                 cohort
             })
