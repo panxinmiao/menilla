@@ -6,6 +6,8 @@ pub mod gpu;
 pub mod portraits;
 pub use gpu::RenderData;
 mod pose;
+mod retained_texture;
+pub use retained_texture::RetainedTextureView;
 pub mod source_models;
 pub mod source_text;
 pub mod source_texture;

@@ -157,3 +157,127 @@ fn stock_paint_retries_pixels_and_font_cells_after_an_aborted_graph() {
         "{overwritten:?}"
     );
 }
+
+#[test]
+#[ignore = "requires a native headless GPU"]
+fn stock_paint_keeps_the_model_tile_of_its_own_frame() {
+    use myth::renderer::native_pipeline::NativeRenderWorker;
+
+    let (device_sender, device_receiver) = std::sync::mpsc::sync_channel(1);
+    let worker = NativeRenderWorker::spawn(
+        move || {
+            let mut engine = Engine::new(
+                RendererInitConfig::default(),
+                RendererSettings {
+                    path: RenderPath::HighFidelity,
+                    ..Default::default()
+                },
+            );
+            pollster::block_on(engine.init_headless(64, 64, None))?;
+            let scene = engine.scene_manager.create_active();
+            let mut camera = Camera::new_perspective(45., 1., 0.1);
+            camera.set_aa_mode(AntiAliasingMode::None);
+            scene.active_camera = Some(scene.add_camera(camera));
+            engine.update(0.);
+            device_sender
+                .send((
+                    engine.renderer.device().unwrap().clone(),
+                    engine.renderer.queue().unwrap().clone(),
+                ))
+                .unwrap();
+            Ok((engine, RenderData::default()))
+        },
+        |(engine, render), paint| {
+            let installed = render.install_paint(paint);
+            engine
+                .compose_frame()
+                .unwrap()
+                .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| {
+                    render.wire(graph, bb, None)
+                })
+                .render();
+            let pixels = engine.readback_pixels()?;
+            let center = (32 * 64 + 32) * 4;
+            let pixel: [u8; 4] = pixels[center..center + 4].try_into().unwrap();
+            Ok((pixel, installed))
+        },
+    )
+    .unwrap();
+    let (device, queue) = device_receiver.recv().unwrap();
+
+    let tile = |color: [u8; 4]| {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("FrameXML captured model tile"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            texture.as_image_copy(),
+            &color,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: None,
+                rows_per_image: None,
+            },
+            texture.size(),
+        );
+        RetainedTextureView::new(texture)
+    };
+    let model = Arc::new(crate::ui::source_models::Model {
+        path: String::from("Captured model tile"),
+        meshes: vec![],
+        textures: HashMap::new(),
+        skeleton: Default::default(),
+        clips: vec![],
+        globals: vec![],
+        facts: benilla_ui::widget::ModelFileFacts {
+            sequences: vec![],
+            bbox: ([0.; 3], [0.; 3]),
+            cameras: 0,
+        },
+        scene_effects: true,
+    });
+    let white = [TexturePixels {
+        wrap: false,
+        width: 1,
+        height: 1,
+        rgba: vec![255; 4],
+    }];
+    let mut source = UiPaintPublisher::default();
+    let draws = [quad(
+        crate::ui::source_models::TEXTURE_BASE,
+        [0., 0., 64., 64.],
+        FULL_UV,
+    )];
+    let [older, newer] = [[255, 0, 0, 255], [0, 0, 255, 255]].map(|color| {
+        source.set_models(vec![UiModelPaint {
+            model: Arc::clone(&model),
+            frame: crate::ui::source_models::Frame {
+                size: [64, 64],
+                batches: vec![],
+            },
+            retained_view: Some(tile(color)),
+        }]);
+        source.capture(&draws, &[], &white, None, vec![])
+    });
+
+    let replies = [older, newer].map(|paint| worker.submit(paint).unwrap());
+    for (reply, expected) in replies
+        .into_iter()
+        .zip([[255, 0, 0, 255], [0, 0, 255, 255]])
+    {
+        let (pixel, installed) = reply.wait().unwrap();
+        assert_eq!(pixel, expected);
+        source.acknowledge(installed);
+    }
+    worker.finish().unwrap();
+}

@@ -1,6 +1,6 @@
 //! Ordered quad backend for benilla-ui, adapted from benilla-app/ui_pass.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::{source_text::CellUpload, Draw, ServicePreview, TexturePixels};
+use super::{source_text::CellUpload, Draw, RetainedTextureView, ServicePreview, TexturePixels};
 #[path = "gpu_font_atlas.rs"]
 mod font_atlas;
 #[path = "source_models_gpu.rs"]
@@ -71,6 +71,13 @@ struct GlyphBatch {
     cells: Arc<[CellUpload]>,
 }
 
+/// The inline model and its optional rendered pane at one FrameXML paint slot.
+pub struct UiModelPaint {
+    pub model: Arc<super::source_models::Model>,
+    pub frame: super::source_models::Frame,
+    pub retained_view: Option<RetainedTextureView>,
+}
+
 /// The ordered paint and resource inputs for one FrameXML frame. Install
 /// accepted packets in source order so atlas overwrites stay ordered. Pending
 /// glyph cells are retained by the publisher until the renderer accepts them.
@@ -80,6 +87,7 @@ pub struct UiPaintFrame {
     minimap_mask: Option<usize>,
     textures: Arc<Vec<Arc<TexturePixels>>>,
     glyphs: Arc<Vec<GlyphBatch>>,
+    models: Arc<Vec<UiModelPaint>>,
     pointer_draw: Option<usize>,
     display_gamma: Option<f32>,
 }
@@ -112,12 +120,19 @@ pub struct InstalledUiPaint {
 pub struct UiPaintPublisher {
     textures: Arc<Vec<Arc<TexturePixels>>>,
     glyphs: Arc<Vec<GlyphBatch>>,
+    models: Arc<Vec<UiModelPaint>>,
     glyph_sequence: u64,
     quads: [Vec<Draw>; 2],
     display_gamma: Option<f32>,
 }
 
 impl UiPaintPublisher {
+    pub fn set_models(&mut self, models: Vec<UiModelPaint>) {
+        if !models.is_empty() || !self.models.is_empty() {
+            self.models = Arc::new(models);
+        }
+    }
+
     pub fn set_display_gamma(&mut self, gamma: f32) {
         self.display_gamma = Some(normalize_gamma(gamma));
     }
@@ -151,6 +166,7 @@ impl UiPaintPublisher {
             minimap_mask,
             textures: Arc::clone(&self.textures),
             glyphs: Arc::clone(&self.glyphs),
+            models: Arc::clone(&self.models),
             pointer_draw: None,
             display_gamma: self.display_gamma,
         }
@@ -198,9 +214,7 @@ fn copy_paint_quads(output: &mut Vec<Draw>, draws: &[Draw], minimap_mask: Option
 #[derive(Default)]
 pub struct RenderData {
     gpu: Option<Gpu>,
-    pub models: Vec<std::sync::Arc<super::source_models::Model>>,
-    pub model_frames: Vec<super::source_models::Frame>,
-    pub external_model_views: Vec<Option<wgpu::TextureView>>,
+    models: Arc<Vec<UiModelPaint>>,
     minimap_mask: Option<usize>,
     pub textures: Vec<Arc<TexturePixels>>,
     font_uploads: Vec<Arc<[CellUpload]>>,
@@ -291,12 +305,14 @@ impl RenderData {
             minimap_mask,
             textures,
             glyphs,
+            models,
             pointer_draw,
             display_gamma,
         } = paint;
         self.minimap_mask = minimap_mask;
         self.pointer_draw = pointer_draw;
         self.display_gamma = display_gamma;
+        self.models = models;
         let first_pending =
             glyphs.partition_point(|batch| batch.sequence <= self.accepted_glyph_sequence);
         for batch in &glyphs[first_pending..] {
@@ -619,25 +635,30 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
         gpu.model_gpu.truncate(self.pass.models.len());
         gpu.external_model_groups = self
             .pass
-            .external_model_views
+            .models
             .iter()
-            .map(|view| view.as_ref().map(|view| map_group(ctx.device, gpu, view)))
+            .map(|model| {
+                model
+                    .retained_view
+                    .as_ref()
+                    .map(|view| map_group(ctx.device, gpu, view.view()))
+            })
             .collect();
-        for (index, model) in self.pass.models.iter().enumerate() {
+        for (index, paint) in self.pass.models.iter().enumerate() {
             if index >= gpu.model_gpu.len() {
                 gpu.model_gpu
-                    .push(source_models::ModelGpu::new(ctx, model.clone()));
-            } else if !gpu.model_gpu[index].is_model(model) {
-                gpu.model_gpu[index] = source_models::ModelGpu::new(ctx, model.clone());
+                    .push(source_models::ModelGpu::new(ctx, Arc::clone(&paint.model)));
+            } else if !gpu.model_gpu[index].is_model(&paint.model) {
+                gpu.model_gpu[index] = source_models::ModelGpu::new(ctx, Arc::clone(&paint.model));
             }
             gpu.model_gpu[index].prepare(
                 ctx,
-                &self.pass.model_frames[index..index + 1],
+                std::slice::from_ref(&paint.frame),
                 &gpu.texture_layout,
                 &gpu.map_sampler,
             );
         }
-        if (!self.pass.model_frames.is_empty() || self.pass.glue_scene.is_some())
+        if (!self.pass.models.is_empty() || self.pass.glue_scene.is_some())
             && !gpu.premultiplied.contains_key(&self.gamma_format)
         {
             gpu.premultiplied.insert(

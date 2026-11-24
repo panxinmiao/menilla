@@ -6,13 +6,12 @@ use anyhow::{Context, Result};
 use benilla_ui::script::ModelPaneFrame;
 use menilla_assets::{
     material_animation::ModelAnimationKind, model_lighting::ModelLightHeader,
-    source_light_gpu::SourceLightPublisher, surface_material::WowSurfaceMaterial, PublishedModel,
-    SharedSceneClock,
+    source_light_gpu::SourceLightPublisher, surface_material::WowSurfaceMaterial,
+    ui::RetainedTextureView, PublishedModel, SharedSceneClock,
 };
 use myth::{
     prelude::*,
     renderer::{
-        core::gpu::Tracked,
         graph::core::{
             ExecuteContext, GraphBlackboard, HookStage, PassNode, PrepareContext, RenderGraph,
             TextureDesc, TextureNodeId,
@@ -24,6 +23,10 @@ use myth::{
     resources::{AntiAliasingMode, Input},
 };
 use std::cell::Cell;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "pane_scene_tests.rs"]
+mod tests;
 
 pub(super) struct PaneScene {
     renderer: Renderer,
@@ -39,8 +42,7 @@ pub(super) struct PaneScene {
     _lights: SourceLightPublisher,
     header: ModelLightHeader,
     size: [u32; 2],
-    output: wgpu::Texture,
-    output_view: Tracked<wgpu::TextureView>,
+    output: PaneOutput,
     to_present: Blit,
     frame: u64,
     #[cfg(feature = "scene-profile")]
@@ -110,11 +112,6 @@ impl PaneScene {
             clock.clone(),
             OwnerKind::Model,
         )?;
-        let output = target(
-            engine.renderer.device().context("preview device missing")?,
-            size,
-        );
-        let output_view = Tracked::new(output.create_view(&Default::default()));
         Ok(Self {
             renderer,
             scene,
@@ -129,8 +126,7 @@ impl PaneScene {
             _lights: lights,
             header,
             size,
-            output,
-            output_view,
+            output: PaneOutput::default(),
             to_present: Default::default(),
             frame: 0,
             #[cfg(feature = "scene-profile")]
@@ -155,15 +151,11 @@ impl PaneScene {
         engine: &Engine,
         request: &Request,
         pane: &ModelPaneFrame,
-    ) -> Result<()> {
+    ) -> Result<Option<RetainedTextureView>> {
         if self.size != request.size {
             self.size = request.size;
             self.renderer.resize(self.size[0], self.size[1]);
-            self.output = target(
-                engine.renderer.device().context("preview device missing")?,
-                self.size,
-            );
-            self.output_view = Tracked::new(self.output.create_view(&Default::default()));
+            self.output = PaneOutput::default();
             self.camera
                 .set_aspect(self.size[0] as f32 / self.size[1] as f32);
             self.camera.set_ortho_size(self.size[1] as f32 * 0.5);
@@ -249,7 +241,17 @@ impl PaneScene {
                 Vec3::ZERO,
             )),
         );
+        let Some(slot) = self.output.acquire(
+            self.renderer.device().context("preview device missing")?,
+            self.size,
+        ) else {
+            return Ok(self.output.latest());
+        };
         let publication = self.scene.publish_frame();
+        let previous_attempt = self
+            .renderer
+            .latest_rdg_diagnostics()
+            .map(|d| d.attempt_id());
         let Some(composer) = self.renderer.begin_view(
             &publication,
             &mut self.view,
@@ -260,7 +262,7 @@ impl PaneScene {
                 ..Default::default()
             },
         ) else {
-            return Ok(());
+            return Ok(self.output.latest());
         };
         let source = Cell::new(None);
         let source = &source;
@@ -268,7 +270,7 @@ impl PaneScene {
         let depth = &depth;
         let effects = self.effects.pass();
         let to_present = &mut self.to_present;
-        let output_view = &self.output_view;
+        let output_view = self.output.slots[slot].tracked_view();
         let size = self.size;
         composer
             .add_custom_pass(HookStage::BeforePostProcess, move |_, bb| {
@@ -284,13 +286,7 @@ impl PaneScene {
                     .expect("source float UI emitter target");
                 let destination = graph.import_external_texture(
                     "Source retained UI model tile",
-                    TextureDesc::new_2d(
-                        size[0],
-                        size[1],
-                        wgpu::TextureFormat::Rgba16Float,
-                        wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::TEXTURE_BINDING,
-                    ),
+                    output_desc(size),
                     output_view,
                 );
                 let surface_out = to_present.wire(graph, gamma, Some(destination), false);
@@ -298,15 +294,61 @@ impl PaneScene {
             })
             .render();
         self.frame += 1;
-        Ok(())
-    }
-    pub fn texture_view(&self) -> wgpu::TextureView {
-        self.output.create_view(&Default::default())
+        if self
+            .renderer
+            .latest_rdg_diagnostics()
+            .is_some_and(|d| Some(d.attempt_id()) != previous_attempt && d.queue_submitted())
+        {
+            self.output.latest = Some(slot);
+        }
+        Ok(self.output.latest())
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({"model":self.model.path,"frames":self.frame,"effects":self.effects.stats(),"target":"source gamma Rgba16Float model tile","clock_ms":self.last_clock})
     }
 }
+
+/// One pending and one rendering main frame can each hold an older image,
+/// while a new pane submission needs a writable target of its own.
+const MAX_PANE_TARGETS: usize = 3;
+
+#[derive(Default)]
+struct PaneOutput {
+    slots: Vec<RetainedTextureView>,
+    latest: Option<usize>,
+}
+
+impl PaneOutput {
+    fn acquire(&mut self, device: &wgpu::Device, size: [u32; 2]) -> Option<usize> {
+        self.slots
+            .iter()
+            .enumerate()
+            .position(|(index, slot)| self.latest != Some(index) && slot.can_overwrite())
+            .or_else(|| {
+                if self.slots.len() == MAX_PANE_TARGETS {
+                    return None;
+                }
+                let index = self.slots.len();
+                self.slots
+                    .push(RetainedTextureView::new(target(device, size)));
+                Some(index)
+            })
+    }
+
+    fn latest(&self) -> Option<RetainedTextureView> {
+        self.latest.map(|index| self.slots[index].clone())
+    }
+}
+
+fn output_desc(size: [u32; 2]) -> TextureDesc {
+    TextureDesc::new_2d(
+        size[0],
+        size[1],
+        wgpu::TextureFormat::Rgba16Float,
+        wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+    )
+}
+
 fn target(device: &wgpu::Device, size: [u32; 2]) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
         label: Some("Source UI float model tile"),

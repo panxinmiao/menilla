@@ -1115,78 +1115,69 @@ return names[1], cooldown:GetName()
         self.movie_images.sync(&self.script, &mut self.render, &engine.renderer);
         self.rebuild();
         let panes = self.script.visible_model_panes();
-        self.render.external_model_views = self
+        let models = self
             .model_requests
             .iter()
             .map(|request| {
-                if !request.model.scene_effects {
-                    return None;
-                }
-                let pane = panes.iter().find(|pane| pane.handle == request.handle)?;
-                let replace = self
-                    .pane_scenes
-                    .get(&request.handle)
-                    .is_none_or(|s| !s.matches(&request.model.path));
-                if replace {
-                    match pane_scene::PaneScene::load(
-                        engine,
-                        &self.chain,
-                        &request.model.path,
-                        request.size,
-                    ) {
-                        Ok(scene) => {
-                            self.pane_scenes.insert(request.handle, scene);
-                        }
-                        Err(e) => {
-                            let key = format!("pane scene {}", request.model.path);
-                            if self.missing.insert(key) {
-                                self.errors.push(format!(
-                                    "source file pane {}: {e:#}",
-                                    request.model.path
-                                ));
+                let pane = panes.iter().find(|pane| pane.handle == request.handle);
+                let retained_view = pane
+                    .filter(|_| request.model.scene_effects)
+                    .and_then(|pane| {
+                        let replace = self
+                            .pane_scenes
+                            .get(&request.handle)
+                            .is_none_or(|s| !s.matches(&request.model.path));
+                        if replace {
+                            match pane_scene::PaneScene::load(
+                                engine,
+                                &self.chain,
+                                &request.model.path,
+                                request.size,
+                            ) {
+                                Ok(scene) => {
+                                    self.pane_scenes.insert(request.handle, scene);
+                                }
+                                Err(e) => {
+                                    let key = format!("pane scene {}", request.model.path);
+                                    if self.missing.insert(key) {
+                                        self.errors.push(format!(
+                                            "source file pane {}: {e:#}",
+                                            request.model.path
+                                        ));
+                                    }
+                                    return None;
+                                }
                             }
-                            return None;
                         }
-                    }
-                }
-                let scene = self.pane_scenes.get_mut(&request.handle)?;
-                if let Err(e) = scene.render(engine, request, pane) {
-                    self.errors.push(format!("source UI emitter pane: {e:#}"));
-                    return None;
-                }
-                Some(scene.texture_view())
-            })
-            .collect();
-        self.render.models = self
-            .model_requests
-            .iter()
-            .map(|r| r.model.clone())
-            .collect();
-        self.render.model_frames = self
-            .model_requests
-            .iter()
-            .map(|r| {
-                match panes
-                    .iter()
-                    .find(|p| p.handle == r.handle)
-                    .map(|p| r.model.frame(r, p))
-                    .transpose()
-                {
-                    Ok(Some(f)) => f,
-                    Ok(None) => source_models::Frame {
-                        size: r.size,
-                        batches: vec![],
-                    },
+                        let scene = self.pane_scenes.get_mut(&request.handle)?;
+                        match scene.render(engine, request, pane) {
+                            Ok(view) => view,
+                            Err(e) => {
+                                self.errors.push(format!("source UI emitter pane: {e:#}"));
+                                None
+                            }
+                        }
+                    });
+                let empty_frame = || source_models::Frame {
+                    size: request.size,
+                    batches: vec![],
+                };
+                let frame = match pane.map(|pane| request.model.frame(request, pane)).transpose() {
+                    Ok(Some(frame)) => frame,
+                    Ok(None) => empty_frame(),
                     Err(e) => {
                         self.errors.push(format!("source UI model: {e:#}"));
-                        source_models::Frame {
-                            size: r.size,
-                            batches: vec![],
-                        }
+                        empty_frame()
                     }
+                };
+                menilla_assets::ui::gpu::UiModelPaint {
+                    model: Arc::clone(&request.model),
+                    frame,
+                    retained_view,
                 }
             })
             .collect();
+        self.paint.set_models(models);
     }
     pub fn script_mut(&mut self) -> &mut UiScript {
         &mut self.script
