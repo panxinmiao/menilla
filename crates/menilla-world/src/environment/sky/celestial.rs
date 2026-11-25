@@ -327,11 +327,11 @@ impl SourceCelestial {
         let mut glare_frame = FxFrame::default();
         for p in &mut self.parts {
             let glare = matches!(p.body, Body::SunGlare | Body::MoonGlare);
-            if let Some(n) = scene.node_mut(p.node) {
-                // Glare is drawn in the same authored source lane after weather.
-                // Keeping the scene node hidden avoids the old early transparent draw.
-                n.visible = !glare && !f.disabled && !f.sky_suppressed;
-            }
+            // Glare is drawn in the same authored source lane after weather.
+            // Keeping the scene node hidden avoids the old early transparent draw.
+            scene
+                .edit_node(p.node)
+                .set_visible(!glare && !f.disabled && !f.sky_suppressed);
             let (position, rotation, scale, color, fade, span) = match p.body {
                 Body::Stars(weight) => {
                     let byte = (daynight::star_alpha(f.minute_f) * 254. + 1.).trunc();
@@ -450,9 +450,9 @@ impl SourceCelestial {
     }
     pub fn set_visible(&mut self, scene: &mut Scene, visible: bool) {
         for p in &self.parts {
-            if let Some(n) = scene.node_mut(p.node) {
-                n.visible = visible && p.glare_texture.is_none();
-            }
+            scene
+                .edit_node(p.node)
+                .set_visible(visible && p.glare_texture.is_none());
         }
         if !visible {
             self.glare_pass.set_frame(FxFrame::default(), [[0.; 4]; 4]);

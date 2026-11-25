@@ -43,6 +43,13 @@ struct Frame {
     labels: [Option<WorldTextPaint>; 2],
     overlay: Option<Overlay>,
     sample_input: bool,
+    profile: bool,
+}
+
+struct RenderSample {
+    compose: Duration,
+    render: Duration,
+    world: myth::renderer::graph::core::RdgRenderWorldSnapshot,
 }
 
 enum PublishedView {
@@ -80,6 +87,7 @@ struct RenderedFrame {
     ready: bool,
     lost: bool,
     thread: ThreadId,
+    profile: Option<RenderSample>,
 }
 
 enum Command {
@@ -140,12 +148,14 @@ impl Owner {
             labels: [names, marks],
             overlay,
             sample_input,
+            profile,
         } = frame;
         let mut overlay = overlay.map(|Overlay { paint, mut render }| {
             let installed = render.install_paint(paint);
             RenderedOverlay { render, installed }
         });
         let mut presented = false;
+        let mut render_times = None;
         let scene = view.scene_id();
         let scene_is_cold = self.presented_scene != Some(scene);
         if scene_is_cold {
@@ -171,6 +181,7 @@ impl Owner {
                 names.and_then(|paint| name_renderer.bind(paint, &self.renderer, font)),
                 marks.and_then(|paint| mark_renderer.bind(paint, &self.renderer, None)),
             ];
+            let compose_started = profile.then(Instant::now);
             let (view, gamma) = match view {
                 PublishedView::World(world) => {
                     let (view, gamma) = world.compose(
@@ -193,6 +204,7 @@ impl Owner {
                     (view, None)
                 }
             };
+            let render_started = profile.then(Instant::now);
             presented = view
                 .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| {
                     if let Some(ui) = overlay.as_mut() {
@@ -204,11 +216,23 @@ impl Owner {
                 })
                 .render_with_output()
                 .is_some();
+            render_times = compose_started
+                .zip(render_started)
+                .map(|(compose, render)| (render.duration_since(compose), render.elapsed()));
             for label in &mut self.labels {
                 label.release_paint();
             }
         }
         let input_presented = (presented && sample_input).then(Instant::now);
+        let profile = render_times
+            .filter(|_| presented)
+            .and_then(|(compose, render)| {
+                Some(RenderSample {
+                    compose,
+                    render,
+                    world: self.renderer.latest_rdg_diagnostics()?.render_world(),
+                })
+            });
         let status = self.renderer.pipeline_compilation_status();
         if scene_is_cold && presented && status.all_ready() {
             self.presented_scene = Some(scene);
@@ -224,6 +248,7 @@ impl Owner {
             ready: status.all_ready(),
             lost: self.renderer.window_surface_needs_recovery(),
             thread: thread::current().id(),
+            profile,
         })))
     }
 }
@@ -352,13 +377,21 @@ impl Dispatch {
         let (scene, world) = client
             .worker_scene(engine)
             .context("missing render publication scene")?;
+        self.extractor.enable_scene_stream();
+        self.extractor
+            .profile_capture(world && client.profile.enabled());
         let view = if world {
             client
                 .world
                 .as_mut()
                 .context("missing world for render publication")?
                 .capture_owned_composition(engine, &mut self.extractor)
-                .map(PublishedView::World)
+                .map(|composition| {
+                    for (name, duration) in composition.source_timings().into_iter().flatten() {
+                        client.profile.record(name, duration);
+                    }
+                    PublishedView::World(composition)
+                })
         } else {
             self.capture_glue(engine, scene).map(PublishedView::Glue)
         };
@@ -372,6 +405,39 @@ impl Dispatch {
                 return Ok(false);
             }
         };
+        if let Some(sample) = self.extractor.last_capture_profile() {
+            use myth::renderer::graph::core::RdgRenderWorldRebuildReason as Reason;
+            for (name, duration) in [
+                ("owned_scene_rows", sample.scene_rows),
+                ("owned_scene_companions", sample.companions),
+                ("owned_scene_asset_selection", sample.asset_selection),
+                ("owned_scene_skin_poses", sample.skin_poses),
+            ] {
+                client.profile.record(name, duration);
+            }
+            for (name, count) in [
+                ("owned_scene_rebuilt_rows", sample.rebuilt_rows),
+                (
+                    "owned_material_shared_refreshes",
+                    sample.refreshed_shared_materials,
+                ),
+                (
+                    "owned_material_recipe_rebuilds",
+                    sample.rebuilt_material_recipes,
+                ),
+            ] {
+                client.profile.counter(name, u64::from(count));
+            }
+            let rebuild = match sample.rebuild_reason {
+                None => "owned_scene_retained",
+                Some(Reason::TopologyChanged) => "owned_scene_topology_rebuilt",
+                Some(Reason::AssetAuthorityDrift) => "owned_scene_asset_drift_rebuilt",
+                Some(Reason::AssetEpochChanged) => "owned_scene_asset_epoch_rebuilt",
+                Some(Reason::MutationCursorDrift) => "owned_scene_journal_gap_rebuilt",
+                Some(_) => "owned_scene_other_rebuilt",
+            };
+            client.profile.counter(rebuild, 1);
+        }
         let witness = if world {
             client.nameplates.capture_witness(
                 engine,
@@ -402,6 +468,7 @@ impl Dispatch {
             labels,
             overlay,
             sample_input: turn.is_some(),
+            profile: world && client.profile.enabled(),
         };
         // Surface configuration can wait for the shared GPU queue. Do it
         // between frames while the producer cannot submit another subview.
@@ -525,7 +592,14 @@ impl Dispatch {
         let Some(Pending { reply, publication }) = self.pending.take() else {
             return Ok(());
         };
-        self.finish(client, engine, publication, reply.wait()?)
+        let started = client.profile.enabled().then(Instant::now);
+        let reply = reply.wait()?;
+        if let Some(started) = started {
+            client
+                .profile
+                .record("worker_receipt_wait", started.elapsed());
+        }
+        self.finish(client, engine, publication, reply)
     }
 
     fn poll(&mut self, client: &mut Client, engine: &mut Engine) -> Result<()> {
@@ -551,6 +625,21 @@ impl Dispatch {
         let Reply::Frame(frame) = reply else {
             anyhow::bail!("invalid world frame receipt");
         };
+        if let Some(sample) = frame.profile {
+            client.profile.record("worker_compose", sample.compose);
+            client.profile.record("worker_render", sample.render);
+            for (name, count) in [
+                ("worker_render_items", sample.world.render_item_count()),
+                (
+                    "worker_items_examined",
+                    sample.world.render_items_examined(),
+                ),
+                ("worker_items_updated", sample.world.render_items_updated()),
+                ("worker_items_rebuilt", sample.world.render_items_rebuilt()),
+            ] {
+                client.profile.counter(name, u64::from(count));
+            }
+        }
         self.render_thread = frame.thread;
         if pending.sequence != self.last_render_sequence + 1 {
             self.non_fifo_frames += 1;

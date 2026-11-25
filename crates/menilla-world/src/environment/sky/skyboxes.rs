@@ -142,9 +142,7 @@ impl SourceSkyboxes {
         for part in &self.parts {
             let show =
                 enabled && want.weight > 0. && want.path.as_deref() == Some(part.path.as_str());
-            if let Some(n) = scene.node_mut(part.node) {
-                n.visible = show;
-            }
+            scene.edit_node(part.node).set_visible(show);
             let (rot, pivot) = if !self.frozen {
                 part.spin
                     .as_ref()

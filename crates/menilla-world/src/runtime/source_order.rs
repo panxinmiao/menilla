@@ -156,12 +156,12 @@ pub struct FrozenSourceOrder {
     camera_world: Affine3A,
     catalog: Arc<OrderCatalog>,
     anchors: Vec<Option<RootAnchor>>,
-    companions: Vec<TransparentCompanion>,
+    companions: Arc<PublishedDepthCompanions>,
 }
 
 impl FrozenSourceOrder {
     pub fn depth_companions(&self) -> &[TransparentCompanion] {
-        &self.companions
+        self.companions.draws()
     }
 
     pub fn anchor_count(&self) -> usize {
@@ -197,11 +197,6 @@ impl FrozenSourceOrder {
             frame_id == self.frame_id,
             "source-order publication mismatch"
         );
-        let companions: HashMap<_, _> = self
-            .companions
-            .iter()
-            .map(|companion| (companion.source, companion.material))
-            .collect();
         let mut accepted = HashMap::<_, [Option<usize>; 2]>::default();
         for (index, draw) in draws.iter().enumerate() {
             if !self.catalog.rows_by_node.contains_key(&draw.draw.node)
@@ -211,7 +206,7 @@ impl FrozenSourceOrder {
             }
             let companion =
                 is_companion(index).expect("accepted draw belongs to the extracted view");
-            if companion && companions.get(&draw.draw.node) != Some(&draw.draw.material) {
+            if companion && self.companions.material(draw.draw.node) != Some(draw.draw.material) {
                 continue;
             }
             let slots = accepted.entry(draw.draw.node).or_default();
@@ -524,7 +519,7 @@ impl SourceOrder {
             anchors: (0..self.catalog.roots.len())
                 .map(|anchor| self.catalog.resolve_anchor(scene, anchor))
                 .collect(),
-            companions: self.depth_companions().to_vec(),
+            companions: Arc::clone(self.primes.publication()),
         })
     }
 

@@ -120,9 +120,7 @@ impl SourceWdl {
         self.origin = Some(origin);
         let (Some(data), Some(light), Some(gate)) = (&self.data, light, exterior) else {
             for t in self.loaded.values() {
-                if let Some(n) = scene.node_mut(t.node) {
-                    n.visible = false;
-                }
+                scene.edit_node(t.node).set_visible(false);
             }
             return;
         };
@@ -187,9 +185,9 @@ impl SourceWdl {
             );
         }
         for tile in self.loaded.values() {
-            if let Some(n) = scene.node_mut(tile.node) {
-                n.visible = gate.admits(&myth::math::Affine3A::IDENTITY, Some(&tile.bounds));
-            }
+            scene
+                .edit_node(tile.node)
+                .set_visible(gate.admits(&myth::math::Affine3A::IDENTITY, Some(&tile.bounds)));
         }
     }
 }

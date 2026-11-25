@@ -222,9 +222,7 @@ impl SourceClouds {
         visible: bool,
     ) {
         let ready = light.is_some() && eye.is_finite() && far.is_finite() && far > 0.;
-        if let Some(n) = scene.node_mut(self.node) {
-            n.visible = ready && visible;
-        }
+        scene.edit_node(self.node).set_visible(ready && visible);
         if !ready {
             return;
         }

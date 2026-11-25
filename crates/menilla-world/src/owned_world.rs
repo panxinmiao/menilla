@@ -18,6 +18,7 @@ use myth::{
     },
     scene::SceneFrameId,
 };
+use std::{sync::OnceLock, time::Duration};
 use web_time::Instant;
 
 /// One scene publication with its source transparency, FX, FFX and opaque GX
@@ -29,6 +30,7 @@ pub struct OwnedWorldComposition {
     effects: AtmosphereEffectsFrame,
     gx: Option<StaticGxFrame>,
     cohort: Option<OpaqueDrawReplacementCohort>,
+    source_times: Option<[Duration; 5]>,
 }
 
 const _: fn() = || {
@@ -48,6 +50,18 @@ pub struct WorldRenderCache {
 impl OwnedWorldComposition {
     pub fn scene_frame_id(&self) -> SceneFrameId {
         self.view.frame_id()
+    }
+
+    /// Optional, disjoint producer timings before the render worker sees the frame.
+    pub fn source_timings(&self) -> Option<[(&'static str, Duration); 5]> {
+        let [order, scene, freeze, snapshot, effects] = self.source_times?;
+        Some([
+            ("owned_prepare_order", order),
+            ("owned_publish_scene", scene),
+            ("owned_freeze_order", freeze),
+            ("owned_capture_snapshot", snapshot),
+            ("owned_capture_effects", effects),
+        ])
     }
 
     pub fn compose<'a>(
@@ -135,9 +149,21 @@ impl WorldView {
             .atmosphere
             .as_mut()
             .context("world atmosphere is missing")?;
+        static OWNED_PROFILE: OnceLock<bool> = OnceLock::new();
+        let mut capture_times = (*OWNED_PROFILE
+            .get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1")))
+        .then(|| (Instant::now(), [Duration::ZERO; 5]));
+        let mut mark = |index| {
+            if let Some((last, times)) = &mut capture_times {
+                let now = Instant::now();
+                times[index] = now.duration_since(*last);
+                *last = now;
+            }
+        };
         let camera_world = atmosphere
             .prepare_owned_order(scene, &engine.assets)
             .context("world camera transform is unavailable")?;
+        mark(0);
         let frame = scene.publish_frame();
         let scene = frame.scene();
         let sample = scene
@@ -147,7 +173,9 @@ impl WorldView {
                 scene.camera(node)?.sample_for_world(&world)
             })
             .context("world camera sample is unavailable")?;
+        mark(1);
         let order = atmosphere.freeze_order(&frame, camera_world)?;
+        mark(2);
         let view = extractor.capture_with_transparent_companions(
             &frame,
             &sample,
@@ -155,7 +183,9 @@ impl WorldView {
             time,
             order.depth_companions(),
         )?;
+        mark(3);
         let effects = atmosphere.capture_effects(&mut self.effects);
+        mark(4);
         if let Some(started) = started {
             self.render_preparation_phase_times[2] = started.elapsed();
             self.render_preparation_valid = true;
@@ -166,6 +196,7 @@ impl WorldView {
             effects,
             gx,
             cohort,
+            source_times: capture_times.map(|(_, times)| times),
         })
     }
 }

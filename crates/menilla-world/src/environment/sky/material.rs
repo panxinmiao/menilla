@@ -107,9 +107,7 @@ impl SourceDome {
     ) {
         let ready =
             light.is_some() && eye.is_finite() && projection_far.is_finite() && projection_far > 0.;
-        if let Some(n) = scene.node_mut(self.node) {
-            n.visible = visible && ready;
-        }
+        scene.edit_node(self.node).set_visible(visible && ready);
         if !ready {
             return;
         }
