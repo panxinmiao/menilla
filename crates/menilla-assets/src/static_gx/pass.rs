@@ -657,7 +657,7 @@ impl<'a> PassNode<'a> for Node<'a> {
                 let r = gpu.regions.get_mut(key).expect("current region retained");
                 self.pass.geometry_uploads += u64::from(!r.uploaded);
                 r.uploaded = true;
-                r.records.clone_from(&r.pending_records);
+                r.records_dirty = false;
             }
             for key in &gpu.warm_region_keys {
                 gpu.regions
@@ -716,8 +716,13 @@ struct GpuRegion {
     table: wgpu::Buffer,
     groups: HashMap<u16, wgpu::BindGroup>,
     runs: Vec<Run>,
+    /// Visible texture class per source draw. A hidden draw has no range.
+    draw_classes: Vec<Option<u16>>,
     records: Vec<[u32; 4]>,
-    pending_records: Vec<[u32; 4]>,
+    /// The current CPU table still needs to reach a successful submission.
+    records_dirty: bool,
+    #[cfg(test)]
+    run_rebuilds: usize,
     uploaded: bool,
     prewarmed_format: Option<wgpu::TextureFormat>,
 }
@@ -1141,8 +1146,7 @@ impl Gpu {
                     bytemuck::cast_slice(&input.region.origin.extend(0.).to_array()),
                 );
             }
-            region.pending_records.clear();
-            region.runs.clear();
+            let mut runs_changed = false;
             for (index, draw) in input.region.draws.iter().enumerate() {
                 // An explicitly prewarmed region may have no visible source leaves.
                 let state = input.states.get(index).copied().unwrap_or_default();
@@ -1154,15 +1158,18 @@ impl Gpu {
                 if slot.is_none() {
                     ready &= !state.drawn;
                 }
-                let sidn = u32::from(draw.sidn[0])
-                    | (u32::from(draw.sidn[1]) << 8)
-                    | (u32::from(draw.sidn[2]) << 16);
-                region.pending_records.push([
-                    u32::from(layer),
-                    u32::from(draw.order),
-                    sidn,
-                    state.record_flags(),
-                ]);
+                let record = &mut region.records[index];
+                let flags = state.record_flags();
+                if record[0] != u32::from(layer) || record[3] != flags {
+                    record[0] = u32::from(layer);
+                    record[3] = flags;
+                    region.records_dirty = true;
+                }
+                let draw_class = state.drawn.then_some(class);
+                if region.draw_classes[index] != draw_class {
+                    region.draw_classes[index] = draw_class;
+                    runs_changed = true;
+                }
                 if warming || state.drawn {
                     region.groups.entry(class).or_insert_with(|| {
                         make_cell_group(
@@ -1176,33 +1183,15 @@ impl Gpu {
                         )
                     });
                 }
-                if !state.drawn {
-                    continue;
-                }
-                let merge = region.runs.last_mut().filter(|r| {
-                    r.class == class
-                        && r.cutout == draw.cutout
-                        && r.two_sided == draw.two_sided
-                        && r.selection == draw.selection
-                        && r.indices.end == draw.index_range.start
-                });
-                if let Some(run) = merge {
-                    run.indices.end = draw.index_range.end;
-                } else {
-                    region.runs.push(Run {
-                        class,
-                        cutout: draw.cutout,
-                        two_sided: draw.two_sided,
-                        selection: draw.selection,
-                        indices: draw.index_range.clone(),
-                    });
-                }
             }
-            if region.records != region.pending_records {
+            if runs_changed {
+                region.rebuild_runs();
+            }
+            if region.records_dirty {
                 ctx.queue_writes.write_unmanaged_buffer(
                     &region.table,
                     0,
-                    bytemuck::cast_slice(&region.pending_records),
+                    bytemuck::cast_slice(&region.records),
                 );
             }
             for run in &region.runs {
@@ -1268,13 +1257,52 @@ impl GpuRegion {
                 wgpu::BufferUsages::STORAGE,
                 "retained GX item records",
             ),
+            records: source
+                .draws
+                .iter()
+                .map(|draw| {
+                    let [r, g, b] = draw.sidn;
+                    [0, u32::from(draw.order), u32::from_le_bytes([r, g, b, 0]), 0]
+                })
+                .collect(),
+            draw_classes: vec![None; source.draws.len()],
+            records_dirty: true,
             source,
             groups: HashMap::new(),
             runs: Vec::new(),
-            records: Vec::new(),
-            pending_records: Vec::new(),
+            #[cfg(test)]
+            run_rebuilds: 0,
             uploaded: false,
             prewarmed_format: None,
+        }
+    }
+
+    fn rebuild_runs(&mut self) {
+        #[cfg(test)]
+        {
+            self.run_rebuilds += 1;
+        }
+        self.runs.clear();
+        for (draw, &class) in self.source.draws.iter().zip(&self.draw_classes) {
+            let Some(class) = class else { continue };
+            let merge = self.runs.last_mut().filter(|r| {
+                r.class == class
+                    && r.cutout == draw.cutout
+                    && r.two_sided == draw.two_sided
+                    && r.selection == draw.selection
+                    && r.indices.end == draw.index_range.start
+            });
+            if let Some(run) = merge {
+                run.indices.end = draw.index_range.end;
+            } else {
+                self.runs.push(Run {
+                    class,
+                    cutout: draw.cutout,
+                    two_sided: draw.two_sided,
+                    selection: draw.selection,
+                    indices: draw.index_range.clone(),
+                });
+            }
         }
     }
 }

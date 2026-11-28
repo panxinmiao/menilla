@@ -484,8 +484,31 @@ fn retained_m2_shade_bytes_match_ordinary_pixels_and_keep_probe_slot() {
                 }]
             };
             pass.set_frame(view, frame_regions(), bindings.clone()).unwrap();
+            if shade == Shade::Lit && !interior && byte == 64 {
+                let builds = pass.gpu.as_ref().unwrap().regions[&1].run_rebuilds;
+                // Prepare the changed shade, then abandon its queued record upload.
+                pass.request_resident_prewarm(1);
+                let aborted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    render(&mut engine, &mut pass, true);
+                }));
+                assert!(aborted.is_err());
+                let prepared = &pass.gpu.as_ref().unwrap().regions[&1];
+                assert_eq!(prepared.records[0][3], frame_regions()[0].states[0].record_flags());
+                assert!(prepared.records_dirty);
+                assert_eq!(prepared.run_rebuilds, builds, "shade does not change a draw range");
+                pass.cancel_resident_prewarm();
+            }
             let before=pass.replacement_frames;
-            let mut retained=Vec::new();for _ in 0..3 {retained=retained_frame(&mut engine,&mut pass);}
+            let mut retained = retained_frame(&mut engine, &mut pass);
+            let builds = pass.gpu.as_ref().unwrap().regions[&1].run_rebuilds;
+            for _ in 0..2 {
+                let repeated = retained_frame(&mut engine, &mut pass);
+                assert_eq!(retained, repeated);
+                retained = repeated;
+            }
+            let submitted = &pass.gpu.as_ref().unwrap().regions[&1];
+            assert!(!submitted.records_dirty);
+            assert_eq!(submitted.run_rebuilds, builds);
             assert!(pass.replacement_frames>before,"raw fallback alone is not retained parity");
             assert_eq!(pass.last_items,1);
             assert_eq!(raw.len(),retained.len());
