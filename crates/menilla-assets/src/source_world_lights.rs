@@ -13,12 +13,12 @@ use crate::environment_data::{
 };
 use crate::model_lighting::{Probe, WorldPointLight};
 use crate::source_prop_light::{fold_interior_probe, PropLight, PropLobeLight};
-use crate::source_wmo_portal::{CameraVerdict, PlacementId, PlacementPvs, WmoGroupVis};
+use crate::source_wmo_portal::{visibility::VisibilityFrame, CameraVerdict, PlacementId, WmoGroupVis};
 use anyhow::{ensure, Context, Result};
 use benilla_formats::{M2Bounds, WmoDoodad, WmoGroupInfo};
 use glam::{Mat3, Quat, Vec3};
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::sync::Arc;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DecodedModelLight {
     pub def: benilla_formats::M2Light,
@@ -414,29 +414,31 @@ pub fn region_wmo_lights(environment: &RegionEnvironment) -> Result<Vec<PlacedPo
 /// Borrow the already computed camera PVS. This does not create a second room
 /// classifier or a per-light camera. Unlike geometry, a missing named placement
 /// refuses a light, retaining source room_admits' rider/despawn-skew behavior.
-pub struct WorldLightFrame<'a> {
-    instances: BTreeMap<PlacementId, &'a PlacementPvs>,
-}
+pub struct WorldLightFrame<'a>(VisibilityFrame<'a>);
 impl<'a> WorldLightFrame<'a> {
     pub fn new(camera: &'a CameraVerdict) -> Self {
-        Self {
-            instances: camera.placements.iter().map(|p| (p.id, p)).collect(),
-        }
+        Self(VisibilityFrame::with_projection(camera, None))
     }
     pub fn resolve(&self, light: &PlacedPointLight) -> WorldPointLight {
-        let room_admitted = match light.room.as_ref() {
+        light.resolve(&self.0)
+    }
+}
+
+impl PlacedPointLight {
+    pub fn resolve(&self, visibility: &VisibilityFrame<'_>) -> WorldPointLight {
+        let room_admitted = match self.room.as_ref() {
             None => true,
-            Some(room) => self.instances.get(&room.instance).is_some_and(|pvs| {
+            Some(room) => visibility.placement(room.instance).is_some_and(|pvs| {
                 room.groups
                     .iter()
                     .any(|&gi| pvs.visible.get(gi as usize).copied().unwrap_or(true))
             }),
         };
         WorldPointLight {
-            position: light.position,
-            color: light.color,
-            intensity: light.intensity,
-            range: light.range,
+            position: self.position,
+            color: self.color,
+            intensity: self.intensity,
+            range: self.range,
             room_admitted,
         }
     }
@@ -640,7 +642,7 @@ mod adapter_tests {
     use super::*;
     use crate::environment_data::{WmoEnvironmentGroup, WmoGroupNav};
     use crate::source_liquid::EyeLiquid;
-    use crate::source_wmo_portal::ExteriorWindows;
+    use crate::source_wmo_portal::{ExteriorWindows, PlacementPvs};
     use benilla_formats::{M2Light, WmoLight};
 
     fn transform() -> SourceTransform {

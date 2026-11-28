@@ -4,9 +4,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::runtime::terrain_z_local;
 use super::seed::{down_ray_claim, up_ray_claim, DownRayClaim};
-use super::visibility::{scene_window_frustum, ExteriorGate};
+use super::visibility::{scene_window_frustum, ExteriorGate, VisibilityFrame};
 use super::*;
-use std::collections::BTreeMap;
 
 const POSITION_PROBE_LIFT: f32 = 0.1;
 pub const ROOM_UNDER_FLOOR_TOLERANCE: f32 = 2.0;
@@ -208,8 +207,7 @@ impl UnitRoomClaim {
 /// classifies every body's own feet; it never borrows the camera's room.
 pub struct BodyVisibilityFrame<'a> {
     environment: &'a PreparedEnvironment,
-    instances: BTreeMap<PlacementId, &'a PlacementPvs>,
-    gate: ExteriorGate,
+    visibility: VisibilityFrame<'a>,
     full_view: Option<Frustum>,
 }
 impl<'a> BodyVisibilityFrame<'a> {
@@ -220,10 +218,12 @@ impl<'a> BodyVisibilityFrame<'a> {
     ) -> Self {
         Self {
             environment,
-            instances: camera.placements.iter().map(|p| (p.id, p)).collect(),
-            gate: ExteriorGate::build(&camera.windows, clip),
+            visibility: VisibilityFrame::with_projection(camera, clip),
             full_view: clip.and_then(|clip| scene_window_frustum([-1., -1., 1., 1.], &clip)),
         }
+    }
+    pub fn visibility(&self) -> &VisibilityFrame<'a> {
+        &self.visibility
     }
     /// None means no WorldUnit bound: the source does not own that root. For a
     /// model not yet resolved the caller explicitly supplies an origin point.
@@ -241,8 +241,8 @@ impl<'a> BodyVisibilityFrame<'a> {
         Some(match room {
             Some(room) => {
                 let room_admitted = self
-                    .instances
-                    .get(&room.instance)
+                    .visibility
+                    .placement(room.instance)
                     .zip(self.environment.body_model(room.instance))
                     .is_none_or(|(inst, model)| {
                         room_visible(
@@ -254,9 +254,9 @@ impl<'a> BodyVisibilityFrame<'a> {
                     });
                 room_admitted && in_view
             }
-            None => match &self.gate {
+            None => match self.visibility.exterior() {
                 ExteriorGate::Open => in_view,
-                ExteriorGate::Windows(_) => self.gate.admits(world_from_local, Some(bound)),
+                gate => gate.admits(world_from_local, Some(bound)),
             },
         })
     }

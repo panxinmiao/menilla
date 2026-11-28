@@ -108,11 +108,21 @@ pub struct VisibilityFrame<'a> {
 }
 impl<'a> VisibilityFrame<'a> {
     pub fn new(verdict: &'a CameraVerdict, clip_from_world: Mat4) -> Self {
+        Self::with_projection(verdict, Some(clip_from_world))
+    }
+
+    pub(crate) fn with_projection(verdict: &'a CameraVerdict, clip: Option<Mat4>) -> Self {
         Self {
             instances: verdict.placements.iter().map(|p| (p.id, p)).collect(),
             own_instance: verdict.claim.map(|claim| claim.room.instance),
-            gate: ExteriorGate::build(&verdict.windows, Some(clip_from_world)),
+            gate: ExteriorGate::build(&verdict.windows, clip),
         }
+    }
+    pub(crate) fn placement(&self, id: PlacementId) -> Option<&PlacementPvs> {
+        self.instances.get(&id).copied()
+    }
+    pub fn exterior(&self) -> &ExteriorGate {
+        &self.gate
     }
     pub fn frusta(&self) -> usize {
         self.gate.frusta()
@@ -127,7 +137,7 @@ impl<'a> VisibilityFrame<'a> {
         world_from_local: &Affine3A,
         aabb: Option<&Aabb>,
     ) -> PieceVerdict {
-        let instance = group.and_then(|(id, _)| self.instances.get(&id).copied());
+        let instance = group.and_then(|(id, _)| self.placement(id));
         let portal_visible = group.is_none_or(|(_, groups)| {
             instance.is_none_or(|inst| {
                 let visible = match lane {

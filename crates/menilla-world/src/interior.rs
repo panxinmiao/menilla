@@ -17,11 +17,11 @@ use menilla_assets::{
     source_prop_light::{interior_light_up, PropLight, PropLobeLight},
     source_wmo_portal::{
         body::{BodyVisibilityFrame, UnitRoomClaim},
-        visibility::{ExteriorGate, PieceLane, VisibilityFrame},
+        visibility::{ExteriorGate, PieceLane},
         Aabb, CameraQuery, CameraVerdict, PreparedEnvironment, PreparedGroundPiece,
         SourceGroundQuery,
     },
-    source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput, WorldLightFrame},
+    source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput},
     surface_material::WowSurfaceMaterial,
     InstanceAdmission, ModelInstanceParts, PublishedModel,
 };
@@ -1924,12 +1924,12 @@ impl WorldRooms {
         #[cfg(not(test))]
         let reuse_enabled = true;
         profile.scene_visibility_reused = scene_reused;
-        let visibility = VisibilityFrame::new(frame, query.clip_from_world);
         let body_visibility =
             BodyVisibilityFrame::new(environment, frame, Some(query.clip_from_world));
-        let exterior = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
+        let visibility = body_visibility.visibility();
+        let exterior = visibility.exterior();
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
-        self.outdoor_regions.publish(scene, &exterior, visibility_epoch, eye);
+        self.outdoor_regions.publish(scene, exterior, visibility_epoch, eye);
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
         let mut lost_root = false;
@@ -2484,13 +2484,12 @@ impl WorldRooms {
             t.nodes.retain(|part| scene.node(part.node).is_some());
             !t.nodes.is_empty()
         });
-        publish_terrain_visibility(scene, &self.terrain, origin, &exterior);
-        let light_frame = WorldLightFrame::new(frame);
+        publish_terrain_visibility(scene, &self.terrain, origin, exterior);
         self.point_lights = self
             .wmo_lights
             .iter()
             .chain(&placed)
-            .map(|p| light_frame.resolve(p))
+            .map(|p| p.resolve(visibility))
             .collect();
         if let Some(t) = phase {
             profile.times[4] += t.elapsed();
