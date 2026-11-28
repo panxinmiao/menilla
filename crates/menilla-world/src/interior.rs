@@ -39,6 +39,8 @@ use std::{
 use web_time::Instant;
 mod audio;
 mod native_cells;
+mod outdoor_regions;
+mod rigid_placement;
 mod constant_visibility;
 mod visibility_reuse;
 use constant_visibility::ConstantVisibilityMemo;
@@ -489,6 +491,7 @@ pub struct WorldRooms {
     // Cold membership only, in the original binding order. Admission stays live.
     retained_wmo_indices: Vec<(NodeHandle, usize)>,
     native_cells: Vec<native_cells::NativeCell>,
+    outdoor_regions: outdoor_regions::OutdoorRegions,
     terrain: Vec<TerrainBinding>,
     point_lights: Vec<WorldPointLight>,
     wmo_lights: Vec<source_world_lights::PlacedPointLight>,
@@ -587,7 +590,21 @@ impl<'a> BoundPickParts<'a> {
     }
 }
 impl WorldRooms {
-    pub(crate) fn is_model_root(&self, root: NodeHandle) -> bool { self.binding(root).is_some() }
+    pub(crate) fn is_model_root(&self, root: NodeHandle) -> bool {
+        self.binding(root).is_some() || self.outdoor_regions.contains(root)
+    }
+    #[cfg(test)]
+    pub(crate) fn is_outdoor_region_root(&self, root: NodeHandle) -> bool {
+        self.outdoor_regions.contains(root)
+    }
+    #[cfg(test)]
+    pub(crate) fn pending_outdoor_ground_ramps(&self) -> usize {
+        self.outdoor_regions.pending_ground_ramps()
+    }
+    #[cfg(test)]
+    pub(crate) fn is_frame_model_binding(&self, root: NodeHandle) -> bool {
+        self.binding(root).is_some()
+    }
     /// Successful native publication hands off the exact CPU source allocation.
     /// The tiny owner is replaced on every actual redress, even with the same
     /// decoded Arc/publication, so cached source-sequence readers cannot linger.
@@ -1020,6 +1037,27 @@ impl WorldRooms {
     pub fn ground_query(&self) -> Option<Arc<SourceGroundQuery>> {
         self.ground.read().clone()
     }
+    pub(crate) fn try_bind_outdoor_placement(
+        &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        model: &PublishedModel, parts: &ModelInstanceParts, absolute: Affine3A,
+    ) -> bool {
+        if !absolute.is_finite() {
+            return false;
+        }
+        let scale = absolute.matrix3.x_axis.length();
+        let Some((leaves, materials)) =
+            self.rigid_placement_parts(scene, assets, root, model, parts, scale)
+        else {
+            return false;
+        };
+        self.outdoor_regions.insert(root, absolute, leaves, materials, assets);
+        true
+    }
+
+    pub(crate) fn remove_outdoor_placement(&mut self, root: NodeHandle) {
+        self.outdoor_regions.remove(root);
+    }
+
     pub fn bind_model(
         &mut self,
         scene: &mut Scene,
@@ -1749,6 +1787,7 @@ impl WorldRooms {
     pub fn stats(&self) -> serde_json::Value {
         serde_json::json!({"placements":self.source().wmo_placements.len(),"source_models":self.source().wmo_models.len(),
             "terrain_chunks":self.source().terrain.len(),"model_bindings":self.bindings.len(),
+            "outdoor_region_roots":self.outdoor_regions.len(),
             "terrain_nodes":self.terrain.iter().map(|t|t.nodes.len()).sum::<usize>(),
             "native_cell_owners":self.native_cells.len(),
             "native_cell_roots":self.bindings.iter().filter(|binding|binding.parts.iter().any(|part|part.logical.is_some())).count(),
@@ -1808,6 +1847,7 @@ impl WorldRooms {
         let body_visibility =
             BodyVisibilityFrame::new(environment, frame, Some(query.clip_from_world));
         let exterior = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
+        self.outdoor_regions.publish(scene, &exterior, visibility_epoch, environment, dt);
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);

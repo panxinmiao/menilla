@@ -557,6 +557,7 @@ impl ClientWorldStream {
                 }
                 (true, kind)
             } else if let Some(build) = self.discard.pop_front() {
+                view.rooms.remove_outdoor_placement(build.root);
                 if build.identity.0 {
                     view.rooms.remove_placement(build.placement_id);
                 }
@@ -699,6 +700,7 @@ impl ClientWorldStream {
             if let Some(placement) = view.placements.get_mut(&object) {
                 placement.holders -= 1;
                 if placement.holders == 0 {
+                    view.rooms.remove_outdoor_placement(placement.root);
                     roots.extend(
                         RootRelease::placement(object.0, placement.root, &placement.colliders)
                             .roots,

@@ -1648,16 +1648,23 @@ impl WorldView {
         let (root, instance_parts) = if let Some(root)=cell_root {(root,None)} else {
             self.models[&key].model.instantiate_for_runtime(scene,&engine.assets)?
         };
+        let position = wow_to_myth(at);
+        let orientation = coords::placement_rotation(rotation);
         scene
             .edit_node(root)
-            .set_position_vec(wow_to_myth(at) - self.origin)
-            .set_rotation(coords::placement_rotation(rotation))
+            .set_position_vec(position - self.origin)
+            .set_rotation(orientation)
             .set_scale(scale);
         self.placement_elapsed("root_instantiate", phase);
         let phase = self.placement_phase();
         if cell_root.is_none() {
-            self.attach_runtime_with_parts(scene,&engine.assets,root,&key,
-                ModelAnimationKind::PlacedDoodad,instance_parts)?;
+            let outdoor = (!wmo && tile.is_some() && scale.is_finite() && scale > 0.).then(|| {
+                Affine3A::from_scale_rotation_translation(Vec3::splat(scale), orientation, position)
+            });
+            self.attach_runtime_inner(
+                scene, &engine.assets, root, &key, ModelAnimationKind::PlacedDoodad,
+                instance_parts, outdoor,
+            )?;
         }
         if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
             self.models[&key]
@@ -1860,6 +1867,7 @@ impl WorldView {
                 if let Some(placement) = self.placements.get_mut(&object) {
                     placement.holders -= 1;
                     if placement.holders == 0 {
+                        self.rooms.remove_outdoor_placement(placement.root);
                         scene.remove_node(placement.root);
                         self.placements.remove(&object);
                         if object.0 {
@@ -1928,7 +1936,7 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
     ) -> Result<()> {
-        self.attach_runtime_inner(scene, assets, root, key, kind, None)
+        self.attach_runtime_inner(scene, assets, root, key, kind, None, None)
     }
 
     fn attach_runtime_with_parts(
@@ -1940,7 +1948,7 @@ impl WorldView {
         kind: ModelAnimationKind,
         parts: Option<menilla_assets::ModelInstanceParts>,
     ) -> Result<()> {
-        self.attach_runtime_inner(scene, assets, root, key, kind, parts)
+        self.attach_runtime_inner(scene, assets, root, key, kind, parts, None)
     }
 
     fn attach_runtime_inner(
@@ -1951,6 +1959,7 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
         parts: Option<menilla_assets::ModelInstanceParts>,
+        outdoor: Option<Affine3A>,
     ) -> Result<()> {
         let admission = menilla_assets::InstanceAdmission::default();
         let phase = self.placement_phase();
@@ -1988,6 +1997,12 @@ impl WorldView {
         self.placement_elapsed("model_effects", phase);
         let phase = self.placement_phase();
         let model = &self.models[key].model;
+        if let (Some(absolute), Some(exact)) = (outdoor, parts.as_ref()) {
+            if self.rooms.try_bind_outdoor_placement(scene, assets, root, model, exact, absolute) {
+                self.placement_elapsed("model_rooms", phase);
+                return Ok(());
+            }
+        }
         if let Some(parts) = parts {
             self.rooms
                 .bind_model_with_parts(scene, assets, root, model, None, None, parts)?;

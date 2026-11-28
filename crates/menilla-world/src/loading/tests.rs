@@ -2177,6 +2177,100 @@ fn installed_static_m2_prop_eligibility_census() {
 }
 
 
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
+fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
+    use crate::runtime::source_picking::{PickRay, PickState, PublishedStaticModel};
+
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    settle_view(&mut view, &mut engine);
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let empty_world = crate::runtime::camera::collision::CollisionWorld::new(vec![], vec![], vec![]).unwrap();
+    let mut region_roots = 0;
+    let mut frame_roots = 0;
+    let mut distance_faders = 0;
+    let mut witness = None;
+
+    for (&(wmo, _), placement) in &view.placements {
+        if wmo {
+            continue;
+        }
+        let root = placement.root;
+        let model = &view.models[&placement.model_keys[0]].model;
+        let (radius, _) = menilla_assets::source_world_lights::m2_fade(
+            &model.authored_bounds, placement.source_transform.scale[0],
+        );
+        let ordinary = view.rooms.is_frame_model_binding(root);
+        let regional = view.rooms.is_outdoor_region_root(root);
+        assert_ne!(ordinary, regional, "MDDF must have exactly one publication owner: {}", model.path);
+        frame_roots += usize::from(ordinary);
+        if !regional {
+            if radius <= 7. {
+                distance_faders += 1;
+            }
+            continue;
+        }
+
+        region_roots += 1;
+        assert!(radius.is_finite() && radius > 7., "unexpected region owner: {}", model.path);
+        assert!(model.source_static_cell_eligible());
+        assert!(placement.colliders.iter().any(|(owner, _)| *owner == root));
+        if witness.is_some() {
+            continue;
+        }
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            stack.extend_from_slice(scene.node(node).unwrap().children());
+            if !scene.mesh(node).is_some_and(|mesh| mesh.visible && mesh.cast_shadows) {
+                continue;
+            }
+            let Some(raw) = crate::runtime::source_batch_index(scene, node).and_then(|i| model.source_batch(i)) else {
+                continue;
+            };
+            if raw.no_hit_test || !menilla_assets::source_pick::occludes_pick(true, raw.blend) {
+                continue;
+            }
+            let world = crate::runtime::source_visibility::live_world(scene, node).unwrap();
+            let Some(ray) = raw.indices.chunks_exact(3).find_map(|tri| {
+                let vertex = |i: u32| world.transform_point3(menilla_assets::wow_to_myth(raw.positions[i as usize]));
+                let (a, b, c) = (vertex(tri[0]), vertex(tri[1]), vertex(tri[2]));
+                let normal = (b - a).cross(c - a).try_normalize()?;
+                Some(PickRay { origin: (a + b + c) / 3. + normal * 0.25, direction: -normal })
+            }) else { continue };
+            let isolated = PickState::default().pick_source(
+                scene, ray, &empty_world, [], [], [PublishedStaticModel { root, model }],
+            );
+            if let Some(distance) = isolated.world_distance.filter(|d| *d <= 0.26) {
+                witness = Some((ray, distance, &model.path));
+                break;
+            }
+        }
+    }
+    assert!(region_roots > 0, "installed ADT has no region-owned rigid M2");
+    assert!(distance_faders > 0, "installed ADT must also exercise ordinary distance-fading M2");
+    let (ray, distance, path) = witness.expect("visible, shadow-casting region leaf with a pickable source triangle");
+    let mut picker = crate::presentation::actors::ClientPicking::default();
+    let hit = view.client_pick_ray(&engine, &mut picker, ray, [], |_| None).unwrap();
+    assert!(hit.world_distance.is_some_and(|d| d <= distance + 0.01), "public world pick lost {path}");
+    let initial_ramps = view.rooms.pending_outdoor_ground_ramps();
+    assert!(initial_ramps > 0, "fixed-clock setup must leave real outdoor ground lighting to settle");
+    eprintln!("outdoor_region MDDF roots={region_roots}, ordinary MDDF bindings={frame_roots}, initial ground ramps={initial_ramps}, pick={path}");
+    let dt = 1. / 30.;
+    for _ in 0..60 {
+        if view.rooms.pending_outdoor_ground_ramps() == 0 {
+            break;
+        }
+        view.update(&mut engine, dt).unwrap();
+        engine.update(dt);
+    }
+    assert_eq!(view.rooms.pending_outdoor_ground_ramps(), 0, "settled map roots must leave the lighting queue");
+    let scene_handle = view.scene_handle;
+    view.unload(&mut engine);
+    assert!(engine.scene_manager.get_scene(scene_handle).is_none());
+}
+
 /// Exercise the real source factory/room/pick owners, rather than hand-building
 /// an already-baked cell. Test-only masking isolates these actual cells' pixels;
 /// unrelated ordinary meshes retain their owners and are restored afterward.
