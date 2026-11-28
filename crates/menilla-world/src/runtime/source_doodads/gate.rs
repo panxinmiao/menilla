@@ -96,7 +96,7 @@ impl GateSource {
     }
 }
 
-pub fn doodad_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
+fn fade_bucket(radius: f32) -> Option<(f32, f32)> {
     const NEVER_FADE_RADIUS: f32 = 7.;
     const BUCKETS: [(f32, f32, f32); 3] = [
         (0.5, 40., 10.),
@@ -104,13 +104,22 @@ pub fn doodad_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
         (NEVER_FADE_RADIUS, 150., 50.),
     ];
     if radius > NEVER_FADE_RADIUS {
-        return 1.;
+        return None;
     }
-    let d = horiz_dist - radius;
     let (_, start, range) = BUCKETS
         .iter()
         .copied()
         .find(|(max_r, _, _)| radius <= *max_r)
         .unwrap_or((NEVER_FADE_RADIUS, 150., 50.));
-    (1. - (d - start) / range).clamp(0., 1.)
+    Some((start, range))
+}
+
+pub(crate) fn doodad_fade_band(radius: f32) -> Option<(f32, f32)> {
+    fade_bucket(radius).map(|(start, range)| (start + radius, start + range + radius))
+}
+
+pub fn doodad_fade_alpha(radius: f32, horiz_dist: f32) -> f32 {
+    fade_bucket(radius).map_or(1., |(start, range)| {
+        (1. - ((horiz_dist - radius) - start) / range).clamp(0., 1.)
+    })
 }

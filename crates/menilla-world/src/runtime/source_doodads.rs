@@ -15,6 +15,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 mod gate;
+pub(crate) use gate::{doodad_fade_alpha, doodad_fade_band};
 pub use gate::{GateSource, GateVerdict};
 
 #[derive(Clone, Debug)]

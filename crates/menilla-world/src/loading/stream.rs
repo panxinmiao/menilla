@@ -1586,7 +1586,7 @@ mod source_placement_metadata_tests {
         // Complete its reference in the existing tile list, as placement_complete does.
         let path = view.placements[&identity].model_keys[0].clone();
         assert!(view.begin_placement(&mut engine, None, false, identity.1, &path,
-            [101., 202., 303.], [1., 2., 3.], 2., 0, 0, None).unwrap().is_none());
+            [101., 202., 303.], [1., 2., 3.], 2., 0, 0, None, None).unwrap().is_none());
         view.tiles.get_mut(&referrers[0].0).unwrap().objects.push(identity);
         assert_eq!(view.placements[&identity].holders, original_holders + 1);
         assert_eq!(view.source_placement_transform(identity).map(bits), Some(bits(saved)),

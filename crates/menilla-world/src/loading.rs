@@ -64,9 +64,10 @@ struct Placement {
     scale: f32,
     doodad_set: u16,
     name_set: u16,
+    ground_shadow: Option<bool>,
 }
 impl Placement {
-    fn doodad(d: &benilla_formats::Doodad) -> Self {
+    fn doodad(d: &benilla_formats::Doodad, ground_shadow: Option<bool>) -> Self {
         Self {
             wmo: false,
             id: d.unique_id,
@@ -76,6 +77,7 @@ impl Placement {
             scale: d.scale,
             doodad_set: 0,
             name_set: 0,
+            ground_shadow,
         }
     }
     fn wmo(w: &benilla_formats::WmoInstance) -> Self {
@@ -88,6 +90,7 @@ impl Placement {
             scale: 1.,
             doodad_set: w.doodad_set,
             name_set: w.name_set,
+            ground_shadow: None,
         }
     }
     fn identity(&self) -> (bool, u32) {
@@ -567,6 +570,7 @@ impl ClientWorldLoad {
                     p.doodad_set,
                     p.name_set,
                     prepared_prop_lights,
+                    p.ground_shadow,
                 ) {
                     Ok(Some(build)) => {
                         if build.children.is_empty() {
@@ -787,6 +791,7 @@ fn prepare(
         scale: 1.,
         doodad_set: w.doodad_set,
         name_set: w.name_set,
+        ground_shadow: None,
     });
     if global.is_none() {
         ensure!(
@@ -973,6 +978,7 @@ fn prepare_resources(
             prepared_prop_lights,
         })?;
     }
+    let shadows = adt_placement_shadows(&tiles);
     for (location, tile) in tiles {
         let tile = match tile {
             Ok(tile) => tile,
@@ -1004,7 +1010,8 @@ fn prepare_resources(
             terrain,
         })?;
         for d in tile.doodads {
-            let p = Placement::doodad(&d);
+            let key = (d.position[0].to_bits(), d.position[1].to_bits());
+            let p = Placement::doodad(&d, shadows.get(&key).copied());
             let prepared_prop_lights = dependencies(&mut publisher, &p, chain)?;
             if batch_doodads {
                 debug_assert!(prepared_prop_lights.is_none());

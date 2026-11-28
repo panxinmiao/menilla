@@ -38,12 +38,13 @@ pub use menilla_assets::static_gx::ResidentPrewarmStatus;
 pub use owned_world::{OwnedWorldComposition, WorldRenderCache};
 
 use anyhow::{Context, Result, ensure};
-use benilla_formats::{Chain, LightCatalog, MapTiles, WdtReader, WowVersion};
+use benilla_formats::{Chain, LightCatalog, MapTiles, TileMesh, WdtReader, WowVersion};
 use effects::{EffectsRuntime, OwnerKind, SourceEffectFrame};
 use interior::WorldRooms;
 use menilla_assets::{
     LayerCache, PublishedModel, PublishedTerrainTile, SharedSceneClock,
     material_animation::ModelAnimationKind,
+    model_material::ShadeSelector,
     model_lighting::{
         LightingSampleInput, ModelLightHeader, ResolvedModelLighting, WmoCrossfade,
         sample_model_lighting,
@@ -143,6 +144,29 @@ struct TileResident {
     chunks: usize,
     source: String,
     objects: Vec<(bool, u32)>,
+}
+
+type DecodedTile = ((u32, u32), Result<TileMesh>);
+
+/// All tiles in this demand have finished decoding before a cross-tile MDDF
+/// samples MCSH. A placement belongs to the tile under its origin for this
+/// query, independently of which tile references its unique ID first.
+fn adt_placement_shadows(tiles: &[DecodedTile]) -> BTreeMap<(u32, u32), bool> {
+    let chunks: BTreeMap<_, _> = tiles.iter().filter_map(|(location, tile)| {
+        Some((*location, tile.as_ref().ok()?.chunks.as_slice()))
+    }).collect();
+    let mut shadows = BTreeMap::new();
+    for tile in tiles.iter().filter_map(|(_, tile)| tile.as_ref().ok()) {
+        for d in &tile.doodads {
+            let [x, y, _] = d.position;
+            if let Some(chunks) = chunks.get(&benilla_formats::world_to_tile(x, y)) {
+                shadows.entry((x.to_bits(), y.to_bits())).or_insert_with(|| {
+                    benilla_formats::mcsh_shadowed_at(chunks, d.position).unwrap_or(false)
+                });
+            }
+        }
+    }
+    shadows
 }
 
 /// A complete standalone world view. Keep this owner while its scene is live:
@@ -513,6 +537,7 @@ impl WorldView {
                 1.,
                 global.doodad_set,
                 global.name_set,
+                None,
             )?;
         } else {
             let locations = view.wanted_tiles(view.options.anchor_wow);
@@ -521,12 +546,14 @@ impl WorldView {
                 "no ADT tiles at the viewer anchor on {}",
                 view.options.map
             );
-            for location in locations {
+            let tiles = view.read_missing_tiles(&locations);
+            let shadows = adt_placement_shadows(&tiles);
+            for (location, tile) in tiles {
                 eprintln!(
                     "menilla load: tile {location:?} starting {:.2}s",
                     load_started.elapsed().as_secs_f32()
                 );
-                if let Some(height) = view.load_tile(engine, location, true)? {
+                if let Some(height) = view.load_tile(engine, location, tile?, &shadows, true)? {
                     ground = height;
                 }
                 eprintln!(
@@ -1457,21 +1484,25 @@ impl WorldView {
         Ok(())
     }
 
+    fn read_missing_tiles(&mut self, locations: &[(u32, u32)]) -> Vec<DecodedTile> {
+        locations.iter().copied().filter(|location| {
+            !self.tiles.contains_key(location) && !self.failed_tiles.contains(location)
+        }).map(|location| {
+            let tile = benilla_formats::load_tile_mesh(
+                &mut self.chain, &self.options.map, location.0, location.1,
+            );
+            (location, tile)
+        }).collect()
+    }
+
     fn load_tile(
         &mut self,
         engine: &mut Engine,
         location: (u32, u32),
+        tile: TileMesh,
+        shadows: &BTreeMap<(u32, u32), bool>,
         initial: bool,
     ) -> Result<Option<f32>> {
-        if self.tiles.contains_key(&location) || self.failed_tiles.contains(&location) {
-            return Ok(None);
-        }
-        let tile = benilla_formats::load_tile_mesh(
-            &mut self.chain,
-            &self.options.map,
-            location.0,
-            location.1,
-        )?;
         let ground = benilla_formats::terrain_height_at(&tile.chunks, self.options.anchor_wow);
         let source = format!(
             "World\\Maps\\{0}\\{0}_{1}_{2}.adt",
@@ -1512,6 +1543,7 @@ impl WorldView {
                 doodad.scale,
                 0,
                 0,
+                shadows.get(&(doodad.position[0].to_bits(), doodad.position[1].to_bits())).copied(),
             ) {
                 Ok(()) => objects.push((false, doodad.unique_id)),
                 Err(error) => self.record_error(format!("MDDF {}: {error:#}", doodad.unique_id)),
@@ -1529,6 +1561,7 @@ impl WorldView {
                 1.,
                 wmo.doodad_set,
                 wmo.name_set,
+                None,
             ) {
                 Ok(()) => objects.push((true, wmo.unique_id)),
                 Err(error) => self.record_error(format!("MODF {}: {error:#}", wmo.unique_id)),
@@ -1562,9 +1595,10 @@ impl WorldView {
         scale: f32,
         doodad_set: u16,
         name_set: u16,
+        ground_shadow: Option<bool>,
     ) -> Result<()> {
         let Some(mut build) = self.begin_placement(
-            engine, tile, wmo, id, path, at, rotation, scale, doodad_set, name_set, None,
+            engine, tile, wmo, id, path, at, rotation, scale, doodad_set, name_set, None, ground_shadow,
         )?
         else {
             return Ok(());
@@ -1587,6 +1621,7 @@ impl WorldView {
         doodad_set: u16,
         name_set: u16,
         prepared_prop_lights: Option<interior::PreparedWmoPropLights>,
+        ground_shadow: Option<bool>,
     ) -> Result<Option<PlacementBuild>> {
         let identity = (wmo, id);
         let placement_id = if self.map_tiles.is_none() {
@@ -1641,9 +1676,13 @@ impl WorldView {
             .scene_manager
             .active_scene_mut()
             .context("viewer scene is no longer active")?;
+        let adt_shade = (!wmo && tile.is_some()).then(|| {
+            let shadowed = ground_shadow.unwrap_or_else(|| self.rooms.resident_adt_shadow(at));
+            if shadowed { ShadeSelector::Shaded } else { ShadeSelector::Matte }
+        });
         let cell_root=if !wmo {
             self.rooms.instantiate_native_cell_model(scene,&engine.assets,&self.models[&key].model,
-                tile,at,rotation,scale,self.origin,self.lights.bindings())?
+                tile,at,rotation,scale,self.origin,self.lights.bindings(),adt_shade)?
         } else {None};
         let (root, instance_parts) = if let Some(root)=cell_root {(root,None)} else {
             self.models[&key].model.instantiate_for_runtime(scene,&engine.assets)?
@@ -1663,8 +1702,11 @@ impl WorldView {
             });
             self.attach_runtime_inner(
                 scene, &engine.assets, root, &key, ModelAnimationKind::PlacedDoodad,
-                instance_parts, outdoor,
+                instance_parts, outdoor.zip(adt_shade),
             )?;
+        }
+        if let Some(shade) = adt_shade {
+            self.rooms.set_adt_shade(root, shade);
         }
         if let Some(clip) = self.models[&key].model.idle_sequence.and_then(|sequence| {
             self.models[&key]
@@ -1842,8 +1884,10 @@ impl WorldView {
         let previous_tiles: BTreeSet<_> = self.tiles.keys().copied().collect();
         self.prioritize_tiles(eye, &mut wanted);
         let mut load_failed = false;
-        for location in &wanted {
-            if let Err(error) = self.load_tile(engine, *location, false) {
+        let tiles = self.read_missing_tiles(&wanted);
+        let shadows = adt_placement_shadows(&tiles);
+        for (location, tile) in tiles {
+            if let Err(error) = tile.and_then(|tile| self.load_tile(engine, location, tile, &shadows, false)) {
                 load_failed = true;
                 self.record_error(format!("ADT {location:?}: {error:#}"));
             }
@@ -1959,7 +2003,7 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
         parts: Option<menilla_assets::ModelInstanceParts>,
-        outdoor: Option<Affine3A>,
+        outdoor: Option<(Affine3A, ShadeSelector)>,
     ) -> Result<()> {
         let admission = menilla_assets::InstanceAdmission::default();
         let phase = self.placement_phase();
@@ -1997,8 +2041,8 @@ impl WorldView {
         self.placement_elapsed("model_effects", phase);
         let phase = self.placement_phase();
         let model = &self.models[key].model;
-        if let (Some(absolute), Some(exact)) = (outdoor, parts.as_ref()) {
-            if self.rooms.try_bind_outdoor_placement(scene, assets, root, model, exact, absolute) {
+        if let (Some((absolute, shade)), Some(exact)) = (outdoor, parts.as_ref()) {
+            if self.rooms.try_bind_outdoor_placement(scene, assets, root, model, exact, absolute, shade) {
                 self.placement_elapsed("model_rooms", phase);
                 return Ok(());
             }

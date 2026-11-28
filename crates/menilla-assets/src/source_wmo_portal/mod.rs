@@ -17,6 +17,7 @@ pub mod lighting;
 mod runtime;
 mod seed;
 mod terrain;
+pub use terrain::tile_ground_shadow;
 pub mod visibility;
 use column_grid::ColumnGrid;
 pub use frustum::{Aabb, Frustum};

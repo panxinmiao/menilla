@@ -1,6 +1,7 @@
 //! Resident source environment, one camera verdict, and Myth instance publication.
 //! Algorithms live in benilla-assets; this adapter owns renderer/node lifetimes only.
 use super::effects::EffectPolicy;
+use crate::runtime::source_doodads::{doodad_fade_alpha as doodad_fade, doodad_fade_band};
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
 use menilla_assets::{
@@ -369,6 +370,7 @@ struct ModelBinding {
     despawn_constant_alphas: BTreeMap<NodeHandle, f32>,
     body: Option<UnitRoomClaim>,
     ground: GroundShade,
+    adt_shade: Option<ShadeSelector>,
     policy: EffectPolicy,
     // Non-owning alias of this binding's publisher holder. None is unattempted;
     // Some(None) preserves a failed allocation without retrying. WorldRooms and
@@ -596,10 +598,6 @@ impl WorldRooms {
     #[cfg(test)]
     pub(crate) fn is_outdoor_region_root(&self, root: NodeHandle) -> bool {
         self.outdoor_regions.contains(root)
-    }
-    #[cfg(test)]
-    pub(crate) fn pending_outdoor_ground_ramps(&self) -> usize {
-        self.outdoor_regions.pending_ground_ramps()
     }
     #[cfg(test)]
     pub(crate) fn is_frame_model_binding(&self, root: NodeHandle) -> bool {
@@ -941,6 +939,26 @@ impl WorldRooms {
         self.remove_tile(source);
         environment_extract::append_terrain(&mut self.raw, source, chunks);
     }
+    /// New tile batches have already sampled their own source data. For a
+    /// cross-reference into an older resident tile, use its current raw MCSH
+    /// even while the asynchronous full room rebuild is still in flight.
+    pub(crate) fn resident_adt_shadow(&self, wow: [f32; 3]) -> bool {
+        let (x, y) = benilla_formats::world_to_tile(wow[0], wow[1]);
+        let tile = [x as i32, y as i32];
+        let terrain = &self.source().terrain;
+        let Some(first) = terrain.iter().position(|c| c.tile == tile) else {
+            return false;
+        };
+        // append_terrain inserts a tile's chunks together in ADT order.
+        let chunks = &terrain[first..];
+        let count = chunks.iter().take_while(|c| c.tile == tile).count();
+        menilla_assets::source_wmo_portal::tile_ground_shadow(&chunks[..count], wow)
+    }
+    pub(crate) fn set_adt_shade(&mut self, root: NodeHandle, shade: ShadeSelector) {
+        if let Some(binding) = self.binding_mut(root) {
+            binding.adt_shade = Some(shade);
+        }
+    }
     pub fn remove_tile(&mut self, source: &str) {
         self.own_source();
         self.raw.terrain.retain(|c| c.source_path != source);
@@ -1039,18 +1057,21 @@ impl WorldRooms {
     }
     pub(crate) fn try_bind_outdoor_placement(
         &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
-        model: &PublishedModel, parts: &ModelInstanceParts, absolute: Affine3A,
+        model: &PublishedModel, parts: &ModelInstanceParts, absolute: Affine3A, shade: ShadeSelector,
     ) -> bool {
         if !absolute.is_finite() {
             return false;
         }
         let scale = absolute.matrix3.x_axis.length();
-        let Some((leaves, materials)) =
-            self.rigid_placement_parts(scene, assets, root, model, parts, scale)
-        else {
+        let (radius, local_center) = source_world_lights::m2_fade(&model.authored_bounds, scale);
+        let center = absolute.transform_point3(local_center);
+        if !center.is_finite() || !radius.is_finite() || radius < 0. || scale <= 0. {
+            return false;
+        }
+        let Some(leaves) = self.rigid_placement_parts(scene, assets, root, model, parts) else {
             return false;
         };
-        self.outdoor_regions.insert(root, absolute, leaves, materials, assets);
+        self.outdoor_regions.insert(root, absolute, center, radius, shade, leaves, assets);
         true
     }
 
@@ -1177,6 +1198,7 @@ impl WorldRooms {
             despawn_constant_alphas: Default::default(),
             body: None,
             ground: GroundShade::default(),
+            adt_shade: None,
             policy: EffectPolicy::default(),
             static_probe_slot: None,
             admission: None,
@@ -1847,8 +1869,8 @@ impl WorldRooms {
         let body_visibility =
             BodyVisibilityFrame::new(environment, frame, Some(query.clip_from_world));
         let exterior = ExteriorGate::build(&frame.windows, Some(query.clip_from_world));
-        self.outdoor_regions.publish(scene, &exterior, visibility_epoch, environment, dt);
         let eye = menilla_assets::wow_to_myth(query.eye_wow);
+        self.outdoor_regions.publish(scene, &exterior, visibility_epoch, eye);
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
         let mut lost_root = false;
@@ -2129,7 +2151,10 @@ impl WorldRooms {
             }
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 4);
-            if !binding.entity && applied.is_none() && binding.has_authored_bounds {
+            if binding.adt_shade.is_some() {
+                applied = Some(AppliedLaw::Exterior);
+                placed_shade = Some(0);
+            } else if !binding.entity && applied.is_none() && binding.has_authored_bounds {
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_ground += 1;
@@ -2154,7 +2179,7 @@ impl WorldRooms {
                 fog: own_fog,
                 slot,
                 shade: applied.map(|a| match a {
-                    AppliedLaw::Exterior => ShadeSelector::Lit.value(),
+                    AppliedLaw::Exterior => binding.adt_shade.unwrap_or(ShadeSelector::Lit).value(),
                     AppliedLaw::Matte => ShadeSelector::Matte.value(),
                     AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
                     AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
@@ -2819,18 +2844,6 @@ mod terrain_visibility_tests {
             "opening the source gate restores the authored mesh"
         );
     }
-}
-
-/// Pinned model_fade::doodad_fade_alpha, kept with its original bands and horizontal metric.
-fn doodad_fade(radius: f32, distance: f32) -> f32 {
-    if radius > 7. {
-        return 1.;
-    }
-    let (_, start, range) = [(0.5, 40., 10.), (2.5, 100., 25.), (7., 150., 50.)]
-        .into_iter()
-        .find(|(max, _, _)| radius <= *max)
-        .unwrap_or((7., 150., 50.));
-    (1. - ((distance - radius) - start) / range).clamp(0., 1.)
 }
 
 fn mesh_bound(positions: &[[f32; 3]]) -> Option<Aabb> {

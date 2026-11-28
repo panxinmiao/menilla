@@ -84,18 +84,19 @@ impl WorldRooms {
         scale: f32,
         origin: Vec3,
         lights: Arc<SourceLightBindings>,
+        ground_shade: Option<ShadeSelector>,
     ) -> Result<Option<NodeHandle>> {
         if cfg!(target_arch = "wasm32")
             || std::env::var("WOW_NATIVE_STATIC_CELLS").as_deref() != Ok("1")
         {
             return Ok(None);
         }
-        let Some(tile) = tile else { return Ok(None) };
+        let (Some(tile), Some(ground_shade)) = (tile, ground_shade) else { return Ok(None) };
         if !model.source_static_cell_eligible() || !scale.is_finite() || scale <= 0. {
             return Ok(None);
         }
         // The pinned source distance-fade law is identically one above 7 yd.
-        // Smaller models remain ordinary even if currently near the camera.
+        // The outdoor region owner handles smaller models and their fade bands.
         let (radius, _) = source_world_lights::m2_fade(&model.authored_bounds, scale);
         if model.authored_bounds.is_none() || !radius.is_finite() || radius <= 7. {
             return Ok(None);
@@ -198,17 +199,20 @@ impl WorldRooms {
                 u.sun_scale.x
             };
             let contract = ModelMaterialContract::from_mesh(&raw, MaterialContext::default());
-            let shade = if selector == ShadeSelector::Lit.value() {
-                Shade::Lit
-            } else if selector == ShadeSelector::Matte.value() {
-                Shade::Matte
-            } else if selector == ShadeSelector::Shaded.value() {
-                Shade::Shaded
-            } else {
+            if ![ShadeSelector::Lit, ShadeSelector::Matte, ShadeSelector::Shaded]
+                .iter().any(|s| s.value() == selector) {
                 return Ok(None);
+            }
+            let shade = match ground_shade {
+                ShadeSelector::Matte => Shade::Matte,
+                ShadeSelector::Shaded => Shade::Shaded,
+                _ => return Ok(None),
             };
             let surface = surface.clone().with_source_lighting(lights.clone());
             surface.set_source_origin(origin.extend(0.));
+            // Group by this placement's ground shade. material_bytes above
+            // still watches the unmodified prefab for edits and fallback.
+            surface.uniforms_mut().sun_scale.x = ground_shade.value();
             let Some(key) =
                 static_gx::native_cell_material_key(&raw, form, surface.map(), shade, &surface)
             else {
@@ -235,7 +239,7 @@ impl WorldRooms {
                     material_bytes,
                     material_epoch: (version, identity),
                     material_version,
-                    shade: selector,
+                    shade: ground_shade.value(),
                     record: None,
                 },
                 surface,

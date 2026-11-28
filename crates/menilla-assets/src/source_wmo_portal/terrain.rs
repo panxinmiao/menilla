@@ -43,20 +43,28 @@ impl TerrainIndex {
         let Some(ids) = self.tiles.get(&(tx as i32, ty as i32)) else {
             return false;
         };
-        if ids.len() == 256 {
-            if let Some(nw) = chunks[ids[0]].positions.first() {
-                let row = (nw[0] - wow[0]) / CHUNK_SIZE;
-                let col = (nw[1] - wow[1]) / CHUNK_SIZE;
-                if (0.0..16.0).contains(&row) && (0.0..16.0).contains(&col) {
-                    return chunk_shadow_at(&chunks[ids[row as usize * 16 + col as usize]], wow)
-                        .unwrap_or(false);
-                }
+        sample_tile_shadow(ids.len(), |i| &chunks[ids[i]], wow)
+    }
+}
+/// Sample one resident ADT in its original chunk order, before the full
+/// prepared environment for this streaming generation is available.
+pub fn tile_ground_shadow(chunks: &[TerrainGeometry], wow: [f32; 3]) -> bool {
+    sample_tile_shadow(chunks.len(), |i| &chunks[i], wow)
+}
+
+fn sample_tile_shadow<'a>(
+    len: usize, chunk: impl Fn(usize) -> &'a TerrainGeometry, wow: [f32; 3],
+) -> bool {
+    if len == 256 {
+        if let Some(nw) = chunk(0).positions.first() {
+            let row = (nw[0] - wow[0]) / CHUNK_SIZE;
+            let col = (nw[1] - wow[1]) / CHUNK_SIZE;
+            if (0.0..16.0).contains(&row) && (0.0..16.0).contains(&col) {
+                return chunk_shadow_at(chunk(row as usize * 16 + col as usize), wow).unwrap_or(false);
             }
         }
-        ids.iter()
-            .find_map(|&i| chunk_shadow_at(&chunks[i], wow))
-            .unwrap_or(false)
     }
+    (0..len).find_map(|i| chunk_shadow_at(chunk(i), wow)).unwrap_or(false)
 }
 /// formats::ChunkMesh::mcsh_shadowed_at, including inclusive chunk edges and
 /// byte threshold. MCSH is sampled regardless of the MCNK holes bitmap.

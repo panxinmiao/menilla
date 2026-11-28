@@ -2073,6 +2073,7 @@ fn installed_failed_optional_model_settles_and_actor_item_debt_does_not_hold_wor
                         prepared_prop_lights: None,
                         placement: Placement {
                             wmo: false,
+                            ground_shadow: None,
                             id: identity.1,
                             path: path.into(),
                             at,
@@ -2180,7 +2181,10 @@ fn installed_static_m2_prop_eligibility_census() {
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
 fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
+    use crate::runtime::source_doodads::doodad_fade_alpha;
     use crate::runtime::source_picking::{PickRay, PickState, PublishedStaticModel};
+    use menilla_assets::{model_material::ShadeSelector, surface_material::WowSurfaceMaterial};
+    use myth::resources::{AlphaMode, RenderableMaterialTrait};
 
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
@@ -2190,7 +2194,12 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     let empty_world = crate::runtime::camera::collision::CollisionWorld::new(vec![], vec![], vec![]).unwrap();
     let mut region_roots = 0;
     let mut frame_roots = 0;
-    let mut distance_faders = 0;
+    let eye = wow_to_myth(view.camera_wow());
+    let ground = view.rooms.prepared().unwrap();
+    let mut never_fade = 0;
+    let (mut gone, mut feather, mut steady) = (0, 0, 0);
+    let mut checked_ground = [[0usize; 2]; 2];
+    let mut hidden_witness = None;
     let mut witness = None;
 
     for (&(wmo, _), placement) in &view.placements {
@@ -2199,37 +2208,65 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
         }
         let root = placement.root;
         let model = &view.models[&placement.model_keys[0]].model;
-        let (radius, _) = menilla_assets::source_world_lights::m2_fade(
-            &model.authored_bounds, placement.source_transform.scale[0],
+        let source = placement.source_transform;
+        let position = Vec3::from_array(source.translation);
+        let absolute = Affine3A::from_scale_rotation_translation(
+            Vec3::from_array(source.scale), Quat::from_array(source.rotation), position,
         );
+        let (radius, center) = menilla_assets::source_world_lights::m2_fade(&model.authored_bounds, source.scale[0]);
+        let offset = absolute.transform_point3(center) - eye;
+        let alpha = doodad_fade_alpha(radius, offset.x.hypot(offset.z));
         let ordinary = view.rooms.is_frame_model_binding(root);
         let regional = view.rooms.is_outdoor_region_root(root);
         assert_ne!(ordinary, regional, "MDDF must have exactly one publication owner: {}", model.path);
         frame_roots += usize::from(ordinary);
-        if !regional {
-            if radius <= 7. {
-                distance_faders += 1;
+        if regional {
+            region_roots += 1;
+            assert!(model.source_static_cell_eligible());
+            assert!(placement.colliders.iter().any(|(owner, _)| *owner == root));
+            if radius > 7. {
+                never_fade += 1;
+            } else if alpha == 0. {
+                gone += 1;
+            } else if alpha == 1. {
+                steady += 1;
+            } else {
+                feather += 1;
             }
-            continue;
         }
-
-        region_roots += 1;
-        assert!(radius.is_finite() && radius > 7., "unexpected region owner: {}", model.path);
-        assert!(model.source_static_cell_eligible());
-        assert!(placement.colliders.iter().any(|(owner, _)| *owner == root));
-        if witness.is_some() {
-            continue;
-        }
+        let at = myth_to_wow(position);
+        let tile_loaded = view.tiles.contains_key(&benilla_formats::world_to_tile(at[0], at[1]));
+        let shadow = ground.sample_ground_shadow(position).unwrap();
+        let shade = if shadow { ShadeSelector::Shaded } else { ShadeSelector::Matte };
         let mut stack = vec![root];
         while let Some(node) = stack.pop() {
-            stack.extend_from_slice(scene.node(node).unwrap().children());
-            if !scene.mesh(node).is_some_and(|mesh| mesh.visible && mesh.cast_shadows) {
-                continue;
-            }
+            let part = scene.node(node).unwrap();
+            stack.extend_from_slice(part.children());
+            let Some(mesh) = scene.mesh(node) else { continue };
             let Some(raw) = crate::runtime::source_batch_index(scene, node).and_then(|i| model.source_batch(i)) else {
                 continue;
             };
-            if raw.no_hit_test || !menilla_assets::source_pick::occludes_pick(true, raw.blend) {
+            let material = engine.assets.materials.get(mesh.material).unwrap();
+            let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+            if tile_loaded && part.visible && mesh.visible {
+                assert_eq!(surface.uniforms().sun_scale.x, shade.value(), "ADT shade at spawn: {}", model.path);
+                checked_ground[usize::from(regional)][usize::from(shadow)] += 1;
+            }
+            if !regional {
+                continue;
+            }
+            assert_eq!(part.visible, alpha > 0., "outdoor leaf distance gate: {}", model.path);
+            if alpha > 0. {
+                assert!((surface.instance().w - alpha).abs() < 0.0001, "outdoor leaf alpha: {}", model.path);
+                let mode = if alpha < 1. { AlphaMode::Blend } else if raw.blend == benilla_formats::ModelBlend::AlphaTest {
+                    AlphaMode::Mask
+                } else { AlphaMode::Opaque };
+                assert_eq!(surface.settings().alpha_mode, mode, "outdoor pipeline: {}", model.path);
+                assert!(surface.settings().depth_write, "placed model fade contract: {}", model.path);
+            }
+
+            if alpha == 1. || (alpha == 0. && hidden_witness.is_some()) || (alpha > 0. && witness.is_some())
+                || !mesh.cast_shadows || raw.no_hit_test || !menilla_assets::source_pick::occludes_pick(true, raw.blend) {
                 continue;
             }
             let world = crate::runtime::source_visibility::live_world(scene, node).unwrap();
@@ -2242,30 +2279,32 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
             let isolated = PickState::default().pick_source(
                 scene, ray, &empty_world, [], [], [PublishedStaticModel { root, model }],
             );
-            if let Some(distance) = isolated.world_distance.filter(|d| *d <= 0.26) {
+            if alpha == 0. {
+                assert!(isolated.world_distance.is_none(), "fully faded MDDF occluded picking: {}", model.path);
+                hidden_witness = Some((&model.path, root, node, ray, model));
+            } else if let Some(distance) = isolated.world_distance.filter(|d| *d <= 0.26) {
                 witness = Some((ray, distance, &model.path));
-                break;
             }
         }
     }
-    assert!(region_roots > 0, "installed ADT has no region-owned rigid M2");
-    assert!(distance_faders > 0, "installed ADT must also exercise ordinary distance-fading M2");
-    let (ray, distance, path) = witness.expect("visible, shadow-casting region leaf with a pickable source triangle");
+    assert_eq!((region_roots, frame_roots, never_fade), (4725, 162, 900));
+    assert_eq!((gone, feather, steady), (3499, 108, 218));
+    assert!(checked_ground.iter().all(|owner| owner.iter().sum::<usize>() > 0));
+    assert!(checked_ground[1].iter().all(|&n| n > 0));
+    let (ray, distance, path) = witness.expect("shadow-casting feather-band leaf with a pickable triangle");
     let mut picker = crate::presentation::actors::ClientPicking::default();
     let hit = view.client_pick_ray(&engine, &mut picker, ray, [], |_| None).unwrap();
     assert!(hit.world_distance.is_some_and(|d| d <= distance + 0.01), "public world pick lost {path}");
-    let initial_ramps = view.rooms.pending_outdoor_ground_ramps();
-    assert!(initial_ramps > 0, "fixed-clock setup must leave real outdoor ground lighting to settle");
-    eprintln!("outdoor_region MDDF roots={region_roots}, ordinary MDDF bindings={frame_roots}, initial ground ramps={initial_ramps}, pick={path}");
-    let dt = 1. / 30.;
-    for _ in 0..60 {
-        if view.rooms.pending_outdoor_ground_ramps() == 0 {
-            break;
-        }
-        view.update(&mut engine, dt).unwrap();
-        engine.update(dt);
-    }
-    assert_eq!(view.rooms.pending_outdoor_ground_ramps(), 0, "settled map roots must leave the lighting queue");
+    // Prove the hidden ray would hit real geometry if the leaf leaked into picking.
+    let (hidden_path, root, node, ray, model) = hidden_witness.expect("fully faded pickable leaf");
+    let scene = engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+    scene.edit_node(node).set_visible(true);
+    let unmasked = PickState::default().pick_source(
+        scene, ray, &empty_world, [], [], [PublishedStaticModel { root, model }],
+    );
+    scene.edit_node(node).set_visible(false);
+    assert!(unmasked.world_distance.is_some_and(|d| d <= 0.26), "hidden witness geometry: {hidden_path}");
+    eprintln!("outdoor_region MDDF roots={region_roots}, ordinary MDDF bindings={frame_roots}, never-fade={never_fade}, faders gone/feather/steady={gone}/{feather}/{steady}, ground (matte, shaded) per owner={checked_ground:?}, pick={path}, faded pick={hidden_path}");
     let scene_handle = view.scene_handle;
     view.unload(&mut engine);
     assert!(engine.scene_manager.get_scene(scene_handle).is_none());

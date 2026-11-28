@@ -6,30 +6,23 @@ impl WorldRooms {
     /// Adopt a complete ADT placement only while its ordinary runtime leaves
     /// still match the rigid source publication. A declined model continues
     /// into the ordinary room binding with its instance untouched.
-    pub(crate) fn rigid_placement_parts(
+    pub(super) fn rigid_placement_parts(
         &self,
-        scene: &mut Scene,
+        scene: &Scene,
         assets: &AssetServer,
         root: NodeHandle,
         model: &PublishedModel,
         instance: &ModelInstanceParts,
-        scale: f32,
-    ) -> Option<(Vec<(NodeHandle, Aabb)>, Vec<MaterialHandle>)> {
-        if !scale.is_finite()
-            || scale <= 0.
-            || !instance.matches(scene, root, model)
-            || instance.is_logical()
-            || model.authored_bounds.is_none()
-        {
+    ) -> Option<Vec<outdoor_regions::OutdoorPart>> {
+        if !instance.matches(scene, root, model) || instance.is_logical() {
             return None;
         }
-        let (radius, _) = source_world_lights::m2_fade(&model.authored_bounds, scale);
         let path = benilla_formats::m2_file_name(&model.path)?.to_ascii_lowercase();
-        if !radius.is_finite() || radius <= 7. || !self.m2.get(&path)?.lights.is_empty() {
+        if !self.m2.get(&path)?.lights.is_empty() {
             return None;
         }
         let templates = model.native_cell_mesh_templates(assets)?;
-        let (constant_materials, mut parts) =
+        let (constant_materials, parts) =
             model_parts(scene, assets, root, model, Some(instance));
         if !constant_materials
             || parts.is_empty()
@@ -39,10 +32,9 @@ impl WorldRooms {
             return None;
         }
         let mut leaves = Vec::with_capacity(parts.len());
-        let mut materials = Vec::with_capacity(parts.len());
-        for (part, (batch, template)) in parts.iter().zip(&templates) {
+        for (part, (batch, template)) in parts.into_iter().zip(&templates) {
             let mesh = scene.mesh(part.node)?;
-            let constant = part.constant.as_ref()?;
+            let constant = part.constant?;
             let bound = part.bound?;
             if part.batch != *batch
                 || mesh.geometry != template.geometry
@@ -99,32 +91,14 @@ impl WorldRooms {
             {
                 return None;
             }
-            leaves.push((part.node, bound));
-            materials.push(mesh.material);
+            leaves.push(outdoor_regions::OutdoorPart {
+                node: part.node,
+                bound,
+                material: mesh.material,
+                source: part.source,
+                constant,
+            });
         }
-
-        // Use the same contract and private materials as publish_models. The
-        // region owner advances the placement's ordinary ground-shade ramp.
-        let gate = PartGate {
-            placed: true,
-            interior: Some(false),
-            shade: Some(ShadeSelector::Lit.value()),
-            shade_byte: GroundShade::default().byte(),
-            ..PartGate::default()
-        };
-        for part in &mut parts {
-            publish_part(
-                scene,
-                assets,
-                part.node,
-                part.material,
-                &part.source,
-                part.constant.as_mut(),
-                gate,
-                #[cfg(feature = "scene-profile")]
-                None,
-            );
-        }
-        Some((leaves, materials))
+        Some(leaves)
     }
 }

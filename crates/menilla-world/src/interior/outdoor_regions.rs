@@ -1,77 +1,97 @@
-//! Map-owned rigid MDDF placements. Their ordinary mesh leaves keep their own
-//! material, shadow and pick identity. Regions publish exterior visibility
-//! and advance newly placed doodads until their ground lighting settles.
+//! Map-owned rigid MDDFs keep their physical mesh leaves. A region selects
+//! exterior visibility and camera-distance work before visiting placements.
 use super::{
-    Aabb, Affine3A, AssetServer, ExteriorGate, GroundShade, MaterialHandle, NodeHandle,
-    PreparedEnvironment, Scene, ShadeResolve, Vec3, WowSurfaceMaterial,
+    doodad_fade, doodad_fade_band, publish_part, Aabb, Affine3A, AssetServer, ConstantPart,
+    ExteriorGate, MaterialHandle, NodeHandle, PartGate, RenderSubmesh, Scene, ShadeSelector, Vec2,
+    Vec3,
 };
 use menilla_assets::static_gx::CELL_SIZE;
-use std::collections::{BTreeMap, HashMap};
+use std::{collections::HashMap, sync::Arc};
 
 type Cell = (i32, i32);
 
+pub(super) struct OutdoorPart {
+    pub(super) node: NodeHandle,
+    pub(super) bound: Aabb,
+    pub(super) material: MaterialHandle,
+    pub(super) source: Arc<RenderSubmesh>,
+    pub(super) constant: ConstantPart,
+}
+
 struct Placement {
     absolute: Affine3A,
-    parts: Vec<(NodeHandle, Aabb)>,
+    center: Vec2,
+    radius: f32,
+    shade: ShadeSelector,
+    parts: Vec<OutdoorPart>,
+    alpha: Option<f32>,
 }
 
-#[derive(Default)]
-struct Region {
-    placements: HashMap<NodeHandle, Placement>,
-    bounds: Option<Aabb>,
-    uniform: Option<bool>,
+#[derive(Clone, Copy, PartialEq)]
+enum Distance {
+    Near,
+    Far,
+    Crossing(Vec2),
 }
 
-impl Region {
-    fn bounds(&mut self) -> Aabb {
-        *self.bounds.get_or_insert_with(|| {
-            let mut min = Vec3::splat(f32::INFINITY);
-            let mut max = Vec3::splat(f32::NEG_INFINITY);
-            for p in self.placements.values() {
-                let basis = &p.absolute.matrix3;
-                for (_, local) in &p.parts {
-                    let center = p.absolute.transform_point3a(local.center);
-                    let extent = basis.x_axis.abs() * local.half_extents.x
-                        + basis.y_axis.abs() * local.half_extents.y
-                        + basis.z_axis.abs() * local.half_extents.z;
-                    min = min.min((center - extent).into());
-                    max = max.max((center + extent).into());
-                }
+impl Placement {
+    fn publish(
+        &mut self,
+        scene: &mut Scene,
+        assets: &AssetServer,
+        exterior: &ExteriorGate,
+        selection: Selection,
+        portal_changed: bool,
+        distance: Distance,
+    ) {
+        let alpha = match distance {
+            Distance::Near => 1.,
+            Distance::Far => 0.,
+            Distance::Crossing(eye) => {
+                let d = self.center - eye;
+                doodad_fade(self.radius, (d.x * d.x + d.y * d.y).sqrt())
             }
-            // Keep the broad phase conservative through world-space rounding.
-            let padding = (min.abs().max(max.abs()) + Vec3::ONE) * (8. * f32::EPSILON);
-            Aabb::from_min_max(min - padding, max + padding)
-        })
-    }
-
-    fn publish(&mut self, scene: &mut Scene, exterior: &ExteriorGate, mut uniform: Option<bool>) {
-        if uniform.is_none() {
-            let bounds = self.bounds();
-            if !exterior.admits(&Affine3A::IDENTITY, Some(&bounds)) {
-                uniform = Some(false);
-            } else if let ExteriorGate::Windows(windows) = exterior {
-                let inside_window = windows.iter().any(|window| {
-                    window.half_spaces.iter().all(|plane| {
-                        let distance = plane.normal_d().dot(bounds.center.extend(1.0));
-                        distance > plane.normal().abs().dot(bounds.half_extents)
-                    })
-                });
-                if inside_window {
-                    uniform = Some(true);
-                }
-            }
-        }
-        if uniform.is_some() && self.uniform == uniform {
+        };
+        let first = self.alpha.is_none();
+        let alpha_changed = self.alpha != Some(alpha);
+        if !alpha_changed && !portal_changed {
             return;
         }
-        for placement in self.placements.values() {
-            for &(node, ref local) in &placement.parts {
-                let visible =
-                    uniform.unwrap_or_else(|| exterior.admits(&placement.absolute, Some(local)));
-                scene.edit_node(node).set_visible(visible);
+        for part in &mut self.parts {
+            let visible = alpha > 0.
+                && match selection {
+                    Selection::Uniform(visible) => visible,
+                    Selection::Windows(_) => exterior.admits(&self.absolute, Some(&part.bound)),
+                };
+            if alpha_changed {
+                // publish_part leaves hidden lighting untouched. Initialize the immutable
+                // spawn shade on every leaf, including those born behind a doorway or far
+                // from the eye, then apply their true initial visibility.
+                let gate = PartGate {
+                    visible: first || visible,
+                    alpha,
+                    interior: Some(false),
+                    shade: Some(self.shade.value()),
+                    placed: true,
+                    ..PartGate::default()
+                };
+                publish_part(
+                    scene,
+                    assets,
+                    part.node,
+                    part.material,
+                    &part.source,
+                    Some(&mut part.constant),
+                    gate,
+                    #[cfg(feature = "scene-profile")]
+                    None,
+                );
+            }
+            if !alpha_changed || (first && !visible) {
+                scene.edit_node(part.node).set_visible(visible);
             }
         }
-        self.uniform = uniform;
+        self.alpha = Some(alpha);
     }
 }
 
@@ -81,42 +101,147 @@ enum Selection {
     Windows(u64),
 }
 
+struct FaderBounds {
+    min: Vec2,
+    max: Vec2,
+    near: f32,
+    far: f32,
+}
+
+impl FaderBounds {
+    fn distance(&self, eye: Vec2) -> Distance {
+        // Match Benilla's conservative one-yard margin on whole-cell decisions.
+        // Crossing cells sample the ordinary alpha directly on their existing leaves.
+        let nearest = eye.clamp(self.min, self.max);
+        let farthest_distance = (eye - self.min).abs().max((eye - self.max).abs()).length();
+        if farthest_distance < self.near - 1. {
+            Distance::Near
+        } else if eye.distance(nearest) > self.far + 1. {
+            Distance::Far
+        } else {
+            Distance::Crossing(eye)
+        }
+    }
+}
+
+struct RegionBounds {
+    geometry: Aabb,
+    faders: Option<FaderBounds>,
+}
+
+impl RegionBounds {
+    fn from_placements<'a>(placements: impl Iterator<Item = &'a Placement>) -> Self {
+        let mut min = Vec3::splat(f32::INFINITY);
+        let mut max = Vec3::splat(f32::NEG_INFINITY);
+        let mut faders: Option<FaderBounds> = None;
+        for p in placements {
+            if let Some((near, far)) = doodad_fade_band(p.radius) {
+                let b = faders.get_or_insert(FaderBounds {
+                    min: p.center,
+                    max: p.center,
+                    near,
+                    far,
+                });
+                b.min = b.min.min(p.center);
+                b.max = b.max.max(p.center);
+                b.near = b.near.min(near);
+                b.far = b.far.max(far);
+            }
+            let basis = &p.absolute.matrix3;
+            for part in &p.parts {
+                let local = &part.bound;
+                let center = p.absolute.transform_point3a(local.center);
+                let extent = basis.x_axis.abs() * local.half_extents.x
+                    + basis.y_axis.abs() * local.half_extents.y
+                    + basis.z_axis.abs() * local.half_extents.z;
+                min = min.min((center - extent).into());
+                max = max.max((center + extent).into());
+            }
+        }
+        let padding = (min.abs().max(max.abs()) + Vec3::ONE) * (8. * f32::EPSILON);
+        Self {
+            geometry: Aabb::from_min_max(min - padding, max + padding),
+            faders,
+        }
+    }
+
+    fn portal_selection(&self, exterior: &ExteriorGate, selection: Selection) -> Selection {
+        if let (Selection::Windows(_), ExteriorGate::Windows(windows)) = (selection, exterior) {
+            if !exterior.admits(&Affine3A::IDENTITY, Some(&self.geometry)) {
+                return Selection::Uniform(false);
+            }
+            if windows.iter().any(|window| {
+                window.half_spaces.iter().all(|plane| {
+                    let distance = plane.normal_d().dot(self.geometry.center.extend(1.));
+                    distance > plane.normal().abs().dot(self.geometry.half_extents)
+                })
+            }) {
+                return Selection::Uniform(true);
+            }
+        }
+        selection
+    }
+}
+
+struct Region {
+    assets: AssetServer,
+    steady: HashMap<NodeHandle, Placement>,
+    faders: HashMap<NodeHandle, Placement>,
+    bounds: Option<RegionBounds>,
+    published: Option<(Selection, Distance)>,
+}
+
+impl Region {
+    fn publish(
+        &mut self,
+        scene: &mut Scene,
+        exterior: &ExteriorGate,
+        selection: Selection,
+        eye: Vec2,
+    ) {
+        let bounds = self.bounds.get_or_insert_with(|| {
+            RegionBounds::from_placements(self.steady.values().chain(self.faders.values()))
+        });
+        let selection = bounds.portal_selection(exterior, selection);
+        let distance = bounds
+            .faders
+            .as_ref()
+            .map_or(Distance::Near, |f| f.distance(eye));
+        if self.published == Some((selection, distance)) {
+            return;
+        }
+        let portal_changed = self.published.is_none_or(|(old, _)| old != selection);
+        if portal_changed {
+            for placement in self.steady.values_mut() {
+                placement.publish(
+                    scene,
+                    &self.assets,
+                    exterior,
+                    selection,
+                    true,
+                    Distance::Near,
+                );
+            }
+        }
+        for placement in self.faders.values_mut() {
+            placement.publish(
+                scene,
+                &self.assets,
+                exterior,
+                selection,
+                portal_changed,
+                distance,
+            );
+        }
+        self.published = Some((selection, distance));
+    }
+}
+
 #[derive(Default)]
 pub(super) struct OutdoorRegions {
     regions: HashMap<Cell, Region>,
     owners: HashMap<NodeHandle, Cell>,
-    ground_ramps: BTreeMap<NodeHandle, GroundRamp>,
-    published: Option<Selection>,
-}
-
-struct GroundRamp {
-    assets: AssetServer,
-    materials: Vec<MaterialHandle>,
-    position: Vec3,
-    shade: GroundShade,
-}
-
-impl GroundRamp {
-    fn advance(&mut self, environment: &PreparedEnvironment, dt: f32) -> bool {
-        let before = self.shade.byte();
-        let shade = self.shade.advance(self.position, dt, || {
-            ShadeResolve::Ready(
-                environment
-                    .sample_ground_shadow(self.position)
-                    .unwrap_or(false),
-            )
-        });
-        if shade != before {
-            for handle in &self.materials {
-                if let Some(material) = self.assets.materials.get(*handle) {
-                    if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
-                        surface.set_source_tag(u32::from(shade) << 6);
-                    }
-                }
-            }
-        }
-        self.shade.ramps_settled()
-    }
+    published: Option<(Selection, Vec2)>,
 }
 
 impl OutdoorRegions {
@@ -128,17 +253,14 @@ impl OutdoorRegions {
         self.owners.contains_key(&root)
     }
 
-    #[cfg(test)]
-    pub(super) fn pending_ground_ramps(&self) -> usize {
-        self.ground_ramps.len()
-    }
-
     pub(super) fn insert(
         &mut self,
         root: NodeHandle,
         absolute: Affine3A,
-        parts: Vec<(NodeHandle, Aabb)>,
-        materials: Vec<MaterialHandle>,
+        center: Vec3,
+        radius: f32,
+        shade: ShadeSelector,
+        parts: Vec<OutdoorPart>,
         assets: &AssetServer,
     ) {
         debug_assert!(!parts.is_empty());
@@ -148,21 +270,31 @@ impl OutdoorRegions {
             (absolute.translation.z / CELL_SIZE).floor() as i32,
         );
         self.owners.insert(root, cell);
-        self.ground_ramps.insert(
+        let region = self.regions.entry(cell).or_insert_with(|| Region {
+            assets: assets.clone(),
+            steady: HashMap::new(),
+            faders: HashMap::new(),
+            bounds: None,
+            published: None,
+        });
+        let members = if doodad_fade_band(radius).is_some() {
+            &mut region.faders
+        } else {
+            &mut region.steady
+        };
+        members.insert(
             root,
-            GroundRamp {
-                assets: assets.clone(),
-                materials,
-                position: absolute.translation.into(),
-                shade: GroundShade::default(),
+            Placement {
+                absolute,
+                center: Vec2::new(center.x, center.z),
+                radius,
+                shade,
+                parts,
+                alpha: None,
             },
         );
-        let region = self.regions.entry(cell).or_default();
-        region
-            .placements
-            .insert(root, Placement { absolute, parts });
         region.bounds = None;
-        region.uniform = None;
+        region.published = None;
         self.published = None;
     }
 
@@ -170,11 +302,11 @@ impl OutdoorRegions {
         let Some(cell) = self.owners.remove(&root) else {
             return;
         };
-        self.ground_ramps.remove(&root);
         if let Some(region) = self.regions.get_mut(&cell) {
-            region.placements.remove(&root);
+            region.steady.remove(&root);
+            region.faders.remove(&root);
             region.bounds = None;
-            if region.placements.is_empty() {
+            if region.steady.is_empty() && region.faders.is_empty() {
                 self.regions.remove(&cell);
             }
         }
@@ -185,78 +317,117 @@ impl OutdoorRegions {
         scene: &mut Scene,
         exterior: &ExteriorGate,
         visibility_epoch: u64,
-        environment: &PreparedEnvironment,
-        dt: f32,
+        eye: Vec3,
     ) {
-        let uniform = match exterior {
-            ExteriorGate::Open => Some(true),
-            ExteriorGate::Windows(windows) if windows.is_empty() => Some(false),
-            ExteriorGate::Windows(_) => None,
+        let selection = match exterior {
+            ExteriorGate::Open => Selection::Uniform(true),
+            ExteriorGate::Windows(windows) if windows.is_empty() => Selection::Uniform(false),
+            ExteriorGate::Windows(_) => Selection::Windows(visibility_epoch),
         };
-        let selection = uniform.map_or(Selection::Windows(visibility_epoch), Selection::Uniform);
-        if self.published != Some(selection) {
-            for region in self.regions.values_mut() {
-                region.publish(scene, exterior, uniform);
-            }
-            self.published = Some(selection);
+        let eye = Vec2::new(eye.x, eye.z);
+        if self.published == Some((selection, eye)) {
+            return;
         }
-        self.ground_ramps
-            .retain(|_, ramp| !ramp.advance(environment, dt));
+        for region in self.regions.values_mut() {
+            region.publish(scene, exterior, selection, eye);
+        }
+        self.published = Some((selection, eye));
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::{ModelMaterialContract, WowSurfaceMaterial};
     use super::*;
     use menilla_assets::source_wmo_portal::Frustum;
     use myth::prelude::{Mat4, Node};
+    use myth::resources::{AlphaMode, Geometry, Material, Mesh};
+
+    fn part(scene: &mut Scene, assets: &AssetServer, x: f32) -> OutdoorPart {
+        let center = Vec3::new(x, 0., 0.);
+        let source = Arc::new(RenderSubmesh::default());
+        let surface = WowSurfaceMaterial::from_contract(&ModelMaterialContract::from_mesh(
+            &source,
+            Default::default(),
+        ));
+        let material = assets.materials.add(Material::new_custom(surface));
+        let node = scene.add_mesh(Mesh::new(assets.geometries.add(Geometry::new()), material));
+        OutdoorPart {
+            node,
+            bound: Aabb::from_min_max(center - Vec3::splat(0.1), center + Vec3::splat(0.1)),
+            source,
+            material,
+            constant: ConstantPart {
+                visible: true,
+                alpha: 1.,
+                instance_rgb: None,
+            },
+        }
+    }
 
     #[test]
     fn selecting_a_region_preserves_the_doorway_test_for_each_source_part() {
         let mut scene = Scene::new();
-        let root = scene.add_node(Node::new());
-        let inside = scene.add_node(Node::new());
-        let outside = scene.add_node(Node::new());
-        let part = |x| {
-            let center = Vec3::new(x, 0., 0.);
-            Aabb::from_min_max(center - Vec3::splat(0.1), center + Vec3::splat(0.1))
-        };
-        let mut regions = OutdoorRegions::default();
         let assets = AssetServer::new();
-        let environment = PreparedEnvironment::new(Default::default()).unwrap();
+        let root = scene.add_node(Node::new());
+        let inside = part(&mut scene, &assets, -10.);
+        let outside = part(&mut scene, &assets, 10.);
+        let (a, b) = (inside.node, outside.node);
+        let mut regions = OutdoorRegions::default();
         let absolute = Affine3A::from_translation(Vec3::X * 10.);
         regions.insert(
             root,
             absolute,
-            vec![(inside, part(-10.)), (outside, part(10.))],
-            vec![],
+            Vec3::X * 10.,
+            10.,
+            ShadeSelector::Matte,
+            vec![inside, outside],
             &assets,
         );
         let gate = ExteriorGate::Windows(vec![Frustum::from_clip_from_world(&Mat4::IDENTITY)]);
-        regions.publish(&mut scene, &gate, 1, &environment, 0.);
-        assert!(scene.node(inside).unwrap().visible);
-        assert!(!scene.node(outside).unwrap().visible);
+        regions.publish(&mut scene, &gate, 1, Vec3::ZERO);
+        assert!(scene.node(a).unwrap().visible);
+        assert!(!scene.node(b).unwrap().visible);
         assert!(scene.node(root).unwrap().visible);
 
         let closed = ExteriorGate::Windows(Vec::new());
-        regions.publish(&mut scene, &closed, 2, &environment, 0.);
+        regions.publish(&mut scene, &closed, 2, Vec3::ZERO);
         let other = scene.add_node(Node::new());
-        let leaf = scene.add_node(Node::new());
+        let leaf = part(&mut scene, &assets, 0.);
+        let (node, handle) = (leaf.node, leaf.material);
         regions.insert(
             other,
             Affine3A::IDENTITY,
-            vec![(leaf, part(0.))],
-            vec![],
+            Vec3::ZERO,
+            1.,
+            ShadeSelector::Shaded,
+            vec![leaf],
             &assets,
         );
-        regions.publish(&mut scene, &closed, 2, &environment, 0.);
-        assert!(!scene.node(leaf).unwrap().visible);
+        regions.publish(&mut scene, &closed, 2, Vec3::ZERO);
+        assert!(!scene.node(node).unwrap().visible);
         regions.remove(root);
         assert!(!regions.contains(root));
         assert_eq!(regions.len(), 1);
-        regions.publish(&mut scene, &ExteriorGate::Open, 3, &environment, 1.);
-        assert_eq!(regions.pending_ground_ramps(), 0);
-        assert!(scene.node(leaf).unwrap().visible);
-        assert!(!scene.node(inside).unwrap().visible);
+
+        let open = ExteriorGate::Open;
+        let material = assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        assert_eq!(
+            surface.uniforms().sun_scale.x,
+            ShadeSelector::Shaded.value()
+        );
+        regions.publish(&mut scene, &open, 3, Vec3::X * 150.);
+        assert!(!scene.node(node).unwrap().visible);
+        assert_eq!(surface.uniforms().instance.w, 0.);
+        regions.publish(&mut scene, &open, 3, Vec3::X * 113.5);
+        assert!(scene.node(node).unwrap().visible);
+        assert_eq!(surface.uniforms().instance.w, 0.5);
+        assert_eq!(surface.settings().alpha_mode, AlphaMode::Blend);
+        assert!(surface.settings().depth_write);
+        regions.publish(&mut scene, &open, 3, Vec3::ZERO);
+        assert_eq!(surface.uniforms().instance.w, 1.);
+        assert!(surface.settings().depth_write);
+        assert!(!scene.node(a).unwrap().visible);
     }
 }
