@@ -4,8 +4,8 @@ use crate::interior::{RetainedWmoPart, RetainedWmoSource, WorldRooms};
 use menilla_assets::{
     source_light_gpu::SourceLightBindings,
     static_gx::{
-        bake_region, FrameRegion, GxView, Region, StaticGxPass, IDLE_FRAMES, MAX_DIRTY_FRAMES,
-        REBAKE_FRAMES,
+        bake_region, FrameRegion, GxView, Region, StaticGxFrame, StaticGxPass, IDLE_FRAMES,
+        MAX_DIRTY_FRAMES, REBAKE_FRAMES,
     },
 };
 use myth::{assets::AssetServer, prelude::*, renderer::OpaqueDrawReplacementCohort};
@@ -22,8 +22,27 @@ struct Cached {
     changed_at: u32,
     dirty_since: u32,
 }
+/// Source verdicts and their matching ordinary draws move to one renderer together.
+pub(crate) struct StaticWorldFrame {
+    regions: StaticGxFrame,
+    cohort: Option<OpaqueDrawReplacementCohort>,
+}
+
+impl StaticWorldFrame {
+    pub(crate) fn install(
+        frame: Option<Self>,
+        pass: &mut StaticGxPass,
+    ) -> Option<OpaqueDrawReplacementCohort> {
+        let Some(frame) = frame else {
+            pass.clear_frame();
+            return None;
+        };
+        pass.install_frame(frame.regions);
+        frame.cohort
+    }
+}
+
 pub(crate) struct StaticWorld {
-    pub pass: StaticGxPass,
     enabled: bool,
     roots: HashMap<NodeHandle, Cached>,
     frame: u32,
@@ -32,12 +51,10 @@ pub(crate) struct StaticWorld {
     candidates: usize,
     claimed: usize,
     last_error: Option<String>,
-    prewarm_scene: Option<u32>,
 }
 impl Default for StaticWorld {
     fn default() -> Self {
         Self {
-            pass: StaticGxPass::default(),
             enabled: std::env::var("WOW_STATIC_GX").as_deref() != Ok("0"),
             roots: HashMap::new(),
             frame: 0,
@@ -46,67 +63,30 @@ impl Default for StaticWorld {
             candidates: 0,
             claimed: 0,
             last_error: None,
-            prewarm_scene: None,
         }
     }
 }
 impl StaticWorld {
-    pub fn request_resident_prewarm(&mut self, region_budget: usize) {
-        if !self.pass.resident_prewarm_status().requested {
-            self.prewarm_scene = None;
-        }
-        self.pass.request_resident_prewarm(region_budget);
-    }
-    pub fn cancel_resident_prewarm(&mut self) {
-        self.pass.cancel_resident_prewarm();
-        self.prewarm_scene = None;
-    }
-    pub fn resident_prewarm_status(&self) -> menilla_assets::static_gx::ResidentPrewarmStatus {
-        self.pass.resident_prewarm_status()
-    }
     #[cfg(test)]
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
 
-    pub fn stats(&self) -> serde_json::Value {
+    pub fn stats(&self, gpu: serde_json::Value) -> serde_json::Value {
         serde_json::json!({"enabled":self.enabled,"scope":"rigid eligible WMO groups; M2/props/faders retain ordinary path",
             "resident_regions":self.roots.len(),"candidate_parts":self.candidates,"claimed_parts":self.claimed,
-            "last_error":self.last_error,"gpu":self.pass.stats()})
+            "last_error":self.last_error,"gpu":gpu})
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn capture_owned(
+    pub(crate) fn extract(
         &mut self,
         scene: &Scene,
         assets: &AssetServer,
         rooms: &WorldRooms,
         origin: Vec3,
-        lights: Arc<SourceLightBindings>,
-    ) -> (Option<menilla_assets::static_gx::StaticGxFrame>, Option<OpaqueDrawReplacementCohort>) {
-        let cohort = self.prepare(scene, assets, rooms, origin, lights);
-        (self.pass.take_frame(), cohort)
-    }
-
-    pub fn prepare(
-        &mut self,
-        scene: &Scene,
-        assets: &AssetServer,
-        rooms: &WorldRooms,
-        origin: Vec3,
-        lights: Arc<SourceLightBindings>,
-    ) -> Option<OpaqueDrawReplacementCohort> {
-        // Requests belong to one actual scene, independently of its camera/PVS.
-        // An old covered world cannot continue warming a replacement scene.
-        if self
-            .prewarm_scene
-            .is_some_and(|previous| previous != scene.id())
-        {
-            self.cancel_resident_prewarm();
-        } else if self.pass.resident_prewarm_status().requested {
-            self.prewarm_scene = Some(scene.id());
-        }
-        let prewarming = self.pass.resident_prewarm_status().requested;
+        lights: &Arc<SourceLightBindings>,
+        prewarming: bool,
+    ) -> Option<StaticWorldFrame> {
         self.frame = self.frame.wrapping_add(1);
         self.claimed = 0;
         self.candidates = 0;
@@ -122,7 +102,7 @@ impl StaticWorld {
             mip_bias: 0.,
         };
         let sources = if self.enabled {
-            rooms.retained_wmos(scene, assets, origin, &lights)
+            rooms.retained_wmos(scene, assets, origin, lights)
         } else {
             vec![]
         };
@@ -190,7 +170,7 @@ impl StaticWorld {
             };
             // A changed source cannot claim its old geometry/material identity.
             // Its ordinary leaf keeps rendering until an exact replacement exists.
-            let states = if cached.dirty {
+            let states = if cached.dirty || !parts.has_drawn_parts() {
                 vec![Default::default(); region.draws.len()]
             } else {
                 region
@@ -198,8 +178,7 @@ impl StaticWorld {
                     .iter()
                     .map(|draw| {
                         let p = &parts.shared()[draw.id as usize];
-                        let mut state = parts.state(draw.id as usize);
-                        state.drawn &= !cached.dirty;
+                        let state = parts.state(draw.id as usize);
                         if state.drawn {
                             identities.push(p.draw);
                         }
@@ -215,15 +194,16 @@ impl StaticWorld {
         }
         self.initial = false;
         self.claimed = identities.len();
-        if let Err(error) = self.pass.set_frame(view, regions, lights) {
-            self.last_error = Some(error.to_string());
-            return None;
-        }
-        if identities.is_empty() {
-            return None;
-        }
-        OpaqueDrawReplacementCohort::new(scene.id(), identities)
-            .map(OpaqueDrawReplacementCohort::with_depth_only_ownership)
-            .ok()
+        let regions = StaticGxFrame::new(view, regions, lights)
+            .inspect_err(|error| self.last_error = Some(error.to_string()))
+            .ok()?;
+        let cohort = if identities.is_empty() {
+            None
+        } else {
+            OpaqueDrawReplacementCohort::new(scene.id(), identities)
+                .map(OpaqueDrawReplacementCohort::with_depth_only_ownership)
+                .ok()
+        };
+        Some(StaticWorldFrame { regions, cohort })
     }
 }

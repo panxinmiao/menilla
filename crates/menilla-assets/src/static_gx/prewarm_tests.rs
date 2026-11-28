@@ -9,32 +9,33 @@ use myth::{
     resources::{image::Image, texture::Texture},
 };
 
+fn item(id: u64, texture: TextureHandle, cutout: bool, x: f32) -> Item {
+    Item {
+        id,
+        geometry: Arc::new(RenderSubmesh {
+            positions: vec![[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]],
+            normals: vec![[0., 0., 1.]; 3],
+            uvs: vec![[0., 0.], [1., 0.], [0., 1.]],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        }),
+        transform: PlacementTransform {
+            translation: DVec3::ZERO,
+            rotation: Quat::IDENTITY,
+            scale: Vec3::ONE,
+        },
+        texture: Some(texture),
+        shade: Shade::Matte,
+        wmo: None,
+        probe_slot: None,
+        selection: None,
+        cutout,
+        two_sided: true,
+    }
+}
+
 fn region(texture: TextureHandle, cutout: bool, x: f32) -> Arc<Region> {
-    Arc::new(
-        bake_region(&[Item {
-            id: 0,
-            geometry: Arc::new(RenderSubmesh {
-                positions: vec![[x, 0., 0.], [x + 1., 0., 0.], [x, 1., 0.]],
-                normals: vec![[0., 0., 1.]; 3],
-                uvs: vec![[0., 0.], [1., 0.], [0., 1.]],
-                indices: vec![0, 1, 2],
-                ..Default::default()
-            }),
-            transform: PlacementTransform {
-                translation: DVec3::ZERO,
-                rotation: Quat::IDENTITY,
-                scale: Vec3::ONE,
-            },
-            texture: Some(texture),
-            shade: Shade::Matte,
-            wmo: None,
-            probe_slot: None,
-            selection: None,
-            cutout,
-            two_sided: true,
-        }])
-        .unwrap(),
-    )
+    Arc::new(bake_region(&[item(0, texture, cutout, x)]).unwrap())
 }
 
 fn hidden(key: u64, region: &Arc<Region>) -> FrameRegion {
@@ -57,6 +58,62 @@ fn set(pass: &mut StaticGxPass, regions: Vec<FrameRegion>, lights: &SourceLightP
         lights.bindings(),
     )
     .unwrap();
+}
+
+#[test]
+fn static_frame_requires_only_drawn_textures_and_prewarms_hidden_members_once() {
+    let assets = AssetServer::new();
+    let texture = || {
+        assets
+            .textures
+            .add(Texture::new_2d(None, Default::default()))
+    };
+    let visible = texture();
+    let concealed = texture();
+    let mixed = Arc::new(
+        bake_region(&[
+            item(0, visible, false, 0.),
+            item(1, concealed, false, 2.),
+            item(2, visible, false, 4.),
+        ])
+        .unwrap(),
+    );
+    let mut input = hidden(1, &mixed);
+    for (draw, state) in mixed.draws.iter().zip(&mut input.states) {
+        state.drawn = draw.id != 1;
+    }
+    let outside = hidden(2, &region(concealed, true, 6.));
+    let mut pass = StaticGxPass::default();
+    let lights = SourceLightPublisher::new();
+    set(&mut pass, vec![input, outside], &lights);
+    let frame = pass.frame.as_ref().unwrap();
+    assert_eq!(frame.active_indices, [0]);
+    assert_eq!(frame.drawn_items, 2);
+    assert_eq!(
+        frame.texture_demands(true, &[]).collect::<Vec<_>>(),
+        [(visible, true)]
+    );
+    assert_eq!(
+        frame.texture_demands(true, &[0, 1]).collect::<Vec<_>>(),
+        [(visible, true), (concealed, false)],
+    );
+    assert_eq!(
+        frame.texture_demands(false, &[1]).collect::<Vec<_>>(),
+        [(concealed, false)]
+    );
+
+    let mut invalid_view = frame.view;
+    invalid_view.mip_bias = f32::NAN;
+    pass.request_resident_prewarm(1);
+    assert!(pass.prewarm_requested_for_scene(7));
+    pass.prewarm_submitted = true;
+    assert!(pass.set_frame(invalid_view, vec![], lights.bindings()).is_err());
+    assert!(pass.take_frame().is_none());
+    assert!(!pass.resident_prewarm_status().completed);
+    assert!(pass.prewarm_requested_for_scene(7));
+    assert!(!pass.prewarm_requested_for_scene(8));
+    pass.request_resident_prewarm(1);
+    assert!(pass.prewarm_requested_for_scene(8));
 }
 
 struct AbortAfterPrepare;

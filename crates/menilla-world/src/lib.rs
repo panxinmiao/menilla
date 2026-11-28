@@ -228,6 +228,7 @@ pub struct WorldView {
     stats: WorldStats,
     rooms: WorldRooms,
     static_world: static_world::StaticWorld,
+    static_gx_pass: menilla_assets::static_gx::StaticGxPass,
     effects: EffectsRuntime,
     atmosphere: Option<atmosphere::Atmosphere>,
     wall_seconds: f64,
@@ -491,6 +492,7 @@ impl WorldView {
             light_catalog,
             lights: SourceLightPublisher::new(),
             static_world: static_world::StaticWorld::default(),
+            static_gx_pass: Default::default(),
             wmo_fog: WmoCrossfade::default(),
             map_id,
             rooms: WorldRooms::new(),
@@ -977,7 +979,7 @@ impl WorldView {
     /// Explicit initial-cover preparation of already resident retained GX only.
     /// Ordinary playing/bench composition does not request this work.
     pub fn request_resident_gx_prewarm(&mut self, region_budget: usize) {
-        self.static_world.request_resident_prewarm(region_budget);
+        self.static_gx_pass.request_resident_prewarm(region_budget);
     }
 
     /// Initial native terrain may still be uploading behind the loading cover.
@@ -1009,12 +1011,16 @@ impl WorldView {
     }
 
     pub fn resident_gx_prewarm_status(&self) -> ResidentPrewarmStatus {
-        self.static_world.resident_prewarm_status()
+        self.static_gx_pass.resident_prewarm_status()
     }
     /// End the explicit request without evicting its normal resident GPU owners.
     /// Later streaming remains on its ordinary visibility-driven preparation.
     pub fn cancel_resident_gx_prewarm(&mut self) {
-        self.static_world.cancel_resident_prewarm();
+        self.static_gx_pass.cancel_resident_prewarm();
+    }
+
+    fn static_gx_stats(&self) -> Value {
+        self.static_world.stats(self.static_gx_pass.stats())
     }
 
     /// CPU preparation for the last successful compose, in diagnostic builds
@@ -1152,7 +1158,7 @@ impl WorldView {
             |t| json!({"minute":t.minute,"minute_f":t.minute_f,"day":t.day,"live":t.live}),
         );
         audit["placement_publication_profile"] = self.placement_profile();
-        audit["static_gx"] = self.static_world.stats();
+        audit["static_gx"] = self.static_gx_stats();
         audit["scene_work"] = scene.map_or(Value::Null, |s|json!({
             "nodes":s.nodes.len(),"skins":s.skins.len(),"skeletons":s.skeleton_pool.len(),
             "mixers":s.animation_mixers.len(),
@@ -2136,13 +2142,16 @@ impl WorldView {
                 self.render_preparation_phase_times[0] = started.elapsed();
             }
             let started = profiling.then(Instant::now);
-            let cohort = self.static_world.prepare(
+            let prewarming = self.static_gx_pass.prewarm_requested_for_scene(scene.id());
+            let frame = self.static_world.extract(
                 scene,
                 &engine.assets,
                 &self.rooms,
                 self.origin,
-                self.lights.bindings(),
+                &self.lights.bindings(),
+                prewarming,
             );
+            let cohort = static_world::StaticWorldFrame::install(frame, &mut self.static_gx_pass);
             if let Some(started) = started {
                 self.render_preparation_phase_times[1] = started.elapsed();
             }
@@ -2168,7 +2177,7 @@ impl WorldView {
         Some(PreparedWorldComposition {
             atmosphere,
             effects: &mut self.effects,
-            retained: &mut self.static_world.pass,
+            retained: &mut self.static_gx_pass,
             cohort,
             #[cfg(not(target_arch = "wasm32"))]
             terrain_uploads,

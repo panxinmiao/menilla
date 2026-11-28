@@ -891,7 +891,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     let source_frame = light.frame.snapshot();
     let source_probes = light.probes.snapshot();
     let clocks = [view.seconds, view.wall_seconds, view.scene_clock.get()];
-    let before = view.static_world.stats();
+    let before = view.static_gx_stats();
     let before_replacements = before["gpu"]["replacement_frames"].as_u64().unwrap();
 
     view.static_world.set_enabled(true);
@@ -914,22 +914,22 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
             .edit_node(leaf)
             .set_visible(false);
     }
-    view.static_world.pass.request_resident_prewarm(1);
+    view.request_resident_gx_prewarm(1);
     let prewarm_deadline = Instant::now() + Duration::from_secs(180);
     loop {
         render(&mut view, &mut engine);
         submitted(&engine);
-        let status = view.static_world.pass.resident_prewarm_status();
+        let status = view.resident_gx_prewarm_status();
         if status.completed {
             break;
         }
         assert!(
             Instant::now() < prewarm_deadline,
             "resident hidden GX prewarm did not complete: {status:?} {}",
-            view.static_world.stats()
+            view.static_gx_stats()
         );
     }
-    let warmed = view.static_world.stats();
+    let warmed = view.static_gx_stats();
     assert_eq!(
         warmed["gpu"]["replacement_frames"].as_u64().unwrap(),
         before_replacements,
@@ -939,7 +939,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         warmed["gpu"]["geometry_uploads"].as_u64().unwrap() > 0,
         "the installed resident WMO fixture must warm actual GPU geometry"
     );
-    view.static_world.pass.cancel_resident_prewarm();
+    view.cancel_resident_gx_prewarm();
     for &(leaf, visible) in &prewarm_leaves {
         engine
             .scene_manager
@@ -954,7 +954,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         // No world/engine simulation, source clocks or extra animation samples.
         let pixels = render(&mut view, &mut engine);
         submitted(&engine);
-        let stats = view.static_world.stats();
+        let stats = view.static_gx_stats();
         assert!(
             stats["last_error"].is_null(),
             "retained source preparation failed: {stats}"
@@ -973,6 +973,16 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         assert_eq!(
             ready["gpu"][counter], warmed["gpu"][counter],
             "first real visible GX frame must reuse its hidden prewarm: {counter}"
+        );
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut extractor = myth::renderer::OwnedViewExtractor::default();
+        let packet = view.capture_owned_composition(&mut engine, &mut extractor).unwrap();
+        assert_eq!(packet.scene_frame_id().scene_id(), engine.scene_manager.get_scene(scene_handle).unwrap().id());
+        assert_eq!(
+            view.static_gx_pass.stats(), ready["gpu"],
+            "publishing a worker frame must preserve the synchronous renderer's installed frame and GPU cache"
         );
     }
     let retained_control = render(&mut view, &mut engine);
@@ -1000,7 +1010,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     };
     // Hidden inputs must suppress a warm cache, then become claimable again
     // without new source/animation samples or changing original owners.
-    let active_before = view.static_world.stats()["gpu"]["replacement_frames"]
+    let active_before = view.static_gx_stats()["gpu"]["replacement_frames"]
         .as_u64()
         .unwrap();
     set_wmo_visibility(&mut engine, false);
@@ -1008,7 +1018,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     submitted(&engine);
     let active_hidden_control = render(&mut view, &mut engine);
     submitted(&engine);
-    let active_hidden_stats = view.static_world.stats();
+    let active_hidden_stats = view.static_gx_stats();
     assert_eq!(active_hidden_stats["claimed_parts"].as_u64().unwrap(), 0);
     assert_eq!(
         active_hidden_stats["gpu"]["replacement_frames"]
@@ -1021,7 +1031,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     submitted(&engine);
     let active_restored_control = render(&mut view, &mut engine);
     submitted(&engine);
-    let active_restored_stats = view.static_world.stats();
+    let active_restored_stats = view.static_gx_stats();
     assert!(
         active_restored_stats["gpu"]["replacement_frames"]
             .as_u64()
@@ -1058,7 +1068,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         "retained changed source probe seats/rows"
     );
 
-    let replacements = view.static_world.stats()["gpu"]["replacement_frames"]
+    let replacements = view.static_gx_stats()["gpu"]["replacement_frames"]
         .as_u64()
         .unwrap();
     view.static_world.set_enabled(false);
@@ -1079,7 +1089,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     let wmo_restored_control = render(&mut view, &mut engine);
     submitted(&engine);
     assert_eq!(
-        view.static_world.stats()["gpu"]["replacement_frames"]
+        view.static_gx_stats()["gpu"]["replacement_frames"]
             .as_u64()
             .unwrap(),
         replacements,
@@ -1265,7 +1275,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
         "the contributing WMO must have real texture images"
     );
     let ordinary_before_image = render_once(&mut view, &mut engine);
-    let before_image_warmup = view.static_world.stats()["gpu"]["replacement_frames"]
+    let before_image_warmup = view.static_gx_stats()["gpu"]["replacement_frames"]
         .as_u64()
         .unwrap();
     view.static_world.set_enabled(true);
@@ -1273,7 +1283,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     loop {
         let pixels = render(&mut view, &mut engine);
         submitted(&engine);
-        if view.static_world.stats()["gpu"]["replacement_frames"]
+        if view.static_gx_stats()["gpu"]["replacement_frames"]
             .as_u64()
             .unwrap()
             > before_image_warmup

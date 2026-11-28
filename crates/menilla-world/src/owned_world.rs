@@ -4,16 +4,17 @@ use super::{
     atmosphere::{AtmosphereEffectsFrame, AtmosphereRenderCache, GammaGround, wire_extracted_gx},
     profile_render_preparation,
     runtime::source_order::FrozenSourceOrder,
+    static_world::StaticWorldFrame,
 };
 use anyhow::{Context, Result, ensure};
 use menilla_assets::{
-    static_gx::{StaticGxFrame, StaticGxPass},
+    static_gx::StaticGxPass,
     world_text::WorldTextDraw,
 };
 use myth::{
     prelude::Engine,
     renderer::{
-        ExtractedView, OpaqueDrawReplacementCohort, OwnedViewExtractor, OwnedViewSnapshot,
+        ExtractedView, OwnedViewExtractor, OwnedViewSnapshot,
         Renderer, SnapshotSurfaceTarget, ViewInstance,
     },
     scene::SceneFrameId,
@@ -28,8 +29,7 @@ pub struct OwnedWorldComposition {
     view: OwnedViewSnapshot,
     order: FrozenSourceOrder,
     effects: AtmosphereEffectsFrame,
-    gx: Option<StaticGxFrame>,
-    cohort: Option<OpaqueDrawReplacementCohort>,
+    gx: Option<StaticWorldFrame>,
     source_times: Option<[Duration; 5]>,
 }
 
@@ -91,11 +91,9 @@ impl OwnedWorldComposition {
                 .expect("world transparency belongs to this publication")
         });
         let (composer, gamma) = cache.atmosphere.wire(composer, self.effects, world_labels);
-        if let Some(gx) = self.gx {
-            cache.gx.install_frame(gx);
-        }
+        let cohort = StaticWorldFrame::install(self.gx, &mut cache.gx);
         Ok((
-            wire_extracted_gx(composer, &mut cache.gx, self.cohort),
+            wire_extracted_gx(composer, &mut cache.gx, cohort),
             gamma,
         ))
     }
@@ -105,7 +103,7 @@ impl WorldView {
     /// Loading and resident prewarm finish on the synchronous window path
     /// before handing world frames to an independent renderer.
     pub fn can_capture_owned_composition(&self) -> bool {
-        let prewarm = self.static_world.resident_prewarm_status();
+        let prewarm = self.resident_gx_prewarm_status();
         self.atmosphere.is_some()
             && self.initial_load_progress().is_none()
             && !self.terrain_textures.is_pending()
@@ -134,12 +132,13 @@ impl WorldView {
             self.render_preparation_phase_times[0] = started.elapsed();
         }
         let started = profiling.then(Instant::now);
-        let (gx, cohort) = self.static_world.capture_owned(
+        let gx = self.static_world.extract(
             scene,
             &engine.assets,
             &self.rooms,
             self.origin,
-            self.lights.bindings(),
+            &self.lights.bindings(),
+            false,
         );
         if let Some(started) = started {
             self.render_preparation_phase_times[1] = started.elapsed();
@@ -195,7 +194,6 @@ impl WorldView {
             order,
             effects,
             gx,
-            cohort,
             source_times: capture_times.map(|(_, times)| times),
         })
     }

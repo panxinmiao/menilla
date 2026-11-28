@@ -67,20 +67,28 @@ impl StaticGxFrame {
         );
         let mut region_keys = HashSet::new();
         let mut active_indices = Vec::new();
+        let mut drawn_items = 0;
+        let mut drawn_textures = Vec::new();
+        let mut seen = HashSet::new();
         for (index, region) in regions.iter().enumerate() {
             ensure!(
                 region_keys.insert(region.key) && region.states.len() == region.region.draws.len(),
                 "retained region identity/state mismatch"
             );
-            let mut active = false;
-            ensure!(
-                region.states.iter().all(|state| {
-                    active |= state.drawn;
-                    state.probe_slot < 8192
-                }),
-                "retained source probe slot outside table"
-            );
-            if active {
+            let previous_count = drawn_items;
+            for (state, draw) in region.states.iter().zip(&region.region.draws) {
+                ensure!(
+                    state.probe_slot < 8192,
+                    "retained source probe slot outside table"
+                );
+                if state.drawn {
+                    drawn_items += 1;
+                    if let Some(handle) = draw.texture.filter(|handle| seen.insert(*handle)) {
+                        drawn_textures.push(handle);
+                    }
+                }
+            }
+            if drawn_items != previous_count {
                 active_indices.push(index);
             }
         }
@@ -89,6 +97,8 @@ impl StaticGxFrame {
                 view,
                 regions,
                 active_indices,
+                drawn_items,
+                drawn_textures,
                 frame_light: lights.frame.snapshot(),
                 probe_light: lights.probes.snapshot(),
             },
@@ -103,9 +113,41 @@ struct Frame {
     regions: Vec<FrameRegion>,
     // Inactive regions still retain residency.
     active_indices: Vec<usize>,
+    drawn_items: usize,
+    drawn_textures: Vec<TextureHandle>,
     frame_light: SharedBufferSnapshot,
     probe_light: SharedBufferSnapshot,
 }
+
+impl Frame {
+    /// Visible textures are required. Only explicit prewarm requests need the
+    /// remaining textures in their selected regions.
+    fn texture_demands<'a>(
+        &'a self,
+        drawing: bool,
+        warm_indices: &'a [usize],
+    ) -> impl Iterator<Item = (TextureHandle, bool)> + 'a {
+        let drawn = if drawing {
+            self.drawn_textures.as_slice()
+        } else {
+            &[]
+        };
+        let warm = warm_indices.iter().flat_map(move |&index| {
+            self.regions[index]
+                .region
+                .draws
+                .iter()
+                .filter_map(|draw| draw.texture)
+        });
+        let mut seen = HashSet::new();
+        drawn
+            .iter()
+            .map(|&handle| (handle, true))
+            .chain(warm.map(|handle| (handle, false)))
+            .filter(move |(handle, _)| warm_indices.is_empty() || seen.insert(*handle))
+    }
+}
+
 #[derive(Clone, Copy)]
 struct TextureImport {
     handle: TextureHandle,
@@ -147,6 +189,7 @@ pub struct StaticGxPass {
     geometry_uploads: u64,
     texture_copies: u64,
     prewarm_requested: bool,
+    prewarm_scene: Option<u32>,
     prewarm_budget: usize,
     prewarm_submitted: bool,
     prewarm_format: Option<wgpu::TextureFormat>,
@@ -156,6 +199,9 @@ pub struct StaticGxPass {
 }
 impl StaticGxPass {
     pub fn request_resident_prewarm(&mut self, region_budget: usize) {
+        if !self.prewarm_requested {
+            self.prewarm_scene = None;
+        }
         self.prewarm_requested = true;
         self.prewarm_budget = region_budget.max(1);
         self.prewarm_submitted = false;
@@ -172,6 +218,7 @@ impl StaticGxPass {
     /// End the explicit demand without retiring ordinary GPU owners.
     pub fn cancel_resident_prewarm(&mut self) {
         self.prewarm_requested = false;
+        self.prewarm_scene = None;
         self.prewarm_submitted = false;
         self.prewarm_pending_textures = 0;
         self.warm_indices.clear();
@@ -202,6 +249,14 @@ impl StaticGxPass {
         }
     }
 
+    /// Bind a loading request to its first scene and retire it on scene change.
+    pub fn prewarm_requested_for_scene(&mut self, scene: u32) -> bool {
+        if self.prewarm_requested && *self.prewarm_scene.get_or_insert(scene) != scene {
+            self.cancel_resident_prewarm();
+        }
+        self.prewarm_requested
+    }
+
     fn region_prewarmed(&self, input: &FrameRegion) -> bool {
         self.gpu
             .as_ref()
@@ -220,8 +275,22 @@ impl StaticGxPass {
         regions: Vec<FrameRegion>,
         lights: Arc<SourceLightBindings>,
     ) -> Result<()> {
-        self.install_frame(StaticGxFrame::new(view, regions, &lights)?);
-        Ok(())
+        match StaticGxFrame::new(view, regions, &lights) {
+            Ok(frame) => {
+                self.install_frame(frame);
+                Ok(())
+            }
+            Err(error) => {
+                self.clear_frame();
+                Err(error)
+            }
+        }
+    }
+
+    /// Discard the previous view when this scene cannot publish a current one.
+    pub fn clear_frame(&mut self) {
+        self.frame = None;
+        self.prewarm_submitted = false;
     }
 
     /// Move this publication to another renderer without copying the region states.
@@ -331,47 +400,31 @@ impl StaticGxPass {
                 .collect();
         }
         self.imports.clear();
-        let mut seen = HashSet::new();
-        for (index, draw_required) in frame
-            .active_indices
-            .iter()
-            .map(|&index| (index, true))
-            .filter(|_| cohort.is_some())
-            .chain(self.warm_indices.iter().map(|&index| (index, false)))
-        {
-            let region = &frame.regions[index];
-            for (draw, state) in region.region.draws.iter().zip(&region.states) {
-                if assets.is_none() && !state.drawn {
-                    continue;
-                }
-                if let Some(handle) = draw.texture.filter(|h| seen.insert(*h)) {
-                    let (read, sampler, warm_pending) = if let Some(assets) = assets {
-                        let read =
-                            graph.import_texture_asset("source static GX albedo", assets, handle);
-                        let sampler = read.and_then(|r| r.sampler_exact(assets));
-                        let warm_pending = (read.is_some() && sampler.is_none())
-                            || (read.is_none()
-                                && (assets.textures.is_loading(handle)
-                                    || assets.textures.get(handle).is_some_and(|texture| {
-                                        assets.images.is_loading(texture.image)
-                                    })));
-                        (read.filter(|_| sampler.is_some()), sampler, warm_pending)
-                    } else {
-                        graph
-                            .import_selected_texture_asset("source static GX albedo", handle)
-                            .map_or((None, None, false), |(read, sampler)| {
-                                (Some(read), Some(sampler), false)
-                            })
-                    };
-                    self.imports.push(TextureImport {
-                        handle,
-                        read,
-                        sampler,
-                        draw_required,
-                        warm_pending,
-                    });
-                }
-            }
+        for (handle, draw_required) in frame.texture_demands(cohort.is_some(), &self.warm_indices) {
+            let (read, sampler, warm_pending) = if let Some(assets) = assets {
+                let read = graph.import_texture_asset("source static GX albedo", assets, handle);
+                let sampler = read.and_then(|r| r.sampler_exact(assets));
+                let warm_pending = (read.is_some() && sampler.is_none())
+                    || (read.is_none()
+                        && (assets.textures.is_loading(handle)
+                            || assets.textures.get(handle).is_some_and(|texture| {
+                                assets.images.is_loading(texture.image)
+                            })));
+                (read.filter(|_| sampler.is_some()), sampler, warm_pending)
+            } else {
+                graph
+                    .import_selected_texture_asset("source static GX albedo", handle)
+                    .map_or((None, None, false), |(read, sampler)| {
+                        (Some(read), Some(sampler), false)
+                    })
+            };
+            self.imports.push(TextureImport {
+                handle,
+                read,
+                sampler,
+                draw_required,
+                warm_pending,
+            });
         }
         let (out_color, out_depth) = graph.add_pass("Source retained static GX", |builder| {
             if cohort.is_some() {
@@ -491,12 +544,7 @@ impl<'a> PassNode<'a> for Node<'a> {
             .iter()
             .map(|id| gpu.regions[id].runs.len())
             .sum();
-        self.items = frame
-            .active_indices
-            .iter()
-            .flat_map(|&index| &frame.regions[index].states)
-            .filter(|s| s.drawn)
-            .count();
+        self.items = frame.drawn_items;
     }
     fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
         if !self.target_supported

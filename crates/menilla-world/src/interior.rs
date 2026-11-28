@@ -209,7 +209,32 @@ fn interior_probe_law(law: AppliedLaw) -> bool {
     matches!(law, AppliedLaw::Bake(_))
 }
 #[derive(Clone)]
-pub struct ModelVisibilityGate(Arc<RwLock<Vec<PartGate>>>);
+pub struct ModelVisibilityGate(Arc<RwLock<PublishedPartGates>>);
+
+struct PublishedPartGates {
+    parts: Vec<PartGate>,
+    all_hidden: bool,
+}
+impl PublishedPartGates {
+    fn new(parts: Vec<PartGate>) -> Self {
+        let all_hidden = !parts.iter().any(|gate| gate.visible);
+        Self { parts, all_hidden }
+    }
+
+    fn edit(&mut self) -> &mut [PartGate] {
+        // Partial edits can make a leaf visible. Only a complete room
+        // publication can subsequently certify that the whole WMO is hidden.
+        self.all_hidden = false;
+        &mut self.parts
+    }
+}
+impl std::ops::Deref for PublishedPartGates {
+    type Target = [PartGate];
+
+    fn deref(&self) -> &Self::Target {
+        &self.parts
+    }
+}
 struct Part {
     batch: usize,
     node: NodeHandle,
@@ -242,7 +267,8 @@ pub(crate) struct RetainedWmoSource {
 /// every hidden Item/geometry Arc into another per-frame Vec.
 pub(crate) struct RetainedWmoParts {
     shared: Arc<[RetainedWmoPart]>,
-    states: Vec<menilla_assets::static_gx::ItemState>,
+    // A resident placement with no drawn leaves needs no per-leaf frame storage.
+    states: Option<Vec<menilla_assets::static_gx::ItemState>>,
 }
 impl RetainedWmoParts {
     pub fn len(&self) -> usize {
@@ -251,13 +277,19 @@ impl RetainedWmoParts {
     pub fn shared(&self) -> &Arc<[RetainedWmoPart]> {
         &self.shared
     }
+    pub fn has_drawn_parts(&self) -> bool {
+        self.states.is_some()
+    }
     pub fn state(&self, index: usize) -> menilla_assets::static_gx::ItemState {
-        self.states[index]
+        debug_assert!(index < self.shared.len());
+        self.states
+            .as_ref()
+            .map_or_else(Default::default, |states| states[index])
     }
     pub fn iter(&self) -> RetainedWmoPartIter<'_> {
         RetainedWmoPartIter {
-            parts: self.shared.iter(),
-            states: self.states.iter(),
+            parts: self,
+            index: 0,
         }
     }
 }
@@ -272,16 +304,16 @@ impl std::ops::Deref for RetainedWmoPartView<'_> {
     }
 }
 pub(crate) struct RetainedWmoPartIter<'a> {
-    parts: std::slice::Iter<'a, RetainedWmoPart>,
-    states: std::slice::Iter<'a, menilla_assets::static_gx::ItemState>,
+    parts: &'a RetainedWmoParts,
+    index: usize,
 }
 impl<'a> Iterator for RetainedWmoPartIter<'a> {
     type Item = RetainedWmoPartView<'a>;
     fn next(&mut self) -> Option<Self::Item> {
-        Some(RetainedWmoPartView {
-            source: self.parts.next()?,
-            state: *self.states.next()?,
-        })
+        let source = self.parts.shared.get(self.index)?;
+        let state = self.parts.state(self.index);
+        self.index += 1;
+        Some(RetainedWmoPartView { source, state })
     }
 }
 impl<'a> IntoIterator for &'a RetainedWmoParts {
@@ -1122,10 +1154,10 @@ impl WorldRooms {
         }
         let (constant_materials, parts) = model_parts(scene, assets, root, model, exact.as_ref());
         anyhow::ensure!(exact.as_ref().is_none_or(|exact|exact.batches().len()==parts.len()), "native room leaves missing");
-        let gate = ModelVisibilityGate(Arc::new(RwLock::new(vec![
+        let gate = ModelVisibilityGate(Arc::new(RwLock::new(PublishedPartGates::new(vec![
             PartGate::default();
             parts.len()
-        ])));
+        ]))));
         if !constant_materials {
             let handles = parts
                 .iter()
@@ -1251,7 +1283,7 @@ impl WorldRooms {
                     .unwrap_or_default()
             })
             .collect::<Vec<_>>();
-        *binding.gate.0.write() = gates;
+        *binding.gate.0.write() = PublishedPartGates::new(gates);
         let handles = parts
             .iter()
             .map(|p| (p.node, p.material, p.source.clone(), p.constant))
@@ -1719,9 +1751,17 @@ impl WorldRooms {
                 ));
             }
             let cache = saved.as_mut().unwrap();
-            let mut states = vec![ItemState::default(); cache.parts.len()];
+            let mut states = None;
             let mut rebuild = false;
-            for candidate in &cache.candidates {
+            // The cold build above still publishes the placement for prewarming.
+            // Fully hidden placements have no source draws in this frame, even
+            // if a leaf transform, geometry or material has since been edited.
+            let candidates = if gates.all_hidden {
+                &[]
+            } else {
+                cache.candidates.as_slice()
+            };
+            for candidate in candidates {
                 let index = candidate.source_index;
                 let Some(gate) = gates.get(index) else {
                     continue;
@@ -1769,6 +1809,8 @@ impl WorldRooms {
                     rebuild = true;
                     break;
                 }
+                let states =
+                    states.get_or_insert_with(|| vec![ItemState::default(); cache.parts.len()]);
                 states[item_index] = ItemState {
                     drawn: true,
                     interior_fog: gate.fog,
@@ -1783,7 +1825,7 @@ impl WorldRooms {
                 *cache = retained_wmo_build(
                     binding, &gates, transform, scene, assets, expected, origin, lights,
                 );
-                states = vec![ItemState::default(); cache.parts.len()];
+                states = None;
             }
             if !cache.parts.is_empty() {
                 result.push(RetainedWmoSource {
@@ -2246,11 +2288,8 @@ impl WorldRooms {
                         )
                         .visible();
                 let mut visible_parts = 0;
-                for (part, gate) in binding
-                    .parts
-                    .iter_mut()
-                    .zip(gates.as_deref_mut().unwrap().iter_mut())
-                {
+                let published = gates.as_deref_mut().unwrap();
+                for (part, gate) in binding.parts.iter_mut().zip(published.edit()) {
                     let single = part.group.map(|g| [g]);
                     let groups = binding
                         .groups
@@ -2324,6 +2363,7 @@ impl WorldRooms {
                         }
                     }
                 }
+                published.all_hidden = !any;
                 // Outdoors, another placement's portal changes cannot
                 // invalidate this part; windowed exterior still uses the view.
                 let key = visibility_key();
@@ -3621,7 +3661,7 @@ mod body_colour_tests {
                 body_tint: Some([128, 64, 255]),
                 ..Default::default()
             };
-            rooms.bindings[0].gate.0.write()[0] = live_gate;
+            rooms.bindings[0].gate.0.write().edit()[0] = live_gate;
             scene.update(&Input::default(), 0.);
             let publish_constant = |scene: &mut Scene, rooms: &mut WorldRooms, gate| {
                 let part = &mut rooms.bindings[0].parts[0];
@@ -3724,7 +3764,7 @@ mod body_colour_tests {
                 ..live_gate
             };
             admission.set_many([(node, false)]);
-            rooms.bindings[0].gate.0.write()[0] = hidden_gate;
+            rooms.bindings[0].gate.0.write().edit()[0] = hidden_gate;
             let hidden_alpha =
                 menilla_assets::source_auras::quantized_alpha(authored.unwrap_or(1.) * 0.2);
             let tinted_rgb = surface.instance().truncate();
@@ -3759,7 +3799,7 @@ mod body_colour_tests {
                     despawn_constant: constants.get(&node).copied(),
                     ..live_gate
                 };
-                rooms.bindings[0].gate.0.write()[0] = gate;
+                rooms.bindings[0].gate.0.write().edit()[0] = gate;
                 scene.update(&Input::default(), 0.);
                 if rigged {
                     let bone = scene

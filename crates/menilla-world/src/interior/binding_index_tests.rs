@@ -338,7 +338,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     fn light_wmo(rooms: &mut WorldRooms, assets: &AssetServer, root: NodeHandle,
         lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>) {
         let binding = rooms.binding_mut(root).unwrap();
-        for (part, gate) in binding.parts.iter().zip(binding.gate.0.write().iter_mut()) {
+        for (part, gate) in binding.parts.iter().zip(binding.gate.0.write().edit()) {
             let material = assets.materials.get(part.material).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap().clone()
                 .with_source_lighting(lights.clone());
