@@ -350,12 +350,6 @@ struct GeometryFrame {
     center: Vec3,
     radius: f32,
 }
-struct PropFrame {
-    recipe: Arc<source_world_lights::StaticPropLight>,
-    generation: u32,
-    world: Option<Affine3A>,
-    light_up: Option<[f32; 3]>,
-}
 struct CarrierPropLight {
     deck: NodeHandle,
     recipe: Arc<PropLight>,
@@ -388,10 +382,15 @@ struct ModelBinding {
     geometry_frame: Option<GeometryFrame>,
     gate: ModelVisibilityGate,
     placement: Option<PlacementId>,
-    groups: Option<Vec<u16>>,
+    groups: Option<Arc<[u16]>>,
     prop: Option<(PlacementId, usize)>,
     prop_light: Option<Arc<source_world_lights::StaticPropLight>>,
-    prop_frame: Option<PropFrame>,
+    prop_illumination: Option<PropIllumination>,
+    // An invalidated alias can still have a publisher holder until its next source-ordered turn.
+    release_prop_probe: bool,
+    // Install a new source group after the current point-light pass. Rebinding before
+    // publication can supersede this assignment or leave the explicit groups in place.
+    prop_groups_pending: bool,
     entity: bool,
     source_pose: bool,
     body_alpha: Option<f32>,
@@ -411,6 +410,36 @@ struct ModelBinding {
     static_probe_slot: Option<Option<u16>>,
     admission: Option<InstanceAdmission>,
     writer_memo: PartWriterMemo,
+}
+struct PropIllumination {
+    reference: Vec3,
+    light_up: [f32; 3],
+}
+
+impl ModelBinding {
+    fn resolve_prop_lighting(&mut self, recipe_changed: bool) {
+        let next = self.prop_light.as_ref().and_then(|prop| match &prop.light {
+            PropLight::Interior { ambient, diffuse, lights } => {
+                let reference = prop.reference_point(&self.resources.model.authored_bounds);
+                Some(PropIllumination {
+                    reference,
+                    light_up: interior_light_up(*ambient, *diffuse, reference, lights),
+                })
+            }
+            PropLight::Exterior => None,
+        });
+        // A failed allocation is retained for the same input. A true source change
+        // replaces its holder only when this binding reaches its normal publish slot.
+        let old_anchor = self.prop_illumination.as_ref().map(|light| light.reference);
+        let new_anchor = next.as_ref().map(|light| light.reference);
+        if self.static_probe_slot.is_some()
+            && (old_anchor != new_anchor || (recipe_changed && old_anchor.is_some()))
+        {
+            self.static_probe_slot = None;
+            self.release_prop_probe = true;
+        }
+        self.prop_illumination = next;
+    }
 }
 struct TerrainBinding {
     nodes: Vec<TerrainPart>,
@@ -1052,13 +1081,17 @@ impl WorldRooms {
         true
     }
     pub fn sample(&mut self, query: CameraQuery) -> Result<CameraVerdict> {
+        self.update_camera(query).cloned()
+    }
+
+    /// Publish one owned verdict for all consumers of this world update.
+    pub(crate) fn update_camera(&mut self, query: CameraQuery) -> Result<&CameraVerdict> {
         if self.prepared.is_none() {
             self.rebuild()?;
         }
         let frame = self.prepared.as_mut().unwrap().sample(query)?;
         self.query = Some(query);
-        self.frame = Some(frame.clone());
-        Ok(frame)
+        Ok(self.frame.insert(frame))
     }
     /// Absolute render coordinates; exact terrain plus WMO walking faces, never camera-only faces.
     pub fn ground_callback(&self) -> impl Fn(Vec3) -> Option<f32> + Send + Sync + 'static {
@@ -1141,13 +1174,13 @@ impl WorldRooms {
                 binding.placement = placement;
             }
             if let Some(groups) = groups {
-                binding.groups = Some(groups.to_vec());
+                binding.groups = Some(Arc::from(groups));
             }
-            binding.prop_frame = None;
-            binding.writer_memo.invalidate();
             if changed {
+                binding.prop_groups_pending = binding.prop_light.is_some();
                 *binding.resources.retained.get_mut() = None;
             }
+            binding.writer_memo.invalidate();
             self.refresh_retained_wmo_index(root);
             return Ok(0);
         }
@@ -1216,10 +1249,12 @@ impl WorldRooms {
             geometry_frame: None,
             gate,
             placement,
-            groups: groups.map(<[u16]>::to_vec),
+            groups: groups.map(Arc::from),
             prop: None,
             prop_light: None,
-            prop_frame: None,
+            prop_illumination: None,
+            release_prop_probe: false,
+            prop_groups_pending: false,
             entity: false,
             source_pose: false,
             body_alpha: None,
@@ -1291,6 +1326,7 @@ impl WorldRooms {
         binding.exact_parts = exact.as_ref().map(ModelInstanceParts::scene_id);
         binding.pick_owner = None;
         binding.resources.model = model.clone();
+        binding.resolve_prop_lighting(false);
         binding.has_authored_bounds = model.authored_bounds.is_some();
         binding.has_lit_emitters = model.particle_emitters.iter().any(|p| p.lit);
         binding.local_bound = Aabb::from_min_max(model.bounds_min, model.bounds_max);
@@ -1603,8 +1639,11 @@ impl WorldRooms {
         let prop_light = self.prop_lights.get(&(placement, source_index)).cloned();
         if let Some(binding) = self.binding_mut(root) {
             binding.prop = Some((placement, source_index));
+            let recipe_changed = binding.prop_light.as_ref().zip(prop_light.as_ref())
+                .is_some_and(|(old, new)| !Arc::ptr_eq(old, new));
             binding.prop_light = prop_light;
-            binding.prop_frame = None;
+            binding.prop_groups_pending = binding.prop_light.is_some();
+            binding.resolve_prop_lighting(recipe_changed);
             binding.writer_memo.invalidate();
         }
         self.refresh_retained_wmo_index(root);
@@ -1983,11 +2022,11 @@ impl WorldRooms {
                 let room =
                     binding
                         .placement
-                        .zip(binding.groups.as_deref())
+                        .zip(binding.groups.as_ref())
                         .map(
                             |(instance, groups)| menilla_assets::source_wmo_portal::WmoGroupVis {
                                 instance,
-                                groups: Arc::from(groups),
+                                groups: Arc::clone(groups),
                             },
                         );
                 placed.extend(source_world_lights::placed_m2_lights(
@@ -1995,6 +2034,12 @@ impl WorldRooms {
                     &transform,
                     room.as_ref(),
                 ));
+            }
+            if binding.prop_groups_pending {
+                let prop = binding.prop_light.as_ref().expect("bound MODD group source");
+                binding.placement = Some(prop.placement);
+                binding.groups = Some(Arc::clone(&prop.groups));
+                binding.prop_groups_pending = false;
             }
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 1);
@@ -2119,56 +2164,29 @@ impl WorldRooms {
             }
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 3);
-            if let Some(prop) = binding.prop_light.as_ref() {
-                #[cfg(feature = "scene-profile")]
-                if classification_phase.is_some() {
-                    profile.classification_props += 1;
-                }
-                if binding.prop_frame.as_ref().is_none_or(|cached| {
-                    cached.generation != self.generation || !Arc::ptr_eq(&cached.recipe, prop)
-                }) {
-                    binding.groups = Some(prop.groups.to_vec());
-                    binding.placement = Some(prop.placement);
-                    refresh_retained_wmo_index(&mut self.retained_wmo_indices, binding_index, binding);
-                    binding.prop_frame = Some(PropFrame {
-                        recipe: prop.clone(),
-                        generation: self.generation,
-                        world: None,
-                        light_up: None,
-                    });
-                    binding.writer_memo.invalidate();
-                }
-                if let PropLight::Interior {
-                    ambient,
-                    diffuse,
-                    lights: lobes,
-                } = &prop.light
-                {
-                    // Source spawn folds from its immutable placed SRT, before
-                    // any GlobalTransform propagation. Never freeze a dirty
-                    // newly instantiated scene cache into the one-time probe.
-                    let cached = binding.prop_frame.as_mut().unwrap();
-                    if cached.world != Some(absolute) {
-                        let at = prop.reference_point(&binding.resources.model.authored_bounds);
-                        cached.light_up = Some(interior_light_up(*ambient, *diffuse, at, lobes));
-                        cached.world = Some(absolute);
-                    }
-                    committed = cached.light_up;
-                    slot = *binding.static_probe_slot.get_or_insert_with(|| {
-                        let at = prop.reference_point(&binding.resources.model.authored_bounds);
-                        lights.replace_static_probe(
-                            &binding.probe_key,
-                            menilla_assets::source_prop_light::fold_interior_probe(
-                                *ambient, *diffuse, at, lobes,
-                            ),
-                        )
-                    });
-                    applied = Some(if let Some(s) = slot {
-                        AppliedLaw::Bake(s)
-                    } else {
-                        AppliedLaw::Exterior
-                    });
-                }
+            #[cfg(feature = "scene-profile")]
+            if classification_phase.is_some() && binding.prop_light.is_some() {
+                profile.classification_props += 1;
+            }
+            if let Some(illumination) = &binding.prop_illumination {
+                committed = Some(illumination.light_up);
+                slot = *binding.static_probe_slot.get_or_insert_with(|| {
+                    let prop = binding.prop_light.as_ref()?;
+                    let PropLight::Interior { ambient, diffuse, lights: lobes } = &prop.light else {
+                        return None;
+                    };
+                    binding.release_prop_probe = false;
+                    lights.replace_static_probe(
+                        &binding.probe_key,
+                        menilla_assets::source_prop_light::fold_interior_probe(
+                            *ambient, *diffuse, illumination.reference, lobes,
+                        ),
+                    )
+                });
+                applied = Some(slot.map_or(AppliedLaw::Exterior, AppliedLaw::Bake));
+            } else if binding.release_prop_probe {
+                lights.remove_probe(&binding.probe_key);
+                binding.release_prop_probe = false;
             }
             if let Some(prop) = &mut binding.resources.carrier_prop {
                 match prop.recipe.as_ref() {

@@ -1196,7 +1196,7 @@ impl WorldView {
             },
         };
         let phase = Instant::now();
-        let verdict = self.rooms.sample(query)?;
+        let verdict = self.rooms.update_camera(query)?;
         self.update_phase_times[0] = phase.elapsed();
         let phase = Instant::now();
         let camera_wow = query.eye_wow;
@@ -1230,7 +1230,7 @@ impl WorldView {
         self.update_phase_times[1] = phase.elapsed();
         #[cfg(not(target_arch = "wasm32"))]
         let precipitation_simulated =
-            self.publish_lighting_with_precipitation(engine, absolute, &verdict, dt, &light)?;
+            self.publish_lighting_with_precipitation(engine, absolute, dt, &light)?;
         #[cfg(target_arch = "wasm32")]
         let precipitation_simulated = {
             self.publish_models_and_lights(engine, dt, &light)?;
@@ -1254,7 +1254,7 @@ impl WorldView {
                 self.rooms
                     .prepared()
                     .context("unprepared source environment")?,
-                &verdict,
+                self.rooms.verdict().context("source camera unavailable")?,
                 &self.light_catalog,
                 self.map_id,
                 time,
@@ -1282,11 +1282,11 @@ impl WorldView {
         &mut self,
         engine: &mut Engine,
         absolute_eye: Vec3,
-        verdict: &menilla_assets::source_wmo_portal::CameraVerdict,
         dt: f32,
         light: &ResolvedModelLighting,
     ) -> Result<bool> {
         let work = if self.client_mode && self.client_external_clock {
+            let verdict = self.rooms.verdict().context("source camera unavailable")?;
             self.rooms.ground_query().and_then(|ground| {
                 self.atmosphere
                     .as_mut()?

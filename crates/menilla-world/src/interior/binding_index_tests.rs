@@ -157,12 +157,13 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
             }],
         },
     });
+    rooms.prop_lights.insert((prop.placement, prop.doodad_index), prop.clone());
     for root in [roots[2], replacement] {
         // Match the placed source SRT without propagating scene globals yet,
         // as an async MODD does before this frame's Engine.update.
         scene.edit_node(root).set_position(100.,200.,300.)
             .set_rotation(Quat::from_rotation_y(0.3)).set_scale(2.);
-        rooms.binding_mut(root).unwrap().prop_light = Some(prop.clone());
+        rooms.bind_doodad(root, prop.placement, prop.doodad_index);
     }
     let query = CameraQuery {
         eye_wow: menilla_assets::myth_to_wow(Vec3::new(0., 2., 10.)),
@@ -230,6 +231,51 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert_eq!(stable.probe_generation, first.probe_generation);
     assert!(!stable.probe_buffer_published);
     assert_eq!(rooms.publication_snapshot(&scene, &assets), snapshot);
+    let mut redressed = model.clone();
+    redressed.authored_bounds = Some(benilla_formats::M2Bounds {
+        sphere_radius: 1.,
+        bbox_min: [49.; 3],
+        bbox_max: [51.; 3],
+        vert_max_from_origin: 0.,
+        ring_footprint: 0.,
+        pivot_z: None,
+        stand_box_z: 0.,
+        swim_pivot_drop: 0.,
+    });
+    rooms.redress_model(&mut scene, &assets, roots[2], &redressed).unwrap();
+    let report = publish(&mut rooms, &mut scene, &mut lights);
+    assert_eq!(report.live_probe_slots, 2);
+    let new_slot = rooms.binding(roots[2]).unwrap().static_probe_slot.flatten().unwrap();
+    assert_ne!(new_slot, slot, "the neighbouring MOLR lobe leaves the new anchor");
+    let probe = prop.probe(&source_world_lights::StaticM2LightInput {
+        bounds: redressed.authored_bounds,
+        lights: Vec::new(),
+    }).unwrap();
+    let expected_bytes = probe.into_iter().flat_map(|v| v.to_array())
+        .flat_map(f32::to_le_bytes).collect::<Vec<_>>();
+    let published = lights.bindings().probes.snapshot();
+    let start = usize::from(new_slot) * expected_bytes.len();
+    assert_eq!(&published.bytes()[start..start + expected_bytes.len()], expected_bytes.as_slice());
+    let PropLight::Interior { ambient, diffuse, lights: lobes } = &prop.light else {
+        unreachable!()
+    };
+    let reference = prop.reference_point(&redressed.authored_bounds);
+    assert_eq!(
+        rooms.effect_policy(roots[2]).unwrap().committed_light,
+        Some(interior_light_up(*ambient, *diffuse, reference, lobes)),
+    );
+    // Returning to the original source reuses the other holder's shared slot.
+    rooms.redress_model(&mut scene, &assets, roots[2], &model).unwrap();
+    assert_eq!(publish(&mut rooms, &mut scene, &mut lights).live_probe_slots, 1);
+    rooms.bind_model(&mut scene, &assets, roots[2], &model, Some(PlacementId(17)), Some(&[3])).unwrap();
+    rooms.bind_doodad(roots[2], prop.placement, prop.doodad_index);
+    rooms.bind_doodad(roots[2], prop.placement, usize::MAX);
+    assert_eq!(publish(&mut rooms, &mut scene, &mut lights).live_probe_slots, 1);
+    let unlit = rooms.binding(roots[2]).unwrap();
+    assert_eq!(unlit.placement, Some(PlacementId(17)));
+    assert_eq!(unlit.groups.as_deref(), Some([3u16].as_slice()));
+    assert_eq!(lights.probe_slot(&unlit.probe_key), None);
+    assert_eq!(rooms.effect_policy(roots[2]).unwrap().committed_light, None);
     let entity_light = rooms.entity_light(roots[1]).expect("published entity light");
     rooms
         .redress_model(&mut scene, &assets, roots[1], &model)
@@ -260,7 +306,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
         .bind_model(&mut scene, &assets, fresh, &model, None, None)
         .unwrap();
     assert_eq!(rooms.binding(fresh).unwrap().static_probe_slot, None);
-    rooms.binding_mut(fresh).unwrap().prop_light = Some(prop.clone());
+    rooms.bind_doodad(fresh, prop.placement, prop.doodad_index);
     assert_eq!(
         publish(&mut rooms, &mut scene, &mut lights).live_probe_slots,
         1
@@ -282,8 +328,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     rooms
         .bind_model(&mut scene, &assets, refused, &model, None, None)
         .unwrap();
-    rooms.binding_mut(refused).unwrap().prop_light =
-        Some(Arc::new(source_world_lights::StaticPropLight {
+    rooms.prop_lights.insert((prop.placement, 5), Arc::new(source_world_lights::StaticPropLight {
             placement: prop.placement,
             doodad_index: 5,
             model_path: prop.model_path.clone(),
@@ -297,6 +342,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
                 lights: vec![],
             },
         }));
+    rooms.bind_doodad(refused, prop.placement, 5);
     publish(&mut rooms, &mut scene, &mut lights);
     assert_eq!(
         rooms.binding(refused).unwrap().static_probe_slot,
@@ -486,7 +532,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     lamp_rooms.redress_model(&mut scene, &assets, lamp, &lamp_model).unwrap();
     assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin), regrouped);
 
-    lamp_rooms.binding_mut(lamp).unwrap().prop_light = Some(Arc::new(
+    lamp_rooms.prop_lights.insert((PlacementId(9), 0), Arc::new(
         source_world_lights::StaticPropLight {
             placement: PlacementId(9), doodad_index: 0, model_path: lamp_model.path.clone(),
             world: menilla_assets::environment_data::SourceTransform {
@@ -494,10 +540,19 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
             },
             groups: Arc::from([0]), room: None, light: PropLight::Exterior,
         }));
+    // Neither bind can advance the point light's room before this publication.
+    lamp_rooms.bind_doodad(lamp, PlacementId(9), 0);
+    lamp_rooms.bind_doodad(lamp, PlacementId(9), 0);
     let old_room = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
     assert_eq!(old_room[20 * 4], 2., "late prop metadata retains this pass's already-captured room");
     let new_room = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
     assert_eq!(new_room[20 * 4], 1., "the next pass must capture the prop's new room");
+    lamp_rooms.bind_model(&mut scene, &assets, lamp, &lamp_model,
+        Some(PlacementId(8)), Some(&[1])).unwrap();
+    assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin), old_room,
+        "explicit registration first supplies the light's room");
+    assert_eq!(publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin), new_room,
+        "the bound MODD restores its authored group on the next light pass");
     scene.remove_node(lamp);
     let removed = publish_lamp(&mut lamp_rooms, &mut scene, &mut lamp_publisher, origin);
     assert_eq!(lamp_rooms.point_lights().len(), 1, "a missing root cannot leak its retained light");

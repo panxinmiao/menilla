@@ -96,8 +96,13 @@ impl SourceLightPublisher {
     /// occurs twice in overlapping selected/default sets. Equal values share a
     /// source refcounted slot; they do not share lifetime identity.
     pub fn replace_static_probe(&mut self, key: &str, probe: Probe) -> Option<u16> {
-        let new = self.probes.alloc(probe).map(PropProbeSlot);
-        self.replace_holder(key, new, false)
+        let new = self.probes.alloc(probe).or_else(|| {
+            // At capacity, dropping the outgoing reference can free the seat we need.
+            let previous = self.holders.get_mut(key)?.slot.take()?;
+            self.probes.release(previous.0);
+            self.probes.alloc(probe)
+        });
+        self.replace_holder(key, new.map(PropProbeSlot), false)
     }
 
     /// Moving units own a distinct mutable slot. Never convert a shared prop's
@@ -227,5 +232,54 @@ impl SourceLightPublisher {
             probe_buffer_published: changed,
             source_dirty_span: self.extracted.dirty_span(),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_prop_light::MAX_PROP_PROBES;
+    use glam::Vec4;
+
+    #[test]
+    fn full_static_probe_table_reuses_only_an_exclusive_outgoing_slot() {
+        let mut lights = SourceLightPublisher::new();
+        let unique = lights
+            .replace_static_probe("unique", [Vec4::ZERO; 7])
+            .unwrap();
+        let shared_probe = [Vec4::ONE; 7];
+        let shared = lights
+            .replace_static_probe("shared-a", shared_probe)
+            .unwrap();
+        assert_eq!(
+            lights.replace_static_probe("shared-b", shared_probe),
+            Some(shared)
+        );
+        lights.with_probes(|table| {
+            for _ in 2..MAX_PROP_PROBES {
+                table.alloc_owned([Vec4::ZERO; 7]).unwrap();
+            }
+        });
+
+        let replacement = [Vec4::splat(2.0); 7];
+        assert_eq!(lights.replace_static_probe("new", replacement), None);
+        assert_eq!(
+            lights.replace_static_probe("unique", replacement),
+            Some(unique)
+        );
+        assert_eq!(
+            lights.replace_static_probe("new", replacement),
+            Some(unique)
+        );
+        assert_eq!(
+            lights.replace_static_probe("shared-a", [Vec4::splat(3.0); 7]),
+            None
+        );
+        assert_eq!(lights.probe_slot("shared-a"), None);
+        assert_eq!(lights.probe_slot("shared-b"), Some(shared));
+        assert_eq!(
+            lights.with_probes(|table| table.occupancy().0),
+            MAX_PROP_PROBES
+        );
     }
 }
