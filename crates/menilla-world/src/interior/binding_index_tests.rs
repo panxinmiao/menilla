@@ -77,13 +77,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     let stale_parts: BTreeSet<_> = rooms.binding(roots[0]).unwrap()
         .parts.iter().map(|part| part.node).collect();
     scene.remove_node(roots[0]);
-    retain_bindings(
-        &mut rooms.bindings,
-        &mut rooms.binding_indices,
-        &mut rooms.constant_visibility,
-        &mut rooms.retained_wmo_indices,
-        &scene,
-    );
+    rooms.retain_bindings(&scene);
     rooms.set_actor_body_visual(roots[2], Some(0.7), None);
     rooms.bind_doodad(roots[2], PlacementId(9), 4);
     assert_eq!(rooms.binding(roots[1]).unwrap().body_alpha, Some(0.4));
@@ -433,8 +427,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     rooms.raw.wmo_placements.push(placement.clone());
     assert_eq!(retained(&rooms, &scene), wmo_roots, "source unload/republication remains live");
     scene.remove_node(wmo_roots[0]);
-    retain_bindings(&mut rooms.bindings, &mut rooms.binding_indices, &mut rooms.constant_visibility,
-        &mut rooms.retained_wmo_indices, &scene);
+    rooms.retain_bindings(&scene);
     assert_eq!(retained(&rooms, &scene), [wmo_roots[1]], "compaction must retain the actual later WMO");
     let old_slot = wmo_roots[0].to_bits() & u64::from(u32::MAX);
     let fresh = (0..8).map(|_|scene.create_node())

@@ -42,12 +42,14 @@ mod audio;
 mod native_cells;
 mod outdoor_regions;
 mod rigid_placement;
+mod wmo_prop_regions;
 mod constant_visibility;
 mod visibility_reuse;
 use constant_visibility::ConstantVisibilityMemo;
 #[cfg(test)]
 use visibility_reuse::PartVisibilityKey;
 use visibility_reuse::{PartWriterMemo, SceneVisibilityMemo};
+use wmo_prop_regions::{WmoPropRegions, WmoPropView};
 
 /// Opt-in measurements of the existing publication walk; no decisions change.
 #[derive(Clone, Copy, Debug, Default)]
@@ -550,6 +552,7 @@ pub struct WorldRooms {
     prepared_prop_light_entries: usize,
     bindings: Vec<ModelBinding>,
     binding_indices: BTreeMap<NodeHandle, usize>,
+    wmo_prop_regions: WmoPropRegions,
     // Cold membership only, in the original binding order. Admission stays live.
     retained_wmo_indices: Vec<(NodeHandle, usize)>,
     native_cells: Vec<native_cells::NativeCell>,
@@ -695,6 +698,8 @@ impl WorldRooms {
     }
     fn binding_mut(&mut self, root: NodeHandle) -> Option<&mut ModelBinding> {
         let index = *self.binding_indices.get(&root)?;
+        // An explicit rebind, source-pose claim or actor mutation ends static map ownership.
+        self.wmo_prop_regions.demote(index);
         self.bindings
             .get_mut(index)
             .filter(|binding| binding.root == root)
@@ -1025,6 +1030,7 @@ impl WorldRooms {
         self.raw.adt_liquids.retain(|c| c.source_path != source);
     }
     pub fn remove_placement(&mut self, id: PlacementId) {
+        self.wmo_prop_regions.remove_placement(id);
         self.own_source();
         self.raw.wmo_placements.retain(|p| p.id != id);
         self.forgotten.insert(id);
@@ -1271,6 +1277,7 @@ impl WorldRooms {
             writer_memo: PartWriterMemo::default(),
         });
         self.binding_indices.insert(root, index);
+        self.wmo_prop_regions.register(index, root);
         self.refresh_retained_wmo_index(root);
         Ok(count)
     }
@@ -1301,6 +1308,7 @@ impl WorldRooms {
             .binding_indices
             .get(&root)
             .context("redress room owner missing")?;
+        self.wmo_prop_regions.demote(index);
         let binding = self
             .bindings
             .get_mut(index)
@@ -1397,11 +1405,12 @@ impl WorldRooms {
         nodes: &std::collections::BTreeSet<NodeHandle>,
         constant_alphas: &BTreeMap<NodeHandle, f32>,
     ) {
-        for binding in &mut self.bindings {
+        for (index, binding) in self.bindings.iter_mut().enumerate() {
             let root_model = binding.root == root;
             if !root_model && !binding.parts.iter().any(|part| nodes.contains(&part.node)) {
                 continue;
             }
+            self.wmo_prop_regions.demote(index);
             if root_model {
                 // ModelAlpha belongs to the source object root. A held/child
                 // model gets its own per-part ramp, not a second parent factor.
@@ -1449,6 +1458,7 @@ impl WorldRooms {
             }
         }
         for (index, (root_ordinal, last)) in touched {
+            self.wmo_prop_regions.demote(index);
             let binding = &mut self.bindings[index];
             // ModelAlpha changes only on this binding's own root match, even
             // when a later attachment/part match replaces its node ramp set.
@@ -1905,7 +1915,9 @@ impl WorldRooms {
         self.binding(root).and_then(|b| b.resources.light.output())
     }
     pub fn stats(&self) -> serde_json::Value {
+        let (wmo_props, wmo_regions) = self.wmo_prop_regions.counts();
         serde_json::json!({"placements":self.source().wmo_placements.len(),"source_models":self.source().wmo_models.len(),
+            "wmo_grouped_props":wmo_props,"wmo_prop_regions":wmo_regions,
             "terrain_chunks":self.source().terrain.len(),"model_bindings":self.bindings.len(),
             "outdoor_region_roots":self.outdoor_regions.len(),
             "terrain_nodes":self.terrain.iter().map(|t|t.nodes.len()).sum::<usize>(),
@@ -1922,6 +1934,15 @@ impl WorldRooms {
     }
     pub(crate) fn effect_policy(&self, root: NodeHandle) -> Option<EffectPolicy> {
         self.binding(root).map(|binding| binding.policy)
+    }
+    #[cfg(test)]
+    pub(crate) fn wmo_prop_schedule_counts(&self) -> (usize, usize, usize, usize) {
+        let (members, groups) = self.wmo_prop_regions.counts();
+        (self.wmo_prop_regions.visited(), self.bindings.len(), members, groups)
+    }
+    #[cfg(test)]
+    pub(crate) fn is_grouped_wmo_prop(&self, root: NodeHandle) -> bool {
+        self.binding_indices.get(&root).is_some_and(|index| self.wmo_prop_regions.contains(*index))
     }
     pub fn publish_models(
         &mut self,
@@ -1972,8 +1993,28 @@ impl WorldRooms {
         let mut placed = Vec::new();
         let source = self.shared_raw.as_deref().unwrap_or(&self.raw);
         let mut lost_root = false;
-        self.constant_visibility.begin_pass(scene);
-        for (binding_index, binding) in self.bindings.iter_mut().enumerate() {
+        let missed_changes = self.constant_visibility.begin_pass(scene, |root, removed| {
+            if let Some(&index) = self.binding_indices.get(&root) {
+                if removed {
+                    self.wmo_prop_regions.demote(index);
+                } else {
+                    self.wmo_prop_regions.recheck(index);
+                }
+            }
+        });
+        if missed_changes {
+            self.wmo_prop_regions.resync();
+        }
+        // A second camera or a shadow view may need geometry outside the main view.
+        // With jitter only the shader's planar distance wall is shared by all samples.
+        // Benilla's static GX pick also uses the published visible sets. Physics
+        // retains its independent collision geometry for sleeping furniture.
+        let prop_view = scene.main_camera_bundle()
+            .filter(|_| scene.cameras.len() == 1 && !scene.lights.iter().any(|(_, light)| light.cast_shadows))
+            .map(|(_, camera)| WmoPropView::new(query, light.farclip, !camera.is_taa_enabled()));
+        let mut unsettled = Vec::new();
+        for &(binding_index, hidden_region) in self.wmo_prop_regions.schedule(prop_view.as_ref()) {
+            let binding = &mut self.bindings[binding_index];
             let mut phase = profiling.then(Instant::now);
             if counting {
                 profile.bindings += 1;
@@ -2070,7 +2111,7 @@ impl WorldRooms {
             let mut slot = None;
             let mut placed_shade = None;
             let mut own_fog = false;
-            let mut entity_visible = true;
+            let mut entity_visible = !hidden_region;
             #[cfg(feature = "scene-profile")]
             if classification_phase.is_some() {
                 profile.classification_no_authored_bounds +=
@@ -2282,7 +2323,7 @@ impl WorldRooms {
                 self.visibility_scene
                     .part_key(self.generation, placement, &frame.windows)
             };
-            let reuse_writer = reuse_enabled
+            let reuse_writer = !hidden_region && reuse_enabled
                 && binding.writer_memo.can_reuse(
                     visibility_epoch,
                     !geometry_changed,
@@ -2402,7 +2443,7 @@ impl WorldRooms {
                 // Outdoors, another placement's portal changes cannot
                 // invalidate this part; windowed exterior still uses the view.
                 let key = visibility_key();
-                if reuse_enabled && key.can_remember(scene_reused) && !geometry_changed {
+                if !hidden_region && reuse_enabled && key.can_remember(scene_reused) && !geometry_changed {
                     binding.writer_memo.remember(visibility_epoch, key, common, any, visible_parts);
                 } else {
                     binding.writer_memo.invalidate();
@@ -2482,22 +2523,18 @@ impl WorldRooms {
             };
             binding.policy.alpha *= binding.body_alpha.unwrap_or(1.);
             binding.policy.alpha *= binding.despawn_alpha.unwrap_or(1.);
+            if hidden_region
+                && (!binding.ground.ramps_settled()
+                    || binding.parts.iter().any(|part| part.last_published.is_none()))
+            {
+                unsettled.push(binding_index);
+            }
             if let Some(t) = phase {
                 profile.times[3] += t.elapsed();
             }
         }
         let phase = profiling.then(Instant::now);
-        // Every root was checked above and this loop only edits leaf visibility.
-        // Compaction has no other work: light owners were released at root loss.
-        if lost_root {
-            retain_bindings(
-                &mut self.bindings,
-                &mut self.binding_indices,
-                &mut self.constant_visibility,
-                &mut self.retained_wmo_indices,
-                scene,
-            );
-        }
+        self.wmo_prop_regions.finish(unsettled);
         self.terrain.retain_mut(|t| {
             t.nodes.retain(|part| scene.node(part.node).is_some());
             !t.nodes.is_empty()
@@ -2509,6 +2546,10 @@ impl WorldRooms {
             .chain(&placed)
             .map(|p| p.resolve(visibility))
             .collect();
+        // Removal of a map placement wakes its sleeping bindings for release.
+        if lost_root {
+            self.retain_bindings(scene);
+        }
         if let Some(t) = phase {
             profile.times[4] += t.elapsed();
         }
@@ -2516,31 +2557,23 @@ impl WorldRooms {
         self.publication_profile = counting.then_some(profile);
         Ok(())
     }
-}
-
-/// Compact the source-ordered Vec only on actual root loss, then rebuild the
-/// side lookup against its new positions. No light/gate state is reconstructed.
-fn retain_bindings(
-    bindings: &mut Vec<ModelBinding>,
-    indices: &mut BTreeMap<NodeHandle, usize>,
-    constant_visibility: &mut ConstantVisibilityMemo,
-    retained_wmo_indices: &mut Vec<(NodeHandle, usize)>,
-    scene: &Scene,
-) {
-    let before = bindings.len();
-    bindings.retain(|binding| scene.node(binding.root).is_some());
-    if bindings.len() != before {
-        indices.clear();
-        indices.extend(
-            bindings
+    /// Compact all source-ordered binding indices together on actual root loss.
+    fn retain_bindings(&mut self, scene: &Scene) {
+        let before = self.bindings.len();
+        self.bindings.retain(|binding| scene.node(binding.root).is_some());
+        if self.bindings.len() == before { return; }
+        self.binding_indices.clear();
+        self.binding_indices.extend(
+            self.bindings
                 .iter()
                 .enumerate()
                 .map(|(index, binding)| (binding.root, index)),
         );
-        constant_visibility.compact(indices);
+        self.constant_visibility.compact(&self.binding_indices);
+        self.wmo_prop_regions.compact(&self.binding_indices);
         // Stable retain preserves the relative order of every surviving index.
-        retained_wmo_indices.retain_mut(|(root, index)| {
-            let Some(&new_index) = indices.get(root) else {
+        self.retained_wmo_indices.retain_mut(|(root, index)| {
+            let Some(&new_index) = self.binding_indices.get(root) else {
                 return false;
             };
             *index = new_index;

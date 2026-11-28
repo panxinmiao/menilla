@@ -1853,6 +1853,9 @@ impl WorldView {
         )?;
         self.rooms
             .bind_wmo_doodad(child, placement_id, doodad_index);
+        self.rooms.group_static_wmo_doodad(
+            scene, &engine.assets, child, self.origin, &self.lights.bindings(),
+        );
         build.colliders.push((child, doodad.model.clone()));
         build.model_keys.push(key);
         self.placement_elapsed("modd_finish", phase);

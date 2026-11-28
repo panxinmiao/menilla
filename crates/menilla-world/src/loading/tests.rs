@@ -2191,6 +2191,103 @@ fn installed_static_m2_prop_eligibility_census() {
 
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
+fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
+    use menilla_assets::surface_material::WowSurfaceMaterial;
+
+    fn face(view: &mut WorldView, engine: &mut Engine, eye: [f32; 3], target: [f32; 3]) {
+        let direction = (wow_to_myth(target) - wow_to_myth(eye)).normalize();
+        let rotation = Quat::from_mat4(&Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Y).inverse());
+        view.set_client_camera(engine, eye, rotation).unwrap();
+        engine.update(0.);
+        // Exercise the world's actual camera/PVS, model and light publication at fixed residency.
+        // Give existing ground-shade ramps time to settle before checking the next steady frame.
+        view.publish_light(engine, 2.).unwrap();
+    }
+
+    fn leaves(scene: &Scene, root: NodeHandle) -> Vec<NodeHandle> {
+        let mut stack = vec![root];
+        let mut out = Vec::new();
+        while let Some(node) = stack.pop() {
+            stack.extend_from_slice(scene.node(node).unwrap().children());
+            if scene.mesh(node).is_some() {
+                out.push(node);
+            }
+        }
+        out
+    }
+
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(160, 100, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    view.set_client_farclip(350.).unwrap();
+    view.set_client_follow_camera_lens(&mut engine, 1.6, 0.1, true).unwrap();
+    // Two chairs in Stormwind's authored group 292 lie at 105.2 yards elevation.
+    let northshire = [-8949.95, -132.49, 92.09];
+    let hall = [-8785.7, 427.8, 107.0];
+    let chair = [-8782.5, 430.4, 105.8];
+    face(&mut view, &mut engine, northshire, hall);
+    // Cross the normal world/engine frame boundary before reading the steady work list.
+    view.update(&mut engine, 1. / 60.).unwrap();
+    engine.update(1. / 60.);
+    view.update(&mut engine, 1. / 60.).unwrap();
+    let (visited, total, grouped, groups) = view.rooms.wmo_prop_schedule_counts();
+    assert!(groups > 0 && grouped > groups && visited < total && total - visited <= grouped,
+        "Northshire must omit sleeping members from the actual work list: {visited}/{total}, {grouped} in {groups} groups");
+    // Restrict witnesses to the authored Stormwind MODF and to roots owned by this optimization.
+    let city = &view.placements[&(true, 10047)];
+    let hidden: Vec<_> = city.colliders.iter().map(|(root, _)| *root)
+        .filter(|&root| view.rooms.is_grouped_wmo_prop(root)
+            && !view.rooms.effect_policy(root).unwrap().visible)
+        .collect();
+    assert!(!hidden.is_empty(), "the loaded city must contain hidden grouped MODDs");
+
+    face(&mut view, &mut engine, hall, chair);
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let (root, leaf, slot) = hidden.into_iter().find_map(|root| {
+        if !view.rooms.effect_policy(root)?.visible { return None; }
+        let slot = view.lights.probe_slot(&format!("menilla-model-{root:?}"))?;
+        let leaf = leaves(scene, root).into_iter().find(|&node| {
+            let mesh = scene.mesh(node).unwrap();
+            if !mesh.visible || !scene.node(node).unwrap().visible { return false; }
+            let Some(material) = engine.assets.materials.get(mesh.material) else { return false };
+            let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else { return false };
+            let flags = surface.model_flags();
+            ((flags.z > 0.5 && flags.x <= 0.5) || surface.sun_scale().x >= 1.5)
+                && ((surface.source_tag() >> 6) & 0x1fff) == u32::from(slot)
+        })?;
+        Some((root, leaf, slot))
+    }).expect("the first frame in Stormwind must wake a real grouped prop with a visible probe-lit mesh");
+    view.rooms.assert_probe_owners(scene, &engine.assets, &view.lights);
+    let probe_row = |view: &WorldView| {
+        let table = view.lights.bindings().probes.snapshot();
+        let start = usize::from(slot) * 7 * 16;
+        table.bytes()[start..start + 7 * 16].to_vec()
+    };
+    let probe = probe_row(&view);
+    let holder = format!("menilla-model-{root:?}");
+
+    face(&mut view, &mut engine, northshire, hall);
+    view.publish_light(&mut engine, 0.).unwrap();
+    assert_eq!(view.rooms.wmo_prop_schedule_counts(), (visited, total, grouped, groups));
+    assert!(!view.rooms.effect_policy(root).unwrap().visible);
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    assert!(!scene.node(leaf).unwrap().visible || !scene.mesh(leaf).unwrap().visible);
+    assert_eq!(view.lights.probe_slot(&holder), Some(slot));
+    assert_eq!(probe_row(&view), probe);
+
+    face(&mut view, &mut engine, hall, chair);
+    assert!(view.rooms.effect_policy(root).unwrap().visible);
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    assert!(scene.node(leaf).unwrap().visible && scene.mesh(leaf).unwrap().visible);
+    assert_eq!(view.lights.probe_slot(&holder), Some(slot));
+    assert_eq!(probe_row(&view), probe);
+    view.rooms.assert_probe_owners(scene, &engine.assets, &view.lights);
+    eprintln!("Northshire steady visits {visited}/{total}; {grouped} grouped MODDs in {groups} regions; Stormwind witness {root:?}, probe {slot}");
+    view.unload(&mut engine);
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
 fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     use crate::runtime::source_doodads::doodad_fade_alpha;
     use crate::runtime::source_picking::{PickRay, PickState, PublishedStaticModel};

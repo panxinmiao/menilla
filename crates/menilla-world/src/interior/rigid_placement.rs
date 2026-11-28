@@ -16,6 +16,46 @@ pub(super) struct OutdoorGxMaterialStamp {
 }
 
 impl WorldRooms {
+    /// Only called for a MODD owned by a fixed map WMO, after its ordinary
+    /// model, referrer groups and placed lighting recipe have been installed.
+    pub(crate) fn group_static_wmo_doodad(
+        &mut self,
+        scene: &Scene,
+        assets: &AssetServer,
+        root: NodeHandle,
+        origin: Vec3,
+        lights: &Arc<SourceLightBindings>,
+    ) {
+        let Some(&index) = self.binding_indices.get(&root) else {
+            return;
+        };
+        let binding = &self.bindings[index];
+        let Some(prop) = &binding.prop_light else {
+            return;
+        };
+        let model = &binding.resources.model;
+        let Some(path) = benilla_formats::m2_file_name(&model.path) else {
+            return;
+        };
+        if prop.groups.is_empty()
+            || self.m2.get(&path.to_ascii_lowercase())
+                .is_none_or(|input| !input.lights.is_empty())
+            || binding.exact_parts != Some(scene.id())
+            || binding.early_assets.is_none()
+            || !model.source_static_cell_eligible()
+            || !model.native_cell_source_is_current(assets)
+            || binding.parts.len() != model.drawable_batches
+            || scene.animation_mixers.get(root).is_some()
+        {
+            return;
+        }
+        let Some(bound) = static_wmo_doodad_bounds(binding, scene, assets, origin, lights) else {
+            return;
+        };
+        self.wmo_prop_regions
+            .adopt(index, root, prop.placement, Arc::clone(&prop.groups), bound);
+    }
+
     /// Adopt a complete ADT placement only while its ordinary runtime leaves
     /// still match the rigid source publication. A declined model continues
     /// into the ordinary room binding with its instance untouched.
@@ -122,6 +162,62 @@ impl WorldRooms {
         }
         Some(leaves)
     }
+}
+
+/// The room box must enclose the actual draw, including any protrusion past
+/// the authored MOGI bounds. Read local TRS because a streamed child can land
+/// before the scene has propagated its first world transform.
+fn static_wmo_doodad_bounds(
+    binding: &ModelBinding,
+    scene: &Scene,
+    assets: &AssetServer,
+    origin: Vec3,
+    lights: &Arc<SourceLightBindings>,
+) -> Option<Aabb> {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for part in &binding.parts {
+        let mesh = scene.mesh(part.node)?;
+        if part.constant.is_none()
+            || part.source.billboard.is_some()
+            || part.source.welded_billboard
+            || mesh.geometry != part.geometry
+            || mesh.material != part.material
+            || mesh.morph_generation() != 0
+            || scene.skins.get(part.node).is_some()
+        {
+            return None;
+        }
+        // This surface runs the same source eye-depth discard in its color
+        // and depth shaders, with the actual world's farclip uniform.
+        let material = assets.materials.get(mesh.material)?;
+        let surface = material.as_custom::<WowSurfaceMaterial>()?;
+        let uniforms = surface.uniforms();
+        if uniforms.source_enabled != 1
+            || uniforms.model_flags.x != 0.
+            || uniforms.sun_scale.y != 0.
+            || (uniforms.modes.x as u16 & menilla_assets::model_material::SKY_DEPTH) != 0
+            || !Arc::ptr_eq(surface.source_lighting_bindings()?, lights)
+        {
+            return None;
+        }
+        let geometry = part.geometry_bound?;
+        if !geometry.is_finite() || geometry.min.cmpgt(geometry.max).any() {
+            return None;
+        }
+        let world = crate::runtime::source_visibility::live_world(scene, part.node)?;
+        let bound = geometry.transform(&world);
+        if !bound.is_finite() {
+            return None;
+        }
+        min = min.min(bound.min + origin);
+        max = max.max(bound.max + origin);
+    }
+    // Include the rounding error of the rebased and unrebased transforms when
+    // a box lies on a frustum or far plane.
+    let pad = (min.abs().max(max.abs()).max(origin.abs()) + Vec3::ONE) * (8. * f32::EPSILON);
+    let bound = Aabb::from_min_max(min - pad, max + pad);
+    (bound.center.is_finite() && bound.half_extents.is_finite()).then_some(bound)
 }
 
 /// Select immutable inputs once per region membership change. Eligibility for

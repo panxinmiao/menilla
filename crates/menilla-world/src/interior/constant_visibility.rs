@@ -111,14 +111,25 @@ impl ConstantVisibilityMemo {
             .map(|&index| (self.bindings[index].root, index))
     }
 
-    pub(super) fn begin_pass(&mut self, scene: &Scene) {
+    /// Report removed roots and edits that can expose a sleeping owner's leaf.
+    /// A missed frontier requires the caller to check sleeping groups once.
+    pub(super) fn begin_pass(&mut self, scene: &Scene, mut changed: impl FnMut(NodeHandle, bool)) -> bool {
+        let mut full = false;
         if let Some(previous) = self.cursor {
             let changes = scene.node_visibility_changes_since(previous);
             if changes.full_scan_needed {
                 self.dirty.fill(true);
+                full = true;
             } else {
                 for node in changes.changed_nodes() {
                     self.invalidate_leaf(node);
+                    let live = scene.node(node);
+                    if live.is_none() { changed(node, true); }
+                    if live.is_none_or(|node| node.visible) {
+                        for (root, _) in self.binding_owners(node) {
+                            changed(root, live.is_none());
+                        }
+                    }
                 }
             }
             self.cursor = Some(changes.cursor);
@@ -128,6 +139,7 @@ impl ConstantVisibilityMemo {
         }
         // Keep this pass-start frontier. Publications below may touch leaves
         // again; advancing at pass end would silently consume those writes.
+        full
     }
 
     pub(super) fn invalidate_leaf(&mut self, node: NodeHandle) {
