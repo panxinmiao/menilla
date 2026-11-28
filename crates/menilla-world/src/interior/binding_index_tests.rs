@@ -691,6 +691,26 @@ fn constant_leaf_consumers_follow_overlaps_redress_compaction_and_failed_materia
     for _ in 0..3 {
         publish_equal(&mut cached, &mut full);
     }
+    // A logical owner still controls the visibility of a node with an editor-installed mesh.
+    // A later, already current physical owner must observe its hide during this same pass.
+    for fixture in [&mut cached, &mut full] {
+        let leaf = fixture.leaf(fixture.inner);
+        let mesh = fixture.scene.mesh(leaf).unwrap().clone();
+        fixture.rooms.binding_mut(fixture.outer).unwrap().parts[0].logical =
+            Some(Box::new(native_cells::LogicalCellPart { mesh, parent: fixture.outer }));
+        fixture.rooms.bind_model(&mut fixture.scene, &fixture.assets, fixture.outer,
+                                 &fixture.model, Some(PlacementId(7)), Some(&[0])).unwrap();
+    }
+    publish_equal(&mut cached, &mut full);
+    for fixture in [&mut cached, &mut full] {
+        assert!(fixture.scene.node(fixture.leaf(fixture.inner)).unwrap().visible);
+        fixture.rooms.binding_mut(fixture.outer).unwrap().parts[0].logical = None;
+        fixture.rooms.bind_model(&mut fixture.scene, &fixture.assets, fixture.outer,
+                                 &fixture.model, Some(PlacementId(7)), Some(&[1])).unwrap();
+    }
+    for _ in 0..3 {
+        publish_equal(&mut cached, &mut full);
+    }
     for fixture in [&mut cached, &mut full] {
         assert_eq!(fixture.leaf(fixture.outer), fixture.leaf(fixture.inner));
         fixture.rooms.bind_model(&mut fixture.scene, &fixture.assets, fixture.outer,

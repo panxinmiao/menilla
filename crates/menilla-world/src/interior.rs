@@ -2221,6 +2221,7 @@ impl WorldRooms {
                     if part.logical.is_some() {
                         let visible = part.constant.as_ref().is_some_and(|c|c.visible && c.alpha>0.) && gate.visible;
                         if scene.node(part.node).is_some_and(|node|node.visible!=visible) {
+                            self.constant_visibility.invalidate_leaf(part.node);
                             scene.edit_node(part.node).set_visible(visible);
                         }
                         part.last_published=Some(*gate);
