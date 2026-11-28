@@ -1,7 +1,7 @@
 //! Fixtures use the world's live WMO admissions without changing its compositor.
 use crate::{
     WorldView,
-    interior::{RetainedWmoPart, RetainedWmoSource},
+    interior::{RetainedDrawPart, RetainedWmoSource},
 };
 use anyhow::{Context, Result};
 use menilla_assets::{
@@ -25,7 +25,7 @@ pub struct GxBakeCache {
 
 struct CachedRegion {
     key: u64,
-    source: Arc<[RetainedWmoPart]>,
+    source: Arc<[RetainedDrawPart]>,
     bake: Arc<Region>,
 }
 

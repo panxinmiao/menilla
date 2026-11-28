@@ -38,7 +38,7 @@ pub struct GxView {
 pub struct FrameRegion {
     pub key: u64,
     pub region: Arc<Region>,
-    /// Exact source verdicts, in region.draws order, including hidden items.
+    /// Verdicts in region.draws order, or empty when the entire region is hidden.
     pub states: Vec<ItemState>,
 }
 
@@ -72,7 +72,9 @@ impl StaticGxFrame {
         let mut seen = HashSet::new();
         for (index, region) in regions.iter().enumerate() {
             ensure!(
-                region_keys.insert(region.key) && region.states.len() == region.region.draws.len(),
+                region_keys.insert(region.key)
+                    && (region.states.is_empty()
+                        || region.states.len() == region.region.draws.len()),
                 "retained region identity/state mismatch"
             );
             let previous_count = drawn_items;
@@ -184,6 +186,7 @@ pub struct StaticGxPass {
     frames_submitted: u64,
     replacement_frames: u64,
     fallback_frames: u64,
+    last_fallback: Option<&'static str>,
     last_runs: usize,
     last_items: usize,
     geometry_uploads: u64,
@@ -407,9 +410,10 @@ impl StaticGxPass {
                 let warm_pending = (read.is_some() && sampler.is_none())
                     || (read.is_none()
                         && (assets.textures.is_loading(handle)
-                            || assets.textures.get(handle).is_some_and(|texture| {
-                                assets.images.is_loading(texture.image)
-                            })));
+                            || assets
+                                .textures
+                                .get(handle)
+                                .is_some_and(|texture| assets.images.is_loading(texture.image))));
                 (read.filter(|_| sampler.is_some()), sampler, warm_pending)
             } else {
                 graph
@@ -481,6 +485,7 @@ impl StaticGxPass {
             "items":self.frame.as_ref().map_or(0,|f|f.regions.iter().map(|r|r.region.draws.len()).sum::<usize>()),
             "last_replaced_items":self.last_items,"last_draw_runs":self.last_runs,
             "frames_submitted":self.frames_submitted,"replacement_frames":self.replacement_frames,"fallback_frames":self.fallback_frames,
+            "last_fallback":self.last_fallback,
             "geometry_uploads":self.geometry_uploads,"texture_layer_copies":self.texture_copies,
             "prewarm_requested":self.prewarm_requested,"prewarm_completed":self.resident_prewarm_status().completed,
             "prewarm_pending_regions":self.resident_prewarm_status().pending_regions,
@@ -668,10 +673,18 @@ impl<'a> PassNode<'a> for Node<'a> {
         }
         self.pass.frames_submitted += 1;
         if self.replacement_encoded.load(Ordering::Relaxed) {
+            self.pass.last_fallback = None;
             self.pass.replacement_frames += 1;
             self.pass.last_items = self.items;
             self.pass.last_runs = self.runs;
         } else if self.cohort.is_some() {
+            self.pass.last_fallback = Some(if !self.ready {
+                "region textures or sampler unavailable"
+            } else if self.runs == 0 {
+                "no visible draw ranges"
+            } else {
+                "ordinary opaque or depth ownership unavailable"
+            });
             self.pass.fallback_frames += 1;
             self.pass.last_items = 0;
             self.pass.last_runs = 0;
@@ -1073,18 +1086,18 @@ impl Gpu {
             .filter_map(|draw| draw.texture)
             .collect();
         self.warm_pending_textures = warm_textures.intersection(&unavailable_textures).count();
-        for index in frame
+        let drawn = frame
             .active_indices
             .iter()
             .copied()
             .filter(|_| draw_enabled)
-            .chain(
-                warm_indices
-                    .iter()
-                    .copied()
-                    .filter(|index| !draw_enabled || !frame.active_indices.contains(index)),
-            )
-        {
+            .map(|index| (index, true));
+        let warm_only = warm_indices
+            .iter()
+            .copied()
+            .filter(|index| !draw_enabled || frame.active_indices.binary_search(index).is_err())
+            .map(|index| (index, false));
+        for (index, drawing) in drawn.chain(warm_only) {
             let input = &frame.regions[index];
             if self
                 .regions
@@ -1095,12 +1108,12 @@ impl Gpu {
                     .insert(input.key, GpuRegion::new(ctx.device, input.region.clone()));
             }
             let region = self.regions.get_mut(&input.key).unwrap();
-            if draw_enabled && frame.active_indices.contains(&index) {
+            if drawing {
                 self.current_regions.push(input.key);
             } else {
                 self.prepared_region_keys.push(input.key);
             }
-            let warming = warm_indices.contains(&index);
+            let warming = warm_indices.binary_search(&index).is_ok();
             if warming
                 && input
                     .region
@@ -1130,7 +1143,9 @@ impl Gpu {
             }
             region.pending_records.clear();
             region.runs.clear();
-            for (draw, state) in input.region.draws.iter().zip(&input.states) {
+            for (index, draw) in input.region.draws.iter().enumerate() {
+                // An explicitly prewarmed region may have no visible source leaves.
+                let state = input.states.get(index).copied().unwrap_or_default();
                 let slot = match draw.texture {
                     Some(handle) => texture_slots.get(&handle).copied(),
                     None => Some((white, 0)),

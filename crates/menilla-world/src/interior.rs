@@ -251,30 +251,29 @@ struct Part {
     native_material: Option<native_cells::NativeMaterialLease>,
 }
 
-/// Actual WMO group leaves and the already-published source verdict. Their
-/// nodes, materials and pick/light owners remain on the ordinary scene path.
+/// One physical source leaf and the opaque draw its region may replace.
 #[derive(Clone)]
-pub(crate) struct RetainedWmoPart {
+pub(crate) struct RetainedDrawPart {
     pub node: NodeHandle,
     pub item: menilla_assets::static_gx::Item,
     pub draw: myth::renderer::OpaqueDrawIdentity,
 }
 pub(crate) struct RetainedWmoSource {
     pub root: NodeHandle,
-    pub parts: RetainedWmoParts,
+    pub parts: RetainedRegionParts,
 }
 /// Borrowed frame views preserve the source inspection API without cloning
 /// every hidden Item/geometry Arc into another per-frame Vec.
-pub(crate) struct RetainedWmoParts {
-    shared: Arc<[RetainedWmoPart]>,
+pub(crate) struct RetainedRegionParts {
+    shared: Arc<[RetainedDrawPart]>,
     // A resident placement with no drawn leaves needs no per-leaf frame storage.
     states: Option<Vec<menilla_assets::static_gx::ItemState>>,
 }
-impl RetainedWmoParts {
+impl RetainedRegionParts {
     pub fn len(&self) -> usize {
         self.shared.len()
     }
-    pub fn shared(&self) -> &Arc<[RetainedWmoPart]> {
+    pub fn shared(&self) -> &Arc<[RetainedDrawPart]> {
         &self.shared
     }
     pub fn has_drawn_parts(&self) -> bool {
@@ -286,39 +285,39 @@ impl RetainedWmoParts {
             .as_ref()
             .map_or_else(Default::default, |states| states[index])
     }
-    pub fn iter(&self) -> RetainedWmoPartIter<'_> {
-        RetainedWmoPartIter {
+    pub fn iter(&self) -> RetainedDrawPartIter<'_> {
+        RetainedDrawPartIter {
             parts: self,
             index: 0,
         }
     }
 }
-pub(crate) struct RetainedWmoPartView<'a> {
-    source: &'a RetainedWmoPart,
+pub(crate) struct RetainedDrawPartView<'a> {
+    source: &'a RetainedDrawPart,
     pub state: menilla_assets::static_gx::ItemState,
 }
-impl std::ops::Deref for RetainedWmoPartView<'_> {
-    type Target = RetainedWmoPart;
+impl std::ops::Deref for RetainedDrawPartView<'_> {
+    type Target = RetainedDrawPart;
     fn deref(&self) -> &Self::Target {
         self.source
     }
 }
-pub(crate) struct RetainedWmoPartIter<'a> {
-    parts: &'a RetainedWmoParts,
+pub(crate) struct RetainedDrawPartIter<'a> {
+    parts: &'a RetainedRegionParts,
     index: usize,
 }
-impl<'a> Iterator for RetainedWmoPartIter<'a> {
-    type Item = RetainedWmoPartView<'a>;
+impl<'a> Iterator for RetainedDrawPartIter<'a> {
+    type Item = RetainedDrawPartView<'a>;
     fn next(&mut self) -> Option<Self::Item> {
         let source = self.parts.shared.get(self.index)?;
         let state = self.parts.state(self.index);
         self.index += 1;
-        Some(RetainedWmoPartView { source, state })
+        Some(RetainedDrawPartView { source, state })
     }
 }
-impl<'a> IntoIterator for &'a RetainedWmoParts {
-    type Item = RetainedWmoPartView<'a>;
-    type IntoIter = RetainedWmoPartIter<'a>;
+impl<'a> IntoIterator for &'a RetainedRegionParts {
+    type Item = RetainedDrawPartView<'a>;
+    type IntoIter = RetainedDrawPartIter<'a>;
     fn into_iter(self) -> Self::IntoIter {
         self.iter()
     }
@@ -330,7 +329,7 @@ struct RetainedWmoCandidate {
 struct RetainedWmoCache {
     transform: menilla_assets::static_gx::PlacementTransform,
     candidates: Vec<RetainedWmoCandidate>,
-    parts: Arc<[RetainedWmoPart]>,
+    parts: Arc<[RetainedDrawPart]>,
     source_to_item: Vec<Option<usize>>,
 }
 struct RetainedWmoLive {
@@ -1673,11 +1672,7 @@ impl WorldRooms {
         &self.point_lights
     }
 
-    /// This first retained lane admits only rigid authored WMO groups. M2,
-    /// MODD, animation, faders and unsupported material families keep their
-    /// existing implementation; no source classification is guessed from rig
-    /// elision. WMO skin sections are None, hence never shared_geometry in the
-    /// pinned assemble.rs predicate.
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn retained_wmos(
         &self,
         scene: &Scene,
@@ -1685,7 +1680,6 @@ impl WorldRooms {
         origin: Vec3,
         lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
     ) -> Vec<RetainedWmoSource> {
-        use menilla_assets::static_gx::{ItemState, PlacementTransform};
         let Some(camera_node) = scene.active_camera else {
             return vec![];
         };
@@ -1699,6 +1693,29 @@ impl WorldRooms {
             return vec![];
         };
         let frustum = myth::scene::camera::Frustum::from_matrix(clip);
+        self.retained_wmos_in_view(scene, assets, origin, lights, &frustum)
+    }
+
+    pub(crate) fn retained_outdoor(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+        origin: Vec3,
+        lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+        frustum: &myth::scene::camera::Frustum,
+    ) -> Vec<((i32, i32), RetainedRegionParts)> {
+        self.outdoor_regions.retained(scene, assets, origin, lights, frustum)
+    }
+
+    pub(crate) fn retained_wmos_in_view(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+        origin: Vec3,
+        lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
+        frustum: &myth::scene::camera::Frustum,
+    ) -> Vec<RetainedWmoSource> {
+        use menilla_assets::static_gx::{ItemState, PlacementTransform};
         let source = self.source();
         let mut result = Vec::new();
         for &(root, index) in &self.retained_wmo_indices {
@@ -1830,7 +1847,7 @@ impl WorldRooms {
             if !cache.parts.is_empty() {
                 result.push(RetainedWmoSource {
                     root: binding.root,
-                    parts: RetainedWmoParts {
+                    parts: RetainedRegionParts {
                         shared: cache.parts.clone(),
                         states,
                     },
@@ -2592,7 +2609,7 @@ fn retained_wmo_build(
         };
         let item_index = parts.len();
         source_to_item[source_index] = Some(item_index);
-        parts.push(RetainedWmoPart {
+        parts.push(RetainedDrawPart {
             node: part.node,
             item: Item {
                 id: item_index as u64,

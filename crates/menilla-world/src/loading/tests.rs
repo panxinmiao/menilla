@@ -787,6 +787,7 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
     let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
     view.static_world.set_enabled(false);
+    view.static_world.set_outdoor_enabled(false);
     settle_view(&mut view, &mut engine);
     // Picking still reads the ordinary prepared collision/model owners.
     view.client_collision_geometry(&engine).unwrap();
@@ -2199,6 +2200,8 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     let mut engine = Engine::default();
     pollster::block_on(engine.init_headless(96, 96, None)).unwrap();
     let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    view.static_world.set_enabled(true);
+    view.static_world.set_outdoor_enabled(false);
     settle_view(&mut view, &mut engine);
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
     let empty_world = crate::runtime::camera::collision::CollisionWorld::new(vec![], vec![], vec![]).unwrap();
@@ -2209,6 +2212,7 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     let mut never_fade = 0;
     let (mut gone, mut feather, mut steady) = (0, 0, 0);
     let mut checked_ground = [[0usize; 2]; 2];
+    let mut opaque_region_leaves = std::collections::HashSet::new();
     let mut hidden_witness = None;
     let mut witness = None;
 
@@ -2266,6 +2270,9 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
                 continue;
             }
             assert_eq!(part.visible, alpha > 0., "outdoor leaf distance gate: {}", model.path);
+            if alpha == 1. && mesh.visible {
+                opaque_region_leaves.insert(node);
+            }
             if alpha > 0. {
                 assert!((surface.instance().w - alpha).abs() < 0.0001, "outdoor leaf alpha: {}", model.path);
                 let mode = if alpha < 1. { AlphaMode::Blend } else if raw.blend == benilla_formats::ModelBlend::AlphaTest {
@@ -2301,9 +2308,9 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     assert_eq!((gone, feather, steady), (3499, 108, 218));
     assert!(checked_ground.iter().all(|owner| owner.iter().sum::<usize>() > 0));
     assert!(checked_ground[1].iter().all(|&n| n > 0));
-    let (ray, distance, path) = witness.expect("shadow-casting feather-band leaf with a pickable triangle");
+    let (feather_ray, distance, path) = witness.expect("shadow-casting feather-band leaf with a pickable triangle");
     let mut picker = crate::presentation::actors::ClientPicking::default();
-    let hit = view.client_pick_ray(&engine, &mut picker, ray, [], |_| None).unwrap();
+    let hit = view.client_pick_ray(&engine, &mut picker, feather_ray, [], |_| None).unwrap();
     assert!(hit.world_distance.is_some_and(|d| d <= distance + 0.01), "public world pick lost {path}");
     // Prove the hidden ray would hit real geometry if the leaf leaked into picking.
     let (hidden_path, root, node, ray, model) = hidden_witness.expect("fully faded pickable leaf");
@@ -2315,9 +2322,130 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     scene.edit_node(node).set_visible(false);
     assert!(unmasked.world_distance.is_some_and(|d| d <= 0.26), "hidden witness geometry: {hidden_path}");
     eprintln!("outdoor_region MDDF roots={region_roots}, ordinary MDDF bindings={frame_roots}, never-fade={never_fade}, faders gone/feather/steady={gone}/{feather}/{steady}, ground (matte, shaded) per owner={checked_ground:?}, pick={path}, faded pick={hidden_path}");
+    assert_outdoor_gx_replacement(&mut view, &mut engine, &opaque_region_leaves, feather_ray);
     let scene_handle = view.scene_handle;
     view.unload(&mut engine);
     assert!(engine.scene_manager.get_scene(scene_handle).is_none());
+}
+
+/// The source bake quiet window and GPU readiness advance independently.
+/// Read back matching submissions, including fallbacks, to complete queued GPU work.
+fn outdoor_gx_frame(view: &mut WorldView, engine: &mut Engine, expected_outdoor: usize) -> (Vec<u8>, u64, u64) {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut matching_submissions = 0;
+    let mut waiting_for_bake = 0;
+    loop {
+        let before = view.static_gx_stats()["gpu"]["replacement_frames"].as_u64().unwrap();
+        let previous = engine.renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
+        view.compose(engine).unwrap().0.render();
+        let diagnostics = engine.renderer.latest_rdg_diagnostics().unwrap();
+        assert!(diagnostics.queue_submitted() && previous != Some(diagnostics.attempt_id()));
+        let stats = view.static_gx_stats();
+        assert!(stats["last_error"].is_null(), "{stats}");
+        if stats["outdoor_claimed_parts"].as_u64() == Some(expected_outdoor as u64) {
+            matching_submissions += 1;
+            let pixels = engine.renderer.readback_pixels().unwrap();
+            assert_eq!(pixels.len(), 96 * 96 * 4);
+            if stats["gpu"]["replacement_frames"].as_u64() == Some(before + 1) {
+                let items = stats["gpu"]["last_replaced_items"].as_u64().unwrap();
+                let runs = stats["gpu"]["last_draw_runs"].as_u64().unwrap();
+                assert_eq!(stats["claimed_parts"].as_u64(), Some(items));
+                assert!(runs > 0 && items >= runs, "{stats}");
+                return (pixels, items, runs);
+            }
+            assert_eq!(stats["gpu"]["last_fallback"].as_str(), Some("region textures or sampler unavailable"),
+                "matching GX source cohort cannot replace ordinary draws: {stats}");
+            std::thread::sleep(Duration::from_millis(8));
+        } else {
+            waiting_for_bake += 1;
+            assert!(waiting_for_bake <= menilla_assets::static_gx::IDLE_FRAMES + 1,
+                "source cohort for {expected_outdoor} outdoor items did not settle after its quiet window: {stats}");
+        }
+        assert!(Instant::now() < deadline,
+            "GPU replacement for {expected_outdoor} outdoor items timed out after {matching_submissions} matching readbacks: {stats}");
+    }
+}
+
+fn assert_outdoor_gx_replacement(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    opaque_region_leaves: &std::collections::HashSet<NodeHandle>,
+    feather_ray: crate::runtime::source_picking::PickRay,
+) {
+    use menilla_assets::{model_material::ShadeSelector, static_gx::Shade, surface_material::WowSurfaceMaterial};
+    let (baseline, wmo_items, wmo_runs) = outdoor_gx_frame(view, engine, 0);
+    let pick = |view: &WorldView, engine: &Engine| {
+        view.client_pick_ray(engine, &mut Default::default(), feather_ray, [], |_| None).unwrap()
+    };
+    let picked = pick(view, engine);
+    assert!(picked.world_distance.is_some());
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let eye = scene.active_camera.unwrap();
+    let projection = scene.camera(eye).unwrap()
+        .unjittered_view_projection_for_world(&scene.world_transform(eye).unwrap()).unwrap();
+    let frustum = myth::scene::camera::Frustum::from_matrix(projection);
+    let regions = view.rooms.retained_outdoor(scene, &engine.assets, view.origin, &view.lights.bindings(), &frustum);
+    let (witness_cell, witness_parts) = regions.iter().find(|(cell, _)| *cell == (4, 61))
+        .expect("Northshire boulder cell");
+    let mut drawn = std::collections::HashSet::new();
+    for (_, parts) in &regions {
+        for part in parts.iter().filter(|part| part.state.drawn) {
+            assert!(opaque_region_leaves.contains(&part.node), "claimed a hidden, feathered or non-regional leaf");
+            assert!(drawn.insert(part.node), "two map regions claimed one leaf");
+            let material = engine.assets.materials.get(scene.mesh(part.node).unwrap().material).unwrap();
+            let ordinary = material.as_custom::<WowSurfaceMaterial>().unwrap().uniforms();
+            let selector = match part.item.shade {
+                Shade::Matte => ShadeSelector::Matte,
+                Shade::Shaded => ShadeSelector::Shaded,
+                Shade::Lit => ShadeSelector::Lit,
+                Shade::Rig => panic!("rigid ADT leaf acquired indoor probe shading"),
+            };
+            assert_eq!(selector.value(), ordinary.sun_scale.x);
+            assert_eq!(part.state.shade_byte, ((ordinary.source_tag >> 6) & 255) as u8);
+        }
+    }
+    assert!(drawn.len() > 1, "the fixed Northshire camera must see batchable outdoor leaves");
+    let boulder = &view.models[r"world\azeroth\burningsteppes\passivedoodads\rocks\burningsteppesboulders06.mdx"].model;
+    let leaf = witness_parts.iter()
+        .filter(|part| part.state.drawn && boulder.source_batches().any(|batch| std::ptr::eq(batch, part.item.geometry.as_ref())))
+        .map(|part| part.node).min().expect("visible boulder that lost its depth draw after a material write");
+    let material = engine.assets.materials.get(scene.mesh(leaf).unwrap().material).unwrap();
+    let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+    let original = surface.highlight();
+    for (highlight, expected) in [(Vec3::splat(0.25).extend(0.), false), (original, true)] {
+        surface.set_highlight(highlight);
+        let updated = view.rooms.retained_outdoor(scene, &engine.assets, view.origin, &view.lights.bindings(), &frustum);
+        let (_, parts) = updated.iter().find(|(cell, _)| cell == witness_cell).unwrap();
+        assert!(Arc::ptr_eq(witness_parts.shared(), parts.shared()));
+        assert_eq!(parts.iter().find(|part| part.node == leaf).unwrap().state.drawn, expected,
+            "ordinary highlight must revoke and restore this leaf's GX draw");
+    }
+    view.static_world.set_outdoor_enabled(true);
+    let (mixed, items, runs) = outdoor_gx_frame(view, engine, drawn.len());
+    assert_eq!(items, wmo_items + drawn.len() as u64);
+    assert!(runs < wmo_runs + drawn.len() as u64, "outdoor GX emitted no fewer runs than the source leaves");
+    assert_eq!(changed(&baseline, &mixed), 0, "fixed-clock WMO-only and WMO+outdoor pixels differ");
+    assert_eq!(pick(view, engine), picked, "feather-band public pick changed after GPU replacement");
+
+    // Mask only the exact M2 leaves that reached the cohort. Their normal
+    // pick, fade and shade owners stay alive for both render routes.
+    let scene = engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+    for &node in &drawn {
+        scene.edit_node(node).set_visible(false);
+    }
+    let (hidden, hidden_items, hidden_runs) = outdoor_gx_frame(view, engine, 0);
+    assert_eq!((hidden_items, hidden_runs), (wmo_items, wmo_runs));
+    let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+    let hidden_regions = view.rooms.retained_outdoor(scene, &engine.assets, view.origin, &view.lights.bindings(), &frustum);
+    let (_, hidden_parts) = hidden_regions.iter().find(|(cell, _)| cell == witness_cell).unwrap();
+    assert!(Arc::ptr_eq(witness_parts.shared(), hidden_parts.shared()), "visibility rebuilt resident cell geometry");
+    view.static_world.set_outdoor_enabled(false);
+    let (hidden_control, _, _) = outdoor_gx_frame(view, engine, 0);
+    assert_eq!(changed(&hidden, &hidden_control), 0, "retained M2 leaked past a hidden source leaf");
+    let contribution = changed(&baseline, &hidden_control);
+    assert!(contribution > 0, "claimed M2 leaves must contribute visible pixels");
+    assert_eq!((view.seconds, view.scene_clock.get()), (CLOCK, CLOCK));
+    eprintln!("outdoor GX WMO-only {wmo_items} items/{wmo_runs} runs, mixed {items} items/{runs} runs, {contribution} contributed pixels");
 }
 
 /// Exercise the real source factory/room/pick owners, rather than hand-building

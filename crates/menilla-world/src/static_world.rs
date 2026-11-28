@@ -1,6 +1,6 @@
-//! World-owned retained WMO regions. Original leaves remain authoritative for
-//! source visibility, picking, light/probe ownership and every non-color pass.
-use crate::interior::{RetainedWmoPart, RetainedWmoSource, WorldRooms};
+//! Buildings and outdoor map cells publish through one retained opaque pass.
+//! The original leaves continue to own picking, shadows and transparent draws.
+use crate::interior::{RetainedDrawPart, WorldRooms};
 use menilla_assets::{
     source_light_gpu::SourceLightBindings,
     static_gx::{
@@ -9,18 +9,22 @@ use menilla_assets::{
     },
 };
 use myth::{assets::AssetServer, prelude::*, renderer::OpaqueDrawReplacementCohort};
-use std::{
-    collections::{HashMap, HashSet},
-    sync::Arc,
-};
+use std::{collections::HashMap, sync::Arc};
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum RegionOwner {
+    Wmo(NodeHandle),
+    Outdoor((i32, i32)),
+}
 
 struct Cached {
     key: u64,
-    signature: Option<Arc<[RetainedWmoPart]>>,
+    signature: Option<Arc<[RetainedDrawPart]>>,
     region: Option<Arc<Region>>,
     dirty: bool,
     changed_at: u32,
     dirty_since: u32,
+    seen: u32,
 }
 /// Source verdicts and their matching ordinary draws move to one renderer together.
 pub(crate) struct StaticWorldFrame {
@@ -44,12 +48,15 @@ impl StaticWorldFrame {
 
 pub(crate) struct StaticWorld {
     enabled: bool,
-    roots: HashMap<NodeHandle, Cached>,
+    roots: HashMap<RegionOwner, Cached>,
     frame: u32,
     next_region: u64,
     initial: bool,
     candidates: usize,
     claimed: usize,
+    outdoor_claimed: usize,
+    #[cfg(test)]
+    outdoor_enabled: bool,
     last_error: Option<String>,
 }
 impl Default for StaticWorld {
@@ -62,6 +69,9 @@ impl Default for StaticWorld {
             initial: true,
             candidates: 0,
             claimed: 0,
+            outdoor_claimed: 0,
+            #[cfg(test)]
+            outdoor_enabled: true,
             last_error: None,
         }
     }
@@ -71,10 +81,15 @@ impl StaticWorld {
     pub fn set_enabled(&mut self, enabled: bool) {
         self.enabled = enabled;
     }
+    #[cfg(test)]
+    pub fn set_outdoor_enabled(&mut self, enabled: bool) {
+        self.outdoor_enabled = enabled;
+    }
 
     pub fn stats(&self, gpu: serde_json::Value) -> serde_json::Value {
-        serde_json::json!({"enabled":self.enabled,"scope":"rigid eligible WMO groups; M2/props/faders retain ordinary path",
+        serde_json::json!({"enabled":self.enabled,"scope":"rigid WMO groups and opaque outdoor M2 cells",
             "resident_regions":self.roots.len(),"candidate_parts":self.candidates,"claimed_parts":self.claimed,
+            "outdoor_claimed_parts":self.outdoor_claimed,
             "last_error":self.last_error,"gpu":gpu})
     }
 
@@ -89,6 +104,7 @@ impl StaticWorld {
     ) -> Option<StaticWorldFrame> {
         self.frame = self.frame.wrapping_add(1);
         self.claimed = 0;
+        self.outdoor_claimed = 0;
         self.candidates = 0;
         let camera_node = scene.active_camera?;
         let camera = scene.camera(camera_node)?;
@@ -101,18 +117,36 @@ impl StaticWorld {
             eye_absolute: absolute.translation.into(),
             mip_bias: 0.,
         };
-        let sources = if self.enabled {
-            rooms.retained_wmos(scene, assets, origin, lights)
-        } else {
-            vec![]
-        };
-        let live: HashSet<_> = sources.iter().map(|s| s.root).collect();
-        self.roots.retain(|root, _| live.contains(root));
+        let frustum = myth::scene::camera::Frustum::from_matrix(
+            camera.unjittered_view_projection_for_world(&world)?,
+        );
+        // GX writes single-sample depth using an unjittered source projection.
+        let supported = self.enabled && !camera.is_taa_enabled() && camera.msaa_samples() == 1;
+        let buildings = supported
+            .then(|| rooms.retained_wmos_in_view(scene, assets, origin, lights, &frustum));
+        let outdoor_enabled = supported;
+        #[cfg(test)]
+        let outdoor_enabled = outdoor_enabled && self.outdoor_enabled;
+        let cells = outdoor_enabled
+            .then(|| rooms.retained_outdoor(scene, assets, origin, lights, &frustum));
+        let buildings = buildings
+            .into_iter()
+            .flatten()
+            .map(|s| (RegionOwner::Wmo(s.root), s.parts));
+        let cells = cells
+            .into_iter()
+            .flatten()
+            .map(|(cell, parts)| (RegionOwner::Outdoor(cell), parts));
         let mut regions = Vec::new();
         let mut identities = Vec::new();
-        for RetainedWmoSource { root, parts } in sources {
+        let mut first_cell = None;
+        for (owner, parts) in buildings.chain(cells) {
+            let outdoor = matches!(owner, RegionOwner::Outdoor(_));
+            if outdoor {
+                first_cell.get_or_insert(regions.len());
+            }
             self.candidates += parts.len();
-            let cached = self.roots.entry(root).or_insert_with(|| {
+            let cached = self.roots.entry(owner).or_insert_with(|| {
                 self.next_region += 1;
                 Cached {
                     key: self.next_region,
@@ -121,8 +155,10 @@ impl StaticWorld {
                     dirty: true,
                     changed_at: self.frame,
                     dirty_since: self.frame,
+                    seen: self.frame,
                 }
             });
+            cached.seen = self.frame;
             let same = cached
                 .signature
                 .as_ref()
@@ -146,7 +182,9 @@ impl StaticWorld {
                 || prewarming
                 || self.frame.wrapping_sub(cached.changed_at) >= quiet
                 || self.frame.wrapping_sub(cached.dirty_since) >= MAX_DIRTY_FRAMES;
-            if cached.dirty && due {
+            // A streamed outdoor cell can stay far outside the view for its entire life.
+            // Defer its first geometry allocation until it has a draw or a loading request.
+            if cached.dirty && due && (!outdoor || prewarming || parts.has_drawn_parts()) {
                 // Source IDs are region-local ordinals, scoped by this unique
                 // actual-world region key. They never stand in for pick GUIDs.
                 match bake_region(
@@ -170,8 +208,9 @@ impl StaticWorld {
             };
             // A changed source cannot claim its old geometry/material identity.
             // Its ordinary leaf keeps rendering until an exact replacement exists.
+            let before = identities.len();
             let states = if cached.dirty || !parts.has_drawn_parts() {
-                vec![Default::default(); region.draws.len()]
+                Vec::new()
             } else {
                 region
                     .draws
@@ -186,10 +225,25 @@ impl StaticWorld {
                     })
                     .collect()
             };
+            if outdoor {
+                self.outdoor_claimed += identities.len() - before;
+            }
             regions.push(FrameRegion {
                 key: cached.key,
                 region: region.clone(),
                 states,
+            });
+        }
+        self.roots.retain(|_, cached| cached.seen == self.frame);
+        // Benilla draws buildings first, then outdoor cells front to back.
+        if let Some(start) = first_cell {
+            regions[start..].sort_unstable_by_key(|r| {
+                (
+                    view.eye_absolute
+                        .distance_squared(r.region.origin)
+                        .to_bits(),
+                    r.key,
+                )
             });
         }
         self.initial = false;

@@ -5,15 +5,28 @@ use super::{
     ExteriorGate, MaterialHandle, NodeHandle, PartGate, RenderSubmesh, Scene, ShadeSelector, Vec2,
     Vec3,
 };
-use menilla_assets::static_gx::CELL_SIZE;
-use std::{collections::HashMap, sync::Arc};
+use menilla_assets::{
+    source_light_gpu::SourceLightBindings,
+    static_gx::{CELL_SIZE, ItemState},
+};
+use myth::resources::{geometry::BoundingBox, GeometryHandle, TextureHandle};
+use std::{
+    collections::{HashMap, HashSet},
+    ops::Range,
+    sync::{Arc, OnceLock},
+};
 
 type Cell = (i32, i32);
 
 pub(super) struct OutdoorPart {
     pub(super) node: NodeHandle,
     pub(super) bound: Aabb,
+    pub(super) geometry: GeometryHandle,
+    pub(super) geometry_epoch: Option<(u32, u64)>,
+    pub(super) geometry_bound: Option<BoundingBox>,
     pub(super) material: MaterialHandle,
+    pub(super) gx_material: super::rigid_placement::OutdoorGxMaterialStamp,
+    pub(super) texture: Option<TextureHandle>,
     pub(super) source: Arc<RenderSubmesh>,
     pub(super) constant: ConstantPart,
 }
@@ -189,9 +202,142 @@ struct Region {
     faders: HashMap<NodeHandle, Placement>,
     bounds: Option<RegionBounds>,
     published: Option<(Selection, Distance)>,
+    retained: OnceLock<Option<RetainedCell>>,
+}
+
+struct RetainedPlacement {
+    root: NodeHandle,
+    fades: bool,
+    members: Range<usize>,
+}
+
+struct RetainedCell {
+    shared: Arc<[super::RetainedDrawPart]>,
+    placements: Vec<RetainedPlacement>,
+    source_indices: Vec<usize>,
+}
+
+impl RetainedCell {
+    fn from_region(region: &Region, assets: &AssetServer) -> Option<Self> {
+        let mut draws = Vec::new();
+        let mut placements = Vec::new();
+        let mut source_indices = Vec::new();
+        let mut groups = HashSet::new();
+        let mut can_batch = false;
+        for (owners, fades) in [(&region.steady, false), (&region.faders, true)] {
+            // bake_region preserves source order within each material bucket.
+            let mut ordered: Vec<_> = owners.iter().collect();
+            ordered.sort_unstable_by_key(|(&root, _)| root);
+            for (&root, placement) in ordered {
+                let first = draws.len();
+                for (part_index, part) in placement.parts.iter().enumerate() {
+                    let Some(mut source) = super::rigid_placement::outdoor_gx_source(
+                        part, assets, placement.absolute, placement.shade,
+                    ) else {
+                        continue;
+                    };
+                    source.item.id = draws.len() as u64;
+                    if !can_batch {
+                        can_batch = !groups.insert((
+                            source.item.texture,
+                            source.item.cutout,
+                            source.item.two_sided,
+                        ));
+                    }
+                    draws.push(source);
+                    source_indices.push(part_index);
+                }
+                if first < draws.len() {
+                    placements.push(RetainedPlacement {
+                        root,
+                        fades,
+                        members: first..draws.len(),
+                    });
+                }
+            }
+        }
+        can_batch.then(|| Self {
+            shared: draws.into(),
+            placements,
+            source_indices,
+        })
+    }
+
+    fn visible_states(
+        &self,
+        region: &Region,
+        distance: Distance,
+        scene: &Scene,
+        assets: &AssetServer,
+        origin: Vec3,
+        lights: &Arc<SourceLightBindings>,
+        frustum: &myth::scene::camera::Frustum,
+    ) -> Option<Vec<ItemState>> {
+        let mut states = None;
+        for owner in &self.placements {
+            let placement = if owner.fades {
+                if distance == Distance::Far {
+                    continue;
+                }
+                &region.faders[&owner.root]
+            } else {
+                &region.steady[&owner.root]
+            };
+            if placement.alpha != Some(1.) || !scene.node(owner.root).is_some_and(|n| n.visible) {
+                continue;
+            }
+            let mut expected = placement.absolute;
+            expected.translation -= myth::math::Vec3A::from(origin);
+            for index in owner.members.clone() {
+                let part = &placement.parts[self.source_indices[index]];
+                if !scene.node(part.node).is_some_and(|n| n.visible) {
+                    continue;
+                }
+                let Some(world) = scene.world_transform(part.node) else {
+                    continue;
+                };
+                if !world.abs_diff_eq(expected, 1e-5) {
+                    continue;
+                }
+                if part.geometry_bound.is_some_and(|bound| {
+                    let bounds = bound.transform(&world);
+                    bounds.is_finite() && !frustum.intersects_aabb(&bounds)
+                }) {
+                    continue;
+                }
+                if super::rigid_placement::outdoor_gx_drawn(
+                    part, &self.shared[index], scene, assets, origin, placement.shade, lights,
+                ) {
+                    let states =
+                        states.get_or_insert_with(|| vec![ItemState::default(); self.shared.len()]);
+                    states[index].drawn = true;
+                }
+            }
+        }
+        states
+    }
 }
 
 impl Region {
+    fn visible_distance(
+        &self,
+        origin: Vec3,
+        frustum: &myth::scene::camera::Frustum,
+    ) -> Option<Distance> {
+        let (selection, distance) = self.published?;
+        if selection == Selection::Uniform(false)
+            || (distance == Distance::Far && self.steady.is_empty())
+        {
+            return None;
+        }
+        let aabb = &self.bounds.as_ref()?.geometry;
+        let center = Vec3::from(aabb.center) - origin;
+        let extent = Vec3::from(aabb.half_extents);
+        frustum
+            .intersects_aabb(&BoundingBox { min: center - extent, max: center + extent })
+            .then_some(distance)
+    }
+
     fn publish(
         &mut self,
         scene: &mut Scene,
@@ -276,6 +422,7 @@ impl OutdoorRegions {
             faders: HashMap::new(),
             bounds: None,
             published: None,
+            retained: OnceLock::new(),
         });
         let members = if doodad_fade_band(radius).is_some() {
             &mut region.faders
@@ -294,6 +441,7 @@ impl OutdoorRegions {
             },
         );
         region.bounds = None;
+        region.retained.take();
         region.published = None;
         self.published = None;
     }
@@ -306,6 +454,9 @@ impl OutdoorRegions {
             region.steady.remove(&root);
             region.faders.remove(&root);
             region.bounds = None;
+            region.retained.take();
+            region.published = None;
+            self.published = None;
             if region.steady.is_empty() && region.faders.is_empty() {
                 self.regions.remove(&cell);
             }
@@ -333,6 +484,40 @@ impl OutdoorRegions {
         }
         self.published = Some((selection, eye));
     }
+
+    pub(super) fn retained(
+        &self,
+        scene: &Scene,
+        assets: &AssetServer,
+        origin: Vec3,
+        lights: &Arc<SourceLightBindings>,
+        frustum: &myth::scene::camera::Frustum,
+    ) -> Vec<(Cell, super::RetainedRegionParts)> {
+        self.regions
+            .iter()
+            .filter_map(|(&cell, region)| {
+                if matches!(region.retained.get(), Some(None)) {
+                    return None;
+                }
+                let distance = region.visible_distance(origin, frustum);
+                // Cold cells first acquire a geometry owner when they enter a view.
+                // An already resident cell keeps its bake while offscreen or faded.
+                let cached = if distance.is_some() {
+                    region.retained.get_or_init(|| RetainedCell::from_region(region, assets))
+                } else {
+                    region.retained.get()?
+                };
+                let retained = cached.as_ref()?;
+                let states = distance.and_then(|d| {
+                    retained.visible_states(region, d, scene, assets, origin, lights, frustum)
+                });
+                Some((cell, super::RetainedRegionParts {
+                    shared: retained.shared.clone(),
+                    states,
+                }))
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -351,12 +536,18 @@ mod tests {
             Default::default(),
         ));
         let material = assets.materials.add(Material::new_custom(surface));
-        let node = scene.add_mesh(Mesh::new(assets.geometries.add(Geometry::new()), material));
+        let geometry = assets.geometries.add(Geometry::new());
+        let node = scene.add_mesh(Mesh::new(geometry, material));
         OutdoorPart {
             node,
             bound: Aabb::from_min_max(center - Vec3::splat(0.1), center + Vec3::splat(0.1)),
             source,
             material,
+            geometry,
+            geometry_epoch: None,
+            geometry_bound: None,
+            texture: None,
+            gx_material: Default::default(),
             constant: ConstantPart {
                 visible: true,
                 alpha: 1.,
@@ -420,6 +611,10 @@ mod tests {
         regions.publish(&mut scene, &open, 3, Vec3::X * 150.);
         assert!(!scene.node(node).unwrap().visible);
         assert_eq!(surface.uniforms().instance.w, 0.);
+        let frustum = myth::scene::camera::Frustum::from_matrix(Mat4::IDENTITY);
+        let lights = menilla_assets::source_light_gpu::SourceLightPublisher::new().bindings();
+        assert!(regions.retained(&scene, &assets, Vec3::ZERO, &lights, &frustum).is_empty());
+        assert!(regions.regions[&(0, 0)].retained.get().is_none());
         regions.publish(&mut scene, &open, 3, Vec3::X * 113.5);
         assert!(scene.node(node).unwrap().visible);
         assert_eq!(surface.uniforms().instance.w, 0.5);
@@ -429,5 +624,11 @@ mod tests {
         assert_eq!(surface.uniforms().instance.w, 1.);
         assert!(surface.settings().depth_write);
         assert!(!scene.node(a).unwrap().visible);
+        assert!(regions.retained(&scene, &assets, Vec3::X * 100., &lights, &frustum).is_empty());
+        assert!(regions.regions[&(0, 0)].retained.get().is_none());
+        assert!(regions.retained(&scene, &assets, Vec3::ZERO, &lights, &frustum).is_empty());
+        assert!(regions.regions[&(0, 0)].retained.get().is_some());
+        regions.remove(other);
+        assert!(regions.regions.is_empty());
     }
 }
