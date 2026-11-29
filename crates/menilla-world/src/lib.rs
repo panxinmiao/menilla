@@ -1306,10 +1306,10 @@ impl WorldView {
         }
         let phase = Instant::now();
         self.effects.set_room_policies(&self.rooms);
-        self.lights.publish_frame(
-            &ModelLightHeader::pack(light, true),
+        self.rooms.publish_point_lights(
+            &mut self.lights,
+            ModelLightHeader::pack(light, true),
             self.camera.position + self.origin,
-            self.rooms.point_lights(),
         )?;
         self.update_phase_times[3] = phase.elapsed();
         Ok(())
@@ -2059,13 +2059,9 @@ impl WorldView {
             vp,
             transform.position,
             transform.position + transform.rotation * Vec3::NEG_Z,
-            self.last_light.map(|l| {
-                let mut header = ModelLightHeader::pack(&l, true);
-                let points = menilla_assets::model_lighting::pack_point_lights(
-                    &mut header,
-                    self.camera.position + self.origin,
-                    self.rooms.point_lights(),
-                );
+            self.last_light.as_ref().map(|light| {
+                let mut header = ModelLightHeader::pack(light, true);
+                let points = self.rooms.effect_points(&mut header, self.camera.position + self.origin);
                 SourceEffectFrame::new(header, points, self.origin)
             }),
         );

@@ -6,25 +6,28 @@ use menilla_assets::{
     model_lighting::{vertex_point_lighting, ModelLightHeader, PackedPointLight},
     model_material::{MaterialContext, ModelMaterialContract},
 };
+use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct SourceEffectFrame {
     pub header: ModelLightHeader,
-    pub points: Vec<PackedPointLight>,
+    pub points: Arc<[PackedPointLight]>,
     pub origin: Vec3,
-    pub statics: std::sync::Arc<BTreeMap<String, SourceEffectMaterial>>,
+    pub statics: Arc<BTreeMap<String, SourceEffectMaterial>>,
 }
 impl SourceEffectFrame {
-    pub fn new(header: ModelLightHeader, points: Vec<PackedPointLight>, origin: Vec3) -> Self {
+    pub fn new(
+        header: ModelLightHeader, points: impl Into<Arc<[PackedPointLight]>>, origin: Vec3,
+    ) -> Self {
         Self {
             header,
-            points,
+            points: points.into(),
             origin,
             statics: Default::default(),
         }
     }
     pub fn with_statics(mut self, statics: BTreeMap<String, SourceEffectMaterial>) -> Self {
-        self.statics = std::sync::Arc::new(statics);
+        self.statics = Arc::new(statics);
         self
     }
 }

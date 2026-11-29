@@ -570,16 +570,11 @@ impl SourceRenderer {
             .effect_statics
             .sample(&mut self.publisher, sample, lights);
         let mut header = ModelLightHeader::pack(sample.light, true);
-        let packed = menilla_assets::model_lighting::pack_point_lights(
-            &mut header,
-            sample.eye_absolute,
-            &points,
-        );
         match self
             .publisher
-            .publish_frame(&header, sample.eye_absolute, &points)
+            .publish_frame_with_points(&mut header, sample.eye_absolute, &points)
         {
-            Ok(report) => {
+            Ok((report, packed)) => {
                 self.effect_frame = Some(
                     crate::effects::SourceEffectFrame::new(header, packed, sample.origin)
                         .with_statics(effect_materials),

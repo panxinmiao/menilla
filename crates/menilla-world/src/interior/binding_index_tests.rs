@@ -491,8 +491,21 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     let publish_lamp = |rooms: &mut WorldRooms, scene: &mut Scene,
         publisher: &mut SourceLightPublisher, origin| {
         rooms.publish_models(scene, origin, 0., publisher, &light).unwrap();
-        publisher.publish_frame(&ModelLightHeader::pack(&light, true), Vec3::ZERO,
-            rooms.point_lights()).unwrap();
+        assert!(rooms.published_points.is_none());
+        let header = ModelLightHeader::pack(&light, true);
+        rooms.publish_point_lights(publisher, header, Vec3::ZERO).unwrap();
+        for eye in [Vec3::ZERO, origin + Vec3::X * 350.] {
+            let mut expected_header = header;
+            let expected = menilla_assets::model_lighting::pack_point_lights(
+                &mut expected_header, eye, rooms.point_lights());
+            let mut effect_header = header;
+            let selected = rooms.effect_points(&mut effect_header, eye);
+            assert_eq!(&*selected, expected.as_slice());
+            assert_eq!(effect_header, expected_header);
+            if eye == Vec3::ZERO {
+                assert!(Arc::ptr_eq(&selected, &rooms.published_points.as_ref().unwrap().1));
+            }
+        }
         publisher.bindings().frame.snapshot().bytes().chunks_exact(4)
             .map(|word| f32::from_le_bytes(word.try_into().unwrap())).collect::<Vec<_>>()
     };

@@ -162,6 +162,18 @@ impl SourceLightPublisher {
         camera: Vec3,
         lights: &[WorldPointLight],
     ) -> Result<SourceLightPublication> {
+        let mut header = *header;
+        self.publish_frame_with_points(&mut header, camera, lights)
+            .map(|(publication, _)| publication)
+    }
+
+    /// Also return the exact admitted and sorted rows for CPU-lit effect geometry.
+    pub fn publish_frame_with_points(
+        &mut self,
+        header: &mut ModelLightHeader,
+        camera: Vec3,
+        lights: &[WorldPointLight],
+    ) -> Result<(SourceLightPublication, Vec<PackedPointLight>)> {
         ensure!(
             camera.is_finite() && header.rows.iter().flatten().all(|x| x.is_finite()),
             "nonfinite source frame"
@@ -173,9 +185,9 @@ impl SourceLightPublisher {
                 && l.range.is_finite()),
             "nonfinite source point light"
         );
-        let mut header = *header;
-        let points = pack_point_lights(&mut header, camera, lights);
-        self.publish_prepacked_frame(&header, &points)
+        let points = pack_point_lights(header, camera, lights);
+        let publication = self.publish_prepacked_frame(header, &points)?;
+        Ok((publication, points))
     }
 
     /// Publish an already committed source view table. Glue panes commit their

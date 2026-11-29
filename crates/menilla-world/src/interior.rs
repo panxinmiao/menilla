@@ -10,7 +10,7 @@ use menilla_assets::{
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
     environment_extract,
     material_animation::{MaterialAnimation, ModelAnimationKind},
-    model_lighting::{ResolvedModelLighting, WorldPointLight},
+    model_lighting::{ModelLightHeader, PackedPointLight, ResolvedModelLighting, WorldPointLight},
     model_material::{AlphaLane, ModelFadeMaterials, ShadeSelector},
     source_entity_light::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
@@ -564,6 +564,7 @@ pub struct WorldRooms {
     outdoor_regions: outdoor_regions::OutdoorRegions,
     terrain: Vec<TerrainBinding>,
     point_lights: Vec<WorldPointLight>,
+    published_points: Option<(Vec3, Arc<[PackedPointLight]>)>,
     wmo_lights: Vec<source_world_lights::PlacedPointLight>,
     prop_lights: BTreeMap<(PlacementId, usize), Arc<source_world_lights::StaticPropLight>>,
     m2: BTreeMap<String, Arc<StaticM2LightInput>>,
@@ -827,6 +828,7 @@ impl WorldRooms {
         }
         self.query = None;
         self.point_lights.clear();
+        self.published_points = None;
         self.visibility_scene.invalidate();
     }
     pub fn register_m2(&mut self, chain: &Chain, model: &PublishedModel) -> Result<()> {
@@ -1740,6 +1742,28 @@ impl WorldRooms {
         &self.point_lights
     }
 
+    pub(super) fn publish_point_lights(
+        &mut self,
+        publisher: &mut SourceLightPublisher,
+        mut header: ModelLightHeader,
+        eye: Vec3,
+    ) -> Result<()> {
+        let (_, points) = publisher.publish_frame_with_points(&mut header, eye, &self.point_lights)?;
+        self.published_points = Some((eye, points.into()));
+        Ok(())
+    }
+
+    /// The viewer may move its camera between world update and FX preparation.
+    pub(super) fn effect_points(
+        &self, header: &mut ModelLightHeader, eye: Vec3,
+    ) -> Arc<[PackedPointLight]> {
+        if let Some((_, points)) = self.published_points.as_ref().filter(|(selected, _)| *selected == eye) {
+            header.rows[20] = [points.len() as f32, 0., 0., 0.];
+            return Arc::clone(points);
+        }
+        menilla_assets::model_lighting::pack_point_lights(header, eye, &self.point_lights).into()
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn retained_wmos(
         &self,
@@ -2557,6 +2581,7 @@ impl WorldRooms {
             !t.nodes.is_empty()
         });
         publish_terrain_visibility(scene, &self.terrain, origin, exterior);
+        self.published_points = None;
         self.point_lights = self
             .wmo_lights
             .iter()
