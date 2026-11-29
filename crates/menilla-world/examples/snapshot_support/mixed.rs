@@ -200,19 +200,17 @@ impl Mixed {
         &'a mut self,
         composer: FrameComposer<'a>,
         publication: GxPublication,
-        frame: &SceneFrame<'_>,
+        scene_id: u32,
         assets: &'a AssetServer,
-        camera: Affine3A,
+        frozen: &'a FrozenSourceOrder,
     ) -> Result<FrameComposer<'a>> {
-        let frozen = self.order.freeze(frame, camera)?;
-        let cohort = publication.cohort(frame.id().scene_id())?;
+        let cohort = publication.cohort(scene_id)?;
         let ticket = cohort.id();
         self.live_gx.install_frame(publication.frame);
         let order = &mut self.order;
         let gx = &mut self.live_gx;
         Ok(composer
-            .with_transparent_companions(frozen.depth_companions())
-            .with_transparent_order_provider(move |view| order.resolve_frozen(&frozen, view))
+            .with_transparent_order_provider(move |view| order.resolve_frozen(frozen, view))
             .with_opaque_draw_replacement(cohort)
             .add_custom_pass_with_depth(
                 HookStage::BeforeOpaque,

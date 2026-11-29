@@ -324,11 +324,27 @@ impl TimingFixture<'_> {
             if let TimingConsumer::Live(renderer, view) = &mut consumer {
                 let producer = producer_times(None);
                 let prepare_started = Instant::now();
+                let order = self.mixed.freeze_order(&frame, camera_world)?;
                 let composer = renderer
-                    .begin_view(&frame, view, &sample, &self.engine.assets, time)
+                    .begin_view(
+                        myth::renderer::ViewWorld::with_transparent_companions(
+                            &frame,
+                            order.depth_companions(),
+                        ),
+                        view,
+                        &sample,
+                        &self.engine.assets,
+                        time,
+                    )
                     .context("ordinary projected view unavailable")?;
                 self.mixed
-                    .wire_live(composer, gx, &frame, &self.engine.assets, camera_world)?
+                    .wire_live(
+                        composer,
+                        gx,
+                        frame.id().scene_id(),
+                        &self.engine.assets,
+                        &order,
+                    )?
                     .render();
                 let queue_accepted = Instant::now();
                 ensure!(

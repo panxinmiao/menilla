@@ -464,18 +464,32 @@ mod native {
                             .map(|mix| mix.freeze_order(&frame, camera_world))
                             .transpose()?;
                     }
+                    #[cfg(feature = "test-support")]
+                    let companions = frozen_order
+                        .as_ref()
+                        .map_or(&[][..], |order| order.depth_companions());
+                    #[cfg(not(feature = "test-support"))]
+                    let companions = &[];
                     let ordinary = engine
                         .renderer
-                        .begin_view(&frame, &mut reference_view, &sample, &engine.assets, time)
+                        .begin_view(
+                            myth::renderer::ViewWorld::with_transparent_companions(
+                                &frame, companions,
+                            ),
+                            &mut reference_view,
+                            &sample,
+                            &engine.assets,
+                            time,
+                        )
                         .context("ordinary projected view unavailable")?;
                     #[cfg(feature = "test-support")]
-                    let ordinary = match (mixed.as_mut(), gx.as_ref()) {
-                        (Some(mix), Some(gx)) => mix.wire_live(
+                    let ordinary = match (mixed.as_mut(), gx.as_ref(), frozen_order.as_ref()) {
+                        (Some(mix), Some(gx), Some(order)) => mix.wire_live(
                             ordinary,
                             gx.clone(),
-                            &frame,
+                            frame.id().scene_id(),
                             &engine.assets,
-                            camera_world,
+                            order,
                         )?,
                         _ => ordinary,
                     };
@@ -494,20 +508,24 @@ mod native {
                     );
                     #[cfg(feature = "test-support")]
                     let snapshot = if owned_consumer.is_some() {
-                        CapturedView::Owned(extractor.capture(
+                        CapturedView::Owned(extractor.capture_with_transparent_companions(
                             &frame,
                             &sample,
                             &engine.assets,
                             time,
+                            companions,
                         )?)
                     } else {
-                        CapturedView::Borrowed(extracted_renderer.extract_view(
-                            &frame,
-                            &mut extracted_view,
-                            &sample,
-                            &engine.assets,
-                            time,
-                        )?)
+                        CapturedView::Borrowed(
+                            extracted_renderer.extract_view_with_transparent_companions(
+                                &frame,
+                                &mut extracted_view,
+                                &sample,
+                                &engine.assets,
+                                time,
+                                companions,
+                            )?,
+                        )
                     };
                     #[cfg(not(feature = "test-support"))]
                     let snapshot = CapturedView::Borrowed(extracted_renderer.extract_view(
@@ -631,11 +649,21 @@ mod native {
                 mix.hide_translucent(&mut terrain, &engine.assets);
                 let mut ablation = ViewInstance::new();
                 let frame = terrain.publish_frame();
+                let order = mix.freeze_order(&frame, camera_world)?;
                 let view = engine
                     .renderer
-                    .begin_view(&frame, &mut ablation, &sample, &engine.assets, time)
+                    .begin_view(
+                        myth::renderer::ViewWorld::with_transparent_companions(
+                            &frame,
+                            order.depth_companions(),
+                        ),
+                        &mut ablation,
+                        &sample,
+                        &engine.assets,
+                        time,
+                    )
                     .context("transparency ablation view unavailable")?;
-                mix.wire_live(view, gx, &frame, &engine.assets, camera_world)?
+                mix.wire_live(view, gx, frame.id().scene_id(), &engine.assets, &order)?
                     .render();
                 ensure!(
                     ablation.submission_serial() == 1,

@@ -1119,16 +1119,15 @@ impl Atmosphere {
         }
         let decode = decode?;
         let assets = engine.assets.clone();
-        let (composer, order_frame) = engine.compose_frame_with(|frame| {
-            source_order
-                .freeze(frame, camera_world)
-                .expect("prepared world source order")
-        })?;
-        let composer = composer
-            .with_transparent_companions(order_frame.depth_companions())
-            .with_transparent_order_provider(move |view| {
-                source_order.resolve_frozen(&order_frame, view)
-            });
+        let (composer, order_frame) =
+            engine.compose_frame_with_companions(source_order.depth_companions(), |frame| {
+                source_order
+                    .freeze(frame, camera_world)
+                    .expect("prepared world source order")
+            })?;
+        let composer = composer.with_transparent_order_provider(move |view| {
+            source_order.resolve_frozen(&order_frame, view)
+        });
         let (composer, gamma) = wire_world(composer, effects, ffx, frame, decode, world_labels);
         let composer = match retained {
             Some(retained) => wire_static_gx(composer, retained, cohort, Some(assets)),

@@ -664,7 +664,10 @@ impl PreparedPreviewRender<'_> {
         let frozen = source_order.freeze(&publication, camera_world)?;
         let previous_attempt = renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
         let Some(composer) = renderer.begin_view(
-            &publication,
+            myth::renderer::ViewWorld::with_transparent_companions(
+                &publication,
+                frozen.depth_companions(),
+            ),
             view,
             &camera,
             assets,
@@ -680,7 +683,6 @@ impl PreparedPreviewRender<'_> {
         let source = &source;
         let target = retained.as_ref().map(|(output, slot)| output.target(*slot));
         composer
-            .with_transparent_companions(frozen.depth_companions())
             .with_transparent_order_provider(move |view| source_order.resolve_frozen(&frozen, view))
             .add_custom_pass(HookStage::BeforePostProcess, move |_, bb| {
                 source.set(bb.scene_color);

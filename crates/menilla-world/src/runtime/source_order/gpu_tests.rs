@@ -128,10 +128,11 @@ impl Fixture {
         );
         let (composer, prepared) = self
             .engine
-            .compose_frame_with(|frame| order.freeze(frame, self.camera_world).unwrap())
+            .compose_frame_with_companions(order.depth_companions(), |frame| {
+                order.freeze(frame, self.camera_world).unwrap()
+            })
             .unwrap();
         composer
-            .with_transparent_companions(prepared.depth_companions())
             .with_transparent_order_provider(move |view| order.resolve_frozen(&prepared, view))
             .render();
         self.center_pixel()
@@ -152,9 +153,9 @@ impl Fixture {
     ) -> [u8; 4] {
         let composer = self
             .engine
-            .compose_frame()
+            .compose_frame_with_companions(companions, |_| ())
             .unwrap()
-            .with_transparent_companions(companions)
+            .0
             .with_transparent_order(order);
         if segmented {
             composer
