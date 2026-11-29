@@ -328,13 +328,7 @@ impl TimingFixture<'_> {
                     .begin_view(&frame, view, &sample, &self.engine.assets, time)
                     .context("ordinary projected view unavailable")?;
                 self.mixed
-                    .wire_live(
-                        composer,
-                        gx,
-                        scene_frame.scene_id(),
-                        &self.engine.assets,
-                        camera_world,
-                    )?
+                    .wire_live(composer, gx, &frame, &self.engine.assets, camera_world)?
                     .render();
                 let queue_accepted = Instant::now();
                 ensure!(

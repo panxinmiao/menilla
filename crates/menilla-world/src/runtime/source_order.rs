@@ -7,7 +7,7 @@ use menilla_assets::source_order_metadata::{Batch, Bindings, metadata_revision};
 use myth::{
     prelude::*,
     renderer::{
-        ExtractedTransparentOrderView, TransparentCompanion, TransparentDrawIdentity,
+        TransparentCompanion, TransparentDrawIdentity,
         TransparentOrderCohort, TransparentOrderDraw, TransparentOrderEntry, TransparentOrderView,
     },
     scene::{
@@ -83,22 +83,6 @@ struct CatalogBatch {
     batch: Batch,
 }
 
-/// Sort metadata and depth-companion requests for a prepared world view.
-/// The main window still reads transforms from the matching borrowed scene
-/// once its draw preparation has determined which leaves it needs to sort.
-pub(crate) struct PreparedSourceOrder {
-    scene_id: u32,
-    camera_world: Affine3A,
-    catalog: Arc<OrderCatalog>,
-    anchor_links: AnchorLinks,
-    companions: Arc<PublishedDepthCompanions>,
-}
-
-impl PreparedSourceOrder {
-    pub(crate) fn depth_companions(&self) -> &[TransparentCompanion] {
-        self.companions.draws()
-    }
-}
 #[derive(Clone, Copy)]
 struct RootAnchor {
     position: Vec3,
@@ -106,10 +90,10 @@ struct RootAnchor {
 }
 
 /// Model ownership is structural. Only the linked node's translation belongs
-/// to the current pose. A prepared view keeps the links for its own catalog.
-#[derive(Clone, Default)]
+/// to the current pose.
+#[derive(Default)]
 struct AnchorLinks {
-    nodes: Arc<[(NodeHandle, bool)]>,
+    nodes: Vec<(NodeHandle, bool)>,
     frontier: Option<(u64, SceneMutationCursor)>,
 }
 
@@ -207,22 +191,24 @@ impl FrozenSourceOrder {
     /// Apply accepted pipeline facts and transforms after physical draw preparation.
     pub fn resolve(
         &self,
-        view: ExtractedTransparentOrderView<'_>,
+        view: TransparentOrderView<'_>,
     ) -> anyhow::Result<TransparentOrderCohort> {
-        let entries = self
-            .sorted_keys(
-                view.frame,
-                view.draws,
-                |index| view.world_transform(index),
-                |index| view.is_companion(index),
-            )?
-            .into_iter()
-            .map(Key::entry)
-            .collect();
+        let mut keys = self.view_keys(&view)?;
+        sort_keys(&mut keys);
+        let entries = keys.into_iter().map(Key::entry).collect();
         Ok(TransparentOrderCohort::new(view.frame.scene_id(), entries)?)
     }
 
-    fn sorted_keys(
+    fn view_keys(&self, view: &TransparentOrderView<'_>) -> anyhow::Result<Vec<Key>> {
+        self.accepted_keys(
+            view.frame,
+            view.draws,
+            |index| view.world_transform(index),
+            |index| view.is_companion(index),
+        )
+    }
+
+    fn accepted_keys(
         &self,
         frame_id: SceneFrameId,
         draws: &[TransparentOrderDraw],
@@ -254,7 +240,7 @@ impl FrozenSourceOrder {
             *slot = Some(index);
         }
         let rows = self.catalog.accepted_rows(accepted.keys().copied());
-        let mut keys = self.catalog.capture_keys(
+        let keys = self.catalog.capture_keys(
             self.camera_world,
             rows,
             |node| {
@@ -273,7 +259,6 @@ impl FrozenSourceOrder {
             },
             |anchor| self.anchors[anchor],
         );
-        sort_keys(&mut keys);
         Ok(keys)
     }
 }
@@ -499,37 +484,6 @@ impl SourceOrder {
         self.leaf_visibility_cursor = Some(cursor);
     }
 
-    pub(crate) fn publish_for_composition(&self, camera_world: Affine3A) -> PreparedSourceOrder {
-        PreparedSourceOrder {
-            scene_id: self.catalog_revision.expect("prepared source order").0,
-            camera_world,
-            catalog: Arc::clone(&self.catalog),
-            anchor_links: self.anchor_links.clone(),
-            companions: Arc::clone(self.primes.publication()),
-        }
-    }
-
-    pub(crate) fn resolve_prepared(
-        &mut self,
-        frame: PreparedSourceOrder,
-        view: TransparentOrderView<'_>,
-    ) -> TransparentOrderCohort {
-        assert_eq!(
-            frame.scene_id,
-            view.scene.id(),
-            "prepared source order belongs to another scene"
-        );
-        let probe = profile_order().then(Instant::now);
-        let keys = frame.catalog.visible_keys(
-            view.scene,
-            frame.camera_world,
-            &frame.anchor_links,
-            &frame.companions,
-            view.draws,
-        );
-        self.finish_order(frame.scene_id, keys, probe)
-    }
-
     /// Sample the linked models' world positions for this publication. The
     /// render thread resolves only physically accepted draws against them.
     /// Call `prepare_scene` before publishing, after the last metadata edits.
@@ -563,22 +517,34 @@ impl SourceOrder {
         })
     }
 
-    /// Resolve only this view's physically accepted transparent identities.
-    /// Pipeline facts come from the same sealed recipe as its draw commands.
-    pub fn visible_order(
+    /// Resolve the accepted draws and record the ordering diagnostics for this local view.
+    pub fn resolve_frozen(
         &mut self,
+        frozen: &FrozenSourceOrder,
         view: TransparentOrderView<'_>,
-        camera_world: Affine3A,
     ) -> TransparentOrderCohort {
         let probe = profile_order().then(Instant::now);
+        let keys = frozen
+            .view_keys(&view)
+            .expect("prepared order belongs to this render view");
+        self.finish_order(view.frame.scene_id(), keys, probe)
+    }
+
+    #[cfg(test)]
+    fn visible_order(
+        &mut self,
+        scene: &Scene,
+        camera_world: Affine3A,
+        draws: &[TransparentOrderDraw],
+    ) -> TransparentOrderCohort {
         let keys = self.catalog.visible_keys(
-            view.scene,
+            scene,
             camera_world,
             &self.anchor_links,
             self.primes.publication(),
-            view.draws,
+            draws,
         );
-        self.finish_order(view.scene.id(), keys, probe)
+        self.finish_order(scene.id(), keys, None)
     }
 
     /// Eager compatibility path; production views resolve after physical acceptance.
@@ -632,6 +598,7 @@ impl SourceOrder {
 }
 
 impl OrderCatalog {
+    #[cfg(test)]
     fn visible_keys(
         &self,
         scene: &Scene,
@@ -768,6 +735,7 @@ impl OrderCatalog {
     }
 }
 
+#[cfg(test)]
 fn scene_leaf(
     scene: &Scene,
     node: NodeHandle,
@@ -797,6 +765,7 @@ fn scene_leaf(
     })
 }
 
+#[cfg(test)]
 fn accepted_bands(draws: &[TransparentOrderDraw]) -> HashMap<TransparentDrawIdentity, f32> {
     draws
         .iter()

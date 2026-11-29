@@ -661,6 +661,7 @@ impl PreparedPreviewRender<'_> {
             settling,
             retained,
         } = self;
+        let frozen = source_order.freeze(&publication, camera_world)?;
         let previous_attempt = renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
         let Some(composer) = renderer.begin_view(
             &publication,
@@ -674,14 +675,13 @@ impl PreparedPreviewRender<'_> {
         ) else {
             return Ok(());
         };
+        drop(publication);
         let source = Cell::new(None);
         let source = &source;
         let target = retained.as_ref().map(|(output, slot)| output.target(*slot));
         composer
-            .with_transparent_companions(source_order.depth_companions())
-            .with_transparent_order_provider(move |view| {
-                source_order.visible_order(view, camera_world)
-            })
+            .with_transparent_companions(frozen.depth_companions())
+            .with_transparent_order_provider(move |view| source_order.resolve_frozen(&frozen, view))
             .add_custom_pass(HookStage::BeforePostProcess, move |_, bb| {
                 source.set(bb.scene_color);
                 bb
@@ -703,7 +703,6 @@ impl PreparedPreviewRender<'_> {
                 GraphBlackboard { surface_out, ..bb }
             })
             .render();
-        drop(publication);
         *frame_count += 1;
         let pipeline_status = renderer.pipeline_compilation_status();
         if pipeline_status.failed > 0 {

@@ -126,12 +126,13 @@ impl Fixture {
             self.engine.scene_manager.active_scene_mut().unwrap(),
             &self.engine.assets,
         );
-        let prepared = order.publish_for_composition(self.camera_world);
-        self.engine
-            .compose_frame()
-            .unwrap()
+        let (composer, prepared) = self
+            .engine
+            .compose_frame_with(|frame| order.freeze(frame, self.camera_world).unwrap())
+            .unwrap();
+        composer
             .with_transparent_companions(prepared.depth_companions())
-            .with_transparent_order_provider(move |view| order.resolve_prepared(prepared, view))
+            .with_transparent_order_provider(move |view| order.resolve_frozen(&prepared, view))
             .render();
         self.center_pixel()
     }
@@ -410,15 +411,16 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         .unwrap();
     let camera_world = fixture.camera_world;
     let source_order = &mut world;
-    fixture
+    let (composer, frozen) = fixture
         .engine
-        .compose_frame()
-        .unwrap()
+        .compose_frame_with(|frame| source_order.freeze(frame, camera_world).unwrap())
+        .unwrap();
+    composer
         .with_transparent_order_provider(move |view| {
             let surface = red.as_custom::<WowSurfaceMaterial>().unwrap();
             let settings = surface.settings();
             surface.settings_mut().alpha_mode = AlphaMode::Opaque;
-            let cohort = source_order.visible_order(view, camera_world);
+            let cohort = source_order.resolve_frozen(&frozen, view);
             *surface.settings_mut() = settings;
             cohort
         })

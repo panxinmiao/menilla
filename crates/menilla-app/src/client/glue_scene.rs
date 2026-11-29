@@ -885,6 +885,9 @@ impl PreparedGlueRender<'_> {
             output,
             slot,
         } = self;
+        let frozen = order
+            .freeze(&publication, camera_world)
+            .expect("prepared glue source order");
         let previous_attempt = renderer.latest_rdg_diagnostics().map(|d| d.attempt_id());
         let Some(composer) = renderer.begin_view(
             &publication,
@@ -898,12 +901,13 @@ impl PreparedGlueRender<'_> {
         ) else {
             return;
         };
+        drop(publication);
         let color = Cell::new(None);
         let depth = Cell::new(None);
         let target = output.target(slot);
         composer
-            .with_transparent_companions(order.depth_companions())
-            .with_transparent_order_provider(move |view| order.visible_order(view, camera_world))
+            .with_transparent_companions(frozen.depth_companions())
+            .with_transparent_order_provider(move |view| order.resolve_frozen(&frozen, view))
             .add_custom_pass(HookStage::BeforePostProcess, |_, bb| {
                 color.set(bb.scene_color);
                 depth.set(bb.scene_depth);

@@ -171,12 +171,11 @@ pub(crate) fn liquid_definition(env: &RegionEnvironment) -> Result<Arc<Vec<u8>>>
 
 pub type GammaGround = Rc<Cell<Option<TextureNodeId>>>;
 
-/// Scene writes and the source-order camera sample have been published. Keep
-/// both owners borrowed until the matching graph has been wired.
+/// Scene edits and the camera pose are ready for the next publication.
 pub(crate) struct PreparedAtmosphereFrame<'a> {
     atmosphere: &'a mut Atmosphere,
     engine: &'a mut Engine,
-    source_order: crate::runtime::source_order::PreparedSourceOrder,
+    camera_world: Affine3A,
 }
 
 impl<'a> PreparedAtmosphereFrame<'a> {
@@ -190,7 +189,7 @@ impl<'a> PreparedAtmosphereFrame<'a> {
         self.atmosphere.compose_prepared(
             effects,
             self.engine,
-            self.source_order,
+            self.camera_world,
             retained,
             cohort,
             world_labels,
@@ -1089,11 +1088,10 @@ impl Atmosphere {
         self.prepare(engine);
         let scene = engine.scene_manager.active_scene_mut()?;
         let camera_world = self.prepare_order(scene, &engine.assets)?;
-        let source_order = self.source_order.publish_for_composition(camera_world);
         Some(PreparedAtmosphereFrame {
             atmosphere: self,
             engine,
-            source_order,
+            camera_world,
         })
     }
 
@@ -1101,7 +1099,7 @@ impl Atmosphere {
         &'a mut self,
         effects: &'a mut EffectsRuntime,
         engine: &'a mut Engine,
-        order_frame: crate::runtime::source_order::PreparedSourceOrder,
+        camera_world: Affine3A,
         retained: Option<&'a mut menilla_assets::static_gx::StaticGxPass>,
         cohort: Option<myth::renderer::OpaqueDrawReplacementCohort>,
         world_labels: [Option<menilla_assets::world_text::WorldTextDraw<'a>>; 2],
@@ -1121,11 +1119,15 @@ impl Atmosphere {
         }
         let decode = decode?;
         let assets = engine.assets.clone();
-        let composer = engine
-            .compose_frame()?
+        let (composer, order_frame) = engine.compose_frame_with(|frame| {
+            source_order
+                .freeze(frame, camera_world)
+                .expect("prepared world source order")
+        })?;
+        let composer = composer
             .with_transparent_companions(order_frame.depth_companions())
             .with_transparent_order_provider(move |view| {
-                source_order.resolve_prepared(order_frame, view)
+                source_order.resolve_frozen(&order_frame, view)
             });
         let (composer, gamma) = wire_world(composer, effects, ffx, frame, decode, world_labels);
         let composer = match retained {

@@ -124,7 +124,6 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
         depth_draw,
     ];
     let camera_world = Affine3A::IDENTITY;
-    let camera = Camera::new_perspective(60., 1., 0.1).extract_render_camera();
     let describe = |keys: Vec<Key>| {
         keys.into_iter()
             .map(|key| (key.draw.node, key.fill_copy))
@@ -136,14 +135,7 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
         let owned = order.freeze(&publication, camera_world).unwrap();
         let leaf_transforms =
             [near, far, far].map(|node| publication.scene().world_transform(node).unwrap());
-        let live = order.visible_order(
-            TransparentOrderView {
-                scene: publication.scene(),
-                camera: &camera,
-                draws: &view_draws,
-            },
-            camera_world,
-        );
+        let live = order.visible_order(publication.scene(), camera_world, &view_draws);
         assert_eq!(live.len(), 3);
         assert_eq!(
             order.last_order(),
@@ -152,12 +144,17 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
         (publication.id(), owned, leaf_transforms)
     };
     let frozen_keys = |frame, draws: &[TransparentOrderDraw]| {
-        owned.sorted_keys(
-            frame,
-            draws,
-            |index| leaf_transforms.get(index).copied(),
-            |index| Some(index == 2),
-        )
+        owned
+            .accepted_keys(
+                frame,
+                draws,
+                |index| leaf_transforms.get(index).copied(),
+                |index| Some(index == 2),
+            )
+            .map(|mut keys| {
+                sort_keys(&mut keys);
+                keys
+            })
     };
     assert_eq!(
         describe(frozen_keys(frame_id, &view_draws).unwrap()),
@@ -171,14 +168,7 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     assert!(order.depth_companions().is_empty());
     assert_eq!(scene.render_mutations().topology_epoch, topology);
     let next_frame = scene.publish_frame();
-    let new_live = order.visible_order(
-        TransparentOrderView {
-            scene: next_frame.scene(),
-            camera: &camera,
-            draws: &view_draws,
-        },
-        camera_world,
-    );
+    let new_live = order.visible_order(next_frame.scene(), camera_world, &view_draws);
     assert_eq!(new_live.len(), 2);
     assert_eq!(order.last_order(), &[(near, false), (far, false)]);
     assert!(frozen_keys(next_frame.id(), &view_draws).is_err());

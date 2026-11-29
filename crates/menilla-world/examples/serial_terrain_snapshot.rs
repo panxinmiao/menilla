@@ -473,7 +473,7 @@ mod native {
                         (Some(mix), Some(gx)) => mix.wire_live(
                             ordinary,
                             gx.clone(),
-                            frame.id().scene_id(),
+                            &frame,
                             &engine.assets,
                             camera_world,
                         )?,
@@ -635,14 +635,8 @@ mod native {
                     .renderer
                     .begin_view(&frame, &mut ablation, &sample, &engine.assets, time)
                     .context("transparency ablation view unavailable")?;
-                mix.wire_live(
-                    view,
-                    gx,
-                    frame.id().scene_id(),
-                    &engine.assets,
-                    camera_world,
-                )?
-                .render();
+                mix.wire_live(view, gx, &frame, &engine.assets, camera_world)?
+                    .render();
                 ensure!(
                     ablation.submission_serial() == 1,
                     "transparency ablation did not submit"
