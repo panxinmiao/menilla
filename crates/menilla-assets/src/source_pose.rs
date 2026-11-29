@@ -63,12 +63,25 @@ pub fn apply_twist(skeleton: &Skeleton, locals: &mut [Local], gap: f32) {
 /// Pinned creature_anim/twist::armed_shares: mounting disarms only SpineLow;
 /// Head keeps its residual share. Fresh source locals restore a zeroed channel.
 pub fn apply_twist_with_mount(skeleton: &Skeleton, locals: &mut [Local], gap: f32, mounted: bool) {
+    let joints = twist_joints(skeleton);
+    apply_joint_twist(skeleton, locals, gap, mounted, joints);
+}
+
+fn twist_joints(skeleton: &Skeleton) -> [Option<usize>; 2] {
+    [4, 6].map(|key| skeleton.bones.iter().position(|bone| bone.key_bone == key))
+}
+
+fn apply_joint_twist(
+    skeleton: &Skeleton,
+    locals: &mut [Local],
+    gap: f32,
+    mounted: bool,
+    joints: [Option<usize>; 2],
+) {
     let (spine, head) = twist_shares(gap);
     let spine = if mounted { 0. } else { spine };
-    for (key, angle) in [(4, spine), (6, head)] {
-        let Some(bone) = skeleton.bones.iter().position(|b| b.key_bone == key) else {
-            continue;
-        };
+    for (joint, angle) in joints.into_iter().zip([spine, head]) {
+        let Some(bone) = joint else { continue };
         if angle == 0. {
             continue;
         }
@@ -152,6 +165,9 @@ pub struct PoseSampler {
     rest: Vec<Local>,
     clips: Arc<Vec<Arc<ModelAnimation>>>,
     tracks: BTreeMap<usize, (usize, Vec<usize>)>,
+    twist_joints: [Option<usize>; 2],
+    has_billboard: bool,
+    model: Vec<Mat4>,
 }
 
 impl PoseSampler {
@@ -160,7 +176,41 @@ impl PoseSampler {
             rest: rest_locals(skeleton),
             clips,
             tracks: BTreeMap::new(),
+            twist_joints: twist_joints(skeleton),
+            has_billboard: skeleton.bones.iter().any(|bone| bone.billboard.is_some()),
+            model: Vec::new(),
         }
+    }
+
+    pub fn has_billboard(&self) -> bool {
+        self.has_billboard
+    }
+
+    /// Compose this view of the bound skeleton into its reusable model matrices.
+    /// Only SpineLow and Head can receive twist. Their original channels must
+    /// seed the next frame even if the resulting pose is invalid.
+    pub fn compose_animated(
+        &mut self,
+        skeleton: &Skeleton,
+        locals: &mut [Local],
+        gap: f32,
+        mounted: bool,
+        view: Option<(Affine3A, Affine3A)>,
+    ) -> Result<&[Mat4]> {
+        if gap == 0. {
+            compose_into(skeleton, locals, view, &mut self.model)?;
+            return Ok(&self.model);
+        }
+        let original = self.twist_joints.map(|joint| joint.and_then(|i| locals[i].rotation));
+        apply_joint_twist(skeleton, locals, gap, mounted, self.twist_joints);
+        let result = compose_into(skeleton, locals, view, &mut self.model);
+        for (joint, rotation) in self.twist_joints.into_iter().zip(original) {
+            if let Some(i) = joint {
+                locals[i].rotation = rotation;
+            }
+        }
+        result?;
+        Ok(&self.model)
     }
 
     pub fn reset(&self, locals: &mut Vec<Local>) {
@@ -247,6 +297,17 @@ pub fn compose_with_view(
     locals: &[Local],
     view: Option<(Affine3A, Affine3A)>,
 ) -> Result<Vec<Mat4>> {
+    let mut pose = Vec::new();
+    compose_into(skeleton, locals, view, &mut pose)?;
+    Ok(pose)
+}
+
+fn compose_into(
+    skeleton: &Skeleton,
+    locals: &[Local],
+    view: Option<(Affine3A, Affine3A)>,
+    pose: &mut Vec<Mat4>,
+) -> Result<()> {
     let view = view.map(|(root, camera)| {
         let to_world = Mat4::from(root) * basis();
         (
@@ -257,7 +318,8 @@ pub fn compose_with_view(
             camera.to_scale_rotation_translation().1,
         )
     });
-    let mut pose = Vec::with_capacity(locals.len());
+    pose.clear();
+    pose.reserve(locals.len());
     for (i, (bone, local)) in skeleton.bones.iter().zip(locals).enumerate() {
         let parent = usize::try_from(bone.parent)
             .ok()
@@ -290,7 +352,7 @@ pub fn compose_with_view(
         }
         pose.push(matrix);
     }
-    Ok(pose)
+    Ok(())
 }
 fn parent_override(arm: ParentArm, parent: Mat4, pivot: Vec3) -> Mat4 {
     let p = Mat3::from_mat4(parent);
@@ -430,6 +492,55 @@ pub fn decompose_safe(mat: Mat4, previous: Quat) -> (Vec3, Quat, Vec3) {
 mod tests {
     use super::*;
     use benilla_formats::{BoneKeys, SkeletonBone};
+
+    #[test]
+    fn retained_animation_survives_twists_mount_changes_and_two_camera_views() {
+        let mut skeleton = Skeleton {
+            bones: [(-1, 4), (0, 6), (1, -1)]
+                .map(|(parent, key_bone)| SkeletonBone {
+                    parent,
+                    key_bone,
+                    pivot: [0., 0., 1.],
+                    billboard: None,
+                    parent_arm: None,
+                })
+                .to_vec(),
+        };
+        skeleton.bones[2].billboard = Some(benilla_formats::BillboardKind::Spherical);
+        let mut sampler = PoseSampler::new(&skeleton, Arc::default());
+        assert!(sampler.has_billboard());
+        let mut animated = rest_locals(&skeleton);
+        animated[0].accumulate_rotation(Quat::from_rotation_x(0.2), 0.75);
+        let mut poses = Vec::new();
+        for (gap, mounted, camera_yaw) in [
+            (0., false, 0.),
+            (1.3, false, 0.3),
+            (1.3, true, 0.3),
+            (1.3, true, 0.8),
+            (0., false, 0.),
+        ] {
+            let before = animated.clone();
+            let camera = Affine3A::from_rotation_translation(Quat::from_rotation_y(camera_yaw), Vec3::ZERO);
+            let view = Some((Affine3A::IDENTITY, camera));
+            let mut reference = before.clone();
+            apply_twist_with_mount(&skeleton, &mut reference, gap, mounted);
+            let expected = compose_with_view(&skeleton, &reference, view).unwrap();
+            let result = sampler
+                .compose_animated(&skeleton, &mut animated, gap, mounted, view)
+                .unwrap();
+            assert_eq!(result, expected);
+            assert_eq!(animated, before);
+            poses.push(result.to_vec());
+        }
+        assert_ne!(poses[1][0], poses[2][0]);
+        assert_ne!(poses[2][2], poses[3][2]);
+        assert_eq!(poses[0], poses[4]);
+        animated[2].translation = Some((Vec3::NAN, 1.));
+        let spine = animated[0].rotation;
+        assert!(sampler.compose_animated(&skeleton, &mut animated, 1., false, None).is_err());
+        assert_eq!(animated[0].rotation, spine);
+        assert_eq!(animated[1].rotation, None);
+    }
 
     #[test]
     fn sparse_unordered_tracks_keep_first_record_and_missing_bind_pose() {

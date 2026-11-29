@@ -391,28 +391,16 @@ impl PoseBehavior {
             if let Some(plain) = &mut plain {
                 math::apply_globals(plain, &self.source.globals, source.time);
             }
-            state.previous_animated
-                .get_or_insert_with(Vec::new)
-                .clone_from(locals);
-            math::apply_twist_with_mount(
-                &self.source.skeleton,
-                locals,
-                state.yaw_gap,
-                state.twist_mounted,
-            );
-            let view = if self
-                .source
-                .skeleton
-                .bones
-                .iter()
-                .any(|b| b.billboard.is_some())
-            {
+            let carrier = state.conform_carrier.unwrap_or(self.root);
+            let gap = state.yaw_gap;
+            let mounted = state.twist_mounted;
+            let animated = state.previous_animated.get_or_insert_with(Vec::new);
+            // Keep this sample, and reuse the previous allocation as next tick's scratch.
+            std::mem::swap(animated, locals);
+            let view = if source.sampler.has_billboard() {
                 Some((
-                    crate::runtime::source_visibility::live_world(
-                        scene,
-                        state.conform_carrier.unwrap_or(self.root),
-                    )
-                    .context("source hero root missing")?,
+                    crate::runtime::source_visibility::live_world(scene, carrier)
+                        .context("source hero root missing")?,
                     self.camera
                         .lock()
                         .expect("actor camera poisoned")
@@ -422,7 +410,9 @@ impl PoseBehavior {
             } else {
                 None
             };
-            let models = math::compose_with_view(&self.source.skeleton, locals, view)?;
+            let models = source.sampler.compose_animated(
+                &self.source.skeleton, animated, gap, mounted, view,
+            )?;
             if let Some(plain) = &plain {
                 let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
                 state.lower_error = state.lower_error.max(
@@ -436,7 +426,7 @@ impl PoseBehavior {
                 );
             }
             self.imported
-                .publish(scene, &models, audits, &mut state.trs_error)
+                .publish(scene, models, audits, &mut state.trs_error)
                 .map_err(|bone| anyhow::anyhow!("source hero bone {bone} nonfinite"))?;
             if let Some((sequence, time, _, name)) = material {
                 state.material_sequence = Some((sequence, time));
