@@ -107,7 +107,7 @@ mod tests {
     fn retained_joint_outputs_match_individual_parent_inverses_and_decomposition() {
         let parents = vec![None, Some(0), Some(0), Some(1), None];
         let mut scene = Scene::new();
-        let nodes: Vec<_> = parents.iter().map(|_| scene.create_node()).collect();
+        let nodes: Vec<_> = parents.iter().map(|_| scene.add_node(Node::new())).collect();
         for (i, parent) in parents.iter().enumerate() {
             if let Some(p) = parent {
                 scene.attach(nodes[i], nodes[*p]);
