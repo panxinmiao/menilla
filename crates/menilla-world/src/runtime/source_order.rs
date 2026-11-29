@@ -10,7 +10,9 @@ use myth::{
         ExtractedTransparentOrderView, TransparentCompanion, TransparentDrawIdentity,
         TransparentOrderCohort, TransparentOrderDraw, TransparentOrderEntry, TransparentOrderView,
     },
-    scene::{NodeVisibilityCursor, SceneFrame, SceneFrameId},
+    scene::{
+        NodeVisibilityCursor, SceneFrame, SceneFrameId, SceneMutationBatch, SceneMutationCursor,
+    },
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use smallvec::SmallVec;
@@ -58,6 +60,7 @@ pub struct SourceOrder {
     last: Vec<(NodeHandle, bool)>,
     catalog_revision: Option<(u32, u64, u64, u64, usize)>,
     catalog: Arc<OrderCatalog>,
+    anchor_links: AnchorLinks,
     leaf_visibility_cursor: Option<NodeVisibilityCursor>,
     leaf_visibility: Vec<bool>,
     phase_times: [Duration; 5],
@@ -87,6 +90,7 @@ pub(crate) struct PreparedSourceOrder {
     scene_id: u32,
     camera_world: Affine3A,
     catalog: Arc<OrderCatalog>,
+    anchor_links: AnchorLinks,
     companions: Arc<PublishedDepthCompanions>,
 }
 
@@ -99,6 +103,38 @@ impl PreparedSourceOrder {
 struct RootAnchor {
     position: Vec3,
     no_fill: bool,
+}
+
+/// Model ownership is structural. Only the linked node's translation belongs
+/// to the current pose. A prepared view keeps the links for its own catalog.
+#[derive(Clone, Default)]
+struct AnchorLinks {
+    nodes: Arc<[(NodeHandle, bool)]>,
+    frontier: Option<(u64, SceneMutationCursor)>,
+}
+
+impl AnchorLinks {
+    fn refresh(&mut self, catalog: &OrderCatalog, scene: &Scene) {
+        let batch = scene.render_mutations();
+        let current = (batch.topology_epoch, batch.cursor);
+        let reusable = self.frontier.is_some_and(|(epoch, cursor)| {
+            epoch == batch.topology_epoch
+                && (cursor == batch.cursor
+                    || (!batch.requires_full_rebuild && batch.covers_cursor(cursor)))
+        });
+        if !reusable {
+            self.nodes = (0..catalog.roots.len())
+                .map(|index| catalog.key_node(scene, index))
+                .collect();
+        }
+        self.frontier = Some(current);
+    }
+
+    /// Late edits between prepare and publication must still use the live
+    /// hierarchy. World positions are always sampled from the supplied scene.
+    fn for_batch(&self, batch: SceneMutationBatch<'_>) -> Option<&[(NodeHandle, bool)]> {
+        (self.frontier == Some((batch.topology_epoch, batch.cursor))).then_some(&self.nodes)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -315,6 +351,7 @@ impl SourceOrder {
                 self.collect_diagnostics.behaviors_scanned = revision.4;
             }
             self.leaf_visibility_cursor = None;
+            self.anchor_links.frontier = None;
             if Arc::get_mut(&mut self.catalog).is_none() {
                 self.catalog = Arc::default();
             }
@@ -403,6 +440,7 @@ impl SourceOrder {
         record_phase(&mut probe, &mut self.phase_times[1]);
         // Flush late billboard/attachment transforms without advancing clocks.
         scene.flush_render_state();
+        self.anchor_links.refresh(&self.catalog, scene);
         record_phase(&mut probe, &mut self.phase_times[2]);
     }
 
@@ -466,6 +504,7 @@ impl SourceOrder {
             scene_id: self.catalog_revision.expect("prepared source order").0,
             camera_world,
             catalog: Arc::clone(&self.catalog),
+            anchor_links: self.anchor_links.clone(),
             companions: Arc::clone(self.primes.publication()),
         }
     }
@@ -484,16 +523,16 @@ impl SourceOrder {
         let keys = frame.catalog.visible_keys(
             view.scene,
             frame.camera_world,
+            &frame.anchor_links,
             &frame.companions,
             view.draws,
         );
         self.finish_order(frame.scene_id, keys, probe)
     }
 
-    /// Capture one anchor per distinct source root/parent pair, before handing
-    /// the scene off. Each anchor follows the same bounded parent walks as the
-    /// live resolver. No leaf visit, culling, key generation or sort is done
-    /// here. Call `prepare_scene` before publishing, after the last metadata edits.
+    /// Sample the linked models' world positions for this publication. The
+    /// render thread resolves only physically accepted draws against them.
+    /// Call `prepare_scene` before publishing, after the last metadata edits.
     pub fn freeze(
         &self,
         frame: &SceneFrame<'_>,
@@ -512,12 +551,13 @@ impl SourceOrder {
                 }),
             "prepare source order before publishing the scene"
         );
+        let links = self.anchor_links.for_batch(frame.mutations());
         Ok(FrozenSourceOrder {
             frame_id: frame.id(),
             camera_world,
             catalog: Arc::clone(&self.catalog),
             anchors: (0..self.catalog.roots.len())
-                .map(|anchor| self.catalog.resolve_anchor(scene, anchor))
+                .map(|anchor| self.catalog.resolve_anchor(scene, links, anchor))
                 .collect(),
             companions: Arc::clone(self.primes.publication()),
         })
@@ -534,6 +574,7 @@ impl SourceOrder {
         let keys = self.catalog.visible_keys(
             view.scene,
             camera_world,
+            &self.anchor_links,
             self.primes.publication(),
             view.draws,
         );
@@ -568,7 +609,7 @@ impl SourceOrder {
                     })
                 })
             },
-            |anchor| self.catalog.resolve_anchor(scene, anchor),
+            |anchor| self.catalog.resolve_anchor(scene, None, anchor),
         );
         self.finish_order(scene.id(), keys, probe)
     }
@@ -595,16 +636,18 @@ impl OrderCatalog {
         &self,
         scene: &Scene,
         camera_world: Affine3A,
+        anchor_links: &AnchorLinks,
         companions: &PublishedDepthCompanions,
         draws: &[TransparentOrderDraw],
     ) -> Vec<Key> {
         let accepted = accepted_bands(draws);
         let rows = self.accepted_rows(accepted.keys().map(|draw| draw.node));
+        let links = anchor_links.for_batch(scene.render_mutations());
         self.capture_keys(
             camera_world,
             rows,
             |node| scene_leaf(scene, node, companions, |draw| accepted.get(&draw).copied()),
-            |anchor| self.resolve_anchor(scene, anchor),
+            |anchor| self.resolve_anchor(scene, links, anchor),
         )
     }
 
@@ -622,7 +665,7 @@ impl OrderCatalog {
         rows
     }
 
-    fn resolve_anchor(&self, scene: &Scene, anchor: usize) -> Option<RootAnchor> {
+    fn key_node(&self, scene: &Scene, anchor: usize) -> (NodeHandle, bool) {
         let (root, parent) = self.roots[anchor];
         let mut key_root = parent.unwrap_or(root);
         for _ in 0..64 {
@@ -643,10 +686,20 @@ impl OrderCatalog {
                 current = scene.node(node).and_then(|node| node.parent());
             }
         }
-        let world = scene.world_transform(key_root)?;
+        (key_root, self.no_fill_roots.contains(&key_root))
+    }
+
+    fn resolve_anchor(
+        &self,
+        scene: &Scene,
+        links: Option<&[(NodeHandle, bool)]>,
+        anchor: usize,
+    ) -> Option<RootAnchor> {
+        let (node, no_fill) =
+            links.map_or_else(|| self.key_node(scene, anchor), |links| links[anchor]);
         Some(RootAnchor {
-            position: Vec3::from(world.translation),
-            no_fill: self.no_fill_roots.contains(&key_root),
+            position: Vec3::from(scene.world_transform(node)?.translation),
+            no_fill,
         })
     }
 

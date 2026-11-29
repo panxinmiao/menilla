@@ -18,6 +18,61 @@ fn accepted_draw(scene: &Scene, node: NodeHandle) -> TransparentOrderDraw {
 }
 
 #[test]
+fn frozen_anchor_follows_reparenting_and_keeps_the_earlier_pose() {
+    let assets = AssetServer::new();
+    let mut scene = Scene::new();
+    let mut model = |name, z| {
+        let root = scene.add_node(Node::new());
+        scene.edit_node(root).set_position(0., 0., z);
+        let mut meta = BehaviorMetadata::new(name);
+        meta.owner = BehaviorOwner::Node(root);
+        scene
+            .add_behavior(
+                meta,
+                Bindings::new(
+                    root,
+                    vec![Batch {
+                        node: root,
+                        order: BatchOrder::default(),
+                        pivot: Vec3::ZERO,
+                        instance: 0,
+                        primes_depth: false,
+                    }],
+                ),
+            )
+            .unwrap();
+        root
+    };
+    let outer = model("outer", -10.);
+    let inner = model("inner", -2.);
+    let socket = scene.add_node(Node::new());
+    scene.attach(inner, socket);
+    let mut order = SourceOrder::default();
+    order.prepare_scene(&mut scene, &assets);
+    let row = order.catalog.rows_by_node[&inner][0];
+    let anchor = order.catalog.batches[row].anchor;
+    let freeze = |order: &SourceOrder, scene: &mut Scene| {
+        order
+            .freeze(&scene.publish_frame(), Affine3A::IDENTITY)
+            .unwrap()
+    };
+    let original = freeze(&order, &mut scene);
+    // Parentage changes after prepare, without changing any sort metadata.
+    scene.attach(socket, outer);
+    let late = freeze(&order, &mut scene);
+    assert_eq!(late.anchors[anchor].unwrap().position.z, -10.);
+    order.prepare_scene(&mut scene, &assets);
+    let linked = freeze(&order, &mut scene);
+    assert_eq!(linked.anchors[anchor].unwrap().position.z, -10.);
+    scene.edit_node(outer).set_position(0., 0., -16.);
+    order.prepare_scene(&mut scene, &assets);
+    let moved = freeze(&order, &mut scene);
+    assert_eq!(moved.anchors[anchor].unwrap().position.z, -16.);
+    assert_eq!(original.anchors[anchor].unwrap().position.z, -2.);
+    assert_eq!(linked.anchors[anchor].unwrap().position.z, -10.);
+}
+
+#[test]
 fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     let assets = AssetServer::new();
     let mut scene = Scene::new();
