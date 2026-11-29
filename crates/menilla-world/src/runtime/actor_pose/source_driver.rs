@@ -10,6 +10,8 @@ struct Binding {
     mask: Option<Vec<bool>>,
 }
 pub(super) struct SourceState {
+    sampler: math::PoseSampler,
+    locals: Vec<math::Local>,
     hand_grip: [bool; 2],
     grip_poses: [Vec<(u16, [f32; 4])>; 2],
     bindings: BTreeMap<usize, Binding>,
@@ -114,6 +116,11 @@ impl ActorPoseHandle {
             }
         }
         state.source_driver = Some(SourceState {
+            sampler: math::PoseSampler::new(
+                &self.source.skeleton,
+                Arc::clone(&self.source.animations),
+            ),
+            locals: Vec::new(),
             hand_grip: [false; 2],
             grip_poses: serde_json::from_value(model.metadata["source_sheath"]["grip"].clone())
                 .unwrap_or_default(),
@@ -314,7 +321,8 @@ impl PoseBehavior {
                 state.frame_dt = 0.;
                 return Ok(());
             }
-            let mut locals = math::rest_locals(&self.source.skeleton);
+            let locals = &mut source.locals;
+            source.sampler.reset(locals);
             let audits = pose_audits_enabled();
             let mut plain = audits.then(|| locals.clone());
             source.overlays.clear();
@@ -331,29 +339,20 @@ impl PoseBehavior {
                 if !action.enabled || action.weight <= 0. {
                     continue;
                 }
-                let clip = self
-                    .source
-                    .animations
-                    .iter()
-                    .find(|clip| clip.seq_index == binding.sequence)
-                    .context("raw source sequence absent")?;
-                let sampled = sample_locals(&self.source.skeleton, clip, action.time);
-                for (index, (local, sample)) in locals.iter_mut().zip(&sampled).enumerate() {
-                    if binding
-                        .mask
-                        .as_ref()
-                        .map_or(!binding.masked || self.source.upper_mask[index], |mask| {
-                            mask[index]
-                        })
-                    {
-                        local.accumulate(sample, action.weight);
-                    }
-                    if !binding.masked {
-                        if let Some(plain) = &mut plain {
-                            plain[index].accumulate(sample, action.weight);
+                let mask = binding
+                    .mask
+                    .as_deref()
+                    .or_else(|| binding.masked.then_some(self.source.upper_mask.as_slice()));
+                source.sampler
+                    .visit(binding.sequence, action.time, mask, |index, sample| {
+                        locals[index].accumulate(sample, action.weight);
+                        if !binding.masked {
+                            if let Some(plain) = &mut plain {
+                                plain[index].accumulate(sample, action.weight);
+                            }
                         }
-                    }
-                }
+                    })
+                    .context("raw source sequence absent")?;
                 if binding.masked {
                     source.overlays.push((action.time, action.weight));
                 } else if material.as_ref().is_none_or(|m| action.weight >= m.2) {
@@ -388,14 +387,16 @@ impl PoseBehavior {
                     }
                 }
             }
-            math::apply_globals(&mut locals, &self.source.globals, source.time);
+            math::apply_globals(locals, &self.source.globals, source.time);
             if let Some(plain) = &mut plain {
                 math::apply_globals(plain, &self.source.globals, source.time);
             }
-            state.previous_animated = Some(locals.clone());
+            state.previous_animated
+                .get_or_insert_with(Vec::new)
+                .clone_from(locals);
             math::apply_twist_with_mount(
                 &self.source.skeleton,
-                &mut locals,
+                locals,
                 state.yaw_gap,
                 state.twist_mounted,
             );
@@ -421,7 +422,7 @@ impl PoseBehavior {
             } else {
                 None
             };
-            let models = math::compose_with_view(&self.source.skeleton, &locals, view)?;
+            let models = math::compose_with_view(&self.source.skeleton, locals, view)?;
             if let Some(plain) = &plain {
                 let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
                 state.lower_error = state.lower_error.max(

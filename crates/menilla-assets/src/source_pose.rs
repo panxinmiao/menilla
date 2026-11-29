@@ -3,10 +3,15 @@
 //! Adapted from pinned benilla rig_anim/pose.rs, rig_palette and creature_anim/twist.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0
 use anyhow::{bail, Result};
-use benilla_formats::{GlobalSeqBone, ModelAnimation, Skeleton};
+use benilla_formats::{BoneKeys, GlobalSeqBone, ModelAnimation, Skeleton};
 use benilla_formats::{GlobalSeqChannel, ParentArm, ParentBasis};
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3, Vec4};
+use std::{
+    collections::{btree_map::Entry, BTreeMap},
+    sync::Arc,
+};
 
+#[cfg_attr(test, derive(Debug, PartialEq))]
 #[derive(Clone)]
 pub struct Local {
     bind: Vec3,
@@ -107,41 +112,90 @@ fn fold_quat(acc: &mut Option<(Quat, f32)>, value: Option<Quat>, weight: f32) {
     }
 }
 pub fn sample_locals(skeleton: &Skeleton, animation: &ModelAnimation, time: f32) -> Vec<Local> {
-    // Keep the first source track for each bone, including an empty track.
-    // Sampling still follows skeleton order; malformed out-of-range records
-    // remain invisible just as they were to the per-bone linear search.
-    let mut tracks = vec![None; skeleton.bones.len()];
-    for track in &animation.bones {
-        if let Some(slot) = tracks.get_mut(usize::from(track.bone)) {
-            if slot.is_none() {
-                *slot = Some(track);
-            }
+    let mut locals = rest_locals(skeleton);
+    for i in keyed_tracks(locals.len(), animation) {
+        let track = &animation.bones[i];
+        let local = &mut locals[usize::from(track.bone)];
+        *local = sample_track(local.bind, track, time);
+    }
+    locals
+}
+
+// The first key record owns its bone, even when the record is empty. Resolve
+// malformed or duplicate records once and visit keyed bones in skeleton order.
+fn keyed_tracks(bone_count: usize, clip: &ModelAnimation) -> impl Iterator<Item = usize> + '_ {
+    let mut slots = vec![None; bone_count];
+    for (i, track) in clip.bones.iter().enumerate() {
+        if let Some(slot) = slots.get_mut(usize::from(track.bone)) {
+            slot.get_or_insert(i);
         }
     }
-    skeleton
-        .bones
-        .iter()
-        .enumerate()
-        .map(|(i, bone)| {
-            let parent_pivot = usize::try_from(bone.parent)
-                .ok()
-                .and_then(|p| skeleton.bones.get(p))
-                .map_or(Vec3::ZERO, |p| Vec3::from_array(p.pivot));
-            let track = tracks[i];
-            Local {
-                bind: Vec3::from_array(bone.pivot) - parent_pivot,
-                translation: track
-                    .filter(|t| !t.translation.is_empty())
-                    .map(|t| (vec_at(&t.translation, time), 1.)),
-                rotation: track
-                    .filter(|t| !t.rotation.is_empty())
-                    .map(|t| (quat_at(&t.rotation, time), 1.)),
-                scale: track
-                    .filter(|t| !t.scale.is_empty())
-                    .map(|t| (vec_at(&t.scale, time), 1.)),
+    slots.into_iter().flatten().filter(move |&i| {
+        let t = &clip.bones[i];
+        !(t.translation.is_empty() && t.rotation.is_empty() && t.scale.is_empty())
+    })
+}
+
+fn sample_track(bind: Vec3, track: &BoneKeys, time: f32) -> Local {
+    Local {
+        bind,
+        translation: (!track.translation.is_empty())
+            .then(|| (vec_at(&track.translation, time, |s| s), 1.)),
+        rotation: (!track.rotation.is_empty()).then(|| (quat_at(&track.rotation, time, |s| s), 1.)),
+        scale: (!track.scale.is_empty()).then(|| (vec_at(&track.scale, time, |s| s), 1.)),
+    }
+}
+
+/// A driver's reusable bind pose and the sparse tracks it has actually played.
+/// Raw sequences stay shared across actors and equipment appearances.
+pub struct PoseSampler {
+    rest: Vec<Local>,
+    clips: Arc<Vec<Arc<ModelAnimation>>>,
+    tracks: BTreeMap<usize, (usize, Vec<usize>)>,
+}
+
+impl PoseSampler {
+    pub fn new(skeleton: &Skeleton, clips: Arc<Vec<Arc<ModelAnimation>>>) -> Self {
+        Self {
+            rest: rest_locals(skeleton),
+            clips,
+            tracks: BTreeMap::new(),
+        }
+    }
+
+    pub fn reset(&self, locals: &mut Vec<Local>) {
+        locals.clone_from(&self.rest);
+    }
+
+    /// Visit the admitted bone channels of a live sequence. Missing sequences return None.
+    pub fn visit(
+        &mut self,
+        sequence: usize,
+        time: f32,
+        mask: Option<&[bool]>,
+        mut apply: impl FnMut(usize, &Local),
+    ) -> Option<()> {
+        let (clip_index, keyed) = match self.tracks.entry(sequence) {
+            Entry::Occupied(row) => row.into_mut(),
+            Entry::Vacant(row) => {
+                let i = self
+                    .clips
+                    .iter()
+                    .position(|clip| clip.seq_index == sequence)?;
+                row.insert((i, keyed_tracks(self.rest.len(), &self.clips[i]).collect()))
             }
-        })
-        .collect()
+        };
+        let clip = &self.clips[*clip_index];
+        for &i in keyed.iter() {
+            let track = &clip.bones[i];
+            let bone = usize::from(track.bone);
+            if mask.is_some_and(|selected| !selected.get(bone).copied().unwrap_or(false)) {
+                continue;
+            }
+            apply(bone, &sample_track(self.rest[bone].bind, track, time));
+        }
+        Some(())
+    }
 }
 pub fn rest_locals(skeleton: &Skeleton) -> Vec<Local> {
     skeleton
@@ -173,15 +227,11 @@ pub fn apply_globals(locals: &mut [Local], globals: &[GlobalSeqBone], time: impl
         if let Some(ch) = global.scale.as_ref().filter(|ch| !ch.keys.is_empty()) {
             local.scale = Some((global_vec(ch, time), 1.));
         }
-        if let Some(ch) = &global.rotation {
-            let keys: Vec<_> = ch
-                .keys
-                .iter()
-                .map(|(t, v)| (*t as f32 / 1000., *v))
-                .collect();
-            if !keys.is_empty() {
-                local.rotation = Some((quat_at(&keys, global_time(ch.period_ms, time)), 1.));
-            }
+        if let Some(ch) = global.rotation.as_ref().filter(|ch| !ch.keys.is_empty()) {
+            local.rotation = Some((
+                quat_at(&ch.keys, global_time(ch.period_ms, time), key_seconds),
+                1.,
+            ));
         }
     }
 }
@@ -271,11 +321,15 @@ fn parent_override(arm: ParentArm, parent: Mat4, pivot: Vec3) -> Mat4 {
         translation.extend(1.),
     )
 }
-fn bracket<const N: usize>(keys: &[(f32, [f32; N])], time: f32) -> ([f32; N], [f32; N], f32) {
-    if keys.len() == 1 || time <= keys[0].0 {
+fn bracket<T: Copy, const N: usize>(
+    keys: &[(T, [f32; N])],
+    time: f32,
+    seconds: impl Fn(T) -> f32,
+) -> ([f32; N], [f32; N], f32) {
+    if keys.len() == 1 || time <= seconds(keys[0].0) {
         return (keys[0].1, keys[0].1, 0.);
     }
-    let end = keys.partition_point(|(t, _)| *t <= time);
+    let end = keys.partition_point(|(t, _)| seconds(*t) <= time);
     if end >= keys.len() {
         let v = keys[keys.len() - 1].1;
         return (v, v, 0.);
@@ -284,15 +338,15 @@ fn bracket<const N: usize>(keys: &[(f32, [f32; N])], time: f32) -> ([f32; N], [f
     (
         a.1,
         b.1,
-        ((time - a.0) / (b.0 - a.0).max(1e-8)).clamp(0., 1.),
+        ((time - seconds(a.0)) / (seconds(b.0) - seconds(a.0)).max(1e-8)).clamp(0., 1.),
     )
 }
-fn vec_at(keys: &[(f32, [f32; 3])], time: f32) -> Vec3 {
-    let (a, b, t) = bracket(keys, time);
+fn vec_at<T: Copy>(keys: &[(T, [f32; 3])], time: f32, seconds: impl Fn(T) -> f32) -> Vec3 {
+    let (a, b, t) = bracket(keys, time, seconds);
     Vec3::from_array(a).lerp(Vec3::from_array(b), t)
 }
-fn quat_at(keys: &[(f32, [f32; 4])], time: f32) -> Quat {
-    let (a, b, t) = bracket(keys, time);
+fn quat_at<T: Copy>(keys: &[(T, [f32; 4])], time: f32, seconds: impl Fn(T) -> f32) -> Quat {
+    let (a, b, t) = bracket(keys, time, seconds);
     let normalized = |q| {
         let q = Quat::from_array(q);
         if q.length_squared() > 1e-10 {
@@ -306,17 +360,11 @@ fn quat_at(keys: &[(f32, [f32; 4])], time: f32) -> Quat {
 fn global_time(period: u32, time: f64) -> f32 {
     (time % f64::from((period as f32 / 1000.).max(1e-3))) as f32
 }
+fn key_seconds(milliseconds: u32) -> f32 {
+    milliseconds as f32 / 1000.
+}
 fn global_vec(ch: &GlobalSeqChannel<[f32; 3]>, time: f64) -> Vec3 {
-    let keys: Vec<_> = ch
-        .keys
-        .iter()
-        .map(|(t, v)| (*t as f32 / 1000., *v))
-        .collect();
-    if keys.is_empty() {
-        Vec3::ZERO
-    } else {
-        vec_at(&keys, global_time(ch.period_ms, time))
-    }
+    vec_at(&ch.keys, global_time(ch.period_ms, time), key_seconds)
 }
 pub fn basis() -> Mat4 {
     Mat4::from_cols(
@@ -427,9 +475,99 @@ mod tests {
             ],
             events: vec![],
         };
+        let mut alias = animation.clone();
+        alias.bones.clear();
+        let mut sampler = PoseSampler::new(
+            &skeleton,
+            Arc::new(vec![Arc::new(animation.clone()), Arc::new(alias)]),
+        );
+        assert!(sampler
+            .visit(999, 0., None, |_, _| unreachable!())
+            .is_none());
+        for time in [-0.5, 0., 0.25, 1., 3.] {
+            let mut actual = vec![];
+            sampler.reset(&mut actual);
+            let mut visited = Vec::new();
+            sampler
+                .visit(0, time, None, |bone, value| {
+                    actual[bone].accumulate(value, 1.);
+                    visited.push(bone);
+                })
+                .unwrap();
+            let mut expected = rest_locals(&skeleton);
+            for (bone, local) in expected.iter_mut().enumerate() {
+                // Dense first-record search from the original sampler.
+                if let Some(track) = animation.bones.iter().find(|t| usize::from(t.bone) == bone) {
+                    let sampled = sample_track(local.bind, track, time);
+                    local.accumulate(&sampled, 1.);
+                }
+            }
+            sampler
+                .visit(0, time, Some(&[true, false, true]), |_, _| {
+                    panic!("masked-out bone must not be sampled")
+                })
+                .unwrap();
+            assert_eq!(visited, [1]);
+            assert_eq!(actual, expected);
+        }
         let models = compose(&skeleton, &sample_locals(&skeleton, &animation, 0.25)).unwrap();
         assert_eq!(models[0].w_axis.truncate(), Vec3::new(1., 0., 0.));
         assert_eq!(models[1].w_axis.truncate(), Vec3::new(3., 3., 0.));
         assert_eq!(models[2].w_axis.truncate(), Vec3::new(3., 5., 0.));
+    }
+
+    #[test]
+    fn global_keys_match_the_materialized_seconds_at_period_boundaries() {
+        let vector = GlobalSeqChannel {
+            period_ms: 2000,
+            keys: vec![
+                (100, [0., 1., 2.]),
+                (750, [1., 0., -1.]),
+                (750, [2., -1., 1.]),
+                (1625, [2., 3., 4.]),
+            ],
+        };
+        let rotation = GlobalSeqChannel {
+            period_ms: 2000,
+            keys: vec![
+                (100, Quat::IDENTITY.to_array()),
+                (750, Quat::from_rotation_x(0.3).to_array()),
+                (1625, Quat::from_rotation_y(0.8).to_array()),
+            ],
+        };
+        let vec_keys: Vec<_> = vector
+            .keys
+            .iter()
+            .map(|(t, v)| (*t as f32 / 1000., *v))
+            .collect();
+        let quat_keys: Vec<_> = rotation
+            .keys
+            .iter()
+            .map(|(t, v)| (*t as f32 / 1000., *v))
+            .collect();
+        let globals = [GlobalSeqBone {
+            bone: 0,
+            translation: Some(vector),
+            scale: None,
+            rotation: Some(rotation),
+        }];
+        for time in [-0.5, 0., 0.1, 0.6, 0.75, 1.625, 1.99, 2., 123456789.123] {
+            let mut locals = [Local {
+                bind: Vec3::ZERO,
+                translation: None,
+                rotation: None,
+                scale: None,
+            }];
+            apply_globals(&mut locals, &globals, time);
+            let cursor = global_time(2000, time);
+            assert_eq!(
+                locals[0].translation,
+                Some((vec_at(&vec_keys, cursor, |t| t), 1.))
+            );
+            assert_eq!(
+                locals[0].rotation,
+                Some((quat_at(&quat_keys, cursor, |t| t), 1.))
+            );
+        }
     }
 }
