@@ -78,7 +78,10 @@ fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
     scene.active_camera = Some(camera);
 
     let mut rain = pass(vec![quad([-1., -1., 1., 1.], 0.2, [0.; 4], FxBlend::Add)]);
-    let mut mist = pass(vec![quad([-1., -1., 1., 1.], 0.2, [0.; 4], FxBlend::Add)]);
+    // Reserve a patch of the open background with a depth-writing effect.
+    let mut occluder = quad([0.25, 0.25, 0.75, 0.75], 0.2, [0.; 4], FxBlend::Add);
+    occluder.depth_write = true;
+    let mut occluders = pass(vec![occluder]);
     let mut beacons = pass(vec![
         // Reverse-Z 0.025 is behind the blue wall (~0.05), but in front of the
         // empty background. The adjacent green piece is in front of the wall.
@@ -92,17 +95,24 @@ fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
     ]);
 
     for _ in 0..2 {
+        let published = beacons.capture_paint();
         engine.update(0.);
         engine
             .compose_frame()
             .expect("scene camera")
             .add_custom_pass(HookStage::BeforePostProcess, |graph, bb| {
-                let (mut color, mut depth) = (bb.scene_color.unwrap(), bb.scene_depth);
-                for pass in [&mut rain, &mut mist, &mut beacons] {
-                    (color, depth) = pass
-                        .wire_gamma_hdr_with_depth(graph, color, depth)
-                        .expect("same-grid HDR scene/depth");
-                }
+                let (color, depth) = rain
+                    .wire_world_gamma_hdr(graph, bb.scene_color.unwrap(), bb.scene_depth, None)
+                    .unwrap();
+                assert_eq!(depth, bb.scene_depth);
+                let (color, written) = occluders
+                    .wire_world_gamma_hdr(graph, color, depth, None)
+                    .unwrap();
+                assert_ne!(written, depth);
+                let (color, depth) = beacons
+                    .wire_world_gamma_hdr(graph, color, written, Some(published))
+                    .unwrap();
+                assert_eq!(depth, written);
                 GraphBlackboard {
                     scene_color: Some(color),
                     scene_depth: depth,
@@ -111,12 +121,17 @@ fn gpu_hdr_chain_preserves_scene_occlusion_for_later_effects() {
             })
             .render();
     }
-    assert!(rain.frames_submitted >= 2 && mist.frames_submitted >= 2);
+    assert!(rain.frames_submitted >= 2 && occluders.frames_submitted >= 2);
     let pixels = engine.readback_pixels().expect("GPU readback");
     let pixel = |x: usize, y: usize| &pixels[(y * 64 + x) * 4..(y * 64 + x) * 4 + 4];
     let occluded = pixel(16, 32);
     let exposed = pixel(48, 32);
     let foreground = pixel(16, 16);
+    let behind_effect = pixel(48, 16);
+    assert!(
+        behind_effect[..3].iter().all(|&c| c < 5),
+        "depth written by an effect must hide a later beacon: {behind_effect:?}"
+    );
     assert!(
         occluded[0] < 5 && occluded[2] > 150,
         "wall must hide rear beacon: {occluded:?}"

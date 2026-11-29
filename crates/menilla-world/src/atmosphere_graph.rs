@@ -56,13 +56,9 @@ impl<'a> EffectDraw<'a> {
         depth: Option<TextureNodeId>,
         label: &str,
     ) -> (TextureNodeId, Option<TextureNodeId>) {
-        let result = match self.paint {
-            Some(paint) => self
-                .pass
-                .wire_published_gamma_hdr(paint, graph, color, depth),
-            None => self.pass.wire_gamma_hdr_with_depth(graph, color, depth),
-        };
-        result.unwrap_or_else(|error| panic!("source {label} FX graph: {error:#}"))
+        self.pass
+            .wire_world_gamma_hdr(graph, color, depth, self.paint)
+            .unwrap_or_else(|error| panic!("source {label} FX graph: {error:#}"))
     }
 }
 

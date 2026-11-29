@@ -7,8 +7,8 @@
 //! Authored texture/vertex colours remain gamma values. The source HDR path blends
 //! into Rgba16Float before FFX; the retained legacy path uses an 8-bit gamma target
 //! after the existing linear scene presentation. These paths are explicitly distinct.
-//! Scene depth is copied into a private depth attachment, preserving the scene's reverse Z
-//! and allowing opaque effect pieces to occlude their own subsequent transparent pieces.
+//! World draws can load the current HDR attachment and test the scene's reverse Z directly.
+//! Streams that write depth publish private coverage for subsequent transparent pieces.
 
 use std::{borrow::Borrow, collections::HashMap, ops::Range, sync::Arc};
 
@@ -16,6 +16,7 @@ use std::{borrow::Borrow, collections::HashMap, ops::Range, sync::Arc};
 mod depth_chain_tests;
 
 use bytemuck::{Pod, Zeroable};
+use myth::renderer::core::{gpu::Tracked, PreparedBindGroupId};
 use myth::renderer::graph::core::{
     ExecuteContext, GraphBlackboard, PassNode, PrepareContext, RenderGraph, TextureDesc,
     TextureNodeId,
@@ -165,21 +166,10 @@ impl FxLighting {
 }
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
-struct GpuVertex {
+struct LitVertex {
     vertex: FxVertex,
     normal: [f32; 3],
     point: [f32; 4],
-    draw: u32,
-}
-impl From<FxVertex> for GpuVertex {
-    fn from(vertex: FxVertex) -> Self {
-        Self {
-            vertex,
-            normal: [0.; 3],
-            point: [0.; 4],
-            draw: 0,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -229,6 +219,7 @@ pub struct FxFrame {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct PipelineKey {
+    vertex_lighting: bool,
     blend: FxBlend,
     depth_write: bool,
     depth_test: bool,
@@ -243,6 +234,7 @@ struct Draw {
     sampler: usize,
     srgb: bool,
     key: PipelineKey,
+    vertices: Range<u64>,
     indices: Range<u32>,
 }
 
@@ -277,18 +269,18 @@ struct GpuState {
     index_buffer: wgpu::Buffer,
     index_capacity: u64,
     background_pipeline: Option<wgpu::RenderPipeline>,
-    background_layout: Option<wgpu::BindGroupLayout>,
+    background_layout: Option<Tracked<wgpu::BindGroupLayout>>,
     background_kind: Option<(u8, wgpu::TextureFormat, bool)>,
-    background_group: Option<wgpu::BindGroup>,
     output_pipeline: Option<wgpu::RenderPipeline>,
-    output_layout: wgpu::BindGroupLayout,
+    output_layout: Tracked<wgpu::BindGroupLayout>,
     output_format: Option<wgpu::TextureFormat>,
-    output_group: Option<wgpu::BindGroup>,
 }
 
 #[derive(Default)]
 struct FxGeometry {
-    vertices: Vec<GpuVertex>,
+    // Each draw addresses its own vertex slice with the batch's original indices.
+    vertex_bytes: Vec<u8>,
+    vertex_count: usize,
     draw_rows: Vec<[[f32; 4]; 16]>,
     indices: Vec<u32>,
     draws: Vec<Draw>,
@@ -374,7 +366,8 @@ impl WowEffectPass {
             self.paint.geometry = Arc::default();
         }
         let geometry = Arc::get_mut(&mut self.paint.geometry).unwrap();
-        geometry.vertices.clear();
+        geometry.vertex_bytes.clear();
+        geometry.vertex_count = 0;
         geometry.indices.clear();
         geometry.draws.clear();
         geometry.draw_rows.clear();
@@ -421,40 +414,35 @@ impl WowEffectPass {
                 self.rejected_batches += 1;
                 continue;
             }
-            let draw_index = geometry.draw_rows.len() as u32;
             geometry
                 .draw_rows
                 .push(batch.lighting.as_ref().map_or([[0.; 4]; 16], |l| l.rows));
-            let base = geometry.vertices.len() as u32;
+            let vertex_start = geometry.vertex_bytes.len() as u64;
             let first = geometry.indices.len() as u32;
-            geometry
-                .vertices
-                .extend(
-                    batch
-                        .vertices
-                        .iter()
-                        .copied()
-                        .enumerate()
-                        .map(|(i, vertex)| GpuVertex {
+            let vertex_lighting = batch
+                .lighting
+                .as_ref()
+                .filter(|l| !l.normals.is_empty() || !l.points.is_empty());
+            if let Some(lighting) = vertex_lighting {
+                geometry
+                    .vertex_bytes
+                    .reserve(batch.vertices.len() * size_of::<LitVertex>());
+                for (index, &vertex) in batch.vertices.iter().enumerate() {
+                    geometry
+                        .vertex_bytes
+                        .extend_from_slice(bytemuck::bytes_of(&LitVertex {
                             vertex,
-                            normal: batch
-                                .lighting
-                                .as_ref()
-                                .and_then(|l| l.normals.get(i))
-                                .copied()
-                                .unwrap_or([0.; 3]),
-                            point: batch
-                                .lighting
-                                .as_ref()
-                                .and_then(|l| l.points.get(i))
-                                .copied()
-                                .unwrap_or([0.; 4]),
-                            draw: draw_index,
-                        }),
-                );
-            geometry
-                .indices
-                .extend(batch.indices.iter().copied().map(|i| i + base));
+                            normal: lighting.normals.get(index).copied().unwrap_or_default(),
+                            point: lighting.points.get(index).copied().unwrap_or_default(),
+                        }));
+                }
+            } else {
+                geometry
+                    .vertex_bytes
+                    .extend_from_slice(bytemuck::cast_slice(&batch.vertices));
+            }
+            geometry.vertex_count += batch.vertices.len();
+            geometry.indices.extend_from_slice(&batch.indices);
             geometry.draws.push(Draw {
                 texture: batch.texture,
                 texture1: batch.lighting.as_ref().and_then(|l| l.texture1),
@@ -465,12 +453,14 @@ impl WowEffectPass {
                     .as_ref()
                     .is_some_and(|l| l.rows[8][0] < 1.5 && l.rows[8][3] > 0.5),
                 key: PipelineKey {
+                    vertex_lighting: vertex_lighting.is_some(),
                     blend: batch.blend,
                     depth_write: batch.depth_write,
                     depth_test: batch.depth_test,
                     two_sided: batch.two_sided,
                     depth_bias: batch.depth_bias,
                 },
+                vertices: vertex_start..geometry.vertex_bytes.len() as u64,
                 indices: first..geometry.indices.len() as u32,
             });
         }
@@ -497,13 +487,7 @@ impl WowEffectPass {
         }
         let out_desc = graph.texture_desc(blackboard.surface_out);
         let depth = blackboard.scene_depth;
-        let depth_kind = depth.map_or(0, |id| {
-            if graph.texture_desc(id).format.is_depth_stencil_format() {
-                1
-            } else {
-                2
-            }
-        });
+        let background = SceneCopy::new(graph, source, depth);
         let (target, gamma) = graph.add_pass("WoW spell effects", |builder| {
             builder.read_texture(source);
             if let Some(depth) = depth {
@@ -531,14 +515,12 @@ impl WowEffectPass {
             (
                 EffectNode {
                     pass: self,
-                    source,
-                    depth,
-                    depth_kind,
+                    background: Some(background),
                     gamma,
-                    scratch_depth,
+                    depth_attachment: scratch_depth,
                     target: Some(target),
+                    output_group: None,
                     gamma_format: wgpu::TextureFormat::Rgba8Unorm,
-                    source_is_gamma: false,
                     width: out_desc.size.width,
                     height: out_desc.size.height,
                     output_format: out_desc.format,
@@ -576,7 +558,23 @@ impl WowEffectPass {
         source: TextureNodeId,
         depth: Option<TextureNodeId>,
     ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
-        self.wire_source_gamma_with_depth(graph, source, depth, wgpu::TextureFormat::Rgba16Float)
+        self.wire_source_gamma_with_depth(graph, source, depth, GammaTarget::SampledHdr)
+    }
+
+    /// Consumes the world's current authored-gamma color version. Subsequent
+    /// draws must use the returned color and depth. The optional paint is a
+    /// publication from the same stream as this render consumer.
+    pub fn wire_world_gamma_hdr<'a>(
+        &'a mut self,
+        graph: &mut RenderGraph<'a>,
+        color: TextureNodeId,
+        depth: Option<TextureNodeId>,
+        paint: Option<FxPaint>,
+    ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
+        if let Some(paint) = paint {
+            self.paint = paint;
+        }
+        self.wire_source_gamma_with_depth(graph, color, depth, GammaTarget::WorldAttachment)
     }
 
     /// Use one source stream's paints in order. A new stream starts with an
@@ -600,7 +598,7 @@ impl WowEffectPass {
         source: TextureNodeId,
         depth: Option<TextureNodeId>,
     ) -> anyhow::Result<TextureNodeId> {
-        self.wire_source_gamma_with_depth(graph, source, depth, wgpu::TextureFormat::Rgba8Unorm)
+        self.wire_source_gamma_with_depth(graph, source, depth, GammaTarget::SampledUi)
             .map(|(color, _)| color)
     }
     fn wire_source_gamma_with_depth<'a>(
@@ -608,8 +606,14 @@ impl WowEffectPass {
         graph: &mut RenderGraph<'a>,
         source: TextureNodeId,
         depth: Option<TextureNodeId>,
-        format: wgpu::TextureFormat,
+        target: GammaTarget,
     ) -> anyhow::Result<(TextureNodeId, Option<TextureNodeId>)> {
+        let format = match target {
+            GammaTarget::SampledUi => wgpu::TextureFormat::Rgba8Unorm,
+            GammaTarget::SampledHdr | GammaTarget::WorldAttachment => {
+                wgpu::TextureFormat::Rgba16Float
+            }
+        };
         let desc = graph.texture_desc(source);
         anyhow::ensure!(
             desc.format == format
@@ -631,59 +635,78 @@ impl WowEffectPass {
         if self.paint.geometry.draws.is_empty() && self.textures_ready() {
             return Ok((source, depth));
         }
-        let depth_kind = depth.map_or(0, |d| {
-            if graph.texture_desc(d).format.is_depth_stencil_format() {
-                1
-            } else {
-                2
-            }
+        let shared_depth = depth.filter(|&id| {
+            let d = graph.texture_desc(id);
+            matches!(target, GammaTarget::WorldAttachment)
+                && desc.mip_level_count == 1
+                && desc.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                && d.format == wgpu::TextureFormat::Depth32Float
+                && d.dimension == wgpu::TextureDimension::D2
+                && d.mip_level_count == 1
+                && d.usage.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                && !self
+                    .paint
+                    .geometry
+                    .draws
+                    .iter()
+                    .any(|draw| draw.key.depth_write)
         });
-        let label = if format == wgpu::TextureFormat::Rgba8Unorm {
-            "WoW source UI byte effects"
-        } else {
-            "WoW source HDR effects"
+        let background = shared_depth
+            .is_none()
+            .then(|| SceneCopy::new(graph, source, depth));
+        let label = match (target, shared_depth) {
+            (GammaTarget::WorldAttachment, Some(_)) => "WoW world HDR effects",
+            (GammaTarget::SampledUi, _) => "WoW source UI byte effects",
+            _ => "WoW source HDR effects",
         };
         Ok(graph.add_pass(label, |builder| {
-            builder.read_texture(source);
-            if let Some(depth) = depth {
-                builder.read_texture(depth);
-            }
-            let gamma = builder.create_texture(
-                "WoW source gamma with effects",
-                TextureDesc::new_2d(
-                    desc.size.width,
-                    desc.size.height,
-                    format,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT
-                        | wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::COPY_SRC,
-                ),
-            );
-            let scratch_depth = builder.create_texture(
-                "WoW source FX private reverse depth",
-                TextureDesc::new_2d(
-                    desc.size.width,
-                    desc.size.height,
-                    wgpu::TextureFormat::Depth32Float,
-                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
-                ),
-            );
+            let (gamma, depth_attachment) = if let Some(depth) = shared_depth {
+                (
+                    builder.mutate_texture(source, "WoW world color with effects"),
+                    builder.read_texture(depth),
+                )
+            } else {
+                builder.read_texture(source);
+                if let Some(depth) = depth {
+                    builder.read_texture(depth);
+                }
+                let usage =
+                    wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
+                (
+                    builder.create_texture(
+                        "WoW source gamma with effects",
+                        TextureDesc::new_2d(
+                            desc.size.width,
+                            desc.size.height,
+                            format,
+                            usage | wgpu::TextureUsages::COPY_SRC,
+                        ),
+                    ),
+                    builder.create_texture(
+                        "WoW source FX private reverse depth",
+                        TextureDesc::new_2d(
+                            desc.size.width,
+                            desc.size.height,
+                            wgpu::TextureFormat::Depth32Float,
+                            usage,
+                        ),
+                    ),
+                )
+            };
             (
                 EffectNode {
                     pass: self,
-                    source,
-                    depth,
-                    depth_kind,
+                    background,
                     gamma,
-                    scratch_depth,
+                    depth_attachment,
                     target: None,
+                    output_group: None,
                     gamma_format: format,
-                    source_is_gamma: true,
                     width: desc.size.width,
                     height: desc.size.height,
                     output_format: format,
                 },
-                (gamma, Some(scratch_depth)),
+                (gamma, Some(depth_attachment)),
             )
         }))
     }
@@ -693,28 +716,58 @@ impl WowEffectPass {
             "backend":"Myth custom WoW effect pass",
             "blend_space":if self.submitted_gamma_hdr {"source gamma HDR Rgba16Float before FFX/UI"} else if self.submitted_ui_gamma {"source UI byte gamma Rgba8Unorm; per-write clamp"} else {"legacy 8-bit gamma after linear presentation"},
             "source_gamma_hdr_submitted":self.submitted_gamma_hdr,
-            "draws":self.paint.geometry.draws.len(), "vertices":self.paint.geometry.vertices.len(),
+            "draws":self.paint.geometry.draws.len(), "vertices":self.paint.geometry.vertex_count,
+            "vertex_upload_bytes":self.paint.geometry.vertex_bytes.len(),
             "triangles":self.paint.geometry.indices.len()/3, "textures":self.paint.textures.len(),
             "textures_uploaded":self.uploaded_textures,
             "mipmapped_textures":self.paint.textures.iter().filter(|t| !t.mipmaps.is_empty()).count(),
             "texture_mip_levels":self.paint.textures.iter().map(|t|1+t.mipmaps.len()).sum::<usize>(),
             "frames_submitted":self.frames_submitted,
             "rejected_batches":self.rejected_batches,
-            "depth":"private reverse-Z copied from current scene depth",
+            "depth":"scene reverse-Z; depth-writing effects publish private coverage",
         })
+    }
+}
+
+enum GammaTarget {
+    WorldAttachment,
+    SampledHdr,
+    SampledUi,
+}
+
+struct SceneCopy {
+    color: TextureNodeId,
+    depth: Option<TextureNodeId>,
+    depth_kind: u8,
+    bind_group: Option<PreparedBindGroupId>,
+}
+
+impl SceneCopy {
+    fn new(graph: &RenderGraph<'_>, color: TextureNodeId, depth: Option<TextureNodeId>) -> Self {
+        let depth_kind = depth.map_or(0, |id| {
+            if graph.texture_desc(id).format.is_depth_stencil_format() {
+                1
+            } else {
+                2
+            }
+        });
+        Self {
+            color,
+            depth,
+            depth_kind,
+            bind_group: None,
+        }
     }
 }
 
 struct EffectNode<'a> {
     pass: &'a mut WowEffectPass,
-    source: TextureNodeId,
-    depth: Option<TextureNodeId>,
-    depth_kind: u8,
+    background: Option<SceneCopy>,
     gamma: TextureNodeId,
-    scratch_depth: TextureNodeId,
+    depth_attachment: TextureNodeId,
     target: Option<TextureNodeId>,
+    output_group: Option<PreparedBindGroupId>,
     gamma_format: wgpu::TextureFormat,
-    source_is_gamma: bool,
     width: u32,
     height: u32,
     output_format: wgpu::TextureFormat,
@@ -729,7 +782,7 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
         gpu.upload_textures(ctx, &self.pass.paint.textures, self.pass.uploaded_textures);
         gpu.upload_frame(
             ctx,
-            &self.pass.paint.geometry.vertices,
+            &self.pass.paint.geometry.vertex_bytes,
             &self.pass.paint.geometry.indices,
         );
         gpu.upload_draws(ctx, &self.pass.paint.geometry.draw_rows);
@@ -756,38 +809,32 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 ));
             }
         }
-        let background_key = (self.depth_kind, self.gamma_format, self.source_is_gamma);
+        let Some(background) = &mut self.background else {
+            return;
+        };
+        let source_is_gamma = self.target.is_none();
+        let background_key = (background.depth_kind, self.gamma_format, source_is_gamma);
         if gpu.background_kind != Some(background_key) {
             let (layout, pipeline) = background_pipeline_for_target(
                 ctx.device,
-                self.depth_kind,
+                background.depth_kind,
                 &gpu.view_layout,
                 self.gamma_format,
-                self.source_is_gamma,
+                source_is_gamma,
             );
-            gpu.background_layout = Some(layout);
+            gpu.background_layout = Some(Tracked::new(layout));
             gpu.background_pipeline = Some(pipeline);
             gpu.background_kind = Some(background_key);
         }
-        let depth_view = ctx
-            .views
-            .get_texture_view(self.depth.unwrap_or(self.source));
-        gpu.background_group = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("WoW effect scene inputs"),
-            layout: gpu.background_layout.as_ref().expect("background layout"),
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(
-                        ctx.views.get_texture_view(self.source),
-                    ),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(depth_view),
-                },
-            ],
-        }));
+        background.bind_group = Some(
+            ctx.build_bind_group(
+                gpu.background_layout.as_ref().expect("background layout"),
+                Some("WoW effect scene inputs"),
+            )
+            .bind_texture(0, background.color)
+            .bind_texture(1, background.depth.unwrap_or(background.color))
+            .build(),
+        );
         if self.target.is_none() {
             return;
         }
@@ -799,16 +846,11 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
             ));
             gpu.output_format = Some(self.output_format);
         }
-        gpu.output_group = Some(ctx.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("WoW effect gamma output"),
-            layout: &gpu.output_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: wgpu::BindingResource::TextureView(
-                    ctx.views.get_texture_view(self.gamma),
-                ),
-            }],
-        }));
+        self.output_group = Some(
+            ctx.build_bind_group(&gpu.output_layout, Some("WoW effect gamma output"))
+                .bind_texture(0, self.gamma)
+                .build(),
+        );
     }
 
     fn execute(&self, ctx: &ExecuteContext, encoder: &mut wgpu::CommandEncoder) {
@@ -820,7 +862,11 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
             depth_slice: None,
             resolve_target: None,
             ops: wgpu::Operations {
-                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                load: if self.background.is_some() {
+                    wgpu::LoadOp::Clear(wgpu::Color::BLACK)
+                } else {
+                    wgpu::LoadOp::Load
+                },
                 store: wgpu::StoreOp::Store,
             },
         };
@@ -829,8 +875,9 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 label: Some("WoW gamma byte blend"),
                 color_attachments: &[Some(gamma_color)],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: ctx.get_texture_view(self.scratch_depth),
-                    depth_ops: Some(wgpu::Operations {
+                    view: ctx.get_texture_view(self.depth_attachment),
+                    // Omitting operations binds shared scene depth read-only.
+                    depth_ops: self.background.as_ref().map(|_| wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
                         // Source HDR/UI lanes publish this attachment's SSA to
                         // the next world pass; a discarded depth has no contents
@@ -847,21 +894,24 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(
-                gpu.background_pipeline
-                    .as_ref()
-                    .expect("background pipeline"),
-            );
-            pass.set_bind_group(0, &gpu.view_group, &[]);
-            pass.set_bind_group(
-                1,
-                gpu.background_group.as_ref().expect("background group"),
-                &[],
-            );
-            pass.draw(0..3, 0..1);
-            pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+            if let Some(background) = &self.background {
+                pass.set_pipeline(
+                    gpu.background_pipeline
+                        .as_ref()
+                        .expect("background pipeline"),
+                );
+                pass.set_bind_group(0, &gpu.view_group, &[]);
+                pass.set_bind_group(
+                    1,
+                    ctx.resolve_prepared_bind_group(
+                        background.bind_group.expect("background group"),
+                    ),
+                    &[],
+                );
+                pass.draw(0..3, 0..1);
+            }
             pass.set_index_buffer(gpu.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for draw in &self.pass.paint.geometry.draws {
+            for (index, draw) in self.pass.paint.geometry.draws.iter().enumerate() {
                 // Browser uploads are spread across frames. Never sample an
                 // uninitialized texture while the loading screen is active.
                 if draw.texture >= gpu.textures.len()
@@ -883,7 +933,10 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                         ),
                     &[],
                 );
-                pass.draw_indexed(draw.indices.clone(), 0, 0..1);
+                pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(draw.vertices.clone()));
+                // The shader gets one draw-row index from the instance range.
+                let row = index as u32;
+                pass.draw_indexed(draw.indices.clone(), 0, row..row + 1);
             }
         }
         if let Some(target_id) = self.target {
@@ -905,7 +958,11 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
                 multiview_mask: None,
             });
             pass.set_pipeline(gpu.output_pipeline.as_ref().expect("output pipeline"));
-            pass.set_bind_group(0, gpu.output_group.as_ref().expect("output group"), &[]);
+            pass.set_bind_group(
+                0,
+                ctx.resolve_prepared_bind_group(self.output_group.expect("output group")),
+                &[],
+            );
             pass.draw(0..3, 0..1);
         }
     }
@@ -914,9 +971,9 @@ impl<'a> PassNode<'a> for EffectNode<'a> {
         self.pass.uploaded_textures = self.pass.gpu.as_ref().map_or(0, |gpu| gpu.textures.len());
         self.pass.frames_submitted += 1;
         self.pass.submitted_gamma_hdr =
-            self.source_is_gamma && self.gamma_format == wgpu::TextureFormat::Rgba16Float;
+            self.target.is_none() && self.gamma_format == wgpu::TextureFormat::Rgba16Float;
         self.pass.submitted_ui_gamma =
-            self.source_is_gamma && self.gamma_format == wgpu::TextureFormat::Rgba8Unorm;
+            self.target.is_none() && self.gamma_format == wgpu::TextureFormat::Rgba8Unorm;
     }
 }
 
@@ -1058,11 +1115,9 @@ impl GpuState {
             background_pipeline: None,
             background_layout: None,
             background_kind: None,
-            background_group: None,
             output_pipeline: None,
-            output_layout,
+            output_layout: Tracked::new(output_layout),
             output_format: None,
-            output_group: None,
         }
     }
 
@@ -1230,8 +1285,7 @@ impl GpuState {
         ctx.queue_writes
             .write_unmanaged_buffer(&self.draw_buffer, 0, bytes);
     }
-    fn upload_frame(&mut self, ctx: &PrepareContext, vertices: &[GpuVertex], indices: &[u32]) {
-        let vb = bytemuck::cast_slice(vertices);
+    fn upload_frame(&mut self, ctx: &PrepareContext, vb: &[u8], indices: &[u32]) {
         let ib = bytemuck::cast_slice(indices);
         if vb.len() as u64 > self.vertex_capacity {
             self.vertex_capacity = (vb.len() as u64).next_power_of_two();
@@ -1304,27 +1358,72 @@ fn effect_pipeline_for_target(
         FxBlend::Mod2x => "fs_mod2x",
         _ => "fs_effect",
     };
+    let (vertex, stride, attributes): (_, _, &[wgpu::VertexAttribute]) = if key.vertex_lighting {
+        (
+            "vs_lit_effect",
+            size_of::<LitVertex>(),
+            &wgpu::vertex_attr_array![
+                0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x4
+            ],
+        )
+    } else {
+        (
+            "vs_effect",
+            size_of::<FxVertex>(),
+            &wgpu::vertex_attr_array![
+                0 => Float32x3, 1 => Float32x2, 2 => Float32x4
+            ],
+        )
+    };
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("WoW original effect blend"), layout: Some(&layout),
+        label: Some("WoW original effect blend"),
+        layout: Some(&layout),
         vertex: wgpu::VertexState {
-            module: shader, entry_point: Some("vs_effect"), compilation_options: Default::default(),
+            module: shader,
+            entry_point: Some(vertex),
+            compilation_options: Default::default(),
             buffers: &[wgpu::VertexBufferLayout {
-                array_stride: size_of::<GpuVertex>() as u64, step_mode: wgpu::VertexStepMode::Vertex,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x2, 2 => Float32x4, 3 => Float32x3, 4 => Float32x4, 5 => Uint32],
+                array_stride: stride as u64,
+                step_mode: wgpu::VertexStepMode::Vertex,
+                attributes,
             }],
         },
-        primitive: wgpu::PrimitiveState { cull_mode: if key.two_sided { None } else { Some(wgpu::Face::Back) }, ..Default::default() },
+        primitive: wgpu::PrimitiveState {
+            cull_mode: if key.two_sided {
+                None
+            } else {
+                Some(wgpu::Face::Back)
+            },
+            ..Default::default()
+        },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(key.depth_write),
-            depth_compare: Some(if key.depth_test { wgpu::CompareFunction::GreaterEqual } else { wgpu::CompareFunction::Always }),
-            stencil: Default::default(), bias: wgpu::DepthBiasState { constant: key.depth_bias, slope_scale: 0.0, clamp: 0.0 },
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(key.depth_write),
+            depth_compare: Some(if key.depth_test {
+                wgpu::CompareFunction::GreaterEqual
+            } else {
+                wgpu::CompareFunction::Always
+            }),
+            stencil: Default::default(),
+            bias: wgpu::DepthBiasState {
+                constant: key.depth_bias,
+                slope_scale: 0.0,
+                clamp: 0.0,
+            },
         }),
         multisample: Default::default(),
         fragment: Some(wgpu::FragmentState {
-            module: shader, entry_point: Some(fragment), compilation_options: Default::default(),
-            targets: &[Some(wgpu::ColorTargetState { format: target_format, blend: blend_state(key.blend), write_mask: wgpu::ColorWrites::ALL })],
+            module: shader,
+            entry_point: Some(fragment),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format: target_format,
+                blend: blend_state(key.blend),
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
         }),
-        multiview_mask: None, cache: None,
+        multiview_mask: None,
+        cache: None,
     })
 }
 

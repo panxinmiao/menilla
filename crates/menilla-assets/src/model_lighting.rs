@@ -992,26 +992,37 @@ mod vertex_light_tests {
             [0.2, 0.2, 0.2, 1.],
         );
         effect.set_source_light(Some(&header(0., 1.)), Vec3::ZERO, -Vec3::Z);
+        // A compact draw before the lit child gives it a nonzero vertex
+        // offset and draw row. Only the child covers the sampled pixel.
+        let empty_triangle = FxBatch {
+            vertices: vec![FxVertex::default(); 3],
+            indices: vec![0, 1, 2],
+            ..Default::default()
+        };
         effect.set_frame(
             FxFrame {
-                batches: vec![FxBatch {
-                    blend: FxBlend::Opaque,
-                    vertices: [[-1., -1., 0.1], [3., -1., 0.1], [-1., 3., 0.1]]
-                        .into_iter()
-                        .map(|position| FxVertex {
-                            position,
-                            uv: [0.; 2],
-                            color: [1.; 4],
-                        })
-                        .collect(),
-                    indices: vec![0, 1, 2],
-                    lighting: Some(lighting),
-                    depth_test: false,
-                    ..Default::default()
-                }],
+                batches: vec![
+                    empty_triangle,
+                    FxBatch {
+                        blend: FxBlend::Opaque,
+                        vertices: [[-1., -1., 0.1], [3., -1., 0.1], [-1., 3., 0.1]]
+                            .into_iter()
+                            .map(|position| FxVertex {
+                                position,
+                                uv: [0.; 2],
+                                color: [1.; 4],
+                            })
+                            .collect(),
+                        indices: vec![0, 1, 2],
+                        lighting: Some(lighting),
+                        depth_test: false,
+                        ..Default::default()
+                    },
+                ],
             },
             Mat4::IDENTITY.to_cols_array_2d(),
         );
+        assert_eq!(effect.stats()["vertex_upload_bytes"], 3 * 36 + 3 * 64);
         for _ in 0..2 {
             engine.update(0.);
             engine

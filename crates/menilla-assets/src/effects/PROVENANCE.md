@@ -20,19 +20,25 @@ Source copyright remains Sam, 2026, MIT OR Apache-2.0.
 - Ordinary effects bind the raw UNORM view and blend authored gamma values.
 - Celestial glare binds the same atlas's sRGB view, so texels are decoded before
   hardware filtering, then applies the source linear tint and gamma premultiply.
-- `wire_gamma_hdr_with_depth` requires resolved sampled `Rgba16Float` source gamma
-  and returns both color and exact written depth SSA. The world caller places
-  far-side effects before liquid and near-side effects afterwards, before FFX.
+- `wire_world_gamma_hdr` consumes the current world color attachment. Draws
+  that only test depth can load the HDR color and share the scene's single-sample
+  `Depth32Float` attachment. The world forwards the returned color and depth
+  through the far-side effects, liquid, near-side effects, and FFX.
+- `wire_gamma_hdr_with_depth` takes a sampled `Rgba16Float` input and returns
+  separate color and depth, so other consumers can still read the original scene.
 - `wire_gamma_unorm` requires `Rgba8Unorm` source gamma for FrameXML model panes.
   Its render target remains byte UNORM, preserving per-write clamping. It does not
   turn UI tiles into an HDR accumulation path.
 - The old `wire` entry remains explicit legacy linear-scene presentation. Its
   status is distinct in statistics; it is not the source world HDR path.
 
-Both source paths copy the supplied reverse-Z depth into a private writable
-attachment. Callers that compose subsequent depth-tested lanes must carry the
-returned depth from the HDR API. The renderer never relies on an implicit
-BeforePostProcess depth version.
+Depth-writing draws and sampled inputs use a private reverse-Z attachment.
+Its published depth includes both preceding scene coverage and the new writes.
+
+World and UI consumers upload the source position, UV, and color stream.
+Draws with per-vertex lighting also carry their normals and point-light values.
+Each draw uses its batch-local indices and selects its lighting row through
+the instance index.
 
 ## Non-model draw-row extension contract
 
