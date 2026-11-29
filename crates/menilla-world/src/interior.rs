@@ -3,7 +3,9 @@
 use super::effects::EffectPolicy;
 use crate::runtime::source_doodads::{doodad_fade_alpha as doodad_fade, doodad_fade_band};
 use anyhow::{Context, Result};
-use benilla_formats::{Chain, ChunkMesh, RenderSubmesh};
+use benilla_formats::{Chain, ChunkMesh};
+#[cfg(test)]
+use benilla_formats::RenderSubmesh;
 use menilla_assets::{
     environment_data::{PlacementId, RegionEnvironment, WmoPlacement},
     environment_extract,
