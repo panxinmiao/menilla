@@ -556,6 +556,15 @@ impl MaterialAnimation {
         self.alpha.is_some() || self.uv.is_some() || self.stage1_uv.is_some() || self.tint.is_some()
     }
 
+    pub(crate) fn needs_playing_sequence(&self) -> bool {
+        self.alpha
+            .as_ref()
+            .is_some_and(|alpha| alpha.follows_host && !alpha.frozen)
+            || matches!(self.tint, Some(TintAnimation::PerSequence { .. }))
+            || self.uv.iter().chain(&self.stage1_uv)
+                .any(|uv| !matches!(uv.lane, UvLane::Shared(_)))
+    }
+
     /// Sample the authored factor before its caller decides draw admission.
     /// With no alpha channel the gate is one; retain the existing current sample.
     pub(crate) fn sample_alpha(&mut self, world_seconds: f64, host: HostFrame) -> f32 {
@@ -661,6 +670,7 @@ mod stage1_tests {
             ..Default::default()
         };
         let mut state = MaterialAnimation::entity(&mesh, 0.0, true, false);
+        assert!(state.needs_playing_sequence());
         let host = HostFrame {
             playing: Some((1, 0.5)),
             scene_seconds: Some(90.0),
@@ -688,5 +698,40 @@ mod stage1_tests {
             false,
         );
         assert_eq!(dead.stage1_uv_offset, [0.0; 2]);
+    }
+
+    #[test]
+    fn shared_uv_uses_scene_time_and_ignores_the_models_active_sequence() {
+        let mesh = RenderSubmesh {
+            uv_anim: Some(KeyAnim {
+                period: 2.0,
+                step: false,
+                wrap: false,
+                gseq: false,
+                keys: vec![(0.0, [0.; 2]), (2.0, [2.; 2])],
+            }),
+            uv_rot_seq: SeqLoops::new(vec![None, Some(KeyAnim {
+                period: 0.,
+                step: false,
+                wrap: false,
+                gseq: false,
+                keys: vec![(0., [0., 0., 1., 0.])],
+            })]),
+            ..Default::default()
+        };
+        let idle = HostFrame {
+            playing: None,
+            scene_seconds: Some(0.5),
+        };
+        let active = HostFrame {
+            playing: Some((1, 1.5)),
+            ..idle
+        };
+        let mut shared = MaterialAnimation::entity(&mesh, 0., true, false);
+        assert!(!shared.needs_playing_sequence());
+        let sample = shared.clone().sample(9., active, true, false);
+        assert_eq!(sample, shared.sample(9., idle, true, false));
+        assert_eq!(sample.uv_offset, [0.5; 2]);
+        assert_eq!(sample.uv_affine, [0.; 4]);
     }
 }

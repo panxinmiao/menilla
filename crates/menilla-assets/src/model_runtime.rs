@@ -162,6 +162,9 @@ impl PublishedModel {
             .behavior_mut::<InstanceMaterials>(&id)
             .context("standing material owner removed")?;
         runtime.animated_materials = batches.iter().any(|batch| batch.animation.animated());
+        runtime.needs_playing_sequence = batches
+            .iter()
+            .any(|batch| batch.animation.needs_playing_sequence());
         runtime.room_samples.take();
         let old = std::mem::replace(&mut runtime.batches, batches);
         runtime.host = host;
@@ -415,6 +418,9 @@ impl PublishedModel {
         metadata.owner = BehaviorOwner::Node(root);
         metadata.phase = BehaviorPhase::AfterAnimation;
         let animated_materials = batches.iter().any(|batch| batch.animation.animated());
+        let needs_playing_sequence = batches
+            .iter()
+            .any(|batch| batch.animation.needs_playing_sequence());
         // The world publisher owns constant alpha and visibility for this lane.
         // Keep the disabled node-owned behavior as the exact material lease owner.
         if room_owns_constant_materials(
@@ -450,6 +456,7 @@ impl PublishedModel {
                 clock,
                 batches,
                 animated_materials,
+                needs_playing_sequence,
                 room_samples: Default::default(),
                 admission,
                 publish_pipeline,
@@ -479,6 +486,7 @@ struct InstanceMaterials {
     clock: SharedSceneClock,
     batches: Vec<BoundMaterial>,
     animated_materials: bool,
+    needs_playing_sequence: bool,
     room_samples: std::sync::OnceLock<Arc<RoomSampleBuffer>>,
     admission: Option<InstanceAdmission>,
     publish_pipeline: bool,
@@ -615,6 +623,7 @@ struct MaterialPublicationProfile {
 struct MaterialPublicationCounts {
     instances_with_rig: u64,
     instances_with_animated_materials: u64,
+    playing_sequence_lookups: u64,
     visited: u64,
     animated_batches: u64,
     admitted: u64,
@@ -940,9 +949,10 @@ impl SceneLogic for InstanceMaterials {
         if let Some(profile) = profile.as_mut() {
             profile.counts.instances_with_rig += u64::from(self.host.has_rig);
             profile.counts.instances_with_animated_materials += u64::from(self.animated_materials);
+            profile.counts.playing_sequence_lookups += u64::from(self.needs_playing_sequence);
         }
         let seconds = self.clock.get();
-        let frame = if self.animated_materials {
+        let frame = if self.needs_playing_sequence {
             self.host_frame(context.scene(), seconds)
         } else {
             HostFrame {
