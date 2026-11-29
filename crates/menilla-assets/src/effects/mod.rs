@@ -31,6 +31,7 @@ pub struct FxVertex {
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(feature = "scene-profile", derive(PartialEq))]
 pub struct FxTexture {
     pub width: u32,
     pub height: u32,
@@ -227,6 +228,7 @@ struct PipelineKey {
     depth_bias: i32,
 }
 
+#[cfg_attr(feature = "scene-profile", derive(PartialEq))]
 struct Draw {
     texture: usize,
     texture1: Option<usize>,
@@ -276,8 +278,11 @@ struct GpuState {
     output_format: Option<wgpu::TextureFormat>,
 }
 
+/// Validated CPU draw buffers. Texture indices refer to the originating effect stream.
 #[derive(Default)]
-struct FxGeometry {
+#[cfg_attr(feature = "scene-profile", derive(PartialEq))]
+pub struct FxGeometry {
+    rejected_batches: u64,
     // Each draw addresses its own vertex slice with the batch's original indices.
     vertex_bytes: Vec<u8>,
     vertex_count: usize,
@@ -286,9 +291,121 @@ struct FxGeometry {
     draws: Vec<Draw>,
 }
 
+impl FxGeometry {
+    /// Prepare draw buffers on the CPU using the originating stream's texture count.
+    pub fn prepare(frame: &FxFrame, texture_count: usize) -> Arc<Self> {
+        let mut geometry = Self::default();
+        geometry.pack_frame(frame, texture_count);
+        Arc::new(geometry)
+    }
+
+    fn pack_frame(&mut self, frame: &FxFrame, texture_count: usize) {
+        self.rejected_batches = 0;
+        self.vertex_bytes.clear();
+        self.vertex_count = 0;
+        self.indices.clear();
+        self.draws.clear();
+        self.draw_rows.clear();
+        for batch in &frame.batches {
+            if batch.indices.is_empty() || batch.vertices.is_empty() {
+                continue;
+            }
+            if batch
+                .lighting
+                .as_ref()
+                .and_then(|l| l.texture1)
+                .is_some_and(|t| t >= texture_count)
+                || batch
+                    .lighting
+                    .as_ref()
+                    .is_some_and(|l| l.sampler1 > 3 || (l.rows[6][0] > 0.5 && l.texture1.is_none()))
+                || batch.texture >= texture_count
+                || !batch.indices.len().is_multiple_of(3)
+                || batch
+                    .indices
+                    .iter()
+                    .any(|&i| i as usize >= batch.vertices.len())
+                || batch.vertices.iter().any(|v| {
+                    v.position
+                        .iter()
+                        .chain(&v.uv)
+                        .chain(&v.color)
+                        .any(|v| !v.is_finite())
+                })
+            {
+                self.rejected_batches += 1;
+                continue;
+            }
+            if batch.lighting.as_ref().is_some_and(|l| {
+                l.rows.iter().flatten().any(|v| !v.is_finite())
+                    || (!l.normals.is_empty() && l.normals.len() != batch.vertices.len())
+                    || (!l.points.is_empty() && l.points.len() != batch.vertices.len())
+                    || l.normals
+                        .iter()
+                        .flatten()
+                        .chain(l.points.iter().flatten())
+                        .any(|v| !v.is_finite())
+            }) {
+                self.rejected_batches += 1;
+                continue;
+            }
+            self
+                .draw_rows
+                .push(batch.lighting.as_ref().map_or([[0.; 4]; 16], |l| l.rows));
+            let vertex_start = self.vertex_bytes.len() as u64;
+            let first = self.indices.len() as u32;
+            let vertex_lighting = batch
+                .lighting
+                .as_ref()
+                .filter(|l| !l.normals.is_empty() || !l.points.is_empty());
+            if let Some(lighting) = vertex_lighting {
+                self
+                    .vertex_bytes
+                    .reserve(batch.vertices.len() * size_of::<LitVertex>());
+                for (index, &vertex) in batch.vertices.iter().enumerate() {
+                    self
+                        .vertex_bytes
+                        .extend_from_slice(bytemuck::bytes_of(&LitVertex {
+                            vertex,
+                            normal: lighting.normals.get(index).copied().unwrap_or_default(),
+                            point: lighting.points.get(index).copied().unwrap_or_default(),
+                        }));
+                }
+            } else {
+                self
+                    .vertex_bytes
+                    .extend_from_slice(bytemuck::cast_slice(&batch.vertices));
+            }
+            self.vertex_count += batch.vertices.len();
+            self.indices.extend_from_slice(&batch.indices);
+            self.draws.push(Draw {
+                texture: batch.texture,
+                texture1: batch.lighting.as_ref().and_then(|l| l.texture1),
+                sampler1: batch.lighting.as_ref().map_or(0, |l| l.sampler1),
+                sampler: usize::from(batch.wrap_u) | (usize::from(batch.wrap_v) << 1),
+                srgb: batch
+                    .lighting
+                    .as_ref()
+                    .is_some_and(|l| l.rows[8][0] < 1.5 && l.rows[8][3] > 0.5),
+                key: PipelineKey {
+                    vertex_lighting: vertex_lighting.is_some(),
+                    blend: batch.blend,
+                    depth_write: batch.depth_write,
+                    depth_test: batch.depth_test,
+                    two_sided: batch.two_sided,
+                    depth_bias: batch.depth_bias,
+                },
+                vertices: vertex_start..self.vertex_bytes.len() as u64,
+                indices: first..self.indices.len() as u32,
+            });
+        }
+    }
+}
+
 /// Packed effect draw data for one view. Texture IDs refer to this stream's
 /// append-only catalogue. GPU resources and upload progress stay with the consumer.
 #[derive(Clone)]
+#[cfg_attr(feature = "scene-profile", derive(PartialEq))]
 pub struct FxPaint {
     textures: Arc<Vec<Arc<FxTexture>>>,
     geometry: Arc<FxGeometry>,
@@ -366,104 +483,24 @@ impl WowEffectPass {
             self.paint.geometry = Arc::default();
         }
         let geometry = Arc::get_mut(&mut self.paint.geometry).unwrap();
-        geometry.vertex_bytes.clear();
-        geometry.vertex_count = 0;
-        geometry.indices.clear();
-        geometry.draws.clear();
-        geometry.draw_rows.clear();
-        for batch in &frame.borrow().batches {
-            if batch.indices.is_empty() || batch.vertices.is_empty() {
-                continue;
-            }
-            if batch
-                .lighting
-                .as_ref()
-                .and_then(|l| l.texture1)
-                .is_some_and(|t| t >= self.paint.textures.len())
-                || batch
-                    .lighting
-                    .as_ref()
-                    .is_some_and(|l| l.sampler1 > 3 || (l.rows[6][0] > 0.5 && l.texture1.is_none()))
-                || batch.texture >= self.paint.textures.len()
-                || !batch.indices.len().is_multiple_of(3)
-                || batch
-                    .indices
-                    .iter()
-                    .any(|&i| i as usize >= batch.vertices.len())
-                || batch.vertices.iter().any(|v| {
-                    v.position
-                        .iter()
-                        .chain(&v.uv)
-                        .chain(&v.color)
-                        .any(|v| !v.is_finite())
-                })
-            {
-                self.rejected_batches += 1;
-                continue;
-            }
-            if batch.lighting.as_ref().is_some_and(|l| {
-                l.rows.iter().flatten().any(|v| !v.is_finite())
-                    || (!l.normals.is_empty() && l.normals.len() != batch.vertices.len())
-                    || (!l.points.is_empty() && l.points.len() != batch.vertices.len())
-                    || l.normals
-                        .iter()
-                        .flatten()
-                        .chain(l.points.iter().flatten())
-                        .any(|v| !v.is_finite())
-            }) {
-                self.rejected_batches += 1;
-                continue;
-            }
-            geometry
-                .draw_rows
-                .push(batch.lighting.as_ref().map_or([[0.; 4]; 16], |l| l.rows));
-            let vertex_start = geometry.vertex_bytes.len() as u64;
-            let first = geometry.indices.len() as u32;
-            let vertex_lighting = batch
-                .lighting
-                .as_ref()
-                .filter(|l| !l.normals.is_empty() || !l.points.is_empty());
-            if let Some(lighting) = vertex_lighting {
-                geometry
-                    .vertex_bytes
-                    .reserve(batch.vertices.len() * size_of::<LitVertex>());
-                for (index, &vertex) in batch.vertices.iter().enumerate() {
-                    geometry
-                        .vertex_bytes
-                        .extend_from_slice(bytemuck::bytes_of(&LitVertex {
-                            vertex,
-                            normal: lighting.normals.get(index).copied().unwrap_or_default(),
-                            point: lighting.points.get(index).copied().unwrap_or_default(),
-                        }));
-                }
-            } else {
-                geometry
-                    .vertex_bytes
-                    .extend_from_slice(bytemuck::cast_slice(&batch.vertices));
-            }
-            geometry.vertex_count += batch.vertices.len();
-            geometry.indices.extend_from_slice(&batch.indices);
-            geometry.draws.push(Draw {
-                texture: batch.texture,
-                texture1: batch.lighting.as_ref().and_then(|l| l.texture1),
-                sampler1: batch.lighting.as_ref().map_or(0, |l| l.sampler1),
-                sampler: usize::from(batch.wrap_u) | (usize::from(batch.wrap_v) << 1),
-                srgb: batch
-                    .lighting
-                    .as_ref()
-                    .is_some_and(|l| l.rows[8][0] < 1.5 && l.rows[8][3] > 0.5),
-                key: PipelineKey {
-                    vertex_lighting: vertex_lighting.is_some(),
-                    blend: batch.blend,
-                    depth_write: batch.depth_write,
-                    depth_test: batch.depth_test,
-                    two_sided: batch.two_sided,
-                    depth_bias: batch.depth_bias,
-                },
-                vertices: vertex_start..geometry.vertex_bytes.len() as u64,
-                indices: first..geometry.indices.len() as u32,
-            });
-        }
+        geometry.pack_frame(frame.borrow(), self.paint.textures.len());
+        self.rejected_batches += geometry.rejected_batches;
+    }
+
+    /// The source stream's current append-only texture catalogue size.
+    pub fn texture_count(&self) -> usize {
+        self.paint.textures.len()
+    }
+
+    /// Install worker-prepared geometry from this stream and retain this view's light.
+    pub fn set_prepared_frame(
+        &mut self,
+        geometry: Arc<FxGeometry>,
+        view_projection: [[f32; 4]; 4],
+    ) {
+        self.rejected_batches += geometry.rejected_batches;
+        self.paint.geometry = geometry;
+        self.set_view_projection(view_projection);
     }
 
     pub fn capture_paint(&self) -> FxPaint {

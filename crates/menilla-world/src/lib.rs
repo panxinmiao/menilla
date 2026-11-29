@@ -1185,12 +1185,13 @@ impl WorldView {
                 absolute,
             ))
             .context("invalid source camera")?;
+        let fov_y = camera.fov();
         let query = CameraQuery {
             eye_wow: myth_to_wow(absolute),
             rotation: transform.rotation,
             clip_from_world: clip,
             projection: CameraProjection::Perspective {
-                fov_y: camera.fov(),
+                fov_y,
                 aspect: camera.aspect(),
                 near: camera.near(),
             },
@@ -1229,12 +1230,13 @@ impl WorldView {
         self.last_light = Some(light);
         self.update_phase_times[1] = phase.elapsed();
         #[cfg(not(target_arch = "wasm32"))]
-        let precipitation_simulated =
-            self.publish_lighting_with_precipitation(engine, absolute, dt, &light)?;
+        let prepared_precipitation = self.publish_lighting_with_precipitation(
+            engine, absolute, query.rotation, fov_y, dt, &light,
+        )?;
         #[cfg(target_arch = "wasm32")]
-        let precipitation_simulated = {
+        let prepared_precipitation = {
             self.publish_models_and_lights(engine, dt, &light)?;
-            false
+            None
         };
         let phase = Instant::now();
         // Native skybox, liquid and FFX read source Time<Virtual>; weather's
@@ -1265,7 +1267,7 @@ impl WorldView {
                 &light,
                 self.wmo_fog.t(),
                 &ground,
-                precipitation_simulated,
+                prepared_precipitation,
             )?;
         }
         self.update_phase_times[4] = phase.elapsed();
@@ -1282,35 +1284,42 @@ impl WorldView {
         &mut self,
         engine: &mut Engine,
         absolute_eye: Vec3,
+        rotation: Quat,
+        fov_y: f32,
         dt: f32,
         light: &ResolvedModelLighting,
-    ) -> Result<bool> {
+    ) -> Result<Option<environment::weather::PreparedPrecipitation>> {
         let work = if self.client_mode && self.client_external_clock {
             let verdict = self.rooms.verdict().context("source camera unavailable")?;
             self.rooms.ground_query().and_then(|ground| {
                 self.atmosphere
                     .as_mut()?
                     .take_active_precipitation(self.origin, absolute_eye, verdict, self.wall_seconds, dt)
-                    .map(|(simulation, weather, input)| (ground, simulation, weather, input))
+                    .map(|precipitation| (ground, precipitation))
             })
         } else {
             None
         };
-        let Some((ground, mut simulation, weather, input)) = work else {
+        let Some((ground, precipitation)) = work else {
             self.publish_models_and_lights(engine, dt, light)?;
-            return Ok(false);
+            return Ok(None);
         };
         // Room/actor/light publication does not replace the camera or source
         // ground captured above. The worker touches only precipitation state.
+        let mut prepared = None;
         let published = rayon::in_place_scope(|scope| {
             scope.spawn(|_| {
-                simulation.advance(&weather, input, &|point, drop| ground.cast_down(point, drop));
+                prepared = Some(precipitation.prepare(
+                    rotation, fov_y, Vec3::from_array(light.scene_fog.color),
+                    &|point, drop| ground.cast_down(point, drop),
+                ));
             });
             self.publish_models_and_lights(engine, dt, light)
         });
+        let (simulation, geometry) = prepared.expect("scoped precipitation task completed");
         self.atmosphere.as_mut().unwrap().restore_precipitation(simulation);
         published?;
-        Ok(true)
+        Ok(Some(geometry))
     }
 
     fn publish_models_and_lights(

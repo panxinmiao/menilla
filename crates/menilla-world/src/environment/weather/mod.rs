@@ -9,15 +9,16 @@ mod wind;
 use anyhow::Result;
 use benilla_formats::Chain;
 use menilla_assets::{
-    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxVertex, WowEffectPass},
+    effects::{FxBatch, FxBlend, FxFrame, FxGeometry, FxLighting, FxVertex, WowEffectPass},
     model_lighting::ModelLightHeader,
 };
-use mist::{push_mist, run_mist, Mist};
+use mist::{Mist, push_mist, run_mist};
 use myth::prelude::*;
-use pool::{run_kind, HeightCache, Pool};
-use render::{push_flakes, push_patters, push_streaks, FlakeView};
-pub use state::{storm_blend, WeatherKind, WeatherState};
-use wind::{wow_azimuth_to_bevy, WeatherWind};
+use pool::{HeightCache, Pool, run_kind};
+use render::{FlakeView, push_flakes, push_patters, push_streaks};
+pub use state::{WeatherKind, WeatherState, storm_blend};
+use std::sync::Arc;
+use wind::{WeatherWind, wow_azimuth_to_bevy};
 include!("constants.rs");
 
 /// The exact source stream vertex before the GPU backend's field naming.
@@ -101,7 +102,8 @@ impl WeatherTimeline {
         }
         if !self.forced {
             for (kind, grade, instant) in commands {
-                self.state.apply(WeatherKind::from_wire(kind), grade, instant, now);
+                self.state
+                    .apply(WeatherKind::from_wire(kind), grade, instant, now);
             }
         }
         self.state.resolve(now);
@@ -138,6 +140,51 @@ pub(crate) struct PrecipitationInput {
     pub wind_facing: Vec3,
     pub wind_planar_speed: f32,
     pub indoors: bool,
+}
+
+pub(crate) type PreparedPrecipitation = [Arc<FxGeometry>; 3];
+
+struct WeatherView {
+    forward: Vec3,
+    right: Vec3,
+    up: Vec3,
+    fov_y: f32,
+    fog_color: Vec3,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct PrecipitationWork {
+    simulation: PrecipitationSimulation,
+    weather: WeatherState,
+    input: PrecipitationInput,
+    available: [bool; 4],
+    texture_counts: [usize; 3],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PrecipitationWork {
+    pub(crate) fn prepare(
+        mut self,
+        rotation: Quat,
+        fov_y: f32,
+        fog_color: Vec3,
+        ground: &dyn Fn(Vec3, f32) -> Option<f32>,
+    ) -> (PrecipitationSimulation, PreparedPrecipitation) {
+        self.simulation.advance(&self.weather, self.input, ground);
+        let view = WeatherView {
+            forward: rotation * Vec3::NEG_Z,
+            right: rotation * Vec3::X,
+            up: rotation * Vec3::Y,
+            fov_y,
+            fog_color,
+        };
+        let frames =
+            self.simulation
+                .draw_frames(self.available, self.input.eye, self.input.indoors, &view);
+        let geometry =
+            std::array::from_fn(|i| FxGeometry::prepare(&frames[i], self.texture_counts[i]));
+        (self.simulation, geometry)
+    }
 }
 
 pub(crate) struct PrecipitationSimulation {
@@ -214,65 +261,66 @@ impl Precipitation {
             },
             f.ground,
         );
-        self.publish(f);
+        let view = WeatherView {
+            forward: f.forward,
+            right: f.right,
+            up: f.up,
+            fov_y: f.fov_y,
+            fog_color: f.fog_color,
+        };
+        let frames = self
+            .simulation
+            .draw_frames(self.available, f.eye, f.indoors, &view);
+        for ((pass, projection), frame) in self.bind_view(&f).into_iter().zip(frames) {
+            pass.set_frame(frame, projection);
+        }
     }
 
-    pub(crate) fn publish(&mut self, f: WeatherFrame<'_>) {
-        let mut main = FxFrame::default();
-        let mut snow_frame = FxFrame::default();
-        let mut mist_frame = FxFrame::default();
-        let simulation = &self.simulation;
-        if !f.indoors {
-            let mut vertices = vec![];
-            push_streaks(&mut vertices, &simulation.rain.drops, simulation.wind.tilt, f.eye);
-            if self.available[0] {
-                append(&mut main, vertices, 0, FxBlend::Mod2x, true, false);
-            }
-            let mut vertices = vec![];
-            push_patters(&mut vertices, &simulation.rain.patters, f.right, f.up);
-            if self.available[1] {
-                append(&mut main, vertices, 1, FxBlend::Mod2x, true, false);
-            }
-            let mut vertices = vec![];
-            push_flakes(
-                &mut vertices,
-                &simulation.snow.drops,
-                &simulation.snow.patters,
-                &FlakeView {
-                    eye: f.eye,
-                    forward: f.forward,
-                    right: f.right,
-                    up: f.up,
-                    world_per_px: (f.fov_y * 0.5).tan() / SNOW_PX_REF_HEIGHT,
-                },
-            );
-            if self.available[2] {
-                append(&mut snow_frame, vertices, 2, FxBlend::Alpha, false, true);
-            }
-            let mut vertices = vec![];
-            push_mist(
-                &mut vertices,
-                &simulation.mist,
-                f.right,
-                f.up,
-                f.eye,
-                f.fog_color.to_array(),
-            );
-            if self.available[3] {
-                append(&mut mist_frame, vertices, 3, FxBlend::Alpha, false, true);
-            }
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn take_active_work(
+        &mut self,
+        weather: WeatherState,
+        input: PrecipitationInput,
+    ) -> Option<PrecipitationWork> {
+        self.simulation
+            .has_active_work(&weather, input)
+            .then(|| PrecipitationWork {
+                simulation: std::mem::take(&mut self.simulation),
+                weather,
+                input,
+                available: self.available,
+                texture_counts: [
+                    self.pass.texture_count(),
+                    self.snow_pass.texture_count(),
+                    self.mist_pass.texture_count(),
+                ],
+            })
+    }
+
+    pub(crate) fn publish_prepared(
+        &mut self,
+        f: WeatherFrame<'_>,
+        geometry: PreparedPrecipitation,
+    ) {
+        for ((pass, projection), geometry) in self.bind_view(&f).into_iter().zip(geometry) {
+            pass.set_prepared_frame(geometry, projection);
         }
+    }
+
+    fn bind_view(&mut self, f: &WeatherFrame<'_>) -> [(&mut WowEffectPass, [[f32; 4]; 4]); 3] {
         self.pass
             .set_source_light(Some(f.light), f.eye, f.eye + f.forward);
-        self.pass.set_frame(main, f.view_projection);
         self.snow_pass
             .set_source_light(Some(f.light), Vec3::ZERO, f.forward);
-        self.snow_pass
-            .set_frame(snow_frame, f.relative_view_projection);
         self.mist_pass
             .set_source_light(Some(f.light), f.eye, f.eye + f.forward);
-        self.mist_pass.set_frame(mist_frame, f.view_projection);
+        [
+            (&mut self.pass, f.view_projection),
+            (&mut self.snow_pass, f.relative_view_projection),
+            (&mut self.mist_pass, f.view_projection),
+        ]
     }
+
     pub fn stats(&self) -> serde_json::Value {
         let simulation = &self.simulation;
         serde_json::json!({"rain":simulation.rain.drops.len(),"rain_pending":simulation.rain.pending_len(),"rain_ground":simulation.rain.patters.len(),"snow":simulation.snow.drops.len(),"snow_pending":simulation.snow.pending_len(),"mist":simulation.mist.len(),"missing":self.missing})
@@ -280,8 +328,65 @@ impl Precipitation {
 }
 
 impl PrecipitationSimulation {
+    fn draw_frames(
+        &self,
+        available: [bool; 4],
+        eye: Vec3,
+        indoors: bool,
+        view: &WeatherView,
+    ) -> [FxFrame; 3] {
+        let mut main = FxFrame::default();
+        let mut snow_frame = FxFrame::default();
+        let mut mist_frame = FxFrame::default();
+        if !indoors {
+            let mut vertices = vec![];
+            push_streaks(&mut vertices, &self.rain.drops, self.wind.tilt, eye);
+            if available[0] {
+                append(&mut main, vertices, 0, FxBlend::Mod2x, true, false);
+            }
+            let mut vertices = vec![];
+            push_patters(&mut vertices, &self.rain.patters, view.right, view.up);
+            if available[1] {
+                append(&mut main, vertices, 1, FxBlend::Mod2x, true, false);
+            }
+            let mut vertices = vec![];
+            push_flakes(
+                &mut vertices,
+                &self.snow.drops,
+                &self.snow.patters,
+                &FlakeView {
+                    eye: eye,
+                    forward: view.forward,
+                    right: view.right,
+                    up: view.up,
+                    world_per_px: (view.fov_y * 0.5).tan() / SNOW_PX_REF_HEIGHT,
+                },
+            );
+            if available[2] {
+                append(&mut snow_frame, vertices, 2, FxBlend::Alpha, false, true);
+            }
+            let mut vertices = vec![];
+            push_mist(
+                &mut vertices,
+                &self.mist,
+                view.right,
+                view.up,
+                eye,
+                view.fog_color.to_array(),
+            );
+            if available[3] {
+                append(&mut mist_frame, vertices, 3, FxBlend::Alpha, false, true);
+            }
+        }
+        [main, snow_frame, mist_frame]
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn has_active_work(&self, weather: &WeatherState, input: PrecipitationInput) -> bool {
+    pub(crate) fn has_active_work(
+        &self,
+        weather: &WeatherState,
+        input: PrecipitationInput,
+    ) -> bool {
         !input.indoors
             && input.delta_seconds > 0.
             && (weather.effect_density > 0.
@@ -391,4 +496,98 @@ fn append(
         lighting: Some(lighting),
         ..Default::default()
     });
+}
+
+#[cfg(all(test, feature = "scene-profile", not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use menilla_assets::{effects::FxTexture, environment::atmosphere_assets::WeatherAssets};
+
+    #[test]
+    fn prepared_precipitation_matches_serial_draw_buffers_and_view() {
+        let assets = WeatherAssets {
+            textures: vec![FxTexture::default(); 4],
+            available: [true; 4],
+            missing: vec![],
+        };
+        let mut serial = Precipitation::from_assets(&assets);
+        let mut parallel = Precipitation::from_assets(&assets);
+        let eye = Vec3::new(11., 4., -8.);
+        let ground = |_: Vec3, _: f32| Some(1.);
+        let rotation = Quat::from_rotation_y(0.62) * Quat::from_rotation_x(-0.2);
+        let header = ModelLightHeader {
+            rows: [[0.21; 4]; 21],
+        };
+        let mut weather = WeatherState::default();
+        let mut input = PrecipitationInput {
+            now: 0.,
+            delta_seconds: 1. / 30.,
+            eye,
+            wind_position: eye,
+            wind_facing: Vec3::Z,
+            wind_planar_speed: 1.5,
+            indoors: false,
+        };
+        for kind in [WeatherKind::Rain, WeatherKind::Snow] {
+            weather.apply(kind, 1., true, input.now);
+            weather.resolve(input.now);
+            // Open and replay source packets, so both paths compare real visible draws.
+            for _ in 0..120 {
+                input.now += f64::from(input.delta_seconds);
+                serial.simulation.advance(&weather, input, &ground);
+                parallel.simulation.advance(&weather, input, &ground);
+            }
+            input.now += f64::from(input.delta_seconds);
+            input.eye += Vec3::X;
+            let view = WeatherView {
+                forward: rotation * Vec3::NEG_Z,
+                right: rotation * Vec3::X,
+                up: rotation * Vec3::Y,
+                fov_y: 1.05,
+                fog_color: Vec3::new(0.1, 0.3, 0.7),
+            };
+            let frame = || WeatherFrame {
+                now: input.now,
+                delta_seconds: input.delta_seconds,
+                eye: input.eye,
+                wind_position: input.wind_position,
+                wind_facing: input.wind_facing,
+                wind_planar_speed: input.wind_planar_speed,
+                indoors: input.indoors,
+                forward: view.forward,
+                right: view.right,
+                up: view.up,
+                fov_y: view.fov_y,
+                fog_color: view.fog_color,
+                light: &header,
+                ground: &ground,
+                view_projection: Mat4::from_translation(-input.eye).to_cols_array_2d(),
+                relative_view_projection: Mat4::from_quat(rotation.inverse()).to_cols_array_2d(),
+            };
+            let before = parallel.pass.capture_paint();
+            let work = parallel.take_active_work(weather, input).unwrap();
+            let (_, (simulation, geometry)) = rayon::join(
+                || serial.sync(&weather, frame()),
+                || work.prepare(rotation, view.fov_y, view.fog_color, &ground),
+            );
+            assert!(before == parallel.pass.capture_paint());
+            parallel.simulation = simulation;
+            parallel.publish_prepared(frame(), geometry);
+            assert_eq!(serial.stats(), parallel.stats());
+            let passes = |p: &Precipitation| {
+                [
+                    p.pass.capture_paint(),
+                    p.snow_pass.capture_paint(),
+                    p.mist_pass.capture_paint(),
+                ]
+            };
+            assert!(passes(&serial) == passes(&parallel));
+            if kind == WeatherKind::Rain {
+                assert_eq!(serial.pass.stats()["draws"], 2, "rain streaks and patters");
+            } else {
+                assert!(serial.snow_pass.stats()["vertices"].as_u64().unwrap() > 0);
+            }
+            assert!(serial.mist_pass.stats()["vertices"].as_u64().unwrap() > 0);
+        }
+    }
 }

@@ -11,7 +11,7 @@ use super::{
         reticle::{ReticleDraw, RETICLE_RUNG},
         water_foam::{FOAM_RUNG, WaterFoamDraw},
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
-        weather::{Precipitation, PrecipitationInput, WeatherFrame, WeatherTimeline},
+        weather::{Precipitation, PrecipitationInput, PreparedPrecipitation, WeatherFrame, WeatherTimeline},
     },
 };
 use crate::{
@@ -22,7 +22,7 @@ use crate::{
     },
 };
 #[cfg(not(target_arch = "wasm32"))]
-use crate::environment::weather::{PrecipitationSimulation, WeatherState};
+use crate::environment::weather::{PrecipitationSimulation, PrecipitationWork};
 use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
@@ -694,13 +694,9 @@ impl Atmosphere {
         verdict: &CameraVerdict,
         now: f64,
         delta_seconds: f32,
-    ) -> Option<(PrecipitationSimulation, WeatherState, PrecipitationInput)> {
+    ) -> Option<PrecipitationWork> {
         let input = self.precipitation_input(origin, eye, verdict, now, delta_seconds);
-        let weather = self.weather.state;
-        let simulation = &mut self.precipitation.simulation;
-        simulation.has_active_work(&weather, input).then(|| {
-            (std::mem::take(simulation), weather, input)
-        })
+        self.precipitation.take_active_work(self.weather.state, input)
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -730,7 +726,7 @@ impl Atmosphere {
     ) -> Result<()> {
         self.sync_world_time_with_precipitation(
             engine, env, verdict, catalog, map, time, now, animation_seconds, dt, origin,
-            light, wmo_weight, ground, false,
+            light, wmo_weight, ground, None,
         )
     }
 
@@ -750,7 +746,7 @@ impl Atmosphere {
         light: &ResolvedModelLighting,
         wmo_weight: f32,
         ground: &SourceGroundQuery,
-        precipitation_simulated: bool,
+        prepared_precipitation: Option<PreparedPrecipitation>,
     ) -> Result<()> {
         ffx::configure_source_view(engine);
         let scene = engine
@@ -771,7 +767,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
-            precipitation_simulated,
+            prepared_precipitation,
         )
     }
 
@@ -834,7 +830,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
-            false,
+            None,
         )
     }
 
@@ -854,7 +850,7 @@ impl Atmosphere {
         light: &ResolvedModelLighting,
         wmo_weight: f32,
         ground: &SourceGroundQuery,
-        precipitation_simulated: bool,
+        prepared_precipitation: Option<PreparedPrecipitation>,
     ) -> Result<()> {
         ffx::configure_source_scene(scene);
         let (transform, camera) = scene
@@ -938,8 +934,8 @@ impl Atmosphere {
             relative_view_projection: relative_vp.to_cols_array_2d(),
             ground: &ground_ray,
         };
-        if precipitation_simulated {
-            self.precipitation.publish(frame);
+        if let Some(geometry) = prepared_precipitation {
+            self.precipitation.publish_prepared(frame, geometry);
         } else {
             self.precipitation.sync(&self.weather.state, frame);
         }
