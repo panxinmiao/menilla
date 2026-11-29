@@ -3,13 +3,15 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 mod mist;
 mod pool;
+#[cfg(not(target_arch = "wasm32"))]
+mod preparation;
 mod render;
 mod state;
 mod wind;
 use anyhow::Result;
 use benilla_formats::Chain;
 use menilla_assets::{
-    effects::{FxBatch, FxBlend, FxFrame, FxGeometry, FxLighting, FxVertex, WowEffectPass},
+    effects::{FxBatch, FxBlend, FxFrame, FxLighting, FxVertex, WowEffectPass},
     model_lighting::ModelLightHeader,
 };
 use mist::{Mist, push_mist, run_mist};
@@ -17,7 +19,6 @@ use myth::prelude::*;
 use pool::{HeightCache, Pool, run_kind};
 use render::{FlakeView, push_flakes, push_patters, push_streaks};
 pub use state::{WeatherKind, WeatherState, storm_blend};
-use std::sync::Arc;
 use wind::{WeatherWind, wow_azimuth_to_bevy};
 include!("constants.rs");
 
@@ -142,49 +143,12 @@ pub(crate) struct PrecipitationInput {
     pub indoors: bool,
 }
 
-pub(crate) type PreparedPrecipitation = [Arc<FxGeometry>; 3];
-
 struct WeatherView {
     forward: Vec3,
     right: Vec3,
     up: Vec3,
     fov_y: f32,
     fog_color: Vec3,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) struct PrecipitationWork {
-    simulation: PrecipitationSimulation,
-    weather: WeatherState,
-    input: PrecipitationInput,
-    available: [bool; 4],
-    texture_counts: [usize; 3],
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-impl PrecipitationWork {
-    pub(crate) fn prepare(
-        mut self,
-        rotation: Quat,
-        fov_y: f32,
-        fog_color: Vec3,
-        ground: &dyn Fn(Vec3, f32) -> Option<f32>,
-    ) -> (PrecipitationSimulation, PreparedPrecipitation) {
-        self.simulation.advance(&self.weather, self.input, ground);
-        let view = WeatherView {
-            forward: rotation * Vec3::NEG_Z,
-            right: rotation * Vec3::X,
-            up: rotation * Vec3::Y,
-            fov_y,
-            fog_color,
-        };
-        let frames =
-            self.simulation
-                .draw_frames(self.available, self.input.eye, self.input.indoors, &view);
-        let geometry =
-            std::array::from_fn(|i| FxGeometry::prepare(&frames[i], self.texture_counts[i]));
-        (self.simulation, geometry)
-    }
 }
 
 pub(crate) struct PrecipitationSimulation {
@@ -211,7 +175,9 @@ impl Default for PrecipitationSimulation {
 }
 
 pub struct Precipitation {
-    pub(crate) simulation: PrecipitationSimulation,
+    simulation: PrecipitationSimulation,
+    #[cfg(not(target_arch = "wasm32"))]
+    pending: Option<preparation::Pending>,
     pub pass: WowEffectPass,
     /// Source snowpoint vertices remain camera-relative through projection.
     pub snow_pass: WowEffectPass,
@@ -233,6 +199,8 @@ impl Precipitation {
     ) -> Self {
         Self {
             simulation: PrecipitationSimulation::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            pending: None,
             pass: WowEffectPass::new(data.textures.clone()),
             snow_pass: WowEffectPass::new(data.textures.clone()),
             mist_pass: WowEffectPass::new(data.textures.clone()),
@@ -242,68 +210,23 @@ impl Precipitation {
     }
 
     pub fn hide(&mut self) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.finish_preparation();
         for pass in [&mut self.pass, &mut self.snow_pass, &mut self.mist_pass] {
             pass.set_frame(FxFrame::default(), Mat4::IDENTITY.to_cols_array_2d());
         }
     }
 
     pub fn sync(&mut self, weather: &WeatherState, f: WeatherFrame<'_>) {
-        self.simulation.advance(
-            weather,
-            PrecipitationInput {
-                now: f.now,
-                delta_seconds: f.delta_seconds,
-                eye: f.eye,
-                wind_position: f.wind_position,
-                wind_facing: f.wind_facing,
-                wind_planar_speed: f.wind_planar_speed,
-                indoors: f.indoors,
-            },
-            f.ground,
-        );
-        let view = WeatherView {
-            forward: f.forward,
-            right: f.right,
-            up: f.up,
-            fov_y: f.fov_y,
-            fog_color: f.fog_color,
-        };
+        #[cfg(not(target_arch = "wasm32"))]
+        self.finish_preparation();
+        self.simulation.advance(weather, f.input(), f.ground);
+        let view = f.view();
         let frames = self
             .simulation
             .draw_frames(self.available, f.eye, f.indoors, &view);
         for ((pass, projection), frame) in self.bind_view(&f).into_iter().zip(frames) {
             pass.set_frame(frame, projection);
-        }
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn take_active_work(
-        &mut self,
-        weather: WeatherState,
-        input: PrecipitationInput,
-    ) -> Option<PrecipitationWork> {
-        self.simulation
-            .has_active_work(&weather, input)
-            .then(|| PrecipitationWork {
-                simulation: std::mem::take(&mut self.simulation),
-                weather,
-                input,
-                available: self.available,
-                texture_counts: [
-                    self.pass.texture_count(),
-                    self.snow_pass.texture_count(),
-                    self.mist_pass.texture_count(),
-                ],
-            })
-    }
-
-    pub(crate) fn publish_prepared(
-        &mut self,
-        f: WeatherFrame<'_>,
-        geometry: PreparedPrecipitation,
-    ) {
-        for ((pass, projection), geometry) in self.bind_view(&f).into_iter().zip(geometry) {
-            pass.set_prepared_frame(geometry, projection);
         }
     }
 
@@ -322,8 +245,34 @@ impl Precipitation {
     }
 
     pub fn stats(&self) -> serde_json::Value {
-        let simulation = &self.simulation;
-        serde_json::json!({"rain":simulation.rain.drops.len(),"rain_pending":simulation.rain.pending_len(),"rain_ground":simulation.rain.patters.len(),"snow":simulation.snow.drops.len(),"snow_pending":simulation.snow.pending_len(),"mist":simulation.mist.len(),"missing":self.missing})
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(pending) = &self.pending {
+            return pending.stats(&self.missing);
+        }
+        self.simulation.stats(&self.missing)
+    }
+}
+
+impl WeatherFrame<'_> {
+    fn input(&self) -> PrecipitationInput {
+        PrecipitationInput {
+            now: self.now, delta_seconds: self.delta_seconds, eye: self.eye,
+            wind_position: self.wind_position, wind_facing: self.wind_facing,
+            wind_planar_speed: self.wind_planar_speed, indoors: self.indoors,
+        }
+    }
+
+    fn view(&self) -> WeatherView {
+        WeatherView {
+            forward: self.forward, right: self.right, up: self.up,
+            fov_y: self.fov_y, fog_color: self.fog_color,
+        }
+    }
+}
+
+impl PrecipitationSimulation {
+    fn stats(&self, missing: &[String]) -> serde_json::Value {
+        serde_json::json!({"rain":self.rain.drops.len(),"rain_pending":self.rain.pending_len(),"rain_ground":self.rain.patters.len(),"snow":self.snow.drops.len(),"snow_pending":self.snow.pending_len(),"mist":self.mist.len(),"missing":missing})
     }
 }
 
@@ -564,16 +513,6 @@ mod tests {
                 view_projection: Mat4::from_translation(-input.eye).to_cols_array_2d(),
                 relative_view_projection: Mat4::from_quat(rotation.inverse()).to_cols_array_2d(),
             };
-            let before = parallel.pass.capture_paint();
-            let work = parallel.take_active_work(weather, input).unwrap();
-            let (_, (simulation, geometry)) = rayon::join(
-                || serial.sync(&weather, frame()),
-                || work.prepare(rotation, view.fov_y, view.fog_color, &ground),
-            );
-            assert!(before == parallel.pass.capture_paint());
-            parallel.simulation = simulation;
-            parallel.publish_prepared(frame(), geometry);
-            assert_eq!(serial.stats(), parallel.stats());
             let passes = |p: &Precipitation| {
                 [
                     p.pass.capture_paint(),
@@ -581,7 +520,31 @@ mod tests {
                     p.mist_pass.capture_paint(),
                 ]
             };
-            assert!(passes(&serial) == passes(&parallel));
+            let previous = passes(&serial);
+            let published = passes(&parallel);
+            for step in 0..2 {
+                let light = ModelLightHeader { rows: [[0.35 + step as f32 * 0.25; 4]; 21] };
+                let next = || WeatherFrame {
+                    now: input.now + f64::from(step) * f64::from(input.delta_seconds),
+                    eye: input.eye + step as f32 * Vec3::Z,
+                    view_projection: Mat4::from_rotation_y(step as f32 * 0.7).to_cols_array_2d(),
+                    relative_view_projection: Mat4::from_rotation_x(step as f32 * 0.4).to_cols_array_2d(),
+                    light: &light,
+                    ..frame()
+                };
+                serial.sync(&weather, next());
+                parallel.prepare_for_publication(&weather, next(), step as u64, ground);
+                assert!(parallel.pending.is_some());
+            }
+            // No graph consumed the first update. Reading the second simulation
+            // leaves its geometry available for the graph.
+            assert_eq!(serial.stats(), parallel.stats());
+            parallel.finish_preparation();
+            let current = passes(&parallel);
+            assert!(passes(&serial) == current && current != published);
+            parallel.finish_preparation();
+            assert!(passes(&parallel) == current);
+            assert!(previous == published);
             if kind == WeatherKind::Rain {
                 assert_eq!(serial.pass.stats()["draws"], 2, "rain streaks and patters");
             } else {

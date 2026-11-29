@@ -11,7 +11,7 @@ use super::{
         reticle::{ReticleDraw, RETICLE_RUNG},
         water_foam::{FOAM_RUNG, WaterFoamDraw},
         sky::{SkyFrame, SourceSkyScene, resolve_skybox, skyboxes::SourceSkyboxes},
-        weather::{Precipitation, PrecipitationInput, PreparedPrecipitation, WeatherFrame, WeatherTimeline},
+        weather::{Precipitation, PrecipitationInput, WeatherFrame, WeatherState, WeatherTimeline},
     },
 };
 use crate::{
@@ -21,8 +21,6 @@ use crate::{
         source_target_ring::RING_RUNG,
     },
 };
-#[cfg(not(target_arch = "wasm32"))]
-use crate::environment::weather::{PrecipitationSimulation, PrecipitationWork};
 use crate::runtime::source_world_time::WorldTime;
 use anyhow::{Context, Result};
 use benilla_formats::{Chain, LightCatalog};
@@ -686,24 +684,6 @@ impl Atmosphere {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn take_active_precipitation(
-        &mut self,
-        origin: Vec3,
-        eye: Vec3,
-        verdict: &CameraVerdict,
-        now: f64,
-        delta_seconds: f32,
-    ) -> Option<PrecipitationWork> {
-        let input = self.precipitation_input(origin, eye, verdict, now, delta_seconds);
-        self.precipitation.take_active_work(self.weather.state, input)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn restore_precipitation(&mut self, simulation: PrecipitationSimulation) {
-        self.precipitation.simulation = simulation;
-    }
-
     /// Publish the same session time sample used by model lighting. `now` is
     /// weather's real clock; skybox, liquid and FFX use `animation_seconds`,
     /// the native source Time<Virtual> elapsed sample, without advancing it.
@@ -724,14 +704,14 @@ impl Atmosphere {
         wmo_weight: f32,
         ground: &SourceGroundQuery,
     ) -> Result<()> {
-        self.sync_world_time_with_precipitation(
+        self.sync_world_time_using(
             engine, env, verdict, catalog, map, time, now, animation_seconds, dt, origin,
-            light, wmo_weight, ground, None,
+            light, wmo_weight, ground, Precipitation::sync,
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn sync_world_time_with_precipitation(
+    pub(crate) fn sync_world_time_using(
         &mut self,
         engine: &mut Engine,
         env: &PreparedEnvironment,
@@ -746,7 +726,7 @@ impl Atmosphere {
         light: &ResolvedModelLighting,
         wmo_weight: f32,
         ground: &SourceGroundQuery,
-        prepared_precipitation: Option<PreparedPrecipitation>,
+        publish_weather: impl FnOnce(&mut Precipitation, &WeatherState, WeatherFrame<'_>),
     ) -> Result<()> {
         ffx::configure_source_view(engine);
         let scene = engine
@@ -767,7 +747,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
-            prepared_precipitation,
+            publish_weather,
         )
     }
 
@@ -830,7 +810,7 @@ impl Atmosphere {
             light,
             wmo_weight,
             ground,
-            None,
+            Precipitation::sync,
         )
     }
 
@@ -850,7 +830,7 @@ impl Atmosphere {
         light: &ResolvedModelLighting,
         wmo_weight: f32,
         ground: &SourceGroundQuery,
-        prepared_precipitation: Option<PreparedPrecipitation>,
+        publish_weather: impl FnOnce(&mut Precipitation, &WeatherState, WeatherFrame<'_>),
     ) -> Result<()> {
         ffx::configure_source_scene(scene);
         let (transform, camera) = scene
@@ -934,11 +914,7 @@ impl Atmosphere {
             relative_view_projection: relative_vp.to_cols_array_2d(),
             ground: &ground_ray,
         };
-        if let Some(geometry) = prepared_precipitation {
-            self.precipitation.publish_prepared(frame, geometry);
-        } else {
-            self.precipitation.sync(&self.weather.state, frame);
-        }
+        publish_weather(&mut self.precipitation, &self.weather.state, frame);
         self.drift.sync(DriftFrame {
             submersion: verdict.liquid.submersion,
             particulates: self.config.particulates,
@@ -1133,6 +1109,8 @@ impl Atmosphere {
     }
 
     fn graph_inputs<'a>(&'a mut self, effects: Option<&'a mut EffectsRuntime>) -> SourceWorldGraph<'a> {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.precipitation.finish_preparation();
         let (far, near) = effects.map_or((None, None), |effects| {
             let (far, near) = effects.passes();
             (Some(far), Some(near))

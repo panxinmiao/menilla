@@ -1229,15 +1229,7 @@ impl WorldView {
         );
         self.last_light = Some(light);
         self.update_phase_times[1] = phase.elapsed();
-        #[cfg(not(target_arch = "wasm32"))]
-        let prepared_precipitation = self.publish_lighting_with_precipitation(
-            engine, absolute, query.rotation, fov_y, dt, &light,
-        )?;
-        #[cfg(target_arch = "wasm32")]
-        let prepared_precipitation = {
-            self.publish_models_and_lights(engine, dt, &light)?;
-            None
-        };
+        self.publish_models_and_lights(engine, dt, &light)?;
         let phase = Instant::now();
         // Native skybox, liquid and FFX read source Time<Virtual>; weather's
         // state reads Time<Real>. The standalone viewer keeps its free environment.
@@ -1251,7 +1243,11 @@ impl WorldView {
                 .rooms
                 .ground_query()
                 .context("source ground unavailable")?;
-            atmosphere.sync_world_time_with_precipitation(
+            #[cfg(not(target_arch = "wasm32"))]
+            let defer = self.client_mode && self.client_external_clock;
+            #[cfg(not(target_arch = "wasm32"))]
+            let tick = engine.frame_count().saturating_add(1);
+            atmosphere.sync_world_time_using(
                 engine,
                 self.rooms
                     .prepared()
@@ -1267,7 +1263,17 @@ impl WorldView {
                 &light,
                 self.wmo_fog.t(),
                 &ground,
-                prepared_precipitation,
+                |precipitation, weather, frame| {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if defer {
+                        let ground = ground.clone();
+                        precipitation.prepare_for_publication(weather, frame, tick, move |p, drop| {
+                            ground.cast_down(p, drop)
+                        });
+                        return;
+                    }
+                    precipitation.sync(weather, frame);
+                },
             )?;
         }
         self.update_phase_times[4] = phase.elapsed();
@@ -1277,49 +1283,6 @@ impl WorldView {
         }
         self.consumed_world_time = Some(time);
         Ok(())
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    fn publish_lighting_with_precipitation(
-        &mut self,
-        engine: &mut Engine,
-        absolute_eye: Vec3,
-        rotation: Quat,
-        fov_y: f32,
-        dt: f32,
-        light: &ResolvedModelLighting,
-    ) -> Result<Option<environment::weather::PreparedPrecipitation>> {
-        let work = if self.client_mode && self.client_external_clock {
-            let verdict = self.rooms.verdict().context("source camera unavailable")?;
-            self.rooms.ground_query().and_then(|ground| {
-                self.atmosphere
-                    .as_mut()?
-                    .take_active_precipitation(self.origin, absolute_eye, verdict, self.wall_seconds, dt)
-                    .map(|precipitation| (ground, precipitation))
-            })
-        } else {
-            None
-        };
-        let Some((ground, precipitation)) = work else {
-            self.publish_models_and_lights(engine, dt, light)?;
-            return Ok(None);
-        };
-        // Room/actor/light publication does not replace the camera or source
-        // ground captured above. The worker touches only precipitation state.
-        let mut prepared = None;
-        let published = rayon::in_place_scope(|scope| {
-            scope.spawn(|_| {
-                prepared = Some(precipitation.prepare(
-                    rotation, fov_y, Vec3::from_array(light.scene_fog.color),
-                    &|point, drop| ground.cast_down(point, drop),
-                ));
-            });
-            self.publish_models_and_lights(engine, dt, light)
-        });
-        let (simulation, geometry) = prepared.expect("scoped precipitation task completed");
-        self.atmosphere.as_mut().unwrap().restore_precipitation(simulation);
-        published?;
-        Ok(Some(geometry))
     }
 
     fn publish_models_and_lights(
