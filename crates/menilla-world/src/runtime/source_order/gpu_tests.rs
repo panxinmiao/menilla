@@ -612,8 +612,10 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
         let mut metadata = BehaviorMetadata::new("fixture repeated red leaf");
         metadata.owner = BehaviorOwner::Node(root);
         metadata.enabled = false;
+        let mut prime = original_batches[0];
+        prime.primes_depth = true;
         scene
-            .add_behavior(metadata, Bindings::new(root, vec![original_batches[0]]))
+            .add_behavior(metadata, Bindings::new(root, vec![prime]))
             .unwrap();
     }
     let hidden = fixture.source(&mut world);
@@ -625,7 +627,9 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
     let rows = world.catalog.rows_by_node.get(&fixture.red).unwrap();
     assert_eq!(rows.len(), 2);
     assert!(rows.spilled());
-    assert!(rows.iter().all(|&row| !world.leaf_visibility[row]));
+    assert!(rows
+        .iter()
+        .all(|row| !world.visible_depth_rows.contains(row)));
     fixture
         .engine
         .scene_manager
@@ -641,7 +645,15 @@ fn source_order_world_and_no_depth_fill_preview_change_actual_pixels() {
     );
     let rows = world.catalog.rows_by_node.get(&fixture.red).unwrap();
     assert_eq!(rows.len(), 2);
-    assert!(rows.iter().all(|&row| world.leaf_visibility[row]));
+    assert!(rows
+        .iter()
+        .any(|row| world.visible_depth_rows.contains(row)));
+    for &row in rows {
+        assert_eq!(
+            world.visible_depth_rows.contains(&row),
+            world.catalog.batches[row].batch.primes_depth
+        );
+    }
     assert!(fixture
         .engine
         .scene_manager

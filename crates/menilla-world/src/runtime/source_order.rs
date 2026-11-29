@@ -16,6 +16,7 @@ use myth::{
 };
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
 use smallvec::SmallVec;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::Duration;
 use web_time::Instant;
@@ -62,7 +63,7 @@ pub struct SourceOrder {
     catalog: Arc<OrderCatalog>,
     anchor_links: AnchorLinks,
     leaf_visibility_cursor: Option<NodeVisibilityCursor>,
-    leaf_visibility: Vec<bool>,
+    visible_depth_rows: BTreeSet<usize>,
     phase_times: [Duration; 5],
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     collect_diagnostics: SourceOrderCollectDiagnostics,
@@ -73,7 +74,6 @@ struct OrderCatalog {
     batches: Vec<CatalogBatch>,
     roots: Vec<(NodeHandle, Option<NodeHandle>)>,
     rows_by_node: HashMap<NodeHandle, SmallVec<[usize; 1]>>,
-    depth_candidates: Vec<(usize, NodeHandle)>,
     parents: HashMap<NodeHandle, Option<NodeHandle>>,
     no_fill_roots: HashSet<NodeHandle>,
 }
@@ -344,7 +344,6 @@ impl SourceOrder {
             catalog.batches.clear();
             catalog.roots.clear();
             catalog.rows_by_node.clear();
-            catalog.depth_candidates.clear();
             catalog.parents.clear();
             catalog.no_fill_roots.clear();
             let mut anchors = HashMap::default();
@@ -377,9 +376,6 @@ impl SourceOrder {
                 for mut batch in source.batches().iter().copied() {
                     batch.primes_depth &= !no_fill;
                     let ordinal = catalog.batches.len();
-                    if batch.primes_depth {
-                        catalog.depth_candidates.push((ordinal, batch.node));
-                    }
                     catalog
                         .rows_by_node
                         .entry(batch.node)
@@ -413,14 +409,12 @@ impl SourceOrder {
         // The catalog already excludes author-disabled fill. Walk those compact
         // rows and leave current leaf, asset and alpha checks to DepthPrimes.
         record_phase(&mut probe, &mut self.phase_times[0]);
-        let visible = &self.leaf_visibility;
         self.primes.sync_nodes(
             scene,
             assets,
-            self.catalog
-                .depth_candidates
+            self.visible_depth_rows
                 .iter()
-                .filter_map(|&(ordinal, node)| visible[ordinal].then_some(node)),
+                .map(|&row| self.catalog.batches[row].batch.node),
         );
         record_phase(&mut probe, &mut self.phase_times[1]);
         // Flush late billboard/attachment transforms without advancing clocks.
@@ -455,13 +449,19 @@ impl SourceOrder {
                 self.collect_diagnostics.visibility_full_scan = true;
                 self.collect_diagnostics.visibility_rows_scanned = self.catalog.batches.len();
             }
-            self.leaf_visibility.clear();
-            self.leaf_visibility.extend(
-                self.catalog
-                    .batches
-                    .iter()
-                    .map(|row| scene.node(row.batch.node).is_some_and(|node| node.visible)),
-            );
+            self.visible_depth_rows.clear();
+            self.visible_depth_rows
+                .extend(
+                    self.catalog
+                        .batches
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(index, row)| {
+                            (row.batch.primes_depth
+                                && scene.node(row.batch.node).is_some_and(|n| n.visible))
+                            .then_some(index)
+                        }),
+                );
         } else if let Some(changes) = &frontier {
             for node in changes.changed_nodes() {
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -475,7 +475,13 @@ impl SourceOrder {
                     }
                     let visible = scene.node(node).is_some_and(|node| node.visible);
                     for &row in rows {
-                        self.leaf_visibility[row] = visible;
+                        if self.catalog.batches[row].batch.primes_depth {
+                            if visible {
+                                self.visible_depth_rows.insert(row);
+                            } else {
+                                self.visible_depth_rows.remove(&row);
+                            }
+                        }
                     }
                 }
             }
