@@ -64,6 +64,7 @@ pub struct SourceOrder {
     anchor_links: AnchorLinks,
     leaf_visibility_cursor: Option<NodeVisibilityCursor>,
     visible_depth_rows: BTreeSet<usize>,
+    visible_color_only_rows: BTreeSet<usize>,
     phase_times: [Duration; 5],
     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
     collect_diagnostics: SourceOrderCollectDiagnostics,
@@ -186,6 +187,11 @@ impl FrozenSourceOrder {
 
     pub fn anchor_count(&self) -> usize {
         self.anchors.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn sampled_anchor_count(&self) -> usize {
+        self.anchors.iter().flatten().count()
     }
 
     /// Apply accepted pipeline facts and transforms after physical draw preparation.
@@ -423,8 +429,8 @@ impl SourceOrder {
         record_phase(&mut probe, &mut self.phase_times[2]);
     }
 
-    /// Skip only physically hidden or missing leaves before depth-prime admission.
-    /// Mesh/material state and every surviving leaf remain live checks in sync.
+    /// Track the world-visible leaves for every camera. The depth-prime subset
+    /// still checks the current mesh and material in sync_nodes.
     fn refresh_leaf_visibility(&mut self, scene: &Scene) {
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
         {
@@ -437,10 +443,26 @@ impl SourceOrder {
         let cursor = frontier
             .as_ref()
             .map_or_else(|| scene.node_visibility_cursor(), |changes| changes.cursor);
-        if frontier
+        let full_scan = frontier
             .as_ref()
-            .is_none_or(|changes| changes.full_scan_needed)
-        {
+            .is_none_or(|changes| changes.full_scan_needed);
+        if full_scan {
+            self.visible_depth_rows.clear();
+            self.visible_color_only_rows.clear();
+        }
+        let mut set_visible = |row: usize, visible: bool| {
+            let rows = if self.catalog.batches[row].batch.primes_depth {
+                &mut self.visible_depth_rows
+            } else {
+                &mut self.visible_color_only_rows
+            };
+            if visible {
+                rows.insert(row);
+            } else {
+                rows.remove(&row);
+            }
+        };
+        if full_scan {
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 self.collect_diagnostics.visibility_frontier_invalid = frontier
@@ -449,19 +471,11 @@ impl SourceOrder {
                 self.collect_diagnostics.visibility_full_scan = true;
                 self.collect_diagnostics.visibility_rows_scanned = self.catalog.batches.len();
             }
-            self.visible_depth_rows.clear();
-            self.visible_depth_rows
-                .extend(
-                    self.catalog
-                        .batches
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(index, row)| {
-                            (row.batch.primes_depth
-                                && scene.node(row.batch.node).is_some_and(|n| n.visible))
-                            .then_some(index)
-                        }),
-                );
+            for (index, row) in self.catalog.batches.iter().enumerate() {
+                if scene.node(row.batch.node).is_some_and(|node| node.visible) {
+                    set_visible(index, true);
+                }
+            }
         } else if let Some(changes) = &frontier {
             for node in changes.changed_nodes() {
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -475,13 +489,7 @@ impl SourceOrder {
                     }
                     let visible = scene.node(node).is_some_and(|node| node.visible);
                     for &row in rows {
-                        if self.catalog.batches[row].batch.primes_depth {
-                            if visible {
-                                self.visible_depth_rows.insert(row);
-                            } else {
-                                self.visible_depth_rows.remove(&row);
-                            }
-                        }
+                        set_visible(row, visible);
                     }
                 }
             }
@@ -512,13 +520,28 @@ impl SourceOrder {
             "prepare source order before publishing the scene"
         );
         let links = self.anchor_links.for_batch(frame.mutations());
+        let mut anchors = vec![None; self.catalog.roots.len()];
+        if self.leaf_visibility_cursor == Some(scene.node_visibility_cursor()) {
+            // A visible child may sort around a hidden parent. Test the leaf's
+            // membership here, and always resolve the authored link for its key.
+            for &row in self.visible_depth_rows.iter().chain(&self.visible_color_only_rows) {
+                let index = self.catalog.batches[row].anchor;
+                if anchors[index].is_none() {
+                    anchors[index] = self.catalog.resolve_anchor(scene, links, index);
+                }
+            }
+        } else {
+            // Preview skips the visibility directory. A late visibility edit
+            // also invalidates its proof for this publication.
+            for (index, anchor) in anchors.iter_mut().enumerate() {
+                *anchor = self.catalog.resolve_anchor(scene, links, index);
+            }
+        }
         Ok(FrozenSourceOrder {
             frame_id: frame.id(),
             camera_world,
             catalog: Arc::clone(&self.catalog),
-            anchors: (0..self.catalog.roots.len())
-                .map(|anchor| self.catalog.resolve_anchor(scene, links, anchor))
-                .collect(),
+            anchors,
             companions: Arc::clone(self.primes.publication()),
         })
     }

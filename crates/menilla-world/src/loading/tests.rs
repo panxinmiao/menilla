@@ -2231,6 +2231,32 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
     engine.update(1. / 60.);
     view.update(&mut engine, 1. / 60.).unwrap();
     let (visited, total, grouped, groups) = view.rooms.wmo_prop_schedule_counts();
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let scene = engine.scene_manager.get_scene_mut(view.scene_handle).unwrap();
+        let mut order_anchors = HashMap::new();
+        let mut visible_rows = 0;
+        let mut rows = 0;
+        for bindings in scene.behavior_instances().filter_map(|instance| {
+            (instance.logic() as &dyn std::any::Any)
+                .downcast_ref::<menilla_assets::source_order_metadata::Bindings>()
+        }).filter(|bindings| !bindings.batches().is_empty()) {
+            let active = order_anchors.entry((bindings.root(), bindings.parent_key())).or_insert(false);
+            let visible = bindings.batches().iter()
+                .filter(|batch| scene.node(batch.node).is_some_and(|node| node.visible)).count();
+            rows += bindings.batches().len();
+            visible_rows += visible;
+            *active |= visible > 0;
+        }
+        let active_anchors = order_anchors.values().filter(|&&active| active).count();
+        let atmosphere = view.atmosphere.as_mut().unwrap();
+        let camera = atmosphere.prepare_owned_order(scene, &engine.assets).unwrap();
+        let frozen = atmosphere.freeze_order(&scene.publish_frame(), camera).unwrap();
+        assert_eq!(frozen.anchor_count(), order_anchors.len());
+        assert_eq!(frozen.sampled_anchor_count(), active_anchors);
+        assert!(active_anchors < order_anchors.len());
+        eprintln!("Northshire source order: {active_anchors}/{} anchors with a visible batch, {visible_rows}/{rows} visible rows", order_anchors.len());
+    }
     assert!(groups > 0 && grouped > groups && visited < total && total - visited <= grouped,
         "Northshire must omit sleeping members from the actual work list: {visited}/{total}, {grouped} in {groups} groups");
     // Restrict witnesses to the authored Stormwind MODF and to roots owned by this optimization.

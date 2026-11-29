@@ -70,6 +70,24 @@ fn frozen_anchor_follows_reparenting_and_keeps_the_earlier_pose() {
     assert_eq!(moved.anchors[anchor].unwrap().position.z, -16.);
     assert_eq!(original.anchors[anchor].unwrap().position.z, -2.);
     assert_eq!(linked.anchors[anchor].unwrap().position.z, -10.);
+
+    // The outer model's own hidden batch drops out, but the visible child's
+    // key must continue to use the outer model's current pose.
+    scene.edit_node(outer).set_visible(false);
+    order.prepare_scene(&mut scene, &assets);
+    let hidden_parent = freeze(&order, &mut scene);
+    assert_eq!(hidden_parent.sampled_anchor_count(), 1);
+    assert_eq!(hidden_parent.anchors[anchor].unwrap().position.z, -16.);
+
+    scene.edit_node(inner).set_visible(false);
+    order.prepare_scene(&mut scene, &assets);
+    let hidden = freeze(&order, &mut scene);
+    assert_eq!(hidden.sampled_anchor_count(), 0);
+    // Showing a leaf after prepare must remain legal for this publication.
+    scene.edit_node(inner).set_visible(true);
+    let late_show = freeze(&order, &mut scene);
+    assert_eq!(late_show.anchors[anchor].unwrap().position.z, -16.);
+    assert!(hidden.anchors[anchor].is_none());
 }
 
 #[test]
@@ -135,6 +153,17 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
         let owned = order.freeze(&publication, camera_world).unwrap();
         let leaf_transforms =
             [near, far, far].map(|node| publication.scene().world_transform(node).unwrap());
+        let reverse = order
+            .freeze(&publication, Affine3A::from_translation(Vec3::NEG_Z * 12.))
+            .unwrap();
+        let mut reverse_keys = reverse.accepted_keys(
+            publication.id(),
+            &view_draws,
+            |index| Some(leaf_transforms[index]),
+            |index| Some(index == 2),
+        ).unwrap();
+        sort_keys(&mut reverse_keys);
+        assert_eq!(describe(reverse_keys), [(near, false), (far, true), (far, false)]);
         let live = order.visible_order(publication.scene(), camera_world, &view_draws);
         assert_eq!(live.len(), 3);
         assert_eq!(
