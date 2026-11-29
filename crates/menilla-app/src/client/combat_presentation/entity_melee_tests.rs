@@ -212,14 +212,14 @@ fn actual_attacker_destruction_drops_without_flush_but_victim_destruction_does_n
     receive(&mut p, &objects, 41, 1);
     p.take_debts();
     scene.remove_node(v.entity.unwrap());
-    p.retain_melee_nodes(&objects, &[a.entity.unwrap()].into());
+    p.retain_melee_nodes(&objects, |entity| scene.node(entity).is_some());
     assert!(
         p.pending.contains_key(&a),
         "source destructor gate only names the pending attacker"
     );
     assert!(p.take_debts().is_empty());
     scene.remove_node(a.entity.unwrap());
-    p.retain_melee_nodes(&objects, &Default::default());
+    p.retain_melee_nodes(&objects, |entity| scene.node(entity).is_some());
     assert!(p.pending.is_empty());
     assert!(
         p.take_debts().is_empty(),

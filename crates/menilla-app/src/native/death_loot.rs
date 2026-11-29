@@ -14,6 +14,7 @@ use menilla_session::world::{ObjectNotice, ObjectWorld};
 use menilla_world::{
     WorldView,
     effects::client::{Command, RenderOwner},
+    presentation::actors::ActorEntity,
     runtime::actor_pose::CastAnimationEvent,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -307,8 +308,8 @@ impl DeathLoot {
     }
     /// After the actual live+retired driver loop, before physical display flush.
     /// Stamps belong to next prepare, exactly like the source DeathStamps reader.
-    pub fn after_drivers(&mut self, world: &mut WorldView) {
-        for actor in world.client_actor_entities() {
+    pub fn after_drivers(&mut self, world: &mut WorldView, actors: &[ActorEntity]) {
+        for actor in actors {
             if let Some(owner) = actor.owner {
                 if world
                     .take_client_actor_entity_death_stamp(actor.entity)

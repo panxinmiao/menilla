@@ -1253,11 +1253,13 @@ impl Client {
             }
             drop(objects);
             world.animate_retired_client_actors(engine, dt, self.retiring_motions.frames())?;
-            self.death_loot.after_drivers(world);
-            for actor in world.client_actor_entities() {
+            // These readers all observe the same live and retiring entities before display replacement.
+            let actors = world.client_actor_entities();
+            self.death_loot.after_drivers(world, &actors);
+            for actor in &actors {
                 world.scan_client_actor_entity_events(engine, actor.entity)?;
             }
-            for actor in world.client_actor_entities() {
+            for actor in &actors {
                 if let Some(owner) = actor.owner {
                     for event in world.drain_client_actor_entity_melee_markers(actor.entity) {
                         self.session.actor_combat_entity_marker(
@@ -1269,10 +1271,8 @@ impl Client {
                 }
             }
             self.session.finish_actor_combat_markers(world);
-            self.model_events.capture(engine, world);
-            // Independent readers observe this same old body before display
-            // replacement can destroy its pose and event queues.
-            for actor in world.client_actor_entities() {
+            self.model_events.capture(engine, world, &actors);
+            for actor in actors {
                 for event in world.drain_client_actor_entity_model_markers(actor.entity) {
                     if let Some(owner) = actor.owner {
                         self.melee_audio

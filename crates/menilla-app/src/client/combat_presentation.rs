@@ -441,17 +441,12 @@ impl CombatPresentation {
         });
     }
     pub(crate) fn retain_melee_entities(&mut self, objects: &ObjectWorld, world: &WorldView) {
-        let alive: std::collections::BTreeSet<_> = world
-            .client_actor_entities()
-            .into_iter()
-            .map(|a| a.entity)
-            .collect();
-        self.retain_melee_nodes(objects, &alive);
+        self.retain_melee_nodes(objects, |entity| world.contains_client_actor_entity(entity));
     }
     fn retain_melee_nodes(
         &mut self,
         objects: &ObjectWorld,
-        alive: &std::collections::BTreeSet<myth::prelude::NodeHandle>,
+        alive: impl Fn(myth::prelude::NodeHandle) -> bool,
     ) {
         self.pending.retain(|owner, _| {
             owner.entity.map_or_else(
@@ -460,10 +455,10 @@ impl CombatPresentation {
                         .object(owner.guid)
                         .is_some_and(|r| r.allocation == owner.allocation)
                 },
-                |entity| alive.contains(&entity),
+                &alive,
             )
         });
-        self.entities.retain(|_, entity| alive.contains(entity));
+        self.entities.retain(|_, entity| alive(*entity));
     }
     pub(crate) fn emote_request(
         &mut self,

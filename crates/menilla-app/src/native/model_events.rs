@@ -77,8 +77,8 @@ impl ModelEvents {
     }
     /// Source fire_anim_events precedes EntityVisuals. Save the old pose's
     /// independent readers before a physical display flush destroys that pose.
-    pub fn capture(&mut self, engine: &Engine, world: &WorldView) {
-        for actor in world.client_actor_entities() {
+    pub fn capture(&mut self, engine: &Engine, world: &WorldView, actors: &[ActorEntity]) {
+        for &actor in actors {
             let audio = world.drain_client_actor_model_audio_events(actor.entity);
             if !audio.is_empty() {
                 self.pending.push(Captured {

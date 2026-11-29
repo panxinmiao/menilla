@@ -359,6 +359,9 @@ impl WorldView {
             }))
             .collect()
     }
+    pub fn contains_client_actor_entity(&self, entity: NodeHandle) -> bool {
+        self.actor_entity(entity).is_some()
+    }
     pub(super) fn actor_entity(&self, entity: NodeHandle) -> Option<&ActorState> {
         if let Some(retired) = self.client_actors.retired.get(&entity) {
             return Some(&retired.actor);
