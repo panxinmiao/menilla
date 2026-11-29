@@ -42,7 +42,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use simulation::*;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     sync::Arc,
 };
 
@@ -273,8 +273,22 @@ impl EffectsRuntime {
         let Some(model) = self.models.get(&published_key(published)).cloned() else {
             return Ok(0);
         };
+        // Effects read an emitter, ribbon or fired event's attachment. The normal
+        // scene animator already updates the rest of the skeleton.
+        let used: BTreeSet<_> = model
+            .emitters
+            .iter()
+            .map(|e| e.source.bone)
+            .chain(model.ribbons.iter().map(|r| r.source.bone))
+            .chain(
+                model
+                    .clips
+                    .iter()
+                    .flat_map(|c| c.events.iter().map(|e| e.bone)),
+            )
+            .collect();
         let mut pending = vec![root];
-        let mut joints = HashMap::new();
+        let mut joint_nodes = HashMap::new();
         while let Some(node) = pending.pop() {
             if let Some(n) = scene.node(node) {
                 pending.extend_from_slice(n.children());
@@ -284,9 +298,21 @@ impl EffectsRuntime {
                 .and_then(|n| n.strip_prefix("m2_bone_"))
                 .and_then(|i| i.parse::<usize>().ok())
             {
-                joints.insert(i, node);
+                joint_nodes.insert(i, node);
             }
         }
+        let joints = used
+            .into_iter()
+            .filter_map(|bone| {
+                let index = usize::from(bone);
+                let source = model.skeleton.bones.get(index)?;
+                Some(EffectJoint {
+                    index,
+                    node: joint_nodes.get(&index).copied(),
+                    inverse_pivot: Mat4::from_translation(-Vec3::from(source.pivot)),
+                })
+            })
+            .collect();
         let mut state = self.state.lock();
         if state.hosts.contains_key(&root) {
             return Ok(0);
@@ -376,21 +402,12 @@ impl EffectsRuntime {
         let mut groups = Vec::new();
         let forward = (target - eye).normalize_or(Vec3::NEG_Z);
         let state = self.state.lock();
-        let mut ordered: Vec<_> = state
+        // publish_groups orders the complete set, including independent spell owners.
+        for host in state
             .hosts
             .values()
             .filter(|h| h.visible && h.policy.alpha > 0.)
-            .collect();
-        ordered.sort_by(|a, b| {
-            let key = |h: &Host| {
-                -(h.world.w_axis.truncate() - eye).dot(forward)
-                    + bf::owner_last_rung(h.model.reach * h.world.x_axis.truncate().length())
-            };
-            key(a)
-                .total_cmp(&key(b))
-                .then_with(|| a.serial.cmp(&b.serial))
-        });
-        for host in ordered {
+        {
             let mut group = FxFrame::default();
             let frame = &mut group;
             let start = frame.batches.len();
@@ -477,6 +494,9 @@ impl EffectsRuntime {
                 for vertex in &mut batch.vertices {
                     vertex.color[3] *= host.policy.alpha;
                 }
+            }
+            if group.batches.is_empty() {
+                continue;
             }
             groups.push(client::DrawGroup {
                 depth: -(host.world.w_axis.truncate() - eye).dot(forward)
@@ -619,9 +639,14 @@ struct OwnerEffects {
     state: Arc<Mutex<State>>,
     root: NodeHandle,
     camera: NodeHandle,
-    joints: HashMap<usize, NodeHandle>,
+    joints: Vec<EffectJoint>,
     clock: SharedSceneClock,
     last_clock: f64,
+}
+struct EffectJoint {
+    index: usize,
+    node: Option<NodeHandle>,
+    inverse_pivot: Mat4,
 }
 impl Drop for OwnerEffects {
     fn drop(&mut self) {
@@ -633,26 +658,11 @@ impl SceneLogic for OwnerEffects {
         let now = self.clock.get();
         let dt = (now - self.last_clock).max(0.) as f32;
         self.last_clock = now;
-        let Some(root_world) = context.world_transform(self.root).map(Mat4::from) else {
+        if context.scene().node(self.root).is_none() || context.scene().node(self.camera).is_none()
+        {
             return Ok(());
-        };
-        let Some(camera_world) = context.world_transform(self.camera) else {
-            return Ok(());
-        };
-        let eye: Vec3 = camera_world.translation.into();
-        let mut visible = true;
-        let mut ancestor = Some(self.root);
-        for _ in 0..64 {
-            let Some(handle) = ancestor else { break };
-            let Some(node) = context.scene().node(handle) else {
-                visible = false;
-                break;
-            };
-            visible &= node.visible;
-            ancestor = node.parent();
         }
         let mut state = self.state.lock();
-        let ground = state.ground.clone();
         let source_origin = state.source_origin;
         let density = state.density;
         let inherited = state
@@ -661,7 +671,12 @@ impl SceneLogic for OwnerEffects {
             .and_then(|h| h.equipment.as_ref())
             .and_then(|e| state.hosts.get(&e.wearer))
             .map(|h| (h.policy, h.ride));
-        let State { hosts, serial, .. } = &mut *state;
+        let State {
+            hosts,
+            serial,
+            ground,
+            ..
+        } = &mut *state;
         let Some(host) = hosts.get_mut(&self.root) else {
             return Ok(());
         };
@@ -669,13 +684,36 @@ impl SceneLogic for OwnerEffects {
             host.policy = policy;
             host.ride = ride;
         }
+        let attached = equipment::enabled(host, serial);
+        host.visible = false;
+        if !attached || !host.policy.visible || !(host.policy.alpha > 0.) {
+            return Ok(());
+        }
+        let mut ancestor = Some(self.root);
+        for _ in 0..64 {
+            let Some(handle) = ancestor else { break };
+            let Some(node) = context.scene().node(handle).filter(|node| node.visible) else {
+                return Ok(());
+            };
+            ancestor = node.parent();
+        }
+        // One current-matrix read flushes preceding animation/billboard edits.
+        // This callback only reads the scene after that boundary.
+        let Some(root_world) = context.world_transform(self.root).map(Mat4::from) else {
+            return Ok(());
+        };
+        let scene = context.scene();
+        let Some(camera_world) = scene.world_transform(self.camera) else {
+            return Ok(());
+        };
+        let eye: Vec3 = camera_world.translation.into();
         host.world = root_world;
         let center = root_world.transform_point3(host.model.center);
         let radius = host.model.radius * root_world.x_axis.truncate().length();
         let forward = -camera_world
             .transform_vector3(Vec3::Z)
             .normalize_or(Vec3::Z);
-        let camera = context.scene().camera(self.camera);
+        let camera = scene.camera(self.camera);
         let in_view = camera.is_none_or(|c| {
             let far = c.far();
             let lateral = host.kind != OwnerKind::Doodad
@@ -685,30 +723,26 @@ impl SceneLogic for OwnerEffects {
                     });
             (center - eye).dot(forward) - radius <= far && lateral
         });
-        let attached = equipment::enabled(host, serial);
-        visible &= host.policy.visible && host.policy.alpha > 0. && in_view && attached;
-        host.visible = visible;
-        if !visible {
+        if !in_view {
             return Ok(());
         }
+        host.visible = true;
         host.age += dt;
         if host.equipment.is_some() {
             equipment::sample(host, eye, eye - camera_world.transform_vector3(Vec3::Z));
         } else {
-            host.bones.clear();
-            for (index, bone) in host.model.skeleton.bones.iter().enumerate() {
-                let matrix = self
-                    .joints
-                    .get(&index)
-                    .and_then(|node| context.world_transform(*node))
+            let basis = pose::basis();
+            let fallback = root_world * basis;
+            host.bones
+                .resize(self.joints.last().map_or(0, |j| j.index + 1), fallback);
+            for joint in &self.joints {
+                host.bones[joint.index] = joint
+                    .node
+                    .and_then(|node| scene.world_transform(node))
                     .map(Mat4::from)
-                    .map(|m| m * pose::basis() * Mat4::from_translation(-Vec3::from(bone.pivot)))
-                    .unwrap_or(root_world * pose::basis());
-                host.bones.push(matrix);
+                    .map_or(fallback, |m| m * basis * joint.inverse_pivot);
             }
-            host.playing = context
-                .scene()
-                .animation_mixers
+            host.playing = scene.animation_mixers
                 .get(self.root)
                 .and_then(|m| {
                     m.actions()
@@ -728,7 +762,7 @@ impl SceneLogic for OwnerEffects {
             return Ok(());
         }
         let mut events = Vec::new();
-        if let Some(mixer) = context.scene().animation_mixers.get(self.root) {
+        if let Some(mixer) = scene.animation_mixers.get(self.root) {
             for fired in mixer.events() {
                 if let Some(event) = host
                     .model
@@ -751,7 +785,7 @@ impl SceneLogic for OwnerEffects {
         let time = host.playing.map_or(host.age, |p| p.1);
         let mut budget = usize::MAX;
         let ride = host.ride.and_then(|transport| {
-            context
+            scene
                 .world_transform(transport)
                 .map(|world| (transport, ride::yaw_frame(Mat4::from(world))))
         });

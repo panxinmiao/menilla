@@ -386,7 +386,7 @@ impl EffectsRuntime {
                     state: self.state.clone(),
                     root,
                     camera,
-                    joints: HashMap::new(),
+                    joints: Vec::new(),
                     last_clock: clock.get(),
                     clock,
                 },
