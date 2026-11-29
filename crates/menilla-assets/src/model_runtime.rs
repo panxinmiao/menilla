@@ -162,6 +162,7 @@ impl PublishedModel {
             .behavior_mut::<InstanceMaterials>(&id)
             .context("standing material owner removed")?;
         runtime.animated_materials = batches.iter().any(|batch| batch.animation.animated());
+        runtime.room_samples.take();
         let old = std::mem::replace(&mut runtime.batches, batches);
         runtime.host = host;
         for batch in old {
@@ -449,6 +450,7 @@ impl PublishedModel {
                 clock,
                 batches,
                 animated_materials,
+                room_samples: Default::default(),
                 admission,
                 publish_pipeline,
                 despawn: None,
@@ -477,12 +479,90 @@ struct InstanceMaterials {
     clock: SharedSceneClock,
     batches: Vec<BoundMaterial>,
     animated_materials: bool,
+    room_samples: std::sync::OnceLock<Arc<RoomSampleBuffer>>,
     admission: Option<InstanceAdmission>,
     publish_pipeline: bool,
     despawn: Option<DespawnMaterials>,
     equipment: EquipmentVisibility,
     #[cfg(feature = "scene-profile")]
     publication_profile: Option<MaterialPublicationProfile>,
+}
+
+/// Authored state after advancing the instance's clocks and applying its teardown fade.
+/// The room combines this with its own visibility, tint and distance fade.
+#[derive(Clone, Copy)]
+pub struct RoomMaterialSample {
+    pub sample: MaterialSample,
+    pub admitted: bool,
+}
+
+impl RoomMaterialSample {
+    pub fn tracks(
+        &self,
+        contract: &crate::model_material::ModelMaterialContract,
+    ) -> Option<crate::model::MaterialTrackUniforms> {
+        self.admitted.then(|| {
+            crate::model::MaterialTrackUniforms::new(self.sample, contract.uniforms.stage1[3])
+        })
+    }
+}
+
+type RoomSampleBuffer = parking_lot::Mutex<Box<[Option<RoomMaterialSample>]>>;
+
+pub struct RoomMaterialSamples {
+    buffer: Arc<RoomSampleBuffer>,
+    slots: Vec<usize>,
+}
+
+impl RoomMaterialSamples {
+    /// Lock once for the room callback and consume each leaf in the room's order.
+    pub fn take_frame(&self) -> impl FnMut(usize) -> Option<RoomMaterialSample> + '_ {
+        let mut samples = self.buffer.lock();
+        move |part| samples[self.slots[part]].take()
+    }
+}
+
+/// Bind only a complete instance lease to the room's actual node/material pairs.
+/// Preview and standalone instances continue to publish to their own materials.
+pub fn bind_room_material_samples(
+    scene: &Scene,
+    root: NodeHandle,
+    parts: impl Iterator<Item = (NodeHandle, MaterialHandle)>,
+) -> Option<RoomMaterialSamples> {
+    let id = format!("menilla-material-clocks-{root:?}");
+    let entry = scene
+        .behavior_instances()
+        .rev()
+        .find(|e| e.metadata().id == id)?;
+    if !entry.metadata().enabled {
+        return None;
+    }
+    let live = (entry.logic() as &dyn std::any::Any).downcast_ref::<InstanceMaterials>()?;
+    if live.publish_pipeline || live.root != root || live.batches.is_empty() {
+        return None;
+    }
+    let mut indices: HashMap<_, _> = live
+        .batches
+        .iter()
+        .enumerate()
+        .map(|(i, batch)| ((batch.node, batch.own), i))
+        .collect();
+    let slots = parts
+        .map(|pair| indices.remove(&pair))
+        .collect::<Option<Vec<_>>>()?;
+    if slots.len() != live.batches.len() {
+        return None;
+    }
+    let buffer = live.room_samples.get_or_init(|| {
+        Arc::new(parking_lot::Mutex::new(
+            vec![None; slots.len()].into_boxed_slice(),
+        ))
+    });
+    buffer.lock().fill(None);
+    Some(RoomMaterialSamples {
+        buffer: Arc::clone(buffer),
+        slots,
+    })
 }
 
 // Bone pose and material-track registration are independent source consumers.
@@ -872,9 +952,15 @@ impl SceneLogic for InstanceMaterials {
         };
         let admission = self.admission.as_ref().map(|a| a.0.read());
         let equipment = self.equipment.0.read();
+        // A standalone instance resumes direct publication if its room is removed.
+        let mut room = self
+            .room_samples
+            .get()
+            .filter(|buffer| Arc::strong_count(buffer) > 1)
+            .map(|buffer| buffer.lock());
         #[cfg(feature = "scene-profile")]
         material_profile_elapsed(&mut profile, phase, 0);
-        for batch in &mut self.batches {
+        for (index, batch) in self.batches.iter_mut().enumerate() {
             #[cfg(feature = "scene-profile")]
             let phase = profile.as_ref().map(|_| web_time::Instant::now());
             let own = batch.own;
@@ -903,80 +989,55 @@ impl SceneLogic for InstanceMaterials {
             }
             #[cfg(feature = "scene-profile")]
             let sample_phase = profile.as_ref().map(|_| web_time::Instant::now());
-            let (visible, alpha) = sample_and_publish_material_with_fade(
+            let (visible, sample) = sample_material_with_fade(
                 &mut batch.animation,
                 seconds,
                 frame,
                 batch.original_visible,
                 admitted,
                 fade,
-                |sample| {
-                    #[cfg(feature = "scene-profile")]
-                    material_profile_elapsed(&mut profile, sample_phase, 1);
-                    #[cfg(feature = "scene-profile")]
-                    let phase = profile.as_ref().map(|_| web_time::Instant::now());
-                    #[cfg(feature = "scene-profile")]
-                    if let Some(profile) = profile.as_mut() {
-                        profile.counts.material_lookups += 1;
-                    }
-                    if let Some(material) = self.assets.materials.get(own) {
-                        if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
-                            apply_sample_with_pipeline(
-                                surface,
-                                contract,
-                                sample,
-                                self.publish_pipeline,
-                                #[cfg(feature = "scene-profile")]
-                                profile.as_mut().map(|profile| &mut profile.counts.writes),
-                            );
-                        } else {
-                            #[cfg(feature = "scene-profile")]
-                            if let Some(profile) = profile.as_mut() {
-                                profile.counts.wrong_material_type += 1;
-                            }
-                        }
-                    } else {
-                        #[cfg(feature = "scene-profile")]
-                        if let Some(profile) = profile.as_mut() {
-                            profile.counts.missing_material += 1;
-                        }
-                    }
-                    #[cfg(feature = "scene-profile")]
-                    material_profile_elapsed(&mut profile, phase, 2);
-                },
             );
             #[cfg(feature = "scene-profile")]
-            if !admitted {
-                material_profile_elapsed(&mut profile, sample_phase, 1);
-            }
-            if !admitted {
+            material_profile_elapsed(&mut profile, sample_phase, 1);
+            if let Some(buffer) = &mut room {
+                buffer[index] = Some(RoomMaterialSample { sample, admitted });
+            } else {
                 #[cfg(feature = "scene-profile")]
                 let phase = profile.as_ref().map(|_| web_time::Instant::now());
-                // Source keeps its CPU MeshTag alpha current even when the
-                // material is not extracted for a view. Despawn captures this
-                // lane; UV/tint publication still waits for admission.
                 #[cfg(feature = "scene-profile")]
                 if let Some(profile) = profile.as_mut() {
                     profile.counts.material_lookups += 1;
                 }
                 if let Some(material) = self.assets.materials.get(own) {
                     if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
-                        let mut instance = surface.instance();
-                        #[cfg(feature = "scene-profile")]
-                        if let Some(profile) = profile.as_mut() {
-                            profile.counts.writes.uniform_checks += 1;
-                        }
-                        if instance.w.to_bits() != alpha.to_bits() {
-                            #[cfg(feature = "scene-profile")]
-                            if let Some(profile) = profile.as_mut() {
-                                profile.counts.writes.uniform_writes += 1;
-                            }
-                            instance.w = alpha;
-                            surface.set_instance(instance);
+                        if admitted {
+                            apply_sample_with_pipeline(
+                                surface,
+                                contract,
+                                sample,
+                                self.publish_pipeline,
+                                #[cfg(feature = "scene-profile")]
+                                profile.as_mut().map(|p| &mut p.counts.writes),
+                            );
                         } else {
+                            // Standalone hidden leaves still expose the tag captured at despawn.
+                            let mut instance = surface.instance();
                             #[cfg(feature = "scene-profile")]
                             if let Some(profile) = profile.as_mut() {
-                                profile.counts.writes.uniform_noops += 1;
+                                profile.counts.writes.uniform_checks += 1;
+                            }
+                            if instance.w.to_bits() != sample.alpha.to_bits() {
+                                #[cfg(feature = "scene-profile")]
+                                if let Some(profile) = profile.as_mut() {
+                                    profile.counts.writes.uniform_writes += 1;
+                                }
+                                instance.w = sample.alpha;
+                                surface.set_instance(instance);
+                            } else {
+                                #[cfg(feature = "scene-profile")]
+                                if let Some(profile) = profile.as_mut() {
+                                    profile.counts.writes.uniform_noops += 1;
+                                }
                             }
                         }
                     } else {
@@ -1040,26 +1101,28 @@ fn sample_and_publish_material(
     admitted: bool,
     publish: impl FnOnce(MaterialSample),
 ) -> bool {
-    sample_and_publish_material_with_fade(
+    let (visible, sample) = sample_material_with_fade(
         animation,
         seconds,
         frame,
         original_visible,
         admitted,
         None,
-        publish,
-    ).0
+    );
+    if admitted {
+        publish(sample);
+    }
+    visible
 }
 
-fn sample_and_publish_material_with_fade(
+fn sample_material_with_fade(
     animation: &mut MaterialAnimation,
     seconds: f64,
     frame: HostFrame,
     original_visible: bool,
     admitted: bool,
     fade: Option<f32>,
-    publish: impl FnOnce(MaterialSample),
-) -> (bool, f32) {
+) -> (bool, MaterialSample) {
     let alpha = animation.sample_alpha(seconds, frame);
     let visible = original_visible && alpha * fade.unwrap_or(1.) > 0. && admitted;
     let mut sample = animation.sample_after_alpha(seconds, frame, visible, false);
@@ -1068,11 +1131,7 @@ fn sample_and_publish_material_with_fade(
         // this frame's tag, even though the captured start tag also contained it.
         sample.alpha = crate::source_auras::quantized_alpha(sample.alpha * fade);
     }
-    let alpha = sample.alpha;
-    if admitted {
-        publish(sample);
-    }
-    (visible, alpha)
+    (visible, sample)
 }
 
 struct GlobalJoint {

@@ -26,7 +26,7 @@ pub mod source_wmo_portal;
 pub mod source_world_lights;
 pub use model_runtime::{
     EquipmentVisibility, InstanceAdmission, MaterialAnimationSnapshot, SharedSceneClock,
-    SourceDespawnWrites,
+    SourceDespawnWrites, RoomMaterialSample, RoomMaterialSamples, bind_room_material_samples,
     arm_source_despawn_nodes, equipment_visibility, material_animation_snapshots,
     placed_model_constant_publication, prepare_source_despawns, set_source_highlight_nodes,
     source_despawn_constant_alphas,
@@ -49,7 +49,7 @@ pub use model::{
     publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
     publish_model, publish_model_scoped, publish_model_scoped_source, publish_prepared_wmo,
     set_unit_display_metadata, CharacterAppearance, ModelClip, ModelSourceInfo, PublishedModel,
-    UnitDisplayFacts, ModelInstanceParts, PublishedModelBatch,
+    UnitDisplayFacts, MaterialTrackUniforms, ModelInstanceParts, PublishedModelBatch,
 };
 pub use source_terrain::PublishedTerrainTile;
 pub use terrain_packing::LayerCache;

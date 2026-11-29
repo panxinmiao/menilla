@@ -24,7 +24,7 @@ use crate::{
     material_animation::{HostFrame, MaterialAnimation},
     model_material::ModelFadeMaterials,
     source_light_gpu::SourceLightBindings,
-    surface_material::WowSurfaceMaterial,
+    surface_material::{WowSurfaceMaterial, WowSurfaceUniformsUniforms as SurfaceUniforms},
 };
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -828,6 +828,72 @@ pub(super) fn apply_sample_with_pipeline(
     }
 }
 
+/// GPU fields owned by M2 tint and UV animation, independent of the final instance tag.
+pub struct MaterialTrackUniforms {
+    tint: Vec3,
+    uv_offset: Vec4,
+    uv_affine: Vec4,
+    stage1_uv_offset: Vec4,
+    stage1_uv_affine: Vec4,
+}
+
+impl MaterialTrackUniforms {
+    pub(super) fn new(
+        sample: crate::material_animation::MaterialSample,
+        stage1_uv_set: f32,
+    ) -> Self {
+        Self {
+            tint: Vec3::from_array(sample.tint),
+            uv_offset: Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.),
+            uv_affine: Vec4::from_array(sample.uv_affine),
+            stage1_uv_offset: Vec4::new(
+                sample.stage1_uv_offset[0],
+                sample.stage1_uv_offset[1],
+                stage1_uv_set,
+                0.,
+            ),
+            stage1_uv_affine: Vec4::from_array(sample.stage1_uv_affine),
+        }
+    }
+
+    pub fn matches(&self, u: &SurfaceUniforms) -> bool {
+        u.tint.truncate() == self.tint && self.matches_uv(u)
+    }
+
+    pub fn write_to(&self, u: &mut SurfaceUniforms) {
+        self.write_tint(u);
+        self.write_uv(u);
+    }
+
+    fn matches_uv(&self, u: &SurfaceUniforms) -> bool {
+        u.uv_offset == self.uv_offset
+            && u.uv_affine == self.uv_affine
+            && u.stage1_uv_offset == self.stage1_uv_offset
+            && u.stage1_uv_affine == self.stage1_uv_affine
+    }
+
+    fn write_tint(&self, u: &mut SurfaceUniforms) {
+        if u.tint.truncate() != self.tint {
+            u.tint = self.tint.extend(u.tint.w);
+        }
+    }
+
+    fn write_uv(&self, u: &mut SurfaceUniforms) {
+        if u.uv_offset != self.uv_offset {
+            u.uv_offset = self.uv_offset;
+        }
+        if u.uv_affine != self.uv_affine {
+            u.uv_affine = self.uv_affine;
+        }
+        if u.stage1_uv_offset != self.stage1_uv_offset {
+            u.stage1_uv_offset = self.stage1_uv_offset;
+        }
+        if u.stage1_uv_affine != self.stage1_uv_affine {
+            u.stage1_uv_affine = self.stage1_uv_affine;
+        }
+    }
+}
+
 fn publish_sample_uniforms(
     surface: &WowSurfaceMaterial,
     sample: crate::material_animation::MaterialSample,
@@ -837,28 +903,15 @@ fn publish_sample_uniforms(
     uv_fields: bool,
     #[cfg(feature = "scene-profile")] profile: Option<&mut MaterialWriteCounts>,
 ) {
-    let tint = Vec3::from_array(sample.tint);
+    let tracks = MaterialTrackUniforms::new(sample, stage1_uv_set);
     let instance = Vec3::ONE.extend(sample.alpha);
-    let uv_offset = Vec4::new(sample.uv_offset[0], sample.uv_offset[1], 0., 0.);
-    let uv_affine = Vec4::from_array(sample.uv_affine);
-    let stage1_uv_offset = Vec4::new(
-        sample.stage1_uv_offset[0],
-        sample.stage1_uv_offset[1],
-        stage1_uv_set,
-        0.0,
-    );
-    let stage1_uv_affine = Vec4::from_array(sample.stage1_uv_affine);
     let changed = {
         let uniforms = surface.uniforms();
         (base_fields
-            && (uniforms.tint.truncate() != tint
+            && (uniforms.tint.truncate() != tracks.tint
                 || uniforms.instance != instance
                 || uniforms.modes.x != markers))
-            || (uv_fields
-                && (uniforms.uv_offset != uv_offset
-                    || uniforms.uv_affine != uv_affine
-                    || uniforms.stage1_uv_offset != stage1_uv_offset
-                    || uniforms.stage1_uv_affine != stage1_uv_affine))
+            || (uv_fields && !tracks.matches_uv(&uniforms))
     };
     #[cfg(feature = "scene-profile")]
     if let Some(profile) = profile {
@@ -874,11 +927,7 @@ fn publish_sample_uniforms(
     }
     let mut uniforms = surface.uniforms_mut();
     if base_fields {
-        if uniforms.tint.truncate() != tint {
-            uniforms.tint.x = tint.x;
-            uniforms.tint.y = tint.y;
-            uniforms.tint.z = tint.z;
-        }
+        tracks.write_tint(&mut uniforms);
         if uniforms.instance != instance {
             uniforms.instance = instance;
         }
@@ -887,18 +936,7 @@ fn publish_sample_uniforms(
         }
     }
     if uv_fields {
-        if uniforms.uv_offset != uv_offset {
-            uniforms.uv_offset = uv_offset;
-        }
-        if uniforms.uv_affine != uv_affine {
-            uniforms.uv_affine = uv_affine;
-        }
-        if uniforms.stage1_uv_offset != stage1_uv_offset {
-            uniforms.stage1_uv_offset = stage1_uv_offset;
-        }
-        if uniforms.stage1_uv_affine != stage1_uv_affine {
-            uniforms.stage1_uv_affine = stage1_uv_affine;
-        }
+        tracks.write_uv(&mut uniforms);
     }
 }
 

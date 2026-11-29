@@ -299,6 +299,30 @@ fn fade_lease_fixture(
 }
 
 #[test]
+fn deferred_samples_require_the_actual_batch_and_resume_direct_writes_on_drop() {
+    let (mut scene, assets, root, node, handle, clock, model) = fade_lease_fixture(Some((0.5, 1.)));
+    let shared = model.materials[0].0;
+    assert_ne!(handle, shared);
+    assert!(bind_room_material_samples(&scene, root, [(node, shared)].into_iter()).is_none());
+    let room = bind_room_material_samples(&scene, root, [(node, handle)].into_iter()).unwrap();
+    let material = assets.materials.get(handle).unwrap();
+    let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+    let previous = Vec3::ZERO.extend(0.25);
+    surface.set_instance(previous);
+    scene.update(&Input::default(), 0.);
+    assert_eq!(surface.instance(), previous);
+    {
+        let mut take = room.take_frame();
+        assert_eq!(take(0).unwrap().sample.alpha, 0.5);
+        assert!(take(0).is_none());
+    }
+    drop(room);
+    clock.set(11.);
+    scene.update(&Input::default(), 0.);
+    assert_eq!(surface.instance(), Vec3::ONE.extend(0.75));
+}
+
+#[test]
 fn despawn_arms_the_actual_disabled_constant_lease_without_enabling_another_writer() {
     let (mut scene, assets, root, node, material, clock, model) = fade_lease_fixture(None);
     let id = format!("menilla-material-clocks-{root:?}");
