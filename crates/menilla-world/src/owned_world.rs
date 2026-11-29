@@ -30,7 +30,7 @@ pub struct OwnedWorldComposition {
     order: FrozenSourceOrder,
     effects: AtmosphereEffectsFrame,
     gx: Option<StaticWorldFrame>,
-    source_times: Option<[Duration; 5]>,
+    source_times: Option<[Duration; 7]>,
 }
 
 const _: fn() = || {
@@ -52,15 +52,17 @@ impl OwnedWorldComposition {
         self.view.frame_id()
     }
 
-    /// Optional, disjoint producer timings before the render worker sees the frame.
-    pub fn source_timings(&self) -> Option<[(&'static str, Duration); 5]> {
-        let [order, scene, freeze, snapshot, effects] = self.source_times?;
+    /// Snapshot and GX work can overlap. The join wait is producer wall time after capture.
+    pub fn source_timings(&self) -> Option<[(&'static str, Duration); 7]> {
+        let [order, scene, freeze, snapshot, effects, overlap, wait] = self.source_times?;
         Some([
             ("owned_prepare_order", order),
             ("owned_publish_scene", scene),
             ("owned_freeze_order", freeze),
             ("owned_capture_snapshot", snapshot),
             ("owned_capture_effects", effects),
+            ("owned_static_gx_snapshot_overlap", overlap),
+            ("owned_static_gx_join_wait", wait),
         ])
     }
 
@@ -76,6 +78,18 @@ impl OwnedWorldComposition {
             renderer.snapshot_surface_target() == Some(target),
             "owned surface target is stale or unavailable"
         );
+        self.compose_for(renderer, cache, world_labels, |renderer, packet| {
+            renderer.begin_snapshot_surface_view(view, target, packet)
+        })
+    }
+
+    pub(super) fn compose_for<'a>(
+        self,
+        renderer: &'a mut Renderer,
+        cache: &'a mut WorldRenderCache,
+        world_labels: [Option<WorldTextDraw<'a>>; 2],
+        begin: impl FnOnce(&'a mut Renderer, OwnedViewSnapshot) -> myth::Result<ExtractedView<'a>>,
+    ) -> Result<(ExtractedView<'a>, GammaGround)> {
         let scene = self.scene_frame_id().scene_id();
         if cache.scene != Some(scene) {
             *cache = WorldRenderCache {
@@ -84,7 +98,7 @@ impl OwnedWorldComposition {
             };
         }
         cache.atmosphere.prepare(renderer);
-        let composer = renderer.begin_snapshot_surface_view(view, target, self.view)?;
+        let composer = begin(renderer, self.view)?;
         let composer = composer.with_transparent_order_provider(move |accepted| {
             self.order
                 .resolve(accepted)
@@ -132,26 +146,17 @@ impl WorldView {
             self.render_preparation_phase_times[0] = started.elapsed();
         }
         let started = profiling.then(Instant::now);
-        let gx = self.static_world.extract(
-            scene,
-            &engine.assets,
-            &self.rooms,
-            self.origin,
-            &self.lights.bindings(),
-            false,
-        );
-        if let Some(started) = started {
-            self.render_preparation_phase_times[1] = started.elapsed();
-        }
+        let gx_view = self.static_world.begin_view(scene, self.origin);
+        let gx_view_time = started.map(|started| started.elapsed()).unwrap_or_default();
         let started = profiling.then(Instant::now);
         let atmosphere = self
             .atmosphere
             .as_mut()
             .context("world atmosphere is missing")?;
         static OWNED_PROFILE: OnceLock<bool> = OnceLock::new();
-        let mut capture_times = (*OWNED_PROFILE
-            .get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1")))
-        .then(|| (Instant::now(), [Duration::ZERO; 5]));
+        let owned_profile = *OWNED_PROFILE
+            .get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1"));
+        let mut capture_times = owned_profile.then(|| (Instant::now(), [Duration::ZERO; 7]));
         let mut mark = |index| {
             if let Some((last, times)) = &mut capture_times {
                 let now = Instant::now();
@@ -175,16 +180,54 @@ impl WorldView {
         mark(1);
         let order = atmosphere.freeze_order(&frame, camera_world)?;
         mark(2);
-        let view = extractor.capture_with_transparent_companions(
-            &frame,
-            &sample,
-            &engine.assets,
-            time,
-            order.depth_companions(),
-        )?;
-        mark(3);
+        let concurrent = gx_view.as_ref().is_some_and(|view| view.supported)
+            && rayon::current_num_threads() > 1;
+        let mut gx = None;
+        let mut gx_span = None;
+        let static_world = &mut self.static_world;
+        let rooms = &self.rooms;
+        let lights = self.lights.bindings();
+        let assets = &engine.assets;
+        let capture_gx = || {
+            let start = profiling.then(Instant::now);
+            gx = gx_view.and_then(|input| {
+                static_world.extract_view(input, scene, assets, rooms, &lights, false)
+            });
+            gx_span = start.map(|start| (start, Instant::now()));
+        };
+        let mut capture_view = || {
+            let start = owned_profile.then(Instant::now);
+            let view = extractor.capture_with_transparent_companions(
+                &frame, &sample, assets, time, order.depth_companions(),
+            );
+            (view, start.map(|start| (start, Instant::now())))
+        };
+        // Both readers finish under this publication borrow. Only GX leaves the producer.
+        let (view, view_span) = if concurrent {
+            rayon::in_place_scope(|scope| {
+                scope.spawn(|_| capture_gx());
+                capture_view()
+            })
+        } else {
+            capture_gx();
+            capture_view()
+        };
+        let view = view?;
+        let effects_start = owned_profile.then(Instant::now);
         let effects = atmosphere.capture_effects(&mut self.effects);
-        mark(4);
+        if let (Some((_, times)), Some((start, end)), Some((gx_start, gx_end)), Some(joined)) =
+            (&mut capture_times, view_span, gx_span, effects_start)
+        {
+            times[3] = end - start;
+            times[4] = joined.elapsed();
+            times[5] = gx_end.min(end).saturating_duration_since(gx_start.max(start));
+            if concurrent {
+                times[6] = joined - end;
+            }
+        }
+        if let Some((start, end)) = gx_span {
+            self.render_preparation_phase_times[1] = gx_view_time + (end - start);
+        }
         if let Some(started) = started {
             self.render_preparation_phase_times[2] = started.elapsed();
             self.render_preparation_valid = true;

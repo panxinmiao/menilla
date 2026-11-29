@@ -32,6 +32,13 @@ pub(crate) struct StaticWorldFrame {
     cohort: Option<OpaqueDrawReplacementCohort>,
 }
 
+pub(crate) struct StaticWorldView {
+    view: GxView,
+    frustum: myth::scene::camera::Frustum,
+    origin: Vec3,
+    pub(crate) supported: bool,
+}
+
 impl StaticWorldFrame {
     pub(crate) fn install(
         frame: Option<Self>,
@@ -102,6 +109,12 @@ impl StaticWorld {
         lights: &Arc<SourceLightBindings>,
         prewarming: bool,
     ) -> Option<StaticWorldFrame> {
+        let view = self.begin_view(scene, origin)?;
+        self.extract_view(view, scene, assets, rooms, lights, prewarming)
+    }
+
+    /// Sample the source camera before the world's post-processing policy configures it.
+    pub(crate) fn begin_view(&mut self, scene: &Scene, origin: Vec3) -> Option<StaticWorldView> {
         self.frame = self.frame.wrapping_add(1);
         self.claimed = 0;
         self.outdoor_claimed = 0;
@@ -122,6 +135,19 @@ impl StaticWorld {
         );
         // GX writes single-sample depth using an unjittered source projection.
         let supported = self.enabled && !camera.is_taa_enabled() && camera.msaa_samples() == 1;
+        Some(StaticWorldView { view, frustum, origin, supported })
+    }
+
+    pub(crate) fn extract_view(
+        &mut self,
+        input: StaticWorldView,
+        scene: &Scene,
+        assets: &AssetServer,
+        rooms: &WorldRooms,
+        lights: &Arc<SourceLightBindings>,
+        prewarming: bool,
+    ) -> Option<StaticWorldFrame> {
+        let StaticWorldView { view, frustum, origin, supported } = input;
         let buildings = supported
             .then(|| rooms.retained_wmos_in_view(scene, assets, origin, lights, &frustum));
         let outdoor_enabled = supported;

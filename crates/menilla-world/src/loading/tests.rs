@@ -979,8 +979,30 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let mut extractor = myth::renderer::OwnedViewExtractor::default();
+        extractor.enable_scene_stream();
         let packet = view.capture_owned_composition(&mut engine, &mut extractor).unwrap();
         assert_eq!(packet.scene_frame_id().scene_id(), engine.scene_manager.get_scene(scene_handle).unwrap().id());
+        assert_eq!(view.static_gx_stats()["claimed_parts"], ready["claimed_parts"]);
+        if let Some(times) = packet.source_timings() {
+            eprintln!("[owned-wmo-capture] {times:?}");
+        }
+        let mut receiver = myth::renderer::ViewInstance::default();
+        let mut cache = crate::WorldRenderCache::default();
+        let previous = engine.renderer.latest_rdg_diagnostics().unwrap().attempt_id();
+        packet
+            .compose_for(&mut engine.renderer, &mut cache, [None, None], |renderer, packet| {
+                renderer.begin_snapshot_view(&mut receiver, packet)
+            })
+            .unwrap()
+            .0
+            .render();
+        submitted(&engine);
+        assert_ne!(engine.renderer.latest_rdg_diagnostics().unwrap().attempt_id(), previous);
+        let pixels = engine.renderer.readback_pixels().unwrap();
+        assert_eq!(pixels.len(), retained.len());
+        let differences = pixels.chunks_exact(4).zip(retained.chunks_exact(4))
+            .filter(|(pixel, expected)| pixel != expected).count();
+        assert_eq!(differences, 0, "owned and synchronous WMO readbacks differ");
         assert_eq!(
             view.static_gx_pass.stats(), ready["gpu"],
             "publishing a worker frame must preserve the synchronous renderer's installed frame and GPU cache"
@@ -1367,6 +1389,17 @@ fn installed_retained_wmo_matches_ordinary_color_and_preserves_source_owners() {
             "pick_unchanged":true,"light_snapshots_unchanged":true
         })
     );
+    // The GX source sees the requested camera; the post-effect setup later disables MSAA.
+    view.static_world.set_enabled(true);
+    engine.scene_manager.active_scene_mut().unwrap()
+        .edit_main_camera_bundle(|_, camera| {
+            camera.set_aa_mode(myth::resources::AntiAliasingMode::MSAA(4));
+        });
+    let mut extractor = myth::renderer::OwnedViewExtractor::default();
+    let _ = view.capture_owned_composition(&mut engine, &mut extractor).unwrap();
+    assert_eq!(view.static_gx_stats()["candidate_parts"], 0);
+    let _ = view.capture_owned_composition(&mut engine, &mut extractor).unwrap();
+    assert!(view.static_gx_stats()["candidate_parts"].as_u64().unwrap() > 0);
     view.unload(&mut engine);
 }
 
