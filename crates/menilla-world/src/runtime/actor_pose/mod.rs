@@ -43,11 +43,13 @@ fn pose_audits_enabled() -> bool {
 pub use crate::runtime::pose::math;
 #[cfg(any(test, feature = "test-support"))]
 use math::compose;
-use math::{decompose_safe, sample_locals};
+use math::sample_locals;
 #[cfg(any(test, feature = "test-support"))]
 mod transition;
 #[cfg(any(test, feature = "test-support"))]
 pub use transition::{BaseSample, BaseTransitions};
+mod imported;
+use imported::ImportedPose;
 mod events;
 pub use events::CastAnimationEvent;
 #[cfg(any(test, feature = "test-support"))]
@@ -324,7 +326,7 @@ impl ActorPoseSource {
         // Native models with parent-frame flags retain their hierarchy. Older
         // unflagged imports are flat. The pose is model-space in both cases;
         // resolve the actual imported parent instead of assuming flat joints.
-        let parents = joints
+        let parents: Vec<_> = joints
             .iter()
             .map(|&joint| {
                 scene
@@ -352,10 +354,8 @@ impl ActorPoseSource {
             PoseBehavior {
                 source: Arc::clone(self),
                 root,
-                joints,
-                parents,
+                imported: ImportedPose::new(joints, parents),
                 state: Arc::clone(&state),
-                previous_rotations: vec![Quat::IDENTITY; self.skeleton.bones.len()],
                 camera: Mutex::new(camera),
             },
         )?;
@@ -1075,10 +1075,8 @@ struct State {
 struct PoseBehavior {
     source: Arc<ActorPoseSource>,
     root: NodeHandle,
-    joints: Vec<NodeHandle>,
-    parents: Vec<Option<usize>>,
+    imported: ImportedPose,
     state: Arc<Mutex<State>>,
-    previous_rotations: Vec<Quat>,
     camera: Mutex<Option<CameraFrame>>,
 }
 
@@ -1199,29 +1197,9 @@ impl PoseBehavior {
                 return;
             }
         };
-        let c = math::basis();
-        let ci = c.inverse();
-        for (i, node) in self.joints.iter().enumerate() {
-            let matrix = c * imported_local(&model, self.parents[i], i) * ci;
-            let (scale, rotation, position) = decompose_safe(matrix, self.previous_rotations[i]);
-            if !scale.is_finite() || !rotation.is_finite() || !position.is_finite() {
-                state.error = Some(format!("nonfinite mixed actor bone {i}"));
-                return;
-            }
-            self.previous_rotations[i] = rotation;
-            state.trs_error = state.trs_error.max(matrix_error(
-                matrix,
-                Mat4::from_scale_rotation_translation(scale, rotation, position),
-            ));
-            scene.edit_node_transform(*node, |transform| {
-                transform.position = position;
-                transform.rotation = rotation;
-                transform.scale = scale;
-            });
-            // Parent-frame replacement can introduce shear. TRS is retained
-            // for animation/editing, while skinning receives the exact matrix.
-            // This also replaces a prior frame's correction when TRS is unchanged.
-            scene.set_node_local_affine_override(*node, Some(Affine3A::from_mat4(matrix)));
+        if let Err(bone) = self.imported.publish(scene, &model, true, &mut state.trs_error) {
+            state.error = Some(format!("nonfinite mixed actor bone {bone}"));
+            return;
         }
         state.base = name;
         state.frames += 1;
@@ -1253,10 +1231,6 @@ impl PoseBehavior {
             }
         }
     }
-}
-
-fn imported_local(model: &[Mat4], parent: Option<usize>, bone: usize) -> Mat4 {
-    parent.map_or(model[bone], |parent| model[parent].inverse() * model[bone])
 }
 
 pub use crate::runtime::pose::EquipmentPose;

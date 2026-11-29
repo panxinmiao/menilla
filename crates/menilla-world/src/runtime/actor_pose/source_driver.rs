@@ -434,30 +434,9 @@ impl PoseBehavior {
                         .fold(0., f32::max),
                 );
             }
-            let c = math::basis();
-            let ci = c.inverse();
-            for (i, &node) in self.joints.iter().enumerate() {
-                let matrix = c * imported_local(&models, self.parents[i], i) * ci;
-                let (scale, rotation, position) =
-                    decompose_safe(matrix, self.previous_rotations[i]);
-                ensure!(
-                    scale.is_finite() && rotation.is_finite() && position.is_finite(),
-                    "source hero bone {i} nonfinite"
-                );
-                self.previous_rotations[i] = rotation;
-                if audits {
-                    state.trs_error = state.trs_error.max(matrix_error(
-                        matrix,
-                        Mat4::from_scale_rotation_translation(scale, rotation, position),
-                    ));
-                }
-                scene.edit_node_transform(node, |t| {
-                    t.position = position;
-                    t.rotation = rotation;
-                    t.scale = scale;
-                });
-                scene.set_node_local_affine_override(node, Some(Affine3A::from_mat4(matrix)));
-            }
+            self.imported
+                .publish(scene, &models, audits, &mut state.trs_error)
+                .map_err(|bone| anyhow::anyhow!("source hero bone {bone} nonfinite"))?;
             if let Some((sequence, time, _, name)) = material {
                 state.material_sequence = Some((sequence, time));
                 state.base = name;
