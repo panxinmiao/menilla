@@ -550,6 +550,7 @@ fn worldport_keeps_the_live_ship_until_a_fresh_clock_and_destination_pose() {
     assert!(world.set_transport_pose(10, origin_pose));
     let (_, origin_rotation) = world.armed_transport_frame(9).unwrap();
 
+    assert_eq!(world.listed_guids().as_ref(), [1, 9, 10]);
     assert_eq!(
         world.world_load_retaining_transport(9, allocation).unwrap(),
         [
@@ -559,6 +560,7 @@ fn worldport_keeps_the_live_ship_until_a_fresh_clock_and_destination_pose() {
         ]
     );
     assert_eq!(world.objects().count(), 1);
+    assert_eq!(world.listed_guids().as_ref(), [9]);
     assert!(world.released(2).is_none());
     assert_eq!(world.self_guid(), Some(1));
     assert_eq!(world.active_player(), None);

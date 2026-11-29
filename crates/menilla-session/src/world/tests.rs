@@ -105,6 +105,35 @@ fn notify_uses_the_last_write_copy_and_release_preserves_fields_until_reactivati
 }
 
 #[test]
+fn listed_guids_follow_lifetime_edges_and_keep_each_motion_snapshot_in_order() {
+    let mut world = ObjectWorld::default();
+    world.begin(7);
+    for guid in [9, 7, 8] {
+        world.apply(&create(guid, 90));
+    }
+    let first = world.listed_guids().clone();
+    assert_eq!(first.as_ref(), [9, 7, 8]);
+    world.apply(&create(8, 80));
+    assert!(world.hold(9));
+    world.apply(&SessionEvent::ObjectsRemoved(vec![9]));
+    assert!(std::sync::Arc::ptr_eq(&first, world.listed_guids()));
+    world.unhold_observed(9, &mut |w, _| {
+        assert!(std::sync::Arc::ptr_eq(&first, w.listed_guids()));
+    });
+    assert_eq!(world.listed_guids().as_ref(), [7, 8]);
+    world.apply(&SessionEvent::ObjectValues {
+        guid: 9,
+        fields: ObjectFields::from_pairs(&[(22, 70)]),
+    });
+    assert_eq!(world.listed_guids().as_ref(), [7, 8, 9]);
+    world.apply(&SessionEvent::ObjectDestroyed(8));
+    assert_eq!(world.listed_guids().as_ref(), [7, 9]);
+    assert_eq!(first.as_ref(), [9, 7, 8]);
+    world.world_load();
+    assert!(world.listed_guids().is_empty());
+}
+
+#[test]
 fn removal_runs_ordinary_then_first_pass_and_that_order_owns_the_reuse_fifo() {
     let six_a = 0x6000_0000_0000_0001;
     let six_b = 0x6000_0000_0000_0002;

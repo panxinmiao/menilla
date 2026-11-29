@@ -33,7 +33,7 @@ pub struct ObjectPose {
 /// One frame's derived live traversal and its existing movement timestamp.
 /// Consumed once after path sampling; it stores no object state or pose.
 pub struct MotionFrame {
-    ids: Vec<(u64, u64)>,
+    ids: std::sync::Arc<[u64]>,
     now_ms: f64,
 }
 /// `creature_anim::select::unify` over the actual mover/path and descriptors.
@@ -862,10 +862,9 @@ impl ObjectWorld {
     /// indexed objects and already unindexed, still-real fading entities.
     pub fn begin_motion_frame(&mut self, now: Instant) -> MotionFrame {
         let now_ms = self.motion_ms(now);
-        let mut ids: Vec<_> = self.live.iter().map(|(&g, r)| (r.listed, g)).collect();
-        ids.sort_unstable();
+        let ids = self.listed_guids().clone();
         let mut targets = Vec::new();
-        for &(_, guid) in &ids {
+        for &guid in ids.iter() {
             let r = self.live.get_mut(&guid).unwrap();
             let Some(mut pose) = r.pose() else { continue };
             if let Some((target, at, deck)) =
@@ -908,7 +907,7 @@ impl ObjectWorld {
         // called only for units whose Z belongs to the source ground derivation.
         if let Some(world) = world {
             let own = self.active_mover();
-            for &(_, guid) in &ids {
+            for &guid in ids.iter() {
                 let r = self.live.get_mut(&guid).unwrap();
                 let Some(mut pose) = r.pose() else { continue };
                 let Some(facts) = component::GroundFacts::from_record(r) else {
@@ -926,7 +925,7 @@ impl ObjectWorld {
             }
         }
         let own = self.active_mover();
-        for &(_, guid) in &ids {
+        for &guid in ids.iter() {
             if own == Some(guid) || self.live[&guid].motion.spline.is_some() {
                 continue;
             }
@@ -943,7 +942,7 @@ impl ObjectWorld {
             record.write_pose(pose);
         }
         self.move_tick = Some(now_ms);
-        for &(_, guid) in &ids {
+        for &guid in ids.iter() {
             if own == Some(guid) {
                 continue;
             }

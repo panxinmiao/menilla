@@ -3,7 +3,7 @@
 use benilla_protocol::messages::ObjectType;
 use benilla_protocol::{EntityKind, NotifyBlock, ObjectFields, SessionEvent, guid};
 use std::collections::{HashMap, HashSet, VecDeque};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 const REUSE_STALE_SLACK: usize = 64;
 
@@ -121,6 +121,7 @@ struct UpdatePass {
 }
 pub struct ObjectWorld {
     pub(super) live: HashMap<u64, ObjectRecord>,
+    listed_guids: OnceLock<Arc<[u64]>>,
     released: HashMap<u64, ObjectRecord>,
     // Per-type FIFO of (GUID, listing). A new listing follows each reactivation,
     // so an older release can never retire the newly released same GUID.
@@ -142,6 +143,7 @@ impl Default for ObjectWorld {
     fn default() -> Self {
         Self {
             live: Default::default(),
+            listed_guids: Default::default(),
             released: Default::default(),
             reuse: Default::default(),
             stale_reuse_entries: 0,
@@ -205,6 +207,7 @@ impl ObjectWorld {
             .collect();
         objects.sort_unstable();
         self.live.retain(|guid, _| Some(*guid) == retained);
+        self.listed_guids.take();
         self.released.clear();
         self.reuse.clear();
         self.stale_reuse_entries = 0;
@@ -272,6 +275,15 @@ impl ObjectWorld {
     }
     pub fn objects(&self) -> impl Iterator<Item = (u64, &ObjectRecord)> {
         self.live.iter().map(|(&g, r)| (g, r))
+    }
+    /// Live GUIDs in source listing order, shared by motion, pose and picking.
+    /// Taking an owned snapshot does not keep an object's pose or fields alive.
+    pub fn listed_guids(&self) -> &Arc<[u64]> {
+        self.listed_guids.get_or_init(|| {
+            let mut listed: Vec<_> = self.live.iter().map(|(&g, r)| (r.listed, g)).collect();
+            listed.sort_unstable();
+            listed.into_iter().map(|(_, guid)| guid).collect()
+        })
     }
     pub fn active_player(&self) -> Option<u64> {
         self.active_player.filter(|g| self.live.contains_key(g))
@@ -382,14 +394,20 @@ impl ObjectWorld {
         }
         self.stale_reuse_entries = 0;
     }
-    fn relist(&mut self, r: &mut ObjectRecord) {
+    fn insert_listed(&mut self, guid: u64, mut r: ObjectRecord) {
         self.next_listed += 1;
         r.listed = self.next_listed;
         r.release_pending = false;
-    }
-    fn reactivate(&mut self, guid: u64, mut r: ObjectRecord, out: &mut Vec<ObjectNotice>) {
-        self.relist(&mut r);
         self.live.insert(guid, r);
+        self.listed_guids.take();
+    }
+    fn remove_listed(&mut self, guid: u64) -> ObjectRecord {
+        let r = self.live.remove(&guid).expect("removing a live object");
+        self.listed_guids.take();
+        r
+    }
+    fn reactivate(&mut self, guid: u64, r: ObjectRecord, out: &mut Vec<ObjectNotice>) {
+        self.insert_listed(guid, r);
         self.pass.reactivated.push(guid);
         out.push(ObjectNotice::Reactivated(guid));
     }
@@ -407,7 +425,7 @@ impl ObjectWorld {
             return;
         }
         before_deactivate(self, guid);
-        let mut r = self.live.remove(&guid).unwrap();
+        let mut r = self.remove_listed(guid);
         if let Some(handoff) = super::motion::MotionHandoff::take(guid, &mut r, self.motion_origin)
         {
             self.deactivated_motion.push(handoff);
@@ -467,7 +485,7 @@ impl ObjectWorld {
                 }
             }
             self.next_allocation += 1;
-            let mut r = ObjectRecord {
+            let r = ObjectRecord {
                 fields: fields.clone(),
                 body,
                 motion: Default::default(),
@@ -476,8 +494,7 @@ impl ObjectWorld {
                 holds: 0,
                 release_pending: false,
             };
-            self.relist(&mut r);
-            self.live.insert(guid, r);
+            self.insert_listed(guid, r);
             self.pass.unshown.insert(guid);
             out.push(ObjectNotice::Allocated(guid));
         }
@@ -637,7 +654,7 @@ impl ObjectWorld {
                     self.live.get_mut(guid).unwrap().release_pending = true;
                 } else if self.live.contains_key(guid) {
                     before_deactivate(self, *guid);
-                    let mut record = self.live.remove(guid).unwrap();
+                    let mut record = self.remove_listed(*guid);
                     if let Some(handoff) =
                         super::motion::MotionHandoff::take(*guid, &mut record, self.motion_origin)
                     {

@@ -234,16 +234,12 @@ fn location_trace(
         return Ok((None, None));
     };
     let s = host.shared.borrow();
-    let targets = if word & 0xcf8e != 0 {
-        super::pick_guids(&s)
-    } else {
-        Vec::new()
-    };
+    let targets = (word & 0xcf8e != 0).then(|| super::pick_guids(&s));
     let outcome = world.client_pick_ray(
         engine,
         cache,
         ray,
-        targets.into_iter().filter(|&guid| {
+        targets.into_iter().flatten().filter(|&guid| {
             let Some(record) = s.objects.object(guid) else {
                 return false;
             };

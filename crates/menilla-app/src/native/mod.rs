@@ -1218,9 +1218,8 @@ impl Client {
             }
             let objects = self.session.objects();
             let self_guid = objects.active_player();
-            let mut actors: Vec<_> = objects.objects().collect();
-            actors.sort_by_key(|(_, object)| object.listed);
-            for (guid, object) in actors {
+            for &guid in objects.listed_guids().iter() {
+                let object = objects.object(guid).expect("listed actor is live");
                 if let Some(input) = objects::input(guid, object) {
                     world.update_client_actor_pose(engine, input)?;
                     let moving = object.animation_motion();

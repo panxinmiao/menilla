@@ -271,14 +271,8 @@ pub(crate) fn dispatch(
     )
 }
 
-fn pick_guids(shared: &SharedState) -> Vec<u64> {
-    let mut listed: Vec<_> = shared
-        .objects
-        .objects()
-        .map(|(g, o)| (o.listed, g))
-        .collect();
-    listed.sort_unstable();
-    listed.into_iter().map(|(_, guid)| guid).collect()
+fn pick_guids(shared: &SharedState) -> impl Iterator<Item = u64> + '_ {
+    shared.objects.listed_guids().iter().copied()
 }
 
 /// The scoped input path takes a live ray tracer, never a cached hover. A
