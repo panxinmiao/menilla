@@ -1,7 +1,8 @@
 //! Source depth primes are transient transparent draws of the same mesh.
 //! Keep the material wrapper across alpha episodes. The source node owns the
 //! geometry, transform, skin, morph weights, clocks and cutout state.
-use myth::assets::{ASSET_READ_BATCH_WIDTH, AssetServer, MaterialHandle};
+use myth::assets::{AssetServer, MaterialHandle};
+use myth::resources::asset_changes::AssetChangeCursor;
 use myth::resources::material::{
     CanonicalMaterialBindingStamp, MaterialPipelineOverrides, MaterialPublicationGate,
     MaterialSettings, ShaderTemplateMode, SharedStorageMaterialBindingSnapshot,
@@ -11,7 +12,7 @@ use myth::resources::texture::TextureSource;
 use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines};
 use myth::resources::{Material, MaterialTrait, RenderableMaterialTrait};
 use myth::{prelude::*, renderer::TransparentCompanion};
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use rustc_hash::FxHashMap as HashMap;
 use std::sync::{Arc, Weak};
 
 #[derive(Debug)]
@@ -100,12 +101,6 @@ struct PrimeMaterial {
     handle: MaterialHandle,
     source: Weak<Material>,
 }
-struct AlphaEpisode {
-    material: Weak<Material>,
-    revision: u64,
-    active: bool,
-    seen: bool,
-}
 #[derive(Default)]
 pub(super) struct PublishedDepthCompanions {
     by_source: HashMap<NodeHandle, MaterialHandle>,
@@ -126,7 +121,12 @@ impl PublishedDepthCompanions {
 pub struct DepthPrimes {
     materials: HashMap<MaterialHandle, PrimeMaterial>,
     companions: Arc<PublishedDepthCompanions>,
-    alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
+    alpha_episodes: HashMap<MaterialHandle, Option<MaterialHandle>>,
+    cursor: AssetChangeCursor,
+    edits: Vec<MaterialHandle>,
+    pending: HashMap<NodeHandle, MaterialHandle>,
+    #[cfg(test)]
+    sampled_materials: usize,
     assets: Option<AssetServer>,
     asset_epoch: u64,
 }
@@ -156,144 +156,113 @@ impl DepthPrimes {
         assets: &AssetServer,
         nodes: impl IntoIterator<Item = NodeHandle>,
     ) {
+        if self
+            .assets
+            .as_ref()
+            .is_some_and(|old| !old.same_namespace(assets))
+        {
+            *self = Self::default();
+        }
         self.assets.get_or_insert_with(|| assets.clone());
+        let publications = assets.materials.publications();
+        self.cursor = match publications.changes_since(self.cursor, &mut self.edits) {
+            Some(frontier) => {
+                for handle in &self.edits {
+                    self.alpha_episodes.remove(handle);
+                }
+                frontier
+            }
+            None => {
+                // The first sample and a reader that fell behind both start
+                // from live material state. Keep edits after this frontier.
+                self.alpha_episodes.clear();
+                publications.cursor()
+            }
+        };
         self.prune_materials(assets);
-        if Arc::get_mut(&mut self.companions).is_none() {
-            self.companions = Arc::default();
+        self.pending.clear();
+        #[cfg(test)]
+        {
+            self.sampled_materials = 0;
         }
-        let companions = Arc::get_mut(&mut self.companions).unwrap();
-        companions.draws.clear();
-        companions.by_source.clear();
-        for episode in self.alpha_episodes.values_mut() {
-            episode.seen = false;
-        }
-        let mut active = HashSet::default();
-        let mut candidates = nodes.into_iter().filter_map(|node| {
-            // Same live-leaf predicate as render extraction, before opening
-            // material state.
-            if !scene.node(node)?.visible {
-                return None;
+        for node in nodes {
+            if !scene.node(node).is_some_and(|node| node.visible) {
+                continue;
             }
-            let mesh = scene.mesh(node)?;
-            if !mesh.visible {
-                return None;
-            }
-            Some((node, mesh.material))
-        });
-        let mut chunk = Vec::with_capacity(ASSET_READ_BATCH_WIDTH);
-        let mut deferred = Vec::new();
-        loop {
-            chunk.clear();
-            chunk.extend(candidates.by_ref().take(ASSET_READ_BATCH_WIDTH));
-            if chunk.is_empty() {
-                break;
-            }
-            deferred.clear();
-            let materials = assets.materials.read_lock();
-            for &(node, handle) in &chunk {
-                let Some(material) = materials.get_loaded(handle) else {
-                    continue;
-                };
-                let Some(surface) =
-                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
-                else {
-                    continue;
-                };
-                // A loaded owner proves the Weak identity is current. Only a
-                // revision captured with the alpha under its gate can be reused.
-                let cached = self.alpha_episodes.get_mut(&handle).filter(|cached| {
-                    cached.material.as_ptr() == Arc::as_ptr(&material.asset)
-                        && surface.publication_gate().idle_revision() == Some(cached.revision)
-                });
-                let in_episode = if let Some(cached) = cached {
-                    cached.seen = true;
-                    cached.active
-                } else if let Some(publication) = surface.publication_gate().try_read() {
-                    let alpha = surface.instance().w;
-                    let revision = publication.revision();
-                    drop(publication);
-                    let in_episode = alpha > 0. && alpha < 1.;
-                    self.alpha_episodes.insert(
-                        handle,
-                        AlphaEpisode {
-                            material: Arc::downgrade(&material.asset),
-                            revision,
-                            active: in_episode,
-                            seen: true,
-                        },
-                    );
-                    in_episode
-                } else {
-                    // A writer may itself need the asset store. Wait on its
-                    // gate only after releasing this bounded storage read.
-                    deferred.push((node, handle, material.asset.clone()));
-                    continue;
-                };
-                if in_episode {
-                    active.insert(node);
-                }
-            }
-            drop(materials);
-            for (node, handle, material) in deferred.drain(..) {
-                let Some(surface) =
-                    material.as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
-                else {
-                    continue;
-                };
-                let publication = surface.publication_gate().read();
-                let alpha = surface.instance().w;
-                let revision = publication.revision();
-                drop(publication);
-                let in_episode = alpha > 0. && alpha < 1.;
-                self.alpha_episodes.insert(
-                    handle,
-                    AlphaEpisode {
-                        material: Arc::downgrade(&material),
-                        revision,
-                        active: in_episode,
-                        seen: true,
-                    },
-                );
-                if in_episode {
-                    active.insert(node);
-                }
-            }
-        }
-        self.alpha_episodes.retain(|_, episode| episode.seen);
-        for node in active {
-            let Some(handle) = scene.mesh(node).map(|mesh| mesh.material) else {
+            let Some(mesh) = scene.mesh(node).filter(|mesh| mesh.visible) else {
                 continue;
             };
-            let Some(source) = assets.materials.get(handle) else {
-                continue;
+            let handle = mesh.material;
+            let prime = if let Some(&prime) = self.alpha_episodes.get(&handle) {
+                prime
+            } else {
+                let Some(source) = assets.materials.get(handle) else {
+                    continue;
+                };
+                #[cfg(test)]
+                {
+                    self.sampled_materials += 1;
+                }
+                // No asset-store lock is held while the source writer finishes.
+                let active = source
+                    .as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+                    .is_some_and(|surface| {
+                        let _publication = surface.publication_gate().read();
+                        let alpha = surface.instance().w;
+                        alpha > 0. && alpha < 1.
+                    });
+                let prime = active.then(|| self.prime_for(assets, handle, &source));
+                self.alpha_episodes.insert(handle, prime);
+                prime
             };
-            let entry = self
-                .materials
-                .entry(handle)
-                .or_insert_with(|| PrimeMaterial {
-                    handle: assets
-                        .materials
-                        .add(Material::new_custom(DepthPrimeMaterial {
-                            source: source.clone(),
-                        })),
-                    source: Arc::downgrade(&source),
-                });
-            // Source identity can change at a reserved asset slot.
-            if entry.source.as_ptr() != Arc::as_ptr(&source) {
-                assets.materials.remove(entry.handle);
-                entry.handle = assets
-                    .materials
-                    .add(Material::new_custom(DepthPrimeMaterial {
-                        source: source.clone(),
-                    }));
-                entry.source = Arc::downgrade(&source);
+            if let Some(prime) = prime {
+                self.pending.insert(node, prime);
             }
-            companions.by_source.insert(node, entry.handle);
-            companions.draws.push(TransparentCompanion {
-                source: node,
-                material: entry.handle,
-            });
         }
+
+        if self.pending != self.companions.by_source {
+            // A retained packet keeps its declarations. Most alpha writes stay
+            // inside the same translucent episode and leave this table intact.
+            if Arc::get_mut(&mut self.companions).is_none() {
+                self.companions = Arc::default();
+            }
+            let current = Arc::get_mut(&mut self.companions).unwrap();
+            std::mem::swap(&mut current.by_source, &mut self.pending);
+            current.draws.clear();
+            current.draws.extend(
+                current
+                    .by_source
+                    .iter()
+                    .map(|(&source, &material)| TransparentCompanion { source, material }),
+            );
+        }
+    }
+
+    fn prime_for(
+        &mut self,
+        assets: &AssetServer,
+        handle: MaterialHandle,
+        source: &Arc<Material>,
+    ) -> MaterialHandle {
+        if let Some(previous) = self.materials.get(&handle) {
+            if previous.source.as_ptr() == Arc::as_ptr(source) {
+                return previous.handle;
+            }
+            assets.materials.remove(previous.handle);
+        }
+        let prime = assets
+            .materials
+            .add(Material::new_custom(DepthPrimeMaterial {
+                source: source.clone(),
+            }));
+        self.materials.insert(
+            handle,
+            PrimeMaterial {
+                handle: prime,
+                source: Arc::downgrade(source),
+            },
+        );
+        prime
     }
 
     fn prune_materials(&mut self, assets: &AssetServer) {
@@ -307,6 +276,7 @@ impl DepthPrimes {
                 .get(handle)
                 .is_some_and(|current| prime.source.as_ptr() == Arc::as_ptr(&current));
             if !live {
+                self.alpha_episodes.remove(&handle);
                 assets.materials.remove(prime.handle);
             }
             live
@@ -384,6 +354,14 @@ mod tests {
         let first = primes
             .material(source)
             .expect("the translucent source primes");
+        let frozen = Arc::clone(primes.publication());
+        primes.sync(&scene, &assets, [batch, batch], true);
+        assert_eq!(primes.sampled_materials, 0);
+        assert!(Arc::ptr_eq(&frozen, primes.publication()));
+        set_alpha(0.3);
+        primes.sync(&scene, &assets, [batch], true);
+        assert_eq!(primes.sampled_materials, 1);
+        assert!(Arc::ptr_eq(&frozen, primes.publication()));
         assert!(scene.render_mutations().entries.is_empty());
         assert_eq!(primes.draws()[0].source, source);
         let epoch = assets.materials.global_version();
@@ -399,10 +377,20 @@ mod tests {
         assert_eq!(scene.render_mutations().topology_epoch, topology);
         assert_eq!(scene.morph_weights(source), Some(&[0.25, 0.75][..]));
 
+        let replacement = WowSurfaceMaterial::default();
+        replacement.set_instance(Vec3::ONE.extend(0.2));
+        assets
+            .materials
+            .insert_ready(fade, Material::new_custom(replacement));
+        primes.sync(&scene, &assets, [batch], true);
+        let rebound = primes.material(source).unwrap();
+        assert_ne!(first, rebound);
+        assert_eq!(frozen.material(source), Some(first));
+        assert!(assets.materials.get(first).is_none());
         scene.remove_node(source);
         assets.materials.remove(fade);
         primes.sync(&scene, &assets, [batch], true);
         assert!(primes.draws().is_empty());
-        assert!(assets.materials.get(first).is_none());
+        assert!(assets.materials.get(rebound).is_none());
     }
 }
