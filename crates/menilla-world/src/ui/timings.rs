@@ -4,7 +4,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// Work since `StockUi::begin_frame`, including both the tick and render rebuilds.
+/// Work since `StockUi::begin_frame`. Rebuilds count full paint lists. Extraction
+/// and conversion also include interaction and portrait entries needed during tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UiFrameWork {
     pub rebuild_calls: u64,

@@ -12,20 +12,28 @@ fn extract_frame_quads(script: &UiScript, frame: Option<&str>) -> Vec<ExtractedQ
 #[path = "frame_filter_tests.rs"]
 mod frame_filter_tests;
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum DrawPass {
+    Input,
+    Paint,
+}
+
 impl<H: UiHost> StockUi<H> {
-    pub(super) fn rebuild_draws(&mut self) {
+    pub(super) fn rebuild_draws(&mut self, pass: DrawPass) {
         let rebuild_started = self.frame_profile.start();
-        self.frame_profile.work.rebuild_calls += 1;
+        self.frame_profile.work.rebuild_calls += u64::from(pass == DrawPass::Paint);
         self.sync_source_cvars();
-        self.draws.clear();
-        if self.render_frame_only.is_none() {
-            self.draws.extend_from_slice(&self.world_text);
+        if pass == DrawPass::Paint {
+            self.draws.clear();
+            if self.render_frame_only.is_none() {
+                self.draws.extend_from_slice(&self.world_text);
+            }
+            self.model_requests.clear();
+            self.minimap_draws.clear();
+            self.pointer_regions.clear();
+            self.character_rect = None;
         }
-        self.model_requests.clear();
         self.portrait_requests.clear();
-        self.minimap_draws.clear();
-        self.pointer_regions.clear();
-        self.character_rect = None;
         if !self.visible {
             self.frame_profile.finish(0, rebuild_started);
             return;
@@ -62,9 +70,20 @@ impl<H: UiHost> StockUi<H> {
         self.frame_profile.work.extract_calls += 1;
         self.frame_profile.work.extracted_entries += quads.len() as u64;
         let phase = self.frame_profile.start();
+        let screen = self.source_screen();
         for q in quads {
+            if pass == DrawPass::Input
+                && !matches!(
+                    &q.content,
+                    QuadContent::Texture { portrait_unit: Some(_), .. }
+                        | QuadContent::Text { link_owner: Some(_), .. }
+                        | QuadContent::ModelPane { model: Some(_), .. }
+                )
+            {
+                continue;
+            }
             self.frame_profile.work.convert_calls += 1;
-            self.convert(q, text_ui.as_ref(), &mut link_spans);
+            self.convert(q, screen, pass, text_ui.as_ref(), &mut link_spans);
         }
         self.script.set_link_spans(link_spans);
         self.frame_profile.finish(4, phase);
@@ -73,6 +92,8 @@ impl<H: UiHost> StockUi<H> {
     fn convert(
         &mut self,
         q: ExtractedQuad,
+        screen: UiScreen,
+        pass: DrawPass,
         text_ui: Option<&benilla_ui::script::EditBoxTextUi>,
         link_spans: &mut Vec<(
             benilla_ui::widget::FrameHandle,
@@ -84,7 +105,7 @@ impl<H: UiHost> StockUi<H> {
         if let QuadContent::Movie { handle } = &q.content {
             if let Some((texture, bitmap)) = self.movie_images.picture(*handle) {
                 let [width, height] = [self.size.0 as f32, self.size.1 as f32];
-                let aspect = self.source_screen().aspect * 0.75;
+                let aspect = screen.aspect * 0.75;
                 let top = height * (0.5 - aspect * bitmap.y_top);
                 let bottom = height * (0.5 - aspect * bitmap.y_bottom);
                 self.quad(
@@ -104,7 +125,6 @@ impl<H: UiHost> StockUi<H> {
             return;
         }
         let seam = self.size.1 as f32 / 768.;
-        let screen = self.source_screen();
         let stretch = screen.stretch;
         let source_r = [
             rect.left * seam,
@@ -166,6 +186,9 @@ impl<H: UiHost> StockUi<H> {
                 let texture = if let Some(unit) = portrait_unit {
                     if !self.portrait_requests.contains(&unit) {
                         self.portrait_requests.push(unit.clone());
+                    }
+                    if pass == DrawPass::Input {
+                        return;
                     }
                     self.portrait_texture(&unit, wrap)
                 } else {
@@ -272,6 +295,9 @@ impl<H: UiHost> StockUi<H> {
                     &mut glyphs,
                     link_spans,
                 );
+                if pass == DrawPass::Input {
+                    return;
+                }
                 for glyph in glyphs {
                     let p = glyph.rect;
                     let c = glyph.clip.unwrap_or(text_clip);
@@ -321,6 +347,9 @@ impl<H: UiHost> StockUi<H> {
                     && self.external_glue_scene
                     && self.script.glue_pane(handle).is_some() =>
             {
+                if pass == DrawPass::Input {
+                    return;
+                }
                 if self.paint.has_view(menilla_assets::ui::GLUE_SCENE_TEXTURE)
                     && self.script.glue_scene().is_some_and(|p| p.handle == handle)
                 {
@@ -351,6 +380,9 @@ impl<H: UiHost> StockUi<H> {
                         && (owner == "InspectModelFrame"
                             || menilla_assets::ui::ServicePreview::for_frame(&owner).is_some())) =>
             {
+                if pass == DrawPass::Input {
+                    return;
+                }
                 let retained_doll = owner == "CharacterModelFrame"
                     && self.paint.has_view(CHARACTER_PREVIEW_TEXTURE);
                 let (texture, ready, reserved) = if owner == "CharacterModelFrame" {
@@ -434,6 +466,11 @@ impl<H: UiHost> StockUi<H> {
                 let Some(asset) = self.load_model(&model) else {
                     return;
                 };
+                // Hover scripts can request a new model after the streaming drain.
+                // Its file facts are visible to subsequent scripts this frame.
+                if pass == DrawPass::Input {
+                    return;
+                }
                 let size = [
                     (source_r[2] - source_r[0]).ceil().max(1.) as u32,
                     (source_r[3] - source_r[1]).ceil().max(1.) as u32,
@@ -442,7 +479,7 @@ impl<H: UiHost> StockUi<H> {
                     return;
                 }
                 let slot = self.model_requests.len();
-                let aspect = self.source_screen().aspect;
+                let aspect = screen.aspect;
                 self.model_requests.push(source_models::Request {
                     model: asset,
                     handle,

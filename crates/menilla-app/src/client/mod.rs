@@ -1619,7 +1619,9 @@ impl NativeSession {
         ui_frame: clock::UiFrame,
         bindings: &mut impl WorldHost,
     ) -> Result<SessionFrame> {
-        self.pump_with_ui_frame_profiled(elapsed, dt, real_delta, ui_frame, bindings, None)
+        self.pump_with_ui_frame_profiled(
+            elapsed, dt, real_delta, ui_frame, bindings, StockUi::tick_paced, None,
+        )
     }
 
     pub(crate) fn pump_with_ui_frame_profiled(
@@ -1629,6 +1631,7 @@ impl NativeSession {
         real_delta: Duration,
         ui_frame: clock::UiFrame,
         bindings: &mut impl WorldHost,
+        tick_world_ui: fn(&mut StockUi<ClientHost>, Duration),
         mut profile: Option<&mut pump_profile::PumpProfile>,
     ) -> Result<SessionFrame> {
         use pump_profile::Stage;
@@ -3116,7 +3119,7 @@ impl NativeSession {
             if self.interface_covered {
                 ui.tick_covered(ui_frame.delta);
             } else {
-                ui.tick_paced(ui_frame.delta);
+                tick_world_ui(ui, ui_frame.delta);
             }
             self.ui_clock.borrow_mut().finish_tick(&ui.script);
             self.shared.borrow_mut().chat_logs.record_shown_lines(&mut ui.script);

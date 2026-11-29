@@ -651,6 +651,10 @@ impl<H: UiHost> StockUi<H> {
         }
     }
     pub fn tick(&mut self, dt: f32) {
+        self.tick_script(dt);
+        self.rebuild();
+    }
+    fn tick_script(&mut self, dt: f32) {
         self.begin_frame();
         self.script.hosted(&mut self.host, |s| s.tick(dt));
         // Validation only: the real pet bar correctly hides its widgets when
@@ -677,12 +681,17 @@ impl<H: UiHost> StockUi<H> {
             }
         }
         self.errors.extend(self.script.take_errors());
-        self.rebuild();
     }
     /// The interface's source FrameStep is independent of a capped virtual
     /// physics step; a valid long main-thread stall reaches OnUpdate whole.
     pub fn tick_paced(&mut self, delta: std::time::Duration) {
         self.tick(delta.as_secs_f32());
+    }
+    /// Publish the interaction state and portrait demand used in this window
+    /// update. `prepare_render` builds the draws with the final world and UI state.
+    pub fn tick_before_render(&mut self, delta: std::time::Duration) {
+        self.tick_script(delta.as_secs_f32());
+        self.rebuild_draws(draw::DrawPass::Input);
     }
     /// An opaque loading layer still advances GetTime and queued events, but
     /// runs neither update/draw walk nor layout/hover rebuilding underneath it.
@@ -943,7 +952,7 @@ impl<H: UiHost> StockUi<H> {
             .hosted(&mut self.host, |script| self.input.suspend(script));
     }
     pub fn rebuild(&mut self) {
-        self.rebuild_draws();
+        self.rebuild_draws(draw::DrawPass::Paint);
     }
     pub fn pointer_regions(&self) -> Vec<egui::Rect> {
         let mut regions = self.pointer_regions.clone();

@@ -773,6 +773,7 @@ impl Client {
                 empty_scene: self.empty_scene,
                 loading,
             },
+            menilla_world::ui::StockUi::tick_before_render,
             session_profile.as_mut(),
         )?;
         #[cfg(any(feature = "test-support", feature = "rdg-profile"))]

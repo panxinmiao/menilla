@@ -1,4 +1,41 @@
 use super::*;
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA)"]
+fn window_tick_updates_portrait_demand_and_paints_late_widget_edits() {
+    let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+    let chain = Chain::open(std::path::Path::new(&data)).unwrap();
+    let mut ui = ViewerUi::new(Arc::new(chain), 960., 640.).unwrap();
+    ui.script.run(r#"
+        local f = CreateFrame("ScrollingMessageFrame", "WindowConsumer")
+        f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        f:SetWidth(192); f:SetHeight(64); f:SetFontObject(GameFontNormal)
+        marker = f:CreateTexture(nil,"BACKGROUND"); marker:SetAllPoints(f); marker:SetTexture(1,0,0)
+        face = f:CreateTexture(nil,"ARTWORK"); face:SetAllPoints(f)
+    "#).unwrap();
+    ui.set_render_frame_only(Some("WindowConsumer"));
+    let paints = |ui: &ViewerUi, color| ui.draws.iter().any(|draw| draw.colors[0] == color);
+    assert!(paints(&ui, [1., 0., 0., 1.]));
+
+    ui.script.run(r#"
+        marker:SetTexture(0,1,0)
+        SetPortraitTexture(face,"targettarget")
+        WindowConsumer:AddMessage("|Hitem:7073|h[Broken Fang]|h", 1,1,1)
+    "#).unwrap();
+    ui.tick_before_render(std::time::Duration::ZERO);
+    assert_eq!(ui.portrait_requests(), ["targettarget"]);
+    assert_eq!(ui.script.eval::<i64>("return WindowConsumer:GetNumChildren()").unwrap(), 1);
+    assert!(paints(&ui, [1., 0., 0., 1.]));
+    assert_eq!(ui.frame_work().rebuild_calls, 0);
+
+    ui.script.run("marker:SetTexture(0,0,1); face:Hide()").unwrap();
+    ui.prepare_render(&myth::prelude::Engine::default());
+    assert!(ui.portrait_requests().is_empty());
+    assert!(paints(&ui, [0., 0., 1., 1.]));
+    assert!(!paints(&ui, [0., 1., 0., 1.]));
+    assert_eq!(ui.frame_work().rebuild_calls, 1);
+}
+
 #[test]
 fn filtering_a_real_tooltip_keeps_its_text_and_plate_without_hiding_other_widgets() {
     let mut script = UiScript::new().unwrap();
