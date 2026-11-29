@@ -12,7 +12,7 @@ use myth::{
     assets::{AssetServer, AssetStorage, Prefab, PrefabNode, SharedPrefab},
     resources::{
         material::{
-            MaterialPublicationGate, MaterialSettings, SharedStorageMaterialBindingSnapshot,
+            MaterialPublicationGate, MaterialSettings, SharedStorageMaterialSources,
         },
         myth_material,
         texture::TextureSource,
@@ -141,10 +141,10 @@ impl RenderableMaterialTrait for SourceTerrainMaterial {
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
     }
-    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
-        Some(SharedStorageMaterialBindingSnapshot::new(
+    fn shared_storage_sources(&self) -> Option<SharedStorageMaterialSources<'_>> {
+        Some(SharedStorageMaterialSources::new(
             self.base.canonical_binding_stamp()?,
-            [self.lights.frame.snapshot()],
+            [&self.lights.frame],
         ))
     }
 }

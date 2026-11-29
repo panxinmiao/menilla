@@ -19,7 +19,7 @@ use myth::{
     resources::{
         material::{
             AlphaMode, MaterialPipelineOverrides, MaterialPublicationGate, MaterialSettings,
-            SharedStorageMaterialBindingSnapshot, Side,
+            SharedStorageMaterialSources, Side,
         },
         myth_material,
         texture::TextureSource,
@@ -220,10 +220,10 @@ impl RenderableMaterialTrait for SourceLiquidMaterial {
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.base.with_uniform_bytes(f);
     }
-    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
-        Some(SharedStorageMaterialBindingSnapshot::new(
+    fn shared_storage_sources(&self) -> Option<SharedStorageMaterialSources<'_>> {
+        Some(SharedStorageMaterialSources::new(
             self.base.canonical_binding_stamp()?,
-            [self.lights.frame.snapshot(), self.clock.buffer.snapshot()],
+            [&self.lights.frame, &self.clock.buffer],
         ))
     }
     fn visit_textures(&self, f: &mut dyn FnMut(&TextureSource)) {

@@ -417,6 +417,7 @@ impl Dispatch {
             }
             for (name, count) in [
                 ("owned_scene_rebuilt_rows", sample.rebuilt_rows),
+                ("owned_storage_owners", sample.frozen_storage_owners),
                 (
                     "owned_material_shared_refreshes",
                     sample.refreshed_shared_materials,

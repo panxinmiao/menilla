@@ -11,7 +11,7 @@ use myth::{
     resources::{
         material::{
             MaterialPipelineOverrides, MaterialPublicationGate, MaterialSettings,
-            SharedStorageMaterialBindingSnapshot,
+            SharedStorageMaterialSources,
         },
         texture::TextureSource,
         AlphaMode, Attribute, BufferRef, Geometry, GeometryHandle, Material, MaterialHandle,
@@ -190,10 +190,10 @@ impl RenderableMaterialTrait for NativeStaticCellMaterial {
     fn with_uniform_bytes(&self, f: &mut dyn FnMut(&[u8])) {
         self.source.with_uniform_bytes(f);
     }
-    fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
-        let mut snapshot = self.source.shared_storage_binding_snapshot()?;
-        snapshot.storage.push(self.records.snapshot());
-        Some(snapshot)
+    fn shared_storage_sources(&self) -> Option<SharedStorageMaterialSources<'_>> {
+        let mut sources = self.source.shared_storage_sources()?;
+        sources.storage.push(&self.records);
+        Some(sources)
     }
     fn share_material_binding_snapshot(&self) -> bool {
         true

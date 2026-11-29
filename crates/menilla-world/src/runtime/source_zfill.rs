@@ -5,6 +5,7 @@ use myth::assets::{ASSET_READ_BATCH_WIDTH, AssetServer, MaterialHandle};
 use myth::resources::material::{
     CanonicalMaterialBindingStamp, MaterialPipelineOverrides, MaterialPublicationGate,
     MaterialSettings, ShaderTemplateMode, SharedStorageMaterialBindingSnapshot,
+    SharedStorageMaterialSources,
 };
 use myth::resources::texture::TextureSource;
 use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines};
@@ -85,6 +86,9 @@ impl RenderableMaterialTrait for DepthPrimeMaterial {
     }
     fn canonical_binding_stamp(&self) -> Option<CanonicalMaterialBindingStamp> {
         self.source.as_renderable().canonical_binding_stamp()
+    }
+    fn shared_storage_sources(&self) -> Option<SharedStorageMaterialSources<'_>> {
+        self.source.as_renderable().shared_storage_sources()
     }
     fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
         self.source
