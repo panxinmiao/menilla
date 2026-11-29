@@ -1,5 +1,57 @@
 use super::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+#[ignore = "requires installed stock FrameXML (MYTH_WOW_DATA) and a headless GPU"]
+fn adjacent_hud_batches_match_the_single_quad_painter() {
+    use myth::prelude::{Camera, Engine, RendererInitConfig, RendererSettings};
+    use myth::renderer::{graph::core::HookStage, RenderPath};
+    use myth::resources::AntiAliasingMode;
+
+    let size = (960, 640);
+    let mut engine = Engine::new(
+        RendererInitConfig::default(),
+        RendererSettings {
+            path: RenderPath::HighFidelity,
+            ..Default::default()
+        },
+    );
+    pollster::block_on(engine.init_headless(size.0, size.1, None)).unwrap();
+    let scene = engine.scene_manager.create_active();
+    scene.set_background_color(0., 0., 0.);
+    let mut camera = Camera::new_perspective(45., 1.5, 0.1);
+    camera.set_aa_mode(AntiAliasingMode::None);
+    scene.active_camera = Some(scene.add_camera(camera));
+    engine.update(0.);
+
+    let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+    let chain = Chain::open(std::path::Path::new(&data)).unwrap();
+    let mut ui = ViewerUi::new(Arc::new(chain), size.0 as f32, size.1 as f32).unwrap();
+    ui.tick_before_render(std::time::Duration::from_millis(16));
+    ui.prepare_render(&engine);
+    let paint = ui.publish_for_render(&[]);
+    let mut readback = |paint: &mut gpu::RenderData| {
+        engine
+            .compose_frame()
+            .unwrap()
+            .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| paint.wire(graph, bb, None))
+            .render();
+        engine.renderer.readback_pixels().unwrap()
+    };
+    let batched = readback(paint);
+    assert_eq!(batched.len(), (size.0 * size.1 * 4) as usize);
+    assert!(batched.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+    // Distinct source clips break every run. The hardware scissors still cover
+    // exactly the same pixels, since the renderer floors the left edge.
+    for (i, draw) in paint.draws.iter_mut().enumerate() {
+        let left = draw.clip[0].max(0.).floor();
+        draw.clip[0] = left + if i % 2 == 0 { 0.25 } else { 0.75 };
+    }
+    let single = readback(paint);
+    assert_eq!(single.len(), batched.len());
+    assert_eq!(batched.iter().zip(&single).position(|(a, b)| a != b), None);
+}
+
 #[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA)"]
 fn window_tick_updates_portrait_demand_and_paints_late_widget_edits() {

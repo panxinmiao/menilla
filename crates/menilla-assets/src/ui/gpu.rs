@@ -551,6 +551,26 @@ fn layered_background_desc(mut surface: TextureDesc) -> TextureDesc {
     surface
 }
 
+fn hud_batches(
+    draws: &[Draw],
+    mut first_quad: usize,
+) -> impl Iterator<Item = (&Draw, std::ops::Range<u32>)> {
+    // Texture picks group 0 and the premultiplied pipeline. Map coverage
+    // switches samplers. UVs, tint and mask coordinates are in the vertices.
+    draws
+        .chunk_by(|a, b| {
+            a.texture == b.texture
+                && a.blend == b.blend
+                && a.clip == b.clip
+                && a.circle_rect.is_some() == b.circle_rect.is_some()
+        })
+        .map(move |run| {
+            let start = first_quad * 6;
+            first_quad += run.len();
+            (&run[0], start as u32..(first_quad * 6) as u32)
+        })
+}
+
 /// The stock UI writes gamma bytes to ordinary Unorm targets. An sRGB view
 /// decodes those bytes on sampling; float targets store the explicit decode.
 pub fn presentation_sample_is_gamma(format: wgpu::TextureFormat) -> bool {
@@ -1161,7 +1181,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                 p.set_vertex_buffer(0, gpu.vertices.as_ref().unwrap().slice(..));
                 p.set_bind_group(1, &gpu.mask_group.as_ref().unwrap().1, &[]);
             }
-            for (i, d) in self.pass.draws.iter().enumerate() {
+            for (d, vertices) in hud_batches(&self.pass.draws, self.pass.minimap_draws.len()) {
                 let x = d.clip[0].max(0.).floor() as u32;
                 let y = d.clip[1].max(0.).floor() as u32;
                 let right = (d.clip[2].ceil() as u32).min(self.pass.size.0);
@@ -1248,8 +1268,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                     }
                 };
                 p.set_bind_group(0, group, &[]);
-                let offset = (i + self.pass.minimap_draws.len()) * 6;
-                p.draw(offset as u32..(offset + 6) as u32, 0..1);
+                p.draw(vertices, 0..1);
             }
         }
         {

@@ -62,6 +62,11 @@ fn stock_paint_retries_pixels_and_font_cells_after_an_aborted_graph() {
         quad(FONT_ATLAS_TEXTURE, [32., 0., 64., 32.], [[a, a]; 4]),
         quad(FONT_ATLAS_TEXTURE, [32., 32., 64., 64.], [[b, a]; 4]),
     ];
+    assert_eq!(
+        hud_batches(&draws, 1).map(|(_, range)| range).collect::<Vec<_>>(),
+        [6..12, 12..24],
+        "the two glyphs follow the texture and the reserved minimap quad"
+    );
     let cell = |x, rgba: [u8; 4]| CellUpload {
         image: FONT_ATLAS_TEXTURE,
         x,
