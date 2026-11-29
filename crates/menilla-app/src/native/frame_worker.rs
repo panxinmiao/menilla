@@ -419,6 +419,14 @@ impl Dispatch {
                 ("owned_scene_rebuilt_rows", sample.rebuilt_rows),
                 ("owned_storage_owners", sample.frozen_storage_owners),
                 (
+                    "owned_mesh_registrations_read",
+                    sample.mesh_registrations_read,
+                ),
+                (
+                    "owned_material_recipes_examined",
+                    sample.examined_material_recipes,
+                ),
+                (
                     "owned_material_shared_refreshes",
                     sample.refreshed_shared_materials,
                 ),
