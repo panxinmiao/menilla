@@ -350,18 +350,15 @@ impl WorldView {
                 // Asset reads and cache writes stay with the scene owner. Keep
                 // the result in source order alongside pure geometry preparation.
                 let path_key = path.to_ascii_lowercase();
-                let loaded = self.ensure_client_collision_mesh(&path, &path_key);
-                let failed = loaded.is_err();
-                changed.push(loaded.map(|()| (key, path, path_key, pose)));
+                changed.push((key.into_owned(), path.to_owned(), path_key, pose));
                 records.push(None);
-                if failed {
-                    break;
-                }
+            }
+            for (_, path, path_key, _) in &changed {
+                self.ensure_client_collision_mesh(path, path_key)?;
             }
             let inputs: Vec<_> = changed
                 .into_iter()
-                .map(|source| {
-                    let (key, path, path_key, pose) = source?;
+                .map(|(key, path, path_key, pose)| {
                     let physical = self
                         .collision_models
                         .get(&path_key)
@@ -422,10 +419,10 @@ impl WorldView {
         Ok(())
     }
 
-    fn client_go_collision_sources(
-        &self,
+    fn client_go_collision_sources<'a>(
+        &'a self,
         scene: &Scene,
-    ) -> Vec<(GoCollisionKey, String, Option<GoCollisionPose>)> {
+    ) -> Vec<(GoCollisionKey<'a>, &'a str, Option<GoCollisionPose>)> {
         let mut sources = Vec::new();
         for (&guid, actor) in &self.client_actors.actors {
             if actor.kind != benilla_protocol::EntityKind::GameObject {
@@ -448,7 +445,7 @@ impl WorldView {
                     Affine3A::from_scale(transform.scale),
                 ))
             });
-            let source = |part, root, model: String, path| {
+            let source = |part, root, model: &'a str, path: &'a str| {
                 let (shape_transform, pose) = match anchor.and_then(|(pose, scale)| {
                     node_transform(scene, root, Some(actor.entity))
                         .map(|relative| (scale * relative, Some(pose)))
@@ -462,7 +459,7 @@ impl WorldView {
                         part,
                         entity: actor.entity,
                         root,
-                        model,
+                        model: model.into(),
                         shape_transform,
                         positioned: pose.is_some(),
                     },
@@ -470,10 +467,10 @@ impl WorldView {
                     pose,
                 ))
             };
-            sources.extend(source(0, root, model.clone(), entry.model.path.clone()));
+            sources.extend(source(0, root, model, &entry.model.path));
             if let Some(carrier) = self.client_actors.carriers.get(&root) {
                 for (index, prop, key, path) in carrier.hulls() {
-                    sources.extend(source(index + 1, prop, key.to_owned(), path.to_owned()));
+                    sources.extend(source(index + 1, prop, key, path));
                 }
             }
         }
@@ -546,7 +543,7 @@ impl WorldView {
     }
 }
 struct GoCollisionInput<'a> {
-    key: GoCollisionKey,
+    key: GoCollisionKey<'static>,
     path: String,
     physical: &'a benilla_formats::CollisionMesh,
     camera: &'a benilla_formats::CollisionMesh,
@@ -658,7 +655,7 @@ fn node_world(scene: &Scene, node: NodeHandle) -> Option<Affine3A> {
 }
 
 fn node_transform(scene: &Scene, node: NodeHandle, parent: Option<NodeHandle>) -> Option<Affine3A> {
-    let mut chain = Vec::new();
+    let mut chain = smallvec::SmallVec::<[Affine3A; 4]>::new();
     let mut current = Some(node);
     for _ in 0..128 {
         if current == parent {

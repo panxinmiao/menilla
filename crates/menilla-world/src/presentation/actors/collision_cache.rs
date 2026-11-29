@@ -9,7 +9,7 @@ use menilla_movement::{
     BodyGeometry, BodyShape, BodyWorld,
 };
 use myth::prelude::{Affine3A, NodeHandle, Quat, Vec3};
-use std::{collections::VecDeque, sync::Arc, time::Duration};
+use std::{borrow::Cow, collections::VecDeque, sync::Arc, time::Duration};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct ClientCollisionStats {
@@ -48,19 +48,23 @@ pub(super) struct DynamicBodies {
     pub support_guids: Arc<[u64]>,
 }
 #[derive(Clone, PartialEq)]
-pub(super) struct GoCollisionKey {
+pub(super) struct GoCollisionKey<'a> {
     pub guid: u64,
     /// Zero is the GameObject's body. Its authored MODD indices follow it.
     pub part: usize,
     pub entity: NodeHandle,
     pub root: NodeHandle,
-    pub model: String,
+    pub model: Cow<'a, str>,
     pub shape_transform: Affine3A,
     pub positioned: bool,
 }
-impl GoCollisionKey {
+impl GoCollisionKey<'_> {
     pub fn order(&self) -> (u64, usize) {
         (self.guid, self.part)
+    }
+
+    pub fn into_owned(self) -> GoCollisionKey<'static> {
+        GoCollisionKey { model: Cow::Owned(self.model.into_owned()), ..self }
     }
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -82,7 +86,7 @@ impl GoCollisionPose {
 }
 #[derive(Clone)]
 pub(super) struct GoCollisionRecord {
-    pub key: GoCollisionKey,
+    pub key: GoCollisionKey<'static>,
     pub pose: Option<GoCollisionPose>,
     pub shape: Option<BodyShape>,
     pub ground: Arc<Vec<[Vec3; 3]>>,
