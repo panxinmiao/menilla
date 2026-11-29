@@ -3978,7 +3978,10 @@ mod body_colour_tests {
                     ..Default::default()
                 };
                 scene.update(&Input::default(), 0.);
-                assert_eq!(new_surface.instance(), Vec4::new(0., 1., 0., 0.));
+                assert_eq!(
+                    new_surface.instance(),
+                    Vec3::Y.extend(menilla_assets::source_auras::quantized_alpha(0.))
+                );
                 let revision = replacement.publication_gate().idle_revision().unwrap();
                 scene.update(&Input::default(), 0.);
                 assert_eq!(
