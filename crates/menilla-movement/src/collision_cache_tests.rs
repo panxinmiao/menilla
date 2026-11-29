@@ -287,8 +287,14 @@ fn a_positioned_convex_uses_its_current_pose_and_retains_the_resident_tree() {
     let from = Vec3::Y * 2.;
     let movement = Vec3::Z * 10.;
     let cast = |world: &BodyWorld| world.cast_mover(&Capsule::player(), from, movement, 0.01);
+    assert!(first.layers[0].bvh.get().is_none());
     let first_hit = cast(&first).unwrap();
+    assert!(first.layers[0].bvh.get().is_some());
     assert!(cast(&moved).is_none());
+    assert!(moved.layers[0].bvh.get().is_none(), "the remote deck needed no broad-phase tree");
+    let moved_hit = moved.cast_mover(&Capsule::player(), from + Vec3::X * 50., movement, 0.01)
+        .expect("the same published deck is queryable at its new position");
+    assert_eq!(moved_hit.entity, first_hit.entity);
     let baked = BodyMesh {
         shape: BodyShape::ConvexHull(
             points

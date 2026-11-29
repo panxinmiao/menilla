@@ -335,14 +335,45 @@ fn next_publication() -> u64 {
 
 struct BodyLayer {
     bodies: Vec<Body>,
-    bvh: Bvh,
+    bvh: OnceLock<Bvh>,
+    transport_bounds: Vec<Aabb>,
 }
 impl BodyLayer {
-    fn new(bodies: Vec<Body>) -> Arc<Self> {
+    fn index(bodies: &[Body]) -> Bvh {
         let bounds: Vec<_> = bodies.iter().map(Body::bounds).collect();
+        Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds)
+    }
+
+    fn new(bodies: Vec<Body>) -> Arc<Self> {
+        Arc::new(Self {
+            bvh: OnceLock::from(Self::index(&bodies)),
+            bodies,
+            transport_bounds: Vec::new(),
+        })
+    }
+
+    fn moving(bodies: Vec<Body>) -> Arc<Self> {
+        // A carrier and its solid doodads move together. The server also sends
+        // distant carriers whose hulls no local movement query can reach.
+        let transport_bounds = bodies
+            .chunk_by(|a, b| a.pose == b.pose)
+            .map(|group| {
+                group[1..].iter().fold(group[0].bounds(), |bounds, body| {
+                    bounds.merged(&body.bounds())
+                })
+            })
+            .collect();
         Arc::new(Self {
             bodies,
-            bvh: Bvh::from_leaves(BvhBuildStrategy::Binned, &bounds),
+            bvh: OnceLock::new(),
+            transport_bounds,
+        })
+    }
+
+    fn query_index(&self, bounds: &Aabb) -> Option<&Bvh> {
+        self.bvh.get().or_else(|| {
+            self.transport_bounds.iter().any(|area| area.intersects(bounds))
+                .then(|| self.bvh.get_or_init(|| Self::index(&self.bodies)))
         })
     }
 }
@@ -564,7 +595,7 @@ impl BodyWorld {
             // Avian visits the kinematic tree before the static tree. Keep
             // that precedence for an exact tie between deck and dock.
             let mut layers = Vec::with_capacity(self.layers.len() + 2);
-            layers.push(BodyLayer::new(kinematic));
+            layers.push(BodyLayer::moving(kinematic));
             layers.extend_from_slice(&self.layers);
             if !baked.is_empty() {
                 layers.push(BodyLayer::new(baked));
@@ -595,8 +626,9 @@ impl BodyWorld {
     fn candidates<'a>(&'a self, bounds: &'a Aabb) -> impl Iterator<Item = &'a Body> + 'a {
         self.layers.iter().flat_map(move |layer| {
             layer
-                .bvh
-                .intersect_aabb(bounds)
+                .query_index(bounds)
+                .into_iter()
+                .flat_map(|tree| tree.intersect_aabb(bounds))
                 .map(|id| &layer.bodies[id as usize])
         })
     }
