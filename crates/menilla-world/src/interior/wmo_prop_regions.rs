@@ -1,5 +1,7 @@
 use super::{Aabb, CameraQuery, Vec3};
 use super::{NodeHandle, PlacementId};
+use menilla_assets::source_wmo_portal::visibility::{PieceLane, VisibilityFrame};
+use myth::math::Affine3A;
 use myth::scene::camera::Frustum;
 use std::{
     collections::{BTreeMap, HashMap},
@@ -155,9 +157,18 @@ impl WmoPropRegions {
         }
     }
 
-    pub(super) fn schedule(&mut self, view: Option<&WmoPropView>) -> &[(usize, bool)] {
-        for group in self.groups.values_mut() {
-            let hidden = view.is_some_and(|view| !view.may_see(&group.bound));
+    pub(super) fn schedule(
+        &mut self,
+        view: Option<&WmoPropView>,
+        visibility: &VisibilityFrame<'_>,
+    ) -> &[(usize, bool)] {
+        for ((placement, rooms), group) in &mut self.groups {
+            // Every member uses this exact set of referring rooms. An open portal
+            // still leaves per-leaf window, light and fade decisions to the writer.
+            let hidden = view.is_some_and(|view| !view.may_see(&group.bound))
+                || !visibility
+                    .piece(Some((*placement, rooms)), PieceLane::Model, false, &Affine3A::IDENTITY, None)
+                    .portal_visible;
             if self.unfinished || !hidden {
                 group.sleeping = 0;
             }
@@ -265,8 +276,45 @@ impl WmoPropView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use menilla_assets::source_liquid::CameraProjection;
-    use myth::prelude::{Mat4, Quat};
+    use menilla_assets::source_liquid::{CameraProjection, EyeLiquid};
+    use menilla_assets::source_wmo_portal::{CameraVerdict, ExteriorWindows, PlacementPvs};
+    use myth::prelude::{Mat4, Node, Quat, Scene};
+
+    #[test]
+    fn a_portal_closed_room_set_sleeps_and_wakes_when_any_referrer_opens() {
+        let mut scene = Scene::new();
+        let prop = scene.add_node(Node::new());
+        let other = scene.add_node(Node::new());
+        let mut regions = WmoPropRegions::default();
+        let id = PlacementId(1);
+        let bound = Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE);
+        regions.register(0, prop);
+        regions.adopt(0, prop, id, Arc::from([0, 1]), bound);
+        regions.register(1, other);
+        let mut camera = CameraVerdict {
+            claim: None, fog: None, terrain_z: None, windows: ExteriorWindows::Unrestricted,
+            liquid: EyeLiquid { submersion: Default::default(), depth: 0., eye_z: 0., probe_z: 0. },
+            placements: vec![PlacementPvs { id, visible: vec![false, false],
+                interior_fog: vec![false, false], liquid_visited: vec![true, true], iters: 1 }],
+        };
+        let step = |regions: &mut WmoPropRegions, camera: &CameraVerdict, expected: &[(usize, bool)]| {
+            let visibility = VisibilityFrame::new(camera, Mat4::IDENTITY);
+            assert_eq!(regions.schedule(None, &visibility), expected);
+            regions.finish(Vec::new());
+        };
+        step(&mut regions, &camera, &[(0, true), (1, false)]);
+        step(&mut regions, &camera, &[(1, false)]);
+        regions.recheck(0);
+        step(&mut regions, &camera, &[(0, true), (1, false)]);
+        camera.placements[0].visible[1] = true;
+        step(&mut regions, &camera, &[(0, false), (1, false)]);
+        camera.placements[0].visible[1] = false;
+        step(&mut regions, &camera, &[(0, true), (1, false)]);
+        camera.placements[0].visible.truncate(1);
+        step(&mut regions, &camera, &[(0, false), (1, false)]);
+        camera.placements.clear();
+        step(&mut regions, &camera, &[(0, false), (1, false)]);
+    }
 
     fn view(eye: Vec3, rotation: Quat, farclip: f32, frustum: bool) -> WmoPropView {
         let fov_y = std::f32::consts::FRAC_PI_2;

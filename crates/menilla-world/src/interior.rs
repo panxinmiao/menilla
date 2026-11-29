@@ -2032,7 +2032,7 @@ impl WorldRooms {
             .filter(|_| scene.cameras.len() == 1 && !scene.lights.iter().any(|(_, light)| light.cast_shadows))
             .map(|(_, camera)| WmoPropView::new(query, light.farclip, !camera.is_taa_enabled()));
         let mut unsettled = Vec::new();
-        for &(binding_index, hidden_region) in self.wmo_prop_regions.schedule(prop_view.as_ref()) {
+        for &(binding_index, hidden_region) in self.wmo_prop_regions.schedule(prop_view.as_ref(), visibility) {
             let binding = &mut self.bindings[binding_index];
             let mut phase = profiling.then(Instant::now);
             if counting {
