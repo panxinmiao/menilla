@@ -13,6 +13,7 @@ pub(super) fn frame(
     session: &NativeSession,
     now: f32,
     dt: f32,
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))] inputs_ready: impl FnOnce(),
 ) {
     let options = session.source_world_options();
     let mut units = Vec::new();
@@ -63,5 +64,7 @@ pub(super) fn frame(
                 }),
         );
     }
+    #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+    inputs_ready();
     world.present_client_water_feedback(engine, units, now, dt, options);
 }

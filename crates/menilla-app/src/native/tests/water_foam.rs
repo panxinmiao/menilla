@@ -93,7 +93,11 @@ fn installed_native_water_foam_uses_wet_cells_and_the_live_ripple_command() {
         .update_at(&mut engine, 0., elapsed.as_secs_f64())
         .unwrap();
     engine.update(0.);
-    crate::native::water_feedback::frame(world, &engine, &client.session, now, 0.);
+    crate::native::water_feedback::frame(
+        world, &engine, &client.session, now, 0.,
+        #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+        || {},
+    );
     world.compose(&mut engine).unwrap().0.render();
     let foamed = engine.renderer.readback_pixels().unwrap();
     // Age only the effect records. The camera, liquid and all model poses stay fixed.

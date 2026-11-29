@@ -1442,10 +1442,24 @@ impl Client {
                 .stream_load_progress()
                 .is_some_and(|progress| !progress.complete);
             world.update_at_with_weather(engine, dt, real_now, Some(self.weather.state()))?;
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let water_started = Instant::now();
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let mut water_inputs = Duration::ZERO;
             water_feedback::frame(
                 world, engine, &self.session, self.virtual_elapsed.as_secs_f32(), dt,
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                || water_inputs = water_started.elapsed(),
             );
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            let water_total = water_started.elapsed();
             self.profile.record("world_update", world_started.elapsed());
+            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+            {
+                self.profile.record("water_feedback", water_total);
+                self.profile.record("water_feedback_units", water_inputs);
+                self.profile.record("water_feedback_playback", water_total - water_inputs);
+            }
             for (name, duration) in world.update_timings() {
                 self.profile.record(name, duration);
             }
