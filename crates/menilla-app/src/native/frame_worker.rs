@@ -477,7 +477,12 @@ impl Dispatch {
             .worker
             .as_ref()
             .context("missing window render worker")?;
-        let reply = worker.submit(Command::Frame(Box::new(frame)))?;
+        let command = Command::Frame(Box::new(frame));
+        let send_started = (world && client.profile.enabled()).then(Instant::now);
+        let reply = worker.submit(command)?;
+        if let Some(start) = send_started {
+            client.profile.record("worker_packet_send", start.elapsed());
+        }
         self.update_sequence += 1;
         self.pending = Some(Pending {
             reply,

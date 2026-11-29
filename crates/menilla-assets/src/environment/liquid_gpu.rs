@@ -25,7 +25,7 @@ use myth::{
         texture::TextureSource,
         Attribute, BufferRef, ColorSpace, Geometry, GeometryHandle, Image, ImageDimension,
         ImageHandle, Material, MaterialHandle, MaterialTrait, Mesh, PixelFormat,
-        RenderableMaterialTrait, ResourceBuilder, ShaderDefines, Texture, TextureHandle,
+        RenderableMaterialTrait, ResourceBuilder, ShaderDefines, SharedBuffer, Texture, TextureHandle,
         WgslStructName,
     },
 };
@@ -46,15 +46,43 @@ pub struct LiquidUniforms {
     pub path: Vec4,
     #[uniform]
     pub anim: Vec4,
-    /// x=source render time, y=current room fog bit, z=enabled, w=view mip bias.
+    /// x=explicit material time, y=current room fog bit, z=enabled, w=view mip bias.
     #[uniform]
     pub runtime: Vec4,
+    #[uniform]
+    pub use_world_clock: u32,
 }
+
+#[derive(Debug)]
+struct LiquidClock {
+    buffer: SharedBuffer,
+}
+
+impl Default for LiquidClock {
+    fn default() -> Self {
+        Self {
+            buffer: SharedBuffer::new(Arc::new(vec![0.0_f32]), Some("world liquid time")),
+        }
+    }
+}
+
+impl LiquidClock {
+    fn seconds(&self) -> f32 {
+        bytemuck::pod_read_unaligned(self.buffer.snapshot().bytes())
+    }
+    fn publish(&self, seconds: f32) {
+        if self.seconds() != seconds {
+            self.buffer.publish(Arc::new(vec![seconds]));
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct SourceLiquidMaterial {
     base: LiquidUniforms,
     frames: TextureHandle,
     lights: Arc<SourceLightBindings>,
+    clock: Arc<LiquidClock>,
 }
 impl Deref for SourceLiquidMaterial {
     type Target = LiquidUniforms;
@@ -70,6 +98,18 @@ impl SourceLiquidMaterial {
         path: u32,
         scroll: bool,
         lights: Arc<SourceLightBindings>,
+    ) -> Self {
+        Self::for_world(frames, count, kind, path, scroll, lights, Arc::default())
+    }
+
+    fn for_world(
+        frames: TextureHandle,
+        count: u32,
+        kind: LiquidKind,
+        path: u32,
+        scroll: bool,
+        lights: Arc<SourceLightBindings>,
+        clock: Arc<LiquidClock>,
     ) -> Self {
         let base = LiquidUniforms::default();
         let full = kind.is_fullbright();
@@ -98,7 +138,38 @@ impl SourceLiquidMaterial {
             base,
             frames,
             lights,
+            clock,
         }
+    }
+
+    pub fn runtime(&self) -> Vec4 {
+        let uniforms = self.base.uniforms();
+        let mut value = uniforms.runtime;
+        if uniforms.use_world_clock != 0 {
+            value.x = self.clock.seconds();
+        }
+        value
+    }
+
+    pub fn set_runtime(&self, value: Vec4) {
+        let mut uniforms = self.base.uniforms_mut();
+        uniforms.runtime = value;
+        uniforms.use_world_clock = 0;
+    }
+
+    fn apply_room(&self, fog: bool, visible: bool) {
+        let fog = u8::from(fog) as f32;
+        let visible = u8::from(visible) as f32;
+        {
+            let u = self.base.uniforms();
+            if u.use_world_clock == 1 && u.runtime.y == fog && u.runtime.z == visible {
+                return;
+            }
+        }
+        let mut u = self.base.uniforms_mut();
+        u.use_world_clock = 1;
+        u.runtime.y = fog;
+        u.runtime.z = visible;
     }
 }
 impl MaterialTrait for SourceLiquidMaterial {
@@ -111,8 +182,7 @@ impl MaterialTrait for SourceLiquidMaterial {
 }
 impl RenderableMaterialTrait for SourceLiquidMaterial {
     fn supports_extracted_rendering(&self) -> bool {
-        // The material owns its frame-array handle and runtime uniforms.
-        // Source lighting contributes one immutable shared-storage generation.
+        // Light and clock bindings both retain the generation selected for this view.
         true
     }
 
@@ -153,7 +223,7 @@ impl RenderableMaterialTrait for SourceLiquidMaterial {
     fn shared_storage_binding_snapshot(&self) -> Option<SharedStorageMaterialBindingSnapshot> {
         Some(SharedStorageMaterialBindingSnapshot::new(
             self.base.canonical_binding_stamp()?,
-            [self.lights.frame.snapshot()],
+            [self.lights.frame.snapshot(), self.clock.buffer.snapshot()],
         ))
     }
     fn visit_textures(&self, f: &mut dyn FnMut(&TextureSource)) {
@@ -175,6 +245,13 @@ impl RenderableMaterialTrait for SourceLiquidMaterial {
             wgpu::ShaderStages::VERTEX_FRAGMENT,
             Some(WgslStructName::Name("vec4<f32>".into())),
         );
+        b.add_shared_storage_buffer(
+            "liquid_clock",
+            &self.clock.buffer.snapshot(),
+            true,
+            wgpu::ShaderStages::FRAGMENT,
+            Some(WgslStructName::Name("f32".into())),
+        );
     }
 }
 
@@ -190,6 +267,7 @@ pub struct PublishedLiquidWorld {
     pub root: NodeHandle,
     pub surfaces: Vec<LiquidSurface>,
     pub skipped_frame_sets: usize,
+    clock: Arc<LiquidClock>,
     lease: LiquidLease,
 }
 /// CPU resources prepared without a Scene. Dropping a canceled publication
@@ -198,6 +276,7 @@ pub struct PreparedLiquidWorld {
     surfaces: Vec<PreparedLiquidSurface>,
     skipped_frame_sets: usize,
     origin: Vec3,
+    clock: Arc<LiquidClock>,
     lease: LiquidLease,
 }
 struct PreparedLiquidSurface {
@@ -228,7 +307,7 @@ impl PreparedLiquidWorld {
                 world_from_local: surface.world_from_local, bound: surface.bound,
             });
         }
-        PublishedLiquidWorld { root, surfaces,
+        PublishedLiquidWorld { root, surfaces, clock: self.clock,
             skipped_frame_sets: self.skipped_frame_sets, lease: self.lease }
     }
 }
@@ -292,6 +371,7 @@ impl PublishedLiquidWorld {
         let Some(materials) = self.lease.materials.upgrade() else {
             return;
         };
+        self.clock.publish(time_seconds);
         for surface in &self.surfaces {
             let groups = surface.room.map(|(_, group)| [group]);
             let group = surface
@@ -311,13 +391,7 @@ impl PublishedLiquidWorld {
             scene.edit_node(surface.node).set_visible(visible);
             if let Some(material) = materials.get(surface.material) {
                 if let Some(material) = material.as_custom::<SourceLiquidMaterial>() {
-                    let current = material.runtime();
-                    material.set_runtime(Vec4::new(
-                        time_seconds,
-                        verdict.and_then(|v| v.interior_fog).unwrap_or(false) as u8 as f32,
-                        visible as u8 as f32,
-                        current.w,
-                    ));
+                    material.apply_room(verdict.and_then(|v| v.interior_fog).unwrap_or(false), visible);
                 }
             }
         }
@@ -329,7 +403,7 @@ impl PublishedLiquidWorld {
 }
 
 /// Publish original MCLQ and resolved MLIQ wet surfaces. Each surface has a small
-/// per-room/time uniform; texture arrays and the global light owner are shared.
+/// per-room uniform. All surfaces in the publication share the source animation clock.
 /// This is rendering only: the prepared environment remains the swim/query authority.
 pub fn publish_world(
     assets: &AssetServer,
@@ -486,7 +560,7 @@ fn prepare_world_impl(
         textures.insert(f.kind, (texture, f.array.layers));
     }
     let mut out = PreparedLiquidWorld {
-        surfaces: vec![], skipped_frame_sets: 0, origin, lease,
+        surfaces: vec![], skipped_frame_sets: 0, origin, lease, clock: Arc::default(),
     };
     let mut add = |lq: &LiquidMesh,
                    transform: Affine3A,
@@ -503,13 +577,14 @@ fn prepare_world_impl(
         let scroll = path != 0 && matches!(lq.sound_nibble, 6 | 7);
         let mat = assets
             .materials
-            .add(Material::new_custom(SourceLiquidMaterial::new(
+            .add(Material::new_custom(SourceLiquidMaterial::for_world(
                 texture,
                 count,
                 lq.kind,
                 path,
                 scroll,
                 lights.clone(),
+                Arc::clone(&out.clock),
             )));
         out.lease.material_ids.push(mat);
         let positions: Vec<_> = lq.positions.iter().map(|p| [-p[1], p[2], -p[0]]).collect();
@@ -758,7 +833,7 @@ mod prepared_publication_tests {
                 let liquid = material.as_custom::<SourceLiquidMaterial>().unwrap();
                 // Same public source consumer state as a visible outdoor frame:
                 // time=0, room fog off, enabled, native-resolution mip bias.
-                liquid.base.set_runtime(Vec4::new(0., 0., 1., 0.));
+                liquid.set_runtime(Vec4::new(0., 0., 1., 0.));
                 scene.edit_node(surface.node).set_visible(true);
             }
         }
@@ -776,7 +851,9 @@ mod prepared_publication_tests {
         lights.publish_frame(&header, Vec3::new(-0.5, 2., 1.5), &[]).unwrap();
         let bindings = lights.bindings();
         let prepared = PreparedEnvironment::new(Arc::new(source())).unwrap();
-        let frames = frames();
+        let mut frames = frames();
+        frames.frames[0].array.layers = 2;
+        frames.frames[0].array.bytes.extend_from_slice(&[224, 0, 0, 0]);
         {
             let scene = engine.scene_manager.create_active();
             scene.set_background_color(0., 0., 0.);
@@ -802,7 +879,7 @@ mod prepared_publication_tests {
             scene.active_camera = Some(camera);
         }
         let background = render(&mut engine);
-        let raw = {
+        let mut raw = {
             let scene = engine.scene_manager.active_scene_mut().unwrap();
             let world = publish_world(&engine.assets, scene, prepared.source(), &frames,
                 Vec3::ZERO, bindings.clone()).unwrap();
@@ -816,6 +893,29 @@ mod prepared_publication_tests {
         let center = (((SIZE / 2) * SIZE + SIZE / 2) * 4) as usize;
         assert!(raw_pixels[center..center + 3].iter().any(|&v| v > 8),
             "the camera must look at the actual water surface");
+        {
+            let material = engine.assets.materials.get(raw.surfaces[0].material).unwrap();
+            let liquid = material.as_custom::<SourceLiquidMaterial>().unwrap();
+            let second_frame = 0.05;
+            liquid.set_runtime(Vec4::new(second_frame, 0., 1., 0.));
+            let reference = render(&mut engine);
+            assert_ne!(&reference[center..center + 3], &raw_pixels[center..center + 3]);
+
+            liquid.apply_room(false, true);
+            let revision = liquid.publication_gate().idle_revision();
+            let first = raw.clock.buffer.snapshot();
+            raw.clock.publish(second_frame);
+            assert_eq!(liquid.runtime(), Vec4::new(second_frame, 0., 1., 0.));
+            assert_eq!(liquid.publication_gate().idle_revision(), revision);
+            assert_eq!(bytemuck::pod_read_unaligned::<f32>(first.bytes()), 0.);
+            assert_eq!(render(&mut engine), reference);
+
+            raw.sync(engine.scene_manager.active_scene_mut().unwrap(), 1., None);
+            let revision = liquid.publication_gate().idle_revision();
+            raw.sync(engine.scene_manager.active_scene_mut().unwrap(), 2., None);
+            assert_eq!(liquid.publication_gate().idle_revision(), revision);
+            assert_eq!(liquid.runtime(), Vec4::new(2., 0., 0., 0.));
+        }
         raw.despawn(engine.scene_manager.active_scene_mut().unwrap());
         assert_eq!(render(&mut engine), background, "raw water retirement must clear pixels");
         let trusted = {

@@ -48,7 +48,8 @@ fn sun_sheen(world_normal: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
 }
 
 fn anim_time() -> f32 {
-    return u_material.anim.w * u_material.runtime.x;
+    let time = select(u_material.runtime.x, st_liquid_clock[0], u_material.use_world_clock != 0u);
+    return u_material.anim.w * time;
 }
 
 // The 24 fps flip, 30 frames over 1.25 s (`0x68aac0`), floored to a whole frame.
