@@ -2240,8 +2240,20 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
             && !view.rooms.effect_policy(root).unwrap().visible)
         .collect();
     assert!(!hidden.is_empty(), "the loaded city must contain hidden grouped MODDs");
+    let hidden_effects: Vec<_> = city.colliders.iter().filter_map(|(root, path)| {
+        if !view.rooms.is_grouped_wmo_prop(*root) || view.rooms.effect_policy(*root)?.visible {
+            return None;
+        }
+        let model = &view.models.get(&path.to_ascii_lowercase())?.model;
+        (!model.particle_emitters.is_empty() || !model.ribbon_emitters.is_empty())
+            .then_some(*root)
+    }).collect();
+    assert!(!hidden_effects.is_empty(), "the room gate must cover real authored effect hosts");
 
     face(&mut view, &mut engine, hall, chair);
+    let visible_effect = hidden_effects.into_iter().find(|&root| {
+        view.rooms.effect_policy(root).is_some_and(|p| p.visible && p.alpha > 0.)
+    }).expect("entering the city must wake an effect host on the current camera publication");
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
     let (root, leaf, slot) = hidden.into_iter().find_map(|root| {
         if !view.rooms.effect_policy(root)?.visible { return None; }
@@ -2270,6 +2282,7 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
     view.publish_light(&mut engine, 0.).unwrap();
     assert_eq!(view.rooms.wmo_prop_schedule_counts(), (visited, total, grouped, groups));
     assert!(!view.rooms.effect_policy(root).unwrap().visible);
+    assert!(!view.rooms.effect_policy(visible_effect).unwrap().visible);
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
     assert!(!scene.node(leaf).unwrap().visible || !scene.mesh(leaf).unwrap().visible);
     assert_eq!(view.lights.probe_slot(&holder), Some(slot));
@@ -2277,6 +2290,8 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
 
     face(&mut view, &mut engine, hall, chair);
     assert!(view.rooms.effect_policy(root).unwrap().visible);
+    let effect = view.rooms.effect_policy(visible_effect).unwrap();
+    assert!(effect.visible && effect.alpha > 0.);
     let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
     assert!(scene.node(leaf).unwrap().visible && scene.mesh(leaf).unwrap().visible);
     assert_eq!(view.lights.probe_slot(&holder), Some(slot));

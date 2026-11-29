@@ -8,11 +8,16 @@ use std::{
     sync::Arc,
 };
 
-type RoomSet = (PlacementId, Arc<[u16]>);
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct RoomSet {
+    placement: PlacementId,
+    rooms: Arc<[u16]>,
+    has_draw_bounds: bool,
+}
 type Member = (usize, NodeHandle);
 
 struct PropRegion {
-    bound: Aabb,
+    bound: Option<Aabb>,
     members: Vec<Member>,
     hidden: bool,
     // Prefix that already received the transition to hidden. Streaming can append
@@ -44,9 +49,9 @@ impl WmoPropRegions {
         root: NodeHandle,
         placement: PlacementId,
         groups: Arc<[u16]>,
-        bound: Aabb,
+        bound: Option<Aabb>,
     ) {
-        let key = (placement, groups);
+        let key = RoomSet { placement, rooms: groups, has_draw_bounds: bound.is_some() };
         if self.ordinary.last() == Some(&(index, root)) {
             self.ordinary.pop();
         } else if let Some(i) = self
@@ -67,11 +72,11 @@ impl WmoPropRegions {
                 hidden: false,
                 sleeping: 0,
             });
-        let lo = (region.bound.center - region.bound.half_extents)
-            .min(bound.center - bound.half_extents);
-        let hi = (region.bound.center + region.bound.half_extents)
-            .max(bound.center + bound.half_extents);
-        region.bound = Aabb::from_min_max(lo.into(), hi.into());
+        if let (Some(set), Some(part)) = (&mut region.bound, bound) {
+            let lo = (set.center - set.half_extents).min(part.center - part.half_extents);
+            let hi = (set.center + set.half_extents).max(part.center + part.half_extents);
+            *set = Aabb::from_min_max(lo.into(), hi.into());
+        }
         region.members.push((index, root));
         self.membership.insert(index, key);
         self.dirty = true;
@@ -99,8 +104,8 @@ impl WmoPropRegions {
     }
 
     pub(super) fn remove_placement(&mut self, placement: PlacementId) {
-        self.groups.retain(|(id, _), region| {
-            if *id != placement {
+        self.groups.retain(|key, region| {
+            if key.placement != placement {
                 return true;
             }
             for member in region.members.drain(..) {
@@ -162,12 +167,12 @@ impl WmoPropRegions {
         view: Option<&WmoPropView>,
         visibility: &VisibilityFrame<'_>,
     ) -> &[(usize, bool)] {
-        for ((placement, rooms), group) in &mut self.groups {
+        for (key, group) in &mut self.groups {
             // Every member uses this exact set of referring rooms. An open portal
             // still leaves per-leaf window, light and fade decisions to the writer.
-            let hidden = view.is_some_and(|view| !view.may_see(&group.bound))
+            let hidden = view.zip(group.bound.as_ref()).is_some_and(|(view, bound)| !view.may_see(bound))
                 || !visibility
-                    .piece(Some((*placement, rooms)), PieceLane::Model, false, &Affine3A::IDENTITY, None)
+                    .piece(Some((key.placement, &key.rooms)), PieceLane::Model, false, &Affine3A::IDENTITY, None)
                     .portal_visible;
             if self.unfinished || !hidden {
                 group.sleeping = 0;
@@ -289,7 +294,7 @@ mod tests {
         let id = PlacementId(1);
         let bound = Aabb::from_min_max(Vec3::NEG_ONE, Vec3::ONE);
         regions.register(0, prop);
-        regions.adopt(0, prop, id, Arc::from([0, 1]), bound);
+        regions.adopt(0, prop, id, Arc::from([0, 1]), Some(bound));
         regions.register(1, other);
         let mut camera = CameraVerdict {
             claim: None, fog: None, terrain_z: None, windows: ExteriorWindows::Unrestricted,
@@ -314,6 +319,15 @@ mod tests {
         step(&mut regions, &camera, &[(0, false), (1, false)]);
         camera.placements.clear();
         step(&mut regions, &camera, &[(0, false), (1, false)]);
+
+        // An animated or effect host in the very same rooms has no fixed mesh
+        // bound. Facing away may hide the rigid prop, but never that other host.
+        regions.adopt(1, other, id, Arc::from([0, 1]), None);
+        let away = view(Vec3::new(50., 0., 0.), Quat::IDENTITY, 0., true);
+        let visibility = VisibilityFrame::new(&camera, Mat4::IDENTITY);
+        assert_eq!(regions.schedule(Some(&away), &visibility), &[(0, true), (1, false)]);
+        regions.finish(Vec::new());
+        assert_eq!(regions.schedule(Some(&away), &visibility), &[(1, false)]);
     }
 
     fn view(eye: Vec3, rotation: Quat, farclip: f32, frustum: bool) -> WmoPropView {

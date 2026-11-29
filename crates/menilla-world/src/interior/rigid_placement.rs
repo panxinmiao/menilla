@@ -42,15 +42,19 @@ impl WorldRooms {
                 .is_none_or(|input| !input.lights.is_empty())
             || binding.exact_parts != Some(scene.id())
             || binding.early_assets.is_none()
-            || !model.source_static_cell_eligible()
-            || !model.native_cell_source_is_current(assets)
             || binding.parts.len() != model.drawable_batches
-            || scene.animation_mixers.get(root).is_some()
         {
             return;
         }
-        let Some(bound) = static_wmo_doodad_bounds(binding, scene, assets, origin, lights) else {
-            return;
+        // The portal test uses the referring rooms even for animated mesh and
+        // particle hosts. Only a proven rigid draw has a fixed geometric bound.
+        let bound = if model.source_static_cell_eligible()
+            && model.native_cell_source_is_current(assets)
+            && scene.animation_mixers.get(root).is_none()
+        {
+            static_wmo_doodad_bounds(binding, scene, assets, origin, lights)
+        } else {
+            None
         };
         self.wmo_prop_regions
             .adopt(index, root, prop.placement, Arc::clone(&prop.groups), bound);
