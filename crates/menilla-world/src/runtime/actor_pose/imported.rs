@@ -13,8 +13,10 @@ struct Joint {
 
 impl Joint {
     fn decompose(&mut self, local: Mat4) -> Option<(Vec3, Quat, Vec3)> {
-        if let Some((last, scale)) = &self.previous_local
-            && bytemuck::bytes_of(last) == bytemuck::bytes_of(&local)
+        if let Some((_, scale)) = self
+            .previous_local
+            .as_ref()
+            .filter(|(last, _)| bytemuck::bytes_of(last) == bytemuck::bytes_of(&local))
         {
             return Some((*scale, self.previous_rotation, local.w_axis.truncate()));
         }
