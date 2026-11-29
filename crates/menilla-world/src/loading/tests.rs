@@ -2329,6 +2329,94 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
 
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
+fn northshire_turn_publishes_outdoor_placement_fades() {
+    use menilla_assets::surface_material::WowSurfaceMaterial;
+    use std::collections::BTreeMap;
+
+    // Two successive updates from the fixed-player Northshire route, ticks 11039/11040.
+    let samples = [
+        ([-8947.621, -145.99678, 92.08963], [0.018737853, 0.90025216, -0.4349655]),
+        ([-8947.104, -145.99763, 92.08963], [-0.015763996, 0.9003091, -0.43496555]),
+    ];
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(160, 100, None)).unwrap();
+    let mut view = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+    view.set_client_farclip(350.).unwrap();
+    view.set_client_follow_camera_lens(&mut engine, 1.6, 0.1, true).unwrap();
+    let mut owners = HashMap::new();
+    for (&(wmo, _), placement) in &view.placements {
+        let kind = if view.rooms.is_outdoor_region_root(placement.root) {
+            "regional MDDF"
+        } else if wmo {
+            "WMO"
+        } else {
+            "ordinary MDDF"
+        };
+        owners.insert(placement.root, kind);
+        if wmo {
+            for (child, _) in &placement.colliders {
+                if *child != placement.root { owners.insert(*child, "WMO doodad"); }
+            }
+        }
+    }
+    let mut previous: HashMap<_, (Vec4, Vec<u8>)> = HashMap::new();
+    let mut counts: BTreeMap<_, [usize; 2]> = BTreeMap::new();
+    for (eye, forward) in samples {
+        let direction = wow_to_myth(forward).normalize();
+        let rotation = Quat::from_mat4(&Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Y).inverse());
+        view.set_client_camera(&mut engine, eye, rotation).unwrap();
+        engine.update(0.);
+        view.publish_light(&mut engine, 0.).unwrap();
+        let projection = view.client_camera_projection(&engine, (160, 100)).unwrap();
+        let frustum = myth::scene::camera::Frustum::from_matrix(projection.view_projection);
+        let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
+        let mut draws = HashMap::new();
+        for (node, mesh) in scene.meshes.iter() {
+            let mut owner = None;
+            let mut parent = Some(node);
+            let mut visible = mesh.visible;
+            while let Some(current) = parent {
+                owner = owner.or_else(|| owners.get(&current).copied());
+                let current = scene.node(current).unwrap();
+                visible &= current.visible;
+                parent = current.parent();
+            }
+            let in_view = visible && engine.assets.geometries.get(mesh.geometry).is_some_and(|geometry| {
+                scene.world_transform(node).is_some_and(|world|
+                    frustum.intersects_aabb(&geometry.bounding_box.transform(&world)))
+            });
+            let entry = draws.entry(mesh.material).or_insert((owner.unwrap_or("other"), false));
+            entry.1 |= in_view;
+        }
+        for (handle, (owner, in_view)) in draws {
+            let Some(material) = engine.assets.materials.get(handle) else { continue };
+            let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else { continue };
+            let value = surface.uniforms().instance;
+            let mut bytes = Vec::new();
+            material.with_uniform_bytes(&mut |source| bytes.extend_from_slice(source));
+            if let Some((old_value, old_bytes)) = previous.get(&handle) {
+                if value != *old_value {
+                    let counts = counts.entry(owner).or_default();
+                    counts[0] += 1;
+                    counts[1] += usize::from(in_view);
+                    assert_eq!(old_value.truncate(), value.truncate(), "an instance changed RGB: {owner}");
+                    if owner == "regional MDDF" && 0. < old_value.w && old_value.w < 1.
+                        && 0. < value.w && value.w < 1. {
+                        assert!(old_bytes.chunks_exact(16).zip(bytes.chunks_exact(16)).enumerate()
+                            .all(|(row, (old, new))| row == 7 || old == new));
+                    }
+                }
+            }
+            previous.insert(handle, (value, bytes));
+        }
+    }
+    eprintln!("Northshire adjacent turn: changed instance alphas and in-frustum material owners {counts:?}");
+    let [region_changes, region_in_view] = counts["regional MDDF"];
+    assert!(region_changes > 0 && region_in_view < region_changes);
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
 fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     use crate::runtime::source_doodads::doodad_fade_alpha;
     use crate::runtime::source_picking::{PickRay, PickState, PublishedStaticModel};
