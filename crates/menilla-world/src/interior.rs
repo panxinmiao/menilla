@@ -9,7 +9,7 @@ use menilla_assets::{
     environment_extract,
     material_animation::{MaterialAnimation, ModelAnimationKind},
     model_lighting::{ResolvedModelLighting, WorldPointLight},
-    model_material::{AlphaLane, MaterialContext, ModelMaterialContract, ShadeSelector},
+    model_material::{AlphaLane, ModelFadeMaterials, ShadeSelector},
     source_entity_light::{
         AppliedLaw, EntityLightFrame, EntityLightState, FirstPart, GroundShade, ShadeResolve,
     },
@@ -23,7 +23,7 @@ use menilla_assets::{
     },
     source_world_lights::{self, PreparedWmoLighting, StaticM2LightInput},
     surface_material::WowSurfaceMaterial,
-    InstanceAdmission, ModelInstanceParts, PublishedModel,
+    InstanceAdmission, ModelInstanceParts, PublishedModel, PublishedModelBatch,
 };
 use myth::{
     assets::AssetServer,
@@ -44,6 +44,8 @@ mod outdoor_regions;
 mod rigid_placement;
 mod wmo_prop_regions;
 mod constant_visibility;
+#[cfg(test)]
+use menilla_assets::model_material::ModelMaterialContract;
 mod visibility_reuse;
 use constant_visibility::ConstantVisibilityMemo;
 #[cfg(test)]
@@ -244,7 +246,7 @@ struct Part {
     geometry_epoch: Option<(u32, u64)>,
     geometry_bound: Option<myth::resources::geometry::BoundingBox>,
     material: MaterialHandle,
-    source: Arc<RenderSubmesh>,
+    source: Arc<PublishedModelBatch>,
     group: Option<u16>,
     bound: Option<Aabb>,
     constant: Option<ConstantPart>,
@@ -1557,8 +1559,8 @@ impl WorldRooms {
                     "alpha":gate.alpha,"interior":gate.interior,"slot":gate.slot,
                     "shade":gate.shade,"shade_byte":gate.shade_byte,
                     "body_alpha":gate.body_alpha,"body_tint":gate.body_tint,
-                    "authored":{"blend":format!("{:?}",part.source.blend),
-                        "additive":part.source.additive,"no_depth_write":part.source.no_depth_write,
+                    "authored":{"blend":format!("{:?}",part.source.mesh.blend),
+                        "additive":part.source.mesh.additive,"no_depth_write":part.source.mesh.no_depth_write,
                         "prop":binding.prop.is_some()},
                     "surface":surface.map(|s| serde_json::json!({
                         "instance":s.instance().to_array(),"tint":s.tint().to_array(),
@@ -2151,9 +2153,7 @@ impl WorldRooms {
                     .unwrap_or(true);
                 binding.body = Some(claim);
                 let first = binding.parts.first().map_or(FirstPart::None, |p| {
-                    if ModelMaterialContract::from_mesh(&p.source, MaterialContext::default())
-                        .fullbright()
-                    {
+                    if p.source.materials.steady.fullbright() {
                         FirstPart::Matte
                     } else {
                         FirstPart::Bake { center }
@@ -2379,7 +2379,7 @@ impl WorldRooms {
                         part.bound.as_ref(),
                     );
                     let steady_interior_prop = common.steady_interior_prop
-                        && part.source.wmo_batch.is_none() && part.source.billboard.is_none();
+                        && part.source.mesh.wmo_batch.is_none() && part.source.mesh.billboard.is_none();
                     // Source steady interior furniture has no DoodadFade;
                     // billboard cards retain their lamp's distance fade.
                     let visible = verdict.visible() && if steady_interior_prop { entity_visible } else { common.visible };
@@ -2429,7 +2429,7 @@ impl WorldRooms {
                                 assets,
                                 part.node,
                                 part.material,
-                                &part.source,
+                                &part.source.materials,
                                 part.constant.as_mut(),
                                 *gate,
                                 #[cfg(feature = "scene-profile")]
@@ -2635,7 +2635,7 @@ fn retained_wmo_build(
     let mut parts = Vec::new();
     let mut source_to_item = vec![None; binding.parts.len()];
     for (source_index, (part, gate)) in binding.parts.iter().zip(gates).enumerate() {
-        let sub = &part.source;
+        let sub = &part.source.mesh;
         if sub.wmo_batch.is_none()
             || sub.section.is_some()
             || part.group.is_none()
@@ -2699,7 +2699,7 @@ fn retained_wmo_live(
     origin: Vec3,
     lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
 ) -> Option<RetainedWmoLive> {
-    let sub = &part.source;
+    let sub = &part.source.mesh;
     let Some(mesh) = scene.mesh(part.node) else {
         return None;
     };
@@ -2718,14 +2718,11 @@ fn retained_wmo_live(
         return None;
     }
     let order = order as u16;
-    let contract = ModelMaterialContract::from_mesh(
-        sub,
-        MaterialContext {
-            batch_order: order,
-            ..Default::default()
-        },
-    );
+    let contract = &part.source.materials.steady;
     let source = &contract.uniforms;
+    // A retained WMO carries its current integral draw order in sun_scale.y.
+    let mut sun_scale = Vec4::from_array(source.sun_scale);
+    sun_scale.y = f32::from(order);
     let settings = myth::resources::material::MaterialSettings {
         alpha_mode: match contract.alpha_lane {
             AlphaLane::Opaque => AlphaMode::Opaque,
@@ -2773,7 +2770,7 @@ fn retained_wmo_live(
             )
         || u.alpha_test != contract.alpha_reference.unwrap_or(0.)
         || u.model_flags != Vec4::from_array(source.model_flags)
-        || u.sun_scale != Vec4::from_array(source.sun_scale)
+        || u.sun_scale != sun_scale
         || u.sidn != Vec4::from_array(source.sidn)
         || u.clutter_fade != Vec4::from_array(source.clutter_fade)
         || (u.source_tag & 0x8000_0000) != 0
@@ -2839,10 +2836,10 @@ fn model_parts(
         let Some(mesh) = scene.mesh(node).or(logical_mesh) else {
             continue;
         };
-        let Some(source) = model.source_batch_shared(index) else {
+        let Some(source) = model.published_batch(index) else {
             continue;
         };
-        let mut bound = mesh_bound(&source.positions);
+        let mut bound = mesh_bound(&source.mesh.positions);
         // Source cull_bound unions an animated M2's authored band with each
         // batch's bind AABB; a WMO keeps the particular batch's own bound.
         if !model.clips.is_empty() {
@@ -2865,7 +2862,7 @@ fn model_parts(
         let constant = constant_materials.then(|| ConstantPart {
             visible: scene.node(node).is_some_and(|n| n.visible),
             alpha: MaterialAnimation::for_model(
-                &source,
+                &source.mesh,
                 0.,
                 ModelAnimationKind::PlacedDoodad,
                 !model.clips.is_empty(),
@@ -2971,7 +2968,7 @@ struct VisibilityPublication {
     parts: Vec<(
         NodeHandle,
         MaterialHandle,
-        Arc<RenderSubmesh>,
+        Arc<PublishedModelBatch>,
         Option<ConstantPart>,
     )>,
     #[cfg(feature = "scene-profile")]
@@ -2995,7 +2992,9 @@ struct VisibilityPublicationCounts {
     missing_material: u64,
     wrong_material_type: u64,
     missing_node: u64,
+    // Historical profiles count constructions inside the callback. They now occur at load.
     contract_builds: u64,
+    material_selections: u64,
     uniform_checks: u64,
     uniform_writes: u64,
     uniform_noops: u64,
@@ -3078,7 +3077,7 @@ impl SceneLogic for VisibilityPublication {
                 &self.assets,
                 *node,
                 *material,
-                source,
+                &source.materials,
                 constant.as_mut(),
                 *gate,
                 #[cfg(feature = "scene-profile")]
@@ -3093,22 +3092,12 @@ impl SceneLogic for VisibilityPublication {
     }
 }
 
-fn part_material_contract(source: &RenderSubmesh, gate: PartGate, alpha: f32) -> ModelMaterialContract {
-    ModelMaterialContract::from_mesh(source, MaterialContext {
-        fade_variant: !menilla_assets::model_material::is_own_twin(source)
-            && !gate.steady_interior_prop
-            && if gate.placed && !gate.despawn { gate.alpha < 1. } else {
-                (gate.despawn && alpha < 1.) || gate.body_alpha.is_some_and(|body| body < 1.)
-            },
-        ..Default::default()
-    })
-}
 fn publish_part(
     scene: &mut Scene,
     assets: &AssetServer,
     node: NodeHandle,
     material: MaterialHandle,
-    source: &RenderSubmesh,
+    materials: &ModelFadeMaterials,
     mut constant: Option<&mut ConstantPart>,
     gate: PartGate,
     #[cfg(feature = "scene-profile")] mut profile: Option<&mut VisibilityPublicationProfile>,
@@ -3192,13 +3181,18 @@ fn publish_part(
     // CPU tag/variant state remains current while hidden, just as the source
     // visibility writer does before render extraction. The material-clock
     // owner has restored authored alpha even for a non-admitted batch.
-    let contract = part_material_contract(source, gate, alpha);
+    let fading = !gate.steady_interior_prop && if gate.placed && !gate.despawn {
+        gate.alpha < 1.
+    } else {
+        (gate.despawn && alpha < 1.) || gate.body_alpha.is_some_and(|body| body < 1.)
+    };
+    let contract = if fading { &materials.fading } else { &materials.steady };
     let markers = f32::from(contract.markers());
     let fade_marker = contract.uniforms.model_flags[1];
     #[cfg(feature = "scene-profile")]
     {
         if let Some(profile) = profile.as_deref_mut() {
-            profile.counts.contract_builds += 1;
+            profile.counts.material_selections += 1;
             profile.counts.uniform_checks += 1;
         }
         visibility_profile_checkpoint(&mut profile, &mut phase, 0);
@@ -3345,6 +3339,7 @@ mod body_colour_tests {
         };
 
         let (mut scene, assets, node, handle, source) = fixture(Vec3::ONE);
+        let materials = ModelFadeMaterials::for_batch(&source, 0);
         let material = assets.materials.get(handle).unwrap();
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         let mut header = ModelLightHeader {
@@ -3373,7 +3368,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 None,
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3429,6 +3424,7 @@ mod body_colour_tests {
     fn constant_nonwhite_rgb_survives_no_tint_repeated_tint_and_reap() {
         let rgb = Vec3::new(0.2, 0.4, 0.8);
         let (mut scene, assets, node, handle, source) = fixture(rgb);
+        let materials = ModelFadeMaterials::for_batch(&source, 0);
         let material = assets.materials.get(handle).unwrap();
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         // Also exercise a late-resident material's first publication capture.
@@ -3446,7 +3442,7 @@ mod body_colour_tests {
             &assets,
             node,
             handle,
-            &source,
+            &materials,
             Some(&mut constant),
             gate,
             #[cfg(feature = "scene-profile")]
@@ -3462,7 +3458,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 Some(&mut constant),
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3476,7 +3472,7 @@ mod body_colour_tests {
             &assets,
             node,
             handle,
-            &source,
+            &materials,
             Some(&mut constant),
             gate,
             #[cfg(feature = "scene-profile")]
@@ -3490,6 +3486,7 @@ mod body_colour_tests {
     fn animated_nonwhite_rgb_uses_this_frames_writer_and_survives_tint_reap() {
         let first = Vec3::new(0.2, 0.4, 0.8);
         let (mut scene, assets, node, handle, source) = fixture(first);
+        let materials = ModelFadeMaterials::for_batch(&source, 0);
         let material = assets.materials.get(handle).unwrap();
         let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
         let mut gate = PartGate::default();
@@ -3498,7 +3495,7 @@ mod body_colour_tests {
             &assets,
             node,
             handle,
-            &source,
+            &materials,
             None,
             gate,
             #[cfg(feature = "scene-profile")]
@@ -3516,7 +3513,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 None,
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3532,7 +3529,7 @@ mod body_colour_tests {
             &assets,
             node,
             handle,
-            &source,
+            &materials,
             None,
             gate,
             #[cfg(feature = "scene-profile")]
@@ -3550,6 +3547,7 @@ mod body_colour_tests {
             let (mut scene, assets, node, handle, mut source) = fixture(Vec3::ONE);
             source.blend = blend;
             source.no_depth_write = true;
+            let materials = ModelFadeMaterials::for_batch(&source, 0);
             let material = assets.materials.get(handle).unwrap();
             let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
             surface.set_instance(Vec3::ONE.extend(0.5));
@@ -3562,7 +3560,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 None,
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3579,7 +3577,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 None,
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3595,7 +3593,7 @@ mod body_colour_tests {
                 &assets,
                 node,
                 handle,
-                &source,
+                &materials,
                 None,
                 gate,
                 #[cfg(feature = "scene-profile")]
@@ -3738,7 +3736,7 @@ mod body_colour_tests {
                         &assets,
                         part.node,
                         part.material,
-                        &part.source,
+                        &part.source.materials,
                         part.constant.as_mut(),
                         gate,
                         #[cfg(feature = "scene-profile")]
@@ -4000,7 +3998,7 @@ impl WorldRooms {
             let raw_value = serde_json::to_value(&raw).ok();
             let published_value = serde_json::to_value(&batches).ok();
             if raw_value.is_none() || raw_value != published_value
-                || !binding.parts.iter().all(|p| batches.iter().any(|s| std::ptr::eq(p.source.as_ref(), *s))) {
+                || !binding.parts.iter().all(|p| batches.iter().any(|s| std::ptr::eq(p.source.mesh.as_ref(), *s))) {
                 unknown_owner!("source_batch_payload_or_part_identity");
             }
             // Rebuild the same source-owned MODD recipe from THIS source()
@@ -4090,7 +4088,7 @@ impl WorldRooms {
                     add(&mut counts, "potential_before_renderer_batches", 1);
                     add(&mut counts, "renderer_eligibility_unknown_potential_batches", 1);
                 }
-                let part = binding.parts.iter().enumerate().find(|(_, p)| std::ptr::eq(p.source.as_ref(), *sub));
+                let part = binding.parts.iter().enumerate().find(|(_, p)| std::ptr::eq(p.source.mesh.as_ref(), *sub));
                 let visible = part.and_then(|(i, p)| {
                     let gate = gates.get(i)?;
                     if !gate.visible || enabled(scene, p.node) == Some(false) { return Some(false); }

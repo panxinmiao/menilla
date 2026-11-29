@@ -413,6 +413,12 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     });
     rooms.raw.wmo_placements.push(placement.clone());
     assert_eq!(retained(&rooms, &scene), [wmo_roots[0]], "late source membership must enter without rebinding");
+    let handle = rooms.binding(wmo_roots[0]).unwrap().parts[0].material;
+    let material = assets.materials.get(handle).unwrap();
+    material.as_custom::<WowSurfaceMaterial>().unwrap().uniforms_mut().sun_scale.y = 17.;
+    let rebuilt = rooms.retained_wmos(&scene, &assets, Vec3::ZERO, &light_bindings);
+    assert!(!rebuilt[0].parts.has_drawn_parts(), "ordinary drawing owns the rebake frame");
+    assert_eq!(rebuilt[0].parts.shared()[0].item.wmo.unwrap().order, 17);
     rooms.bind_model(&mut scene, &assets, wmo_roots[1], &wmo_model, Some(placement.id), None).unwrap();
     assert_eq!(retained(&rooms, &scene), wmo_roots, "enrichment preserves the original binding order");
     let mut rigged = wmo_model.clone();

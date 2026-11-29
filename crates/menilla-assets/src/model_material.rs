@@ -142,6 +142,29 @@ pub fn is_own_twin(mesh: &RenderSubmesh) -> bool {
     matches!(mesh.blend, ModelBlend::Blend | ModelBlend::Mod | ModelBlend::Mod2x)
 }
 
+/// The steady and fading materials for one authored batch. The runtime selects
+/// between them using the current instance's fade, room and despawn state.
+pub struct ModelFadeMaterials {
+    pub steady: ModelMaterialContract,
+    pub fading: ModelMaterialContract,
+}
+
+impl ModelFadeMaterials {
+    pub fn for_batch(mesh: &RenderSubmesh, batch: usize) -> Self {
+        let context = MaterialContext {
+            batch_order: batch.min(u16::MAX as usize) as u16,
+            ..Default::default()
+        };
+        let steady = ModelMaterialContract::from_mesh(mesh, context);
+        let fading = if is_own_twin(mesh) {
+            steady
+        } else {
+            ModelMaterialContract::from_mesh(mesh, MaterialContext { fade_variant: true, ..context })
+        };
+        Self { steady, fading }
+    }
+}
+
 impl ModelMaterialContract {
     pub fn from_mesh(mesh: &RenderSubmesh, context: MaterialContext) -> Self {
         let is_wmo = mesh.wmo_batch.is_some();

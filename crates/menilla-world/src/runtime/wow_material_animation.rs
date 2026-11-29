@@ -10,7 +10,7 @@ use anyhow::{ensure, Result};
 use benilla_formats::RenderSubmesh;
 use menilla_assets::{
     material_animation::{HostFrame, MaterialAnimation, ModelAnimationKind},
-    model_material::{AlphaLane, MaterialContext, ModelMaterialContract},
+    model_material::{AlphaLane, ModelFadeMaterials, ModelMaterialContract},
     surface_material::WowSurfaceMaterial,
 };
 use myth::assets::{AssetServer, AssetStorage, MaterialHandle};
@@ -962,21 +962,11 @@ pub struct BatchDescriptor {
 
 impl BatchDescriptor {
     fn new(batch: usize, source: &RenderSubmesh, animation: MaterialAnimation) -> Self {
-        let context = MaterialContext {
-            batch_order: batch.min(u16::MAX as usize) as u16,
-            ..Default::default()
-        };
-        let steady = ModelMaterialContract::from_mesh(source, context);
+        let ModelFadeMaterials { steady, fading } = ModelFadeMaterials::for_batch(source, batch);
         Self {
             batch,
             steady,
-            fading: if menilla_assets::model_material::is_own_twin(source) { steady } else { ModelMaterialContract::from_mesh(
-                source,
-                MaterialContext {
-                    fade_variant: true,
-                    ..context
-                },
-            ) },
+            fading,
             animation,
         }
     }

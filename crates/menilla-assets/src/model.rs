@@ -22,6 +22,7 @@ use std::{
 
 use crate::{
     material_animation::{HostFrame, MaterialAnimation},
+    model_material::ModelFadeMaterials,
     source_light_gpu::SourceLightBindings,
     surface_material::WowSurfaceMaterial,
 };
@@ -247,6 +248,19 @@ pub fn load_character_model(
     )
 }
 
+/// Immutable source mesh and its ordinary world material choices, shared by all instances.
+pub struct PublishedModelBatch {
+    pub mesh: Arc<RenderSubmesh>,
+    pub materials: ModelFadeMaterials,
+}
+
+impl PublishedModelBatch {
+    pub fn new(mesh: Arc<RenderSubmesh>, index: usize) -> Self {
+        let materials = ModelFadeMaterials::for_batch(&mesh, index);
+        Self { mesh, materials }
+    }
+}
+
 /// Retain a publication until its final scene instance has been removed.
 #[derive(Clone)]
 pub struct PublishedModel {
@@ -270,8 +284,8 @@ pub struct PublishedModel {
     pub ribbon_emitters: Arc<[benilla_formats::RibbonEmitterDef]>,
     /// Independent worn-model FX owners retain their own source model/attachment records.
     pub equipment_attachments: Arc<[serde_json::Value]>,
-    pub(super) materials: Vec<(MaterialHandle, Arc<RenderSubmesh>)>,
-    source_batches: Vec<Arc<RenderSubmesh>>,
+    pub(super) materials: Vec<(MaterialHandle, Arc<PublishedModelBatch>)>,
+    source_batches: Arc<[Arc<PublishedModelBatch>]>,
     source_prefab: Arc<Prefab>,
     source_prefab_nodes: Arc<[(usize, usize)]>,
     form_admission: Option<Arc<[crate::static_gx::FormAdmission]>>,
@@ -389,13 +403,16 @@ impl PublishedModel {
         }
     }
     pub fn source_batches(&self) -> impl Iterator<Item = &RenderSubmesh> {
-        self.source_batches.iter().map(AsRef::as_ref)
+        self.source_batches.iter().map(|batch| batch.mesh.as_ref())
     }
     pub fn source_batch_shared(&self, index: usize) -> Option<Arc<RenderSubmesh>> {
-        self.source_batches.get(index).cloned()
+        self.source_batches.get(index).map(|batch| batch.mesh.clone())
     }
     pub fn source_batch(&self, index: usize) -> Option<&RenderSubmesh> {
-        self.source_batches.get(index).map(AsRef::as_ref)
+        self.source_batches.get(index).map(|batch| batch.mesh.as_ref())
+    }
+    pub fn published_batch(&self, index: usize) -> Option<Arc<PublishedModelBatch>> {
+        self.source_batches.get(index).cloned()
     }
     /// Immutable ordinary-source exclusions; instance policy remains separate.
     /// Unknown/partial facts and out-of-range original batch indices return None.
@@ -420,9 +437,9 @@ impl PublishedModel {
     pub fn material_clocks(&self) -> Vec<MaterialAnimation> {
         self.materials
             .iter()
-            .map(|(_, mesh)| {
+            .map(|(_, batch)| {
                 MaterialAnimation::for_model(
-                    mesh,
+                    &batch.mesh,
                     0.,
                     crate::material_animation::ModelAnimationKind::PlacedDoodad,
                     !self.clips.is_empty(),
@@ -438,8 +455,8 @@ impl PublishedModel {
     ) -> Vec<MaterialAnimation> {
         self.materials
             .iter()
-            .map(|(_, mesh)| {
-                MaterialAnimation::for_model(mesh, 0., kind, !self.clips.is_empty(), false)
+            .map(|(_, batch)| {
+                MaterialAnimation::for_model(&batch.mesh, 0., kind, !self.clips.is_empty(), false)
             })
             .collect()
     }
@@ -451,7 +468,7 @@ impl PublishedModel {
         seconds: f64,
         playing: Option<(usize, f32)>,
     ) {
-        for ((handle, mesh), clock) in self.materials.iter().zip(clocks) {
+        for ((handle, batch), clock) in self.materials.iter().zip(clocks) {
             let sample = clock.sample(
                 seconds,
                 HostFrame {
@@ -463,7 +480,7 @@ impl PublishedModel {
             );
             if let Some(material) = assets.materials.get(*handle) {
                 if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
-                    apply_sample(surface, mesh, sample);
+                    apply_sample(surface, &batch.materials.steady, sample);
                 }
             }
         }
@@ -721,18 +738,12 @@ pub fn publish_decoded_model(
 
 pub(super) fn apply_sample(
     surface: &WowSurfaceMaterial,
-    mesh: &RenderSubmesh,
+    steady: &crate::model_material::ModelMaterialContract,
     sample: crate::material_animation::MaterialSample,
 ) {
-    let contract = crate::model_material::ModelMaterialContract::from_mesh(
-        mesh,
-        // MatAnim alpha is a tag/colour factor, not a distance/body fade.
-        // World publication selects its visibility twin separately.
-        crate::model_material::MaterialContext::default(),
-    );
     apply_sample_with_pipeline(
         surface,
-        &contract,
+        steady,
         sample,
         true,
         #[cfg(feature = "scene-profile")]
@@ -1388,11 +1399,17 @@ fn publish_source_model_with_batches(
     let mut source_prefab_nodes = Vec::new();
     let mut bounds_min = Vec3::splat(f32::INFINITY);
     let mut bounds_max = Vec3::splat(f32::NEG_INFINITY);
-    for (batch, mesh) in source_batches
+    let source_batches: Arc<[Arc<PublishedModelBatch>]> = source_batches
+        .into_iter()
+        .enumerate()
+        .map(|(index, mesh)| Arc::new(PublishedModelBatch::new(mesh, index)))
+        .collect();
+    for (batch, record) in source_batches
         .iter()
         .enumerate()
-        .filter(|(_, m)| !m.positions.is_empty() && !m.indices.is_empty())
+        .filter(|(_, record)| !record.mesh.positions.is_empty() && !record.mesh.indices.is_empty())
     {
+        let mesh = &record.mesh;
         ensure!(
             mesh.positions.len() == mesh.uvs.len()
                 && (mesh.uvs2.is_empty() || mesh.uvs2.len() == mesh.positions.len())
@@ -1480,14 +1497,7 @@ fn publish_source_model_with_batches(
         interleave_publication_attributes(&mut geometry)?;
         let geometry = assets.geometries.add(geometry);
         lease.geometry_ids.push(geometry);
-        let contract = crate::model_material::ModelMaterialContract::from_mesh(
-            mesh,
-            crate::model_material::MaterialContext {
-                batch_order: batch.min(u16::MAX as usize) as u16,
-                ..Default::default()
-            },
-        );
-        let mut surface = WowSurfaceMaterial::from_contract(&contract);
+        let mut surface = WowSurfaceMaterial::from_contract(&record.materials.steady);
         if let Some(light) = &lights {
             surface = surface.with_source_lighting(Arc::clone(light));
         }
@@ -1521,7 +1531,7 @@ fn publish_source_model_with_batches(
         }
         let material = assets.materials.add(Material::new_custom(surface));
         lease.material_ids.push(material);
-        materials.push((material, source_batches[batch].clone()));
+        materials.push((material, record.clone()));
         let mut node = PrefabNode::new();
         node.name = Some(format!("batch_{batch}_geoset_{}", mesh.geoset_id));
         node.mesh = Some(Mesh::new(geometry, material));
@@ -2002,6 +2012,7 @@ mod doodad_rig_tests {
         let mut engine = Engine::new(RendererInitConfig::default(), RendererSettings::default());
         pollster::block_on(engine.init_headless(32, 32, None)).unwrap();
         let published = publish_decoded_model(&engine.assets, &uv1_model(), None).unwrap();
+        let batch = published.published_batch(0).unwrap();
         let prefab = engine.assets.prefabs.get(published.handle).unwrap();
         let mesh = prefab.nodes[1].mesh.as_ref().unwrap().clone();
         let material = engine.assets.materials.get(mesh.material).unwrap();
@@ -2024,7 +2035,7 @@ mod doodad_rig_tests {
         let mut render = |offset: f32| {
             let mut sample = crate::material_animation::MaterialSample::default();
             sample.stage1_uv_offset = [offset, 0.];
-            apply_sample(surface, &uv1_model().meshes[0], sample);
+            apply_sample(surface, &batch.materials.steady, sample);
             for _ in 0..2 {
                 engine.update(0.);
                 engine.compose_frame().unwrap().render();

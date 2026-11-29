@@ -132,9 +132,10 @@ impl WorldRooms {
             {
                 return Ok(None);
             }
-            let Some(raw) = model.source_batch_shared(batch) else {
+            let Some(source) = model.published_batch(batch) else {
                 return Ok(None);
             };
+            let raw = source.mesh.clone();
             let Some(form) = model.source_form_admission(batch) else {
                 return Ok(None);
             };
@@ -198,7 +199,6 @@ impl WorldRooms {
                 }
                 u.sun_scale.x
             };
-            let contract = ModelMaterialContract::from_mesh(&raw, MaterialContext::default());
             if ![ShadeSelector::Lit, ShadeSelector::Matte, ShadeSelector::Shaded]
                 .iter().any(|s| s.value() == selector) {
                 return Ok(None);
@@ -229,8 +229,8 @@ impl WorldRooms {
                     wmo: None,
                     probe_slot: None,
                     selection: None,
-                    cutout: contract.alpha_lane == AlphaLane::Mask,
-                    two_sided: contract.two_sided,
+                    cutout: source.materials.steady.alpha_lane == AlphaLane::Mask,
+                    two_sided: source.materials.steady.two_sided,
                 },
                 member: Member {
                     root: NodeHandle::default(),
@@ -587,7 +587,7 @@ impl WorldRooms {
                         &cell.assets,
                         part.node,
                         part.material,
-                        &part.source,
+                        &part.source.materials,
                         part.constant.as_mut(),
                         gate,
                         #[cfg(feature = "scene-profile")]

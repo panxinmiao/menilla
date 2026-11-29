@@ -122,7 +122,7 @@ impl WorldRooms {
             } else {
                 return None;
             };
-            let source = &part.source;
+            let source = &part.source.mesh;
             let form = model.source_form_admission(part.batch)?;
             let settings = private.settings();
             if !form.admits(source, shade, false)
@@ -179,8 +179,8 @@ fn static_wmo_doodad_bounds(
     for part in &binding.parts {
         let mesh = scene.mesh(part.node)?;
         if part.constant.is_none()
-            || part.source.billboard.is_some()
-            || part.source.welded_billboard
+            || part.source.mesh.billboard.is_some()
+            || part.source.mesh.welded_billboard
             || mesh.geometry != part.geometry
             || mesh.material != part.material
             || mesh.morph_generation() != 0
@@ -228,7 +228,7 @@ pub(super) fn outdoor_gx_source(
     absolute: Affine3A,
     shade: ShadeSelector,
 ) -> Option<RetainedDrawPart> {
-    let source = &part.source;
+    let source = &part.source.mesh;
     let shade = match shade {
         ShadeSelector::Matte => Shade::Matte,
         ShadeSelector::Shaded => Shade::Shaded,
@@ -302,10 +302,10 @@ fn outdoor_gx_geometry(part: &OutdoorPart, assets: &AssetServer) -> bool {
         && geometry.topology == myth::wgpu::PrimitiveTopology::TriangleList
         && geometry.morph_target_count() == 0
         && geometry.draw_range.start == 0
-        && geometry.draw_range.end as usize >= part.source.indices.len()
+        && geometry.draw_range.end as usize >= part.source.mesh.indices.len()
         && geometry
             .index_attribute()
-            .is_some_and(|indices| indices.count as usize == part.source.indices.len())
+            .is_some_and(|indices| indices.count as usize == part.source.mesh.indices.len())
         && part.geometry_bound.is_some_and(|bound| {
             bound.min == geometry.bounding_box.min && bound.max == geometry.bounding_box.max
         })
@@ -336,7 +336,7 @@ pub(super) fn outdoor_gx_drawn(
         return false;
     }
     if let Some(handle) = saved.item.texture {
-        let expected_mode = if part.source.wrap_x {
+        let expected_mode = if part.source.mesh.wrap_x {
             myth::wgpu::AddressMode::Repeat
         } else {
             myth::wgpu::AddressMode::ClampToEdge
@@ -401,14 +401,10 @@ pub(super) fn outdoor_gx_drawn(
     {
         return false;
     }
-    let contract = ModelMaterialContract::from_mesh(
-        &part.source,
-        MaterialContext {
-            shade,
-            ..Default::default()
-        },
-    );
+    let contract = &part.source.materials.steady;
     let source = &contract.uniforms;
+    let mut sun_scale = Vec4::from_array(source.sun_scale);
+    sun_scale.x = shade.value();
     let u = surface.uniforms();
     let matched = u.source_enabled == 1
         && u.source_anchor == Vec4::ZERO
@@ -418,7 +414,7 @@ pub(super) fn outdoor_gx_drawn(
         && u.highlight == Vec4::ZERO
         && u.tint == Vec4::from_array(source.tint)
         && u.model_flags == Vec4::from_array(source.model_flags)
-        && u.sun_scale == Vec4::from_array(source.sun_scale)
+        && u.sun_scale == sun_scale
         && u.sidn == Vec4::from_array(source.sidn)
         && u.clutter_fade == Vec4::from_array(source.clutter_fade)
         && u.modes

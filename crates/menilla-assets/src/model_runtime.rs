@@ -22,8 +22,7 @@ use crate::{
         playing_sequence, HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind,
         PlayingClip,
     },
-    model::{apply_sample_with_pipeline, PublishedModel},
-    model_material::ModelMaterialContract,
+    model::{apply_sample_with_pipeline, PublishedModel, PublishedModelBatch},
     surface_material::WowSurfaceMaterial,
 };
 
@@ -126,7 +125,7 @@ impl PublishedModel {
                 continue;
             };
             let source = self
-                .source_batch_shared(index)
+                .published_batch(index)
                 .context("redress source batch missing")?;
             let original = assets
                 .materials
@@ -140,7 +139,7 @@ impl PublishedModel {
             let (animation, original_visible) = clocks.get(&node).cloned().unwrap_or_else(|| {
                 (
                     MaterialAnimation::for_model(
-                        &source,
+                        &source.mesh,
                         attached as f32,
                         ModelAnimationKind::Unit,
                         true,
@@ -150,14 +149,13 @@ impl PublishedModel {
                 )
             });
             scene.mesh_mut(node).unwrap().material = own;
-            let steady_contract = ModelMaterialContract::from_mesh(&source, Default::default());
-            host.materials.push((own, source));
+            host.materials.push((own, source.clone()));
             batches.push(BoundMaterial {
                 node,
                 own,
                 animation,
                 original_visible,
-                steady_contract,
+                source,
             });
         }
         let runtime = scene
@@ -182,7 +180,7 @@ impl PublishedModel {
     pub fn has_material_animation(&self) -> bool {
         self.materials.iter().any(|(_, source)| {
             MaterialAnimation::for_model(
-                source,
+                &source.mesh,
                 0.,
                 ModelAnimationKind::PlacedDoodad,
                 !self.clips.is_empty(),
@@ -374,7 +372,7 @@ impl PublishedModel {
             let Some(mesh) = scene.mesh(node) else {
                 continue;
             };
-            let Some(source_mesh) = source.get(&mesh.material) else {
+            let Some(&source_batch) = source.get(&mesh.material) else {
                 continue;
             };
             let original = assets
@@ -389,7 +387,7 @@ impl PublishedModel {
                 |lights| surface.clone().with_source_lighting(lights.clone()),
             );
             let own = assets.materials.add(Material::new_custom(surface));
-            host.materials.push((own, (*source_mesh).clone()));
+            host.materials.push((own, source_batch.clone()));
             let original_visible = scene
                 .node(node)
                 .context("material node disappeared")?
@@ -402,9 +400,9 @@ impl PublishedModel {
                 node,
                 own,
                 original_visible,
-                steady_contract: ModelMaterialContract::from_mesh(source_mesh, Default::default()),
+                source: source_batch.clone(),
                 animation: MaterialAnimation::for_model(
-                    source_mesh,
+                    &source_batch.mesh,
                     attached as f32,
                     kind,
                     !self.clips.is_empty(),
@@ -430,7 +428,7 @@ impl PublishedModel {
                     if let Some(surface) = material.as_custom::<WowSurfaceMaterial>() {
                         apply_sample_with_pipeline(
                             surface,
-                            &batch.steady_contract,
+                            &batch.source.materials.steady,
                             batch.animation.current(),
                             false,
                             #[cfg(feature = "scene-profile")]
@@ -469,8 +467,7 @@ struct BoundMaterial {
     own: MaterialHandle,
     original_visible: bool,
     animation: MaterialAnimation,
-    // Rebuilt with the immutable source at attach/redress; no live GPU state.
-    steady_contract: ModelMaterialContract,
+    source: Arc<PublishedModelBatch>,
 }
 struct InstanceMaterials {
     host: PublishedModel,
@@ -881,7 +878,7 @@ impl SceneLogic for InstanceMaterials {
             #[cfg(feature = "scene-profile")]
             let phase = profile.as_ref().map(|_| web_time::Instant::now());
             let own = batch.own;
-            let contract = &batch.steady_contract;
+            let contract = &batch.source.materials.steady;
             let admitted = admission
                 .as_ref()
                 .is_none_or(|states| states.get(&batch.node).copied().unwrap_or(true))

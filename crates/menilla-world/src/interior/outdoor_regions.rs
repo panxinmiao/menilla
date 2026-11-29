@@ -2,7 +2,7 @@
 //! exterior visibility and camera-distance work before visiting placements.
 use super::{
     doodad_fade, doodad_fade_band, publish_part, Aabb, Affine3A, AssetServer, ConstantPart,
-    ExteriorGate, MaterialHandle, NodeHandle, PartGate, RenderSubmesh, Scene, ShadeSelector, Vec2,
+    ExteriorGate, MaterialHandle, NodeHandle, PartGate, PublishedModelBatch, Scene, ShadeSelector, Vec2,
     Vec3,
 };
 use menilla_assets::{
@@ -27,7 +27,7 @@ pub(super) struct OutdoorPart {
     pub(super) material: MaterialHandle,
     pub(super) gx_material: super::rigid_placement::OutdoorGxMaterialStamp,
     pub(super) texture: Option<TextureHandle>,
-    pub(super) source: Arc<RenderSubmesh>,
+    pub(super) source: Arc<PublishedModelBatch>,
     pub(super) constant: ConstantPart,
 }
 
@@ -93,7 +93,7 @@ impl Placement {
                     assets,
                     part.node,
                     part.material,
-                    &part.source,
+                    &part.source.materials,
                     Some(&mut part.constant),
                     gate,
                     #[cfg(feature = "scene-profile")]
@@ -522,7 +522,7 @@ impl OutdoorRegions {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ModelMaterialContract, WowSurfaceMaterial};
+    use super::super::{ModelMaterialContract, RenderSubmesh, WowSurfaceMaterial};
     use super::*;
     use menilla_assets::source_wmo_portal::Frustum;
     use myth::prelude::{Mat4, Node};
@@ -541,7 +541,7 @@ mod tests {
         OutdoorPart {
             node,
             bound: Aabb::from_min_max(center - Vec3::splat(0.1), center + Vec3::splat(0.1)),
-            source,
+            source: Arc::new(PublishedModelBatch::new(source, 0)),
             material,
             geometry,
             geometry_epoch: None,
