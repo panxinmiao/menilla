@@ -46,29 +46,52 @@ impl DriverFacts {
         self.dead = input.fields.unit_is_dead();
         self.movement.stand_state = input.fields.unit_stand_state();
         self.movement.stealthed = input.fields.unit_is_stealthed();
-        let item = |slot: u8| {
+        self.wielded = Self::wielded(input, items);
+    }
+
+    pub(super) fn wielded(input: ActorInput<'_>, items: &BTreeMap<u32, VirtualItem>) -> Wielded {
+        let slots: [VirtualItem; 3] = std::array::from_fn(|slot| {
             if input.kind == EntityKind::Player {
                 input
                     .fields
-                    .player_visible_item_entry([15, 16, 17][usize::from(slot)])
+                    .player_visible_item_entry([15, 16, 17][slot])
                     .and_then(|entry| items.get(&entry))
                     .copied()
                     .unwrap_or_default()
             } else {
-                source::virtual_item(input.fields, slot)
+                source::virtual_item(input.fields, slot as u8)
             }
-        };
-        self.wielded = Wielded {
-            main: item(0).class.zip(item(0).subclass),
-            off: item(1).class.zip(item(1).subclass),
-            ranged: item(2).class.zip(item(2).subclass),
+        });
+        let [main, off, ranged] = slots;
+        Wielded {
+            main: main.class.zip(main.subclass),
+            off: off.class.zip(off.subclass),
+            ranged: ranged.class.zip(ranged.subclass),
             disarmed: input.fields.unit_flags() & 0x200000 != 0,
-            main_sheath: item(0).sheath.unwrap_or(0),
-            off_sheath: item(1).sheath.unwrap_or(0),
-            ranged_sheath: item(2).sheath.unwrap_or(0),
-            ranged_inv: item(2).inventory_type.unwrap_or(0),
-            materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
-        };
+            main_sheath: main.sheath.unwrap_or(0),
+            off_sheath: off.sheath.unwrap_or(0),
+            ranged_sheath: ranged.sheath.unwrap_or(0),
+            ranged_inv: ranged.inventory_type.unwrap_or(0),
+            materials: slots.map(|item| item.material.unwrap_or(0)),
+        }
+    }
+
+    pub(super) fn creature_frame(self, model_scale: f32, dt: f32) -> CreatureFrame {
+        CreatureFrame {
+            entity: self.guid,
+            movement: self.movement,
+            model_scale,
+            walk_speed: self.walk_speed,
+            dead: self.dead,
+            engaged: self.engaged,
+            looting: self.looting,
+            wielded: self.wielded,
+            cast_hold: self.cast_hold,
+            melee_tick: None,
+            melee_request: false,
+            cast_request: None,
+            dt,
+        }
     }
 }
 pub(super) struct RetiredActor {
@@ -762,21 +785,7 @@ impl WorldView {
             driver.set_source_time(self.seconds as f32);
             let update = driver.sync(
                 scene,
-                CreatureFrame {
-                    entity: facts.guid,
-                    movement: facts.movement,
-                    model_scale: actor.scale.sample(),
-                    walk_speed: facts.walk_speed,
-                    dead: facts.dead,
-                    engaged: facts.engaged,
-                    looting: facts.looting,
-                    wielded: facts.wielded,
-                    cast_hold: facts.cast_hold,
-                    melee_tick: None,
-                    melee_request: false,
-                    cast_request: None,
-                    dt,
-                },
+                facts.creature_frame(actor.scale.sample(), dt),
                 &mut self.client_actors.rng,
             )?;
             pose.source_frame(&update, dt, self.seconds, !facts.dead, false, None);

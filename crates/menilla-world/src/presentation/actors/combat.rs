@@ -1,12 +1,10 @@
 //! Actual packet/kit animation requests over the existing source actor driver.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::*;
-use crate::{
-    runtime::{actor_pose::CastAnimationEvent, source_creature_animation::CreatureFrame},
-    WorldView,
-};
+use super::lifecycle::DriverFacts;
+use crate::{runtime::actor_pose::CastAnimationEvent, WorldView};
 use anyhow::{ensure, Context, Result};
-use menilla_assets::source_creature_animation::{Request, Wielded};
+use menilla_assets::source_creature_animation::Request;
 
 #[derive(Clone, Debug, Default)]
 pub struct ActorCombatFrame {
@@ -123,36 +121,14 @@ impl WorldView {
             driver.queue_request(request);
         }
         driver.set_aura_state(combat.aura_pin, combat.aura_rate, combat.aura_recompute);
-        let item = |slot: u8| {
-            if input.kind == EntityKind::Player {
-                input
-                    .fields
-                    .player_visible_item_entry([15, 16, 17][usize::from(slot)])
-                    .and_then(|entry| items.get(&entry))
-                    .copied()
-                    .unwrap_or_default()
-            } else {
-                super::source::virtual_item(input.fields, slot)
-            }
-        };
-        let facts = super::lifecycle::DriverFacts {
+        let facts = DriverFacts {
             guid: input.guid,
             movement: frame.movement,
             walk_speed: frame.walk_speed,
             dead: input.fields.unit_is_dead(),
             engaged: combat.engaged,
             looting: combat.looting,
-            wielded: Wielded {
-                main: item(0).class.zip(item(0).subclass),
-                off: item(1).class.zip(item(1).subclass),
-                ranged: item(2).class.zip(item(2).subclass),
-                disarmed: input.fields.unit_flags() & 0x200000 != 0,
-                main_sheath: item(0).sheath.unwrap_or(0),
-                off_sheath: item(1).sheath.unwrap_or(0),
-                ranged_sheath: item(2).sheath.unwrap_or(0),
-                ranged_inv: item(2).inventory_type.unwrap_or(0),
-                materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
-            },
+            wielded: DriverFacts::wielded(input, items),
             cast_hold: combat.cast_hold,
         };
         actor.last_frame = Some(facts);
@@ -172,38 +148,14 @@ impl WorldView {
         }
         let update = driver.sync(
             scene,
-            CreatureFrame {
-                entity: input.guid,
-                movement: frame.movement,
-                model_scale: actor.scale.sample(),
-                walk_speed: frame.walk_speed,
-                dead: input.fields.unit_is_dead(),
-                engaged: combat.engaged,
-                looting: combat.looting,
-                wielded: Wielded {
-                    main: item(0).class.zip(item(0).subclass),
-                    off: item(1).class.zip(item(1).subclass),
-                    ranged: item(2).class.zip(item(2).subclass),
-                    disarmed: input.fields.unit_flags() & 0x200000 != 0,
-                    main_sheath: item(0).sheath.unwrap_or(0),
-                    off_sheath: item(1).sheath.unwrap_or(0),
-                    ranged_sheath: item(2).sheath.unwrap_or(0),
-                    ranged_inv: item(2).inventory_type.unwrap_or(0),
-                    materials: std::array::from_fn(|i| item(i as u8).material.unwrap_or(0)),
-                },
-                cast_hold: combat.cast_hold,
-                melee_tick: None,
-                melee_request: false,
-                cast_request: None,
-                dt: frame.dt,
-            },
+            facts.creature_frame(actor.scale.sample(), frame.dt),
             &mut self.client_actors.rng,
         )?;
         pose.source_frame(
             &update,
             frame.dt,
             self.seconds,
-            !input.fields.unit_is_dead(),
+            !facts.dead,
             requested,
             combat.swing_id,
         );
