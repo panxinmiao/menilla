@@ -257,8 +257,10 @@ impl RenderableMaterialTrait for SourceLiquidMaterial {
 
 pub struct LiquidSurface {
     pub node: NodeHandle,
+    /// Shared by surfaces with the same authored draw state and room fog owner.
     pub material: MaterialHandle,
     pub room: Option<(PlacementId, u16)>,
+    material_index: usize,
     /// Absolute source-render SRT; the scene node subtracts the map origin.
     world_from_local: Affine3A,
     bound: Aabb,
@@ -266,6 +268,7 @@ pub struct LiquidSurface {
 pub struct PublishedLiquidWorld {
     pub root: NodeHandle,
     pub surfaces: Vec<LiquidSurface>,
+    material_states: Vec<(bool, bool)>,
     pub skipped_frame_sets: usize,
     clock: Arc<LiquidClock>,
     lease: LiquidLease,
@@ -281,6 +284,7 @@ pub struct PreparedLiquidWorld {
 }
 struct PreparedLiquidSurface {
     mesh: Mesh,
+    material_index: usize,
     room: Option<(PlacementId, u16)>,
     world_from_local: Affine3A,
     bound: Aabb,
@@ -304,10 +308,12 @@ impl PreparedLiquidWorld {
                 .set_shadows(false, false);
             surfaces.push(LiquidSurface {
                 node, material, room: surface.room,
+                material_index: surface.material_index,
                 world_from_local: surface.world_from_local, bound: surface.bound,
             });
         }
-        PublishedLiquidWorld { root, surfaces, clock: self.clock,
+        let material_states = vec![(false, false); self.lease.material_ids.len()];
+        PublishedLiquidWorld { root, surfaces, material_states, clock: self.clock,
             skipped_frame_sets: self.skipped_frame_sets, lease: self.lease }
     }
 }
@@ -372,6 +378,7 @@ impl PublishedLiquidWorld {
             return;
         };
         self.clock.publish(time_seconds);
+        self.material_states.fill((false, false));
         for surface in &self.surfaces {
             let groups = surface.room.map(|(_, group)| [group]);
             let group = surface
@@ -389,9 +396,18 @@ impl PublishedLiquidWorld {
             });
             let visible = verdict.is_some_and(|v| v.visible());
             scene.edit_node(surface.node).set_visible(visible);
-            if let Some(material) = materials.get(surface.material) {
+            // Geometry admission is per surface. A shader shared by several
+            // admitted pieces uses the one room's fog and stays active while
+            // any piece draws, including when only one fits a portal window.
+            let (fog, enabled) = &mut self.material_states[surface.material_index];
+            *fog = verdict.and_then(|v| v.interior_fog).unwrap_or(false);
+            *enabled |= visible;
+        }
+        for (&handle, &(fog, enabled)) in self.lease.material_ids.iter().zip(&self.material_states)
+        {
+            if let Some(material) = materials.get(handle) {
                 if let Some(material) = material.as_custom::<SourceLiquidMaterial>() {
-                    material.apply_room(verdict.and_then(|v| v.interior_fog).unwrap_or(false), visible);
+                    material.apply_room(fog, enabled);
                 }
             }
         }
@@ -402,8 +418,8 @@ impl PublishedLiquidWorld {
     }
 }
 
-/// Publish original MCLQ and resolved MLIQ wet surfaces. Each surface has a small
-/// per-room uniform. All surfaces in the publication share the source animation clock.
+/// Publish original MCLQ and resolved MLIQ wet surfaces. Materials share the
+/// world clock and the draw state of one liquid kind, path, scroll and room.
 /// This is rendering only: the prepared environment remains the swim/query authority.
 pub fn publish_world(
     assets: &AssetServer,
@@ -562,6 +578,7 @@ fn prepare_world_impl(
     let mut out = PreparedLiquidWorld {
         surfaces: vec![], skipped_frame_sets: 0, origin, lease, clock: Arc::default(),
     };
+    let mut material_classes = HashMap::new();
     let mut add = |lq: &LiquidMesh,
                    transform: Affine3A,
                    room: Option<(PlacementId, u16)>,
@@ -575,18 +592,25 @@ fn prepare_world_impl(
             return;
         };
         let scroll = path != 0 && matches!(lq.sound_nibble, 6 | 7);
-        let mat = assets
-            .materials
-            .add(Material::new_custom(SourceLiquidMaterial::for_world(
-                texture,
-                count,
-                lq.kind,
-                path,
-                scroll,
-                lights.clone(),
-                Arc::clone(&out.clock),
-            )));
-        out.lease.material_ids.push(mat);
+        let material_index = *material_classes
+            .entry((lq.kind, path, scroll, room))
+            .or_insert_with(|| {
+                let material = SourceLiquidMaterial::for_world(
+                    texture,
+                    count,
+                    lq.kind,
+                    path,
+                    scroll,
+                    Arc::clone(&lights),
+                    Arc::clone(&out.clock),
+                );
+                let index = out.lease.material_ids.len();
+                out.lease
+                    .material_ids
+                    .push(assets.materials.add(Material::new_custom(material)));
+                index
+            });
+        let mat = out.lease.material_ids[material_index];
         let positions: Vec<_> = lq.positions.iter().map(|p| [-p[1], p[2], -p[0]]).collect();
         let mut min = Vec3::splat(f32::INFINITY);
         let mut max = Vec3::splat(f32::NEG_INFINITY);
@@ -622,7 +646,9 @@ fn prepare_world_impl(
         let geometry = assets.geometries.add(geometry);
         out.lease.geometry_ids.push(geometry);
         out.surfaces.push(PreparedLiquidSurface {
-            mesh: Mesh::new(geometry, mat), room,
+            mesh: Mesh::new(geometry, mat),
+            room,
+            material_index,
             world_from_local: transform,
             bound: Aabb::from_min_max(min, max),
         });
@@ -742,6 +768,65 @@ mod prepared_publication_tests {
         assert!(assets.textures.get(texture).is_none());
         assert!(assets.images.get(image).is_none());
         assert!(assets.geometries.get(other).is_some(), "unrelated resources must survive");
+    }
+
+    #[test]
+    fn shared_outdoor_water_keeps_independent_window_visibility() {
+        use crate::source_liquid::EyeLiquid;
+        use crate::source_wmo_portal::ExteriorWindows;
+
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let mut source = source();
+        let mut distant = source.adt_liquids[0].clone();
+        for p in &mut distant.mesh.positions {
+            p[1] -= 100.;
+        }
+        source.adt_liquids.push(distant);
+        let mut world = publish_world(
+            &assets,
+            &mut scene,
+            &source,
+            &frames(),
+            Vec3::ZERO,
+            SourceLightPublisher::new().bindings(),
+        )
+        .unwrap();
+        let near = world.surfaces[0].node;
+        let far = world.surfaces[1].node;
+        let handle = world.surfaces[0].material;
+        assert_eq!(world.surfaces[1].material, handle);
+        let material = assets.materials.get(handle).unwrap();
+        let liquid = material.as_custom::<SourceLiquidMaterial>().unwrap();
+        let mut camera = CameraVerdict {
+            claim: None,
+            fog: None,
+            liquid: EyeLiquid {
+                submersion: benilla_formats::Submersion::Dry,
+                depth: 0.,
+                eye_z: 0.,
+                probe_z: 0.,
+            },
+            windows: ExteriorWindows::Windows(vec![[-1., -1., 1., 1.]]),
+            placements: vec![],
+            terrain_z: None,
+        };
+        let clip = Mat4::perspective_infinite_reverse_rh(1., 1., 0.1)
+            * Mat4::look_at_rh(Vec3::new(-0.5, 2., 1.5), Vec3::new(-0.5, 0., -0.5), Vec3::Y);
+        world.sync(&mut scene, 1., Some((&camera, clip)));
+        assert!(scene.node(near).unwrap().visible);
+        assert!(!scene.node(far).unwrap().visible);
+        assert_eq!(liquid.runtime().z, 1.);
+        camera.windows = ExteriorWindows::Windows(vec![]);
+        world.sync(&mut scene, 2., Some((&camera, clip)));
+        assert!(!scene.node(near).unwrap().visible);
+        assert_eq!(liquid.runtime().z, 0.);
+        camera.windows = ExteriorWindows::Unrestricted;
+        world.sync(&mut scene, 3., Some((&camera, clip)));
+        assert!(scene.node(near).unwrap().visible && scene.node(far).unwrap().visible);
+        assert_eq!(liquid.runtime(), Vec4::new(3., 0., 1., 0.));
+        world.despawn(&mut scene);
+        assert!(assets.materials.get(handle).is_none());
     }
 
     #[test]
