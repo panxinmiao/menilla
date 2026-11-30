@@ -842,20 +842,10 @@ impl LiveMaterials {
     fn playing(&self, scene: &Scene) -> Option<(usize, f32)> {
         self.pose.as_ref().and_then(|read| read()).or_else(|| {
             let mixer = scene.animation_mixers.get(self.root)?;
-            menilla_assets::material_animation::playing_sequence(
-                mixer
-                    .actions()
-                    .filter(|(_, action)| action.enabled)
-                    .filter_map(|(_, action)| {
-                        Some(menilla_assets::material_animation::PlayingClip {
-                            sequence: *self.sequences.get(&action.clip().name)?,
-                            elapsed: action.time,
-                            weight: action.weight,
-                            is_overlay: false,
-                        })
-                    }),
-                self.idle,
-            )
+            menilla_assets::material_animation::playing_model_sequence(mixer, |action| {
+                self.sequences.get(&action.clip().name).copied()
+            })
+            .or_else(|| self.idle.map(|seq| (seq, 0.)))
         })
     }
 }

@@ -742,19 +742,21 @@ impl SceneLogic for OwnerEffects {
                     .map(Mat4::from)
                     .map_or(fallback, |m| m * basis * joint.inverse_pivot);
             }
-            host.playing = scene.animation_mixers
+            host.playing = scene
+                .animation_mixers
                 .get(self.root)
                 .and_then(|m| {
-                    m.actions()
-                        .filter(|(_, a)| a.enabled && a.weight > 0.)
-                        .max_by(|(_, a), (_, b)| a.weight.total_cmp(&b.weight))
-                        .and_then(|(_, action)| {
+                    menilla_assets::material_animation::playing_model_sequence(m, |action| {
+                        if action.weight > 0. {
                             host.model
                                 .clips
                                 .iter()
-                                .find(|c| c.name == action.clip().name)
-                                .map(|clip| (clip.sequence, action.time))
-                        })
+                                .find(|clip| clip.name == action.clip().name)
+                                .map(|clip| clip.sequence)
+                        } else {
+                            None
+                        }
+                    })
                 });
         }
         // Zero source time still re-seats live transforms/billboards without advancing pools/events.

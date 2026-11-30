@@ -5,7 +5,7 @@ use anyhow::{Context, Result};
 use benilla_formats::{Chain, CollisionMesh, WmoDoodad};
 use menilla_assets::{
     environment_data::{PlacementId, SourceTransform, WmoPlacement},
-    material_animation::ModelAnimationKind,
+    material_animation::{carrier_blend_action_name, ModelAnimationKind},
     source_creature_animation::AnimRng,
     source_prop_light::PropLight,
     source_world_lights::{PreparedWmoLighting, StaticM2LightInput},
@@ -474,7 +474,7 @@ impl WorldView {
                 };
                 let copy = AnimationAction::new(action.clip().clone());
                 let twin =
-                    mixer.add_action_named(format!("carrier-blend-{}", source.seq_index), copy);
+                    mixer.add_action_named(carrier_blend_action_name(source.seq_index), copy);
                 clips.push(Clip {
                     id: source.anim_id,
                     base,

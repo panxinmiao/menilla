@@ -19,8 +19,7 @@ use myth::{
 
 use crate::{
     material_animation::{
-        playing_sequence, HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind,
-        PlayingClip,
+        playing_model_sequence, HostFrame, MaterialAnimation, MaterialSample, ModelAnimationKind,
     },
     model::{apply_sample_with_pipeline, PublishedModel, PublishedModelBatch},
     surface_material::WowSurfaceMaterial,
@@ -907,29 +906,19 @@ pub fn material_animation_snapshots(scene: &Scene) -> Vec<MaterialAnimationSnaps
 }
 impl InstanceMaterials {
     fn host_frame(&self, scene: &Scene, seconds: f64) -> HostFrame {
-        let playing = scene.animation_mixers
+        let playing = scene
+            .animation_mixers
             .get(self.root)
-            .map(|mixer| {
-                playing_sequence(
-                    mixer
-                        .actions()
-                        .filter(|(_, a)| a.enabled)
-                        .filter_map(|(_, action)| {
-                            self.host
-                                .clips
-                                .iter()
-                                .find(|c| c.name == action.clip().name)
-                                .map(|clip| PlayingClip {
-                                    sequence: clip.sequence,
-                                    elapsed: action.time,
-                                    weight: action.weight,
-                                    is_overlay: false,
-                                })
-                        }),
-                    self.host.idle_sequence,
-                )
+            .and_then(|mixer| {
+                playing_model_sequence(mixer, |action| {
+                    self.host
+                        .clips
+                        .iter()
+                        .find(|clip| clip.name == action.clip().name)
+                        .map(|clip| clip.sequence)
+                })
             })
-            .unwrap_or_else(|| self.host.idle_sequence.map(|seq| (seq, 0.)));
+            .or_else(|| self.host.idle_sequence.map(|seq| (seq, 0.)));
         HostFrame {
             playing,
             scene_seconds: Some(seconds),

@@ -44,6 +44,151 @@ pub fn playing_sequence(
         .or_else(|| idle_sequence.map(|seq| (seq, 0.0)))
 }
 
+/// Registered name for the second full-body lane on phase-animated transport props.
+pub fn carrier_blend_action_name(sequence: usize) -> String {
+    format!("carrier-blend-{sequence}")
+}
+
+/// Resolve a source sequence from the mixer's participating full-body actions.
+/// Upper-body and sheath aliases share their base clip but have separate clocks.
+pub fn playing_model_sequence(
+    mixer: &myth::animation::AnimationMixer,
+    mut identify: impl FnMut(&myth::animation::AnimationAction) -> Option<usize>,
+) -> Option<(usize, f32)> {
+    mixer
+        .playing_actions()
+        .filter_map(|(handle, action)| {
+            let primary = mixer.get_action(&action.clip().name)?;
+            let sequence = identify(action)?;
+            if !std::ptr::eq(primary, action) {
+                let blend = mixer.get_action(&carrier_blend_action_name(sequence))?;
+                if !std::ptr::eq(blend, action) {
+                    return None;
+                }
+            }
+            Some((action.weight, handle, sequence, action.time))
+        })
+        // Existing Menilla players break equal weights in registered slot order,
+        // independent of when the two base actions started or were paused.
+        .max_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+        .map(|(_, _, sequence, time)| (sequence, time))
+}
+
+#[cfg(test)]
+mod playing_model_tests {
+    use super::*;
+    use myth::animation::{AnimationAction, AnimationClip, AnimationMixer};
+
+    #[test]
+    fn host_sequence_uses_participating_full_body_actions() {
+        let mut mixer = AnimationMixer::new();
+        let register = |mixer: &mut AnimationMixer, name: &str| {
+            let clip = Arc::new(AnimationClip {
+                name: name.into(),
+                duration: 2.,
+                tracks: vec![],
+                events: vec![],
+            });
+            // SceneExt installs authored base actions disabled. Menilla's masked
+            // aliases use AnimationAction's constructor defaults.
+            let mut base = AnimationAction::new(Arc::clone(&clip));
+            base.enabled = false;
+            mixer.add_action(base);
+            clip
+        };
+        register(&mut mixer, "idle");
+        let walk = register(&mut mixer, "walk");
+        mixer.add_action_named(
+            carrier_blend_action_name(5),
+            AnimationAction::new(Arc::clone(&walk)),
+        );
+        mixer.add_action_named("upper".into(), AnimationAction::new(Arc::clone(&walk)));
+        mixer.add_action_named("sheath".into(), AnimationAction::new(walk));
+        let selected = |mixer: &AnimationMixer| {
+            playing_model_sequence(mixer, |a| match a.clip().name.as_str() {
+                "idle" => Some(0),
+                "walk" => Some(5),
+                _ => None,
+            })
+        };
+        assert_eq!(
+            selected(&mixer),
+            None,
+            "registered defaults have no active clock"
+        );
+        mixer.action("idle").unwrap().play().set_time(0.4).pause();
+        let old_pick = mixer
+            .actions()
+            .map(|(_, action)| action)
+            .filter(|action| action.enabled)
+            .max_by(|a, b| a.weight.total_cmp(&b.weight))
+            .unwrap();
+        assert!(std::ptr::eq(old_pick, mixer.get_action("sheath").unwrap()));
+        assert_eq!(
+            selected(&mixer),
+            Some((0, 0.4)),
+            "unplayed alias cannot claim weight one"
+        );
+        mixer
+            .action("upper")
+            .unwrap()
+            .play()
+            .set_weight(8.)
+            .set_time(1.2);
+        mixer.action("sheath").unwrap().play().set_weight(9.);
+        assert_eq!(
+            selected(&mixer),
+            Some((0, 0.4)),
+            "masked aliases have independent clocks"
+        );
+        mixer.stop("idle");
+        assert_eq!(selected(&mixer), None);
+        mixer.action("walk").unwrap().play().set_time(1.);
+        mixer.action("idle").unwrap().play().set_time(0.5);
+        assert_eq!(
+            selected(&mixer),
+            Some((5, 1.)),
+            "base weight tie keeps registered order"
+        );
+        mixer.action("idle").unwrap().set_weight(2.);
+        assert_eq!(selected(&mixer), Some((0, 0.5)));
+        mixer
+            .action("carrier-blend-5")
+            .unwrap()
+            .play()
+            .set_time(0.8)
+            .set_weight(3.);
+        assert_eq!(
+            selected(&mixer),
+            Some((5, 0.8)),
+            "transport full-body blend owns its clock"
+        );
+        mixer
+            .action("carrier-blend-5")
+            .unwrap()
+            .set_weight(2.)
+            .pause();
+        assert_eq!(
+            selected(&mixer),
+            Some((5, 0.8)),
+            "same weight still follows slot order"
+        );
+        mixer.stop("carrier-blend-5");
+        assert_eq!(selected(&mixer), Some((0, 0.5)));
+        mixer
+            .action("idle")
+            .unwrap()
+            .set_loop_mode(myth::animation::LoopMode::Once)
+            .set_time(2.);
+        assert!(mixer.get_action("idle").unwrap().is_finished());
+        assert_eq!(
+            selected(&mixer),
+            Some((0, 2.)),
+            "a held endpoint remains selected"
+        );
+    }
+}
+
 /// Resolve these values from the animation/scene host each frame. A missing
 /// player is `playing: None`; it is not equivalent to a non-hosted instance.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
