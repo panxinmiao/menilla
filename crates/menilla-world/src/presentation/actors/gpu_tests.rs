@@ -92,6 +92,16 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
             .unwrap();
             view.observe_client_actor(engine, input, change).unwrap()
         };
+    let commit = |view: &mut crate::WorldView, objects: &mut ObjectWorld| {
+        let mut count = 0;
+        for (owner, row) in view.drain_client_actor_displays() {
+            assert_eq!((owner.guid, owner.allocation), (guid, objects.object(guid).unwrap().allocation));
+            objects.commit_source_display(owner.guid, owner.allocation, row);
+            assert!(matches!(objects.object(guid).unwrap().body, ObjectBody::World { display_id, .. } if display_id == row));
+            count += 1;
+        }
+        count
+    };
     let animate = |view: &mut crate::WorldView, engine: &mut Engine, objects: &ObjectWorld, dt| {
         let record = objects.object(guid).unwrap();
         let ObjectBody::World {
@@ -149,6 +159,16 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         panic!("initial model")
     };
     assert!(view.client_actor_model(guid).unwrap().drawable_batches > 0);
+    assert_eq!(commit(&mut view, &mut objects), 1, "initial owner and row coalesce");
+    assert_eq!(commit(&mut view, &mut objects), 0, "an idle visual commit has no rows");
+    let mut repeated = create.clone();
+    if let SessionEvent::ObjectCreate { display_id, .. } = &mut repeated { *display_id = None; }
+    assert!(objects.apply(&repeated).unwrap().is_empty());
+    view.observe_client_actor_created_display(guid, None);
+    objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    assert!(matches!(objects.object(guid).unwrap().body, ObjectBody::World { display_id: None, .. }));
+    assert_eq!(commit(&mut view, &mut objects), 1);
+    assert!(matches!(objects.object(guid).unwrap().body, ObjectBody::World { display_id: Some(_), .. }));
     let first_entity = view.client_actor_entity(guid).unwrap();
     assert_ne!(
         first_entity, first,
@@ -227,6 +247,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         Some(first),
         "actual appearance redress retains the body clock owner"
     );
+    assert_eq!(commit(&mut view, &mut objects), 0, "equipment redress retains the display row");
     assert_eq!(pose_age(&view), 0.25);
     view.set_client_clock(app_clock + 0.5).unwrap();
     animate(&mut view, &mut engine, &objects, 0.25);
@@ -306,6 +327,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         .client_actor_root(guid)
         .expect("slot 3 restores the removed visual");
     assert_ne!(returned, first);
+    assert_eq!(commit(&mut view, &mut objects), 1, "Kept binds a new visual entity");
     let returned_entity = view.client_actor_entity(guid).unwrap();
     assert_ne!(
         returned_entity, first_entity,
@@ -401,7 +423,9 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         )
         .unwrap();
     };
+    assert_eq!(commit(&mut view, &mut objects), 0, "the unresolved display rebuild stays deferred");
     flush(&mut view, &mut engine, &objects);
+    assert_eq!(commit(&mut view, &mut objects), 1, "the committed row survives pending equipment");
     assert!(
         view.client_actor_root(guid).is_none(),
         "unanswered item query cannot keep old morph body"
@@ -427,6 +451,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     let rebuilt = view
         .client_actor_root(guid)
         .expect("new display built after settled item refusal");
+    assert_eq!(commit(&mut view, &mut objects), 0, "late attachment does not recommit the row");
     assert_ne!(rebuilt, returned);
     assert_eq!(
         pose_age(&view),
@@ -512,11 +537,6 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         .unwrap()
         .node(live)
         .is_some());
-    let commit = |view: &crate::WorldView, objects: &mut ObjectWorld| {
-        for (owner, row) in view.client_actor_committed_displays() {
-            objects.commit_source_display(owner.guid, owner.allocation, row);
-        }
-    };
     let seed = |view: &mut crate::WorldView,
                 engine: &mut Engine,
                 objects: &ObjectWorld,
@@ -554,7 +574,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
     };
     // A display committed on a previous frame survives the canonical Kept
     // round-trip, as a new real Entity beside the original fading body.
-    commit(&view, &mut objects);
+    assert_eq!(commit(&mut view, &mut objects), 1, "two record swaps in one visuals phase coalesce");
     let before_port_display = view.client_actors.actors[&guid].display;
     let before_port_records = view.client_actors.actors[&guid].records;
     let before_port_allocation = objects.object(guid).unwrap().allocation;
@@ -594,7 +614,7 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         .unwrap()
         .node(live)
         .is_some());
-    commit(&view, &mut objects);
+    assert_eq!(commit(&mut view, &mut objects), 1, "the restored row belongs to this live Kept binding");
     // HeldDisplay adopts the watcher's row in Net; NetEntity.display_id
     // changes only if the real visuals rung survives the packet's release.
     let pending_source_entity = view.client_actor_entity(guid).unwrap();
@@ -835,6 +855,17 @@ fn installed_reactivated_object_notices_republish_the_actual_model() {
         0.,
         "new body's clock begins at actual attach"
     );
+    // Destroy before the visual mirror drains, then reuse the GUID for a
+    // distinct allocation. Only the newborn row may reach the live record.
+    objects.apply(&SessionEvent::ObjectDestroyed(guid)).unwrap();
+    assert!(view.retire_client_actor(&mut engine, guid));
+    assert_eq!(commit(&mut view, &mut objects), 0);
+    objects.apply(&create).unwrap();
+    objects.apply(&SessionEvent::ObjectUpdateEnd).unwrap();
+    assert_ne!(objects.object(guid).unwrap().allocation, queued_allocation);
+    seed(&mut view, &mut engine, &objects, None);
+    assert_eq!(commit(&mut view, &mut objects), 1);
+    assert_eq!(commit(&mut view, &mut objects), 0);
     view.unload(&mut engine);
 }
 

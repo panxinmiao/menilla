@@ -97,6 +97,7 @@ impl WorldView {
                 mount: Default::default(),
             }
         };
+        let mut commit_display = false;
         if matches!(change, ActorChange::Create | ActorChange::ReactivatedEnd) {
             if !actor.publish_ready {
                 if matches!(change, ActorChange::Create) || !actor.display_seeded {
@@ -104,6 +105,7 @@ impl WorldView {
                 }
                 if !actor.display_seeded {
                     actor.display = Some(initial_records.unwrap_or(requested_display));
+                    commit_display = true;
                 }
             }
             actor.publish_ready = true;
@@ -131,6 +133,7 @@ impl WorldView {
         if actor.pending_display && !self.client_actors.defer_displays {
             if let Some(row) = actor.pending_display_row.take() {
                 actor.display = Some(row);
+                commit_display = true;
             }
             if let Some(root) = actor.root.take() {
                 if let Some(scene) = engine.scene_manager.get_scene_mut(self.scene_handle) {
@@ -148,6 +151,9 @@ impl WorldView {
             if self.client_actors.preparation.is_some() {
                 actor.pending_display = false;
             }
+        }
+        if commit_display && actor.committed_display().is_some() {
+            self.client_actors.changed_displays.insert(input.guid);
         }
         if let Some(scale) = input
             .fields
@@ -923,6 +929,7 @@ impl WorldView {
         .map(|report| report.is_some())
     }
     pub fn remove_client_actor(&mut self, engine: &mut Engine, guid: u64) -> bool {
+        self.client_actors.changed_displays.remove(&guid);
         self.client_actors.errors.remove(&guid);
         self.client_actors.guild_tabards.remove(&guid);
         let Some(actor) = self.client_actors.actors.remove(&guid) else {

@@ -3,7 +3,7 @@
 use benilla_protocol::{EntityKind, ItemInfo, ObjectFields};
 use menilla_assets::{appearance::virtual_items::VirtualItem, source_creature_animation::AnimRng};
 use myth::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod blob_shadows;
 mod collision;
@@ -153,6 +153,8 @@ pub(crate) struct ActorState {
 pub(crate) struct ClientActors {
     sound_terrain: model_events::SoundTerrain,
     pub(crate) actors: BTreeMap<u64, ActorState>,
+    /// Live actor rows to mirror at the session's visual commit boundary.
+    changed_displays: BTreeSet<u64>,
     carriers: BTreeMap<NodeHandle, carrier::Carrier>,
     entity_index: BTreeMap<NodeHandle, u64>,
     retired: BTreeMap<NodeHandle, lifecycle::RetiredActor>,
@@ -170,6 +172,7 @@ impl Default for ClientActors {
         Self {
             sound_terrain: Default::default(),
             actors: BTreeMap::new(),
+            changed_displays: BTreeSet::new(),
             carriers: BTreeMap::new(),
             entity_index: BTreeMap::new(),
             retired: BTreeMap::new(),

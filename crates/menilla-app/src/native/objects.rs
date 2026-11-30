@@ -624,6 +624,11 @@ impl WorldHost for Presentation<'_> {
         if let Some(ui) = ui.as_ref() {
             combat_trace::packet(event, &ui.host, self.world.as_ref(), self.engine);
         }
+        if let benilla_protocol::SessionEvent::ObjectCreate { guid, display_id, .. } = event {
+            if let Some(world) = self.world.as_mut() {
+                world.observe_client_actor_created_display(*guid, *display_id);
+            }
+        }
         self.transports.observe(event);
         self.zone_audio.weather(event);
         self.weather.observe(event);

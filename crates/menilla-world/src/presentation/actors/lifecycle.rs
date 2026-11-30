@@ -194,6 +194,11 @@ impl EntityIntents {
 }
 
 impl ActorState {
+    pub(super) fn committed_display(&self) -> Option<(crate::effects::client::Owner, Option<u32>)> {
+        matches!(self.kind, EntityKind::Unit | EntityKind::Player)
+            .then_some((self.owner?, self.display))
+    }
+
     pub(super) fn unpublished(
         entity: NodeHandle,
         body_seat: NodeHandle,
@@ -246,10 +251,14 @@ impl WorldView {
         owner: crate::effects::client::Owner,
     ) -> Result<NodeHandle> {
         if let Some(actor) = self.client_actors.actors.get_mut(&input.guid) {
+            let rebound = actor.owner != Some(owner);
             if actor.owner.is_some_and(|previous| previous != owner) {
                 actor.transport_rotation = None;
             }
             actor.owner = Some(owner);
+            if rebound && actor.committed_display().is_some() {
+                self.client_actors.changed_displays.insert(input.guid);
+            }
             return Ok(actor.entity);
         }
         let scene = engine
@@ -267,6 +276,9 @@ impl WorldView {
             .set_scale(source::scale(input));
         let mut actor = ActorState::unpublished(entity, body_seat, input);
         actor.owner = Some(owner);
+        if actor.committed_display().is_some() {
+            self.client_actors.changed_displays.insert(input.guid);
+        }
         self.client_actors.entity_index.insert(entity, input.guid);
         self.client_actors.actors.insert(input.guid, actor);
         Ok(entity)
@@ -283,6 +295,9 @@ impl WorldView {
             .get_mut(&guid)
             .filter(|a| !a.publish_ready && !a.display_seeded)
         {
+            if actor.display != display && actor.committed_display().is_some() {
+                self.client_actors.changed_displays.insert(guid);
+            }
             actor.display = display;
             actor.display_seeded = true;
         }
@@ -305,9 +320,27 @@ impl WorldView {
         self.client_actors
             .actors
             .values()
-            .filter(|a| matches!(a.kind, EntityKind::Unit | EntityKind::Player))
-            .filter_map(|a| a.owner.map(|o| (o, a.display)))
+            .filter_map(ActorState::committed_display)
             .collect()
+    }
+    /// A repeated wire create can replace the live NetEntity word without a
+    /// field edge or new allocation. Keep its packet-visible value until commit.
+    pub fn observe_client_actor_created_display(&mut self, guid: u64, display: Option<u32>) {
+        if self.client_actors.actors.get(&guid).and_then(ActorState::committed_display)
+            .is_some_and(|(_, current)| current != display)
+        {
+            self.client_actors.changed_displays.insert(guid);
+        }
+    }
+    /// Yields only newly bound or changed rows, in the same GUID order as
+    /// the full snapshot. Read the current allocation and final row at commit.
+    pub fn drain_client_actor_displays(
+        &mut self,
+    ) -> impl Iterator<Item = (crate::effects::client::Owner, Option<u32>)> + '_ {
+        let actors = &self.client_actors.actors;
+        std::mem::take(&mut self.client_actors.changed_displays)
+            .into_iter()
+            .filter_map(move |guid| actors.get(&guid)?.committed_display())
     }
     pub fn client_actor_live_entity(&self, guid: u64) -> Option<ActorEntity> {
         let a = self.client_actors.actors.get(&guid)?;
@@ -451,6 +484,7 @@ impl WorldView {
     /// Logical unindexing ends picking/packet addressing immediately; move the
     /// existing actor, driver and M2 into its real entity's teardown lifetime.
     pub fn retire_client_actor(&mut self, _engine: &mut Engine, guid: u64) -> bool {
+        self.client_actors.changed_displays.remove(&guid);
         self.client_actors.errors.remove(&guid);
         self.client_actors.guild_tabards.remove(&guid);
         let Some(mut actor) = self.client_actors.actors.remove(&guid) else {
