@@ -49,6 +49,8 @@ mod transition;
 #[cfg(any(test, feature = "test-support"))]
 pub use transition::{BaseSample, BaseTransitions};
 mod imported;
+#[cfg(test)]
+pub(crate) use imported::reconstruct_all_locals_for_test;
 use imported::ImportedPose;
 mod events;
 pub use events::CastAnimationEvent;
@@ -354,7 +356,7 @@ impl ActorPoseSource {
             PoseBehavior {
                 source: Arc::clone(self),
                 root,
-                imported: ImportedPose::new(joints, parents),
+                imported: ImportedPose::new(joints, parents, &self.skeleton),
                 state: Arc::clone(&state),
                 camera: Mutex::new(camera),
             },
@@ -1197,7 +1199,10 @@ impl PoseBehavior {
                 return;
             }
         };
-        if let Err(bone) = self.imported.publish(scene, &model, true, &mut state.trs_error) {
+        if let Err(bone) = self
+            .imported
+            .publish(scene, &model, None, true, &mut state.trs_error)
+        {
             state.error = Some(format!("nonfinite mixed actor bone {bone}"));
             return;
         }

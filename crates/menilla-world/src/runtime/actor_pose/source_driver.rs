@@ -12,6 +12,7 @@ struct Binding {
 pub(super) struct SourceState {
     sampler: math::PoseSampler,
     locals: Vec<math::Local>,
+    local_matrices: Vec<Mat4>,
     hand_grip: [bool; 2],
     grip_poses: [Vec<(u16, [f32; 4])>; 2],
     bindings: BTreeMap<usize, Binding>,
@@ -121,6 +122,7 @@ impl ActorPoseHandle {
                 Arc::clone(&self.source.animations),
             ),
             locals: Vec::new(),
+            local_matrices: Vec::new(),
             hand_grip: [false; 2],
             grip_poses: serde_json::from_value(model.metadata["source_sheath"]["grip"].clone())
                 .unwrap_or_default(),
@@ -343,7 +345,8 @@ impl PoseBehavior {
                     .mask
                     .as_deref()
                     .or_else(|| binding.masked.then_some(self.source.upper_mask.as_slice()));
-                source.sampler
+                source
+                    .sampler
                     .visit(binding.sequence, action.time, mask, |index, sample| {
                         locals[index].accumulate(sample, action.weight);
                         if !binding.masked {
@@ -410,8 +413,15 @@ impl PoseBehavior {
             } else {
                 None
             };
-            let models = source.sampler.compose_animated(
-                &self.source.skeleton, animated, gap, mounted, view,
+            source.local_matrices.clear();
+            source.local_matrices.reserve(animated.len());
+            let models = source.sampler.compose_animated_with_locals(
+                &self.source.skeleton,
+                animated,
+                gap,
+                mounted,
+                view,
+                |local| source.local_matrices.push(local),
             )?;
             if let Some(plain) = &plain {
                 let base_models = math::compose_with_view(&self.source.skeleton, plain, view)?;
@@ -426,7 +436,13 @@ impl PoseBehavior {
                 );
             }
             self.imported
-                .publish(scene, models, audits, &mut state.trs_error)
+                .publish(
+                    scene,
+                    models,
+                    Some(&source.local_matrices),
+                    audits,
+                    &mut state.trs_error,
+                )
                 .map_err(|bone| anyhow::anyhow!("source hero bone {bone} nonfinite"))?;
             if let Some((sequence, time, _, name)) = material {
                 state.material_sequence = Some((sequence, time));

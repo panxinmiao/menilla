@@ -76,6 +76,8 @@ fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
 
 struct Snapshot {
     pixels: Vec<u8>,
+    mirrored_pixels: Option<Vec<u8>>,
+    changed_bone_locals: usize,
     pose_ages: [f64; 2],
     fx_ages: [Vec<f32>; 2],
     material_alphas: [Vec<f32>; 2],
@@ -85,7 +87,7 @@ struct Snapshot {
     retained_nodes: [usize; 2],
 }
 
-fn run(individual: bool) -> Snapshot {
+fn run(individual: bool, pose_oracle: Option<fn(&mut Scene, NodeHandle)>) -> Snapshot {
     let data = benilla_formats::wow_data().expect("installed read-only WoW Data");
     let mut chain = benilla_formats::Chain::open(&data).unwrap();
     let display = benilla_formats::CharCreateCatalog::load(&mut chain)
@@ -201,6 +203,9 @@ fn run(individual: bool) -> Snapshot {
         };
         entities.push(view.client_actor_entity(GUIDS[index]).unwrap());
         bodies.push(body);
+        if let Some(configure) = pose_oracle {
+            configure(engine.scene_manager.active_scene_mut().unwrap(), body);
+        }
         assert!(
             view.client_actors.actors[&GUIDS[index]]
                 .decoded
@@ -294,6 +299,8 @@ fn run(individual: bool) -> Snapshot {
     }
     let mut previous = 0.;
     let mut paired_fade_alphas = Vec::new();
+    let mut previous_bones = Vec::new();
+    let mut changed_bone_locals = 0;
     for at in [0.25, 0.5, 1., 1.25, 2.25, 2.5] {
         let dt = (at - previous) as f32;
         view.set_client_clock(START + at).unwrap();
@@ -389,6 +396,24 @@ fn run(individual: bool) -> Snapshot {
             }
         }
         engine.update(dt);
+        if pose_oracle.is_some() {
+            let scene = engine.scene_manager.active_scene().unwrap();
+            // These two source instances survive the entire sample. Count exact
+            // adjacent local values on the same imported joints in both runs.
+            let bones: Vec<_> = all_nodes[2..]
+                .iter()
+                .flatten()
+                .filter(|&&n| scene.name(n).is_some_and(|s| s.starts_with("m2_bone_")))
+                .map(|&n| scene.node(n).unwrap().transform.local_affine_override())
+                .collect();
+            assert!(!bones.is_empty());
+            changed_bone_locals += previous_bones
+                .iter()
+                .zip(&bones)
+                .filter(|(old, new)| old != new)
+                .count();
+            previous_bones = bones;
+        }
         if (0.5..2.5).contains(&at) {
             paired_fade_alphas.push([
                 source_alpha(&engine, &all_nodes[0]),
@@ -498,8 +523,28 @@ fn run(individual: bool) -> Snapshot {
             scene.edit_node(node).set_visible(visible);
         }
     }
+    let mirrored_pixels = pose_oracle.map(|_| {
+        // The source clock and camera stay fixed. The signed nonuniform carrier
+        // is above the rig, equipment and FX roots in the actual GPU draw.
+        let scene = engine.scene_manager.active_scene_mut().unwrap();
+        scene.edit_node_transform(entities[3], |t| t.scale *= Vec3::new(-1., 1.15, 0.8));
+        let mirrored = render(&mut view, &mut engine);
+        let changed = mirrored
+            .chunks_exact(4)
+            .zip(pixels.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("signed nonuniform carrier changed {changed} pixels");
+        assert!(
+            changed > 4,
+            "signed actor carrier must affect the GPU image"
+        );
+        mirrored
+    });
     Snapshot {
         pixels,
+        mirrored_pixels,
+        changed_bone_locals,
         pose_ages: [
             pose_age(&view, 2, entities[2]),
             pose_age(&view, 3, entities[3]),
@@ -522,8 +567,8 @@ fn run(individual: bool) -> Snapshot {
 #[test]
 #[ignore = "requires installed read-only WoW MPQs and a headless GPU; sequential-vs-batch retirement oracle"]
 fn installed_retirement_forest_matches_individual_pose_fx_material_and_gpu_results() {
-    let individual = run(true);
-    let batch = run(false);
+    let individual = run(true, None);
+    let batch = run(false, None);
     assert_eq!(batch.retained_nodes, individual.retained_nodes);
     assert_eq!(batch.pose_ages, individual.pose_ages);
     assert_eq!(batch.pose_ages, [2.5, 2.5]);
@@ -559,4 +604,49 @@ fn installed_retirement_forest_matches_individual_pose_fx_material_and_gpu_resul
         max_error <= 2,
         "GPU parity max channel error {max_error}, changed pixels {changed}"
     );
+}
+
+#[test]
+#[ignore = "requires installed read-only WoW MPQs and a headless GPU; original human body and equipment FX"]
+fn installed_authored_bone_locals_match_reconstructed_gpu_pose() {
+    let previous = run(
+        false,
+        Some(crate::runtime::actor_pose::reconstruct_all_locals_for_test),
+    );
+    let authored = run(false, Some(|_, _| {}));
+    assert_eq!(previous.pose_ages, authored.pose_ages);
+    assert_eq!(authored.pose_ages, [2.5, 2.5]);
+    assert_eq!(previous.fx_ages, authored.fx_ages);
+    assert_eq!(previous.material_alphas, authored.material_alphas);
+    eprintln!(
+        "changed adjacent bone locals: reconstructed={}, authored={}",
+        previous.changed_bone_locals, authored.changed_bone_locals
+    );
+    assert!(authored.changed_bone_locals < previous.changed_bone_locals);
+    for (label, old, new) in [
+        ("source", &previous.pixels, &authored.pixels),
+        (
+            "mirrored",
+            previous.mirrored_pixels.as_ref().unwrap(),
+            authored.mirrored_pixels.as_ref().unwrap(),
+        ),
+    ] {
+        assert_eq!(old.len(), new.len());
+        let max = old
+            .iter()
+            .zip(new)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap();
+        let changed = old
+            .chunks_exact(4)
+            .zip(new.chunks_exact(4))
+            .filter(|(a, b)| a != b)
+            .count();
+        eprintln!("authored vs reconstructed {label} pose: {changed}/{} pixels changed, max channel delta {max}", old.len() / 4);
+        assert!(
+            max <= 2,
+            "{label} pose exceeded the installed fixture's GPU channel budget"
+        );
+    }
 }

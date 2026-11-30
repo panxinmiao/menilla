@@ -197,13 +197,28 @@ impl PoseSampler {
         mounted: bool,
         view: Option<(Affine3A, Affine3A)>,
     ) -> Result<&[Mat4]> {
+        self.compose_animated_with_locals(skeleton, locals, gap, mounted, view, |_| {})
+    }
+
+    /// Expose the post-twist source local before composing with its parent.
+    pub fn compose_animated_with_locals(
+        &mut self,
+        skeleton: &Skeleton,
+        locals: &mut [Local],
+        gap: f32,
+        mounted: bool,
+        view: Option<(Affine3A, Affine3A)>,
+        local_matrix: impl FnMut(Mat4),
+    ) -> Result<&[Mat4]> {
         if gap == 0. {
-            compose_into(skeleton, locals, view, &mut self.model)?;
+            compose_into(skeleton, locals, view, &mut self.model, local_matrix)?;
             return Ok(&self.model);
         }
-        let original = self.twist_joints.map(|joint| joint.and_then(|i| locals[i].rotation));
+        let original = self
+            .twist_joints
+            .map(|joint| joint.and_then(|i| locals[i].rotation));
         apply_joint_twist(skeleton, locals, gap, mounted, self.twist_joints);
-        let result = compose_into(skeleton, locals, view, &mut self.model);
+        let result = compose_into(skeleton, locals, view, &mut self.model, local_matrix);
         for (joint, rotation) in self.twist_joints.into_iter().zip(original) {
             if let Some(i) = joint {
                 locals[i].rotation = rotation;
@@ -298,7 +313,7 @@ pub fn compose_with_view(
     view: Option<(Affine3A, Affine3A)>,
 ) -> Result<Vec<Mat4>> {
     let mut pose = Vec::new();
-    compose_into(skeleton, locals, view, &mut pose)?;
+    compose_into(skeleton, locals, view, &mut pose, |_| {})?;
     Ok(pose)
 }
 
@@ -307,6 +322,7 @@ fn compose_into(
     locals: &[Local],
     view: Option<(Affine3A, Affine3A)>,
     pose: &mut Vec<Mat4>,
+    mut local_matrix: impl FnMut(Mat4),
 ) -> Result<()> {
     let view = view.map(|(root, camera)| {
         let to_world = Mat4::from(root) * basis();
@@ -328,12 +344,13 @@ fn compose_into(
         let parent = bone
             .parent_arm
             .map_or(parent, |arm| parent_override(arm, parent, local.bind));
-        let mut matrix = parent
-            * Mat4::from_scale_rotation_translation(
-                local.scale.map_or(Vec3::ONE, |x| x.0),
-                local.rotation.map_or(Quat::IDENTITY, |x| x.0),
-                local.bind + local.translation.map_or(Vec3::ZERO, |x| x.0),
-            );
+        let authored = Mat4::from_scale_rotation_translation(
+            local.scale.map_or(Vec3::ONE, |x| x.0),
+            local.rotation.map_or(Quat::IDENTITY, |x| x.0),
+            local.bind + local.translation.map_or(Vec3::ZERO, |x| x.0),
+        );
+        local_matrix(authored);
+        let mut matrix = parent * authored;
         if let (Some(kind), Some((to_world, from_world, ci, c, camera))) = (bone.billboard, view) {
             let (scale, rotation, position) =
                 (to_world * matrix * ci).to_scale_rotation_translation();
@@ -520,14 +537,24 @@ mod tests {
             (0., false, 0.),
         ] {
             let before = animated.clone();
-            let camera = Affine3A::from_rotation_translation(Quat::from_rotation_y(camera_yaw), Vec3::ZERO);
+            let camera =
+                Affine3A::from_rotation_translation(Quat::from_rotation_y(camera_yaw), Vec3::ZERO);
             let view = Some((Affine3A::IDENTITY, camera));
             let mut reference = before.clone();
             apply_twist_with_mount(&skeleton, &mut reference, gap, mounted);
             let expected = compose_with_view(&skeleton, &reference, view).unwrap();
+            let mut authored = Vec::new();
             let result = sampler
-                .compose_animated(&skeleton, &mut animated, gap, mounted, view)
+                .compose_animated_with_locals(
+                    &skeleton,
+                    &mut animated,
+                    gap,
+                    mounted,
+                    view,
+                    |local| authored.push(local),
+                )
                 .unwrap();
+            assert_eq!(authored[0] * authored[1], expected[1]);
             assert_eq!(result, expected);
             assert_eq!(animated, before);
             poses.push(result.to_vec());
@@ -537,7 +564,9 @@ mod tests {
         assert_eq!(poses[0], poses[4]);
         animated[2].translation = Some((Vec3::NAN, 1.));
         let spine = animated[0].rotation;
-        assert!(sampler.compose_animated(&skeleton, &mut animated, 1., false, None).is_err());
+        assert!(sampler
+            .compose_animated(&skeleton, &mut animated, 1., false, None)
+            .is_err());
         assert_eq!(animated[0].rotation, spine);
         assert_eq!(animated[1].rotation, None);
     }
