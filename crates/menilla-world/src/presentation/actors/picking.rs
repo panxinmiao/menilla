@@ -381,7 +381,6 @@ impl WorldView {
             self.rooms.pick_parts_for_decoded(candidate.root,&self.models.get(actor.model_key.as_ref()?)?.model,candidate.model)
         };
         let lazy_statics=|| statics().collect();
-        let registered=|root| self.rooms.is_model_root(root);
         let static_parts=|root,model:&menilla_assets::PublishedModel| self.rooms.logical_pick_parts(root,model);
         let static_hover = &picking.static_hover;
         let indexed_statics = || static_hover.borrow_mut().indexed(self, scene);
@@ -391,7 +390,7 @@ impl WorldView {
             published: &lazy_statics,
             published_parts: has_native_cells.then_some(&static_parts),
             indexed_published: (!has_native_cells).then_some(&indexed_statics),
-            registered_root: &registered,
+            rooms: &self.rooms,
         };
         if need_world_distance {
             // Full press preserves eager world-distance order; native static

@@ -20,6 +20,7 @@ use web_time::Instant;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "source_picking/contract_tests.rs"]
 mod contract_tests;
+mod ownership;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PickKey {
@@ -558,6 +559,7 @@ impl PublishedInstance {
 /// the asset payload. Queries skin only ray-admitted candidates, never the scene.
 #[derive(Default)]
 pub struct PickState {
+    ownership: RefCell<ownership::VerifiedOwners>,
     instances: RefCell<HashMap<NodeHandle, Instance>>,
     model_spheres: RefCell<HashMap<usize, ModelSphere>>,
     sticky_unit: Cell<Option<PickKey>>,
@@ -575,6 +577,7 @@ impl PickState {
         self.envelope_diagnostics.get()
     }
     pub fn reset(&self) {
+        self.ownership.take();
         self.instances.borrow_mut().clear();
         self.model_spheres.borrow_mut().clear();
         self.published.borrow_mut().clear();
@@ -770,14 +773,13 @@ impl PickState {
             .collect();
         let mut roots: HashSet<_> = candidates.iter().map(|c| c.geometry.root).collect();
         let owned = native.as_ref().filter(|_| !need_world_distance).and_then(|source| {
-            candidates.iter().map(|candidate| {
+            let parts = candidates.iter().map(|candidate| {
                 let geometry = &candidate.geometry;
                 let parts = (source.parts)(geometry)?;
-                let identity = parts.identity()?;
-                parts.within_root(scene, geometry.root, |node| {
-                    (source.registered_root)(node) || roots.contains(&node)
-                }).then_some((parts, identity))
-            }).collect::<Option<Vec<_>>>()
+                Some((parts, parts.identity()?))
+            }).collect::<Option<Vec<_>>>()?;
+            self.ownership.borrow_mut().validate(scene, source.rooms, &roots, &candidates, &parts)
+                .then_some(parts)
         });
         let native_active = owned.is_some();
         #[cfg(any(test, feature = "rdg-profile"))]
@@ -1180,7 +1182,7 @@ fn trace_occlusion<'a>(
         let owned=native.and_then(|native|native.published_parts)
             .and_then(|parts|parts(c.root,c.model))
             .filter(|parts|parts.within_root(scene,c.root,|node|foreign(node)
-                || native.is_some_and(|native|(native.registered_root)(node))));
+                || native.is_some_and(|native|native.rooms.is_model_root(node))));
         if entry.native_logical!=owned.is_some() {
             // Materializing a cell can keep the same root/model allocation,
             // including a previously mixed physical/logical subtree. Its old
@@ -1272,7 +1274,7 @@ pub(crate) struct NativePickSources<'a,'s> {
     pub published: &'s dyn Fn()->Vec<PublishedStaticModel<'a>>,
     pub indexed_published: Option<&'s dyn Fn() -> Option<IndexedStaticPicks<'a>>>,
     pub published_parts:Option<&'s dyn Fn(NodeHandle,&PublishedModel)->Option<crate::interior::BoundPickParts<'a>>>,
-    pub registered_root: &'s dyn Fn(NodeHandle)->bool,
+    pub rooms: &'s crate::interior::WorldRooms,
 }
 
 struct ModelSphere {

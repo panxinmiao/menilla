@@ -1304,7 +1304,6 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     };
     let parts = |candidate: &Candidate<'_>| rooms.pick_parts_for_decoded(candidate.root, &published, candidate.model);
     let provider_calls = Cell::new(0usize);
-    let registered = |root| rooms.is_model_root(root);
     let statics = || {
         provider_calls.set(provider_calls.get() + 1);
         vec![PublishedStaticModel { root: foreign, model: &published }]
@@ -1312,7 +1311,7 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     let native = PickState::default();
     let query = |scene: &Scene| native.pick_targets_with_native(
         scene, ray, &world, [candidate()], |_| None,
-        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered },
+        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms },
     );
     // Fresh legacy traversal is the current-Scene oracle: its persistent
     // cache intentionally has no topology stamp for a same-roots reparent.
@@ -1322,7 +1321,17 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     );
     assert_eq!(query(&scene), old_query(&scene));
     assert_eq!(query(&scene).nearest, None, "a foreign child hit must not leak into the parent");
-    assert_eq!(provider_calls.get(), 0, "no target winner must not expand all static publications");
+    assert_eq!(native.ownership.borrow().validations, 1, "two rays share one ownership walk");
+    scene.node_mut(parent_leaf).unwrap().visible = true;
+    assert_eq!(query(&scene), old_query(&scene));
+    assert_eq!(native.ownership.borrow().validations, 1, "an escaping edit with intact links preserves ownership");
+    scene.node_mut(parent_leaf).unwrap().set_parent(Some(foreign));
+    let _ = query(&scene);
+    assert_eq!(native.envelope_diagnostics().native_owned_fallback, 1,
+        "raw parent edits invalidate ownership without a tracked topology edit");
+    scene.node_mut(parent_leaf).unwrap().set_parent(Some(factory_parent));
+    assert_eq!(query(&scene), old_query(&scene));
+    assert_eq!(provider_calls.get(), 1, "only the raw reparent fallback expands static publications");
     let owned_diagnostics = native.envelope_diagnostics();
     assert_eq!((owned_diagnostics.native_owned_queries, owned_diagnostics.native_owned_fallback, owned_diagnostics.query_root_count),
         (1, 0, None), "owned no-winner queries must not collect the generic root set");
@@ -1330,10 +1339,10 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
     wrong_candidate.mounted = true;
     let rejected_owner = native.pick_targets_with_native(
         &scene, ray, &world, [wrong_candidate], |_| None,
-        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered },
+        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms },
     );
     assert_eq!(rejected_owner, old_query(&scene));
-    assert_eq!(provider_calls.get(), 1, "a different decoded allocation must use the legacy ownership path");
+    assert_eq!(provider_calls.get(), 2, "a different decoded allocation must use the legacy ownership path");
     let wrong_owner_diagnostics = native.envelope_diagnostics();
     assert_eq!((wrong_owner_diagnostics.native_owned_queries, wrong_owner_diagnostics.native_owned_fallback), (0, 1));
     assert!(wrong_owner_diagnostics.query_root_count.is_some());
@@ -1369,7 +1378,7 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
         &scene, ray, &world, [candidate()], |_| None,
         NativePickSources {
             parts: &parts, published: &statics, indexed_published: Some(&indexed),
-            published_parts: None, registered_root: &registered,
+            published_parts: None, rooms: &rooms,
         },
     );
     assert_eq!(indexed_hit, hit);
@@ -1390,6 +1399,34 @@ fn native_factory_parts_exclude_nested_foreign_publication_and_keep_lazy_static_
 }
 
 #[test]
+fn registering_an_existing_ancestor_revokes_the_verified_actor_parts() {
+    let assets = AssetServer::new();
+    let decoded = model(Vec3::X, false);
+    let published = menilla_assets::publish_decoded_model(&assets, &decoded, None).unwrap();
+    let mut scene = Scene::new();
+    let (root, mapping) = published.instantiate_with_parts(&mut scene, &assets).unwrap();
+    let mut rooms = crate::interior::WorldRooms::default();
+    rooms.bind_model_with_parts(&mut scene, &assets, root, &published, None, None, mapping).unwrap();
+    rooms.publish_pick_source(root, &published, &decoded).unwrap();
+    let leaf = rooms.pick_parts(root, &published).unwrap().batches().next().unwrap().1;
+    let middle = scene.add_node(Node::new());
+    scene.attach(middle, root);
+    scene.attach(leaf, middle);
+    let mut proof = ownership::VerifiedOwners::default();
+    let check = |proof: &mut ownership::VerifiedOwners, scene: &Scene, rooms: &crate::interior::WorldRooms| {
+        let parts = rooms.pick_parts_for_decoded(root, &published, &decoded).unwrap();
+        proof.validate(scene, rooms, &[root].into_iter().collect(),
+            &[source(root, &decoded, 1, PickKind::Unit { alive: true }, true)],
+            &[(parts, parts.identity().unwrap())])
+    };
+    assert!(check(&mut proof, &scene, &rooms));
+    let topology = scene.render_mutations().topology_epoch;
+    rooms.bind_model(&mut scene, &assets, middle, &published, None, None).unwrap();
+    assert_eq!(scene.render_mutations().topology_epoch, topology);
+    assert!(!check(&mut proof, &scene, &rooms));
+}
+
+#[test]
 fn native_missing_parts_keeps_legacy_current_pose_visibility_and_unload() {
     let assets = AssetServer::new();
     let mut scene = Scene::new();
@@ -1406,12 +1443,12 @@ fn native_missing_parts_keeps_legacy_current_pose_visibility_and_unload() {
     ];
     let missing = |_: &Candidate<'_>| None;
     let statics = || Vec::<PublishedStaticModel<'_>>::new();
-    let registered = |_: NodeHandle| false;
+    let rooms = crate::interior::WorldRooms::default();
     let native = PickState::default();
     let legacy = PickState::default();
     let query = |scene: &Scene| native.pick_targets_with_native(
         scene, ray, &world, candidates(), |_| None,
-        NativePickSources { parts: &missing, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered },
+        NativePickSources { parts: &missing, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms },
     );
     let old_query = |scene: &Scene| legacy.pick_targets_with_prepared(
         scene, ray, &world, candidates(), [], [], |_| None,
@@ -1457,10 +1494,9 @@ fn native_same_source_handoff_refreshes_the_actual_material_reader() {
     let candidate = || source(root, &decoded, 1, PickKind::Object { interactive: true }, true);
     let first = {
         let parts = |candidate: &Candidate<'_>| rooms.pick_parts_for_decoded(candidate.root, &published, candidate.model);
-        let registered = |root| rooms.is_model_root(root);
         let statics = || Vec::<PublishedStaticModel<'_>>::new();
         picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-            NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered })
+            NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms })
     };
     assert_eq!(first.nearest.unwrap().key, PickKey::Object(1));
     let old_after_first = old_calls.load(Ordering::Relaxed);
@@ -1476,10 +1512,9 @@ fn native_same_source_handoff_refreshes_the_actual_material_reader() {
     rooms.publish_pick_source(root, &published, &decoded).unwrap();
     let second = {
         let parts = |candidate: &Candidate<'_>| rooms.pick_parts_for_decoded(candidate.root, &published, candidate.model);
-        let registered = |root| rooms.is_model_root(root);
         let statics = || Vec::<PublishedStaticModel<'_>>::new();
         picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-            NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered })
+            NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms })
     };
     assert_eq!(second, first);
     assert!(new_calls.load(Ordering::Relaxed) > 0, "the replaced actual reader must be sampled");
@@ -1510,13 +1545,12 @@ fn native_edited_prefab_keeps_runtime_creation_and_legacy_picking() {
     let world = CollisionWorld::new(vec![], vec![], vec![]).unwrap();
     let ray = PickRay { origin: Vec3::ZERO, direction: Vec3::Z };
     let parts = |candidate: &Candidate<'_>| rooms.pick_parts_for_decoded(candidate.root, &published, candidate.model);
-    let registered = |root| rooms.is_model_root(root);
     let provider_calls = Cell::new(0usize);
     let statics = || { provider_calls.set(provider_calls.get() + 1); Vec::<PublishedStaticModel<'_>>::new() };
     let candidate = || source(root, &decoded, 1, PickKind::Object { interactive: true }, true);
     let picker = PickState::default();
     let native = picker.pick_targets_with_native(&scene, ray, &world, [candidate()], |_| None,
-        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, registered_root: &registered });
+        NativePickSources { parts: &parts, published: &statics, indexed_published: None, published_parts:None, rooms: &rooms });
     let legacy = PickState::default().pick_targets_with_prepared(&scene, ray, &world, [candidate()], [], [], |_| None);
     assert_eq!(native, legacy);
     assert_eq!(native.nearest.unwrap().key, PickKey::Object(1));

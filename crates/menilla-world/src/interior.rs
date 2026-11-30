@@ -561,6 +561,9 @@ pub struct WorldRooms {
     prepared_prop_light_entries: usize,
     bindings: Vec<ModelBinding>,
     binding_indices: BTreeMap<NodeHandle, usize>,
+    /// A previously valid leaf can cross a foreign owner when an existing
+    /// node becomes a registered root, even without a scene graph edit.
+    pick_root_scope: Arc<()>,
     wmo_prop_regions: WmoPropRegions,
     // Cold membership only, in the original binding order. Admission stays live.
     retained_wmo_indices: Vec<(NodeHandle, usize)>,
@@ -661,22 +664,31 @@ impl<'a> BoundPickParts<'a> {
     pub(crate) fn identity(self) -> Option<&'a Arc<()>> {
         self.owner.map(|owner| &owner.identity)
     }
-    pub(crate) fn within_root(self, scene: &Scene, root: NodeHandle,
-        foreign: impl Fn(NodeHandle)->bool) -> bool {
-        if self.scene!=scene.id() { return false; }
+    pub(crate) fn within_root(
+        self, scene: &Scene, root: NodeHandle, foreign: impl Fn(NodeHandle) -> bool,
+    ) -> bool {
+        self.check_links(scene, root, foreign, |_, _| {})
+    }
+    pub(crate) fn check_links(
+        self, scene: &Scene, root: NodeHandle, foreign: impl Fn(NodeHandle) -> bool,
+        mut link: impl FnMut(NodeHandle, NodeHandle),
+    ) -> bool {
+        if self.scene != scene.id() { return false; }
         self.parts.iter().all(|part| {
-            let mut current=Some(part.node);
+            let mut node = part.node;
             for _ in 0..=scene.nodes().len() {
-                let Some(node)=current else { return false; };
-                if node==root { return true; }
+                if node == root { return true; }
                 if foreign(node) { return false; }
-                current=scene.node(node).and_then(|node| node.parent());
+                let Some(parent) = scene.node(node).and_then(|n| n.parent()) else { return false; };
+                link(node, parent);
+                node = parent;
             }
             false
         })
     }
 }
 impl WorldRooms {
+    pub(crate) fn pick_root_scope(&self) -> &Arc<()> { &self.pick_root_scope }
     pub(crate) fn is_model_root(&self, root: NodeHandle) -> bool {
         self.binding(root).is_some() || self.outdoor_regions.contains(root)
     }
@@ -1168,6 +1180,7 @@ impl WorldRooms {
             return false;
         };
         self.outdoor_regions.insert(root, absolute, center, radius, shade, leaves, assets, fade_slot);
+        Arc::make_mut(&mut self.pick_root_scope);
         true
     }
 
@@ -1309,6 +1322,7 @@ impl WorldRooms {
             writer_memo: PartWriterMemo::default(),
         });
         self.binding_indices.insert(root, index);
+        Arc::make_mut(&mut self.pick_root_scope);
         self.wmo_prop_regions.register(index, root);
         self.refresh_retained_wmo_index(root);
         Ok(count)
