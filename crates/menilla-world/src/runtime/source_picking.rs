@@ -366,13 +366,8 @@ impl Instance {
                 b,
             );
         }
-        owned.into_iter().flat_map(crate::interior::BoundPickParts::batches)
-            .chain(self.batches.as_deref().unwrap_or(&[]).iter().copied()
-                .filter(|_| owned.is_none()))
+        visible_batches(scene, owned, self.batches.as_deref().unwrap_or_default())
             .filter_map(|(batch, node)| {
-                if !visible(scene, node) || !owned.map_or_else(||scene.mesh(node).is_some_and(|mesh|mesh.visible),|parts|parts.batch_visible(scene,node)) {
-                    return None;
-                }
                 let mesh = model.meshes.get(batch)?;
                 // The texture unit's hit-test flag also applies to posed parts, before
                 // computing their palette or testing the exact and inflated triangles.
@@ -416,6 +411,19 @@ impl Instance {
             })
             .min_by(f32::total_cmp)
     }
+}
+
+fn visible_batches<'a>(
+    scene: &'a Scene,
+    owned: Option<crate::interior::BoundPickParts<'a>>,
+    fallback: &'a [(usize, NodeHandle)],
+) -> impl Iterator<Item = (usize, NodeHandle)> + 'a {
+    let ordinary = if owned.is_some() { &[][..] } else { fallback };
+    owned.into_iter().flat_map(move |parts| parts.visible_batches(scene))
+        .chain(ordinary.iter().copied().filter(move |&(_, node)| {
+            scene.mesh(node).is_some_and(|mesh| mesh.visible)
+        }))
+        .filter(move |&(_, node)| visible(scene, node))
 }
 
 /// Read the same skin binding as the GPU, with current local affine overrides.
@@ -494,12 +502,8 @@ impl PublishedInstance {
             Vec3::Y.extend(0.),
             Vec4::W,
         );
-        owned.into_iter().flat_map(crate::interior::BoundPickParts::batches)
-            .chain(self.batches.iter().copied().filter(|_|owned.is_none()))
+        visible_batches(scene, owned, &self.batches)
             .filter_map(|(batch, node)| {
-                if !visible(scene, node) || !owned.map_or_else(||scene.mesh(node).is_some_and(|m|m.visible),|parts|parts.batch_visible(scene,node)) {
-                    return None;
-                }
                 let mesh = model.source_batch(batch)?;
                 if mesh.no_hit_test || !source_pick::occludes_pick(true, mesh.blend) {
                     return None;
@@ -764,10 +768,18 @@ impl PickState {
             .into_iter()
             .filter(|c| visible(scene, c.geometry.root))
             .collect();
-        let native_active = !need_world_distance && native.as_ref().is_some_and(|source| candidates.iter().all(|c| {
-            (source.parts)(&c.geometry).is_some_and(|parts| parts.identity().is_some() && parts.within_root(scene,c.geometry.root,
-                |node| (source.registered_root)(node) || candidates.iter().any(|other|other.geometry.root==node)))
-        }));
+        let mut roots: HashSet<_> = candidates.iter().map(|c| c.geometry.root).collect();
+        let owned = native.as_ref().filter(|_| !need_world_distance).and_then(|source| {
+            candidates.iter().map(|candidate| {
+                let geometry = &candidate.geometry;
+                let parts = (source.parts)(geometry)?;
+                let identity = parts.identity()?;
+                parts.within_root(scene, geometry.root, |node| {
+                    (source.registered_root)(node) || roots.contains(&node)
+                }).then_some((parts, identity))
+            }).collect::<Option<Vec<_>>>()
+        });
+        let native_active = owned.is_some();
         #[cfg(any(test, feature = "rdg-profile"))]
         {
             let mut value=self.envelope_diagnostics.get();
@@ -779,12 +791,10 @@ impl PickState {
         let published_statics: Vec<_> = if native.is_some() && !native_active {
             (native.as_ref().unwrap().published)()
         } else { published_statics.into_iter().collect() };
-        let roots: HashSet<_> = if native_active { HashSet::default() } else { candidates
-            .iter()
-            .map(|c| c.geometry.root)
-            .chain(statics.iter().map(|c| c.root))
-            .chain(published_statics.iter().map(|c| c.root))
-            .collect() };
+        if !native_active {
+            roots.extend(statics.iter().map(|c| c.root));
+            roots.extend(published_statics.iter().map(|c| c.root));
+        }
         #[cfg(any(test, feature = "rdg-profile"))]
         {
             let mut value = self.envelope_diagnostics.get();
@@ -833,9 +843,10 @@ impl PickState {
             if !candidate.mounted && !conservative_admits(&mut worlds, c.root, radius, ray) {
                 continue;
             }
-            let instance = if native_active {
+            let owned_candidate = owned.as_ref().map(|parts| &parts[index]);
+            let instance = if let Some((_, identity)) = owned_candidate {
                 native_instance(&mut instances,scene,c.root,c.model,radius,
-                    (native.as_ref().unwrap().parts)(c).unwrap().identity().unwrap(),
+                    identity,
                     #[cfg(any(test, feature = "rdg-profile"))] &self.envelope_diagnostics)
             } else {
                 instance(&mut instances, scene, c.root, c.model, radius, &roots,
@@ -855,7 +866,7 @@ impl PickState {
                 false,
                 c.kind.unit_lane(),
                 prepared(c),
-                native_active.then(|| (native.as_ref().unwrap().parts)(c)).flatten(),
+                owned_candidate.map(|(parts, _)| *parts),
                 #[cfg(any(test, feature = "rdg-profile"))]
                 &self.envelope_diagnostics,
             ) {
@@ -889,8 +900,7 @@ impl PickState {
             let static_roots = indexed.as_ref().map(|result| &result.roots);
             let lazy_roots;
             let roots = if native_active {
-                lazy_roots = candidates.iter().map(|c| c.geometry.root)
-                    .chain(statics.iter().map(|c| c.root))
+                lazy_roots = roots.iter().copied().chain(statics.iter().map(|c| c.root))
                     .chain(published_statics.iter().filter(|_| static_roots.is_none()).map(|c| c.root))
                     .collect::<HashSet<_>>();
                 let static_scope_changed = match (previous_static_roots.as_ref(), static_roots) {
@@ -984,7 +994,7 @@ impl PickState {
                                 false,
                                 false,
                                 prepared(c),
-                                native_active.then(|| (native.as_ref().unwrap().parts)(c)).flatten(),
+                                owned.as_ref().map(|parts| parts[index].0),
                                 #[cfg(any(test, feature = "rdg-profile"))]
                                 &self.envelope_diagnostics,
                             )?;
@@ -1230,17 +1240,17 @@ fn instance<'a>(
 }
 fn native_instance<'a>(
     instances: &'a mut HashMap<NodeHandle,Instance>, scene: &Scene, root: NodeHandle,
-    model: &Arc<DecodedModel>, radius: Option<f32>, identity: Weak<()>,
+    model: &Arc<DecodedModel>, radius: Option<f32>, identity: &Arc<()>,
     #[cfg(any(test, feature = "rdg-profile"))] diagnostics: &Cell<PickEnvelopeDiagnostics>,
 ) -> &'a Instance {
-    let fresh=|| Instance { model: Arc::downgrade(model), batches: None, owned_identity:identity.clone(),
+    let fresh=|| Instance { model: Arc::downgrade(model), batches: None, owned_identity:Arc::downgrade(identity),
         sequence: super::pose::material_sequence_reader(scene,root),
         bounds: read_bounds(&model.metadata["bounds"]), conservative_radius: radius };
     let entry=instances.entry(root).or_insert_with(|| {
         #[cfg(any(test, feature = "rdg-profile"))] record_attach(diagnostics,false,false);
         fresh()
     });
-    if entry.batches.is_some() || !entry.model.ptr_eq(&Arc::downgrade(model)) || !entry.owned_identity.ptr_eq(&identity) {
+    if entry.batches.is_some() || entry.model.as_ptr() != Arc::as_ptr(model) || entry.owned_identity.as_ptr() != Arc::as_ptr(identity) {
         #[cfg(any(test, feature = "rdg-profile"))] record_attach(diagnostics,false,true);
         *entry=fresh();
     }

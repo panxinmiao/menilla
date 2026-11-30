@@ -635,16 +635,29 @@ impl PreparedRoomRebuild {
 pub(crate) struct BoundPickParts<'a> { scene: u32, parts: &'a [Part], owner: Option<&'a OwnedPickOwner> }
 struct OwnedPickOwner { decoded: std::sync::Weak<menilla_assets::DecodedModel>, identity: Arc<()> }
 impl<'a> BoundPickParts<'a> {
+    #[cfg(test)]
     pub(crate) fn batches(self) -> impl Iterator<Item=(usize,NodeHandle)> + 'a {
         self.parts.iter().map(|part| (part.batch,part.node))
     }
-    pub(crate) fn batch_visible(self, scene:&Scene, node:NodeHandle) -> bool {
-        self.parts.iter().find(|part|part.node==node).is_some_and(|part| {
-            if let Some(logical)=&part.logical { scene.mesh(node).is_none() && logical.mesh.visible }
-            else { scene.mesh(node).is_some_and(|mesh|mesh.visible) }
+    pub(crate) fn visible_batches<'s>(
+        self,
+        scene: &'s Scene,
+    ) -> impl Iterator<Item = (usize, NodeHandle)> + 's
+    where
+        'a: 's,
+    {
+        self.parts.iter().filter_map(move |part| {
+            let mesh = scene.mesh(part.node);
+            let visible = match &part.logical {
+                Some(logical) => mesh.is_none() && logical.mesh.visible,
+                None => mesh.is_some_and(|mesh| mesh.visible),
+            };
+            visible.then_some((part.batch, part.node))
         })
     }
-    pub(crate) fn identity(self) -> Option<std::sync::Weak<()>> { self.owner.map(|owner|Arc::downgrade(&owner.identity)) }
+    pub(crate) fn identity(self) -> Option<&'a Arc<()>> {
+        self.owner.map(|owner| &owner.identity)
+    }
     pub(crate) fn within_root(self, scene: &Scene, root: NodeHandle,
         foreign: impl Fn(NodeHandle)->bool) -> bool {
         if self.scene!=scene.id() { return false; }
