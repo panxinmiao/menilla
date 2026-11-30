@@ -40,7 +40,7 @@ impl WorldView {
         let cache = self.client_collision_parts.borrow();
         let static_meshes = cache.body.as_ref()?.geometry.meshes.len();
         let index = usize::try_from(source_id).ok()?.checked_sub(static_meshes)?;
-        let guid = *cache.dynamic.support_guids.get(index)?;
+        let guid = cache.dynamic.support_guid(index)?;
         self.client_actors.actors.get(&guid)?.transport_rotation?;
         Some(guid)
     }
@@ -312,92 +312,12 @@ impl WorldView {
         }
         if cache.dynamic.revision != self.collision_revision {
             let started = std::time::Instant::now();
-            let mut previous = std::mem::take(&mut cache.dynamic.records)
-                .into_iter()
-                .peekable();
-            let mut dynamic = DynamicBodies {
-                revision: self.collision_revision,
-                ..Default::default()
-            };
             let scene = engine
                 .scene_manager
                 .get_scene(self.scene_handle)
                 .context("GO collision scene removed")?;
-            let sources = self.client_go_collision_sources(scene);
-            let mut records = Vec::with_capacity(sources.len());
-            let mut changed = Vec::new();
-            // The body precedes its solid MODD occurrences in the same GO.
-            // Generations, source model and actual affine still govern reuse.
-            for (key, path, pose) in sources {
-                while previous.peek().is_some_and(|record| record.key.order() < key.order()) {
-                    previous.next();
-                }
-                let old = if previous
-                    .peek()
-                    .is_some_and(|record| record.key.order() == key.order())
-                {
-                    previous.next()
-                } else {
-                    None
-                };
-                if let Some(mut record) = old.filter(|record| record.key == key) {
-                    cache.stats.go_collision_pose_updates += u64::from(record.pose != pose);
-                    record.pose = pose;
-                    cache.stats.go_camera_piece_reuses += 1;
-                    records.push(Some(record));
-                    continue;
-                }
-                // Asset reads and cache writes stay with the scene owner. Keep
-                // the result in source order alongside pure geometry preparation.
-                let path_key = path.to_ascii_lowercase();
-                changed.push((key.into_owned(), path.to_owned(), path_key, pose));
-                records.push(None);
-            }
-            for (_, path, path_key, _) in &changed {
-                self.ensure_client_collision_mesh(path, path_key)?;
-            }
-            let inputs: Vec<_> = changed
-                .into_iter()
-                .map(|(key, path, path_key, pose)| {
-                    let physical = self
-                        .collision_models
-                        .get(&path_key)
-                        .context("GO physical hull not prepared")?;
-                    let wmo = path_key.ends_with(".wmo");
-                    let camera = if wmo {
-                        &self
-                            .wmo_sources
-                            .get(&path_key)
-                            .context("GO WMO camera faces not resident")?
-                            .camera
-                    } else {
-                        physical
-                    };
-                    Ok(GoCollisionInput {
-                        key,
-                        path,
-                        physical,
-                        camera,
-                        wmo,
-                        pose,
-                    })
-                })
-                .collect();
-            let (built, parallel_pieces) = prepare_go_collision_pieces(inputs, self.origin);
-            cache.stats.go_collision_parallel_pieces += parallel_pieces as u64;
-            let mut built = built.into_iter();
-            for record in records {
-                let record = match record {
-                    Some(record) => record,
-                    None => {
-                        let record = built.next().expect("one result per changed GO piece")?;
-                        cache.stats.go_camera_piece_builds += 1;
-                        record
-                    }
-                };
-                dynamic.records.push(record);
-            }
-            cache.dynamic = dynamic;
+            self.refresh_go_collision_records(scene, &mut cache)?;
+            cache.dynamic.revision = self.collision_revision;
             cache.stats.dynamic_builds += 1;
             cache.stats.dynamic_prepare = started.elapsed();
         }
@@ -416,6 +336,96 @@ impl WorldView {
         cache.prepared = Some(overlay.world);
         self.collision_ready_revision = Some(self.collision_revision);
         self.client_collision_parts.replace(cache);
+        Ok(())
+    }
+
+    fn refresh_go_collision_records(
+        &mut self,
+        scene: &Scene,
+        cache: &mut ClientCollisionCache,
+    ) -> Result<()> {
+        let sources = self.client_go_collision_sources(scene);
+        if cache.dynamic.refresh_poses(&sources, &mut cache.stats) {
+            return Ok(());
+        }
+        let mut previous = std::mem::take(&mut cache.dynamic.records)
+            .into_iter()
+            .peekable();
+        let mut dynamic = DynamicBodies::default();
+        let mut records = Vec::with_capacity(sources.len());
+        let mut changed = Vec::new();
+        // The body precedes its solid MODD occurrences in the same GO.
+        // Generations, source model and actual affine still govern reuse.
+        for (key, path, pose) in sources {
+            while previous.peek().is_some_and(|record| record.key.order() < key.order()) {
+                previous.next();
+            }
+            let old = if previous
+                .peek()
+                .is_some_and(|record| record.key.order() == key.order())
+            {
+                previous.next()
+            } else {
+                None
+            };
+            if let Some(mut record) = old.filter(|record| record.key == key) {
+                cache.stats.go_collision_pose_updates += u64::from(record.pose != pose);
+                record.pose = pose;
+                cache.stats.go_camera_piece_reuses += 1;
+                records.push(Some(record));
+                continue;
+            }
+            // Asset reads and cache writes stay with the scene owner. Keep
+            // the result in source order alongside pure geometry preparation.
+            let path_key = path.to_ascii_lowercase();
+            changed.push((key.into_owned(), path.to_owned(), path_key, pose));
+            records.push(None);
+        }
+        for (_, path, path_key, _) in &changed {
+            self.ensure_client_collision_mesh(path, path_key)?;
+        }
+        let inputs: Vec<_> = changed
+            .into_iter()
+            .map(|(key, path, path_key, pose)| {
+                let physical = self
+                    .collision_models
+                    .get(&path_key)
+                    .context("GO physical hull not prepared")?;
+                let wmo = path_key.ends_with(".wmo");
+                let camera = if wmo {
+                    &self
+                        .wmo_sources
+                        .get(&path_key)
+                        .context("GO WMO camera faces not resident")?
+                        .camera
+                } else {
+                    physical
+                };
+                Ok(GoCollisionInput {
+                    key,
+                    path,
+                    physical,
+                    camera,
+                    wmo,
+                    pose,
+                })
+            })
+            .collect();
+        let (built, parallel_pieces) = prepare_go_collision_pieces(inputs, self.origin);
+        cache.stats.go_collision_parallel_pieces += parallel_pieces as u64;
+        let mut built = built.into_iter();
+        for record in records {
+            let record = match record {
+                Some(record) => record,
+                None => {
+                    let record = built.next().expect("one result per changed GO piece")?;
+                    cache.stats.go_camera_piece_builds += 1;
+                    record
+                }
+            };
+            dynamic.records.push(record);
+        }
+        cache.dynamic = dynamic;
         Ok(())
     }
 

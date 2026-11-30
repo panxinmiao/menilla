@@ -6,7 +6,7 @@ use crate::{
 use menilla_assets::source_wmo_portal::{PreparedGroundPiece, SourceGroundQuery};
 use menilla_movement::{
     collision::{BodyPose, PreparedBodyShape},
-    BodyGeometry, BodyShape, BodyWorld,
+    BodyGeometry, BodyMesh, BodyShape, BodyWorld,
 };
 use myth::prelude::{Affine3A, NodeHandle, Quat, Vec3};
 use std::{borrow::Cow, collections::VecDeque, sync::Arc, time::Duration};
@@ -44,8 +44,77 @@ pub(super) struct DynamicBodies {
     pub ground: Arc<Vec<[Vec3; 3]>>,
     pub positioned_ground: Arc<[PositionedGroundPiece]>,
     pub records: Vec<GoCollisionRecord>,
-    /// One canonical GO per appended physical mesh, in its source-ID order.
-    pub support_guids: Arc<[u64]>,
+    shapes: Option<Arc<OverlayShapes>>,
+}
+
+/// The ordered hulls and support owners stay installed while the carriers move.
+struct OverlayShapes {
+    first_mesh: usize,
+    meshes: Vec<BodyMesh>,
+    pins: Vec<PreparedBodyShape>,
+    support_guids: Vec<u64>,
+}
+
+impl DynamicBodies {
+    pub(super) fn support_guid(&self, mesh: usize) -> Option<u64> {
+        self.shapes.as_ref()?.support_guids.get(mesh).copied()
+    }
+
+    pub(super) fn refresh_poses(
+        &mut self,
+        sources: &[(GoCollisionKey<'_>, &str, Option<GoCollisionPose>)],
+        stats: &mut ClientCollisionStats,
+    ) -> bool {
+        if self.records.len() != sources.len()
+            || !self.records.iter().zip(sources).all(|(record, (key, _, _))| record.key == *key)
+        {
+            return false;
+        }
+        for (record, (_, _, pose)) in self.records.iter_mut().zip(sources) {
+            stats.go_collision_pose_updates += u64::from(record.pose != *pose);
+            record.pose = *pose;
+        }
+        stats.go_camera_piece_reuses += sources.len() as u64;
+        true
+    }
+
+    fn prepare_shapes(&mut self, first_mesh: usize) -> anyhow::Result<()> {
+        if self.shapes.as_ref().is_some_and(|s| s.first_mesh == first_mesh) {
+            return Ok(());
+        }
+        let mut meshes = Vec::new();
+        let mut support_guids = Vec::new();
+        for record in &self.records {
+            if let Some(shape) = &record.shape {
+                meshes.push(BodyMesh {
+                    source_id: (first_mesh + meshes.len()) as u64,
+                    audience: menilla_movement::BodyAudience::M2,
+                    shape: shape.clone(),
+                });
+                support_guids.push(record.key.guid);
+            }
+        }
+        let owners = self.records.iter().filter(|record| record.shape.is_some());
+        let pins = PreparedBodyShape::for_meshes(
+            meshes.iter().zip(owners.map(|record| record.body_pin.as_ref())),
+        )?;
+        for (owner, pin) in self.records.iter_mut().filter(|record| record.shape.is_some()).zip(&pins) {
+            owner.body_pin = Some(pin.clone());
+        }
+        self.shapes = Some(Arc::new(OverlayShapes {
+            first_mesh,
+            meshes,
+            pins,
+            support_guids,
+        }));
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(super) fn shares_shapes(&self, other: &Self) -> bool {
+        self.shapes.as_ref().zip(other.shapes.as_ref())
+            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+    }
 }
 #[derive(Clone, PartialEq)]
 pub(super) struct GoCollisionKey<'a> {
@@ -150,39 +219,15 @@ pub(super) fn prepare_body_overlay(
     origin: Vec3,
 ) -> anyhow::Result<PreparedBodyOverlay> {
     let started = std::time::Instant::now();
-    let first_mesh = base.geometry.meshes.len();
-    let mut meshes = Vec::new();
-    let mut poses = Vec::new();
-    let mut support_guids = Vec::new();
-    for record in &dynamic.records {
-        if let Some(shape) = &record.shape {
-            meshes.push(menilla_movement::BodyMesh {
-                source_id: (first_mesh + meshes.len()) as u64,
-                audience: menilla_movement::BodyAudience::M2,
-                shape: shape.clone(),
-            });
-            poses.push(record.pose.map(GoCollisionPose::body));
-            support_guids.push(record.key.guid);
-        }
-    }
-    dynamic.support_guids = support_guids.into();
+    dynamic.prepare_shapes(base.geometry.meshes.len())?;
+    let shapes = dynamic.shapes.as_ref().expect("prepared overlay shapes");
+    let poses: Vec<_> = dynamic.records.iter()
+        .filter(|record| record.shape.is_some())
+        .map(|record| record.pose.map(GoCollisionPose::body))
+        .collect();
     let geometry_clone = started.elapsed();
     let started = std::time::Instant::now();
-    let previous = dynamic
-        .records
-        .iter()
-        .filter(|record| record.shape.is_some())
-        .map(|record| record.body_pin.as_ref());
-    let pins = PreparedBodyShape::for_meshes(meshes.iter().zip(previous))?;
-    let world = BodyWorld::with_positioned_appended(&base.world, &meshes, &pins, &poses)?;
-    for (record, pin) in dynamic
-        .records
-        .iter_mut()
-        .filter(|record| record.shape.is_some())
-        .zip(pins)
-    {
-        record.body_pin = Some(pin);
-    }
+    let world = BodyWorld::with_positioned_appended(&base.world, &shapes.meshes, &shapes.pins, &poses)?;
     let prepared_overlay = started.elapsed();
     let started = std::time::Instant::now();
     let ground_query = if dynamic.records.iter().any(|record| record.pose.is_some()) {

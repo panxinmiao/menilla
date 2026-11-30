@@ -195,6 +195,7 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
     let first_ground = view.client_ground_query().unwrap();
     let support = cast_deck_support(&first_body, first_query).expect("settled deck support");
     assert_eq!(view.client_transport_for_support(support), Some(guid));
+    let installed = view.client_collision_parts.borrow().dynamic.clone();
     let before_move = view.client_collision_stats();
     let revision = view.client_collision_revision();
     assert!(view
@@ -217,6 +218,7 @@ fn installed_transport_keeps_visible_deck_and_current_collision_on_the_same_game
         .unwrap());
     assert_eq!(view.client_collision_revision(), revision);
     let moved_source = view.client_motion_collision_source(&engine).unwrap();
+    assert!(installed.shares_shapes(&view.client_collision_parts.borrow().dynamic));
     let moved_body = view.client_prepared_body_world().unwrap();
     let moved_ground = view.client_ground_query().unwrap();
     let after_move = view.client_collision_stats();
