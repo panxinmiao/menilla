@@ -735,7 +735,36 @@ pub struct UiFontAtlas {
     pub ellipsis: super::EllipsisMemo,
 }
 
+/// Font source and sheet state for retaining a laid-out glyph run.
+pub struct FontLayoutVersion {
+    owner: std::sync::Weak<Mutex<TextEngine>>,
+    generation: u64,
+    dpi: u32,
+    fallback: Option<usize>,
+}
+
+impl PartialEq for FontLayoutVersion {
+    fn eq(&self, other: &Self) -> bool {
+        self.owner.ptr_eq(&other.owner)
+            && self.generation == other.generation
+            && self.dpi == other.dpi
+            && self.fallback == other.fallback
+    }
+}
+
 impl UiFontAtlas {
+    /// Packed glyphs retain their UVs until the owning sheet resets. A newly
+    /// registered fallback face can also change a FontString's layout.
+    pub fn layout_version(&self) -> FontLayoutVersion {
+        let engine = self.lock();
+        FontLayoutVersion {
+            owner: Arc::downgrade(&self.engine),
+            generation: engine.generation,
+            dpi: engine.dpi.to_bits(),
+            fallback: engine.fallback_face,
+        }
+    }
+
     pub fn load(chain: impl Into<Arc<benilla_formats::Chain>>, dpi: f32) -> Option<Self> {
         Some(Self {
             engine: Arc::new(Mutex::new(TextEngine::load(chain, dpi)?)),
@@ -924,8 +953,10 @@ fn warm_glyphs_keep_the_sheet_and_materialize_new_bakes() {
             ensure(&atlas);
             assert!(atlas.take_uploads().1.is_empty());
         }
+        let version = atlas.layout_version();
         atlas.lock().reset_pending = true;
         atlas.begin_frame(1.);
+        assert!(version != atlas.layout_version());
         recorded
     };
     let previous = run(true);

@@ -18,6 +18,14 @@ pub(super) enum DrawPass {
     Paint,
 }
 
+/// Previous paint's ordinary FontStrings in painter order. A shifted or
+/// changed entry simply lays itself out again in its new position.
+#[derive(Default)]
+pub(super) struct FontStringPaint {
+    context: Option<(source_text::FontLayoutVersion, UiScreen, f32)>,
+    entries: Vec<(ExtractedQuad, Vec<Draw>)>,
+}
+
 impl<H: UiHost> StockUi<H> {
     pub(super) fn rebuild_draws(&mut self, pass: DrawPass) {
         let rebuild_started = self.frame_profile.start();
@@ -71,6 +79,14 @@ impl<H: UiHost> StockUi<H> {
         self.frame_profile.work.extracted_entries += quads.len() as u64;
         let phase = self.frame_profile.start();
         let screen = self.source_screen();
+        let mut font_index = 0;
+        if pass == DrawPass::Paint {
+            let context = (self.font_atlas.layout_version(), screen, self.font_dpi);
+            if self.font_paint.context.as_ref() != Some(&context) {
+                self.font_paint.entries.clear();
+                self.font_paint.context = Some(context);
+            }
+        }
         for q in quads {
             if pass == DrawPass::Input
                 && !matches!(
@@ -82,8 +98,39 @@ impl<H: UiHost> StockUi<H> {
             {
                 continue;
             }
-            self.frame_profile.work.convert_calls += 1;
-            self.convert(q, screen, pass, text_ui.as_ref(), &mut link_spans);
+            if pass == DrawPass::Paint
+                && q.rect.is_some()
+                && q.alpha > 0.
+                && matches!(q.target, benilla_ui::order::ZTarget::Region(_))
+                && matches!(&q.content, QuadContent::Text {
+                    text: Some(text), link_owner: None, edit_line: false, world_seat: false, ..
+                } if !text.is_empty())
+                && text_ui.as_ref().is_none_or(|editor| editor.target != q.target)
+            {
+                let index = font_index;
+                font_index += 1;
+                if let Some((_, draws)) = self.font_paint.entries.get(index)
+                    .filter(|(previous, _)| *previous == q)
+                {
+                    self.draws.extend_from_slice(draws);
+                    continue;
+                }
+                let start = self.draws.len();
+                self.convert(q.clone(), screen, pass, text_ui.as_ref(), &mut link_spans);
+                let converted = &self.draws[start..];
+                if let Some((entry, draws)) = self.font_paint.entries.get_mut(index) {
+                    *entry = q;
+                    draws.clear();
+                    draws.extend_from_slice(converted);
+                } else {
+                    self.font_paint.entries.push((q, converted.to_vec()));
+                }
+            } else {
+                self.convert(q, screen, pass, text_ui.as_ref(), &mut link_spans);
+            }
+        }
+        if pass == DrawPass::Paint {
+            self.font_paint.entries.truncate(font_index);
         }
         self.script.set_link_spans(link_spans);
         self.frame_profile.finish(4, phase);
@@ -102,6 +149,7 @@ impl<H: UiHost> StockUi<H> {
             String,
         )>,
     ) {
+        self.frame_profile.work.convert_calls += 1;
         if let QuadContent::Movie { handle } = &q.content {
             if let Some((texture, bitmap)) = self.movie_images.picture(*handle) {
                 let [width, height] = [self.size.0 as f32, self.size.1 as f32];

@@ -246,6 +246,52 @@ fn adjacent_hud_batches_match_the_single_quad_painter() {
     let single = readback(paint);
     assert_eq!(single.len(), batched.len());
     assert_eq!(batched.iter().zip(&single).position(|(a, b)| a != b), None);
+
+    let redraw = |ui: &mut ViewerUi| {
+        let before = ui.frame_work();
+        ui.rebuild();
+        let after = ui.frame_work();
+        ((after.extracted_entries - before.extracted_entries)
+            - (after.convert_calls - before.convert_calls)) as usize
+    };
+    let stock = redraw(&mut ui);
+    let quads: usize = ui.font_paint.entries.iter().map(|(_, draws)| draws.len()).sum();
+    let chars: usize = ui.font_paint.entries.iter().filter_map(|(entry, _)| {
+        match &entry.content {
+            QuadContent::Text { text: Some(s), .. } => Some(s.chars().count()),
+            _ => None,
+        }
+    }).sum();
+    assert_eq!(stock, ui.font_paint.entries.len());
+    assert!(stock > 0 && quads > 0);
+    assert!(readback(ui.publish_for_render(&[])) == batched);
+    eprintln!("Unchanged stock HUD reused {stock} ordinary FontStrings ({chars} source characters, {quads} glyph quads)");
+
+    ui.script.run(r#"
+        HudLabel = UIParent:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+        HudLabel:SetPoint("CENTER", UIParent, "CENTER", 0, 64)
+        HudLabel:SetWidth(164); HudLabel:SetHeight(32); HudLabel:SetText("First")
+    "#).unwrap();
+    ui.rebuild();
+    let first = readback(ui.publish_for_render(&[]));
+    assert!(first != batched);
+    ui.script.run("HudLabel:SetText('Second'); HudLabel:SetTextColor(0,1,0)").unwrap();
+    let reused = redraw(&mut ui);
+    assert_eq!(reused + 1, ui.font_paint.entries.len());
+    let edited = readback(ui.publish_for_render(&[]));
+    assert!(edited != first);
+    ui.font_paint.entries.clear();
+    assert_eq!(redraw(&mut ui), 0);
+    assert!(readback(ui.publish_for_render(&[])) == edited);
+
+    ui.set_window_scale(1.25);
+    assert_eq!(redraw(&mut ui), 0);
+    let replacement = source_text::load_chain(ui.chain.clone()).unwrap();
+    assert_eq!(replacement.generation, ui.font_atlas.generation);
+    ui.font_atlas = replacement;
+    ui.font_atlas.begin_frame(ui.font_dpi);
+    ui.seat_source_measurer();
+    assert_eq!(redraw(&mut ui), 0);
 }
 
 #[test]

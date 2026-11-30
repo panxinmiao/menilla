@@ -22,7 +22,7 @@ mod measurer;
 mod outline;
 mod pack;
 
-pub use engine::UiFontAtlas;
+pub use engine::{FontLayoutVersion, UiFontAtlas};
 mod backend;
 pub mod extract;
 pub use backend::{Rect, UiQuad, UvRect};
