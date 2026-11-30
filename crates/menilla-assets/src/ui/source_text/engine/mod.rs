@@ -93,6 +93,12 @@ pub struct GlyphRef {
     pub y_off: f32,
 }
 
+impl GlyphRef {
+    fn cell_key(&self, ppem: u16, bake: Bake) -> GlyphKey {
+        (self.key.font_id, self.glyph_id, ppem, bake)
+    }
+}
+
 /// One character at one `(face, ppem)`. The step law is per glyph ([`TextEngine::step`]), so a
 /// character shaping to two glyphs would take two steps; in the client faces none does.
 pub struct CharCell {
@@ -363,9 +369,16 @@ impl TextEngine {
         if let Some(known) = self.chars.get(&(face, ppem, ch)) {
             let Some(bake) = bake else { return };
             // The pen metrics are cached; the cells for this bake may not be.
+            if known
+                .glyphs
+                .iter()
+                .all(|g| self.cells.contains_key(&g.cell_key(ppem, bake)))
+            {
+                return;
+            }
             let glyphs = known.glyphs.clone();
             for g in &glyphs {
-                self.ensure_cell(g.key.font_id, ppem, bake, g);
+                self.ensure_cell(ppem, bake, g);
             }
             return;
         }
@@ -495,8 +508,7 @@ impl TextEngine {
         }
         if let Some(bake) = bake {
             for g in &glyphs {
-                let g = *g;
-                self.ensure_cell(g.key.font_id, ppem, bake, &g);
+                self.ensure_cell(ppem, bake, g);
             }
         }
         self.chars.insert((face, ppem, ch), CharCell { glyphs });
@@ -552,8 +564,8 @@ impl TextEngine {
     /// Its top sits `pad` rows over FreeType's `bitmap_top`, which the reference's vertical seat
     /// (`0x5d1360`) hangs from the ascender, so the ink keeps the bitmap's own row. Only the
     /// raster's first `ppem` rows are baked ([`em_rows`]), before any ring, and they keep their rows.
-    fn ensure_cell(&mut self, face_id: fontdb::ID, ppem: u16, bake: Bake, g: &GlyphRef) {
-        let key: GlyphKey = (face_id, g.glyph_id, ppem, bake);
+    fn ensure_cell(&mut self, ppem: u16, bake: Bake, g: &GlyphRef) {
+        let key = g.cell_key(ppem, bake);
         if self.cells.contains_key(&key) {
             return;
         }
@@ -678,7 +690,7 @@ impl TextEngine {
 
     pub fn cell_for_glyph(&self, ppem: u16, bake: Bake, g: &GlyphRef) -> Option<GlyphInfo> {
         self.cells
-            .get(&(g.key.font_id, g.glyph_id, ppem, bake))
+            .get(&g.cell_key(ppem, bake))
             .copied()
             .flatten()
     }
@@ -876,4 +888,46 @@ impl OwnedCell {
             OwnedCell::Rgba(c) => Cell::Rgba(c),
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires original client fonts (MYTH_WOW_DATA)"]
+fn warm_glyphs_keep_the_sheet_and_materialize_new_bakes() {
+    let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+    let chain = benilla_formats::Chain::open(std::path::Path::new(&data)).unwrap();
+    let mut atlas = UiFontAtlas::load(chain, 1.).unwrap();
+    let text = "Atlas Atlas";
+    let mut run = |legacy: bool| {
+        let mut recorded = Vec::new();
+        for bake in [Bake::default(), Bake { radius: 2, mono: true }] {
+            let ensure = |atlas: &UiFontAtlas| {
+                let mut e = atlas.lock();
+                let face = e.default_face;
+                e.ensure_metrics(face, 14, text);
+                if legacy {
+                    // Previously every known character copied its glyphs and checked each cell.
+                    for ch in text.chars() {
+                        let glyphs = e.char_cell(face, 14, ch).unwrap().glyphs.clone();
+                        for g in &glyphs {
+                            e.ensure_cell(14, bake, g);
+                        }
+                    }
+                } else {
+                    e.ensure_str(face, 14, bake, text);
+                }
+            };
+            ensure(&atlas);
+            let (_, cells) = atlas.take_uploads();
+            assert_eq!(cells.len(), 5, "A, t, l, a, and s each need ink in this bake");
+            recorded.extend(cells.into_iter().map(|c| (c.x, c.y, c.w, c.h, c.rgba)));
+            ensure(&atlas);
+            assert!(atlas.take_uploads().1.is_empty());
+        }
+        atlas.lock().reset_pending = true;
+        atlas.begin_frame(1.);
+        recorded
+    };
+    let previous = run(true);
+    assert!(previous == run(false), "warm lookups changed atlas placement or texels");
 }
