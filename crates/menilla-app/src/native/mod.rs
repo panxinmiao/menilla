@@ -1221,14 +1221,13 @@ impl Client {
             for &guid in objects.listed_guids().iter() {
                 let object = objects.object(guid).expect("listed actor is live");
                 if let Some(input) = objects::input(guid, object) {
-                    world.update_client_actor_pose(engine, input)?;
                     let moving = object.animation_motion();
                     let combat = combat_frames.remove(&guid).unwrap_or_default();
                     let traced_requests = (Some(guid) == self_guid
                         && !combat.requests.is_empty()
                         && menilla_assets::trace::enabled_for("combat"))
                     .then(|| format!("{:?}", combat.requests));
-                    let report = world.animate_client_actor_combat(
+                    let report = world.update_and_animate_client_actor_combat(
                         engine,
                         input,
                         menilla_world::presentation::actors::ActorMotionFrame {

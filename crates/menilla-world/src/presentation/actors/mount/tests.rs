@@ -75,6 +75,83 @@ fn render(view: &mut WorldView, engine: &mut Engine) -> Vec<u8> {
     engine.readback_pixels().unwrap()
 }
 
+fn check_settled_display_heading(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    input: ActorInput<'_>,
+    display_seat: NodeHandle,
+) {
+    let input = ActorInput {
+        orientation: 0.37,
+        ..input
+    };
+    let motion = || ActorMotionFrame {
+        movement: MovementState {
+            flags: move_flags::SWIMMING | move_flags::FORWARD,
+            speed: 3.,
+            ..Default::default()
+        },
+        walk_speed: select::DEFAULT_WALK_SPEED,
+        dt: DT,
+        facing: Some(ActorFacingFrame {
+            pitch: 0.45,
+            real_dt: DT,
+            ..Default::default()
+        }),
+    };
+    let clear_journal = |engine: &mut Engine| {
+        let scene = engine.scene_manager.active_scene_mut().unwrap();
+        let cursor = scene.render_mutations().cursor;
+        assert!(scene.acknowledge_render_mutations(cursor));
+    };
+    let seat_was_written = |engine: &Engine| {
+        let scene = engine.scene_manager.active_scene().unwrap();
+        scene.render_mutations().entries.iter().any(|change| change.node == display_seat)
+    };
+    let rotation = |engine: &Engine| {
+        let scene = engine.scene_manager.active_scene().unwrap();
+        scene.node(display_seat).unwrap().transform.rotation
+    };
+    let animate = |view: &mut WorldView, engine: &mut Engine| {
+        view.animate_client_actor_combat(engine, input, motion(), Default::default())
+            .unwrap().unwrap();
+    };
+    view.update_client_actor_pose(engine, input).unwrap();
+    animate(view, engine);
+    let expected = rotation(engine);
+    assert!(expected.angle_between(Quat::IDENTITY) > 0.1);
+    clear_journal(engine);
+    view.update_client_actor_pose(engine, input).unwrap();
+    assert_eq!(rotation(engine), Quat::IDENTITY);
+    assert!(seat_was_written(engine));
+    clear_journal(engine);
+    animate(view, engine);
+    assert_eq!(rotation(engine), expected);
+    assert!(seat_was_written(engine));
+
+    clear_journal(engine);
+    view.update_and_animate_client_actor_combat(engine, input, motion(), Default::default())
+        .unwrap().unwrap();
+    assert_eq!(rotation(engine), expected);
+    assert!(!seat_was_written(engine), "unchanged heading must keep the seat clean");
+
+    let raw = ActorMotionFrame {
+        facing: None,
+        ..motion()
+    };
+    view.update_and_animate_client_actor_combat(engine, input, raw, Default::default())
+        .unwrap().unwrap();
+    assert_eq!(rotation(engine), Quat::IDENTITY);
+
+    engine.scene_manager.active_scene_mut().unwrap()
+        .edit_node(display_seat).set_rotation(expected);
+    let pose = view.client_actors.actors.get_mut(&input.guid).unwrap().pose.take().unwrap();
+    assert!(view.update_and_animate_client_actor_combat(engine, input, motion(), Default::default())
+        .unwrap().is_none());
+    assert_eq!(rotation(engine), Quat::IDENTITY);
+    view.client_actors.actors.get_mut(&input.guid).unwrap().pose = Some(pose);
+}
+
 fn check_installed_strafe(view: &mut WorldView, engine: &mut Engine, rider: ActorInput<'_>) {
     use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -277,6 +354,7 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
     let actor = &view.client_actors.actors[&RIDER];
     let (entity, body_seat) = (actor.entity, actor.body_seat);
     assert!(!view.client_actor_has_mount(RIDER));
+    check_settled_display_heading(&mut view, &mut engine, on_foot, body_seat);
 
     let eye = position + Vec3::new(4.5, 3.5, 5.5);
     let target = position + 1.5 * Vec3::Y;
@@ -474,6 +552,7 @@ fn installed_mount_drives_live_rider_seat_and_flourish_without_rebuilding_body()
         "animated mount seat must carry the unchanged rider root"
     );
 
+    check_settled_display_heading(&mut view, &mut engine, mounted, horse);
     check_installed_strafe(&mut view, &mut engine, mounted);
     for _ in 0..12 {
         tick(&mut view, &mut engine, mounted, rest);

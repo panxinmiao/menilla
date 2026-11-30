@@ -784,7 +784,7 @@ impl WorldView {
             .get(&guid)
             .and_then(|actor| actor.transport_rotation)
             .unwrap_or_else(|| Quat::from_rotation_y(orientation));
-        self.write_client_pose(engine, guid, position_wow, rotation)
+        self.write_client_pose(engine, guid, position_wow, rotation, true)
     }
 
     /// Project a sampled transport deck onto its existing canonical GO.
@@ -815,7 +815,7 @@ impl WorldView {
             return Ok(false);
         }
         let rotation = menilla_assets::coords::wow_rotation(rotation_wow);
-        self.write_client_pose(engine, guid, position_wow, rotation)?;
+        self.write_client_pose(engine, guid, position_wow, rotation, true)?;
         self.client_actors
             .actors
             .get_mut(&guid)
@@ -830,6 +830,7 @@ impl WorldView {
         guid: u64,
         position_wow: [f32; 3],
         rotation: Quat,
+        reset_display: bool,
     ) -> Result<bool> {
         let Some(actor) = self.client_actors.actors.get(&guid) else {
             return Ok(false);
@@ -847,7 +848,9 @@ impl WorldView {
             .edit_node(root)
             .set_position_vec(position)
             .set_rotation(rotation);
-        actor.set_display_rotation(scene, Quat::IDENTITY);
+        if reset_display {
+            actor.set_display_rotation(scene, Quat::IDENTITY);
+        }
         if changed && actor.kind == EntityKind::GameObject {
             self.note_go_collision_change(guid, "move");
         }
@@ -859,15 +862,47 @@ impl WorldView {
         engine: &mut Engine,
         input: ActorInput<'_>,
     ) -> Result<bool> {
+        self.project_actor_pose(engine, input, false)
+    }
+
+    fn project_actor_pose(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        facing_will_run: bool,
+    ) -> Result<bool> {
         ensure!(
             input.position_wow.iter().all(|v| v.is_finite()) && input.orientation.is_finite(),
             "nonfinite actor pose"
         );
-        let rotation = self.client_actors.actors.get(&input.guid).map_or_else(
-            || actor_rotation(input),
-            |actor| actor.projected_rotation(input),
-        );
-        self.write_client_pose(engine, input.guid, input.position_wow, rotation)
+        let Some(actor) = self.client_actors.actors.get(&input.guid) else {
+            return Ok(false);
+        };
+        let rotation = actor.projected_rotation(input);
+        let has_display_driver =
+            actor.root.is_some() && actor.driver.is_some() && actor.pose.is_some();
+        self.write_client_pose(
+            engine,
+            input.guid,
+            input.position_wow,
+            rotation,
+            !(facing_will_run && has_display_driver),
+        )
+    }
+
+    /// Project the canonical pose and drive its visual facing before any scene reader.
+    /// A driven body or mount receives just the final offset. A standalone
+    /// descriptor update still restores the raw heading.
+    pub fn update_and_animate_client_actor_combat(
+        &mut self,
+        engine: &mut Engine,
+        input: ActorInput<'_>,
+        frame: ActorMotionFrame,
+        combat: ActorCombatFrame,
+    ) -> Result<Option<ActorCombatReport>> {
+        let facing_will_run = frame.facing.is_some() && frame.dt.is_finite() && frame.dt >= 0.;
+        self.project_actor_pose(engine, input, facing_will_run)?;
+        self.animate_client_actor_combat(engine, input, frame, combat)
     }
     /// Source player/body driver before the one Engine update; the caller supplies canonical motion.
     pub fn animate_client_actor(
