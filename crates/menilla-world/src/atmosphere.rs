@@ -1153,19 +1153,11 @@ impl Atmosphere {
         &mut self,
         scene: &mut Scene,
         assets: &AssetServer,
-    ) -> Option<Affine3A> {
+    ) -> Option<(Affine3A, &crate::runtime::source_order::SourceOrder)> {
         ffx::configure_source_scene(scene);
         Self::configure_scene(scene);
-        self.prepare_order(scene, assets)
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn freeze_order(
-        &self,
-        frame: &myth::scene::SceneFrame<'_>,
-        camera_world: Affine3A,
-    ) -> Result<crate::runtime::source_order::FrozenSourceOrder> {
-        self.source_order.freeze(frame, camera_world)
+        let camera = self.prepare_order(scene, assets)?;
+        Some((camera, &self.source_order))
     }
 
     #[cfg(not(target_arch = "wasm32"))]

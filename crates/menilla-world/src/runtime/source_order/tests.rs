@@ -151,11 +151,13 @@ fn frozen_view_orders_only_sealed_draws_and_survives_later_source_edits() {
     let (frame_id, owned, leaf_transforms) = {
         let publication = scene.publish_frame();
         let owned = order.freeze(&publication, camera_world).unwrap();
+        assert!(std::ptr::eq(order.depth_companions(), owned.depth_companions()));
         let leaf_transforms =
             [near, far, far].map(|node| publication.scene().world_transform(node).unwrap());
         let reverse = order
             .freeze(&publication, Affine3A::from_translation(Vec3::NEG_Z * 12.))
             .unwrap();
+        assert!(Arc::ptr_eq(&owned.companions, &reverse.companions));
         let mut reverse_keys = reverse.accepted_keys(
             publication.id(),
             &view_draws,

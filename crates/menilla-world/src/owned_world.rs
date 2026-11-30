@@ -30,7 +30,7 @@ pub struct OwnedWorldComposition {
     order: FrozenSourceOrder,
     effects: AtmosphereEffectsFrame,
     gx: Option<StaticWorldFrame>,
-    source_times: Option<[Duration; 7]>,
+    source_times: Option<[Duration; 8]>,
 }
 
 const _: fn() = || {
@@ -52,9 +52,9 @@ impl OwnedWorldComposition {
         self.view.frame_id()
     }
 
-    /// Snapshot and GX work can overlap. The join wait is producer wall time after capture.
-    pub fn source_timings(&self) -> Option<[(&'static str, Duration); 7]> {
-        let [order, scene, freeze, snapshot, effects, overlap, wait] = self.source_times?;
+    /// Order sampling and GX share a job. The join wait is producer wall time after capture.
+    pub fn source_timings(&self) -> Option<[(&'static str, Duration); 8]> {
+        let [order, scene, freeze, snapshot, effects, overlap, wait, order_overlap] = self.source_times?;
         Some([
             ("owned_prepare_order", order),
             ("owned_publish_scene", scene),
@@ -63,6 +63,7 @@ impl OwnedWorldComposition {
             ("owned_capture_effects", effects),
             ("owned_static_gx_snapshot_overlap", overlap),
             ("owned_static_gx_join_wait", wait),
+            ("owned_freeze_order_snapshot_overlap", order_overlap),
         ])
     }
 
@@ -156,7 +157,7 @@ impl WorldView {
         static OWNED_PROFILE: OnceLock<bool> = OnceLock::new();
         let owned_profile = *OWNED_PROFILE
             .get_or_init(|| std::env::var("MENILLA_RENDER_PROFILE").as_deref() == Ok("1"));
-        let mut capture_times = owned_profile.then(|| (Instant::now(), [Duration::ZERO; 7]));
+        let mut capture_times = owned_profile.then(|| (Instant::now(), [Duration::ZERO; 8]));
         let mut mark = |index| {
             if let Some((last, times)) = &mut capture_times {
                 let now = Instant::now();
@@ -164,7 +165,7 @@ impl WorldView {
                 *last = now;
             }
         };
-        let camera_world = atmosphere
+        let (camera_world, source_order) = atmosphere
             .prepare_owned_order(scene, &engine.assets)
             .context("world camera transform is unavailable")?;
         mark(0);
@@ -178,17 +179,22 @@ impl WorldView {
             })
             .context("world camera sample is unavailable")?;
         mark(1);
-        let order = atmosphere.freeze_order(&frame, camera_world)?;
-        mark(2);
+        // The declaration is sealed before either reader samples this frame.
+        let companions = source_order.depth_companions();
         let concurrent = gx_view.as_ref().is_some_and(|view| view.supported)
             && rayon::current_num_threads() > 1;
         let mut gx = None;
         let mut gx_span = None;
+        let mut order = None;
+        let mut order_span = None;
         let static_world = &mut self.static_world;
         let rooms = &self.rooms;
         let lights = self.lights.bindings();
         let assets = &engine.assets;
-        let capture_gx = || {
+        let capture_map = || {
+            let start = owned_profile.then(Instant::now);
+            order = Some(source_order.freeze(&frame, camera_world));
+            order_span = start.map(|start| (start, Instant::now()));
             let start = profiling.then(Instant::now);
             gx = gx_view.and_then(|input| {
                 static_world.extract_view(input, scene, assets, rooms, &lights, false)
@@ -198,31 +204,36 @@ impl WorldView {
         let mut capture_view = || {
             let start = owned_profile.then(Instant::now);
             let view = extractor.capture_with_transparent_companions(
-                &frame, &sample, assets, time, order.depth_companions(),
+                &frame, &sample, assets, time, companions,
             );
             (view, start.map(|start| (start, Instant::now())))
         };
-        // Both readers finish under this publication borrow. Only GX leaves the producer.
+        // Both readers finish under the same publication borrow.
         let (view, view_span) = if concurrent {
             rayon::in_place_scope(|scope| {
-                scope.spawn(|_| capture_gx());
+                scope.spawn(|_| capture_map());
                 capture_view()
             })
         } else {
-            capture_gx();
+            capture_map();
             capture_view()
         };
+        let order = order.expect("map reader joined")?;
         let view = view?;
         let effects_start = owned_profile.then(Instant::now);
         let effects = atmosphere.capture_effects(&mut self.effects);
-        if let (Some((_, times)), Some((start, end)), Some((gx_start, gx_end)), Some(joined)) =
-            (&mut capture_times, view_span, gx_span, effects_start)
+        if let (Some((_, times)), Some((start, end)), Some((os, oe)), Some(joined)) =
+            (&mut capture_times, view_span, order_span, effects_start)
         {
+            times[2] = oe - os;
             times[3] = end - start;
             times[4] = joined.elapsed();
-            times[5] = gx_end.min(end).saturating_duration_since(gx_start.max(start));
+            if let Some((gx_start, gx_end)) = gx_span {
+                times[5] = gx_end.min(end).saturating_duration_since(gx_start.max(start));
+            }
             if concurrent {
                 times[6] = joined - end;
+                times[7] = oe.min(end).saturating_duration_since(os.max(start));
             }
         }
         if let Some((start, end)) = gx_span {

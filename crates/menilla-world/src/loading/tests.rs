@@ -2283,8 +2283,8 @@ fn installed_northshire_stormwind_prop_groups_sleep_and_wake_with_the_camera() {
         }
         let active_anchors = order_anchors.values().filter(|&&active| active).count();
         let atmosphere = view.atmosphere.as_mut().unwrap();
-        let camera = atmosphere.prepare_owned_order(scene, &engine.assets).unwrap();
-        let frozen = atmosphere.freeze_order(&scene.publish_frame(), camera).unwrap();
+        let (camera, order) = atmosphere.prepare_owned_order(scene, &engine.assets).unwrap();
+        let frozen = order.freeze(&scene.publish_frame(), camera).unwrap();
         assert_eq!(frozen.anchor_count(), order_anchors.len());
         assert_eq!(frozen.sampled_anchor_count(), active_anchors);
         assert!(active_anchors < order_anchors.len());
