@@ -38,6 +38,13 @@ pub struct RestingSupport {
     stationary_base: Option<(u64, [f32; 2])>,
 }
 
+impl RestingSupport {
+    /// The resting position and surface identity used by consumer replay fingerprints.
+    pub const fn position_and_ground(&self) -> (Vec3, Option<u64>) {
+        (self.position, self.ground)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MoverState {
     pub pos: Vec3,
