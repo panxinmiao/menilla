@@ -17,6 +17,8 @@ use std::collections::{BTreeSet, HashMap};
 pub struct EquipmentPolicy {
     pub effective_display_ids: [u32; 10],
     pub held_items: [VirtualItem; 2],
+    /// Optional host-owned attachment for each hand. Missing entries use source routing.
+    pub held_attachment_overrides: [Option<u16>; 2],
     pub ranged_weapon_visual: bool,
     pub helmet_visibility_override: Option<[u32; 2]>,
     pub helmet_visibility_repair: Option<u32>,
@@ -218,7 +220,7 @@ pub fn dress_loadout(
         None
     };
     let ranged = main.class == Some(2) && matches!(main.subclass, Some(2 | 3 | 16 | 18 | 19));
-    let main_attach = held_item_attachment(
+    let main_attach = policy.held_attachment_overrides[0].or(held_item_attachment(
         if ranged { 2 } else { 0 },
         u32::from(main.inventory_type.unwrap_or(0)),
         main.sheath.unwrap_or(0),
@@ -229,13 +231,13 @@ pub fn dress_loadout(
         } else {
             1
         },
-    );
-    let off_attach = held_item_attachment(
+    ));
+    let off_attach = policy.held_attachment_overrides[1].or(held_item_attachment(
         1,
         u32::from(off.inventory_type.unwrap_or(0)),
         off.sheath.unwrap_or(0),
         if sheathed { 0 } else { 1 },
-    );
+    ));
     let off_shield = off.inventory_type == Some(14);
     for (slot, col, directory, attach, helmet) in [
         (0, 0, "Head", Some(11), true),
