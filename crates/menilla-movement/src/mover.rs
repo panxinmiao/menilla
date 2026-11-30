@@ -35,6 +35,7 @@ pub struct RestingSupport {
     position: Vec3,
     ground: Option<u64>,
     publication: u64,
+    stationary_base: Option<(u64, [f32; 2])>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -236,9 +237,24 @@ pub fn step(
         && knockback.is_none()
         && !player.airborne_prev
         && !dives;
-    // A newly published collision world can reuse the same collider ID under a different owner.
+    // A carrier can publish every tick on another part of the map. Reuse dry,
+    // stationary support only when both capsules see the same resident layers.
+    let dry_idle = idle
+        && water_floor.is_none()
+        && player.modes == MoveModes::default()
+        && !player.swimming
+        && !player.steep_support
+        && !player.wedged
+        && player.airborne_since.is_none()
+        && player.vel_y == 0.
+        && player.horiz_vel == Vec3::ZERO;
     if let Some(rest) = player.rest.filter(|rest| {
-        idle && rest.position == player.pos && rest.publication == world.publication()
+        idle && rest.position == player.pos
+            && (rest.publication == world.publication()
+                || (dry_idle
+                    && rest.stationary_base.is_some_and(|base| {
+                        world.stationary_support_base(capsule, center, SKIN_WIDTH) == Some(base)
+                    })))
     }) {
         player.vel_y = 0.0;
         player.horiz_vel = Vec3::ZERO;
@@ -540,6 +556,7 @@ pub fn step(
     // The water and hover lifts run on idle frames too, so a lifting body is not yet at rest.
     let lifted = center.y != lift_from;
 
+    let previous_position = player.pos;
     player.pos = center - half_h;
 
     // The mover's own airborne record: a launch frame counts though the body still stands, or the
@@ -550,10 +567,13 @@ pub fn step(
     } else {
         None
     };
-    player.rest = (grounded && !held && !jumped && !lifted).then_some(RestingSupport {
+    player.rest = (grounded && !held && !jumped && !lifted).then(|| RestingSupport {
         position: player.pos,
         ground,
         publication: world.publication(),
+        stationary_base: (dry_idle && on_walkable && previous_position == player.pos)
+            .then(|| world.stationary_support_base(capsule, center, SKIN_WIDTH))
+            .flatten(),
     });
     Outcome {
         held,
@@ -1255,6 +1275,42 @@ mod tests {
         assert!(player.rest.is_some());
         assert_eq!(idle(&mut player, &previous).ground, Some(0));
         let resting_position = player.pos;
+        let base = std::sync::Arc::new(previous);
+        let mut deck = BodyGeometry::flat_floor(2.).meshes.remove(0);
+        deck.source_id = 3;
+        let pin = crate::collision::PreparedBodyShape::for_mesh(&deck, None).unwrap();
+        let carrier = |x: f32| {
+            BodyWorld::with_positioned_appended(
+                &base,
+                std::slice::from_ref(&deck),
+                std::slice::from_ref(&pin),
+                &[Some(crate::collision::BodyPose {
+                    translation: [x, 0., 0.],
+                    rotation: [0., 0., 0., 1.],
+                })],
+            )
+            .unwrap()
+        };
+        let far = carrier(80.);
+        let parked = player.rest.unwrap();
+        assert!(parked.stationary_base.is_some());
+        assert_eq!(idle(&mut player, &far).ground, Some(0));
+        assert_eq!(
+            player.rest,
+            Some(parked),
+            "distant motion preserves certified support"
+        );
+        let alongside = carrier(0.);
+        let mut oracle = player.clone();
+        oracle.rest = None;
+        assert_eq!(
+            idle(&mut player, &alongside).ground,
+            idle(&mut oracle, &alongside).ground
+        );
+        assert_eq!(player.rest.unwrap().publication, alongside.publication());
+        assert!(player.rest.unwrap().stationary_base.is_none());
+        assert_eq!(idle(&mut player, &far).ground, Some(0));
+        assert_eq!(player.rest.unwrap().publication, far.publication());
         assert_eq!(idle(&mut player, &current).ground, Some(1));
         assert!(player.pos.distance(resting_position) < 1e-5);
         assert_eq!(idle(&mut player, &current).ground, Some(1));

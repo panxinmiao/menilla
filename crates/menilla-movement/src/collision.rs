@@ -379,6 +379,9 @@ impl BodyLayer {
 }
 pub struct BodyWorld {
     layers: Vec<Arc<BodyLayer>>,
+    // When the resident layers retain their exact order and collider IDs,
+    // identify which layers the current overlay added on either side.
+    resident_layers: Option<(u64, std::ops::Range<usize>)>,
     resident: bool,
     resident_bounds: Option<[[f32; 2]; 2]>,
     terrain: Option<crate::residency::TerrainResidency>,
@@ -463,6 +466,7 @@ impl BodyWorld {
         fingerprint = fingerprint_meshes(fingerprint, &geometry.meshes, &layer.bodies, &[]);
         Ok(Self {
             layers: vec![layer],
+            resident_layers: None,
             resident: geometry.resident,
             resident_bounds: geometry.resident_bounds,
             terrain: geometry.terrain_tiles.as_ref().map(|tiles| {
@@ -589,7 +593,7 @@ impl BodyWorld {
         let fingerprint = fingerprint_meshes(self.fingerprint, meshes, &bodies, poses);
         preparation.shape_preparation = started.elapsed();
         let started = Instant::now();
-        let layers = if poses.iter().any(Option::is_some) {
+        let (layers, resident_layers) = if poses.iter().any(Option::is_some) {
             let (kinematic, baked): (Vec<_>, Vec<_>) =
                 bodies.into_iter().partition(|body| body.pose.is_some());
             // Avian visits the kinematic tree before the static tree. Keep
@@ -597,10 +601,11 @@ impl BodyWorld {
             let mut layers = Vec::with_capacity(self.layers.len() + 2);
             layers.push(BodyLayer::moving(kinematic));
             layers.extend_from_slice(&self.layers);
+            let resident = 1..layers.len();
             if !baked.is_empty() {
                 layers.push(BodyLayer::new(baked));
             }
-            layers
+            (layers, Some((self.publication, resident)))
         } else {
             // Keep the established traversal order for baked snapshots.
             let mut merged: Vec<_> = self
@@ -609,11 +614,12 @@ impl BodyWorld {
                 .flat_map(|layer| layer.bodies.iter().cloned())
                 .collect();
             merged.append(&mut bodies);
-            vec![BodyLayer::new(merged)]
+            (vec![BodyLayer::new(merged)], None)
         };
         preparation.top_level_bvh = started.elapsed();
         Arc::new(Self {
             layers,
+            resident_layers,
             resident: self.resident,
             resident_bounds: self.resident_bounds,
             terrain: self.terrain.clone(),
@@ -641,6 +647,36 @@ impl BodyWorld {
     /// Source collider IDs belong to this immutable publication.
     pub(crate) fn publication(&self) -> u64 {
         self.publication
+    }
+
+    /// The stationary mover only casts vertically. Across two overlays, its
+    /// support can come from the same immutable base if neither overlay has a
+    /// body anywhere in that capsule's column. Include the actual capsule
+    /// dimensions so a caller changing shapes must classify it again.
+    pub(crate) fn stationary_support_base(
+        &self,
+        capsule: &Capsule,
+        center: Vec3,
+        skin: f32,
+    ) -> Option<(u64, [f32; 2])> {
+        let dimensions = [capsule.shape.radius, capsule.shape.half_height()];
+        let Some((base, resident)) = &self.resident_layers else {
+            return Some((self.publication, dimensions));
+        };
+        let mut column = bounds(capsule, center, skin);
+        column.mins.y = f32::MIN;
+        column.maxs.y = f32::MAX;
+        let overlaps = self.layers.iter().enumerate().any(|(index, layer)| {
+            !resident.contains(&index)
+                && match layer.bvh.get() {
+                    Some(tree) => tree.intersect_aabb(&column).next().is_some(),
+                    None => layer
+                        .transport_bounds
+                        .iter()
+                        .any(|area| area.intersects(&column)),
+                }
+        });
+        (!overlaps).then_some((*base, dimensions))
     }
     pub fn terrain_resident(&self, min: [f32; 2], max: [f32; 2]) -> bool {
         self.resident
