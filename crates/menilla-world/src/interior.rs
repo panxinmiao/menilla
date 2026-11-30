@@ -635,7 +635,6 @@ impl PreparedRoomRebuild {
 pub(crate) struct BoundPickParts<'a> { scene: u32, parts: &'a [Part], owner: Option<&'a OwnedPickOwner> }
 struct OwnedPickOwner { decoded: std::sync::Weak<menilla_assets::DecodedModel>, identity: Arc<()> }
 impl<'a> BoundPickParts<'a> {
-    #[cfg(test)]
     pub(crate) fn batches(self) -> impl Iterator<Item=(usize,NodeHandle)> + 'a {
         self.parts.iter().map(|part| (part.batch,part.node))
     }
