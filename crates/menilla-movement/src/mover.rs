@@ -256,6 +256,10 @@ pub fn step(
                         world.stationary_support_base(capsule, center, SKIN_WIDTH) == Some(base)
                     })))
     }) {
+        player.rest = Some(RestingSupport {
+            publication: world.publication(),
+            ..rest
+        });
         player.vel_y = 0.0;
         player.horiz_vel = Vec3::ZERO;
         return Outcome {
@@ -1295,11 +1299,16 @@ mod tests {
         let parked = player.rest.unwrap();
         assert!(parked.stationary_base.is_some());
         assert_eq!(idle(&mut player, &far).ground, Some(0));
-        assert_eq!(
-            player.rest,
-            Some(parked),
-            "distant motion preserves certified support"
-        );
+        assert_eq!(player.rest.unwrap().stationary_base, parked.stationary_base);
+        assert_eq!(player.rest.unwrap().publication, far.publication());
+        let mut hovering = player.clone();
+        hovering.modes.hover = true;
+        let mut reclassified = hovering.clone();
+        reclassified.rest = None;
+        idle(&mut reclassified, &base);
+        idle(&mut hovering, &base);
+        assert_eq!(hovering.pos, reclassified.pos);
+        assert!(hovering.pos.y > resting_position.y);
         let alongside = carrier(0.);
         let mut oracle = player.clone();
         oracle.rest = None;
