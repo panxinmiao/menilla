@@ -1,9 +1,10 @@
 //! Engine-independent pinned631 GroupState, retaining the source cells and callbacks.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
-    stamp, GroupArg as FillArg, GroupLine as UiError, GroupStamp, GroupView, RaidRow, RosterCells,
-    GROUPTYPE_RAID,
+    stamp, GroupArg as FillArg, GroupLine as UiError, GroupStamp, GroupView, RaidRow, GROUPTYPE_RAID,
 };
+#[cfg(test)]
+use super::RosterCells;
 use benilla_protocol::messages::{
     party_operation, party_result, patch_auras, GroupLootInfo, GroupMemberEntry,
     PartyMemberStatsInfo,

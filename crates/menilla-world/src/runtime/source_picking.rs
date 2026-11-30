@@ -706,6 +706,7 @@ impl PickState {
         )
     }
 
+    #[cfg(test)]
     pub(crate) fn pick_targets_with_prepared<'a>(
         &self,
         scene: &Scene,

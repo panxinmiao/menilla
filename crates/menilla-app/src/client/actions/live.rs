@@ -207,7 +207,7 @@ impl Actions {
         &mut self,
         macros: Option<&HashMap<u32, MacroBinding>>,
         control_lost: bool,
-        mut read: impl FnMut(u32, bool) -> (bool, bool),
+        read: impl FnMut(u32, bool) -> (bool, bool),
         include_reactive: bool,
     ) -> Vec<ActionDebt> {
         self.refresh_usable_with_items(

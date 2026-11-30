@@ -13,7 +13,7 @@ const BUY_SILENT: u8 = 6;
 pub(crate) mod calls;
 pub(crate) mod live;
 pub(crate) mod net;
-pub(crate) use net::{Notice, Placed};
+pub(crate) use net::Notice;
 pub(crate) mod prices;
 #[cfg(test)]
 mod tests;

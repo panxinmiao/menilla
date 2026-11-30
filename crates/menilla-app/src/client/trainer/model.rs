@@ -4,7 +4,7 @@ use super::{
         category, service_description_waiting, service_group, service_icon_waiting, service_kind,
         service_tooltip, ServiceText,
     },
-    TrainerOpen, TRAINER_TYPE_MOUNT,
+    TrainerOpen,
 };
 use benilla_formats::{
     ItemDisplayCatalog, LearnEffect, SkillLineCatalog, SpellCatalog, SPELL_EFFECT_LEARN_PET_SPELL,

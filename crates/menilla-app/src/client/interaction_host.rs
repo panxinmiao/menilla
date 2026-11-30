@@ -6,7 +6,7 @@ use super::{
     gameobjects::{
         self,
         action::{self, FillArg, GoAction, LockError},
-        npc::{self, ServiceAction, ServiceArm},
+        npc::{self, ServiceAction},
         strategy,
     },
     host::{self, HostAction},

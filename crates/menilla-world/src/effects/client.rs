@@ -1618,6 +1618,7 @@ impl ClientSpellEffects {
     }
     /// Source at=None is stable within producer order: prior CastEvents, the
     /// current channel poll (including its cuts), then the unstamped aura watch.
+    #[cfg(test)]
     fn resolve_unstamped_before_morph(
         &mut self,
         kit_tail: Vec<Command>,

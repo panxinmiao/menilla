@@ -9,11 +9,11 @@ mod notices;
 mod tests;
 pub(crate) mod visual;
 
-pub(crate) use cache::{PlayerAuraCache, PlayerAuraSnapshot, Publish};
-pub(crate) use cancel::{AuraCancel, CancelEffect, CancelGate, CancelPlayer};
+pub(crate) use cache::{PlayerAuraCache, Publish};
+pub(crate) use cancel::{AuraCancel, CancelEffect, CancelGate};
 pub(crate) use duration::{AuraClock, AuraDurations};
-pub(crate) use live::{AuraLive, AuraViews, PetBookView, UnitAuraSource};
-pub(crate) use notices::{field_notices, AuraFieldNotice, AuraNotice, AuraWatch, AURA_WATCH_SPAN};
+pub(crate) use live::{AuraLive, AuraViews, PetBookView};
+pub(crate) use notices::{field_notices, AuraNotice, AuraWatch, AURA_WATCH_SPAN};
 
 /// These two resources survive avatar teardown/worldport and VM reload. Clear
 /// after PLAYER_LOGOUT at session end, before the next Glue VM is installed.

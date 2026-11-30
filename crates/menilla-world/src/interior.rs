@@ -747,6 +747,7 @@ impl WorldRooms {
         };
         refresh_retained_wmo_index(&mut self.retained_wmo_indices, index, binding);
     }
+    #[cfg(test)]
     pub(crate) fn publish_prepared_body_hulls(
         &mut self,
         hulls: Arc<Vec<[Vec3; 3]>>,
@@ -1771,6 +1772,7 @@ impl WorldRooms {
         publish_terrain_visibility(scene, &self.terrain, origin, &gate);
     }
 
+    #[cfg(test)]
     pub fn point_lights(&self) -> &[WorldPointLight] {
         &self.point_lights
     }

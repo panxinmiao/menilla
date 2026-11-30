@@ -8,7 +8,7 @@ use benilla_protocol::messages::{
 use benilla_ui::script::{QuestItemView, QuestPanel, QuestRewardSpell, QuestState};
 mod lines;
 pub(crate) mod verbs;
-pub(crate) use lines::{coin_text, FillArg, QuestEvent, QuestLine, QuestLines, QuestMessage};
+pub(crate) use lines::{coin_text, QuestEvent, QuestLine, QuestLines, QuestMessage};
 #[cfg(test)]
 pub(super) mod tests;
 /// The wire packet that opened the current panel.

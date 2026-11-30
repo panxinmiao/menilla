@@ -6,7 +6,7 @@ use super::{
     inventory,
     merchant::{self, calls::Step, live::MerchantReads, Notice},
     query_cache::Ask,
-    ClientCatalogs, ClientHost, HostAction,
+    ClientCatalogs, ClientHost,
 };
 use benilla_ui::script::{
     live::LiveAsk, CallTail, CursorPayload, ItemCall, ItemCallback, MerchantCall, RecordAsk,

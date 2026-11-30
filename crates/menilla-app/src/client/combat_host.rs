@@ -2,10 +2,7 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
     ClientHost, combat, host,
-    selection::{
-        self,
-        host::{SelectionVm, Signalled},
-    },
+    selection::{self, host::Signalled},
     selection_host::audience,
 };
 use benilla_ui::script::{ScriptCall, UiScript};

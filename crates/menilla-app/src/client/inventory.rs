@@ -15,7 +15,6 @@ pub(crate) mod live;
 pub(crate) mod records;
 pub(crate) mod slots;
 pub(crate) mod worn;
-use super::casting_inventory::CastingInventory as Items;
 pub(crate) use super::casting_inventory::{count_of, stack_counts, InventoryScope};
 use super::query_cache::Ask;
 pub(crate) mod equip_error;
@@ -24,7 +23,7 @@ pub(crate) mod moves;
 pub(crate) mod net;
 pub(crate) mod requirements;
 pub(crate) mod watch;
-pub(crate) use net::{Notice, Placed};
+pub(crate) use net::Notice;
 #[cfg(test)]
 mod tests;
 #[derive(Default)]

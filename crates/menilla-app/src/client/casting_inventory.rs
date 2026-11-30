@@ -8,7 +8,7 @@ use super::{
 };
 use benilla_formats::{ItemSubClassCatalog, SpellDisplay};
 use benilla_protocol::{
-    messages::{ItemInfo, ObjectType},
+    messages::ItemInfo,
     ObjectFields, SessionEvent,
 };
 use crossbeam_channel::Sender;

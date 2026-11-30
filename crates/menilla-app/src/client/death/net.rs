@@ -86,7 +86,7 @@ impl ClientHost {
         }
         notices
     }
-    pub(in crate::client) fn death_healer_changes_packet(
+    pub(super) fn death_healer_changes_packet(
         &mut self,
         changes: Vec<HealerChange>,
     ) -> Vec<Notice> {

@@ -1,7 +1,7 @@
 //! Pinned631 item cells, enchant/bind and random-property read laws.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::super::{casting_inventory::CastingInventory as Items, names, query_cache::Ask};
-use benilla_protocol::{ItemInfo, ObjectFields};
+use benilla_protocol::ObjectFields;
 use std::time::{Duration, Instant};
 pub(crate) const ENCHANT_SLOTS: usize = 7;
 pub(crate) type EnchantSlot = (u8, i32, u32, Option<u64>);

@@ -3,7 +3,7 @@
 mod cast;
 use super::tutorial::LowVitals;
 use benilla_protocol::{AttackSwingError, ObjectFields, SessionEvent};
-pub(crate) use cast::{AttackCast, CastRead, PrecastFacts, UnboundCast};
+pub(crate) use cast::{AttackCast, CastRead, PrecastFacts};
 use crossbeam_channel::Sender;
 use menilla_session::{
     ClientCommand,

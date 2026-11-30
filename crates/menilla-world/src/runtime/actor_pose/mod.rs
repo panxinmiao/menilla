@@ -42,8 +42,7 @@ fn pose_audits_enabled() -> bool {
 
 pub use crate::runtime::pose::math;
 #[cfg(any(test, feature = "test-support"))]
-use math::compose;
-use math::sample_locals;
+use math::{compose, sample_locals};
 #[cfg(any(test, feature = "test-support"))]
 mod transition;
 #[cfg(any(test, feature = "test-support"))]

@@ -1,4 +1,5 @@
 use super::*;
+use benilla_protocol::messages::ObjectType;
 fn item(
     objects: &mut ObjectWorld,
     guid: u64,

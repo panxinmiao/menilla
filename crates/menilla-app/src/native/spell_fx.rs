@@ -263,19 +263,12 @@ impl SpellFxBindings {
                 self.retiring_frames.push((owner, frame.clone()));
                 true
             }
-            PresentationDebt::MorphArm {
-                unit,
-                allocation,
-                spell_id,
-                ..
-            } => {
+            PresentationDebt::MorphArm { spell_id, .. } => {
                 self.morph
                     .arm(bound.expect("resolved render entity"), *spell_id);
                 true
             }
             PresentationDebt::Kit {
-                unit,
-                allocation,
                 spell_id,
                 kit_id,
                 stage,
@@ -315,8 +308,6 @@ impl SpellFxBindings {
                 true
             }
             PresentationDebt::Reap {
-                unit,
-                allocation,
                 spell_id,
                 force,
                 at,
@@ -331,11 +322,7 @@ impl SpellFxBindings {
                 });
                 true
             }
-            PresentationDebt::AuraFxEdge {
-                unit,
-                allocation,
-                at,
-            } => {
+            PresentationDebt::AuraFxEdge { at, .. } => {
                 self.runtime.queue(Command::AuraStamp {
                     owner: bound.expect("resolved render entity"),
                     at: *at,
@@ -343,8 +330,6 @@ impl SpellFxBindings {
                 true
             }
             PresentationDebt::StopHold {
-                unit,
-                allocation,
                 spell_id,
                 at,
                 ..
@@ -357,10 +342,9 @@ impl SpellFxBindings {
                 true
             }
             PresentationDebt::ChannelCut {
-                unit,
-                allocation,
                 stop_spell,
                 reap_spell,
+                ..
             } => {
                 self.runtime.queue(Command::ChannelCut {
                     owner: bound.expect("resolved render entity"),
@@ -392,18 +376,13 @@ impl SpellFxBindings {
                 }
                 true
             }
-            PresentationDebt::RebuildFx {
-                unit,
-                allocation,
-                at,
-            } => {
+            PresentationDebt::RebuildFx { at, .. } => {
                 self.rebuilds
                     .push((bound.expect("resolved render entity"), *at));
                 true
             }
             PresentationDebt::SpellGoFx(receipt) => {
                 let benilla_protocol::SessionEvent::SpellGo {
-                    caster,
                     spell_id,
                     hits,
                     misses,

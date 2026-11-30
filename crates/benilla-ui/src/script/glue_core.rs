@@ -1273,7 +1273,7 @@ mod tests {
 
     #[test]
     fn backend_leave_show_shares_lua_fifo_and_does_not_call_an_overridden_global() {
-        let s = UiScript::new_glue().unwrap();
+        let mut s = UiScript::new_glue().unwrap();
         let _ = s.take_glue_pointer_calls();
         s.run("HideCursor()").unwrap();
         s.queue_pointer_call(true);

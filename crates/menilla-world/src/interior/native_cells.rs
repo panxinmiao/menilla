@@ -56,6 +56,7 @@ const MAX_ITEMS: usize = 32;
 impl WorldRooms {
     /// Actual render owners containing source leaves from distinct MDDF roots.
     /// Diagnostic read only: at most 32 existing members, no auxiliary table.
+    #[cfg(test)]
     pub(crate) fn native_cell_cross_root_owners(&self) -> usize {
         self.native_cells
             .iter()

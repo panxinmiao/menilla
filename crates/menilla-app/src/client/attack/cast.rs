@@ -19,9 +19,10 @@ pub(crate) trait AttackCast {
     fn end_precast_busy(&mut self, unit: u64) -> bool;
     fn cancel_auto_repeat(&mut self, unit: u64, commands: &Sender<ClientCommand>) -> bool;
 }
-/// Production boundary until the real spell/cast owner is bound. The attack
-/// seam emits the precise missing operation and never guesses an unknown gate.
+/// Test stand-in for a missing spell/cast owner.
+#[cfg(test)]
 pub(crate) struct UnboundCast;
+#[cfg(test)]
 impl AttackCast for UnboundCast {
     fn precast(&self, _: u64) -> CastRead {
         CastRead::Unbound

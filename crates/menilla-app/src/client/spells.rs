@@ -23,10 +23,10 @@ pub(crate) use targeting::SpellTargeting;
 fn trace_line(_: &str, _: &str) {}
 #[cfg(test)]
 mod tests;
-pub(crate) use cooldowns::{CooldownInfo, Cooldowns, Signal};
-pub(crate) use mods::{
-    CategoryPad, SpellModifiers, OP_CAST_TIME, OP_COOLDOWN, OP_COST, OP_GCD, OP_RADIUS, OP_RANGE,
-};
+pub(crate) use cooldowns::{Cooldowns, Signal};
+#[cfg(test)]
+pub(crate) use mods::OP_COOLDOWN;
+pub(crate) use mods::{CategoryPad, SpellModifiers, OP_CAST_TIME, OP_COST, OP_GCD};
 pub(crate) const SPELL_INTERRUPT_MOVEMENT: u32 = 1;
 const UNIT_FLAG_STUNNED: u32 = 0x40000;
 const UNIT_FLAG_IN_COMBAT: u32 = 0x80000;
