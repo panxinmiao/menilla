@@ -3,7 +3,7 @@ use crate::{client::NativeSession, sound::ViewerAudio};
 use benilla_protocol::EntityKind;
 use menilla_assets::source_wmo_portal::{AudioEnvironmentFrame, UnitSurface};
 use menilla_world::{
-    presentation::actors::{ActorEntity, ActorModelAudioEvents},
+    presentation::actors::{ActorEntity, ActorModelAudioEvents, ActorModelFrame},
     runtime::{
         source_footfall::{Display, FootfallFrame, FootfallKind},
         source_model_shakes::{footfall_side, ModelEntityKind, ModelShakeEvent},
@@ -25,6 +25,12 @@ struct Captured {
     mount: Option<NodeHandle>,
     audio: ActorModelAudioEvents,
     environment: Option<AudioEnvironmentFrame>,
+}
+
+pub(super) struct ActorAudioFrame {
+    pub(super) actor: ActorEntity,
+    pub(super) model: ActorModelFrame,
+    pub(super) body_alive: Option<bool>,
 }
 pub(super) struct ModelEvents {
     tables: Option<BodyEventTables>,
@@ -119,9 +125,13 @@ impl ModelEvents {
         let frames: BTreeMap<_, _> = actors
             .iter()
             .filter_map(|actor| {
-                world
-                    .client_actor_model_frame(engine, actor.entity)
-                    .map(|f| (actor.entity, f))
+                let model = world.client_actor_model_frame(engine, actor.entity)?;
+                let sample = ActorAudioFrame {
+                    actor: *actor,
+                    model,
+                    body_alive: session.model_body_alive(world, *actor),
+                };
+                Some((actor.entity, sample))
             })
             .collect();
         let scene = world.client_actor_scene_handle();
@@ -135,6 +145,7 @@ impl ModelEvents {
             .collect();
         let roots: BTreeMap<_, _> = frames
             .values()
+            .map(|sample| &sample.model)
             .chain(mounts.values().map(|f| &f.model))
             .filter_map(|f| f.root.map(|root| (root, f)))
             .collect();
@@ -192,7 +203,7 @@ impl ModelEvents {
         model_live.extend(self.scene_models.values().cloned());
         let mut cues: Vec<BodyCue> = vec![];
         for captured in std::mem::take(&mut self.pending) {
-            let Some(rider) = frames.get(&captured.actor.entity) else {
+            let Some(rider) = frames.get(&captured.actor.entity).map(|sample| &sample.model) else {
                 continue;
             };
             if rider.owner != captured.actor.owner {
@@ -411,6 +422,7 @@ impl ModelEvents {
             };
             let Some(frame) = frames
                 .get(&entity)
+                .map(|sample| &sample.model)
                 .filter(|f| f.owner == Some(landing.owner.logical()))
             else {
                 continue;
@@ -439,6 +451,7 @@ impl ModelEvents {
             session,
             audio,
             self.tables.as_ref().and_then(|t| t.voices.as_ref()),
+            &frames,
         );
         self.water.frame(
             world,

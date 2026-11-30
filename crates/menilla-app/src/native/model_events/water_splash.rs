@@ -11,7 +11,7 @@ use benilla_protocol::EntityKind;
 use menilla_audio::Bus;
 use menilla_world::{
     effects::client::Owner,
-    presentation::actors::{ActorEntity, ActorModelFrame},
+    presentation::actors::ActorEntity,
     runtime::source_footfall::Display,
     WorldView,
 };
@@ -84,7 +84,7 @@ impl WaterSplashes {
         session: &NativeSession,
         audio: &mut ViewerAudio,
         actors: &[ActorEntity],
-        frames: &BTreeMap<NodeHandle, ActorModelFrame>,
+        frames: &BTreeMap<NodeHandle, super::ActorAudioFrame>,
         cues: &mut u64,
         failures: &mut Vec<String>,
     ) {
@@ -95,7 +95,7 @@ impl WaterSplashes {
             source.scene == scene
                 && frames
                     .get(&source.entity)
-                    .is_some_and(|frame| frame.owner == Some(sample.pose.owner))
+                    .is_some_and(|frame| frame.model.owner == Some(sample.pose.owner))
         });
         for actor in actors {
             if actor.retiring || !matches!(actor.kind, EntityKind::Unit | EntityKind::Player) {
@@ -108,7 +108,7 @@ impl WaterSplashes {
             else {
                 continue;
             };
-            let Some(frame) = frames.get(&actor.entity) else {
+            let Some(frame) = frames.get(&actor.entity).map(|sample| &sample.model) else {
                 continue;
             };
             let display_id = record

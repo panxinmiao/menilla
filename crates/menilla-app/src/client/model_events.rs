@@ -1,13 +1,12 @@
 //! Read-only source root-unit state for independent model audio/shake readers.
 use super::NativeSession;
-use benilla_protocol::EntityKind;
+use benilla_protocol::{EntityKind, ObjectFields};
+use menilla_session::world::ObjectWorld;
 use menilla_world::{presentation::actors::ActorEntity, WorldView};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ModelEventFacts {
     pub is_self: bool,
-    pub health: Option<u32>,
-    pub reads_dead: bool,
     pub emote_state: u32,
     pub strike_sound: Option<u32>,
     pub native_display: Option<u32>,
@@ -16,7 +15,32 @@ pub(crate) struct ModelEventFacts {
     pub stealth: bool,
     pub ghost: bool,
 }
+
+fn actor_fields<'a>(
+    world: &'a WorldView,
+    objects: &'a ObjectWorld,
+    actor: ActorEntity,
+) -> Option<&'a ObjectFields> {
+    let owner = actor.owner?;
+    if actor.retiring {
+        world.client_actor_retired_store(actor.entity)
+    } else {
+        objects
+            .object(owner.guid)
+            .filter(|record| record.allocation == owner.allocation)
+            .map(|record| &record.fields)
+    }
+}
+
 impl NativeSession {
+    /// A present but dead (or zero-health) body still owns its packet sounds.
+    /// An absent or replaced allocation owns neither packets nor body loops.
+    pub(crate) fn model_body_alive(&self, world: &WorldView, actor: ActorEntity) -> Option<bool> {
+        let objects = self.objects();
+        let fields = actor_fields(world, &objects, actor)?;
+        Some(fields.unit_health().unwrap_or(0) > 0 && !fields.unit_reads_dead())
+    }
+
     pub(crate) fn model_event_facts(
         &self,
         world: &WorldView,
@@ -24,15 +48,7 @@ impl NativeSession {
     ) -> Option<ModelEventFacts> {
         let owner = actor.owner?;
         let shared = self.shared.borrow();
-        let fields = if actor.retiring {
-            world.client_actor_retired_store(actor.entity)?
-        } else {
-            &shared
-                .objects
-                .object(owner.guid)
-                .filter(|r| r.allocation == owner.allocation)?
-                .fields
-        };
+        let fields = actor_fields(world, &shared.objects, actor)?;
         // Source private inventory array, not the visible equipment appearance.
         // Unknown real held item data is silent and does not send a query.
         let foley_material = if actor.kind == EntityKind::Player {
@@ -52,8 +68,6 @@ impl NativeSession {
             .and_then(|spell| self.model_held_strike_sound(spell));
         Some(ModelEventFacts {
             is_self: shared.objects.self_guid() == Some(owner.guid),
-            health: fields.unit_health(),
-            reads_dead: fields.unit_reads_dead(),
             emote_state: fields.unit_emote_state(),
             strike_sound,
             native_display: fields
@@ -98,15 +112,7 @@ impl NativeSession {
         {
             return None;
         }
-        let fields = if actor.retiring {
-            world.client_actor_retired_store(actor.entity)?
-        } else {
-            &shared
-                .objects
-                .object(owner.guid)
-                .filter(|r| r.allocation == owner.allocation)?
-                .fields
-        };
+        let fields = actor_fields(world, &shared.objects, actor)?;
         let me = shared.objects.self_guid();
         if Some(owner.guid) != me
             && !(actor.kind == EntityKind::Player && shared.group_roster.in_party(me, owner.guid))

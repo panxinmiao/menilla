@@ -1,5 +1,6 @@
 //! Pinned631 creature/anim-event voices on actual source Entities.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+use super::model_events::ActorAudioFrame;
 use crate::{
     client::{model_events::ModelEventFacts, NativeSession},
     sound::{
@@ -17,6 +18,15 @@ use menilla_world::{
 };
 use myth::prelude::*;
 use std::collections::{BTreeMap, BTreeSet};
+
+fn packet_owner(
+    frames: &BTreeMap<NodeHandle, ActorAudioFrame>,
+    owner: RenderOwner,
+) -> Option<&ActorAudioFrame> {
+    frames.get(&owner.entity?).filter(|sample| {
+        sample.model.owner == Some(owner.logical()) && sample.body_alive.is_some()
+    })
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum CreaturePacket {
@@ -265,16 +275,8 @@ impl CreatureAudio {
         session: &NativeSession,
         audio: &mut ViewerAudio,
         voices: Option<&CreatureVoiceCatalog>,
+        frames: &BTreeMap<NodeHandle, ActorAudioFrame>,
     ) {
-        let actors = world.client_actor_entities();
-        let current: BTreeMap<_, _> = actors
-            .iter()
-            .filter_map(|actor| {
-                let frame = world.client_actor_model_frame(engine, actor.entity)?;
-                let facts = session.model_event_facts(world, *actor)?;
-                Some((actor.entity, (*actor, frame, facts)))
-            })
-            .collect();
         for event in std::mem::take(&mut self.pending) {
             if let CreaturePacket::Dismiss { model_id, position } = event {
                 let kit = voices
@@ -295,13 +297,10 @@ impl CreatureAudio {
                 | CreaturePacket::Dismount { owner } => owner,
                 CreaturePacket::Dismiss { .. } => unreachable!(),
             };
-            let Some((actor, frame, _facts)) = owner
-                .entity
-                .and_then(|e| current.get(&e))
-                .filter(|(_, f, _)| f.owner == Some(owner.logical()))
-            else {
+            let Some(sample) = packet_owner(frames, owner) else {
                 continue;
             };
+            let frame = &sample.model;
             if !matches!(frame.kind, EntityKind::Unit | EntityKind::Player) {
                 continue;
             }
@@ -332,7 +331,7 @@ impl CreatureAudio {
                         continue;
                     }
                     let kit = session
-                        .model_text_emote_kit(world, *actor, text_id)
+                        .model_text_emote_kit(world, sample.actor, text_id)
                         .unwrap_or(0);
                     match world.client_actor_source_attachment_point(
                         engine,
@@ -358,7 +357,11 @@ impl CreatureAudio {
             }
         }
         let mut live = BTreeSet::new();
-        for (_, frame, facts) in current.values() {
+        for sample in frames.values() {
+            let Some(alive) = sample.body_alive else {
+                continue;
+            };
+            let frame = &sample.model;
             if !matches!(frame.kind, EntityKind::Unit | EntityKind::Player) {
                 continue;
             }
@@ -366,7 +369,7 @@ impl CreatureAudio {
             live.insert(owner);
             // 0x623800: missing raw health is zero. Retained living Entities keep
             // their real loop until actual deletion, not GUID unindexing.
-            let desired = if facts.health.unwrap_or(0) > 0 && !facts.reads_dead {
+            let desired = if alive {
                 world
                     .client_actor_mount_display(frame.entity)
                     .or(frame.display)
@@ -398,12 +401,7 @@ impl CreatureAudio {
                 ));
             }
         }
-        self.retained_holds.retain(|owner, _| {
-            owner
-                .entity
-                .and_then(|e| current.get(&e))
-                .is_some_and(|(_, frame, _)| frame.owner == Some(owner.logical()))
-        });
+        self.retained_holds.retain(|owner, _| packet_owner(frames, *owner).is_some());
         self.loops.retain(|owner, kit| {
             if live.contains(owner) {
                 true
@@ -431,6 +429,71 @@ impl CreatureAudio {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn packets_and_held_strikes_follow_the_physical_actor_across_reuse() {
+        use menilla_world::{effects::client::Owner, presentation::actors::ActorEntity};
+        let mut scene = Scene::new();
+        let old = Owner {
+            guid: 11,
+            allocation: 4,
+        };
+        let new = Owner {
+            guid: old.guid,
+            allocation: 5,
+        };
+        let mut frames = BTreeMap::new();
+        let mut insert = |owner: Owner, retiring, body_alive| {
+            let entity = scene.add_node(Node::new());
+            let actor = ActorEntity {
+                entity,
+                kind: EntityKind::Unit,
+                owner: Some(owner),
+                body: None,
+                retiring,
+            };
+            let model = ActorModelFrame {
+                entity,
+                root: None,
+                kind: actor.kind,
+                owner: actor.owner,
+                display: None,
+                origin: Vec3::ZERO,
+                movement_flags: 0,
+                source_driven: false,
+            };
+            frames.insert(
+                entity,
+                ActorAudioFrame {
+                    actor,
+                    model,
+                    body_alive,
+                },
+            );
+            entity
+        };
+        let dead_rider = insert(old, true, Some(false));
+        let reactivated = insert(old, false, Some(true));
+        let replaced = insert(new, false, Some(true));
+        let missing_store = insert(old, true, None);
+        assert!(
+            packet_owner(&frames, old.at_entity(dead_rider))
+                .unwrap()
+                .actor
+                .retiring
+        );
+        assert_eq!(
+            packet_owner(&frames, old.at_entity(reactivated))
+                .unwrap()
+                .actor
+                .entity,
+            reactivated
+        );
+        assert!(packet_owner(&frames, new.at_entity(replaced)).is_some());
+        assert!(packet_owner(&frames, old.at_entity(replaced)).is_none());
+        assert!(packet_owner(&frames, old.at_entity(missing_store)).is_none());
+        frames.remove(&dead_rider);
+        assert!(packet_owner(&frames, old.at_entity(dead_rider)).is_none());
+    }
     #[test]
     fn stand_window_is_global_and_silent_attempts_stamp_after_roll_before_kit() {
         let mut window = None;
