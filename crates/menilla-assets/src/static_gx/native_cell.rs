@@ -48,7 +48,8 @@ pub fn native_cell_material_key(
     shade: Shade,
     source: &WowSurfaceMaterial,
 ) -> Option<NativeCellMaterialKey> {
-    if !form.admits(mesh, shade, false)
+    if source.has_placement_alpha()
+        || !form.admits(mesh, shade, false)
         || mesh.welded_billboard
         || mesh.uv_seq.is_some()
         || mesh.uv_rot_seq.is_some()
@@ -280,6 +281,7 @@ impl PublishedNativeCell {
             "cell needs actual source lights"
         );
         ensure!(source.stage1_map().is_none(), "cell excludes stage 1");
+        ensure!(!source.has_placement_alpha(), "cell needs a static source alpha");
         let settings = source.settings();
         ensure!(
             matches!(settings.alpha_mode, AlphaMode::Opaque | AlphaMode::Mask)

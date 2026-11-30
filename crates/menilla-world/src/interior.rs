@@ -1148,6 +1148,7 @@ impl WorldRooms {
     pub(crate) fn try_bind_outdoor_placement(
         &mut self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
         model: &PublishedModel, parts: &ModelInstanceParts, absolute: Affine3A, shade: ShadeSelector,
+        lights: &Arc<menilla_assets::source_light_gpu::SourceLightBindings>,
     ) -> bool {
         if !absolute.is_finite() {
             return false;
@@ -1158,10 +1159,12 @@ impl WorldRooms {
         if !center.is_finite() || !radius.is_finite() || radius < 0. || scale <= 0. {
             return false;
         }
-        let Some(leaves) = self.rigid_placement_parts(scene, assets, root, model, parts) else {
+        let Some((leaves, fade_slot)) = self.rigid_placement_parts(
+            scene, assets, root, model, parts, lights, doodad_fade_band(radius).is_some(),
+        ) else {
             return false;
         };
-        self.outdoor_regions.insert(root, absolute, center, radius, shade, leaves, assets);
+        self.outdoor_regions.insert(root, absolute, center, radius, shade, leaves, assets, fade_slot);
         true
     }
 
@@ -3168,6 +3171,7 @@ impl SceneLogic for VisibilityPublication {
                 *gate,
                 samples.as_mut().and_then(|take| take(index)),
                 &mut part.parked,
+                None,
                 #[cfg(feature = "scene-profile")]
                 profile.as_mut(),
             );
@@ -3200,6 +3204,7 @@ fn publish_part(
         gate,
         None,
         &mut None,
+        None,
         #[cfg(feature = "scene-profile")]
         profile,
     )
@@ -3215,6 +3220,7 @@ fn publish_sampled_part(
     gate: PartGate,
     sample: Option<RoomMaterialSample>,
     last_parked: &mut Option<ParkedMaterial>,
+    placement_fade: Option<&menilla_assets::source_light_gpu::PlacementAlphaSlot>,
     #[cfg(feature = "scene-profile")] mut profile: Option<&mut VisibilityPublicationProfile>,
 ) -> bool {
     #[cfg(feature = "scene-profile")]
@@ -3362,7 +3368,15 @@ fn publish_sampled_part(
     } else {
         source_rgb
     };
-    let final_instance = rgb.extend(instance_alpha);
+    // A rigid map placement feeds its exact absolute alpha through the frozen
+    // source table. A replacement material without the lease stays on its
+    // own uniform, even when it occupies the same handle.
+    let base_alpha = if placement_fade.is_some_and(|slot| surface.uses_placement_alpha(slot)) {
+        1.
+    } else {
+        instance_alpha
+    };
+    let final_instance = rgb.extend(base_alpha);
     let interior = gate.interior.map(f32::from);
     let tag = gate
         .slot
@@ -3501,6 +3515,7 @@ mod body_colour_tests {
             let mut profile = VisibilityPublicationProfile::default();
             assert!(publish_sampled_part(
                 scene, &assets, node, handle, &materials, None, gate, Some(sample), checked,
+                None,
                 #[cfg(feature = "scene-profile")]
                 Some(&mut profile),
             ));

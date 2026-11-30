@@ -2392,14 +2392,24 @@ fn northshire_turn_publishes_outdoor_placement_fades() {
             }
         }
     }
-    let mut previous: HashMap<_, (Vec4, Vec<u8>)> = HashMap::new();
-    let mut counts: BTreeMap<_, [usize; 2]> = BTreeMap::new();
+    let mut previous: HashMap<_, (Vec4, Vec<u8>, u64)> = HashMap::new();
+    let mut counts: BTreeMap<_, [usize; 3]> = BTreeMap::new();
+    let mut previous_rows: Option<Vec<u8>> = None;
+    let mut changed_rows = 0;
     for (eye, forward) in samples {
         let direction = wow_to_myth(forward).normalize();
         let rotation = Quat::from_mat4(&Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Y).inverse());
         view.set_client_camera(&mut engine, eye, rotation).unwrap();
         engine.update(0.);
         view.publish_light(&mut engine, 0.).unwrap();
+        let frame = view.lights.bindings().frame.snapshot();
+        let rows = &frame.bytes()[menilla_assets::source_light_gpu::SOURCE_FRAME_ROWS * 16..];
+        if let Some(previous) = &previous_rows {
+            assert_eq!(previous.len(), rows.len());
+            changed_rows = previous.chunks_exact(4).zip(rows.chunks_exact(4))
+                .filter(|(old, new)| old != new).count();
+        }
+        previous_rows = Some(rows.to_vec());
         let projection = view.client_camera_projection(&engine, (160, 100)).unwrap();
         let frustum = myth::scene::camera::Frustum::from_matrix(projection.view_projection);
         let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
@@ -2424,28 +2434,34 @@ fn northshire_turn_publishes_outdoor_placement_fades() {
         for (handle, (owner, in_view)) in draws {
             let Some(material) = engine.assets.materials.get(handle) else { continue };
             let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else { continue };
-            let value = surface.uniforms().instance;
+            let value = surface.effective_instance();
+            let revision = surface.publication_gate().idle_revision().unwrap();
             let mut bytes = Vec::new();
             material.with_uniform_bytes(&mut |source| bytes.extend_from_slice(source));
-            if let Some((old_value, old_bytes)) = previous.get(&handle) {
+            if let Some((old_value, old_bytes, old_revision)) = previous.get(&handle) {
                 if value != *old_value {
                     let counts = counts.entry(owner).or_default();
                     counts[0] += 1;
                     counts[1] += usize::from(in_view);
+                    counts[2] += usize::from(*old_revision != revision);
                     assert_eq!(old_value.truncate(), value.truncate(), "an instance changed RGB: {owner}");
                     if owner == "regional MDDF" && 0. < old_value.w && old_value.w < 1.
                         && 0. < value.w && value.w < 1. {
-                        assert!(old_bytes.chunks_exact(16).zip(bytes.chunks_exact(16)).enumerate()
-                            .all(|(row, (old, new))| row == 7 || old == new));
+                        assert!(surface.has_placement_alpha());
+                        assert_eq!(*old_revision, revision);
+                        assert_eq!(old_bytes, &bytes);
                     }
                 }
             }
-            previous.insert(handle, (value, bytes));
+            previous.insert(handle, (value, bytes, revision));
         }
     }
-    eprintln!("Northshire adjacent turn: changed instance alphas and in-frustum material owners {counts:?}");
-    let [region_changes, region_in_view] = counts["regional MDDF"];
-    assert!(region_changes > 0 && region_in_view < region_changes);
+    eprintln!("Northshire adjacent turn: changed instance alphas, in-frustum owners, material revisions {counts:?}");
+    let [region_changes, region_in_view, revised] = counts["regional MDDF"];
+    assert!(region_changes > 0 && region_in_view < region_changes && revised < region_changes);
+    assert!(changed_rows > 0 && changed_rows <= region_changes);
+    eprintln!("Published {changed_rows} changed placement alpha values in {} bytes",
+        previous_rows.unwrap().len());
 }
 
 #[test]
@@ -2533,7 +2549,7 @@ fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
                 opaque_region_leaves.insert(node);
             }
             if alpha > 0. {
-                assert!((surface.instance().w - alpha).abs() < 0.0001, "outdoor leaf alpha: {}", model.path);
+                assert!((surface.effective_instance().w - alpha).abs() < 0.0001, "outdoor leaf alpha: {}", model.path);
                 let mode = if alpha < 1. { AlphaMode::Blend } else if raw.blend == benilla_formats::ModelBlend::AlphaTest {
                     AlphaMode::Mask
                 } else { AlphaMode::Opaque };

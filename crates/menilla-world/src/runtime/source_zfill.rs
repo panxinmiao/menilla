@@ -1,6 +1,7 @@
 //! Source depth primes are transient transparent draws of the same mesh.
 //! Keep the material wrapper across alpha episodes. The source node owns the
 //! geometry, transform, skin, morph weights, clocks and cutout state.
+use menilla_assets::source_light_gpu::SourceLightBindings;
 use myth::assets::{AssetServer, MaterialHandle};
 use myth::resources::asset_changes::AssetChangeCursor;
 use myth::resources::material::{
@@ -9,10 +10,12 @@ use myth::resources::material::{
     SharedStorageMaterialSources,
 };
 use myth::resources::texture::TextureSource;
-use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines};
+use myth::resources::{BufferRef, ResourceBuilder, ShaderDefines, SharedBufferSnapshot};
 use myth::resources::{Material, MaterialTrait, RenderableMaterialTrait};
 use myth::{prelude::*, renderer::TransparentCompanion};
 use rustc_hash::FxHashMap as HashMap;
+use smallvec::SmallVec;
+use std::collections::hash_map::Entry;
 use std::sync::{Arc, Weak};
 
 #[derive(Debug)]
@@ -101,6 +104,40 @@ struct PrimeMaterial {
     handle: MaterialHandle,
     source: Weak<Material>,
 }
+
+struct AlphaEpisode {
+    source: Weak<Material>,
+    authored: f32,
+    placement: Option<(Arc<SourceLightBindings>, u32)>,
+    prime: Option<MaterialHandle>,
+}
+
+impl AlphaEpisode {
+    fn alpha(
+        &self,
+        frames: &mut SmallVec<[(Arc<SourceLightBindings>, SharedBufferSnapshot); 1]>,
+    ) -> f32 {
+        let Some((owner, component)) = &self.placement else {
+            return self.authored;
+        };
+        let frame = match frames
+            .iter()
+            .position(|(other, _)| Arc::ptr_eq(other, owner))
+        {
+            Some(index) => &frames[index].1,
+            None => {
+                frames.push((Arc::clone(owner), owner.frame.snapshot()));
+                &frames.last().unwrap().1
+            }
+        };
+        let (values, _) = frame.bytes().as_chunks::<4>();
+        self.authored
+            * values
+                .get(*component as usize)
+                .copied()
+                .map_or(1., f32::from_ne_bytes)
+    }
+}
 #[derive(Default)]
 pub(super) struct PublishedDepthCompanions {
     by_source: HashMap<NodeHandle, MaterialHandle>,
@@ -121,7 +158,7 @@ impl PublishedDepthCompanions {
 pub struct DepthPrimes {
     materials: HashMap<MaterialHandle, PrimeMaterial>,
     companions: Arc<PublishedDepthCompanions>,
-    alpha_episodes: HashMap<MaterialHandle, Option<MaterialHandle>>,
+    alpha_episodes: HashMap<MaterialHandle, AlphaEpisode>,
     cursor: AssetChangeCursor,
     edits: Vec<MaterialHandle>,
     pending: HashMap<NodeHandle, MaterialHandle>,
@@ -185,6 +222,7 @@ impl DepthPrimes {
         {
             self.sampled_materials = 0;
         }
+        let mut frames = SmallVec::new();
         for node in nodes {
             if !scene.node(node).is_some_and(|node| node.visible) {
                 continue;
@@ -193,31 +231,48 @@ impl DepthPrimes {
                 continue;
             };
             let handle = mesh.material;
-            let prime = if let Some(&prime) = self.alpha_episodes.get(&handle) {
-                prime
-            } else {
-                let Some(source) = assets.materials.get(handle) else {
-                    continue;
-                };
-                #[cfg(test)]
-                {
-                    self.sampled_materials += 1;
+            let episode = match self.alpha_episodes.entry(handle) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let Some(source) = assets.materials.get(handle) else {
+                        continue;
+                    };
+                    #[cfg(test)]
+                    {
+                        self.sampled_materials += 1;
+                    }
+                    // The material journal covers its authored value and binding.
+                    // The placement value belongs to the world buffer's own clock.
+                    let (authored, placement) = source
+                        .as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
+                        .map_or((1., None), |surface| {
+                            let _publication = surface.publication_gate().read();
+                            (surface.instance().w, surface.placement_alpha_binding())
+                        });
+                    entry.insert(AlphaEpisode {
+                        source: Arc::downgrade(&source),
+                        authored,
+                        placement,
+                        prime: None,
+                    })
                 }
-                // No asset-store lock is held while the source writer finishes.
-                let active = source
-                    .as_custom::<menilla_assets::surface_material::WowSurfaceMaterial>()
-                    .is_some_and(|surface| {
-                        let _publication = surface.publication_gate().read();
-                        let alpha = surface.instance().w;
-                        alpha > 0. && alpha < 1.
-                    });
-                let prime = active.then(|| self.prime_for(assets, handle, &source));
-                self.alpha_episodes.insert(handle, prime);
-                prime
             };
-            if let Some(prime) = prime {
-                self.pending.insert(node, prime);
+            let alpha = episode.alpha(&mut frames);
+            if !(alpha > 0. && alpha < 1.) {
+                continue;
             }
+            let prime = match episode.prime {
+                Some(prime) => prime,
+                None => {
+                    let Some(source) = episode.source.upgrade() else {
+                        continue;
+                    };
+                    let prime = Self::prime_for(&mut self.materials, assets, handle, &source);
+                    episode.prime = Some(prime);
+                    prime
+                }
+            };
+            self.pending.insert(node, prime);
         }
 
         if self.pending != self.companions.by_source {
@@ -239,12 +294,12 @@ impl DepthPrimes {
     }
 
     fn prime_for(
-        &mut self,
+        materials: &mut HashMap<MaterialHandle, PrimeMaterial>,
         assets: &AssetServer,
         handle: MaterialHandle,
         source: &Arc<Material>,
     ) -> MaterialHandle {
-        if let Some(previous) = self.materials.get(&handle) {
+        if let Some(previous) = materials.get(&handle) {
             if previous.source.as_ptr() == Arc::as_ptr(source) {
                 return previous.handle;
             }
@@ -255,7 +310,7 @@ impl DepthPrimes {
             .add(Material::new_custom(DepthPrimeMaterial {
                 source: source.clone(),
             }));
-        self.materials.insert(
+        materials.insert(
             handle,
             PrimeMaterial {
                 handle: prime,
@@ -311,6 +366,60 @@ impl Drop for DepthPrimes {
 mod tests {
     use super::*;
     use menilla_assets::{source_order_metadata::Batch, surface_material::WowSurfaceMaterial};
+
+    #[test]
+    fn depth_companion_follows_placement_alpha_with_unchanged_material_revision() {
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        use menilla_assets::model_lighting::{LIGHT_HEADER_ROWS, ModelLightHeader};
+        let mut publisher = menilla_assets::source_light_gpu::SourceLightPublisher::new();
+        let lights = publisher.bindings();
+        let header = ModelLightHeader {
+            rows: [[0.; 4]; LIGHT_HEADER_ROWS],
+        };
+        let slot = lights.placement_alphas.allocate();
+        let surface = WowSurfaceMaterial::default().with_source_lighting(lights);
+        assert!(surface.bind_placement_alpha(&slot));
+        let revision = surface.publication_gate().idle_revision().unwrap();
+        let handle = assets.materials.add(Material::new_custom(surface));
+        let geometry = assets.geometries.add(Geometry::new_plane(1., 1.));
+        let node = scene.add_mesh(Mesh::new(geometry, handle));
+        let mut primes = DepthPrimes::default();
+        let mut was_active = false;
+        let mut first_prime = None;
+        let mut publications = Vec::new();
+        for alpha in [1., 0.375, 0., 0.625, 1.] {
+            slot.set(alpha);
+            primes.sync_nodes(&scene, &assets, [node, node]);
+            assert_eq!(primes.material(node).is_some(), was_active);
+            publisher.publish_prepacked_frame(&header, &[]).unwrap();
+            primes.sync_nodes(&scene, &assets, [node]);
+            was_active = alpha > 0. && alpha < 1.;
+            assert_eq!(primes.material(node).is_some(), was_active);
+            assert_eq!(
+                primes.sampled_materials, 0,
+                "the placement table did not edit the material"
+            );
+            if let Some(prime) = primes.material(node) {
+                assert_eq!(*first_prime.get_or_insert(prime), prime);
+            }
+            publications.push((Arc::clone(primes.publication()), primes.material(node)));
+        }
+        for (publication, expected) in publications {
+            assert_eq!(
+                publication.material(node),
+                expected,
+                "retained companion episode changed"
+            );
+        }
+        let material = assets.materials.get(handle).unwrap();
+        let surface = material.as_custom::<WowSurfaceMaterial>().unwrap();
+        assert_eq!(surface.publication_gate().idle_revision(), Some(revision));
+        surface.set_instance(Vec4::splat(0.5));
+        primes.sync_nodes(&scene, &assets, [node]);
+        assert!(primes.material(node).is_some());
+        assert_eq!(surface.effective_instance(), Vec4::splat(0.5));
+    }
 
     #[test]
     fn depth_prime_episodes_keep_scene_topology_and_reuse_the_live_material() {

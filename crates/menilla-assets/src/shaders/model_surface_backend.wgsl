@@ -6,6 +6,17 @@ $$ if USE_GPU_SCENE is defined
 {$ include 'modules/gpu_scene_transform' $}
 $$ endif
 
+fn wow_surface_instance() -> vec4<f32> {
+    var instance = u_material.instance;
+    $$ if WOW_SOURCE_LIGHTING is defined
+    let component = u_material.placement_alpha_component;
+    if (component != 0u && component / 4u < arrayLength(&st_source_frame)) {
+        instance.a *= st_source_frame[component / 4u][component % 4u];
+    }
+    $$ endif
+    return instance;
+}
+
 struct SurfaceVertex {
     @builtin(position) @invariant position: vec4<f32>,
     @location({{ loc.next() }}) uv: vec2<f32>,
@@ -216,7 +227,7 @@ fn surface(in: SurfaceVertex) -> vec4<f32> {
     input.tex0.a *= u_material.color.a;
     $$ endif
     input.anim_tint = u_material.tint.rgb;
-    input.instance = u_material.instance;
+    input.instance = wow_surface_instance();
     input.highlight = u_material.highlight.rgb;
     if ((input.tag & 0x80000000u) != 0u) { input.highlight = input.header[0].rgb; }
     input.primary = in.primary;
@@ -229,7 +240,7 @@ fn surface(in: SurfaceVertex) -> vec4<f32> {
     return wow_model_surface(input);
     $$ else
     let result = wow_fullbright_surface(tex0, tex1, in.color * u_material.color,
-        u_material.tint.rgb, u_material.instance, u_material.highlight.rgb, u_material.modes, u_material.alpha_test);
+        u_material.tint.rgb, wow_surface_instance(), u_material.highlight.rgb, u_material.modes, u_material.alpha_test);
     return result;
     $$ endif
 }

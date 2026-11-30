@@ -2023,7 +2023,9 @@ impl WorldView {
         let phase = self.placement_phase();
         let model = &self.models[key].model;
         if let (Some((absolute, shade)), Some(exact)) = (outdoor, parts.as_ref()) {
-            if self.rooms.try_bind_outdoor_placement(scene, assets, root, model, exact, absolute, shade) {
+            if self.rooms.try_bind_outdoor_placement(
+                scene, assets, root, model, exact, absolute, shade, &self.lights.bindings(),
+            ) {
                 self.placement_elapsed("model_rooms", phase);
                 return Ok(());
             }

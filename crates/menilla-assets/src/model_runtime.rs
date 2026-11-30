@@ -780,7 +780,7 @@ pub fn prepare_source_despawns(
             let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
                 continue;
             };
-            let alpha = crate::source_auras::quantized_alpha(surface.instance().w);
+            let alpha = crate::source_auras::quantized_alpha(surface.effective_instance().w);
             if alpha >= 0.01 {
                 from.insert(batch.node, alpha);
                 nodes.insert(batch.node);

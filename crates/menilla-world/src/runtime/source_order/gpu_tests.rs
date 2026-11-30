@@ -16,6 +16,159 @@ use myth::{
 };
 
 const SIZE: u32 = 32;
+
+#[test]
+#[ignore = "requires a native GPU adapter"]
+fn published_placement_alpha_matches_material_fade_and_replays_on_two_views() {
+    use menilla_assets::{
+        model_lighting::{LIGHT_HEADER_ROWS, ModelLightHeader},
+        source_light_gpu::SourceLightPublisher,
+    };
+    use myth::renderer::{OwnedViewExtractor, ViewInstance};
+
+    let mut fixture = Fixture::new(false);
+    let engine = &mut fixture.engine;
+    let mut light = SourceLightPublisher::new();
+    let mut header = ModelLightHeader {
+        rows: [[0.; 4]; LIGHT_HEADER_ROWS],
+    };
+    header.rows[0] = [1.; 4];
+    header.rows[2] = [0., -1., 0., 0.];
+    let bindings = light.bindings();
+    let slot = bindings.placement_alphas.allocate();
+    let paint = surface(Vec3::X, false).with_source_lighting(bindings.clone());
+    paint.set_instance(Vec4::ONE);
+    paint.set_model_flags(Vec4::W); // Fullbright with the world binding.
+    let material = engine.assets.materials.add(Material::new_custom(paint));
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    scene.mesh_mut(fixture.red).unwrap().material = material;
+    scene.edit_node(fixture.blue).set_visible(false);
+    engine.update(0.);
+    let time = engine.frame_time();
+    let frame = engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .publish_frame();
+    let camera = frame
+        .scene()
+        .camera(frame.scene().active_camera.unwrap())
+        .unwrap()
+        .sample_for_world(&fixture.camera_world)
+        .unwrap();
+    let asset = engine.assets.materials.get(material).unwrap();
+    let paint = asset.as_custom::<WowSurfaceMaterial>().unwrap();
+    let extract = || {
+        OwnedViewExtractor::default()
+            .extract_world(&frame, &engine.assets, time)
+            .unwrap()
+    };
+    light.publish_prepacked_frame(&header, &[]).unwrap();
+    paint.set_instance(Vec3::ONE.extend(0.25));
+    let authored_a = extract();
+    paint.set_instance(Vec4::ONE);
+    let authored_b = extract();
+    assert!(
+        !paint.bind_placement_alpha(
+            &SourceLightPublisher::new()
+                .bindings()
+                .placement_alphas
+                .allocate()
+        )
+    );
+    assert!(paint.bind_placement_alpha(&slot));
+    let revision = paint.publication_gate().idle_revision().unwrap();
+    let mut primes = crate::runtime::source_zfill::DepthPrimes::default();
+    let mut extract_placement = |expected| {
+        primes.sync_nodes(frame.scene(), &engine.assets, [fixture.red]);
+        assert_eq!(primes.material(fixture.red).is_some(), expected);
+        OwnedViewExtractor::default()
+            .extract_world_with_transparent_companions(&frame, &engine.assets, time, primes.draws())
+            .unwrap()
+    };
+    slot.set(0.25);
+    light.publish_prepacked_frame(&header, &[]).unwrap();
+    let table_a = extract_placement(true);
+    slot.set(1.);
+    light.publish_prepacked_frame(&header, &[]).unwrap();
+    let table_b = extract_placement(false);
+    assert_eq!(paint.publication_gate().idle_revision(), Some(revision));
+    assert_eq!(paint.effective_instance().w, 1.);
+    // Hold placement alpha fixed and feed real source-light ambient into
+    // WowSurfaceMaterial's outdoor WMO path. Only the shared header changes.
+    paint.set_model_flags(Vec4::X);
+    slot.set(0.75);
+    header.rows[0] = [0.125, 0.125, 0.125, 1.];
+    light.publish_prepacked_frame(&header, &[]).unwrap();
+    let light_a = extract();
+    header.rows[0] = [0.75, 0.75, 0.75, 1.];
+    light.publish_prepacked_frame(&header, &[]).unwrap();
+    let light_b = extract();
+    let light_b_again = extract();
+
+    let mut first = ViewInstance::new();
+    let mut second = ViewInstance::new();
+    let mut render =
+        |world: &myth::renderer::RenderWorldFrame, view: &mut ViewInstance, primed: bool| {
+            let mut observed = false;
+            engine
+                .renderer
+                .begin_view(world, view, &camera, &engine.assets, time)
+                .unwrap()
+                .with_transparent_order_provider(|accepted| {
+                    let companions = (0..accepted.draws.len())
+                        .filter(|&i| accepted.is_companion(i) == Some(true))
+                        .count();
+                    assert_eq!(companions, usize::from(primed));
+                    assert!(
+                        accepted
+                            .draws
+                            .iter()
+                            .all(|draw| draw.draw.node == fixture.red)
+                    );
+                    observed = true;
+                    TransparentOrderCohort::new(accepted.frame.scene_id(), Vec::new()).unwrap()
+                })
+                .render_with_output()
+                .unwrap();
+            assert!(observed);
+            engine.renderer.readback_pixels().unwrap()
+        };
+    let a = render(&authored_a, &mut first, false);
+    let b = render(&authored_b, &mut first, false);
+    assert_ne!(
+        a, b,
+        "the two authored alpha values must change actual pixels"
+    );
+    for view in [&mut first, &mut second] {
+        let initial = render(&table_a, view, true);
+        let advanced = render(&table_b, view, false);
+        let replay = render(&table_a, view, true);
+        let original = render(&authored_a, view, false);
+        let renewed = render(&table_b, view, false);
+        let center = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
+        eprintln!(
+            "placement reference A/B, table A/B/A, original light replay: {:?}",
+            [&a, &b, &initial, &advanced, &replay, &original]
+                .map(|pixels| &pixels[center..center + 4])
+        );
+        assert!(
+            initial == a && advanced == b && replay == a && original == a && renewed == b,
+            "world placement rows and authored material must produce identical pixels"
+        );
+        let dim = render(&light_a, view, false);
+        let bright = render(&light_b, view, false);
+        assert!(bright[center] > dim[center] && dim[center] > 0);
+        assert_eq!(dim, render(&light_a, view, false));
+        assert_eq!(bright, render(&light_b, view, false));
+        assert_eq!(bright, render(&light_b_again, view, false));
+        eprintln!(
+            "native source light A/B/A/B center red: {}/{}/{}/{}",
+            dim[center], bright[center], dim[center], bright[center]
+        );
+    }
+}
+
 struct Fixture {
     engine: Engine,
     camera_world: Affine3A,

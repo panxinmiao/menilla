@@ -1,12 +1,12 @@
 //! Map-owned rigid MDDFs keep their physical mesh leaves. A region selects
 //! exterior visibility and camera-distance work before visiting placements.
 use super::{
-    doodad_fade, doodad_fade_band, publish_part, Aabb, Affine3A, AssetServer, ConstantPart,
+    doodad_fade, doodad_fade_band, publish_sampled_part, Aabb, Affine3A, AssetServer, ConstantPart,
     ExteriorGate, MaterialHandle, NodeHandle, PartGate, PublishedModelBatch, Scene, ShadeSelector, Vec2,
     Vec3,
 };
 use menilla_assets::{
-    source_light_gpu::SourceLightBindings,
+    source_light_gpu::{PlacementAlphaSlot, SourceLightBindings},
     static_gx::{CELL_SIZE, ItemState},
 };
 use myth::resources::{geometry::BoundingBox, GeometryHandle, TextureHandle};
@@ -38,6 +38,7 @@ struct Placement {
     shade: ShadeSelector,
     parts: Vec<OutdoorPart>,
     alpha: Option<f32>,
+    fade_slot: Option<PlacementAlphaSlot>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -70,6 +71,11 @@ impl Placement {
         if !alpha_changed && !portal_changed {
             return;
         }
+        if alpha_changed {
+            if let Some(slot) = &self.fade_slot {
+                slot.set(alpha);
+            }
+        }
         for part in &mut self.parts {
             let visible = alpha > 0.
                 && match selection {
@@ -88,7 +94,7 @@ impl Placement {
                     placed: true,
                     ..PartGate::default()
                 };
-                publish_part(
+                publish_sampled_part(
                     scene,
                     assets,
                     part.node,
@@ -96,6 +102,9 @@ impl Placement {
                     &part.source.materials,
                     Some(&mut part.constant),
                     gate,
+                    None,
+                    &mut None,
+                    self.fade_slot.as_ref(),
                     #[cfg(feature = "scene-profile")]
                     None,
                 );
@@ -283,6 +292,8 @@ impl RetainedCell {
             } else {
                 &region.steady[&owner.root]
             };
+            // Check the placement's current draw alpha before any cached material
+            // stamp. A changing row no longer revises the private base material.
             if placement.alpha != Some(1.) || !scene.node(owner.root).is_some_and(|n| n.visible) {
                 continue;
             }
@@ -408,6 +419,7 @@ impl OutdoorRegions {
         shade: ShadeSelector,
         parts: Vec<OutdoorPart>,
         assets: &AssetServer,
+        fade_slot: Option<PlacementAlphaSlot>,
     ) {
         debug_assert!(!parts.is_empty());
         self.remove(root);
@@ -438,6 +450,7 @@ impl OutdoorRegions {
                 shade,
                 parts,
                 alpha: None,
+                fade_slot,
             },
         );
         region.bounds = None;
@@ -557,6 +570,77 @@ mod tests {
     }
 
     #[test]
+    fn placement_fade_keeps_both_leaves_current_across_variant_and_material_changes() {
+        use crate::runtime::source_zfill::DepthPrimes;
+        use menilla_assets::model_lighting::{LIGHT_HEADER_ROWS, ModelLightHeader};
+        use menilla_assets::source_order_metadata::Batch;
+        let assets = AssetServer::new();
+        let mut scene = Scene::new();
+        let mut regions = OutdoorRegions::default();
+        let mut publisher = menilla_assets::source_light_gpu::SourceLightPublisher::new();
+        let lights = publisher.bindings();
+        let slot = lights.placement_alphas.allocate();
+        let root = scene.add_node(Node::new());
+        let parts = [part(&mut scene, &assets, 0.), part(&mut scene, &assets, 1.)];
+        let handles = [parts[0].material, parts[1].material];
+        let nodes = [parts[0].node, parts[1].node];
+        for part in &parts {
+            let material = WowSurfaceMaterial::from_contract(&part.source.materials.steady)
+                .with_source_lighting(lights.clone());
+            assert!(material.bind_placement_alpha(&slot));
+            assets.materials.insert_ready(part.material, Material::new_custom(material));
+        }
+        regions.insert(root, Affine3A::IDENTITY, Vec3::ZERO, 1., ShadeSelector::Matte,
+            Vec::from(parts), &assets, Some(slot));
+        let mut primes = DepthPrimes::default();
+        let batches = nodes.map(|node| Batch {
+            node, order: Default::default(), pivot: Vec3::ZERO, instance: 1, primes_depth: true,
+        });
+        let header = ModelLightHeader { rows: [[0.; 4]; LIGHT_HEADER_ROWS] };
+        let mut publish = |regions: &mut OutdoorRegions, scene: &mut Scene, distance| {
+            regions.publish(scene, &ExteriorGate::Open, 1, Vec3::X * distance);
+            publisher.publish_prepacked_frame(&header, &[]).unwrap();
+            primes.sync(scene, &assets, batches, true);
+            let alpha = doodad_fade(1., distance);
+            for (node, handle) in nodes.into_iter().zip(handles) {
+                assert_eq!(scene.mesh(node).unwrap().material, handle);
+                assert_eq!(primes.material(node).is_some(), alpha > 0. && alpha < 1.);
+            }
+        };
+        let observed = |handle| {
+            let asset = assets.materials.get(handle).unwrap();
+            let surface = asset.as_custom::<WowSurfaceMaterial>().unwrap();
+            (surface.effective_instance().w, surface.instance().w, surface.settings().alpha_mode,
+                surface.publication_gate().idle_revision().unwrap())
+        };
+        publish(&mut regions, &mut scene, 0.);
+        assert_eq!(observed(handles[0]).2, AlphaMode::Opaque);
+        publish(&mut regions, &mut scene, 113.5);
+        let mid = handles.map(observed);
+        assert!(mid.iter().all(|&(effective, base, mode, _)|
+            effective == 0.5 && base == 1. && mode == AlphaMode::Blend));
+        publish(&mut regions, &mut scene, 115.);
+        for (index, handle) in handles.into_iter().enumerate() {
+            let (value, base, _, revision) = observed(handle);
+            assert_eq!(value, doodad_fade(1., 115.));
+            assert_eq!(base, 1.);
+            assert_eq!(revision, mid[index].3);
+        }
+        // An independent same-handle replacement has no claim on this slot.
+        assets.materials.insert_ready(handles[1], Material::new_custom(WowSurfaceMaterial::default()));
+        publish(&mut regions, &mut scene, 116.);
+        assert_eq!(observed(handles[1]).0, doodad_fade(1., 116.));
+        assert_eq!(observed(handles[1]).1, observed(handles[1]).0);
+        publish(&mut regions, &mut scene, 150.);
+        assert!(nodes.iter().all(|&node| !scene.node(node).unwrap().visible));
+        assert!(handles.iter().all(|&handle| observed(handle).0 == 0.));
+        publish(&mut regions, &mut scene, 0.);
+        assert!(nodes.iter().all(|&node| scene.node(node).unwrap().visible));
+        assert!(handles.iter().all(|&handle| observed(handle).0 == 1. &&
+            observed(handle).2 == AlphaMode::Opaque));
+    }
+
+    #[test]
     fn selecting_a_region_preserves_the_doorway_test_for_each_source_part() {
         let mut scene = Scene::new();
         let assets = AssetServer::new();
@@ -574,6 +658,7 @@ mod tests {
             ShadeSelector::Matte,
             vec![inside, outside],
             &assets,
+            None,
         );
         let gate = ExteriorGate::Windows(vec![Frustum::from_clip_from_world(&Mat4::IDENTITY)]);
         regions.publish(&mut scene, &gate, 1, Vec3::ZERO);
@@ -594,6 +679,7 @@ mod tests {
             ShadeSelector::Shaded,
             vec![leaf],
             &assets,
+            None,
         );
         regions.publish(&mut scene, &closed, 2, Vec3::ZERO);
         assert!(!scene.node(node).unwrap().visible);

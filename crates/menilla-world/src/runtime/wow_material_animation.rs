@@ -163,7 +163,7 @@ pub(crate) fn arm_despawn_batch(
             let Some(surface) = material.as_custom::<WowSurfaceMaterial>() else {
                 continue;
             };
-            let alpha = surface.instance().w;
+            let alpha = surface.effective_instance().w;
             if alpha >= 0.01 {
                 from.insert(batch.batch, alpha);
                 nodes.insert(batch.node);
@@ -775,7 +775,7 @@ impl VisibilityInputs {
             };
             let visible = owner_visible
                 && inputs.get(&batch).copied().unwrap_or(true)
-                && surface.instance().w > 0.0;
+                && surface.effective_instance().w > 0.0;
             if scene.node(node).is_some_and(|n| n.visible != visible) {
                 scene.edit_node(node).set_visible(visible);
             }

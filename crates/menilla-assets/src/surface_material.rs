@@ -1,7 +1,7 @@
 //! Myth binding for pinned benilla model surfaces. The default publication lane
 //! remains fullbright; explicit source publication binds a world/view light owner.
 //! Output is authored gamma in both cases, independently of scene composition.
-use crate::source_light_gpu::SourceLightBindings;
+use crate::source_light_gpu::{PlacementAlphaSlot, SourceLightBindings};
 use glam::Vec4;
 use myth::resources::texture::TextureSource;
 use myth::resources::{
@@ -11,7 +11,7 @@ use myth::resources::{
     BufferRef, MaterialTrait, RenderableMaterialTrait, ResourceBuilder, ShaderDefines,
     WgslStructName,
 };
-use std::{any::Any, ops::Deref, sync::Arc};
+use std::{any::Any, ops::Deref, sync::{Arc, OnceLock}};
 
 /// Fullbright M2 surfaces use the source program. The client installs the
 /// per-instance material-clock adapter after each model instantiation; callers
@@ -84,6 +84,9 @@ pub struct WowSurfaceUniforms {
     pub source_tag: u32,
     #[uniform]
     pub source_enabled: u32,
+    /// Packed float index in the source frame. Zero selects the authored alpha.
+    #[uniform]
+    pub placement_alpha_component: u32,
     #[texture]
     pub map: TextureSlot,
     #[texture]
@@ -97,6 +100,7 @@ pub struct WowSurfaceUniforms {
 pub struct WowSurfaceMaterial {
     base: WowSurfaceUniforms,
     lights: Option<Arc<SourceLightBindings>>,
+    placement: OnceLock<PlacementAlphaSlot>,
     sort_bias: f32,
 }
 impl Deref for WowSurfaceMaterial {
@@ -195,6 +199,10 @@ impl WowSurfaceMaterial {
     /// Bind before publishing the material asset. Clones keep this world owner
     /// but own a fresh material gate; preview/world domains must not share it.
     pub fn with_source_lighting(mut self, lights: Arc<SourceLightBindings>) -> Self {
+        if self.placement.get().is_some_and(|slot| !slot.belongs_to(&lights.placement_alphas)) {
+            self.placement.take();
+            self.base.set_placement_alpha_component(0);
+        }
         self.lights = Some(lights);
         self.set_source_enabled(true);
         self
@@ -206,6 +214,48 @@ impl WowSurfaceMaterial {
     }
     pub fn source_lighting_bindings(&self) -> Option<&Arc<SourceLightBindings>> {
         self.lights.as_ref()
+    }
+
+    pub fn has_placement_alpha(&self) -> bool {
+        self.placement.get().is_some()
+    }
+
+    pub fn uses_placement_alpha(&self, slot: &PlacementAlphaSlot) -> bool {
+        self.placement.get().is_some_and(|bound| bound.same_slot(slot))
+    }
+
+    /// Bind once when adopting a private rigid-placement material. The uniform
+    /// index and the CPU lease are installed in the same material publication.
+    pub fn bind_placement_alpha(&self, slot: &PlacementAlphaSlot) -> bool {
+        if self.has_placement_alpha() {
+            return self.uses_placement_alpha(slot);
+        }
+        if !self.lights.as_ref().is_some_and(|l| slot.belongs_to(&l.placement_alphas)) {
+            return false;
+        }
+        let mut uniforms = self.base.uniforms_mut();
+        let bound = self.placement.get_or_init(|| slot.clone());
+        uniforms.placement_alpha_component = bound.component();
+        bound.same_slot(slot)
+    }
+
+    pub fn placement_alpha(&self) -> f32 {
+        self.placement.get().map_or(1., PlacementAlphaSlot::value)
+    }
+
+    /// World binding and component used by the shader. Readers can capture the
+    /// same immutable frame once for all materials in this publication domain.
+    pub fn placement_alpha_binding(&self) -> Option<(Arc<SourceLightBindings>, u32)> {
+        let component = self.placement.get()?.component();
+        Some((self.lights.clone()?, component))
+    }
+
+    /// Current simulation value for source behavior (including an update
+    /// which hasn't reached the world publication yet).
+    pub fn effective_instance(&self) -> Vec4 {
+        let mut value = self.instance();
+        value.w *= self.placement_alpha();
+        value
     }
     pub fn from_contract(contract: &crate::model_material::ModelMaterialContract) -> Self {
         let material = Self {

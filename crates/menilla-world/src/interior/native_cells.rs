@@ -160,6 +160,11 @@ impl WorldRooms {
             let Some(original) = material.as_custom::<WowSurfaceMaterial>() else {
                 return Ok(None);
             };
+            // A map placement owns this instance's draw alpha independently
+            // of its uniform and material revision. It is never a cell template.
+            if original.has_placement_alpha() {
+                return Ok(None);
+            }
             if !original
                 .source_lighting_bindings()
                 .is_some_and(|owner| Arc::ptr_eq(owner, &lights))

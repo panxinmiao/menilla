@@ -10,6 +10,7 @@ use std::{collections::HashMap, sync::Arc};
 use anyhow::{Result, ensure};
 use glam::Vec3;
 use myth::resources::SharedBuffer;
+use parking_lot::Mutex;
 
 use crate::{
     model_lighting::{
@@ -21,12 +22,82 @@ use crate::{
 
 pub const SOURCE_FRAME_ROWS: usize = LIGHT_HEADER_ROWS + 2 * MAX_POINT_LIGHTS;
 
+/// One exact distance fade per placed model. All its material batches use the
+/// same component in the world frame, after the fixed light records.
+#[derive(Debug, Default)]
+pub struct PlacementAlphas(Arc<Mutex<AlphaRows>>);
+
+#[derive(Debug, Default)]
+struct AlphaRows {
+    rows: Vec<[f32; 4]>,
+    next: usize,
+    free: Vec<usize>,
+}
+
+#[derive(Debug, Clone)]
+pub struct PlacementAlphaSlot(Arc<AlphaLease>);
+
+#[derive(Debug)]
+struct AlphaLease {
+    table: Arc<Mutex<AlphaRows>>,
+    index: usize,
+}
+
+impl PlacementAlphas {
+    pub fn allocate(&self) -> PlacementAlphaSlot {
+        let mut table = self.0.lock();
+        let index = table.free.pop().unwrap_or_else(|| {
+            let next = table.next;
+            table.next += 1;
+            if next % 4 == 0 {
+                table.rows.push([1.; 4]);
+            }
+            next
+        });
+        table.rows[index / 4][index % 4] = 1.;
+        PlacementAlphaSlot(Arc::new(AlphaLease {
+            table: self.0.clone(),
+            index,
+        }))
+    }
+}
+
+impl PlacementAlphaSlot {
+    pub fn set(&self, alpha: f32) {
+        let mut table = self.0.table.lock();
+        table.rows[self.0.index / 4][self.0.index % 4] = alpha;
+    }
+
+    pub(crate) fn value(&self) -> f32 {
+        self.0.table.lock().rows[self.0.index / 4][self.0.index % 4]
+    }
+
+    pub(crate) fn component(&self) -> u32 {
+        u32::try_from(SOURCE_FRAME_ROWS * 4 + self.0.index).expect("placement table exceeds u32")
+    }
+
+    pub(crate) fn belongs_to(&self, table: &PlacementAlphas) -> bool {
+        Arc::ptr_eq(&self.0.table, &table.0)
+    }
+
+    pub(crate) fn same_slot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Drop for AlphaLease {
+    fn drop(&mut self) {
+        self.table.lock().free.push(self.index);
+    }
+}
+
 /// One world/view publication domain; materials clone this handle, not its bytes.
 /// Publish before render preparation and keep it fixed across that frame's views.
 #[derive(Debug)]
 pub struct SourceLightBindings {
     pub frame: SharedBuffer,
     pub probes: SharedBuffer,
+    pub placement_alphas: PlacementAlphas,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,6 +141,7 @@ impl SourceLightPublisher {
                 Some("source light frame"),
             ),
             probes: SharedBuffer::new(extracted.shared_rows(), Some("source light probes")),
+            placement_alphas: PlacementAlphas::default(),
         });
         Self {
             bindings,
@@ -213,7 +285,11 @@ impl SourceLightPublisher {
         );
         let mut header = *header;
         header.rows[20][0] = points.len() as f32;
-        let mut rows = vec![[0.0f32; 4]; SOURCE_FRAME_ROWS];
+        let alphas = self.bindings.placement_alphas.0.lock();
+        let mut rows = Vec::with_capacity(SOURCE_FRAME_ROWS + alphas.rows.len());
+        rows.resize(SOURCE_FRAME_ROWS, [0.0f32; 4]);
+        rows.extend_from_slice(&alphas.rows);
+        drop(alphas);
         rows[..LIGHT_HEADER_ROWS].copy_from_slice(&header.rows);
         for (i, light) in points.iter().enumerate() {
             rows[LIGHT_HEADER_ROWS + 2 * i..LIGHT_HEADER_ROWS + 2 * i + 2]

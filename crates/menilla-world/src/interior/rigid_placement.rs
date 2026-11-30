@@ -1,6 +1,6 @@
 use super::*;
 use menilla_assets::{
-    source_light_gpu::SourceLightBindings,
+    source_light_gpu::{PlacementAlphaSlot, SourceLightBindings},
     static_gx::{Item, PlacementTransform, Shade},
 };
 use myth::resources::{AlphaMode, RenderableMaterialTrait, Side};
@@ -70,7 +70,9 @@ impl WorldRooms {
         root: NodeHandle,
         model: &PublishedModel,
         instance: &ModelInstanceParts,
-    ) -> Option<Vec<outdoor_regions::OutdoorPart>> {
+        lights: &Arc<SourceLightBindings>,
+        fades: bool,
+    ) -> Option<(Vec<outdoor_regions::OutdoorPart>, Option<PlacementAlphaSlot>)> {
         if !instance.matches(scene, root, model) || instance.is_logical() {
             return None;
         }
@@ -88,6 +90,7 @@ impl WorldRooms {
             return None;
         }
         let mut leaves = Vec::with_capacity(parts.len());
+        let mut fade_materials = Vec::new();
         for (part, (batch, template)) in parts.into_iter().zip(&templates) {
             let mesh = scene.mesh(part.node)?;
             let constant = part.constant?;
@@ -110,10 +113,10 @@ impl WorldRooms {
             let (private_material, version, identity) =
                 assets.materials.get_entry_with_identity(mesh.material)?;
             let private = private_material.as_custom::<WowSurfaceMaterial>()?;
-            if !Arc::ptr_eq(
-                source.source_lighting_bindings()?,
-                private.source_lighting_bindings()?,
-            ) {
+            if !Arc::ptr_eq(source.source_lighting_bindings()?, lights)
+                || !Arc::ptr_eq(private.source_lighting_bindings()?, lights)
+                || private.has_placement_alpha()
+            {
                 return None;
             }
             let selector = private.uniforms().sun_scale.x;
@@ -163,8 +166,24 @@ impl WorldRooms {
                 source: part.source,
                 constant,
             });
+            if fades {
+                fade_materials.push(private_material);
+            }
         }
-        Some(leaves)
+        // Validate the complete placement before assigning its private leaves
+        // to one row. Never put an animated or externally owned batch in this table.
+        let fade_slot = if fade_materials.is_empty() {
+            None
+        } else {
+            let slot = lights.placement_alphas.allocate();
+            for material in fade_materials {
+                if !material.as_custom::<WowSurfaceMaterial>()?.bind_placement_alpha(&slot) {
+                    return None;
+                }
+            }
+            Some(slot)
+        };
+        Some((leaves, fade_slot))
     }
 }
 
