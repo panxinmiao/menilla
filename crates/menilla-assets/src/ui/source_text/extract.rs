@@ -9,7 +9,7 @@ use benilla_ui::order::ZTarget;
 use benilla_ui::script::{EditBoxTextUi, JustifyH, JustifyV, Outline, TextShadow};
 use benilla_ui::widget::FrameHandle;
 
-use crate::ui::source_text::{layout_text_quads, layout_text_quads_links, TextSeat, UiFontAtlas};
+use crate::ui::source_text::{layout_text_quads, TextSeat, UiFontAtlas};
 use crate::ui::source_text::{UiQuad, UvRect};
 
 /// `WOW_TEXT_PROBE=1`: log each Text quad's drawn string, font and ink rows; read once.
@@ -67,6 +67,31 @@ pub struct TextHost<'a> {
 /// Rasterize one Text quad into `out`, and the hyperlink spans of a text that has a link owner
 /// into `link_spans`. Glyph quads take the region's `z` ([`layout_text_quads`]).
 pub fn emit(
+    atlas: &mut UiFontAtlas,
+    text: &str,
+    style: TextStyle,
+    host: TextHost<'_>,
+    out: &mut Vec<UiQuad>,
+    link_spans: &mut Vec<(FrameHandle, benilla_ui::layout::Rect, String, String)>,
+) {
+    extract::<true>(atlas, text, style, host, out, link_spans);
+}
+
+/// The input pass consumes link rectangles. Keep the normal atlas allocation order
+/// so paint sees the same UVs and the same glyphs even when a sheet fills.
+pub fn collect_links(
+    atlas: &mut UiFontAtlas,
+    text: &str,
+    style: TextStyle,
+    host: TextHost<'_>,
+    link_spans: &mut Vec<(FrameHandle, benilla_ui::layout::Rect, String, String)>,
+) {
+    if style.link_owner.is_some() {
+        extract::<false>(atlas, text, style, host, &mut Vec::new(), link_spans);
+    }
+}
+
+fn extract<const PAINT: bool>(
     atlas: &mut UiFontAtlas,
     text: &str,
     style: TextStyle,
@@ -149,7 +174,7 @@ pub fn emit(
             };
         }
     }
-    if let (Some(ui), Some((x0, top, cell_h))) = (ebox, ebox_geom) {
+    if let (true, Some(ui), Some((x0, top, cell_h))) = (PAINT, ebox, ebox_geom) {
         // A multiline box draws wrapped (its region is TOP/LEFT already); the caret and the
         // selection seat by `(row, x)` at the wrap's row pitch.
         for &(row, sx0, sx1) in &ui.selection {
@@ -222,7 +247,7 @@ pub fn emit(
     // The font object's `<Shadow>` (`MasterFont`'s `(1, -1)` black, `Fonts.xml:55`, which most
     // GameFonts inherit): the fill's layout and cells again at the offset in the shadow colour,
     // pushed first so the stable sort draws it behind. WoW's `y="-1"` is down: screen `dy = −y`.
-    if let (Some(sh), Some((dx, dy))) = (style.shadow, shadow_delta) {
+    if let (true, Some(sh), Some((dx, dy))) = (PAINT, style.shadow, shadow_delta) {
         let srect = Rect::new(
             draw_rect.min.x + dx,
             draw_rect.min.y + dy,
@@ -256,7 +281,7 @@ pub fn emit(
     let mut glyphs = if let Some(fh) = style.link_owner {
         // A text whose links take buttons: collect them for the click hit-test.
         let mut spans = Vec::new();
-        let g = layout_text_quads_links(
+        let g = super::layout::layout_text::<PAINT>(
             &mut atlas.lock(),
             draw_text,
             draw_rect,
@@ -265,7 +290,7 @@ pub fn emit(
             host.z,
             spec,
             seat,
-            &mut spans,
+            Some(&mut spans),
         );
         for sp in spans {
             // Back to the engine's y-up UI units.
@@ -294,6 +319,9 @@ pub fn emit(
             seat,
         )
     };
+    if !PAINT {
+        return;
+    }
     for q in &mut glyphs {
         q.color[3] *= host.alpha;
         q.clip = text_clip;

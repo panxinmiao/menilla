@@ -2,6 +2,202 @@ use super::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
+#[ignore = "requires installed stock FrameXML and fonts (MYTH_WOW_DATA), and a headless GPU"]
+fn input_text_keeps_links_atlas_and_painted_pixels() {
+    use myth::prelude::{Camera, Engine};
+    use myth::renderer::graph::core::HookStage;
+    use myth::resources::AntiAliasingMode;
+
+    let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+    let chain = Arc::new(Chain::open(std::path::Path::new(&data)).unwrap());
+    let mut ui = ViewerUi::new(chain.clone(), 960., 640.).unwrap();
+    ui.script
+        .run(
+            r#"
+        local f = CreateFrame("ScrollingMessageFrame", "TextInputProbe", UIParent)
+        f:SetWidth(128); f:SetHeight(160); f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
+        f:SetFrameStrata("TOOLTIP"); f:SetFontObject(GameFontNormal)
+        f:SetScript("OnHyperlinkClick", function() TextInputHit = {arg1, arg2, arg3} end)
+    "#,
+        )
+        .unwrap();
+    ui.script.resolve();
+    ui.script.run(r#"
+        TextInputProbe:AddMessage("ordinary text without a link")
+        TextInputProbe:AddMessage("||Hescaped and |Hunterminated")
+        TextInputProbe:AddMessage("|Hitem:7073|h[Broken |cffff2244Fang|r with a long wrapped hyperlink label for the chat message]|h")
+        TextInputProbe:AddMessage("|Hitem:42|h[Next item]|h")
+    "#).unwrap();
+    ui.tick_before_render(std::time::Duration::ZERO);
+    // The source host supplies each chat band's measured row count before extraction.
+    let seam = ui.text_seam();
+    let rows: Vec<_> = ui.script.message_lines_needing_measure().into_iter()
+        .filter(|r| r.text.starts_with("|Hitem:7073"))
+        .map(|r| {
+            let spec = source_text::FontSpec {
+                path: r.font.as_deref(),
+                height: source_text::drawn_px(r.height, None, seam * r.scale),
+                outline: r.outline,
+                monochrome: false,
+                spacing: 0.,
+                shadow_x: r.shadow_x * seam * r.scale,
+                alpha_gradient: None,
+                non_space_wrap: false,
+                max_lines: 0,
+            };
+            let (starts, _) = source_text::line_rows(
+                &mut ui.font_atlas.lock(), &r.text, r.wrap_width * seam, spec,
+            );
+            (r.frame, r.index, u16::try_from(starts.len()).unwrap(), r.key)
+        }).collect();
+    assert!(rows.iter().any(|row| row.2 > 1));
+    ui.script.set_message_line_rows(&rows);
+    let entries = ui.script.extract();
+    let editbox = ui.script.focused_editbox_text_ui();
+    let screen = ui.source_screen();
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(960, 640, None)).unwrap();
+    let scene = engine.scene_manager.create_active();
+    scene.set_background_color(0., 0., 0.);
+    let mut camera = Camera::new_perspective(45., 1.5, 0.1);
+    camera.set_aa_mode(AntiAliasingMode::None);
+    scene.active_camera = Some(scene.add_camera(camera));
+    engine.update(0.);
+    #[derive(Debug, Default)]
+    struct InputWork {
+        texts: usize,
+        no_marker: usize,
+        paint_layouts: usize,
+        texts_with_hits: usize,
+        clipped_glyph_quads: usize,
+    }
+    let mut sample = |input: DrawPass| {
+        // Both passes start from a cold sheet and the same resolved source quads.
+        ui.font_atlas = source_text::load_chain(chain.clone()).unwrap();
+        ui.font_atlas.begin_frame(ui.font_dpi);
+        ui.draws.clear();
+        let mut spans = Vec::new();
+        let mut work = InputWork::default();
+        let mut stock = [0; 3];
+        for entry in &entries {
+            if let QuadContent::Text {
+                text: Some(text),
+                link_owner: Some(_),
+                shadow,
+                ..
+            } = &entry.content
+            {
+                work.texts += 1;
+                work.no_marker += usize::from(!text.contains("|H"));
+                if input == DrawPass::Paint && entry.rect.is_some() && entry.alpha > 0. {
+                    work.paint_layouts += 1 + usize::from(shadow.is_some());
+                }
+                let before = ui.draws.len();
+                let hits = spans.len();
+                ui.convert(entry.clone(), screen, input, editbox.as_ref(), &mut spans);
+                work.texts_with_hits += usize::from(hits != spans.len());
+                if ui.script.quad_owner_name(entry.target).as_deref() != Some("TextInputProbe") {
+                    stock[0] += 1;
+                    stock[1] += usize::from(!text.contains("|H"));
+                    stock[2] += ui.draws.len() - before;
+                }
+            }
+        }
+        work.clipped_glyph_quads = ui.draws.len();
+        ui.draws.clear();
+        let mut painted_spans = Vec::new();
+        for entry in &entries {
+            if matches!(entry.content, QuadContent::Text { .. }) {
+                ui.convert(
+                    entry.clone(),
+                    screen,
+                    DrawPass::Paint,
+                    editbox.as_ref(),
+                    &mut painted_spans,
+                );
+            }
+        }
+        assert_eq!(spans, painted_spans);
+        let draws = ui
+            .draws
+            .iter()
+            .map(|q| (q.corners, q.uv, q.colors, q.clip, q.texture, q.blend))
+            .collect::<Vec<_>>();
+        let (_, uploads) = ui.font_atlas.take_uploads();
+        let atlas: Vec<_> = uploads
+            .iter()
+            .map(|u| (u.x, u.y, u.w, u.h, u.rgba.clone()))
+            .collect();
+        let mut publisher = gpu::UiPaintPublisher::default();
+        let paint = publisher.capture(&ui.draws, &[], &ui.textures, None, uploads);
+        let mut render = gpu::RenderData::default();
+        let _ = render.install_paint(paint);
+        engine
+            .compose_frame()
+            .unwrap()
+            .add_custom_pass(HookStage::AfterPostProcess, |graph, bb| {
+                render.wire(graph, bb, None)
+            })
+            .render();
+        let pixels = engine.renderer.readback_pixels().unwrap();
+        (
+            work,
+            stock,
+            spans,
+            draws,
+            atlas,
+            pixels,
+        )
+    };
+    // The previous input conversion painted into a discarded temporary list.
+    let (old, old_stock, old_spans, old_draws, old_atlas, old_pixels) = sample(DrawPass::Paint);
+    let (new, stock, spans, draws, atlas, pixels) = sample(DrawPass::Input);
+    assert!(old.texts >= 4 && old.no_marker > 0 && old.clipped_glyph_quads > 0);
+    assert_eq!(new.texts, old.texts);
+    assert_eq!(new.texts_with_hits, old.texts_with_hits);
+    assert_eq!(new.clipped_glyph_quads, 0);
+    assert_eq!(stock, [old_stock[0], old_stock[1], 0]);
+    assert!(spans.iter().any(|s| s.2 == "item:42"));
+    assert!(spans.iter().filter(|s| s.2 == "item:7073").count() >= 2, "{spans:?}");
+    assert_eq!(spans, old_spans);
+    assert_eq!(draws, old_draws);
+    assert!(atlas.len() > 1 && atlas == old_atlas);
+    assert!(pixels.chunks_exact(4).any(|p| p[..3] != [0, 0, 0]));
+    assert_eq!(pixels.len(), 960 * 640 * 4);
+    assert_eq!(pixels.len(), old_pixels.len());
+    assert_eq!(
+        pixels.iter().zip(&old_pixels).position(|(a, b)| a != b),
+        None
+    );
+    eprintln!(
+        "Input text work {old:?} -> {new:?}; {} spans, {} paint quads, {} atlas cells. Stock HUD excluding injected messages [texts, no marker, clipped glyph quads]: {old_stock:?}",
+        spans.len(),
+        draws.len(),
+        atlas.len()
+    );
+    let rect = spans.iter().find(|s| s.2 == "item:42").unwrap().1;
+    let (x, y) = (
+        (rect.left + rect.right) * 0.5,
+        (rect.bottom + rect.top) * 0.5,
+    );
+    ui.script.set_link_spans(spans);
+    ui.script.mouse_move(x, y);
+    ui.script.mouse_button(x, y, "LeftButton", true);
+    ui.script.mouse_button(x, y, "LeftButton", false);
+    assert_eq!(
+        ui.script
+            .eval::<(String, String, String)>("return unpack(TextInputHit)")
+            .unwrap(),
+        (
+            "item:42".into(),
+            "|Hitem:42|h[Next item]|h".into(),
+            "LeftButton".into()
+        )
+    );
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
 #[ignore = "requires installed stock FrameXML (MYTH_WOW_DATA) and a headless GPU"]
 fn adjacent_hud_batches_match_the_single_quad_painter() {
     use myth::prelude::{Camera, Engine, RendererInitConfig, RendererSettings};

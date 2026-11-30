@@ -257,47 +257,56 @@ impl<H: UiHost> StockUi<H> {
                     source_clip[2] / dpi,
                     source_clip[3] / dpi,
                 );
-                let mut glyphs = Vec::new();
                 let text_seam = self.text_seam();
+                let style = source_text::extract::TextStyle {
+                    color,
+                    font,
+                    font_height,
+                    text_height,
+                    justify_h,
+                    justify_v,
+                    shadow,
+                    outline,
+                    monochrome,
+                    spacing,
+                    alpha_gradient,
+                    world_seat,
+                    edit_line,
+                    non_space_wrap,
+                    max_lines,
+                    link_owner,
+                };
+                let host = source_text::extract::TextHost {
+                    z: q.z,
+                    alpha: q.alpha,
+                    target: q.target,
+                    rect: text_rect,
+                    clip: Some(text_clip),
+                    ebox: text_ui,
+                    screen_h: self.size.1 as f32 / dpi,
+                    scale: text_seam,
+                    font_scale: q.scale,
+                    caret_pinned: false,
+                };
+                if pass == DrawPass::Input {
+                    source_text::extract::collect_links(
+                        &mut self.font_atlas,
+                        &text,
+                        style,
+                        host,
+                        link_spans,
+                    );
+                    return;
+                }
+                let mut glyphs = Vec::new();
                 source_text::extract::emit(
                     &mut self.font_atlas,
                     &text,
-                    source_text::extract::TextStyle {
-                        color,
-                        font,
-                        font_height,
-                        text_height,
-                        justify_h,
-                        justify_v,
-                        shadow,
-                        outline,
-                        monochrome,
-                        spacing,
-                        alpha_gradient,
-                        world_seat,
-                        edit_line,
-                        non_space_wrap,
-                        max_lines,
-                        link_owner,
-                    },
-                    source_text::extract::TextHost {
-                        z: q.z,
-                        alpha: q.alpha,
-                        target: q.target,
-                        rect: text_rect,
-                        clip: Some(text_clip),
-                        ebox: text_ui,
-                        screen_h: self.size.1 as f32 / dpi,
-                        scale: text_seam,
-                        font_scale: q.scale,
-                        caret_pinned: false,
-                    },
+                    style,
+                    host,
                     &mut glyphs,
                     link_spans,
                 );
-                if pass == DrawPass::Input {
-                    return;
-                }
                 for glyph in glyphs {
                     let p = glyph.rect;
                     let c = glyph.clip.unwrap_or(text_clip);

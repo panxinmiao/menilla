@@ -146,7 +146,7 @@ pub fn layout_text_quads(
     font: FontSpec,
     seat: TextSeat,
 ) -> Vec<UiQuad> {
-    layout_text_quads_inner(e, text, rect, base_color, justify, z_key, font, seat, None)
+    layout_text::<true>(e, text, rect, base_color, justify, z_key, font, seat, None)
 }
 
 /// [`layout_text_quads`], also collecting the [`LinkSpan`]s a message frame's link hit test reads.
@@ -161,7 +161,7 @@ pub fn layout_text_quads_links(
     seat: TextSeat,
     links_out: &mut Vec<LinkSpan>,
 ) -> Vec<UiQuad> {
-    layout_text_quads_inner(
+    layout_text::<true>(
         e,
         text,
         rect,
@@ -174,7 +174,7 @@ pub fn layout_text_quads_links(
     )
 }
 
-fn layout_text_quads_inner(
+pub(super) fn layout_text<const PAINT: bool>(
     e: &mut TextEngine,
     text: &str,
     rect: Rect,
@@ -189,6 +189,11 @@ fn layout_text_quads_inner(
     let r = measure::resolve(e, &font);
     // One pass fills the caches, as `AllGlyphsCached` (`0x5c9fa0`); the layout below is lookups.
     e.ensure_str(r.face, r.ppem, r.bake, text);
+    // Only an uppercase |H token can open a link. Let the normal parser
+    // handle escapes, incomplete markup and wrapping whenever it might occur.
+    if !PAINT && !text.contains("|H") {
+        return Vec::new();
+    }
     let e = &*e;
     let dpi = e.dpi();
     let sheet = e.sheet_image();
@@ -198,6 +203,9 @@ fn layout_text_quads_inner(
 
     // The same lines the measure counted ([`fontstring_lines`]), or a MIDDLE block seats wrong.
     let lines = fontstring_lines(text, base_color);
+    if !PAINT && !lines.iter().flatten().any(|run| run.link.is_some()) {
+        return Vec::new();
+    }
     // THICK ink sits 1 logical px above the plain baseline: the reference's THICK quad shift (-2,
     // `0x5cd0e1`) against its blit's baked seat; NORMAL cancels exactly.
     let thick_rise = f32::from(u8::from(matches!(font.outline, Outline::Thick)));
@@ -291,15 +299,17 @@ fn layout_text_quads_inner(
                     color[3] *= gradient_alpha(char_index, start, length);
                 }
                 for g in &cc.glyphs {
-                    if let Some(info) = e.cell_for_glyph(r.ppem, r.bake, g) {
-                        pending.push(PendingGlyph {
-                            x_dev: pen_dev + info.bearing_x,
-                            y_dev: g.y_off - info.bearing_top,
-                            uv: info.uv,
-                            px_w: info.px_w / dpi,
-                            px_h: info.px_h / dpi,
-                            color,
-                        });
+                    if PAINT {
+                        if let Some(info) = e.cell_for_glyph(r.ppem, r.bake, g) {
+                            pending.push(PendingGlyph {
+                                x_dev: pen_dev + info.bearing_x,
+                                y_dev: g.y_off - info.bearing_top,
+                                uv: info.uv,
+                                px_w: info.px_w / dpi,
+                                px_h: info.px_h / dpi,
+                                color,
+                            });
+                        }
                     }
                     pen_dev += e.step(r.face, r.ppem, r.step_extra, g, row_glyphs.get(k + 1));
                     k += 1;
@@ -320,11 +330,11 @@ fn layout_text_quads_inner(
         // Second pass: shift the line by the justify offset and emit. The offset takes the line
         // builder's width (`0x5c7470` → `0x5cddf9`), not the pen's: the seed, and the last glyph
         // at its ink when nothing follows it in the source line.
-        let line_width = measure::row_width(e, r, line, *next);
+        let line_width = || measure::row_width(e, r, line, *next);
         let origin_x = match justify.h {
             JustifyH::Left => rect.min.x,
-            JustifyH::Center => rect.min.x + (rect.width() - line_width) * 0.5,
-            JustifyH::Right => rect.max.x - line_width,
+            JustifyH::Center => rect.min.x + (rect.width() - line_width()) * 0.5,
+            JustifyH::Right => rect.max.x - line_width(),
         };
         // The line's rounded device anchors; `thick_rise` (logical px) rounds with the baseline.
         let origin_dev_x = (origin_x * dpi).round();
