@@ -89,7 +89,7 @@ impl Fixture {
         self.verdict = Some(cached);
         if reused {
             self.binding.accept_scene(epoch);
-        } else if key.can_remember(scene_still) && !moved {
+        } else if key.can_remember(scene_still, !moved) {
             self.binding.remember(epoch, key, common, cached.visible(), u64::from(cached.visible()));
         } else {
             self.binding.invalidate();
@@ -267,11 +267,11 @@ fn unrestricted_model_gate_retains_live_portal_fog_and_row_inputs() {
     });
     assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
     f.origin = Vec3::X;
-    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
     f.generation += 1;
     assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
     f.world = Affine3A::from_translation(Vec3::new(0., 0., -4.));
-    assert!(!f.evaluate(Some(placement), Some(&[0]), true).1);
+    assert!(f.evaluate(Some(placement), Some(&[0]), true).1);
     f.evaluate(Some(placement), Some(&[0]), true);
     let common = super::super::PartGate::default();
     let key = f.scene.part_key(f.generation, Some(placement), &f.frame.windows);

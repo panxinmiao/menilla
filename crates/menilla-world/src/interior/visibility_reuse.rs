@@ -216,8 +216,10 @@ pub(super) enum PartVisibilityKey {
 }
 
 impl PartVisibilityKey {
-    pub(super) fn can_remember(self, scene_still: bool) -> bool {
-        scene_still || matches!(self, Self::Open { .. })
+    /// Open exterior gates use only the placement's portal and fog bits.
+    /// A window tests each leaf's transformed bounds against its clip volume.
+    pub(super) fn can_remember(self, scene_still: bool, geometry_still: bool) -> bool {
+        matches!(self, Self::Open { .. }) || (scene_still && geometry_still)
     }
 }
 
@@ -239,10 +241,11 @@ impl PartWriterMemo {
         common: super::PartGate,
         key: impl FnOnce() -> PartVisibilityKey,
     ) -> bool {
-        geometry_still
-            && self.published.is_some_and(|(published_key, previous)| {
-                previous == common && (self.scene_epoch == scene_epoch || published_key == key())
-            })
+        self.published.is_some_and(|(published_key, previous)| {
+            previous == common
+                && published_key.can_remember(self.scene_epoch == scene_epoch, geometry_still)
+                && (self.scene_epoch == scene_epoch || published_key == key())
+        })
     }
 
     pub(super) fn accept_scene(&mut self, scene_epoch: u64) {

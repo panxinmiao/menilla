@@ -518,7 +518,10 @@ impl WorldView {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use crate::presentation::actors::{ActorChange, ActorInput, ActorStatus};
+    use crate::presentation::actors::{
+        ActorChange, ActorInput, ActorStatus, ClientPickFacts, ClientPicking,
+    };
+    use crate::runtime::source_picking::{PickKind, PickRay};
     use benilla_protocol::{EntityKind, ObjectFields};
     use menilla_movement::BodyShape;
 
@@ -661,6 +664,70 @@ mod tests {
         view.set_client_camera(engine, menilla_assets::myth_to_wow(eye), rotation)
             .unwrap();
         step(view, engine, 0.05);
+        // Move the fully installed ship while its cargo is in the unrestricted
+        // exterior. Compare with the full writer at exactly this pose and time.
+        ship[0] += 0.5;
+        view.update_client_transport_pose(engine, guid, ship, Quat::from_rotation_z(0.46).to_array())
+            .unwrap();
+        engine.scene_manager.active_scene_mut().unwrap().flush_render_state();
+        let publish = |view: &mut WorldView, engine: &mut Engine| {
+            let scene = engine.scene_manager.active_scene_mut().unwrap();
+            view.rooms
+                .publish_models(scene, view.origin, 0., &mut view.lights, &view.last_light.unwrap())
+                .unwrap();
+        };
+        publish(view, engine);
+        let optimized = view.model_publication_profile();
+        let render = |view: &mut WorldView, engine: &mut Engine| {
+            view.prepare_render(engine).unwrap();
+            view.compose(engine).unwrap().0.render();
+            engine.readback_pixels().unwrap()
+        };
+        let observe = |view: &mut WorldView, engine: &mut Engine| {
+            view.client_collision_geometry(engine).unwrap();
+            let scene = engine.scene_manager.active_scene().unwrap();
+            let state = view.rooms.publication_snapshot(scene, &engine.assets);
+            let visible = visible_mesh_leaves(scene, prop_nodes.iter().copied());
+            let center = Vec3::from(scene.world_transform(root).unwrap().translation);
+            let mut picking = ClientPicking::default();
+            let mut hits = Vec::new();
+            for x in [-4., 0., 4.] {
+                for z in [-4., 0., 4.] {
+                    let ray = PickRay {
+                        origin: center + Vec3::new(x, 60., z),
+                        direction: Vec3::NEG_Y,
+                    };
+                    let hit = view.client_pick_ray(engine, &mut picking, ray, [guid], |_| {
+                        Some(ClientPickFacts {
+                            kind: PickKind::Object { interactive: true },
+                            admitted: true,
+                            selectable: true,
+                            mounted: false,
+                        })
+                    });
+                    hits.push(hit.unwrap());
+                }
+            }
+            (state, visible, hits, render(view, engine))
+        };
+        let cached = observe(view, engine);
+        view.rooms.set_visibility_reuse(false);
+        publish(view, engine);
+        let full = observe(view, engine);
+        view.rooms.set_visibility_reuse(true);
+        assert_eq!(cached.0, full.0, "all material, effect and visibility gates");
+        assert_eq!(cached.1, full.1, "the same authored cargo leaves draw");
+        assert_eq!(cached.2, full.2, "posed ship picking");
+        assert_eq!(cached.3, full.3, "actual same-clock GPU readback");
+        let picked = full.2.iter().filter(|hit| hit.object.is_some()).count();
+        assert!(picked > 0 && !full.1.is_empty());
+        if let Some(optimized) = optimized {
+            assert!(optimized.moving_carrier_parts_reused > 0);
+            eprintln!(
+                "moving ship: {}/{} moving prop leaves kept their gates, {} visible prop leaves, {picked}/9 ship picks",
+                optimized.moving_carrier_parts_reused, optimized.moving_carrier_parts, full.1.len(),
+            );
+        }
         let leaves = {
             let scene = engine.scene_manager.active_scene_mut().unwrap();
             let deck_leaves = visible_mesh_leaves(
@@ -679,11 +746,6 @@ mod tests {
             visible_mesh_leaves(scene, prop_nodes)
         };
         assert!(!leaves.is_empty());
-        let render = |view: &mut WorldView, engine: &mut Engine| {
-            view.prepare_render(engine).unwrap();
-            view.compose(engine).unwrap().0.render();
-            engine.readback_pixels().unwrap()
-        };
         let with_props = render(view, engine);
         for leaf in leaves {
             engine

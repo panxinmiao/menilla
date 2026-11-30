@@ -65,6 +65,10 @@ pub struct ModelPublicationProfile {
     pub constant_publications: u64,
     pub visible_parts: u64,
     pub writer_reuses: u64,
+    #[cfg(test)]
+    pub(crate) moving_carrier_parts: usize,
+    #[cfg(test)]
+    pub(crate) moving_carrier_parts_reused: usize,
     pub part_writes: u64,
     pub scene_visibility_reused: bool,
     times: [Duration; 5],
@@ -2379,7 +2383,10 @@ impl WorldRooms {
                 self.visibility_scene
                     .part_key(self.generation, placement, &frame.windows)
             };
-            let reuse_writer = !hidden_region && reuse_enabled
+            // Moving animated parts also republish their externally writable admission map.
+            let memoize_parts = !hidden_region && reuse_enabled
+                && (!geometry_changed || binding.early_assets.is_some());
+            let reuse_writer = memoize_parts
                 && binding.writer_memo.can_reuse(
                     visibility_epoch,
                     !geometry_changed,
@@ -2398,6 +2405,13 @@ impl WorldRooms {
             };
             if counting {
                 profile.parts += binding.parts.len() as u64;
+                #[cfg(test)]
+                if geometry_changed && binding.resources.carrier_prop.is_some() {
+                    profile.moving_carrier_parts += binding.parts.len();
+                    if reuse_writer {
+                        profile.moving_carrier_parts_reused += binding.parts.len();
+                    }
+                }
             }
             if reuse_writer {
                 if !scene_reused {
@@ -2499,7 +2513,7 @@ impl WorldRooms {
                 // Outdoors, another placement's portal changes cannot
                 // invalidate this part; windowed exterior still uses the view.
                 let key = visibility_key();
-                if !hidden_region && reuse_enabled && key.can_remember(scene_reused) && !geometry_changed {
+                if memoize_parts && key.can_remember(scene_reused, !geometry_changed) {
                     binding.writer_memo.remember(visibility_epoch, key, common, any, visible_parts);
                 } else {
                     binding.writer_memo.invalidate();
