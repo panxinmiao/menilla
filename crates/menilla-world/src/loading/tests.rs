@@ -2466,6 +2466,100 @@ fn northshire_turn_publishes_outdoor_placement_fades() {
 
 #[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
+fn map_lamppost_pose_matches_independent_globals_and_facing() {
+    use menilla_assets::{InstanceAdmission, load_doodad_model_with_lighting};
+    use myth::resources::{AntiAliasingMode, ToneMappingMode};
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(128, 128, None)).unwrap();
+    let chain = Chain::open(&data()).unwrap();
+    let model = load_doodad_model_with_lighting(&chain,
+        r"World\Azeroth\Elwynn\PassiveDoodads\LampPost\LampPost.mdx", &engine.assets, &[], None).unwrap();
+    let extent = (model.bounds_max - model.bounds_min).length().max(1.);
+    let center = (model.bounds_max + model.bounds_min) * 0.5;
+    let mut runs = Vec::new();
+    for combined in [false, true] {
+        let handle = engine.scene_manager.create_scene();
+        engine.scene_manager.set_active(handle);
+        let scene = engine.scene_manager.get_scene_mut(handle).unwrap();
+        scene.set_background_color(0.02, 0.14, 0.25);
+        scene.tone_mapping.set_mode(ToneMappingMode::Linear);
+        scene.bloom.set_enabled(false);
+        scene.ssao.set_enabled(false);
+        scene.ssgi.set_enabled(false);
+        let mut camera = Camera::new_orthographic(extent * 0.59, 1., 0.01, extent * 20.);
+        camera.set_aa_mode(AntiAliasingMode::None);
+        let eye = scene.add_camera(camera);
+        scene.active_camera = Some(eye);
+        let parent = scene.create_node_with_name("map placement");
+        let (root, _) = model.instantiate_for_runtime(scene, &engine.assets).unwrap();
+        scene.attach(root, parent);
+        let clock = SharedSceneClock::default();
+        let admission = InstanceAdmission::default();
+        if combined {
+            model.attach_map_placement_runtime(scene, &engine.assets, root, eye, clock.clone(), admission.clone()).unwrap();
+        } else {
+            model.attach_runtime_with_deferred_pipeline(scene, &engine.assets, root, eye, clock.clone(),
+                ModelAnimationKind::PlacedDoodad, admission.clone()).unwrap();
+        }
+        let names: Vec<_> = scene.behavior_instances().map(|b| b.metadata().id.as_str()).collect();
+        assert!(names.iter().any(|n| n.starts_with("menilla-global-sequences-")));
+        assert!(names.iter().any(|n| n.starts_with("wow-palette-source-")));
+        assert_eq!(names.iter().any(|n| n.starts_with("wow-palette-facing-")), !combined);
+        let mut bones = Vec::new();
+        let mut stack = vec![root];
+        while let Some(node) = stack.pop() {
+            if scene.name(node).is_some_and(|name| name.starts_with("m2_bone_")) { bones.push(node); }
+            stack.extend_from_slice(scene.node(node).unwrap().children());
+        }
+        assert!(!bones.is_empty());
+        let mut frames = Vec::new();
+        for (i,(time,visible,turn)) in [(0.,true,0.),(0.22,true,0.4),(0.72,false,0.8),(1.28,true,1.0),(1.95,true,0.25)].into_iter().enumerate() {
+            clock.set(time);
+            admission.set_pose_admitted(visible);
+            let scene = engine.scene_manager.get_scene_mut(handle).unwrap();
+            if i == 4 {
+                assert!(menilla_assets::billboard::installed_camera(scene,root).is_some());
+                menilla_assets::billboard::claim_source_pose_palette_with_admission(scene,root,Some(admission.clone())).unwrap();
+                for prefix in ["menilla-global-sequences-", "wow-palette-source-", "wow-palette-facing-"] {
+                    assert!(scene.behavior_instances().any(|b| b.metadata().id.starts_with(prefix)));
+                }
+            }
+            let rotation = Quat::from_rotation_y(turn);
+            let scale = if i == 0 { Vec3::ONE } else { Vec3::new(-1., 1.1, 0.9) };
+            scene.edit_node(parent).set_rotation(rotation).set_scale_xyz(scale.x,scale.y,scale.z);
+            scene.edit_node(root).set_visible(visible);
+            if i == 2 { scene.edit_node(bones[0]).set_rotation(Quat::from_rotation_z(0.25)); }
+            let aim = rotation * (scale * center);
+            let position = aim + Vec3::new(0.5 + turn, 0.35, 1.).normalize() * (extent * 2.);
+            let camera = Mat4::look_at_rh(position,aim,Vec3::Y).inverse();
+            scene.edit_node(eye).set_position_vec(position).set_rotation(Quat::from_mat4(&camera));
+            engine.update(1./60.);
+            let scene = engine.scene_manager.get_scene(handle).unwrap();
+            let pose: Vec<_> = bones.iter().map(|&joint| {
+                let n = scene.node(joint).unwrap();
+                (n.transform.position,n.transform.rotation,n.transform.scale,n.transform.local_affine_override(),
+                    scene.world_transform(joint).unwrap())
+            }).collect();
+            for _ in 0..3 { assert!(engine.render_active_scene()); }
+            let pixels = engine.renderer.readback_pixels().unwrap();
+            assert_eq!(pixels.len(),128*128*4);
+            frames.push((pose,pixels));
+        }
+        assert_ne!(frames[0].0,frames[3].0);
+        for i in [0,3] {
+            assert!(frames[i].1.chunks_exact(4).zip(frames[2].1.chunks_exact(4))
+                .filter(|(shown,hidden)| shown != hidden).count() > 20, "lamp must draw at stage {i}");
+        }
+        runs.push(frames);
+    }
+    for (i,(left,right)) in runs[0].iter().zip(&runs[1]).enumerate() {
+        assert_eq!(left.0,right.0,"pose at stage {i}");
+        assert!(left.1 == right.1,"rendered pixels at stage {i}");
+    }
+}
+
+#[test]
+#[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU"]
 fn installed_outdoor_region_owns_rigid_mddfs_outside_frame_bindings() {
     use crate::runtime::source_doodads::doodad_fade_alpha;
     use crate::runtime::source_picking::{PickRay, PickState, PublishedStaticModel};

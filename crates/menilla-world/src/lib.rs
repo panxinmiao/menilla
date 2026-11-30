@@ -138,6 +138,11 @@ struct PlacementBuild {
     children: std::collections::VecDeque<(usize, benilla_formats::WmoDoodad)>,
 }
 
+enum RuntimePlacement {
+    Independent,
+    Map { outdoor: Option<(Affine3A, ShadeSelector)> },
+}
+
 struct TileResident {
     root: NodeHandle,
     _terrain: PublishedTerrainTile,
@@ -1680,7 +1685,7 @@ impl WorldView {
             });
             self.attach_runtime_inner(
                 scene, &engine.assets, root, &key, ModelAnimationKind::PlacedDoodad,
-                instance_parts, outdoor.zip(adt_shade),
+                instance_parts, RuntimePlacement::Map { outdoor: outdoor.zip(adt_shade) },
             )?;
         }
         if let Some(shade) = adt_shade {
@@ -1769,13 +1774,14 @@ impl WorldView {
         };
         scene.attach(child, root);
         self.placement_elapsed("modd_instantiate", phase);
-        if let Err(error) = self.attach_runtime_with_parts(
+        if let Err(error) = self.attach_runtime_inner(
             scene,
             &engine.assets,
             child,
             &key,
             ModelAnimationKind::PlacedDoodad,
             instance_parts,
+            RuntimePlacement::Map { outdoor: None },
         ) {
             self.record_error(format!("MODD {} runtime: {error:#}", doodad.model));
             return Ok(build.children.is_empty());
@@ -1961,7 +1967,7 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
     ) -> Result<()> {
-        self.attach_runtime_inner(scene, assets, root, key, kind, None, None)
+        self.attach_runtime_inner(scene, assets, root, key, kind, None, RuntimePlacement::Independent)
     }
 
     fn attach_runtime_with_parts(
@@ -1973,7 +1979,7 @@ impl WorldView {
         kind: ModelAnimationKind,
         parts: Option<menilla_assets::ModelInstanceParts>,
     ) -> Result<()> {
-        self.attach_runtime_inner(scene, assets, root, key, kind, parts, None)
+        self.attach_runtime_inner(scene, assets, root, key, kind, parts, RuntimePlacement::Independent)
     }
 
     fn attach_runtime_inner(
@@ -1984,14 +1990,17 @@ impl WorldView {
         key: &str,
         kind: ModelAnimationKind,
         parts: Option<menilla_assets::ModelInstanceParts>,
-        outdoor: Option<(Affine3A, ShadeSelector)>,
+        placement: RuntimePlacement,
     ) -> Result<()> {
         let admission = menilla_assets::InstanceAdmission::default();
         let phase = self.placement_phase();
         // Room publication selects the final pipeline after placement fade.
-        let result = self.models[key]
-            .model
-            .attach_runtime_with_deferred_pipeline(
+        let model = &self.models[key].model;
+        let result = match placement {
+            RuntimePlacement::Map { .. } => model.attach_map_placement_runtime(
+                scene, assets, root, self.camera.node, self.scene_clock.clone(), admission.clone(),
+            ),
+            RuntimePlacement::Independent => model.attach_runtime_with_deferred_pipeline(
                 scene,
                 assets,
                 root,
@@ -1999,7 +2008,8 @@ impl WorldView {
                 self.scene_clock.clone(),
                 kind,
                 admission.clone(),
-            );
+            ),
+        };
         if result.is_err() {
             scene.remove_node(root);
         }
@@ -2022,7 +2032,7 @@ impl WorldView {
         self.placement_elapsed("model_effects", phase);
         let phase = self.placement_phase();
         let model = &self.models[key].model;
-        if let (Some((absolute, shade)), Some(exact)) = (outdoor, parts.as_ref()) {
+        if let (RuntimePlacement::Map { outdoor: Some((absolute, shade)) }, Some(exact)) = (placement, parts.as_ref()) {
             if self.rooms.try_bind_outdoor_placement(
                 scene, assets, root, model, exact, absolute, shade, &self.lights.bindings(),
             ) {

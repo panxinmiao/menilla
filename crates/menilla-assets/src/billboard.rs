@@ -4,7 +4,7 @@
 //!
 //! Cards are detached from skinning by the native builder and keep a source bone
 //! handle. This does not rotate the actor body or introduce another animation clock.
-use crate::model_runtime::InstanceAdmission;
+use crate::model_runtime::{GlobalChannels, InstanceAdmission};
 use anyhow::{Context, Result};
 use benilla_formats::BillboardKind;
 use myth::prelude::*;
@@ -49,21 +49,22 @@ struct Card {
 
 /// Call once after instantiating an actor prefab. Models without cards are a no-op.
 pub fn attach(scene: &mut Scene, root: NodeHandle, camera: NodeHandle) -> Result<usize> {
-    attach_inner(scene, root, CameraFrame::Node(camera), None)
+    attach_inner(scene, root, CameraFrame::Node(camera), None, None)
 }
-pub(crate) fn attach_with_admission(
+pub(crate) fn attach_runtime(
     scene: &mut Scene,
     root: NodeHandle,
     camera: NodeHandle,
     admission: Option<InstanceAdmission>,
+    globals: Option<GlobalChannels>,
 ) -> Result<usize> {
-    attach_inner(scene, root, CameraFrame::Node(camera), admission)
+    attach_inner(scene, root, CameraFrame::Node(camera), admission, globals)
 }
 
 /// Portrait cameras do not own a scene node; pass the same world frame used by
 /// Camera::update_view_projection so offscreen cards use the portrait's camera.
 pub fn attach_fixed(scene: &mut Scene, root: NodeHandle, camera_world: Affine3A) -> Result<usize> {
-    attach_inner(scene, root, CameraFrame::Fixed(camera_world), None)
+    attach_inner(scene, root, CameraFrame::Fixed(camera_world), None, None)
 }
 
 /// A source pose mixer already evaluates parent-frame flags after torso
@@ -80,13 +81,15 @@ pub fn claim_source_pose_palette_with_admission(
     admission: Option<InstanceAdmission>,
 ) -> Result<()> {
     let camera = installed_camera(scene, root);
+    // A pose claim leaves the map owner's globals in their original update slot.
+    palette::release_map_facing(scene, root);
     scene.remove_behavior(&format!("wow-palette-source-{root:?}"));
     scene.remove_behavior(&format!("wow-palette-facing-{root:?}"));
     // If installed before the torso mixer, reinstall surviving equipment/card
     // writers after it. Otherwise a camera-facing item uses last frame's hand.
     if let Some(camera) = camera {
         scene.remove_behavior(&format!("wow-billboards-{root:?}"));
-        attach_inner(scene, root, camera, admission)?;
+        attach_inner(scene, root, camera, admission, None)?;
     }
     Ok(())
 }
@@ -96,6 +99,7 @@ fn attach_inner(
     root: NodeHandle,
     camera: CameraFrame,
     admission: Option<InstanceAdmission>,
+    globals: Option<GlobalChannels>,
 ) -> Result<usize> {
     // The torso mixer owns body palette writes, including facing. Pass it the
     // same live camera instead of installing a second writer for those bones.
@@ -144,7 +148,7 @@ fn attach_inner(
             kind,
         });
     }
-    let palette_count = palette::attach(scene, root, camera, &nodes, admission.clone())?;
+    let palette_count = palette::attach(scene, root, camera, &nodes, admission.clone(), globals)?;
     let count = cards.len();
     if count != 0 {
         let mut metadata = BehaviorMetadata::new(format!("wow-billboards-{root:?}"));

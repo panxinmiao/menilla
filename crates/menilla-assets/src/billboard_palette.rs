@@ -21,6 +21,7 @@ pub(super) fn attach(
     camera: CameraFrame,
     nodes: &[NodeHandle],
     admission: Option<InstanceAdmission>,
+    globals: Option<GlobalChannels>,
 ) -> Result<usize> {
     let actor_id = format!("wow-actor-pose-{owner:?}");
     let doodad_id = format!("source-doodad-{owner:?}");
@@ -108,6 +109,7 @@ pub(super) fn attach(
     });
     let joints: Vec<_> = joints.into_iter().map(|(_, joint)| joint).collect();
     if joints.is_empty() {
+        if let Some(globals) = globals { globals.install(scene, owner)?; }
         return Ok(0);
     }
     let mut before = BehaviorMetadata::new(format!("wow-palette-source-{owner:?}"));
@@ -120,7 +122,12 @@ pub(super) fn attach(
             admission: admission.clone(),
         },
     )?;
-    let mut after = BehaviorMetadata::new(format!("wow-palette-facing-{owner:?}"));
+    let after_id = if globals.is_some() {
+        format!("menilla-global-sequences-{owner:?}")
+    } else {
+        format!("wow-palette-facing-{owner:?}")
+    };
+    let mut after = BehaviorMetadata::new(after_id);
     after.owner = BehaviorOwner::Node(owner);
     after.phase = BehaviorPhase::AfterAnimation;
     let count = joints.len();
@@ -130,6 +137,7 @@ pub(super) fn attach(
             camera,
             joints,
             admission,
+            globals,
         },
     )?;
     Ok(count)
@@ -137,11 +145,19 @@ pub(super) fn attach(
 
 pub(super) fn installed_camera(scene: &Scene, owner: NodeHandle) -> Option<CameraFrame> {
     let id = format!("wow-palette-facing-{owner:?}");
+    let global_id = format!("menilla-global-sequences-{owner:?}");
     scene
         .behavior_instances()
-        .find(|b| b.metadata().id == id)
-        .and_then(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Face>())
+        .filter(|b| b.metadata().id == id || b.metadata().id == global_id)
+        .filter_map(|b| (b.logic() as &dyn std::any::Any).downcast_ref::<Face>())
+        .find(|face| !face.joints.is_empty())
         .map(|face| face.camera)
+}
+
+pub(super) fn release_map_facing(scene: &mut Scene, owner: NodeHandle) {
+    if let Some(face) = scene.behavior_mut::<Face>(&format!("menilla-global-sequences-{owner:?}")) {
+        face.joints.clear();
+    }
 }
 
 struct Restore {
@@ -163,11 +179,18 @@ struct Face {
     camera: CameraFrame,
     joints: Vec<Joint>,
     admission: Option<InstanceAdmission>,
+    globals: Option<GlobalChannels>,
 }
 impl SceneLogic for Face {
     fn update_context(&mut self, context: &mut BehaviorContext<'_>) -> BehaviorResult {
         if self.admission.as_ref().is_some_and(|a| !a.pose_admitted()) {
             return Ok(());
+        }
+        if let Some(globals) = &self.globals {
+            globals.apply(context);
+            if self.joints.is_empty() {
+                return Ok(());
+            }
         }
         let camera = match self.camera {
             CameraFrame::Fixed(frame) => frame,

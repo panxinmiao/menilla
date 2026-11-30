@@ -70,6 +70,13 @@ impl InstanceAdmission {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RuntimeOwner {
+    Standalone,
+    Room,
+    MapPlacement,
+}
+
 impl PublishedModel {
     /// Rebind only a source character's standing render parts. The behavior and
     /// source channel clocks survive; newly revealed parts acquire a new clock.
@@ -203,7 +210,7 @@ impl PublishedModel {
         clock: SharedSceneClock,
         kind: ModelAnimationKind,
     ) -> Result<()> {
-        self.attach_runtime_inner(scene, assets, root, camera, clock, kind, None, None, true)
+        self.attach_runtime_inner(scene, assets, root, camera, clock, kind, None, None, RuntimeOwner::Standalone)
     }
     /// World hosts may suppress GPU publication for a culled part while all
     /// original alpha/material clock sampling continues in source order.
@@ -227,7 +234,7 @@ impl PublishedModel {
             kind,
             None,
             Some(admission),
-            true,
+            RuntimeOwner::Standalone,
         )
     }
     /// The host publishes the final pipeline after its placement fade and room
@@ -253,7 +260,17 @@ impl PublishedModel {
             kind,
             None,
             Some(admission),
-            false,
+            RuntimeOwner::Room,
+        )
+    }
+    /// ADT and WMO placements retain one map-owned pose for their lifetime.
+    pub fn attach_map_placement_runtime(
+        &self, scene: &mut Scene, assets: &AssetServer, root: NodeHandle,
+        camera: NodeHandle, clock: SharedSceneClock, admission: InstanceAdmission,
+    ) -> Result<()> {
+        self.attach_runtime_inner(
+            scene, assets, root, camera, clock, ModelAnimationKind::PlacedDoodad,
+            None, Some(admission), RuntimeOwner::MapPlacement,
         )
     }
     /// A preview view has its own light publication domain, retaining the same
@@ -278,7 +295,7 @@ impl PublishedModel {
             kind,
             Some(lights),
             None,
-            true,
+            RuntimeOwner::Standalone,
         )
     }
     #[allow(clippy::too_many_arguments)]
@@ -292,8 +309,9 @@ impl PublishedModel {
         kind: ModelAnimationKind,
         lights: Option<Arc<crate::source_light_gpu::SourceLightBindings>>,
         admission: Option<InstanceAdmission>,
-        publish_pipeline: bool,
+        owner: RuntimeOwner,
     ) -> Result<()> {
+        let publish_pipeline = owner == RuntimeOwner::Standalone;
         ensure!(
             scene.node(root).is_some(),
             "source model runtime root is missing"
@@ -329,7 +347,7 @@ impl PublishedModel {
                 nodes.push(node);
             }
         }
-        if !self.global_bones.is_empty() {
+        let mut globals = if !self.global_bones.is_empty() {
             let mut joints = Vec::new();
             for source in &self.global_bones {
                 let index = usize::from(source.bone);
@@ -354,19 +372,10 @@ impl PublishedModel {
                     source: source.clone(),
                 });
             }
-            let mut metadata = BehaviorMetadata::new(format!("menilla-global-sequences-{root:?}"));
-            metadata.owner = BehaviorOwner::Node(root);
-            metadata.phase = BehaviorPhase::AfterAnimation;
-            scene.add_behavior(
-                metadata,
-                GlobalChannels {
-                    joints,
-                    clock: clock.clone(),
-                    attached,
-                    admission: pose_admission.clone(),
-                },
-            )?;
-        }
+            Some(GlobalChannels { joints, clock: clock.clone(), attached, admission: pose_admission.clone() })
+        } else {
+            None
+        };
         let mut host = self.clone();
         host.materials.clear();
         let source: HashMap<_, _> = self.materials.iter().map(|(h, m)| (*h, m)).collect();
@@ -445,6 +454,13 @@ impl PublishedModel {
             }
             metadata.enabled = false;
         }
+        // With no running material callback between globals and facing, the
+        // map may apply both to its pose in one AfterAnimation invocation.
+        if owner != RuntimeOwner::MapPlacement || metadata.enabled {
+            if let Some(globals) = globals.take() {
+                globals.install(scene, root)?;
+            }
+        }
         scene.add_behavior(
             metadata,
             InstanceMaterials {
@@ -465,7 +481,7 @@ impl PublishedModel {
                 publication_profile: None,
             },
         )?;
-        crate::billboard::attach_with_admission(scene, root, camera, pose_admission)?;
+        crate::billboard::attach_runtime(scene, root, camera, pose_admission, globals)?;
         Ok(())
     }
 }
@@ -1138,7 +1154,7 @@ struct GlobalJoint {
     bind: Vec3,
     source: GlobalSeqBone,
 }
-struct GlobalChannels {
+pub(crate) struct GlobalChannels {
     joints: Vec<GlobalJoint>,
     clock: SharedSceneClock,
     attached: f64,
@@ -1149,6 +1165,19 @@ impl SceneLogic for GlobalChannels {
         if self.admission.as_ref().is_some_and(|a| !a.pose_admitted()) {
             return Ok(());
         }
+        self.apply(context);
+        Ok(())
+    }
+}
+impl GlobalChannels {
+    pub(crate) fn install(self, scene: &mut Scene, root: NodeHandle) -> Result<()> {
+        let mut metadata = BehaviorMetadata::new(format!("menilla-global-sequences-{root:?}"));
+        metadata.owner = BehaviorOwner::Node(root);
+        metadata.phase = BehaviorPhase::AfterAnimation;
+        scene.add_behavior(metadata, self)?;
+        Ok(())
+    }
+    pub(crate) fn apply(&self, context: &mut BehaviorContext<'_>) {
         let seconds = self.clock.get() - self.attached;
         let basis = Quat::from_mat3(&Mat3::from_cols(-Vec3::Z, -Vec3::X, Vec3::Y));
         for joint in &self.joints {
@@ -1176,7 +1205,6 @@ impl SceneLogic for GlobalChannels {
                 }
             });
         }
-        Ok(())
     }
 }
 
