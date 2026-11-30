@@ -300,6 +300,8 @@ fn window_tick_updates_portrait_demand_and_paints_late_widget_edits() {
     let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
     let chain = Chain::open(std::path::Path::new(&data)).unwrap();
     let mut ui = ViewerUi::new(Arc::new(chain), 960., 640.).unwrap();
+    let stock = check_interaction_projection(&ui.script);
+    eprintln!("Installed FrameXML entries: paint {}, interaction {}", stock.0, stock.1.len());
     ui.script.run(r#"
         local f = CreateFrame("ScrollingMessageFrame", "WindowConsumer")
         f:SetPoint("CENTER", UIParent, "CENTER", 0, 0)
@@ -328,6 +330,62 @@ fn window_tick_updates_portrait_demand_and_paints_late_widget_edits() {
     assert!(paints(&ui, [0., 0., 1., 1.]));
     assert!(!paints(&ui, [0., 1., 0., 1.]));
     assert_eq!(ui.frame_work().rebuild_calls, 1);
+}
+
+fn check_interaction_projection(script: &UiScript) -> (usize, Vec<ExtractedQuad>) {
+    let projected = script.extract_interaction();
+    let full = script.extract();
+    let total = full.len();
+    let expected: Vec<_> = full.into_iter().filter(|q| matches!(q.content,
+        QuadContent::Texture { portrait_unit: Some(_), .. }
+            | QuadContent::Text { link_owner: Some(_), .. }
+            | QuadContent::ModelPane { model: Some(_), .. }
+    )).collect();
+    assert_eq!(projected, expected);
+    (total, projected)
+}
+
+#[test]
+fn interaction_preserves_texture_sort_keys_scroll_clips_and_link_lines() {
+    let mut script = UiScript::new().unwrap();
+    script.set_screen_size(800., 600.);
+    script.run(r#"
+        local s = CreateFrame("ScrollFrame", "InputScroll")
+        s:SetPoint("CENTER", 0, 0); s:SetWidth(200); s:SetHeight(100)
+        local f = CreateFrame("Frame", "InputChild", s)
+        f:SetWidth(200); f:SetHeight(200); s:SetScrollChild(f)
+        local first = f:CreateTexture(nil, "ARTWORK"); first:SetAllPoints(f)
+        for i = 1, 3 do
+            local art = f:CreateTexture(nil, "ARTWORK"); art:SetAllPoints(f); art:SetTexture(1,0,0)
+        end
+        local second = f:CreateTexture(nil, "ARTWORK"); second:SetAllPoints(f)
+        SetPortraitTexture(second, "target"); SetPortraitTexture(first, "player")
+        local h = CreateFrame("SimpleHTML", "InputHTML")
+        h:SetPoint("CENTER", 0, 0); h:SetWidth(100); h:SetHeight(50); h:SetFont("Fonts\\FRIZQT__.TTF", 12)
+        h:SetText('<html><body><p><a href="item:42">thing</a></p></body></html>')
+        local m = CreateFrame("ScrollingMessageFrame", "InputMessages")
+        m:SetPoint("CENTER", 0, 0); m:SetWidth(300); m:SetHeight(64)
+        m:SetFont("Fonts\\FRIZQT__.TTF", 12); m:AddMessage("|Hitem:9|h[nine]|h")
+        local pane = CreateFrame("Model", "InputModel")
+        pane:SetPoint("CENTER", 0, 0); pane:SetWidth(80); pane:SetHeight(40)
+        pane:SetModel("Interface\\Minimap\\MinimapArrow.mdx")
+    "#).unwrap();
+    script.resolve();
+    let (_, projected) = check_interaction_projection(&script);
+    let portraits: Vec<_> = projected.iter().filter_map(|q| match &q.content {
+        QuadContent::Texture { portrait_unit: Some(unit), .. } => {
+            assert!(q.clip.is_some());
+            Some(unit.as_str())
+        }
+        _ => None,
+    }).collect();
+    assert_eq!(portraits, ["target", "player"]);
+    for name in ["InputHTML", "InputMessages", "InputModel"] {
+        assert!(projected.iter().any(|q| script.quad_owner_name(q.target).as_deref() == Some(name)), "{name}");
+    }
+    script.run("InputChild:DisableDrawLayer('ARTWORK'); InputHTML:Hide(); InputMessages:Hide(); InputModel:Hide()").unwrap();
+    script.resolve();
+    assert!(check_interaction_projection(&script).1.is_empty());
 }
 
 #[test]
@@ -364,12 +422,12 @@ fn filtering_a_real_tooltip_keeps_its_text_and_plate_without_hiding_other_widget
         .collect::<Vec<_>>();
     script.set_measured_text_unwrapped(&measured);
     script.resolve();
-    let all = extract_frame_quads(&script, None);
+    let all = extract_frame_quads(&script, None, DrawPass::Paint);
     assert!(
         all.iter()
             .any(|quad| script.quad_owner_name(quad.target).as_deref() == Some("OtherHud"))
     );
-    let tooltip = extract_frame_quads(&script, Some("OnlyTip"));
+    let tooltip = extract_frame_quads(&script, Some("OnlyTip"), DrawPass::Paint);
     assert!(!tooltip.is_empty());
     assert!(
         tooltip
@@ -383,7 +441,7 @@ fn filtering_a_real_tooltip_keeps_its_text_and_plate_without_hiding_other_widget
         script.frame_visible("OtherHud"),
         "filtering must not mutate source visibility"
     );
-    assert_eq!(extract_frame_quads(&script, None).len(), all.len());
+    assert_eq!(extract_frame_quads(&script, None, DrawPass::Paint).len(), all.len());
 }
 
 #[test]
@@ -397,7 +455,7 @@ fn portrait_regions_keep_the_exact_source_unit_tokens_through_layout_extract() {
         script.run(&format!(r#"local f=CreateFrame("Frame","PortraitSlot{index}");f:SetPoint("TOPLEFT",0,-{index});f:SetWidth(64);f:SetHeight(64);local t=f:CreateTexture(nil,"ARTWORK");t:SetAllPoints(f);SetPortraitTexture(t,"{token}")"#)).unwrap();
     }
     script.resolve();
-    let tokens: std::collections::HashSet<_> = extract_frame_quads(&script, None)
+    let tokens: std::collections::HashSet<_> = extract_frame_quads(&script, None, DrawPass::Paint)
         .into_iter()
         .filter_map(|q| match q.content {
             QuadContent::Texture {

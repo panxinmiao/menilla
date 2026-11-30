@@ -35,6 +35,11 @@ sources remain in their original crates. The `menilla-*` crates contain the Myth
 | `menilla-ffx` | Shared FFX GPU/graph, scalar frame and LUT; also consumed by the game through Cargo |
 | `menilla-audio` | Incubating audio device, mixer, bus and voice lifecycle, with menilla's vendored Kira |
 
+Menilla's window update uses the shared FrameXML VM's `UiScript::extract_interaction`
+to read portrait demand, clickable text and model file requests before the world render.
+This host entry uses the same clipping, texture batch ordering and extraction code as
+`UiScript::extract`. The paint step still extracts the complete UI after late widget edits.
+
 `menilla-worldview` composes the Myth crates through `menilla-app`, with no server
 or game.
 

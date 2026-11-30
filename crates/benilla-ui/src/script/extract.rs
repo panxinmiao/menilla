@@ -58,10 +58,39 @@ impl UiScript {
 
     /// The render list in painter order, ascending by `ZKey`; call [`UiScript::resolve`] first.
     pub fn extract(&self) -> Vec<ExtractedQuad> {
+        self.extract_quads::<false>()
+    }
+
+    /// The part of the resolved draw list a host needs before painting: portrait demand,
+    /// clickable text and file model panes. Its order and keys match the full painter.
+    pub fn extract_interaction(&self) -> Vec<ExtractedQuad> {
+        self.extract_quads::<true>()
+    }
+
+    fn extract_quads<const INTERACTION: bool>(&self) -> Vec<ExtractedQuad> {
         // The files set since the last draw take their stamps: this draw forces them.
         self.model_mut().texels.flush();
         let model = self.model_ref();
         let list = order::traversal(&model.arena);
+        // A portrait can move into any ranked texture's slot in its batch, even when the
+        // other texture is irrelevant to input. Keep those batches together for the CRT sort.
+        let mut portrait_batches = std::collections::BTreeSet::new();
+        if INTERACTION {
+            for entry in list.iter() {
+                let (ZTarget::Region(rh), Some(batch)) =
+                    (entry.target, order::quad_batch(entry.key.raw()))
+                else {
+                    continue;
+                };
+                if model
+                    .region_data
+                    .get(&rh)
+                    .is_some_and(|d| d.portrait_unit.is_some())
+                {
+                    portrait_batches.insert(batch);
+                }
+            }
+        }
         let mut out = Vec::with_capacity(list.len());
         // A scroll child's subtree clips to its ScrollFrames' rects, nested ones intersecting.
         let mut clips = DrawClips::new(&model, &list);
@@ -73,6 +102,27 @@ impl UiScript {
             scope,
         } in list.iter()
         {
+            if INTERACTION {
+                use crate::widget::KindState;
+                let needed = match target {
+                    ZTarget::Frame(fh) => model.arena.frame(fh).is_some_and(|f| {
+                        matches!(&f.kind_state, KindState::ScrollingMessage(_))
+                            || matches!(&f.kind_state, KindState::Model(m) if m.path.is_some())
+                    }),
+                    ZTarget::Region(rh) => match order::quad_batch(zkey.raw()) {
+                        Some(batch) => portrait_batches.contains(&batch),
+                        None => model.arena.region(rh).is_some_and(|r| {
+                            model
+                                .simple_html
+                                .get(&r.owner)
+                                .is_some_and(|s| s.blocks.contains(&rh))
+                        }),
+                    },
+                };
+                if !needed {
+                    continue;
+                }
+            }
             if zkey.parts().strata == order::Strata::World.index()
                 && super::nameplate::awaits_batch(&model, target)
             {
@@ -424,6 +474,20 @@ impl UiScript {
         }
         // Each layer batch's End sorts its quads by texture (`0x7731a0`).
         layer_batch::sort_batches(&mut out, &batch_quads);
+        if INTERACTION {
+            out.retain(|q| {
+                matches!(
+                    q.content,
+                    QuadContent::Texture {
+                        portrait_unit: Some(_),
+                        ..
+                    } | QuadContent::Text {
+                        link_owner: Some(_),
+                        ..
+                    } | QuadContent::ModelPane { model: Some(_), .. }
+                )
+            });
+        }
         out
     }
 }

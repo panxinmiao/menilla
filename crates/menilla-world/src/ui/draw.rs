@@ -1,7 +1,10 @@
 use super::*;
 
-fn extract_frame_quads(script: &UiScript, frame: Option<&str>) -> Vec<ExtractedQuad> {
-    let mut quads = script.extract();
+fn extract_frame_quads(script: &UiScript, frame: Option<&str>, pass: DrawPass) -> Vec<ExtractedQuad> {
+    let mut quads = match pass {
+        DrawPass::Input => script.extract_interaction(),
+        DrawPass::Paint => script.extract(),
+    };
     if let Some(frame) = frame {
         quads.retain(|quad| script.quad_owner_name(quad.target).as_deref() == Some(frame));
     }
@@ -73,7 +76,7 @@ impl<H: UiHost> StockUi<H> {
         self.frame_profile.finish(2, phase);
         let mut link_spans = Vec::new();
         let phase = self.frame_profile.start();
-        let quads = extract_frame_quads(&self.script, self.render_frame_only.as_deref());
+        let quads = extract_frame_quads(&self.script, self.render_frame_only.as_deref(), pass);
         self.frame_profile.finish(3, phase);
         self.frame_profile.work.extract_calls += 1;
         self.frame_profile.work.extracted_entries += quads.len() as u64;
@@ -88,16 +91,6 @@ impl<H: UiHost> StockUi<H> {
             }
         }
         for q in quads {
-            if pass == DrawPass::Input
-                && !matches!(
-                    &q.content,
-                    QuadContent::Texture { portrait_unit: Some(_), .. }
-                        | QuadContent::Text { link_owner: Some(_), .. }
-                        | QuadContent::ModelPane { model: Some(_), .. }
-                )
-            {
-                continue;
-            }
             if pass == DrawPass::Paint
                 && q.rect.is_some()
                 && q.alpha > 0.
