@@ -56,6 +56,125 @@ fn tip(client: &Client) -> (bool, String) {
 }
 
 #[test]
+#[ignore = "requires installed Northshire, stock cursor BLPs and a headless GPU; MemoryNet"]
+fn installed_lootable_wolf_shows_the_pouch_at_the_body_and_sends_loot_on_right_click() {
+    use winit::event::{ElementState, MouseButton};
+    const WOLF: u64 = 0xf130_0000_4500_0001;
+    let start = Destination {
+        map: 0,
+        position: [-8949.95, -132.493, 83.5312],
+        orientation: 0.,
+        label: "Northshire lootable wolf",
+    };
+    let (mut client, mut engine, mut elapsed, wire, _) = transfer_fixture(start);
+    let [x, y, z] = start.position;
+    let send = |event| wire.events.send(event).unwrap();
+    send(SessionEvent::ObjectCreate {
+        guid: WOLF,
+        kind: EntityKind::Unit,
+        display_id: Some(604),
+        position: [x + 2., y + 1.5, z],
+        orientation: 0.,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[
+            (0, WOLF as u32),
+            (1, (WOLF >> 32) as u32),
+            (2, 9),
+            (3, 69),
+            (4, 1f32.to_bits()),
+            (22, 60),
+            (28, 60),
+            (34, 2),
+            (35, 14),
+            (131, 604),
+            (132, 604),
+        ])
+        .into_created(ObjectType::Unit),
+    });
+    send(SessionEvent::ObjectUpdateEnd);
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "wolf model",
+        |client| {
+            client
+                .world
+                .as_ref()
+                .unwrap()
+                .client_actor_root(WOLF)
+                .is_some()
+        },
+    );
+    let update = |fields: &[(u16, u32)]| {
+        send(SessionEvent::ObjectValues {
+            guid: WOLF,
+            fields: ObjectFields::from_pairs(fields),
+        });
+        send(SessionEvent::ObjectUpdateEnd);
+    };
+    update(&[(22, 0)]);
+    // Let the model fall to the ground before picking the body.
+    for _ in 0..60 {
+        step(&mut client, &mut engine, &mut elapsed);
+    }
+    hover(&mut client, &mut engine, &mut elapsed, PickKey::Unit(WOLF));
+    let pixel = client.cursor.unwrap();
+    assert_eq!(client.pointer.facts.stem, "Point");
+    // The loot rights arrive after death while the pointer stays on the body.
+    update(&[(143, 1)]);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(
+        client.pointer.facts.hovered.map(|owner| owner.guid),
+        Some(WOLF)
+    );
+    assert_eq!(client.pointer.facts.stem, "Pickup");
+    assert_eq!(client.pointer.diagnostics()["picture"], "Pickup");
+    capture(&client, &mut engine, "wolf-loot-pouch");
+    for (modifiers, picture) in [
+        (winit::keyboard::ModifiersState::SHIFT, "LootAll"),
+        (winit::keyboard::ModifiersState::empty(), "Pickup"),
+    ] {
+        installed_world::record(
+            &mut client,
+            &engine,
+            pixel,
+            WindowEvent::ModifiersChanged(modifiers.into()),
+        );
+        step(&mut client, &mut engine, &mut elapsed);
+        assert_eq!(client.pointer.diagnostics()["picture"], picture);
+    }
+    for state in [ElementState::Pressed, ElementState::Released] {
+        installed_world::record(
+            &mut client,
+            &engine,
+            pixel,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Right,
+            },
+        );
+    }
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(
+        wire.commands
+            .try_iter()
+            .filter(|cmd| matches!(cmd, ClientCommand::Loot { guid: WOLF }))
+            .count(),
+        1
+    );
+    update(&[(143, 0)]);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(client.pointer.diagnostics()["picture"], "Point");
+}
+
+#[test]
 #[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; stock FrameXML and MemoryNet"]
 fn installed_stationary_unit_hover_refreshes_without_reanchoring() {
     use super::npc_greeting::{merchant_fixture, NPC};
