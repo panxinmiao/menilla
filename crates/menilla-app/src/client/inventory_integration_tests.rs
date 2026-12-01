@@ -8,6 +8,140 @@ use benilla_protocol::{
     ObjectFields,
 };
 use menilla_session::ClientCommand;
+
+#[test]
+#[ignore = "requires installed FrameXML and ItemSet.dbc via MYTH_WOW_DATA; MemoryNet only"]
+fn installed_item_set_tooltip_reuses_persisted_member_names() {
+    use super::casting_integration_tests::setup_with_state;
+    use benilla_protocol::messages::{opcode::SMSG_ITEM_NAME_QUERY_RESPONSE, parse_server};
+
+    fn answer(h: &tests::Harness, key: u32, name: Option<&str>) {
+        let mut body = name
+            .map_or(key | 0x8000_0000, |_| key)
+            .to_le_bytes()
+            .to_vec();
+        if let Some(name) = name {
+            body.extend_from_slice(name.as_bytes());
+            body.push(0);
+        }
+        let packet = parse_server(SMSG_ITEM_NAME_QUERY_RESPONSE, &body).unwrap();
+        send(
+            h,
+            SessionEvent::SavedAnswer {
+                opcode: SMSG_ITEM_NAME_QUERY_RESPONSE,
+                body,
+            },
+        );
+        for event in benilla_protocol::decode(packet) {
+            send(h, event);
+        }
+    }
+    fn tooltip(s: &mut NativeSession, h: &tests::Harness, elapsed: &mut Duration) -> bool {
+        let mut record = info(s, "Set item");
+        record.item_set = 161;
+        template(h, ENTRY, record);
+        pump(s, elapsed);
+        lua(
+            s,
+            &format!(
+                r#"
+            GameTooltip:Hide()
+            GameTooltip:SetOwner(UIParent, "ANCHOR_NONE")
+            GameTooltip:SetHyperlink("item:{ENTRY}:0:0:0")
+            for i = 1, GameTooltip:NumLines() do
+                local line = getglobal("GameTooltipTextLeft"..i)
+                if line and line:GetText() == "  Cached member" then return true end
+            end
+            return false
+        "#
+            ),
+        )
+    }
+    let asks = |h: &tests::Harness| -> Vec<u32> {
+        h.commands
+            .try_iter()
+            .filter_map(|c| match c {
+                ClientCommand::ItemNameQuery { entry, guid: 0 } => Some(entry),
+                _ => None,
+            })
+            .collect()
+    };
+    let home = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("menilla-item-names-{:016x}", rand::random::<u64>()));
+    let (mut session, h, mut elapsed) = setup_with_state(Some(home.clone()));
+    let members = &session
+        .catalogs
+        .inventory
+        .sets
+        .as_ref()
+        .unwrap()
+        .set(161)
+        .unwrap()
+        .items;
+    let (kept, removed) = (members[0], members[1]);
+    assert!(!tooltip(&mut session, &h, &mut elapsed));
+    let asked = asks(&h);
+    assert!(asked.contains(&kept) && asked.contains(&removed));
+    answer(&h, kept, Some("Cached member"));
+    answer(&h, removed, Some("Removed member"));
+    pump(&mut session, &mut elapsed);
+    elapsed += Duration::from_secs(10);
+    assert!(session.pump(elapsed, 10.).unwrap().errors.is_empty());
+    assert!(home.join("cache/Realm/itemnamecache.bin").is_file());
+    answer(&h, removed, None);
+    pump(&mut session, &mut elapsed);
+    session.shutdown().unwrap();
+    drop(session);
+
+    let (mut session, h, mut elapsed) = setup_with_state(Some(home.clone()));
+    assert!(tooltip(&mut session, &h, &mut elapsed));
+    let asked = asks(&h);
+    assert!(!asked.contains(&kept));
+    assert!(asked.contains(&removed));
+    let change_realm = |name: &str| {
+        send(
+            &h,
+            SessionEvent::CharacterList {
+                characters: vec![tests::character()],
+                realm: Some(benilla_protocol::RealmInfo {
+                    name: name.into(),
+                    address: "localhost:8085".into(),
+                    realm_type: 0,
+                    flags: 0,
+                    population: 1.0,
+                    characters: 1,
+                    category: 1,
+                    id: 1,
+                }),
+                cause: benilla_protocol::RosterCause::Unasked,
+                epoch: 0,
+                generation: 0,
+            },
+        );
+    };
+    change_realm("Other Realm");
+    pump(&mut session, &mut elapsed);
+    assert!(!tooltip(&mut session, &h, &mut elapsed));
+    assert!(asks(&h).contains(&kept));
+
+    // Keep the original realm and valid item records. Only the locale word differs.
+    let file = home.join("cache/Realm/itemnamecache.bin");
+    let mut bytes = std::fs::read(&file).unwrap();
+    let en = u32::from_be_bytes(*b"enUS").to_le_bytes();
+    let de = u32::from_be_bytes(*b"deDE").to_le_bytes();
+    let other = if bytes[8..12] == en { de } else { en };
+    bytes[8..12].copy_from_slice(&other);
+    std::fs::write(file, bytes).unwrap();
+    change_realm("Realm");
+    pump(&mut session, &mut elapsed);
+    assert!(!tooltip(&mut session, &h, &mut elapsed));
+    assert!(asks(&h).contains(&kept));
+    session.shutdown().unwrap();
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 const STACK: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1001;
 const SPLIT: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1002;
 const GEAR: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x1003;

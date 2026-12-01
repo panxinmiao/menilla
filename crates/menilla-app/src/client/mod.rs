@@ -330,6 +330,7 @@ pub struct NativeSession {
     creature_file: names_store::CreatureStoreFile,
     gameobject_file: gameobjects::store::GameObjectStoreFile,
     quest_file: quest_log::store::QuestStoreFile,
+    item_name_file: wdb::WdbFile<inventory::item_names::ItemNames>,
     page_text_file: wdb::WdbFile<item_text_host::Reader>,
     item_text_file: wdb::WdbFile<mail_host::Mailbox>,
     name_lane: Vec<(u64, relation_host::FieldNotice)>,
@@ -406,6 +407,7 @@ impl NativeSession {
         let gameobject_file =
             gameobjects::store::GameObjectStoreFile::new(store.clone(), chain.locale());
         let quest_file = quest_log::store::QuestStoreFile::new(store.clone(), chain.locale());
+        let item_name_file = wdb::WdbFile::new(store.clone(), chain.locale());
         let page_text_file = wdb::WdbFile::new(store.clone(), chain.locale());
         let item_text_file = wdb::WdbFile::new(store.clone(), chain.locale());
         manager.set_notices(
@@ -566,6 +568,7 @@ impl NativeSession {
             creature_file,
             gameobject_file,
             quest_file,
+            item_name_file,
             page_text_file,
             item_text_file,
             name_lane: Vec::new(),
@@ -848,6 +851,10 @@ impl NativeSession {
         {
             let shared = self.shared.borrow();
             for (name, result) in [
+                (
+                    "item name",
+                    self.item_name_file.flush(&shared.inventory.item_names),
+                ),
                 ("page text", self.page_text_file.flush(&shared.item_text)),
                 ("item text", self.item_text_file.flush(&shared.mail)),
             ] {
@@ -1675,6 +1682,11 @@ impl NativeSession {
                 let mut shared = self.shared.borrow_mut();
                 for (name, result) in [
                     (
+                        "item name",
+                        self.item_name_file
+                            .load_realm(&realm, &mut shared.inventory.item_names),
+                    ),
+                    (
                         "page text",
                         self.page_text_file.load_realm(&realm, &mut shared.item_text),
                     ),
@@ -1714,6 +1726,10 @@ impl NativeSession {
         {
             let shared = self.shared.borrow();
             for (name, result) in [
+                (
+                    "item name",
+                    self.item_name_file.tick(dt, &shared.inventory.item_names),
+                ),
                 ("page text", self.page_text_file.tick(dt, &shared.item_text)),
                 ("item text", self.item_text_file.tick(dt, &shared.mail)),
             ] {
@@ -2235,6 +2251,7 @@ impl NativeSession {
             }
             let saved_name = self.creature_file.keep_answer(event);
             let saved_go = self.gameobject_file.keep_answer(event);
+            let saved_item_name = self.item_name_file.keep_answer(event);
             let saved_quest = self.quest_file.keep_answer(event);
             let saved_text =
                 self.page_text_file.keep_answer(event) || self.item_text_file.keep_answer(event);
@@ -2303,6 +2320,7 @@ impl NativeSession {
                 shared.names.clear_pending();
                 shared.name_guilds.clear_pending();
                 shared.names.creature_store_mut().clear_pending();
+                shared.inventory.item_names.clear_pending();
                 shared.gameobjects.clear_pending();
             }
             let packet_files_started = clock();
@@ -2499,6 +2517,7 @@ impl NativeSession {
                 && !death_handled
                 && !saved_name
                 && !saved_go
+                && !saved_item_name
                 && !saved_quest
                 && !saved_text
                 && !matches!(

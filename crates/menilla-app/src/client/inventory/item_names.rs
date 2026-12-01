@@ -1,6 +1,10 @@
 //! Pinned631 independent item-name store, never an item-template substitute.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::super::query_cache::{Ask, QueryCache};
+use super::super::{
+    query_cache::{Ask, QueryCache},
+    wdb::SavedCache,
+};
+use benilla_protocol::{messages::opcode, SessionEvent};
 use menilla_session::ClientCommand;
 /// Item names by entry, asked once while in flight.
 #[derive(Default)]
@@ -30,12 +34,33 @@ impl ItemNames {
         }
     }
 
-    /// The name store, the one [`crate::wdb`] saves.
-    pub(crate) fn store(&self) -> &QueryCache<u32, String> {
+    pub(crate) fn clear_pending(&mut self) {
+        self.names.clear_pending();
+    }
+}
+
+// DBCache at 0xc0e2dc stores item names separately from full item templates.
+impl SavedCache for ItemNames {
+    const FILE: &'static str = "itemnamecache.bin";
+    const TAG: u32 = 0x574e_4442;
+    const ANSWER: u16 = opcode::SMSG_ITEM_NAME_QUERY_RESPONSE;
+    type Record = String;
+
+    fn store(&self) -> &QueryCache<u32, String> {
         &self.names
     }
 
-    pub(crate) fn store_mut(&mut self) -> &mut QueryCache<u32, String> {
+    fn store_mut(&mut self) -> &mut QueryCache<u32, String> {
         &mut self.names
+    }
+
+    fn install(&mut self, answer: SessionEvent) {
+        if let SessionEvent::ItemName {
+            entry,
+            name: Some(name),
+        } = answer
+        {
+            self.file(entry, Some(name));
+        }
     }
 }
