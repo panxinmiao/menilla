@@ -194,6 +194,23 @@ pub(crate) fn notice(
         push(1222, true, VitalNotice::Global("PLAYER_COMBO_POINTS"));
     }
     if own && kind == ObjectType::Player {
+        // 0x5dee30 watches all 12 visible words of each weapon, once per slot.
+        let main_hand = benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 15 * 12;
+        if (main_hand..main_hand + 3 * 12).contains(&index) {
+            let weapon = (index - main_hand) / 12;
+            let base = main_hand + weapon * 12;
+            if block.first_changed_visit(base..base + 12) == Some(index) {
+                let event = if weapon == 2 {
+                    "UNIT_RANGED_ATTACK_POWER"
+                } else {
+                    "UNIT_ATTACK"
+                };
+                push(base, false, VitalNotice::Player(event));
+                if weapon != 1 {
+                    push(base, false, VitalNotice::Global("SPELLS_CHANGED"));
+                }
+            }
+        }
         // 0x5dd8a0's active-player mirror watches the two XP words independently.
         if let Some((old, new)) = block.edge(index) {
             match index {

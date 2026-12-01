@@ -17,6 +17,7 @@ pub(super) const PROFESSION_POINTS: u16 = TALENT_POINTS + 1;
 
 pub(in crate::client) enum FieldNotice {
     Points { talent: i32, profession: i32 },
+    CombatSkill,
     SkillValue { skill_id: u16, old: u16, shown: u32 },
     ProfessionRows,
     SkillRows,
@@ -75,23 +76,17 @@ pub(in crate::client) fn field_notices(
     match offset % 3 {
         1 => {
             if low_changed {
-                if let Some(slot) = objects
-                    .object(guid)?
-                    .fields
-                    .player_skill((offset / 3) as u8)
-                {
-                    let shown = if slot.value != 0 {
-                        u32::from(slot.value) + u32::from(slot.perm_bonus as u16)
-                    } else {
-                        0
-                    };
-                    if shown != u32::from(old as u16) {
-                        notices.push(Progression(FieldNotice::SkillValue {
-                            skill_id: slot.skill_id,
-                            old: old as u16,
-                            shown,
-                        }));
-                    }
+                let slot = objects.object(guid)?.fields.player_skill((offset / 3) as u8);
+                let shown = slot.filter(|s| s.value != 0).map_or(0, |s| {
+                    u32::from(s.value) + u32::from(s.perm_bonus as u16)
+                });
+                if shown != u32::from(old as u16) {
+                    notices.push(Progression(FieldNotice::CombatSkill));
+                    notices.push(Progression(FieldNotice::SkillValue {
+                        skill_id: slot.map_or(0, |s| s.skill_id),
+                        old: old as u16,
+                        shown,
+                    }));
                 }
                 notices.push(TrainerPass);
                 notices.push(Progression(FieldNotice::ProfessionRows));
@@ -109,6 +104,7 @@ pub(in crate::client) fn field_notices(
                 notices.push(Progression(FieldNotice::SkillRows));
             }
             if low_changed {
+                notices.push(Progression(FieldNotice::CombatSkill));
                 notices.push(Progression(FieldNotice::SkillRows));
             }
         }
@@ -124,6 +120,13 @@ impl ClientHost {
         n: FieldNotice,
     ) {
         within(Origin::Allowed("field_watch::call"), || match n {
+            FieldNotice::CombatSkill => {
+                // 0x5ed990 runs before the skill list rebuild.
+                for event in ["UNIT_ATTACK", "UNIT_DEFENSE", "UNIT_RANGED_ATTACK_POWER"] {
+                    script.fire_event(event, vec![ScriptValue::Str("player".into())]);
+                    script.signal_point(self);
+                }
+            }
             FieldNotice::Points { talent, profession } => {
                 script.fire_event(
                     "CHARACTER_POINTS_CHANGED",

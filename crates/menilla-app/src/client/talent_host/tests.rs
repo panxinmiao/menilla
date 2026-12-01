@@ -10,6 +10,140 @@ use crate::client::{
 };
 
 #[test]
+#[ignore = "requires installed MPQs; stock PaperDollFrame, wand skill and MemoryNet"]
+fn installed_weapon_skill_changes_repaint_the_open_ranged_attack_row() {
+    use crate::client::inventory_integration_tests::{info, item, put_guid, template};
+    use benilla_protocol::field::{
+        FIELD_PLAYER_INV_SLOT_HEAD, FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR,
+    };
+    const WAND: u64 = ((benilla_protocol::guid::HIGH_ITEM as u64) << 48) | 0x501;
+    const ENTRY: u32 = 11287; // Lesser Magic Wand
+    let (mut s, h, mut t) = setup();
+    let mut wand = info(&s, "Lesser Magic Wand");
+    wand.class = 2;
+    wand.subclass = 19;
+    wand.inventory_type = 26;
+    template(&h, ENTRY, wand);
+    send(&h, item(WAND, ENTRY, 1, false, &[]));
+    let skill = FIELD_PLAYER_SKILL_INFO_1_1;
+    let ranged_visible = FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 12 * 17;
+    let mut fields = vec![
+        (skill, 228),
+        (skill + 1, (50 << 16) | 20),
+        (ranged_visible + 2, ENTRY),
+    ];
+    put_guid(&mut fields, FIELD_PLAYER_INV_SLOT_HEAD + 2 * 17, WAND);
+    send(&h, values(ME, &fields));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let row = "return CharacterRangedAttackFrameStatText:GetText()";
+    lua::<()>(
+        &mut s,
+        r#"
+        ToggleCharacter("PaperDollFrame")
+        assert(PaperDollFrame:IsVisible() and GetInventoryItemTexture("player", 18))
+        combatSkillEvents = {}
+        local f = CreateFrame("Frame")
+        for _,e in {"UNIT_ATTACK", "UNIT_DEFENSE", "UNIT_RANGED_ATTACK_POWER", "SKILL_LINES_CHANGED", "SPELLS_CHANGED", "UNIT_INVENTORY_CHANGED"} do
+            f:RegisterEvent(e)
+        end
+        f:SetScript("OnEvent",function() table.insert(combatSkillEvents,event..":"..(arg1 or "")) end)
+    "#,
+    );
+    assert_eq!(lua::<String>(&mut s, row), "20");
+    let update = |s: &mut crate::client::NativeSession,
+                  t: &mut std::time::Duration,
+                  fields: &[(u16, u32)]| {
+        lua::<()>(s, "combatSkillEvents = {}");
+        send(&h, values(ME, fields));
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        pump(s, t);
+        lua::<Vec<String>>(s, "return combatSkillEvents")
+    };
+    let skill_events = [
+        "UNIT_ATTACK:player",
+        "UNIT_DEFENSE:player",
+        "UNIT_RANGED_ATTACK_POWER:player",
+        "SKILL_LINES_CHANGED:",
+    ];
+    let raised = update(&mut s, &mut t, &[(skill + 1, (50 << 16) | 21)]);
+    assert_eq!(
+        lua::<String>(&mut s, row),
+        "21",
+        "skill gained with the sheet still open: {raised:?}"
+    );
+    assert_eq!(raised, skill_events);
+    let buff = update(&mut s, &mut t, &[(skill + 2, 3)]);
+    assert_eq!(buff, skill_events);
+    assert_eq!(lua::<String>(&mut s, row), "|cff20ff2024|r");
+    let max_only = update(&mut s, &mut t, &[(skill + 1, (55 << 16) | 21)]);
+    let permanent_only = update(&mut s, &mut t, &[(skill + 2, (5 << 16) | 3)]);
+    for events in [max_only, permanent_only] {
+        assert_eq!(events, ["SKILL_LINES_CHANGED:"]);
+    }
+
+    // The server commits both the equipment guid and broadcast visible slot after the drop.
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(&mut s, "PickupInventoryItem(18); PickupContainerItem(0,1)");
+    assert!(h.commands.try_iter().any(|cmd| matches!(
+        cmd,
+        ClientCommand::SwapInvItem {
+            src_slot: 17,
+            dst_slot: 23
+        }
+    )));
+    assert_eq!(lua::<String>(&mut s, row), "|cff20ff2024|r");
+    let mut unequipped = vec![(ranged_visible, 0), (ranged_visible + 2, 0)];
+    put_guid(&mut unequipped, FIELD_PLAYER_INV_SLOT_HEAD + 2 * 17, 0);
+    put_guid(&mut unequipped, 532, WAND);
+    let events = update(&mut s, &mut t, &unequipped);
+    assert!(
+        lua::<bool>(
+            &mut s,
+            "return CharacterRangedAttackFrameStatText:GetText()==NOT_APPLICABLE"
+        ),
+        "unequipped wand: {events:?}"
+    );
+    assert!(
+        events.starts_with(
+            &[
+                "UNIT_INVENTORY_CHANGED:player",
+                "UNIT_RANGED_ATTACK_POWER:player",
+                "SPELLS_CHANGED:",
+            ]
+            .map(String::from)
+        ),
+        "{events:?}"
+    );
+    assert!(events[3..]
+        .iter()
+        .all(|e| e == "UNIT_INVENTORY_CHANGED:player"));
+
+    // Multiple changed words in a weapon slot fire its watch once.
+    let main = FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 12 * 15;
+    let off = main + 12;
+    let weapons = [
+        (main + 2, 2504),
+        (main + 3, 1),
+        (off + 2, 1),
+        (off + 4, 1),
+        (ranged_visible + 3, 2),
+    ];
+    let events = update(&mut s, &mut t, &weapons);
+    assert_eq!(
+        events,
+        [
+            "UNIT_INVENTORY_CHANGED:player",
+            "UNIT_ATTACK:player",
+            "SPELLS_CHANGED:",
+            "UNIT_ATTACK:player",
+            "UNIT_RANGED_ATTACK_POWER:player",
+            "SPELLS_CHANGED:",
+        ]
+    );
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and MemoryNet"]
 fn installed_talent_ranks_and_skills_change_only_after_server_updates() {
     let (mut s, h, mut t) = setup();

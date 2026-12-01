@@ -2764,6 +2764,14 @@ impl NativeSession {
                     // ranges retain their original start/list ordering.
                     for n in relation_watch::notice(notice, &shared.objects) {
                         let bridge = matches!(n, relation_watch::RelationNotice::Bridge { .. });
+                        // The visible-equipment bridge spans every slot. Its range starts
+                        // before each weapon's watch even when both fire on the same word.
+                        let range = match &n {
+                            relation_watch::RelationNotice::Bridge {
+                                event: "UNIT_INVENTORY_CHANGED", ..
+                            } => benilla_protocol::field::FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR,
+                            _ => index,
+                        };
                         let position = if index == 46 && !bridge {
                             combat_places
                                 .iter()
@@ -2774,7 +2782,7 @@ impl NativeSession {
                         };
                         combat_places.insert(
                             position,
-                            ((index, bridge), relation_host::FieldNotice::Relation(n)),
+                            ((range, bridge), relation_host::FieldNotice::Relation(n)),
                         );
                     }
                     combat_places.extend(death_places);
