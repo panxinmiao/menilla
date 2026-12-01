@@ -109,6 +109,7 @@ fn installed_native_stable_draws_the_stabled_pet_in_the_stock_model_pane() {
         (rect, ui.source_screen().stretch)
     };
     let with_pet = engine.renderer.readback_pixels().unwrap();
+    capture(&client, &mut engine, "stable-pet-preview");
     render_stock_pane_control(&mut client, &mut engine, |ui| {
         ui.set_service_preview(ServicePreview::Stable, None);
     });
