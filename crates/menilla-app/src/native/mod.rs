@@ -1596,7 +1596,6 @@ impl Client {
                     .and_then(|record| record.pose())
             };
             if let Some(pose) = player_pose {
-                let followed_facing = self.session.camera_focus_pose().map_or(pose.orientation, |view| view.orientation);
                 let local = menilla_assets::wow_to_myth(pose.position)
                     - menilla_assets::wow_to_myth(world.origin_wow());
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -1605,17 +1604,18 @@ impl Client {
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                 self.profile
                     .record("native_minimap_ground", ground_started.elapsed());
-                if let (Some(ui), Some(ground)) = (&mut self.session.world_ui, ground) {
+                if let Some(ui) = &mut self.session.world_ui {
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     let minimap_view_started = Instant::now();
-                    ui.set_minimap_view([local.x, local.z], followed_facing, local, ground);
+                    ui.player = Vec2::new(local.x, local.z);
+                    if let Some(ground) = ground {
+                        ui.set_minimap_feet(local, ground);
+                    }
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     self.profile
                         .record("native_minimap_view", minimap_view_started.elapsed());
                 }
-            }
-            if let Some(pose) = player_pose {
-                self.session.minimap_guide_frame(pose.position, world.origin_wow());
+                self.session.update_minimap_blips(pose.position, world.origin_wow());
             }
             for entry in world.pending_client_items() {
                 if self.item_asks.insert(entry) {

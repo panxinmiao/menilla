@@ -78,6 +78,151 @@ fn installed_native_minimap_pings_follow_packet_order_and_reload() {
 }
 
 #[test]
+#[ignore = "requires installed MPQs; stock model bounds and hosted Lua"]
+fn installed_native_minimap_centres_the_loaded_model_and_follows_the_subject() {
+    let (mut session, _, mut t) = setup();
+    session.world_ui.as_mut().unwrap().rebuild();
+    lua::<()>(
+        &mut session,
+        "arrow = ({Minimap:GetChildren()})[9]; arrow:SetPosition(0,0,0)",
+    );
+    assert!(session.shared.borrow_mut().objects.relocate(
+        ME,
+        menilla_session::world::motion::ObjectPose {
+            position: [0.; 3],
+            orientation: -0.75,
+            pitch: 0.,
+            bank: 0.,
+        },
+    ));
+    pump(&mut session, &mut t);
+    let (x, y, z) = lua::<(f32, f32, f32)>(&mut session, "return arrow:GetPosition()");
+    assert!(x > 0. && y > 0. && z == 0., "{x} {y} {z}");
+    assert_eq!(
+        lua::<f32>(&mut session, "return arrow:GetFacing()"),
+        (-0.75f32).rem_euclid(std::f32::consts::TAU)
+    );
+    // An addon can change the arrow in OnUpdate before paint.
+    lua::<()>(&mut session, "arrow:SetFacing(0.375)");
+    session.world_ui.as_mut().unwrap().rebuild();
+    assert_eq!(lua::<f32>(&mut session, "return arrow:GetFacing()"), 0.375);
+}
+
+#[test]
+#[ignore = "requires installed MPQs; stock children, atlases and MemoryNet"]
+fn installed_native_minimap_party_and_pet_move_between_dot_and_rim() {
+    use crate::client::{casting_integration_tests::ENEMY, tests::send_active_pet};
+    use benilla_protocol::messages::PartyMemberStatsInfo;
+    let (mut session, h, mut t) = setup();
+    let peer = 0x63;
+    send(
+        &h,
+        SessionEvent::WorldStates {
+            scope: Some((0, 12)),
+            states: vec![],
+        },
+    );
+    send(
+        &h,
+        SessionEvent::GroupList {
+            group_type: 0,
+            own_flags: 0,
+            leader: ME,
+            loot: None,
+            members: [peer, ENEMY]
+                .map(|guid| GroupMemberEntry {
+                    name: format!("Peer{guid}"),
+                    guid,
+                    status: 1,
+                    flags: 0,
+                })
+                .to_vec(),
+        },
+    );
+    let stats = |guid, position| {
+        send(
+            &h,
+            SessionEvent::PartyMemberStats {
+                guid,
+                full: false,
+                info: Box::new(PartyMemberStatsInfo {
+                    position: Some(position),
+                    ..Default::default()
+                }),
+            },
+        )
+    };
+    stats(peer, (0, 500));
+    stats(ENEMY, (0, 500)); // the streamed unit is actually ten yards north
+    let pet_guid = send_active_pet(&session, &h, [-500., 0., 0.], &[]);
+    pump(&mut session, &mut t);
+    session.update_minimap_blips([0.; 3], [0.; 3]);
+    let (party, streamed, pet, bearing) = lua::<(bool, bool, bool, f32)>(
+        &mut session,
+        r#"
+        local arrows = {Minimap:GetChildren()}
+        return arrows[1]:IsShown(), arrows[2]:IsShown(), arrows[5]:IsShown(), arrows[1]:GetFacing()
+        "#,
+    );
+    assert!(party && !streamed && pet);
+    assert_eq!(bearing, std::f32::consts::FRAC_PI_2);
+    assert_eq!(
+        session.world_ui.as_ref().unwrap().minimap_group_points[1],
+        Some([10., 0.])
+    );
+
+    stats(peer, (0, 20));
+    pump(&mut session, &mut t);
+    session.update_minimap_blips([0.; 3], [0.; 3]);
+    assert!(!lua::<bool>(
+        &mut session,
+        "return ({Minimap:GetChildren()})[1]:IsShown()"
+    ));
+    let count = |session: &mut NativeSession| {
+        let ui = session.world_ui.as_mut().unwrap();
+        ui.draws.clear();
+        ui.map_origin = [0.; 2];
+        ui.player = Default::default();
+        ui.minimap([0., 0., 140.8, 140.8], [0., 0., 140.8, 140.8], 0.5);
+        let id = ui.texture_ids[r"0:interface\minimap\objecticons"];
+        ui.draws
+            .iter()
+            .filter(|d| {
+                d.texture == id
+                    && d.uv == [[0., 0.25], [0.25, 0.25], [0.25, 0.5], [0., 0.5]]
+                    && (d.corners[1][0] - d.corners[0][0] - 10.4).abs() < 1e-4
+                    && d.colors[0] == [1., 1., 1., 0.5]
+            })
+            .count()
+    };
+    assert_eq!(count(&mut session), 2);
+    let edge = 0.8
+        * session
+            .world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .minimap_radius_yd();
+    let mut pet_pose = session.objects().object(pet_guid).unwrap().pose().unwrap();
+    pet_pose.position[0] = -edge;
+    assert!(
+        session
+            .shared
+            .borrow_mut()
+            .objects
+            .relocate(pet_guid, pet_pose)
+    );
+    session.update_minimap_blips([0.; 3], [0.; 3]);
+    assert!(!lua::<bool>(
+        &mut session,
+        "return ({Minimap:GetChildren()})[5]:IsShown()"
+    ));
+    assert_eq!(count(&mut session), 3, "at the boundary the pet uses a dot");
+    lua::<()>(&mut session, "Minimap:SetBlipTexture('')");
+    assert_eq!(count(&mut session), 0);
+}
+
+#[test]
 #[ignore = "requires installed MPQs; uses the original POI icon path and packet seam"]
 fn installed_native_guard_directions_replace_and_expire_on_arrival() {
     let (mut session, h, mut t) = setup();
@@ -102,14 +247,33 @@ fn installed_native_guard_directions_replace_and_expire_on_arrival() {
     };
     send_poi(20.);
     pump(&mut session, &mut t);
-    session.minimap_guide_frame([0.; 3], [0.; 3]);
-    let ui = session.world_ui.as_ref().unwrap();
-    assert!(matches!(ui.map_markers.as_slice(), [(_, 6, _)]));
+    session.update_minimap_blips([0.; 3], [0.; 3]);
+    let icon_drawn = |session: &mut NativeSession| {
+        let ui = session.world_ui.as_mut().unwrap();
+        ui.player = Default::default();
+        ui.map_origin = [0.; 2];
+        ui.draws.clear();
+        let disc = [0., 0., 140.8, 140.8];
+        ui.minimap(disc, disc, 1.);
+        let texture = ui.texture_ids[r"0:interface\minimap\poiicons"];
+        ui.draws
+            .iter()
+            .any(|d| d.texture == texture && d.uv[0] == [0.75, 0.])
+    };
+    assert!(icon_drawn(&mut session));
     send_poi(200.);
     pump(&mut session, &mut t);
-    session.minimap_guide_frame([0.; 3], [0.; 3]);
-    assert!(session.world_ui.as_ref().unwrap().map_markers.is_empty());
-    assert!(session.shared.borrow().minimap.rim_active);
+    session.update_minimap_blips([0.; 3], [0.; 3]);
+    assert!(!icon_drawn(&mut session));
+    assert!(
+        session
+            .shared
+            .borrow()
+            .minimap
+            .rim_keys
+            .iter()
+            .any(|(name, _)| name == "Guard direction")
+    );
 
     assert!(session.shared.borrow_mut().objects.relocate(
         ME,
@@ -121,8 +285,45 @@ fn installed_native_guard_directions_replace_and_expire_on_arrival() {
         },
     ));
     pump(&mut session, &mut t);
-    session.minimap_guide_frame([195., 0., 0.], [0.; 3]);
+    session.update_minimap_blips([195., 0., 0.], [0.; 3]);
     assert!(session.shared.borrow().minimap.marker.is_none());
+}
+
+#[test]
+#[ignore = "requires installed AreaPOI.dbc and stock Minimap models"]
+fn installed_northshire_landmark_arrows_keep_their_bearings_until_the_mask_returns() {
+    let (mut session, h, mut t) = setup();
+    send(
+        &h,
+        SessionEvent::WorldStates {
+            scope: Some((0, 12)),
+            states: vec![],
+        },
+    );
+    pump(&mut session, &mut t);
+    let northshire = [-8947.34, -132.493, 83.5];
+    session.update_minimap_blips(northshire, northshire);
+    let rim = |session: &mut NativeSession| {
+        lua::<(bool, bool, bool, f32, f32)>(
+            session,
+            "local a={Minimap:GetChildren()}; return a[6]:IsShown(), a[7]:IsShown(), a[8]:IsShown(), a[6]:GetFacing(), a[7]:GetFacing()",
+        )
+    };
+    let (stormwind, goldshire, third, west, south) = rim(&mut session);
+    assert!(stormwind && goldshire && !third);
+    assert!((west - 1.9648).abs() < 0.001 && (south - 2.7890).abs() < 0.001);
+
+    lua::<()>(&mut session, "Minimap:SetMaskTexture('')");
+    let ocean = [-16000., 9000., 0.];
+    session.update_minimap_blips(ocean, ocean);
+    assert_eq!(rim(&mut session), (true, true, false, west, south));
+    lua::<()>(
+        &mut session,
+        r#"Minimap:SetMaskTexture("Textures\\MinimapMask")"#,
+    );
+    session.update_minimap_blips(ocean, ocean);
+    let (a, b, c, _, _) = rim(&mut session);
+    assert!(!a && !b && !c);
 }
 
 const BLIZZARD: u32 = 10;

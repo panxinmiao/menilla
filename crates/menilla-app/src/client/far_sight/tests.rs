@@ -66,7 +66,8 @@ fn installed_far_sight_waits_for_arrival_handles_immediate_clear_and_keeps_the_w
             transport_progress: None,
             transport: None,
             spline: None,
-            fields: ObjectFields::from_pairs(&[(2, 0x41)]).into_created(ObjectType::DynamicObject),
+            fields: ObjectFields::from_pairs(&[(2, 0x41), (14, (-1.25f32).to_bits())])
+                .into_created(ObjectType::DynamicObject),
         },
     );
     send(&harness, SessionEvent::ObjectUpdateEnd);
@@ -74,6 +75,14 @@ fn installed_far_sight_waits_for_arrival_handles_immediate_clear_and_keeps_the_w
     assert_eq!(wire(&harness), [true]);
     assert_eq!(session.camera_subject(), Some((OBSERVER, true)));
     assert_eq!(session.camera_focus_pose().unwrap().position, position);
+    assert_eq!(
+        lua::<f32>(
+            &mut session,
+            "return ({Minimap:GetChildren()})[9]:GetFacing()"
+        ),
+        -1.25,
+        "the dynamic object supplies its raw descriptor facing"
+    );
     assert_eq!(lua::<u32>(&mut session, "return FAR_SIGHT_EDGES"), 1);
 
     send(&harness, SessionEvent::FarSightCleared);
@@ -97,6 +106,23 @@ fn installed_far_sight_waits_for_arrival_handles_immediate_clear_and_keeps_the_w
 
     change(&mut session, &harness, &mut clock, OBSERVER);
     assert_eq!(wire(&harness), [true]);
+    // Observe the object lookup before the next world render validates the camera.
+    session
+        .shared
+        .borrow_mut()
+        .objects
+        .apply(&SessionEvent::ObjectDestroyed(OBSERVER));
+    assert!(session.shared.borrow().map_object_facing().is_none());
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.host.minimap_feed(&mut ui.script);
+    assert_eq!(
+        lua::<f32>(
+            &mut session,
+            "return ({Minimap:GetChildren()})[9]:GetFacing()"
+        ),
+        -1.25,
+        "the player's still present but an unresolved camera does not supply a facing"
+    );
     send(&harness, SessionEvent::LoggedOut);
     pump(&mut session, &mut clock);
     assert!(!session.shared.borrow().far_sight.on());

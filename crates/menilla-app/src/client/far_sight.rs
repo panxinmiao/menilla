@@ -61,6 +61,40 @@ impl FarSight {
 }
 
 impl SharedState {
+    /// Both map arrows read the camera's followed object (0x4eb07e / 0x4a7c7c).
+    /// A missing followed object leaves the previous arrow facing in place.
+    pub(super) fn map_object_facing(&self) -> Option<f32> {
+        let guid = if let Some(guid) = self.far_sight.camera() {
+            let fields = &self.objects.object(guid)?.fields;
+            let mask = fields.object_type_mask().unwrap_or_default();
+            if mask & 0x40 != 0 {
+                return Some(
+                    fields
+                        .dynamicobject_position()
+                        .map_or(0., |(_, facing)| facing),
+                );
+            }
+            if mask & 0x20 != 0 {
+                return Some(
+                    fields
+                        .gameobject_position()
+                        .map_or(0., |(_, facing)| facing),
+                );
+            }
+            guid
+        } else {
+            let player = self.objects.active_player()?;
+            self.objects.mover().unwrap_or(player)
+        };
+        Some(
+            self.objects
+                .object(guid)?
+                .pose()?
+                .orientation
+                .rem_euclid(std::f32::consts::TAU),
+        )
+    }
+
     fn far_sight_field(&self) -> Option<u64> {
         self.objects
             .active_player()

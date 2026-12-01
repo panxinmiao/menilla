@@ -1,22 +1,46 @@
 //! Source texture-cache helpers and pinned ui_script/extract::uv_clamp_window.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
-/// Resolve the source minimap mask through a host's ordinary texture cache.
-/// `Null` hides the map; a missing/undecodable texture uses the source green default.
+type TextureCache<T> = fn(
+    &mut T,
+) -> (
+    &mut Vec<super::TexturePixels>,
+    &mut std::collections::HashMap<String, usize>,
+);
+
 pub fn minimap_mask_texture<T>(
     art: Option<benilla_ui::widget::MinimapArt>,
     host: &mut T,
     texture: fn(&mut T, &str) -> Option<usize>,
-    cache: fn(
-        &mut T,
-    ) -> (
-        &mut Vec<super::TexturePixels>,
-        &mut std::collections::HashMap<String, usize>,
-    ),
+    cache: TextureCache<T>,
 ) -> Option<usize> {
-    use benilla_ui::widget::{MinimapArt, MINIMAP_DEFAULT_MASK};
+    minimap_art_texture(
+        benilla_ui::widget::MinimapArtSlot::Mask,
+        art,
+        host,
+        texture,
+        cache,
+    )
+}
+
+/// Resolve each source minimap texture through the host cache. An empty name clears its slot.
+pub fn minimap_art_texture<T>(
+    slot: benilla_ui::widget::MinimapArtSlot,
+    art: Option<benilla_ui::widget::MinimapArt>,
+    host: &mut T,
+    texture: fn(&mut T, &str) -> Option<usize>,
+    cache: TextureCache<T>,
+) -> Option<usize> {
+    use benilla_ui::widget::{MinimapArt, MinimapArtSlot, MINIMAP_DEFAULT_MASK};
     let path = match art {
-        None => Some(MINIMAP_DEFAULT_MASK.to_owned()),
+        None => Some(
+            match slot {
+                MinimapArtSlot::Mask => MINIMAP_DEFAULT_MASK,
+                MinimapArtSlot::Icons => r"Interface\Minimap\POIIcons",
+                MinimapArtSlot::Blips => r"Interface\Minimap\ObjectIcons",
+            }
+            .to_owned(),
+        ),
         Some(MinimapArt::File(path)) => Some(path),
         Some(MinimapArt::Null) => return None,
         Some(MinimapArt::Missing) => None,
@@ -25,17 +49,17 @@ pub fn minimap_mask_texture<T>(
         return Some(id);
     }
     let (textures, ids) = cache(host);
-    if let Some(id) = ids.get("#missing-mask") {
+    if let Some(id) = ids.get("#missing-minimap-art") {
         return Some(*id);
     }
     let id = textures.len();
     textures.push(super::TexturePixels {
         wrap: false,
-        width: 1,
-        height: 1,
-        rgba: vec![0, 255, 0, 255],
+        width: 8,
+        height: 8,
+        rgba: [0, 255, 0, 255].repeat(64),
     });
-    ids.insert("#missing-mask".into(), id);
+    ids.insert("#missing-minimap-art".into(), id);
     Some(id)
 }
 

@@ -22,12 +22,10 @@ mod catalog;
 mod tests;
 
 pub(in crate::client) use catalog::Catalog;
-use catalog::Selection;
 
 #[derive(Default)]
 pub(super) struct MapState {
     synced: Cell<bool>,
-    player: Cell<Selection>,
 }
 
 pub(super) fn current_map(s: &SharedState) -> Option<u32> {
@@ -158,7 +156,6 @@ impl ClientHost {
     pub(in crate::client) fn seed_world_map(&self, script: &mut UiScript) {
         let s = self.shared.borrow();
         s.world_map.synced.set(false);
-        s.world_map.player.set(Selection::default());
         drop(s);
         let data = &self.catalogs.world_map;
         script.set_world_map_catalog(data.continents());
@@ -185,42 +182,18 @@ impl ClientHost {
     }
 
     pub(in crate::client) fn world_map_feed(&self, script: &mut UiScript) {
-        let has_map =
-            script.frame_visible("WorldMapFrame") || script.frame_visible("BattlefieldMinimap");
         let (player, sync, position, facing) = {
             let s = self.shared.borrow();
             let Some(map) = current_map(&s) else { return };
-            let leaf = s.service_area.or_else(|| {
-                s.world_states
-                    .scope()
-                    .filter(|(on, _)| *on == map)
-                    .map(|(_, area)| area)
-            });
-            let zone = leaf.and_then(|area| self.catalogs.areas.top_zone(area));
+            // SetMapToCurrentZone resolves the zone last committed by the area poll.
+            let zone = s.committed_zone;
             let player = self.catalogs.world_map.selection(map, zone);
-            let sync = s.objects.active_player().is_some()
-                && zone.is_some()
-                && !s.world_map.synced.replace(true);
-            if !sync && !has_map && s.world_map.player.get() == player {
-                return;
-            }
-            s.world_map.player.set(player);
-            let position = if has_map {
-                s.objects
-                    .active_player()
-                    .and_then(|guid| unit_position(&s, &self.catalogs, guid))
-            } else {
-                None
-            };
-            let facing = if has_map {
-                s.camera_subject()
-                    .and_then(|(guid, _)| s.objects.object(guid))
-                    .and_then(|o| o.pose())
-                    .map(|pose| pose.orientation)
-            } else {
-                None
-            };
-            (player, sync, position, facing)
+            let sync = zone.is_some() && !s.world_map.synced.replace(true);
+            let position = s
+                .objects
+                .active_player()
+                .and_then(|guid| unit_position(&s, &self.catalogs, guid));
+            (player, sync, position, s.map_object_facing())
         };
         if sync {
             let (continent, zone) = player.zone.unwrap_or_default();

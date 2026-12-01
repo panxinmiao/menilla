@@ -172,7 +172,11 @@ pub struct StockUi<H: UiHost = ViewerHost> {
     pub player: Vec2,
     pub map_origin: [f32; 2],
     pub facing: f32,
+    /// A native session feeds both map arrows before the UI tick. The viewer supplies its own pose.
+    viewer_minimap_facing: bool,
     pub map_markers: Vec<(Vec2, u32, [f32; 4])>,
+    /// Absolute WoW positions in the four party slots and pet slot (object-icon atlas cell 4).
+    pub minimap_group_points: [Option<[f32; 2]>; benilla_ui::widget::MINIMAP_GROUP_ARROWS],
     world: ViewerWorld,
     pub loaded_files: usize,
     pub loaded_frames: usize,
@@ -592,7 +596,9 @@ impl<H: UiHost> StockUi<H> {
             player: Vec2::ZERO,
             map_origin: [world.wow_position[0], world.wow_position[1]],
             facing: world.facing,
+            viewer_minimap_facing: viewer_load_tail,
             map_markers: Vec::new(),
+            minimap_group_points: Default::default(),
             world,
             loaded_files: files,
             loaded_frames: frames,
@@ -876,6 +882,7 @@ impl<H: UiHost> StockUi<H> {
         self.map_origin = [world.wow_position[0], world.wow_position[1]];
         self.player = Vec2::ZERO;
         self.facing = world.facing;
+        self.viewer_minimap_facing = true;
         self.script
             .set_minimap_player(Some((world.wow_position[0], world.wow_position[1])));
         self.script.set_minimap_player_facing(world.facing);
@@ -947,6 +954,7 @@ impl<H: UiHost> StockUi<H> {
     pub fn set_minimap_view(&mut self, local: [f32; 2], facing: f32, feet: Vec3, ground: f32) {
         self.player = Vec2::from_array(local);
         self.facing = facing;
+        self.viewer_minimap_facing = true;
         self.set_minimap_feet(feet, ground);
     }
     pub fn suspend_input(&mut self) {
@@ -1285,11 +1293,11 @@ return names[1], cooldown:GetName()
         asset
     }
     fn minimap_mask_texture(&mut self) -> Option<usize> {
-        let art = self
-            .script
-            .minimap_art(benilla_ui::widget::MinimapArtSlot::Mask)
-            .map(|(_, art)| art);
-        source_texture::minimap_mask_texture(art, self, Self::texture, |ui| {
+        self.minimap_art_texture(benilla_ui::widget::MinimapArtSlot::Mask)
+    }
+    fn minimap_art_texture(&mut self, slot: benilla_ui::widget::MinimapArtSlot) -> Option<usize> {
+        let art = self.script.minimap_art(slot).map(|(_, art)| art);
+        source_texture::minimap_art_texture(slot, art, self, Self::texture, |ui| {
             (&mut ui.textures, &mut ui.texture_ids)
         })
     }

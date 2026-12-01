@@ -8,6 +8,11 @@ fn extract_frame_quads(script: &UiScript, frame: Option<&str>, pass: DrawPass) -
     if let Some(frame) = frame {
         quads.retain(|quad| script.quad_owner_name(quad.target).as_deref() == Some(frame));
     }
+    if pass == DrawPass::Paint {
+        // Model callbacks and scrolling text get their layer keys during
+        // extraction. Benilla's final UI pass paints by those keys, stably.
+        quads.sort_by_key(|quad| quad.z);
+    }
     quads
 }
 
@@ -57,7 +62,10 @@ impl<H: UiHost> StockUi<H> {
         }
         self.frame_profile.finish(1, phase);
         let phase = self.frame_profile.start();
-        self.script.set_minimap_player_facing(self.facing);
+        if self.viewer_minimap_facing {
+            self.script.centre_minimap_player_arrows();
+            self.script.set_minimap_player_facing(self.facing);
+        }
         // Post-tick snapshot feeds can change anchors, text and status fills.
         // benilla's extract() reads cached rects; its contract requires this
         // drain after the final mutation, not only the drain inside tick().
@@ -522,8 +530,8 @@ impl<H: UiHost> StockUi<H> {
                     return;
                 }
                 let size = [
-                    (source_r[2] - source_r[0]).ceil().max(1.) as u32,
-                    (source_r[3] - source_r[1]).ceil().max(1.) as u32,
+                    (source_r[2] - source_r[0]).round().max(1.) as u32,
+                    (source_r[3] - source_r[1]).round().max(1.) as u32,
                 ];
                 if size.iter().any(|&n| n > 2048) || self.model_requests.len() >= 512 {
                     return;
@@ -588,7 +596,12 @@ impl<H: UiHost> StockUi<H> {
         let world = minimap::wow_position(self.map_origin, self.player);
         let map = minimap::grid(world);
         let radius = self.script.minimap_radius_yd().max(1.);
-        let tile_pixels = (r[2] - r[0]) * minimap::TILE_YARDS / (radius * 2.);
+        let side = (r[2] - r[0]).min(r[3] - r[1]);
+        if side <= 0. {
+            return;
+        }
+        let pixels = side / (radius * 2.);
+        let tile_pixels = pixels * minimap::TILE_YARDS;
         let cx = (r[0] + r[2]) * 0.5;
         let cy = (r[1] + r[3]) * 0.5;
         if self.minimap_interior.inside() {
@@ -684,35 +697,67 @@ impl<H: UiHost> StockUi<H> {
                 }
             }
         }
-        // Application map markers use the original POI atlas and the same minimap clip space.
-        if let Some(texture) = self.texture(r"Interface\Minimap\POIIcons") {
-            for (position, cell, color) in self.map_markers.clone() {
-                let delta = position - self.player;
-                if delta.length_squared() > radius * radius {
-                    continue;
+        // Benilla snaps only the blip layer's pan origin to a half-pixel grid.
+        let step = 0.5 * self.font_dpi / pixels;
+        let [wx, wy] = world.map(|v| (v / step).round() * step);
+        let blip = |ui: &mut Self,
+                    [x, y]: [f32; 2],
+                    cell: u32,
+                    grid: u32,
+                    size: f32,
+                    mut color: [f32; 4],
+                    texture| {
+            let (dx, dy) = (x - wx, y - wy);
+            if (dx * dx + dy * dy).sqrt() / radius > 0.8 {
+                return;
+            }
+            let (x, y) = (cx - dy * pixels, cy - dx * pixels);
+            let half = side * size / (2. * 140.8);
+            let uv_step = 1. / grid as f32;
+            let (u, v) = (
+                (cell % grid) as f32 * uv_step,
+                (cell / grid) as f32 * uv_step,
+            );
+            color[3] *= alpha;
+            ui.quad(
+                [x - half, y - half, x + half, y + half],
+                [
+                    [u, v],
+                    [u + uv_step, v],
+                    [u + uv_step, v + uv_step],
+                    [u, v + uv_step],
+                ],
+                [color; 4],
+                texture,
+                BlendMode::Blend,
+                false,
+                false,
+                clip,
+            );
+        };
+        use benilla_ui::widget::MinimapArtSlot;
+        if !self.map_markers.is_empty() {
+            if let Some(texture) = self.minimap_art_texture(MinimapArtSlot::Icons) {
+                for i in 0..self.map_markers.len() {
+                    let (position, cell, color) = self.map_markers[i];
+                    if cell < 64 {
+                        blip(
+                            self,
+                            minimap::wow_position(self.map_origin, position),
+                            cell,
+                            8,
+                            16.,
+                            color,
+                            texture,
+                        );
+                    }
                 }
-                let pixels = (r[2] - r[0]) / (radius * 2.);
-                let (x, y) = (cx + delta.x * pixels, cy + delta.y * pixels);
-                let size = (r[2] - r[0]) * 0.055;
-                let (u, v) = ((cell % 8) as f32 / 8., (cell / 8) as f32 / 8.);
-                self.quad(
-                    [x - size, y - size, x + size, y + size],
-                    [
-                        [u, v],
-                        [u + 0.125, v],
-                        [u + 0.125, v + 0.125],
-                        [u, v + 0.125],
-                    ],
-                    [color; 4],
-                    texture,
-                    BlendMode::Blend,
-                    false,
-                    false,
-                    clip,
-                );
-                if let Some(draw) = self.draws.last_mut() {
-                    draw.circular = true;
-                    draw.circle_rect = Some(r);
+            }
+        }
+        if self.minimap_group_points.iter().any(Option::is_some) {
+            if let Some(texture) = self.minimap_art_texture(MinimapArtSlot::Blips) {
+                for position in self.minimap_group_points.into_iter().flatten() {
+                    blip(self, position, 4, 4, 8. * 1.3, [1.; 4], texture);
                 }
             }
         }

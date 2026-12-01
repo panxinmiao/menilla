@@ -1,10 +1,12 @@
-//! Stock minimap ping, terrain cast and guard direction marker.
+//! Stock minimap pings, terrain casts, player facing and landmark/group blips.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
+
+mod landmarks;
 
 use std::{sync::Arc, time::Duration};
 
-use benilla_protocol::{messages::GossipPoi, SessionEvent};
-use benilla_ui::script::{MinimapCall, MinimapRimArrow, UiScript, WorldMapLandmarkSource};
+use benilla_protocol::{SessionEvent, messages::GossipPoi};
+use benilla_ui::script::{MinimapCall, UiScript, WorldMapLandmarkSource};
 use menilla_assets::{source_wmo_portal::SourceGroundQuery, wow_to_myth};
 use menilla_session::ClientCommand;
 
@@ -19,7 +21,8 @@ pub(super) struct MinimapState {
     marker: Option<Guide>,
     seen: Option<([f32; 2], u32)>,
     expires: Option<Duration>,
-    rim_active: bool,
+    rim_keys: Vec<landmarks::ArrowKey>,
+    rim_vm: u64,
 }
 
 impl MinimapState {
@@ -35,6 +38,7 @@ struct Guide {
     marker: WorldMapLandmarkSource,
     icon: u32,
     flags: u32,
+    rank: u32,
 }
 
 impl Guide {
@@ -49,6 +53,7 @@ impl Guide {
             },
             icon: poi.icon,
             flags: poi.flags,
+            rank: poi.data,
         }
     }
 
@@ -61,6 +66,38 @@ fn player(shared: &SharedState) -> Option<(u64, [f32; 2])> {
     let guid = shared.objects.active_player()?;
     let pose = shared.objects.object(guid)?.pose()?;
     Some((guid, [pose.position[0], pose.position[1]]))
+}
+
+/// The first four engine children follow party slots, the fifth follows our charm or summon.
+fn group_arrow_records(
+    shared: &SharedState,
+    position: [f32; 3],
+    radius: f32,
+    ui: &mut super::StockUi<ClientHost>,
+) -> [Option<f32>; benilla_ui::widget::MINIMAP_GROUP_ARROWS] {
+    let streamed = |guid| {
+        let [x, y, _] = shared.objects.object(guid)?.pose()?.position;
+        Some([x, y])
+    };
+    let mut points = [None; benilla_ui::widget::MINIMAP_GROUP_ARROWS];
+    for (slot, member) in points[..4].iter_mut().zip(shared.group.party_slots()) {
+        *slot = streamed(member.guid).or_else(|| {
+            let (x, y) = shared.group.stats.get(&member.guid)?.position?;
+            Some([f32::from(x), f32::from(y)])
+        });
+    }
+    points[4] = shared
+        .objects
+        .active_player()
+        .and_then(|guid| shared.objects.object(guid))
+        .and_then(|me| me.fields.unit_pet_guid())
+        .and_then(streamed);
+    ui.minimap_group_points = points;
+    points.map(|point| {
+        let [x, y] = point?;
+        let (dx, dy) = (x - position[0], y - position[1]);
+        ((dx * dx + dy * dy).sqrt() / radius > 0.8).then(|| dy.atan2(dx))
+    })
 }
 
 pub(super) fn seed_vm(script: &mut UiScript, shared: &SharedState) {
@@ -145,8 +182,12 @@ impl ClientHost {
     }
 
     pub(super) fn minimap_feed(&mut self, script: &mut UiScript) {
+        script.centre_minimap_player_arrows();
         let cleared = {
             let mut shared = self.shared.borrow_mut();
+            if let Some(facing) = shared.map_object_facing() {
+                script.set_minimap_player_facing(facing);
+            }
             let pos = player(&shared).map(|(_, pos)| pos);
             script.set_minimap_player(pos.map(|[x, y]| (x, y)));
             let map = super::world_map::current_map(&shared);
@@ -173,17 +214,14 @@ impl ClientHost {
     }
 
     pub(super) fn minimap_world_enter(&mut self, script: &mut UiScript) {
-        let (cleared, rim) = {
+        let cleared = {
             let mut shared = self.shared.borrow_mut();
             shared.minimap.seen = None;
-            (
-                shared.minimap.marker.take().is_some(),
-                std::mem::take(&mut shared.minimap.rim_active),
-            )
+            shared.minimap.expires = None;
+            shared.minimap.rim_vm = 0;
+            shared.minimap.marker.take().is_some()
         };
-        if rim {
-            script.set_minimap_arrows(&[], true, false, &[None; 5]);
-        }
+        script.clear_quest_blip();
         if cleared {
             self.world_map_landmarks_changed(script);
         }
@@ -204,43 +242,63 @@ impl NativeSession {
         }
     }
 
-    pub(crate) fn minimap_guide_frame(&mut self, position: [f32; 3], origin: [f32; 3]) {
+    pub(crate) fn update_minimap_blips(&mut self, position: [f32; 3], origin: [f32; 3]) {
         let Some(ui) = &mut self.world_ui else { return };
         let mut shared = self.shared.borrow_mut();
-        let map = super::world_map::current_map(&shared);
-        let state = &mut shared.minimap;
-        let guide = state
-            .marker
-            .as_ref()
-            .filter(|guide| Some(guide.marker.map) == map);
-        ui.map_markers.clear();
-        let indoors = ui.minimap_interior.inside();
-        let rim = guide.and_then(|guide| {
-            let [dx, dy] = guide.offset([position[0], position[1]]);
-            let distance = dx.hypot(dy);
-            if distance <= ui.script.minimap_radius_yd() * 0.8 {
-                if !indoors && guide.flags & 2 != 0 && guide.icon < 64 {
-                    let p = wow_to_myth([guide.marker.pos.0, guide.marker.pos.1, 0.])
-                        - wow_to_myth(origin);
-                    ui.map_markers
-                        .push((myth::prelude::Vec2::new(p.x, p.z), guide.icon, [1.; 4]));
-                }
-                None
-            } else {
-                (distance <= 694.444).then(|| MinimapRimArrow {
-                    bearing: dy.atan2(dx),
-                    slot: 1,
-                    indoors: true,
-                })
-            }
-        });
-        let rebuilt = state.rim_active != rim.is_some();
-        state.rim_active = rim.is_some();
-        drop(shared);
-        if rebuilt || rim.is_some() {
+        let Some(map) = super::world_map::current_map(&shared) else {
+            return;
+        };
+        if matches!(
             ui.script
-                .set_minimap_arrows(rim.as_slice(), rebuilt, indoors, &[None; 5]);
+                .minimap_art(benilla_ui::widget::MinimapArtSlot::Mask),
+            Some((_, benilla_ui::widget::MinimapArt::Null))
+        ) {
+            return;
         }
+        let radius = ui.script.minimap_radius_yd();
+        let group = group_arrow_records(&shared, position, radius, ui);
+        let quest = ui.script.quest_blip();
+        let corpse = shared.death.map_point().filter(|c| c.map == map);
+        let corpse_name = corpse.as_ref().map(|_| ui.script.global_text("CORPSE_RED"));
+        let state = &mut shared.minimap;
+        let candidates = self
+            .catalogs
+            .world_map
+            .pois
+            .iter()
+            .flat_map(|catalog| catalog.rows())
+            .map(|(_, poi)| poi)
+            .filter(|poi| poi.continent_id == map && poi.flags & 1 != 0)
+            .map(landmarks::Landmark::dbc)
+            .chain(quest.as_ref().map(landmarks::Landmark::quest))
+            .chain(
+                state
+                    .marker
+                    .as_ref()
+                    .filter(|g| g.marker.map == map)
+                    .map(landmarks::Landmark::guard),
+            )
+            .chain(
+                corpse
+                    .zip(corpse_name.as_deref())
+                    .map(|(p, name)| landmarks::Landmark::corpse(p, name)),
+            );
+        let selected = landmarks::select(candidates, position, radius);
+        let rim = selected.records(position);
+        let changed = selected.update_keys(&mut state.rim_keys);
+        let vm = ui.script.session();
+        let rebuilt = changed || state.rim_vm != vm;
+        state.rim_vm = vm;
+        let origin = wow_to_myth(origin);
+        ui.map_markers.clear();
+        ui.map_markers
+            .extend(selected.icons.into_iter().map(|([x, y], icon)| {
+                let p = wow_to_myth([x, y, 0.]) - origin;
+                (myth::prelude::Vec2::new(p.x, p.z), icon, [1.; 4])
+            }));
+        drop(shared);
+        ui.script
+            .set_minimap_arrows(&rim, rebuilt, ui.minimap_interior.inside(), &group);
     }
 }
 

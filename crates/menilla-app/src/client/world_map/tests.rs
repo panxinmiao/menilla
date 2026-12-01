@@ -54,6 +54,38 @@ fn installed_world_map_browses_real_zones_and_projects_exploration_and_corpse() 
         }
     ));
     pump(&mut s, &mut t);
+    let before_commit: (usize, usize) = lua(
+        &mut s,
+        "SetMapToCurrentZone(); return GetCurrentMapContinent(), GetCurrentMapZone()",
+    );
+    assert_eq!(
+        before_commit,
+        (c, 0),
+        "the area poll has not committed Elwynn yet"
+    );
+    s.commit_zone_text(Some(zone.area_id), None, None, false);
+    pump(&mut s, &mut t);
+    // An addon can update the arrow in the frame it opens the map. Its VM feed
+    // must already have the body's facing and projection while the map is hidden.
+    let (hidden_x, hidden_y, facing): (f32, f32, f32) = s
+        .world_ui
+        .as_mut()
+        .unwrap()
+        .script
+        .eval(
+            r#"
+        assert(not WorldMapFrame:IsVisible())
+        local x,y=GetPlayerMapPosition('player')
+        UpdateWorldMapArrowFrames()
+        for _,child in ipairs({WorldMapFrame:GetChildren()}) do
+            if child:GetObjectType()=='Model' then return x,y,child:GetFacing() end
+        end
+        error('world map arrow missing')
+    "#,
+        )
+        .unwrap();
+    assert!((hidden_x - 0.5).abs() < 0.0001 && (hidden_y - 0.5).abs() < 0.0001);
+    assert!((facing - 0.25).abs() < 0.0001, "hidden map facing {facing}");
     let (actual_n, actual_zones, file, player_x, player_y): (usize, usize, String, f32, f32) =
         lua(&mut s, &format!(
             "SetMapToCurrentZone(); local x,y=GetPlayerMapPosition('player'); return table.getn({{GetMapContinents()}}), table.getn({{GetMapZones({c})}}), GetMapInfo(), x,y"

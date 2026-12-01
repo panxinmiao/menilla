@@ -18,7 +18,7 @@ type Rect = (f32, f32, f32, f32);
 pub(in crate::client) struct Catalog {
     continents: Vec<(u32, WorldMapContinentView)>,
     direct: Vec<(u32, u32, WorldMapZoneView)>,
-    pub(super) pois: Option<AreaPoiCatalog>,
+    pub(in crate::client) pois: Option<AreaPoiCatalog>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct Selection {
