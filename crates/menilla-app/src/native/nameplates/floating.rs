@@ -28,6 +28,7 @@ pub(super) struct FloatingNames {
     labels: BTreeMap<(u64, u64), Label>,
     presented: BTreeSet<u64>,
     font: Option<(u64, u64, u32)>,
+    font_path: String,
     scene: Option<SceneHandle>,
     time: Option<f64>,
 }
@@ -78,6 +79,7 @@ impl Label {
         name: &FloatingName<'_>,
         script: &UiScript,
         atlas: &UiFontAtlas,
+        font_path: Option<&str>,
         rock: Option<Vec3>,
     ) -> Self {
         let mut text = String::new();
@@ -108,7 +110,7 @@ impl Label {
             detail: name.detail.map(str::to_owned),
             flags: name.flags,
             rank: name.rank,
-            glyphs: layout(&text, atlas),
+            glyphs: layout(&text, atlas, font_path),
             lines: text.split('\n').count(),
             rock,
         }
@@ -132,10 +134,10 @@ impl Label {
     }
 }
 
-fn layout(text: &str, atlas: &UiFontAtlas) -> Vec<Glyph> {
+fn layout(text: &str, atlas: &UiFontAtlas, font_path: Option<&str>) -> Vec<Glyph> {
     let mut engine = atlas.lock();
     let src = engine.drawn_size(BAKE_PX);
-    let baseline = ((f64::from(src) * f64::from(engine.ascent_ratio(None)) + 0.5).floor()
+    let baseline = ((f64::from(src) * f64::from(engine.ascent_ratio(font_path)) + 0.5).floor()
         / f64::from(src)) as f32;
     let line_count = text.split('\n').count() as f32;
     let mut glyphs = Vec::new();
@@ -151,7 +153,7 @@ fn layout(text: &str, atlas: &UiFontAtlas) -> Vec<Glyph> {
             },
             0,
             FontSpec {
-                path: None,
+                path: font_path,
                 height: Some(BAKE_PX),
                 outline: Outline::None,
                 monochrome: false,
@@ -230,6 +232,12 @@ impl FloatingNames {
             ui.font_atlas.dpi().to_bits(),
         );
         let scene = world.client_actor_scene_handle();
+        if self.font.map(|(vm, _, _)| vm) != Some(font.0) {
+            // Fonts.xml supplies the installation's unit-name face. In zhCN
+            // FZLBJW carries glyphs absent from the default Friz Quadrata.
+            self.font_path = ui.script.global_text("UNIT_NAME_FONT");
+        }
+        let font_path = (!self.font_path.is_empty()).then_some(self.font_path.as_str());
         if self.font != Some(font) || self.scene != Some(scene) {
             self.labels.clear();
             self.font = Some(font);
@@ -271,12 +279,11 @@ impl FloatingNames {
                 };
                 let key = (name.guid, name.allocation);
                 seen.insert(key);
-                let label = self
-                    .labels
-                    .entry(key)
-                    .or_insert_with(|| Label::new(&name, &ui.script, &ui.font_atlas, None));
+                let label = self.labels.entry(key).or_insert_with(|| {
+                    Label::new(&name, &ui.script, &ui.font_atlas, font_path, None)
+                });
                 if !label.matches(&name) {
-                    *label = Label::new(&name, &ui.script, &ui.font_atlas, label.rock);
+                    *label = Label::new(&name, &ui.script, &ui.font_atlas, font_path, label.rock);
                 }
                 let anchor = label.seat(feet, overhead, mounted, dt);
                 let scale = height_scale(anchor.y - feet.y);

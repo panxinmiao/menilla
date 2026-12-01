@@ -164,19 +164,6 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
             fields: ObjectFields::from_pairs(&fields).into_created(object_type),
         });
     }
-    send(SessionEvent::CreatureName {
-        entry: WOLF_ENTRY,
-        name: Some("Frost Wolf".into()),
-        subname: Some("Scout".into()),
-        creature_type: Some(1),
-        pet_family: 1,
-        rank: 0,
-        type_flags: 0,
-        pet_spell_list: 0,
-        display_id: WOLF_DISPLAY,
-        civilian: false,
-        racial_leader: false,
-    });
     send(SessionEvent::ObjectUpdateEnd);
     let deadline = Instant::now() + Duration::from_secs(120);
     while client.cover.active
@@ -194,6 +181,28 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         step(&mut client, &mut engine);
     }
 
+    let zh_cn = client.session.chain().locale().name() == "zhCN";
+    // These are the two lines the Northshire vendor sends in zhCN.
+    let (fixture_name, subtitle) = if zh_cn {
+        ("高德瑞克·洛斯迦", "护甲和盾牌供应商")
+    } else {
+        ("Frost Wolf", "Scout")
+    };
+    send(SessionEvent::CreatureName {
+        entry: WOLF_ENTRY,
+        name: Some(fixture_name.into()),
+        subname: Some(subtitle.into()),
+        creature_type: Some(1),
+        pet_family: 1,
+        rank: 0,
+        type_flags: 0,
+        pet_spell_list: 0,
+        display_id: WOLF_DISPLAY,
+        civilian: false,
+        racial_leader: false,
+    });
+    step(&mut client, &mut engine);
+
     let run = |client: &mut Client, lua| {
         let ui = client.session.world_ui.as_mut().expect("stock WorldFrame");
         ui.script
@@ -201,6 +210,17 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
             .unwrap();
     };
     assert!(!client.nameplates.shows_floating_name(ENEMY));
+    // Resolve individual CJK strokes above the wolf at its real name scale.
+    let original_size = engine.size();
+    if zh_cn {
+        engine.resize(1536, 1152);
+        client.resize((1536, 1152));
+        client.render(&mut engine).unwrap();
+    }
+    let (width, height) = engine.size();
+    let screen_xy = |[x, y, _, w]: [f32; 4]| {
+        [(x / w + 1.) * width as f32 * 0.5, (1. - y / w) * height as f32 * 0.5]
+    };
     let without_name = engine.renderer.readback_pixels().unwrap();
     run(&mut client, "SetCVar('UnitNameNPC', '1')");
     client.render(&mut engine).unwrap();
@@ -210,23 +230,61 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         glyphs.len() >= 72,
         "the actual name and subtitle both produce glyphs"
     );
-    let mut bounds = [511., 383., 0., 0.];
+    let mut bounds = [width as f32, height as f32, 0., 0.];
     for vertex in glyphs {
-        let [x, y, _, w] = vertex.clip;
-        let x = (x / w + 1.) * 256.;
-        let y = (1. - y / w) * 192.;
+        let [x, y] = screen_xy(vertex.clip);
         bounds[0] = f32::min(bounds[0], x);
         bounds[1] = f32::min(bounds[1], y);
         bounds[2] = f32::max(bounds[2], x);
         bounds[3] = f32::max(bounds[3], y);
     }
     let with_name = engine.renderer.readback_pixels().unwrap();
+    if zh_cn {
+        let text = format!("{fixture_name}<{subtitle}>");
+        let letters: Vec<_> = text.chars().collect();
+        assert_eq!(
+            glyphs.len(),
+            letters.len() * 6,
+            "missing name or subtitle glyphs"
+        );
+        let mut cells = std::collections::BTreeMap::new();
+        for (letter, quad) in letters.into_iter().zip(glyphs.chunks_exact(6)) {
+            let atlas_cell = quad[0].uv.map(f32::to_bits);
+            if let Some(previous) = cells.insert(atlas_cell, letter) {
+                assert_eq!(
+                    letter, previous,
+                    "different letters rendered as the same glyph"
+                );
+            }
+            if !('一'..='鿿').contains(&letter) {
+                continue;
+            }
+            let [x0, y0] = screen_xy(quad[0].clip);
+            let [x1, y1] = screen_xy(quad[1].clip);
+            let mut strongest = 0;
+            for y in y0.floor() as usize..y1.ceil() as usize {
+                for x in x0.floor() as usize..x1.ceil() as usize {
+                    let i = (y * width as usize + x) * 4;
+                    // The hostile test unit adds red and removes green/blue,
+                    // even when the underlying scene already saturates red.
+                    let red = i16::from(with_name[i]) - i16::from(without_name[i]);
+                    let green = i16::from(without_name[i + 1]) - i16::from(with_name[i + 1]);
+                    let blue = i16::from(without_name[i + 2]) - i16::from(with_name[i + 2]);
+                    strongest = strongest.max(red + green + blue);
+                }
+            }
+            assert!(
+                strongest > 12,
+                "no rendered ink for {letter} at ({x0},{y0})..({x1},{y1}), delta={strongest}"
+            );
+        }
+    }
     let changed = with_name
         .chunks_exact(4)
         .zip(without_name.chunks_exact(4))
         .enumerate()
         .filter(|(index, (with, without))| {
-            let (x, y) = ((index % 512) as f32, (index / 512) as f32);
+            let (x, y) = ((index % width as usize) as f32, (index / width as usize) as f32);
             x >= bounds[0].floor()
                 && x <= bounds[2].ceil()
                 && y >= bounds[1].floor()
@@ -238,6 +296,11 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
         changed > 3,
         "world name glyph pixels were absent: {bounds:?}"
     );
+
+    if zh_cn {
+        engine.resize(original_size.0, original_size.1);
+        client.resize(original_size);
+    }
 
     send(SessionEvent::RaidTargetSet {
         icon: 0,
@@ -307,7 +370,7 @@ fn installed_native_enemy_nameplate_uses_previous_body_render_and_live_health() 
                 language: 0,
                 sender_guid: ENEMY,
                 target_guid: 0x42,
-                sender_name: Some("Frost Wolf".into()),
+                sender_name: Some(fixture_name.into()),
                 channel: None,
                 text: text.into(),
                 chat_tag: 0,
