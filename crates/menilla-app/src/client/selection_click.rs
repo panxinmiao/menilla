@@ -13,6 +13,8 @@ use benilla_ui::script::{ClickCall, ClickMode, PlateAction, PlateClick, ScriptCa
 pub(crate) struct ClickPick {
     pub(crate) attack_fork: bool,
     pub(crate) unit: Option<ObjectRef>,
+    // The pressed Entity can outlive its GUID index while its old model fades.
+    pub(crate) unit_entity: Option<myth::prelude::NodeHandle>,
     pub(crate) unit_distance: f32,
     pub(crate) corpse: Option<ObjectRef>,
     pub(crate) refused: bool,
@@ -24,11 +26,24 @@ pub(crate) struct ClickPick {
     pub(crate) world_point: Option<[f32; 3]>,
     pub(crate) ray: Option<[f32; 3]>,
 }
+impl ClickPick {
+    pub(super) fn seat_unit(&mut self, state: &SharedState, guid: u64) {
+        self.unit = state
+            .objects
+            .object(guid)
+            .map(|record| ObjectRef::of(guid, record));
+        self.unit_entity = state
+            .combat_presentation
+            .owner(&state.objects, guid)
+            .and_then(|owner| owner.entity);
+    }
+}
 impl Default for ClickPick {
     fn default() -> Self {
         Self {
             attack_fork: false,
             unit: None,
+            unit_entity: None,
             unit_distance: f32::INFINITY,
             corpse: None,
             refused: false,
@@ -154,9 +169,6 @@ pub enum ClickBoundary {
     PickerUnavailable,
     DeferredLimit,
     CameraTravelUnbound,
-    NpcGreeting {
-        guid: u64,
-    },
     PayloadSelect {
         guid: Option<u64>,
     },
@@ -174,6 +186,19 @@ pub enum ClickBoundary {
 pub(super) type PickProvider<'a> =
     dyn FnMut(&SharedState, Option<[f32; 2]>) -> Option<ClickPick> + 'a;
 impl ClientHost {
+    pub(super) fn greet_selection(&mut self, pick: ClickPick, object: ObjectRef) {
+        let owner = menilla_world::effects::client::Owner {
+            guid: object.guid,
+            allocation: object.allocation,
+        };
+        let owner = pick
+            .unit_entity
+            .map_or(owner.unbound(), |entity| owner.at_entity(entity));
+        self.shared
+            .borrow_mut()
+            .actions
+            .push(HostAction::SelectGreeting(owner));
+    }
     pub(super) fn discard_world_arm(&mut self, script: &mut UiScript) {
         self.shared.borrow_mut().click.disarm();
         script.take_click_calls();
@@ -294,46 +319,25 @@ impl ClientHost {
         }
     }
     fn plate_left(&mut self, script: &mut UiScript, click: PlateClick) {
-        let object = {
+        let mut pick = ClickPick::default();
+        {
             let shared = self.shared.borrow();
-            if shared.objects.active_player().is_none() {
+            if shared.objects.active_player().is_none()
+                || !shared.objects.object(click.guid).is_some_and(|o| o.is_unit())
+            {
                 return;
             }
-            shared
-                .objects
-                .object(click.guid)
-                .filter(|object| object.is_unit())
-                .map(|object| ObjectRef::of(click.guid, object))
-        };
-        let Some(object) = object else {
-            return;
-        };
+            pick.seat_unit(&shared, click.guid);
+        }
         if click.action == PlateAction::Interact {
-            let attack_fork =
+            pick.attack_fork =
                 super::loot::attack_fork(&self.shared.borrow(), &self.catalogs, click.guid);
-            self.right_pick(
-                script,
-                ClickPick {
-                    unit: Some(object),
-                    attack_fork,
-                    ..Default::default()
-                },
-                true,
-                click.may_cast,
-            );
+            self.right_pick(script, pick, true, click.may_cast);
             return;
         }
         // Plate selection uses SelectFront, unlike the world router's leg.
-        self.left_pick(
-            script,
-            ClickPick {
-                unit: Some(object),
-                unit_distance: 0.,
-                ..Default::default()
-            },
-            true,
-            click.may_cast,
-        );
+        pick.unit_distance = 0.;
+        self.left_pick(script, pick, true, click.may_cast);
     }
     fn left_pick(&mut self, script: &mut UiScript, pick: ClickPick, plate: bool, may_cast: bool) {
         let (charmed, targeting, deselect) = {
@@ -391,7 +395,7 @@ impl ClientHost {
                 return;
             }
             if let Some(object) = pick.unit {
-                self.click_boundary(ClickBoundary::NpcGreeting { guid: object.guid });
+                self.greet_selection(pick, object);
                 let valid = self
                     .shared
                     .borrow()
@@ -441,7 +445,7 @@ impl ClientHost {
         }
         let mut at = Signalled::capture(self);
         let debt = if let Some(object) = pick.unit {
-            self.click_boundary(ClickBoundary::NpcGreeting { guid: object.guid });
+            self.greet_selection(pick, object);
             self.selection_step(may_cast, |commit, _, _, _, _, _| {
                 if plate {
                     commit.owing(|commit| commit.commit(object, object.guid))

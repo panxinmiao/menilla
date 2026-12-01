@@ -391,7 +391,7 @@ impl CombatPresentation {
         }
         self.debts.push_back(debt);
     }
-    fn owner(&self, objects: &ObjectWorld, guid: u64) -> Option<RenderOwner> {
+    pub(super) fn owner(&self, objects: &ObjectWorld, guid: u64) -> Option<RenderOwner> {
         let record = objects.object(guid).filter(|record| record.is_unit())?;
         let owner = Owner {
             guid,

@@ -31,6 +31,7 @@ pub enum HostAction {
     Loot(super::loot::LootEffect),
     Inventory(super::inventory_host::InventoryBoundary),
     Merchant(super::merchant_host::MerchantBoundary),
+    SelectGreeting(menilla_world::effects::client::RenderOwner),
     NpcVocal(super::npc_session::NpcVocal),
     Interaction(super::interaction_host::InteractionBoundary),
     Vital(super::combat_watch::VitalNotice),

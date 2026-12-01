@@ -78,6 +78,33 @@ fn owners() -> (SourceSoundOwner, SourceSoundOwner) {
 }
 
 #[test]
+#[ignore = "requires installed MPQs and WOW_NOSOUND=1; original NPC voice"]
+fn installed_greeting_opens_at_the_camera_and_pumps_at_the_audio_listener() {
+    let mut audio = audio();
+    let hello = 5977;
+    let cutoff = audio.catalog.get(hello).unwrap().distance_cutoff;
+    assert!(cutoff > 0.);
+    let near = [0.; 3];
+    let far = [cutoff + 1., 0., 0.];
+    let speaker = owners().0;
+    let start = |audio: &mut ViewerAudio, camera| {
+        audio.source_play_kit(hello, Some(near), Bus::Sfx, SourcePlay {
+            opening_listener: Some(camera),
+            source: Some(speaker),
+            latch: SourceLatch::Greeting,
+            ..Default::default()
+        }).unwrap()
+    };
+    audio.set_listener(near, [0., 0., 0., 1.]);
+    assert!(start(&mut audio, far).is_none());
+    audio.set_listener(far, [0., 0., 0., 1.]);
+    assert!(start(&mut audio, near).is_some());
+    assert!(audio.source_greeting_playing(speaker));
+    audio.source_pump(&BTreeMap::from([(speaker, near)]));
+    assert!(!audio.source_greeting_playing(speaker));
+}
+
+#[test]
 #[ignore = "requires installed MPQs and WOW_NOSOUND=1; actual bus release and silent PCM"]
 fn installed_world_hold_preserves_draws_and_the_exertion_bus_reopens_only_after_real_completion() {
     let mut audio = audio();

@@ -21,6 +21,8 @@ pub(crate) enum SourceLatch {
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SourcePlay<'a> {
     pub source: Option<SourceSoundOwner>,
+    /// Some source call sites open against the world camera; the channel pump uses the audio listener.
+    pub opening_listener: Option<[f32; 3]>,
     pub latch: SourceLatch,
     pub bus: u8,
     pub force_loop: bool,
@@ -33,6 +35,7 @@ impl Default for SourcePlay<'_> {
     fn default() -> Self {
         Self {
             source: None,
+            opening_listener: None,
             latch: SourceLatch::None,
             bus: 0,
             force_loop: false,
@@ -140,13 +143,14 @@ impl ViewerAudio {
             return Ok(None);
         };
         let (min_distance, cutoff) = (kit.min_distance, kit.distance_cutoff);
+        let listener = extras.opening_listener.unwrap_or(self.listener.to_array());
         let Some(selected) = menilla_world::sound::kit::select_file_variation(
             kit,
             self.remaining.entry(id).or_default(),
             &mut self.rng,
             menilla_world::sound::kit::PlayRequest {
                 position,
-                listener: self.listener.to_array(),
+                listener,
                 force_loop: extras.force_loop,
                 dedupe_exempt: extras.dedupe_exempt,
                 volume_mult: extras.volume_mult,
@@ -186,9 +190,8 @@ impl ViewerAudio {
                 .sample_rate,
             &mut self.rng,
         );
-        let amp = self.source_category(category)
-            * parameters.volume
-            * atten(self.listener.to_array(), position, min_distance, cutoff);
+        let attenuation = atten(listener, position, min_distance, cutoff);
+        let amp = self.source_category(category) * parameters.volume * attenuation;
         if !self.source_claim_voice(amp) {
             return Ok(None);
         }
@@ -196,8 +199,7 @@ impl ViewerAudio {
             clip,
             Playback {
                 bus: category,
-                volume: parameters.volume
-                    * atten(self.listener.to_array(), position, min_distance, cutoff),
+                volume: parameters.volume * attenuation,
                 position,
                 min_distance: parameters.min_distance,
                 max_distance: parameters.max_distance,
@@ -308,6 +310,15 @@ impl ViewerAudio {
             .channels
             .values()
             .any(|c| c.source == Some(unit) && c.latch == SourceLatch::ObjectSound)
+    }
+    pub(crate) fn source_greeting_playing(&self, unit: SourceSoundOwner) -> bool {
+        self.source_channels
+            .channels
+            .values()
+            .any(|c| c.source == Some(unit) && c.latch == SourceLatch::Greeting)
+    }
+    pub(crate) fn kit_variations(&self, kit: u32) -> usize {
+        self.catalog.get(kit).map_or(0, |row| row.files.len())
     }
     pub(crate) fn source_kit_playing(&self, unit: SourceSoundOwner, kit: u32) -> bool {
         self.source_channels

@@ -172,6 +172,7 @@ use host::SharedState;
 pub use host::{ClientHost, HostAction};
 pub(crate) use loot::LootEffect;
 pub use names::{NameDebt, NameSignal};
+pub(crate) use npc_session::NpcVocal;
 pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};
 use realmlist::Realmlist;

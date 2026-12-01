@@ -10,6 +10,7 @@ mod death_loot;
 mod display;
 mod frame;
 mod frame_worker;
+mod greeting;
 mod hard_landing;
 mod hold;
 mod melee_audio;
@@ -303,6 +304,7 @@ struct Client {
     pointer: pointer::PointerHost,
     death_loot: death_loot::DeathLoot,
     hard_landings: hard_landing::HardLandings,
+    greetings: greeting::Greetings,
     model_events: model_events::ModelEvents,
     melee_audio: melee_audio::MeleeAudioBindings,
     sheath_audio: sheath::SheathAudio,
@@ -445,6 +447,7 @@ impl Client {
         profile.configure_renderer(&mut engine.renderer);
         let pointer = pointer::PointerHost::new(session.cursor_files());
         let hard_landings = hard_landing::HardLandings::new(&mut chain);
+        let greetings = greeting::Greetings::new(&mut chain);
         let model_events = model_events::ModelEvents::new(&mut chain, options.capture.is_some());
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
         let sheath_audio = sheath::SheathAudio::new(&mut chain);
@@ -486,6 +489,7 @@ impl Client {
             pointer,
             death_loot: Default::default(),
             hard_landings,
+            greetings,
             model_events,
             melee_audio,
             sheath_audio,
@@ -564,6 +568,7 @@ impl Client {
                 // This is the original object-manager cut in the same FIFO as
                 // starts and text receipts, not the later blocking scene load.
                 self.spell_fx.clear();
+                self.greetings.clear();
                 self.model_events.clear();
                 self.melee_audio.clear();
                 // PacketAudio is already cut synchronously by world_loaded;
@@ -951,6 +956,8 @@ impl Client {
                         world.queue_client_mount_flourish(guid);
                     }
                 }
+                HostAction::SelectGreeting(npc) => self.greetings.select(npc),
+                HostAction::NpcVocal(line) => self.greetings.window(line),
                 HostAction::Control(ControlEffect::CameraTurn { delta }) => {
                     self.camera.rig_mut().turn_yaw(delta)
                 }
@@ -1065,6 +1072,7 @@ impl Client {
                     self.portraits.clear();
                     self.death_loot.clear();
                     self.hard_landings.clear();
+                    self.greetings.clear();
                     self.model_events.clear();
                     self.melee_audio.clear();
                     self.packet_audio.clear();
@@ -1785,6 +1793,7 @@ impl Client {
             let prepare_started = Instant::now();
             world.begin_client_spell_frame();
             world.prepare_render(engine)?;
+            self.greetings.frame(engine, world, &self.session, &mut self.audio);
             world.present_client_blob_shadows(engine, shadows, shadow_bias, own_camera_fade);
             self.profile
                 .record("world_prepare", prepare_started.elapsed());
@@ -1888,6 +1897,7 @@ impl Client {
             self.profile.record("combat_text_frame", combat_text_started.elapsed());
             world.finish_client_spell_frame();
         } else {
+            self.greetings.clear();
             if self.cover.active {
                 self.audio.source_zone_hold();
             }

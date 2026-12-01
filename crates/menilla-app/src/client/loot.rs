@@ -1256,10 +1256,6 @@ impl<'a> LootObjects<'a> {
 }
 #[derive(Clone, Debug)]
 pub enum LootEffect {
-    Interaction {
-        guid: Option<u64>,
-        operation: &'static str,
-    },
     Error(&'static str),
     CoinSound,
     PickupSound {

@@ -5,8 +5,8 @@ use super::super::{
     control::{ApproachVerb, RANGE_STOP_FRACTION, TALK_STOP},
     host::{self, SharedState},
     selection::{self, host::Signalled, ObjectRef},
-    selection_click::{ClickBoundary, ClickPick},
-    ClientCatalogs, ClientHost, HostAction,
+    selection_click::ClickPick,
+    ClientCatalogs, ClientHost,
 };
 use super::*;
 use benilla_protocol::messages::ObjectType;
@@ -39,15 +39,6 @@ pub(crate) fn attack_fork(s: &SharedState, catalogs: &ClientCatalogs, guid: u64)
     live && !rel.get().can_interact(&a, &b) && rel.get().can_attack(&a, &b)
 }
 impl ClientHost {
-    fn interaction_boundary(&self, guid: Option<u64>, operation: &'static str) {
-        self.shared
-            .borrow_mut()
-            .actions
-            .push(HostAction::Loot(LootEffect::Interaction {
-                guid,
-                operation,
-            }));
-    }
     fn right_corpse_pick(&mut self, script: &mut UiScript, corpse: ObjectRef, may_cast: bool) {
         let (mounted, lootable, skin) = {
             let s = self.shared.borrow();
@@ -280,7 +271,7 @@ impl ClientHost {
         let (dead, lootable, mounted, skin, distance, auto, interacts, form, own_dead) = facts;
         if pick.attack_fork {
             if own_dead || mounted {
-                self.interaction_boundary(Some(object.guid), "NPC greeting after refused attack");
+                self.greet_selection(pick, object);
                 return;
             }
             self.arm_attack_approach_here(script, object);
@@ -302,12 +293,7 @@ impl ClientHost {
             return;
         }
         if !interacts {
-            self.shared
-                .borrow_mut()
-                .actions
-                .push(HostAction::ClickBoundary(ClickBoundary::NpcGreeting {
-                    guid: object.guid,
-                }));
+            self.greet_selection(pick, object);
             return;
         }
         if self.form_bars_npc_interaction(form) {

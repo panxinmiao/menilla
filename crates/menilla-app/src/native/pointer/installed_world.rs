@@ -69,6 +69,29 @@ pub(in crate::native) fn record(
     });
     assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());
 }
+pub(in crate::native) fn unit_pixel(
+    client: &mut Client,
+    engine: &Engine,
+    guid: u64,
+    position: [f32; 3],
+) -> [f32; 2] {
+    let world = client.world.as_ref().unwrap();
+    let projection = world.client_camera_projection(engine, engine.size()).unwrap();
+    let ui = client.session.world_ui.as_ref().unwrap();
+    [0.4, 0.8, 1.2, 1.5].into_iter().find_map(|height| {
+        let mut aim = position;
+        aim[2] += height;
+        let pixel = projection.screen_wow(aim)?;
+        if ui.hit_test_pixel(pixel) {
+            return None;
+        }
+        let hit = world_input::pointer::pick_at(engine, world, &ui.host, &mut client.picking, pixel)
+            .unwrap()?.unit?;
+        (hit.key == menilla_world::runtime::source_picking::PickKey::Unit(guid) && !hit.refused)
+            .then_some(pixel)
+    }).expect("WorldFrame ray must reach the specified unit's posed model")
+}
+
 pub(crate) fn verify(
     client: &mut Client,
     engine: &mut Engine,
@@ -139,20 +162,7 @@ pub(crate) fn verify(
             break;
         }
     }
-    let pixel = {
-        let world = client.world.as_ref().unwrap();
-        let projection = world
-            .client_camera_projection(engine, engine.size())
-            .unwrap();
-        let ui = client.session.world_ui.as_ref().unwrap();
-        [0.4,0.8,1.2,1.5].into_iter().find_map(|height| {
-            let mut aim=position;aim[2]+=height;
-            let pixel=projection.screen_wow(aim)?;
-            if ui.hit_test_pixel(pixel) {return None;}
-            let outcome=world_input::pointer::pick_at(engine,world,&ui.host,&mut client.picking,pixel).unwrap()?;
-            matches!(outcome.unit,Some(hit) if hit.key==menilla_world::runtime::source_picking::PickKey::Unit(GUID) && !hit.refused).then_some(pixel)
-        }).expect("real posed ray reaches the actual peer model through open stock WorldFrame")
-    };
+    let pixel = unit_pixel(client, engine, GUID, position);
     client.cursor = Some(pixel);
     record(
         client,

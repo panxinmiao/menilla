@@ -868,6 +868,8 @@ mod combat_route;
 mod lethal_swing;
 #[path = "inspect.rs"]
 mod inspect;
+#[path = "npc_greeting.rs"]
+mod npc_greeting;
 
 // Keep the prepared model and world fixed while removing one published UI layer.
 fn render_stock_pane_control(

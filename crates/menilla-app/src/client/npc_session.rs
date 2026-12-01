@@ -19,6 +19,42 @@ pub enum NpcVocal {
     Hello(u64),
     Goodbye(u64),
 }
+
+impl super::NativeSession {
+    pub(crate) fn may_hear_greeting(
+        &self,
+        world: &menilla_world::WorldView,
+        npc: menilla_world::effects::client::RenderOwner,
+        select: bool,
+    ) -> bool {
+        let state = self.shared.borrow();
+        let objects = &state.objects;
+        let fields = super::combat_fx_input::melee_fields(objects, Some(world), npc);
+        if fields.is_some_and(|fields| fields.unit_is_dead())
+            || objects
+                .active_player()
+                .and_then(|guid| objects.object(guid))
+                .is_none_or(|me| me.fields.is_dead_or_ghost())
+        {
+            return false;
+        }
+        if !select {
+            return true;
+        }
+        // 0x60c2d0: both reactions use the active mover, including a possessed unit.
+        // A fading Entity retains its descriptor but no longer has the source Guid component.
+        let live = state.relations(&self.catalogs);
+        let Some(mover) = objects.mover().and_then(|guid| live.unit(guid)) else {
+            return false;
+        };
+        let target =
+            fields.filter(|_| world.client_actor_entity_for_owner(npc.logical()) == npc.entity);
+        target.is_none_or(|fields| {
+            live.get()
+                .both_at_least_neutral(&mover, &live.unit_of(npc.guid, fields))
+        })
+    }
+}
 pub(super) enum FieldEffect {
     LostServices(u64, u32),
     Form(u8),

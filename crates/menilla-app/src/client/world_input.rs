@@ -328,10 +328,7 @@ fn dispatch_trace(
                 }
                 _ if !hit.refused => {
                     pick.attack_fork = super::loot::attack_fork(shared, &catalogs, guid);
-                    pick.unit = shared
-                        .objects
-                        .object(guid)
-                        .map(|o| selection::ObjectRef::of(guid, o))
+                    pick.seat_unit(shared, guid);
                 }
                 _ => {}
             }
