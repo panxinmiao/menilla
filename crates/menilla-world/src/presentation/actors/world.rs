@@ -83,6 +83,7 @@ impl WorldView {
                 transport_rotation: None,
                 gameobject_animation: None,
                 driver: None,
+                worn_visibility: [None; 2],
                 sheath: None,
                 pose: None,
                 conform: None,
@@ -171,6 +172,7 @@ impl WorldView {
             actor.pending_display_row.or(actor.display).unwrap_or(0),
             &self.client_actors.decoded_cache,
             self.client_actors.guild_tabards.get(&input.guid).copied(),
+            actor.worn_visibility,
         )
         .and_then(|desired| match desired {
             source::Desired::Prepare(request) => {

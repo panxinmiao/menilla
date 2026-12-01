@@ -137,6 +137,7 @@ pub(crate) struct ActorState {
     transport_rotation: Option<Quat>,
     gameobject_animation: Option<Box<gameobject_animation::GameObjectAnimation>>,
     driver: Option<crate::runtime::source_creature_animation::SourceCreatureAnimation>,
+    worn_visibility: [Option<bool>; 2],
     sheath: Option<menilla_assets::source_creature_animation::SheathInput>,
     pose: Option<crate::runtime::actor_pose::ActorPoseHandle>,
     conform: Option<crate::runtime::source_conform::TerrainConform>,

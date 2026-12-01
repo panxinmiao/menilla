@@ -718,6 +718,9 @@ impl WorldHost for Presentation<'_> {
             .collect();
         waiting.sort_by_key(|(_, object)| object.listed);
         for (guid, object) in waiting {
+            if objects.active_player() == Some(guid) {
+                sync_worn_display(world, &ui.host);
+            }
             if let Err(error) = publish(world, self.engine, guid, object, ActorChange::Refresh) {
                 self.errors.push(format!("item presentation: {error:#}"));
             } else {
@@ -841,6 +844,9 @@ impl WorldHost for Presentation<'_> {
         let mut go_actor = None;
         let attaching = matches!(&change, ActorChange::Create | ActorChange::ReactivatedEnd);
         if let Some(object) = objects.object(guid) {
+            if objects.active_player() == Some(guid) {
+                sync_worn_display(world, &ui.host);
+            }
             world.set_client_actor_tabard(guid, ui.host.tabard_for(guid, ui.script.tabard_design()));
             if let Err(error) = publish(world, self.engine, guid, object, change) {
                 self.errors.push(format!("object presentation: {error:#}"));
@@ -912,6 +918,31 @@ mod lifecycle_tests {
         );
     }
 }
+// When the same packet already redresses the body, pass it the call's latest
+// state. A standalone Options change needs its own render refresh.
+fn sync_worn_display(world: &mut WorldView, host: &ClientHost) -> Option<u64> {
+    let (guid, visibility) = host.worn_visibility()?;
+    world
+        .set_client_actor_worn_visibility(guid, visibility)
+        .then_some(guid)
+}
+
+pub(super) fn refresh_worn_display(
+    world: &mut WorldView,
+    engine: &mut Engine,
+    host: &ClientHost,
+    portraits: &mut super::portraits::Portraits,
+) -> Result<()> {
+    if let Some(guid) = sync_worn_display(world, host) {
+        let objects = host.objects();
+        if let Some(object) = objects.object(guid) {
+            publish(world, engine, guid, object, ActorChange::Refresh)?;
+            portraits.body_ready(guid, object, world);
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn publish(
     world: &mut WorldView,
     engine: &mut Engine,

@@ -123,6 +123,7 @@ pub(super) struct SharedState {
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
     pub sheaths: super::sheath::Sheaths,
+    pub(super) worn: super::worn_display::WornPieces,
     pub selection_reports: super::selection_host::Reports,
     pub tab_history: super::selection::TabHistory,
     pub last_enemy: super::selection::LastEnemy,
@@ -448,6 +449,18 @@ impl CallHost for ClientHost {
             return super::reputation_host::apply_call(&self.shared, *call);
         }
         if let ScriptCall::Console(line) = &call {
+            let (word, _) = benilla_ui::script::console_word(line);
+            let toggle = if word.eq_ignore_ascii_case("togglehelm") {
+                Some(menilla_session::ClientCommand::ToggleHelm)
+            } else if word.eq_ignore_ascii_case("togglecloak") {
+                Some(menilla_session::ClientCommand::ToggleCloak)
+            } else {
+                None
+            };
+            if let Some(toggle) = toggle {
+                let _ = self.shared.borrow().commands.send(toggle);
+                return Some(Box::new(|_| {}));
+            }
             if self.shared.borrow_mut().world_options.console(line) {
                 return Some(Box::new(|_| {}));
             }
@@ -633,6 +646,10 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         use menilla_session::ClientCommand;
+        if let ScriptCall::WornDisplay(set) = &call {
+            self.shared.borrow_mut().set_worn_display(*set);
+            return Some(Box::new(|_| {}));
+        }
         let command = match &call {
             ScriptCall::Pvp(benilla_ui::script::PvpCall::Toggle) => Some(ClientCommand::TogglePvp),
             ScriptCall::RequestTimePlayed => Some(ClientCommand::PlayedTime),

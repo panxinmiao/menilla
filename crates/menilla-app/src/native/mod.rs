@@ -1310,6 +1310,7 @@ impl Client {
         }
         if let Some(world) = &mut self.world {
             if let Some(ui) = &self.session.world_ui {
+                objects::refresh_worn_display(world, engine, &ui.host, &mut self.portraits)?;
                 let design = ui.script.tabard_design();
                 let current = (world.client_actor_scene_handle(), ui.host.guild_emblem_revision(), design);
                 if self.tabard_visuals != Some(current) {

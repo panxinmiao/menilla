@@ -100,6 +100,9 @@ impl CastingInventory {
     pub(crate) fn held(&self, entry: u32) -> Option<&ItemInfo> {
         self.templates.get(entry)
     }
+    pub(super) fn template_known(&self, entry: u32) -> bool {
+        self.templates.knows(entry)
+    }
     pub(crate) fn is_pending(&self, entry: u32) -> bool {
         self.templates.knows(entry) && !self.templates.answered(entry)
     }

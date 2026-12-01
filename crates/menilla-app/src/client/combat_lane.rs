@@ -43,6 +43,9 @@ impl NativeSession {
         let time = s.game_time.on_message(event, tick).is_some();
         let aura = s.auras.event(event, now);
         let item = s.casting_items.event(event);
+        if let SessionEvent::ItemTemplate { entry, info: Some(_) } = event {
+            s.worn.item_landed(*entry);
+        }
         let level_up = if let SessionEvent::LevelUp(info) = event {
             // SMSG_LEVELUP_INFO (0x5e38c0) owes a packet-place notice for the held player.
             if s.objects.active_player().is_some() {

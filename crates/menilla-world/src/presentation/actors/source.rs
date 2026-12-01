@@ -123,6 +123,7 @@ pub(super) fn desired(
     display: u32,
     cache: &BTreeMap<String, Arc<PreparedModel>>,
     tabard: Option<(benilla_formats::GuildEmblem, bool)>,
+    worn_visibility: [Option<bool>; 2],
 ) -> Result<Desired> {
     let mut request = None;
     let (path, skins) = match input.kind {
@@ -192,8 +193,10 @@ pub(super) fn desired(
                                 Ok(equipment) => equipment,
                                 Err(missing) => return Ok(Desired::Pending(missing)),
                             };
-                            look.show_helmet = !input.fields.player_hides_helm();
-                            look.show_cloak = !input.fields.player_hides_cloak();
+                            look.show_helmet =
+                                worn_visibility[0].unwrap_or(!input.fields.player_hides_helm());
+                            look.show_cloak =
+                                worn_visibility[1].unwrap_or(!input.fields.player_hides_cloak());
                             look.enchants = std::array::from_fn(|hand| {
                                 std::array::from_fn(|slot| {
                                     input

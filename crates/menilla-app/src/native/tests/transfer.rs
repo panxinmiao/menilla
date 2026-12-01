@@ -884,6 +884,8 @@ fn render_stock_pane_control(
     assert!(result.attempted && frame::submitted_since(engine, previous_attempt));
 }
 
+#[path = "worn_display.rs"]
+mod worn_display;
 #[path = "tabard.rs"]
 mod tabard;
 #[path = "stable.rs"]

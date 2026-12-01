@@ -164,6 +164,7 @@ use std::{
 
 pub use attack::{AttackDebt, CastOperation};
 mod sheath;
+mod worn_display;
 pub use catalogs::ClientCatalogs;
 pub use group::{GroupDebt, GroupEffect, GroupFieldNotice};
 use host::SharedState;
@@ -510,6 +511,7 @@ impl NativeSession {
             selection: Default::default(),
             attack: Default::default(),
             sheaths: Default::default(),
+            worn: Default::default(),
             selection_reports: Default::default(),
             tab_history: Default::default(),
             last_enemy: Default::default(),
@@ -1226,6 +1228,7 @@ impl NativeSession {
                 commands,
                 attack,
                 sheaths,
+                worn,
                 selection,
                 click,
                 ..
@@ -1244,6 +1247,7 @@ impl NativeSession {
             selection.lit = None;
             attack.clear_units();
             sheaths.clear();
+            *worn = Default::default();
             click.disarm();
             if let Some(deck) = carried {
                 objects
@@ -1356,6 +1360,7 @@ impl NativeSession {
             shared.selection.clear_with_no_world();
             shared.attack.reset();
             shared.sheaths.clear();
+            shared.worn = Default::default();
             shared.click.disarm();
             shared.hover_guid = None;
             if shared.interaction_guid != shared.banker
@@ -2603,12 +2608,18 @@ impl NativeSession {
                     shared.gameobject_animations.notice(notice);
                     let SharedState {
                         objects,
+                        worn,
                         selection,
                         attack,
                         sheaths,
                         group,
                         ..
                     } = &mut *shared;
+                    worn.notice(notice, objects.self_guid(), || {
+                        self.names_watch
+                            .display_rebuild_owner(notice, objects, Some(&self.catalogs.creatures))
+                            .is_some()
+                    });
                     attack.notice(notice);
                     sheaths.notice(notice);
                     match *notice {
@@ -2894,6 +2905,7 @@ impl NativeSession {
                     {
                         let mut shared = self.shared.borrow_mut();
                         shared.chat_channels.live = true;
+                        shared.worn = Default::default();
                         shared.names.clear_world_session();
                         shared.name_guilds = Default::default();
                         shared.guild = Default::default();

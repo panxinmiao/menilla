@@ -213,6 +213,7 @@ impl ActorState {
             display: Some(source::display(input)),
             display_seeded: false,
             records: None,
+            worn_visibility: [None; 2],
             pending_display: false,
             pending_display_row: None,
             pending_attach: false,
@@ -240,6 +241,19 @@ impl ActorState {
     }
 }
 impl WorldView {
+    /// A ShowHelm/ShowCloak call re-dresses the active player's native model
+    /// before the server changes the public PLAYER_FLAGS bits.
+    pub fn set_client_actor_worn_visibility(
+        &mut self,
+        guid: u64,
+        visibility: [Option<bool>; 2],
+    ) -> bool {
+        let Some(actor) = self.client_actors.actors.get_mut(&guid) else {
+            return false;
+        };
+        std::mem::replace(&mut actor.worn_visibility, visibility) != visibility
+    }
+
     pub fn client_actor_scene_handle(&self) -> myth::assets::SceneHandle {
         self.scene_handle
     }
