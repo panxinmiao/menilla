@@ -169,9 +169,6 @@ pub enum ClickBoundary {
     PickerUnavailable,
     DeferredLimit,
     CameraTravelUnbound,
-    PayloadSelect {
-        guid: Option<u64>,
-    },
     SpellCursor {
         guid: Option<u64>,
         world_point: Option<[f32; 3]>,
@@ -370,21 +367,6 @@ impl ClientHost {
         // Item and money drops run before the ordinary select, even when the
         // trade leaves the payload held. Cast listeners can change targeting.
         let targeting = self.shared.borrow().spell_state.targeting.active();
-        if !plate
-            && pick.unit.is_some()
-            && script.cursor_payload().is_some_and(|p| {
-                !matches!(
-                    p,
-                    benilla_ui::script::CursorPayload::Item(_)
-                        | benilla_ui::script::CursorPayload::Money(_)
-                )
-            })
-        {
-            self.click_boundary(ClickBoundary::PayloadSelect {
-                guid: pick.unit.map(|unit| unit.guid),
-            });
-            return;
-        }
         if targeting && !plate {
             let go_nearer = pick.object.is_some()
                 && (pick.unit.is_none() && pick.corpse.is_none()

@@ -93,6 +93,31 @@ fn named(guid: u64, name: &str) -> SessionEvent {
 }
 
 #[test]
+#[ignore = "requires installed MPQs; stock action bar and MemoryNet selection"]
+fn installed_click_with_a_held_action_bar_spell_selects_the_unit_and_keeps_the_spell() {
+    use super::casting_integration_tests::{setup, world_click, ENEMY};
+    use benilla_ui::script::WorldPick;
+
+    let (mut session, h, _) = setup();
+    lua::<()>(
+        &mut session,
+        "ClearTarget(); PickupAction(1); assert(CursorHasSpell() == 1)",
+    );
+    let script = &mut session.world_ui.as_mut().unwrap().script;
+    script.set_world_pick(WorldPick::Object);
+    assert!(!script.world_press_consumed());
+    let mut pick = super::selection_click::ClickPick::default();
+    pick.seat_unit(&session.shared.borrow(), ENEMY);
+    h.commands.try_iter().for_each(drop);
+    world_click(&mut session, pick);
+    assert_eq!(selections(&h), [ENEMY]);
+    assert!(lua::<bool>(
+        &mut session,
+        "return UnitExists('target') == 1 and CursorHasSpell() == 1"
+    ));
+}
+
+#[test]
 #[ignore = "requires installed MYTH_WOW_DATA; stock FrameXML and MemoryNet, no GPU"]
 fn installed_native_unit_tooltip_rebuilds_at_its_packet() {
     use super::casting_integration_tests::{send, setup, world_click};
