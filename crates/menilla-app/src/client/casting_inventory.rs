@@ -68,6 +68,7 @@ pub(crate) enum InventoryWait {
     AutoEquip,
     Ammo,
     Tooltip,
+    TryOn,
     Trainer,
     TradeSkill,
     TradeSkillBuild,

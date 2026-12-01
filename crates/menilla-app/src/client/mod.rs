@@ -34,6 +34,7 @@ pub(crate) mod combat_text_input;
 mod combat_watch;
 pub mod cvars;
 mod death;
+mod dressup;
 pub(crate) mod death_loot;
 mod far_sight;
 mod game_time;
@@ -512,6 +513,7 @@ impl NativeSession {
             attack: Default::default(),
             sheaths: Default::default(),
             worn: Default::default(),
+            dressup: None,
             selection_reports: Default::default(),
             tab_history: Default::default(),
             last_enemy: Default::default(),
@@ -3262,6 +3264,7 @@ impl NativeSession {
             self.shared.borrow_mut().sync_cvars(&mut ui.script);
             ui.script
                 .host_out(|script| ui.host.sign_quest_log_until(script, None));
+            ui.host.dressup_frame(&ui.script);
             ui.host.inventory_copy_suffix(&ui.script);
             ui.host.fold_quest_log_vm(&ui.script);
             ui.script

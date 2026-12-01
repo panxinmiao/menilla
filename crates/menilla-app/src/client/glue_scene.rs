@@ -1128,7 +1128,7 @@ fn select_request(c: &Character) -> ClientAppearanceRequest {
     request.equipment[17] = VirtualItem::default();
     request
 }
-fn equip_slot(inv: u8) -> Option<usize> {
+pub(super) fn equip_slot(inv: u8) -> Option<usize> {
     Some(match inv {
         1 => 0,
         2 => 1,

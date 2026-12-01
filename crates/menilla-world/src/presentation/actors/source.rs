@@ -151,22 +151,7 @@ pub(super) fn desired(
                     .get(..10)
                     .is_some_and(|p| p.eq_ignore_ascii_case("character\\"));
                 let mut look = if let Some(npc) = &model.npc_appearance {
-                    let mut look = ClientAppearanceRequest {
-                        race: npc.race,
-                        sex: npc.sex,
-                        skin: npc.skin,
-                        face: npc.face,
-                        hair_style: npc.hair_style,
-                        hair_color: npc.hair_color,
-                        facial_hair: npc.facial_hair,
-                        baked_body: npc.bake_name.clone(),
-                        ..Default::default()
-                    };
-                    for (source, target) in [0, 2, 3, 4, 5, 6, 7, 8, 9, 18].into_iter().enumerate()
-                    {
-                        look.equipment[target] = VirtualItem::display(npc.equipment[source]);
-                    }
-                    Some(look)
+                    Some(ClientAppearanceRequest::from(npc))
                 } else if character && input.kind == EntityKind::Player {
                     Some(player_look(input.fields)?)
                 } else if character && input.kind == EntityKind::Corpse {

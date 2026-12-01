@@ -247,7 +247,10 @@ impl Inventory {
                     self.pending_equips.take(index);
                 }
             }
-            InventoryWait::AutoEquip | InventoryWait::Ammo | InventoryWait::Tooltip => {}
+            InventoryWait::AutoEquip
+            | InventoryWait::Ammo
+            | InventoryWait::Tooltip
+            | InventoryWait::TryOn => {}
             _ => return false,
         }
         true

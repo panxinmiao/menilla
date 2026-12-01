@@ -123,6 +123,7 @@ pub(super) struct SharedState {
     pub selection: super::selection::Selection,
     pub attack: super::attack::AttackState,
     pub sheaths: super::sheath::Sheaths,
+    pub(super) dressup: Option<super::dressup::DressUpRoom>,
     pub(super) worn: super::worn_display::WornPieces,
     pub selection_reports: super::selection_host::Reports,
     pub tab_history: super::selection::TabHistory,
@@ -326,6 +327,10 @@ impl CallHost for ClientHost {
             return Some(Box::new(|_| {}));
         }
         if self.ui_reload_call(&call) {
+            return Some(Box::new(|_| {}));
+        }
+        if let ScriptCall::DressUp(intent) = &call {
+            self.dressup_call(script, *intent);
             return Some(Box::new(|_| {}));
         }
         if let ScriptCall::Death(action) = &call {

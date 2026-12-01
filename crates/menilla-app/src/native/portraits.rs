@@ -16,6 +16,8 @@ use myth::{
     prelude::{Engine, NodeHandle},
 };
 use std::collections::{HashMap, VecDeque};
+#[path = "portraits/dressup.rs"]
+mod dressup;
 #[path = "portraits/producer.rs"]
 mod producer;
 #[path = "portraits/stable_model.rs"]
@@ -200,6 +202,7 @@ pub(super) struct Portraits {
     inspect: Option<UnitPanePreview>,
     tabard: Option<UnitPanePreview>,
     stable_model: stable_model::StableModel,
+    dressup: dressup::DressUp,
     booths: Vec<Booth>,
     guid: GuidBakes,
     displays: HashMap<u32, Face>,
@@ -215,6 +218,7 @@ impl Default for Portraits {
             inspect: None,
             tabard: None,
             stable_model: Default::default(),
+            dressup: Default::default(),
             booths: (0..SLOTS.len()).map(|_| Booth::default()).collect(),
             guid: GuidBakes::default(),
             displays: HashMap::new(),
@@ -310,6 +314,7 @@ impl Portraits {
         self.tabard = None;
         self.inspect = None;
         self.stable_model = Default::default();
+        self.dressup = Default::default();
         for b in &mut self.booths {
             b.binding = None;
         }
@@ -385,7 +390,7 @@ impl Portraits {
     pub fn sync(
         &mut self,
         engine: &Engine,
-        world: &WorldView,
+        world: &mut WorldView,
         session: &mut NativeSession,
         context: PreviewContext,
         delta: f32,
@@ -406,6 +411,7 @@ impl Portraits {
             Self::sync_guid_pane(stored, engine, world, session, context, delta, kind, pane)?;
         }
         self.stable_model.sync(engine, session, context, delta)?;
+        self.dressup.sync(engine, world, session, &panes, context, delta)?;
         // Added VisualAttached / late Equipment settlement is observed only
         // after the real visuals phase has published the current body.
         {

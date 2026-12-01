@@ -205,6 +205,7 @@ impl NativeSession {
         {
             let mut shared = self.shared.borrow_mut();
             shared.casting_items.free_store_callbacks();
+            shared.dressup = None;
             shared.names.free_store_callbacks();
             shared.gameobjects.free_store_callbacks();
             shared.quest_log.free_store_callbacks();

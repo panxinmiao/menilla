@@ -48,6 +48,57 @@ impl<H: UiHost> StockUi<H> {
     ) {
         self.paint.set_view(pane.texture(), view);
     }
+    pub fn character_pane_size(&self, handle: benilla_ui::widget::FrameHandle) -> Option<[u32; 2]> {
+        if let Some(size) = self.character_pane_sizes.get(&handle) {
+            return Some(*size);
+        }
+        // A newly opened pane has no previous paint. Its layout was resolved in the
+        // interaction step, so it can publish its model in this frame's artwork pass.
+        let rect = self.script.extract().into_iter().find_map(|quad| {
+            matches!(quad.content, benilla_ui::script::QuadContent::ModelPane {
+                handle: h, character: true, ..
+            } if h == handle).then_some(quad.rect).flatten()
+        })?;
+        let seam = self.size.1 as f32 / 768.;
+        Self::pane_target_size(rect.width() * seam * self.source_screen().stretch, rect.height() * seam)
+    }
+    pub(super) fn pane_target_size(width: f32, height: f32) -> Option<[u32; 2]> {
+        if width <= 0. || height <= 0. {
+            return None;
+        }
+        let scale = (4096. / width.max(height)).min(1.);
+        Some([width, height].map(|n| (n * scale).round().max(1.) as u32))
+    }
+    pub fn dressup_texture(&self, handle: benilla_ui::widget::FrameHandle) -> Option<usize> {
+        let slot = self.dressup_panes.iter().position(|&h| h == Some(handle))?;
+        Some(menilla_assets::ui::DRESSUP_TEXTURE_BASE + slot)
+    }
+    pub fn set_dressup_preview(
+        &mut self,
+        handle: benilla_ui::widget::FrameHandle,
+        view: Option<RetainedTextureView>,
+    ) {
+        let slot = self.dressup_panes.iter().position(|&h| h == Some(handle));
+        let slot = match (slot, view.is_some()) {
+            (Some(slot), true) => slot,
+            (Some(slot), false) => {
+                self.dressup_panes[slot] = None;
+                slot
+            }
+            (None, false) => return,
+            (None, true) => {
+                let slot = self.dressup_panes.iter().position(Option::is_none)
+                    .unwrap_or(self.dressup_panes.len());
+                if slot == self.dressup_panes.len() {
+                    self.dressup_panes.push(Some(handle));
+                } else {
+                    self.dressup_panes[slot] = Some(handle);
+                }
+                slot
+            }
+        };
+        self.paint.set_view(menilla_assets::ui::DRESSUP_TEXTURE_BASE + slot, view);
+    }
     pub fn wire<'a>(
         &'a mut self,
         graph: &mut RenderGraph<'a>,

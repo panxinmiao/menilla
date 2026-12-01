@@ -61,6 +61,25 @@ impl Default for ClientAppearanceRequest {
         }
     }
 }
+impl From<&benilla_formats::NpcAppearance> for ClientAppearanceRequest {
+    fn from(npc: &benilla_formats::NpcAppearance) -> Self {
+        let mut look = Self {
+            race: npc.race,
+            sex: npc.sex,
+            skin: npc.skin,
+            face: npc.face,
+            hair_style: npc.hair_style,
+            hair_color: npc.hair_color,
+            facial_hair: npc.facial_hair,
+            baked_body: npc.bake_name.clone(),
+            ..Default::default()
+        };
+        for (source, target) in [0, 2, 3, 4, 5, 6, 7, 8, 9, 18].into_iter().enumerate() {
+            look.equipment[target] = VirtualItem::display(npc.equipment[source]);
+        }
+        look
+    }
+}
 /// Complete appearance identity for the existing publication/worker caches.
 pub fn key(path: &str, request: &ClientAppearanceRequest) -> String {
     let mut identity = request.clone();

@@ -19,6 +19,8 @@ pub const MINIMAP_COMPOSITE_TEXTURE: usize = usize::MAX - 3;
 pub const FONT_ATLAS_TEXTURE: usize = usize::MAX - 4;
 pub const GLUE_SCENE_TEXTURE: usize = usize::MAX - 5;
 pub const INSPECT_PREVIEW_TEXTURE: usize = usize::MAX - 6;
+/// One retained target per visible dressing-room widget. Slots are reused when panes close.
+pub const DRESSUP_TEXTURE_BASE: usize = usize::MAX / 2;
 
 #[derive(Clone, Copy)]
 pub enum ServicePreview {

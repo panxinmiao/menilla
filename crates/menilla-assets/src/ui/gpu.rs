@@ -692,6 +692,7 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
             let sampler = if matches!(id, super::CHARACTER_PREVIEW_TEXTURE | super::INSPECT_PREVIEW_TEXTURE
                 | super::PLAYER_PORTRAIT_TEXTURE | super::TARGET_PORTRAIT_TEXTURE)
                 || ServicePreview::from_texture(id).is_some()
+                || (super::DRESSUP_TEXTURE_BASE..super::source_models::TEXTURE_BASE).contains(&id)
             {
                 &gpu.sampler
             } else {
@@ -1259,12 +1260,17 @@ impl<'a> PassNode<'a> for WowUiNode<'a> {
                     };
                     group
                 } else {
+                    // A retained widget may close between extracting its quad and publishing
+                    // paint. Its released slot has no backing entry in the file texture atlas.
+                    let Some(texture) = gpu.textures.get(d.texture) else {
+                        continue;
+                    };
                     if d.circle_rect.is_some() {
                         gpu.map_groups
                             .get(&d.texture)
-                            .unwrap_or(&gpu.textures[d.texture].group)
+                            .unwrap_or(&texture.group)
                     } else {
-                        &gpu.textures[d.texture].group
+                        &texture.group
                     }
                 };
                 p.set_bind_group(0, group, &[]);

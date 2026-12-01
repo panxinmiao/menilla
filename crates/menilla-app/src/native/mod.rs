@@ -1952,7 +1952,7 @@ impl Client {
             dispatch.receive(self, engine)?;
         }
         let portraits_started = Instant::now();
-        if let Some(world) = &self.world {
+        if let Some(world) = &mut self.world {
             let context = menilla_world::presentation::preview::PreviewContext {
                 world_live: true,
                 zone_glow: world.zone_glow(),

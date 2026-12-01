@@ -48,6 +48,7 @@ impl<H: UiHost> StockUi<H> {
             self.minimap_draws.clear();
             self.pointer_regions.clear();
             self.character_rect = None;
+            self.character_pane_sizes.clear();
         }
         self.portrait_requests.clear();
         if !self.visible {
@@ -183,6 +184,13 @@ impl<H: UiHost> StockUi<H> {
         ];
         let stretched = |r: [f32; 4]| [r[0] * stretch, r[1], r[2] * stretch, r[3]];
         let r = stretched(source_r);
+        if pass == DrawPass::Paint {
+            if let QuadContent::ModelPane { character: true, handle, .. } = &q.content {
+                if let Some(size) = Self::pane_target_size(r[2] - r[0], r[3] - r[1]) {
+                    self.character_pane_sizes.insert(*handle, size);
+                }
+            }
+        }
         let source_clip = q
             .clip
             .map(|c| {
@@ -497,6 +505,14 @@ impl<H: UiHost> StockUi<H> {
                             clip[2].min(r[2]),
                             clip[3].min(r[3]),
                         ],
+                    );
+                }
+            }
+            QuadContent::ModelPane { handle, model: None, .. } => {
+                if let Some(texture) = self.dressup_texture(handle) {
+                    self.quad(
+                        r, FULL_UV, [[1., 1., 1., q.alpha]; 4], texture,
+                        BlendMode::Blend, false, false, clip,
                     );
                 }
             }

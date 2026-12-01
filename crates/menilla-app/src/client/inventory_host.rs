@@ -727,6 +727,12 @@ impl ClientHost {
                     script.signal_point(self);
                 }
             }
+            W::TryOn => {
+                if answer.known {
+                    self.dressup_answer(script, answer.entry);
+                }
+                return true;
+            }
             W::Trainer => self.trainer_pass(Some(script)),
             W::AuctionPage(_) | W::AuctionMessage | W::AuctionSell => {
                 self.auction_item_landed(script, answer);
