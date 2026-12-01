@@ -289,14 +289,14 @@ pub(super) fn verify(
     let (glide_a, glide_b) = loop {
         step(client, engine, elapsed);
         let next = observe(client, engine, &catalog);
-        // A boundary may split the first adjacent pair. Also leave room for
-        // the subsequent minimum-speed calendar frame without crossing again.
+        // The published phase can trail the retained fraction by one 0.2-minute
+        // frame. Leave room for that frame and the subsequent slow clock ticks.
         if glide_a.time.minute == next.time.minute
-            && next.time.minute_f - (next.time.minute as f32) < 0.9
+            && next.time.minute_f - (next.time.minute as f32) < 0.7
         {
             break (glide_a, next);
         }
-        assert!(glide_extra_frames < 2,
+        assert!(glide_extra_frames < 4,
             "ordinary frames must expose a fractional pair within one integer minute");
         glide_extra_frames += 1;
         glide_a = next;
@@ -374,15 +374,16 @@ pub(super) fn verify(
         "the source calendar test does not invent a visible second moon"
     );
 
+    let server_minute = calendar.time.minute + 1;
     harness
         .events
         .send(SessionEvent::GameTimeUpdate {
-            time: time(10, 1, 18),
+            time: time((server_minute / 60) as i32, (server_minute % 60) as i32, 18),
         })
         .unwrap();
     step(client, engine, elapsed);
     let synced = observe(client, engine, &catalog);
-    assert_eq!(synced.time.minute, 601);
+    assert_eq!(synced.time.minute, server_minute);
 
     let previous_ffx_frames = client.world.as_ref().unwrap().audit(engine)["environment"]
         ["ffx_frames"]
