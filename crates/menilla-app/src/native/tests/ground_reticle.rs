@@ -114,9 +114,87 @@ fn installed_native_ground_spell_reticle_uses_live_pointer_and_cancels() {
         !harness.commands.try_iter().any(|cmd| matches!(
             cmd,
             menilla_session::ClientCommand::CastSpell { .. }
-                    | menilla_session::ClientCommand::CastSpellAtSource { .. }
-                    | menilla_session::ClientCommand::CastSpellAtDest { .. }
+                | menilla_session::ClientCommand::CastSpellAtSource { .. }
+                | menilla_session::ClientCommand::CastSpellAtDest { .. }
         )),
         "hover must never send a cast",
+    );
+
+    // The pet's own version of Flamestrike takes the same terrain ray through
+    // WorldFrame and sends a destination in server coordinates with its GUID.
+    use benilla_protocol::messages::{UseItemTarget, PET_ACT_DISABLED};
+    use menilla_session::ClientCommand;
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+    const PET_FLAMESTRIKE: u32 = 11829;
+    let pet = crate::client::tests::send_active_pet(
+        &client.session,
+        &harness,
+        [-8949.95, -136., 83.53],
+        &[(u32::from(PET_ACT_DISABLED) << 24) | PET_FLAMESTRIKE],
+    );
+    step(&mut client, &mut engine, &mut elapsed);
+    let ui = client.session.world_ui.as_mut().unwrap();
+    ui.script
+        .hosted(&mut ui.host, |s| {
+            s.run("CastPetAction(1); assert(SpellIsTargeting())")
+        })
+        .unwrap();
+    step(&mut client, &mut engine, &mut elapsed);
+    let reticle = client
+        .pointer
+        .facts
+        .reticle
+        .expect("pet spell shows its ground target");
+    assert!(
+        reticle.acceptable,
+        "the pet is within range of the highlighted terrain"
+    );
+    let projection = client
+        .world
+        .as_ref()
+        .unwrap()
+        .client_camera_projection(&engine, engine.size())
+        .unwrap();
+    let expected = menilla_assets::myth_to_wow(reticle.point + projection.origin);
+    crate::native::pointer::installed_world::record(
+        &mut client,
+        &engine,
+        pixel,
+        WindowEvent::CursorMoved {
+            device_id: DeviceId::dummy(),
+            position: winit::dpi::PhysicalPosition::new(f64::from(pixel[0]), f64::from(pixel[1])),
+        },
+    );
+    for state in [ElementState::Pressed, ElementState::Released] {
+        crate::native::pointer::installed_world::record(
+            &mut client,
+            &engine,
+            pixel,
+            WindowEvent::MouseInput {
+                device_id: DeviceId::dummy(),
+                state,
+                button: MouseButton::Left,
+            },
+        );
+    }
+    let casts: Vec<_> = harness
+        .commands
+        .try_iter()
+        .filter(|command| {
+            matches!(
+                command,
+                ClientCommand::PetCastSpell { .. }
+                    | ClientCommand::PetAction { .. }
+                    | ClientCommand::CastSpell { .. }
+                    | ClientCommand::CastSpellAtDest { .. }
+                    | ClientCommand::CastSpellAtSource { .. }
+            )
+        })
+        .collect();
+    assert!(
+        matches!(casts.as_slice(), [ClientCommand::PetCastSpell {
+        caster_guid, spell_id: PET_FLAMESTRIKE, target: UseItemTarget::Dest(hit)
+    }] if *caster_guid == pet && hit.iter().zip(expected).all(|(a,b)| (a-b).abs() < 0.01)),
+        "pet cast at the displayed ground point {expected:?}: {casts:?}"
     );
 }

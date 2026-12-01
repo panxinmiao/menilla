@@ -504,9 +504,10 @@ impl WorldHost for Presentation<'_> {
         if objects.mover() != Some(guid) {
             return None;
         }
-        self.motion
-            .as_ref()?
-            .caster_outdoors(guid, objects.object(guid)?)
+        self.unit_outdoors(guid, objects.object(guid)?)
+    }
+    fn unit_outdoors(&self, guid: u64, record: &ObjectRecord) -> Option<bool> {
+        self.motion.as_ref()?.caster_outdoors(guid, record)
     }
     fn resolve_carried_worldport(
         &self,

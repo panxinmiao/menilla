@@ -102,9 +102,12 @@ impl ClientHost {
             let shared = self.shared.borrow();
             Some(
                 ActualFacts::from_state(&shared)
-                    .with_cast_context(&self.catalogs, true, |ctx| {
-                        shared.spell_state.can_target_cursor(q.0, ctx)
-                    })
+                    .with_caster_context(
+                        &self.catalogs,
+                        true,
+                        shared.spell_state.targeting.caster(),
+                        |ctx| shared.spell_state.can_target_cursor(q.0, ctx),
+                    )
                     .unwrap_or(false),
             )
         }) {

@@ -12,7 +12,7 @@ use super::{
     host::SharedState,
     names::{creature_type::CreatureTypeSources, NameCache},
     query_cache::Ask,
-    relations::LiveRelations,
+    relations::{LiveRelations, RelUnit, Relations},
     reputations::Reputations,
     spells::{self, ladder::CastContext, targeting::UnitBindFacts, SpellLevel, SpellState},
     world::motion::control::SelfController,
@@ -44,6 +44,8 @@ pub(crate) struct ActualFacts<'a> {
     pub cvars: &'a Cvars,
     pub game_time: &'a GameTime,
     pub outdoors: Option<bool>,
+    pub bar_unit_outdoors: Option<(u64, bool)>,
+    pub pet: &'a super::pet_host::PetBar,
     pub selected: Option<u64>,
     pub engaged: bool,
     /// The real loot owner supplies a nonzero open-object guid when installed.
@@ -65,6 +67,8 @@ impl<'a> ActualFacts<'a> {
             cvars: &state.cvars,
             game_time: &state.game_time,
             outdoors: state.caster_outdoors,
+            bar_unit_outdoors: state.bar_unit_outdoors,
+            pet: &state.pet,
             selected: state.selection.guid,
             engaged: state
                 .objects
@@ -158,8 +162,16 @@ impl<'a> ActualFacts<'a> {
         caster
     }
     pub(crate) fn level(&self, catalogs: &ClientCatalogs, d: &SpellDisplay) -> u32 {
+        self.level_for(self.player().map(|(_, r)| &r.fields), catalogs, d)
+    }
+    fn level_for(
+        &self,
+        fields: Option<&ObjectFields>,
+        catalogs: &ClientCatalogs,
+        d: &SpellDisplay,
+    ) -> u32 {
         spells::level::player_spell_level(
-            self.player().map(|(_, r)| &r.fields),
+            fields,
             catalogs.skill_lines.as_ref(),
             catalogs.spells.as_ref().map(|s| &s.catalog),
             d,
@@ -168,22 +180,16 @@ impl<'a> ActualFacts<'a> {
     }
     fn group_relation(
         &self,
-        rel: &LiveRelations<'_>,
-        caster: u64,
-        target: u64,
+        predicates: &Relations<'_>,
+        pair: Option<(RelUnit, RelUnit)>,
         raid: bool,
     ) -> bool {
-        if caster == target {
-            return true;
-        }
-        let (Some(me), Some(a), Some(b)) = (rel.me_guid(), rel.unit(caster), rel.unit(target))
-        else {
+        let (Some(me), Some((a, b))) = (predicates.me, pair) else {
             return false;
         };
         if !a.player_controlled() || !b.player_controlled() {
             return false;
         }
-        let predicates = rel.get();
         let (Some(a), Some(b)) = (predicates.controller(&a), predicates.controller(&b)) else {
             return false;
         };
@@ -197,15 +203,28 @@ impl<'a> ActualFacts<'a> {
         catalogs: &'b ClientCatalogs,
         guid: u64,
     ) -> UnitBindFacts<'b> {
+        self.unit_facts_for(catalogs, self.objects.active_player(), guid)
+    }
+
+    pub(crate) fn unit_facts_for<'b>(
+        &'b self,
+        catalogs: &'b ClientCatalogs,
+        caster: Option<u64>,
+        guid: u64,
+    ) -> UnitBindFacts<'b> {
         let fields = self
             .objects
             .object(guid)
             .filter(|r| r.is_unit())
             .map(|r| &r.fields);
-        let me = self.player().map(|(g, _)| g);
-        let is_caster = me == Some(guid);
+        let is_caster = caster == Some(guid);
         let rel = self.relations(catalogs);
-        let pair = me.and_then(|me| Some((rel.unit(me)?, rel.unit(guid)?)));
+        let pair = caster.and_then(|g| Some((rel.unit(g)?, rel.unit(guid)?)));
+        // Benilla's TargetRelations uses this cast's caster for GroupInputs.self_guid.
+        let predicates = Relations {
+            me: caster,
+            ..rel.get()
+        };
         let types = CreatureTypeSources {
             names: Some(self.names),
             forms: catalogs.spells.as_ref().map(|s| &s.forms),
@@ -215,10 +234,10 @@ impl<'a> ActualFacts<'a> {
             fields,
             creature_type: fields.map_or(0, |f| types.of(f)),
             is_caster,
-            in_party: me.is_some_and(|me| self.group_relation(&rel, me, guid, false)),
-            in_group: me.is_some_and(|me| self.group_relation(&rel, me, guid, true)),
-            assistable: is_caster || pair.is_some_and(|(a, b)| rel.get().can_assist(&a, &b)),
-            attackable: !is_caster && pair.is_some_and(|(a, b)| rel.get().can_attack(&a, &b)),
+            in_party: is_caster || self.group_relation(&predicates, pair, false),
+            in_group: is_caster || self.group_relation(&predicates, pair, true),
+            assistable: is_caster || pair.is_some_and(|(a, b)| predicates.can_assist(&a, &b)),
+            attackable: !is_caster && pair.is_some_and(|(a, b)| predicates.can_attack(&a, &b)),
         }
     }
     /// Source ReportCastFailure's precise early-return gates. Its cache lookup
@@ -278,10 +297,27 @@ impl<'a> ActualFacts<'a> {
         permitted: bool,
         run: impl FnOnce(&CastContext<'_>) -> R,
     ) -> Option<R> {
-        let (guid, record) = self.player()?;
-        let player = &record.fields;
-        let controller = self.controller.borrow();
-        let level = |d: &SpellDisplay| self.level(catalogs, d);
+        self.with_caster_context(catalogs, permitted, None, run)
+    }
+
+    /// Re-read the record caster's descriptors and spatial facts on each continuation.
+    pub(crate) fn with_caster_context<R>(
+        &self,
+        catalogs: &ClientCatalogs,
+        permitted: bool,
+        unit: Option<u64>,
+        run: impl FnOnce(&CastContext<'_>) -> R,
+    ) -> Option<R> {
+        let (me, player_record) = self.player()?;
+        let guid = unit.unwrap_or(me);
+        let record = self
+            .objects
+            .object(guid)
+            .filter(|record| record.is_unit())?;
+        let caster = &record.fields;
+        let player = &player_record.fields;
+        let active = unit.is_none();
+        let level = |d: &SpellDisplay| self.level_for(Some(caster), catalogs, d);
         let standing = |id| {
             super::reputations::live::faction_standing(
                 &catalogs.factions,
@@ -291,9 +327,22 @@ impl<'a> ActualFacts<'a> {
                 id,
             )
         };
-        let knows = |id| self.actions.book.spells.contains(&id);
-        // No PetView owner is installed in this ordinary-player scope. The
-        // source absent-view branch answers None, never invented known bits.
+        let knows = |id| match unit {
+            None => self.actions.book.spells.contains(&id),
+            Some(guid) => {
+                catalogs.skill_lines.is_some()
+                    && catalogs
+                        .spells
+                        .as_ref()
+                        .and_then(|s| s.catalog.get(id))
+                        .is_some_and(|d| d.in_pet_book())
+                    && self
+                        .pet
+                        .book_for(guid)
+                        .is_some_and(|book| book.iter().any(|entry| entry.action() == id))
+            }
+        };
+        // Pet training's family/rank learn check is a separate query from the bar's cast.
         let pet_learn = |_, _| None;
         let inventory = |d: &SpellDisplay| {
             self.items
@@ -309,26 +358,44 @@ impl<'a> ActualFacts<'a> {
                 })
         };
         let unit_bind = |d: Option<&SpellDisplay>, word, g| {
-            spells::targeting::unit_bind(d, word, &self.unit_facts(catalogs, g))
+            spells::targeting::unit_bind(d, word, &self.unit_facts_for(catalogs, Some(guid), g))
         };
         let range = |g| self.range_unit(g);
         let report = |id, r, a| self.report_reaches(catalogs, id, r, a);
         let precast = |unit, id| self.precast_resolves(catalogs, unit, id);
         let item_record = |entry| self.items.template(entry, 0, Ask::Read);
+        let mut stand_state = caster.unit_stand_state();
+        let mut sheathe_state = caster.unit_sheath_state().unwrap_or(0);
+        let (move_flags, outdoors, range_caster) = if active {
+            let controller = self.controller.borrow();
+            stand_state = controller.stand_state(stand_state);
+            sheathe_state = self.sheaths.state(guid, sheathe_state);
+            (
+                controller.spell_move_flags(self.objects),
+                self.outdoors.unwrap_or(true),
+                self.range_caster(),
+            )
+        } else {
+            let range = self.range_unit(guid).unwrap_or(RangeUnit::still(1.5));
+            let outdoors = self
+                .bar_unit_outdoors
+                .filter(|(id, _)| *id == guid)
+                .is_none_or(|(_, outdoors)| outdoors);
+            (range.motion.flags, outdoors, range)
+        };
         let ctx = CastContext {
             spells: catalogs.spells.as_ref(),
             objects: self.objects,
+            actor: Some(guid),
             caster: spells::validator::CasterState {
-                fields: player,
-                guid: Some(guid),
-                active: true,
-                stand_state: controller.stand_state(player.unit_stand_state()),
-                sheathe_state: self
-                    .sheaths
-                    .state(guid, player.unit_sheath_state().unwrap_or(0)),
-                move_flags: controller.spell_move_flags(self.objects),
+                fields: caster,
+                guid: Some(me),
+                active,
+                stand_state,
+                sheathe_state,
+                move_flags,
                 daytime: self.game_time.is_daytime(),
-                outdoors: self.outdoors.unwrap_or(true),
+                outdoors,
             },
             selection: self.selected,
             auto_self_cast: self.cvars.flag("autoSelfCast").unwrap_or(false),
@@ -341,7 +408,7 @@ impl<'a> ActualFacts<'a> {
             pet_learn: &pet_learn,
             inventory_refusal: &inventory,
             unit_bind: &unit_bind,
-            range_caster: self.range_caster(),
+            range_caster,
             range_unit: &range,
             report_reaches: &report,
             precast_resolves: &precast,

@@ -26,6 +26,27 @@ pub(super) fn lua<T: benilla_ui::mlua::FromLuaMulti>(s: &mut NativeSession, body
         .hosted(&mut ui.host, |script| script.eval(body))
         .unwrap()
 }
+pub(super) fn world_click(session: &mut NativeSession, pick: super::selection_click::ClickPick) {
+    use super::selection_click::ClickContext;
+    use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
+
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.host.seat_click_context(ClickContext {
+        now: 1.,
+        frame_travel: Some([0.; 2]),
+        ..Default::default()
+    });
+    ui.script.host_out(|script| {
+        ui.host.click_call(
+            script,
+            &ScriptCall::WorldClick(ClickCall::Arm(ClickMode::Select)),
+            Some(&mut |_, _| Some(pick)),
+        );
+        ui.host
+            .click_call(script, &ScriptCall::WorldClick(ClickCall::Release), None);
+    });
+}
+
 fn create(guid: u64, faction: u32, position: [f32; 3]) -> SessionEvent {
     let player = guid == ME;
     SessionEvent::ObjectCreate {

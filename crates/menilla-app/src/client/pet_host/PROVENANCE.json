@@ -2,7 +2,7 @@
   "repository": "https://github.com/samwhosung/benilla",
   "revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Native stock pet-bar and spellbook host, pet commands, cooldowns, menu verbs and named feedback.",
+  "scope": "Native stock pet bar and spellbook, including unit-caster targeting, attack orders, cooldowns, menu verbs and named feedback.",
   "source_sha256_lf": {
     "crates/benilla-app/src/ui_pet/bar.rs": "2e979bd711f09bd718be860a2f5f95c890281d9753af2fb7b33f124481626ff7",
     "crates/benilla-app/src/ui_pet/drain.rs": "74025b638c0e715a64de08f47a8dc3fe40ac2f74173b6995f6c22c92ad243d1b",
@@ -14,14 +14,22 @@
     "crates/benilla-app/src/ui_pet_book.rs": "d6869abeeceaa269686814966c3f1437f79c88b9962ee8cf54cdb6c5e001fcb0",
     "crates/benilla-app/src/ui_pet_stats.rs": "79e30c5749d006fbeb236ec044ee6cff4280f21464d0f4a6ca7ce553c0e23649",
     "crates/benilla-app/src/field_watch.rs": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a",
-    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab"
+    "crates/benilla-app/src/ui_unit/field_events.rs": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab",
+    "crates/benilla-app/src/spell/cast_target.rs": "c72dcab5ec57e8b7f7dea46c71458c0e270ac211eb9cb608e18ef68a19883923",
+    "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
+    "crates/benilla-app/src/spell/targeting/pick.rs": "1847f820a4da71c22fc3a472c5e9053b644b7eee6a7c03b965a8679ee71bb853",
+    "crates/benilla-app/src/player/world_focus.rs": "03e7176295e85a6278f827c806356cafab70e78151025d6e29a821c665d835f7",
+    "crates/benilla-app/src/ui_pet/press_tests.rs": "8bfe85f507ca2d9823f34913b8d23084321a67dede35abe6b56a702e296ee1e6"
   },
   "behavior": [
     "One PetBar stores server slot and book words. The combat-pet bar, trainer, stable and Beast Training consult that same store. The existing pet cooldown list is reseeded and cleared by the real packet before ordered bar and book listeners run.",
     "Presses take canonical unit ownership/usability, the original attack selection and command modes. Autocast mirrors raw words between book and slots, and drag writes use the stock Lua path's packet batch.",
-    "The pet name timestamp invalidates the cached name and requests the new value. Refusal messages use pet-specific text and leave the player's in-flight cast alone."
+    "The pet name timestamp invalidates the cached name and requests the new value. Refusal messages use pet-specific text and leave the player's in-flight cast alone.",
+    "Client-targeted spells and spells pressed during possession enter TryCast with the bar unit's GUID. Unit binding uses that caster's relation and range. A completed cast sends CMSG_PET_CAST_SPELL. The casters' outdoor flags are sampled independently at their world positions.",
+    "The pet's owner selects the cooldown list. Initial attack selection and the post-cast attack order run at their source positions around the spell command."
   ],
-  "incomplete": [
-    "The client's non-player-caster TryCast ladder still needs its own caster context and cursor binder. Client-targeted or possessed spells report an explicit boundary instead of borrowing the player's casting requirements and targeting context."
-  ]
+  "validation": {
+    "installed": "Stock FrameXML and 1.12.1 Spell.dbc with MemoryNet exercise ground aim and cancellation (11829), caster exclusion, 40-yard range and owner GCD (11014), and spell followed by attack at the original enemy (10887).",
+    "native": "The native Elwynn terrain fixture uses a Metal renderer on macOS, a window pointer event sequence, and the ground reticle to check the pet GUID and destination sent by WorldFrame."
+  }
 }

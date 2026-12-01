@@ -3,7 +3,7 @@
   "upstream": "https://github.com/samwhosung/benilla",
   "upstream_revision": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
-  "scope": "Canonical spell globals, ordinary player-known-spell TryCast continuation, target word and unit bind, requirement/usable/power/skill/modifier laws, exact cooldown timer/replay core, server cast/channel lifecycle, and actual AttackCast seam. Native host supplies canonical borrowed facts and synchronous Lua settlement. P7 item commits share this same record/slot/continuation owner; see ../item_use/PROVENANCE.json for the new scope and current validation.",
+  "scope": "Canonical spell globals, ordinary player-known-spell TryCast continuation, target word and unit bind, requirement/usable/power/skill/modifier laws, exact cooldown timer/replay core, server cast/channel lifecycle, and actual AttackCast seam. Native host supplies canonical borrowed facts and synchronous Lua settlement. Item use and bar-unit casts share the spell record, cursor and continuation. Their validation is recorded in ../item_use/PROVENANCE.json and ../pet_host/PROVENANCE.json.",
   "source_sha256_lf": {
     "crates/benilla-app/src/spell/mod.rs": "8a39cb8594ce7a9a2b192f5ddb49dc48107090e67e957947229750692e2204fd",
     "crates/benilla-app/src/spell/cast_send.rs": "98c0330fd7a41b0e77f19e8265fc66621d5026bddc9669dcd2b9f2a1951e4e7a",
@@ -88,8 +88,6 @@
     "new_behavior_checks": 13
   },
   "remaining_boundaries": [
-    "P7 admits actual player ItemUse through this ladder and binds its item GO cache callback. Complete pet-cast TryCast and trade/crafting/interact UI routing remain separately owned; see item_use provenance.",
-    "Pet/unit-caster cursor relations and send tail require the pet bar owner; this ordinary-player ladder does not substitute player facts. Item/GO/location/trade/corpse/string targeting seams outside the ordinary unit cursor remain separate unadmitted routes.",
     "Source report text/reputation/auxiliary consumers, cast visual/animation/audio playback and the actual local attack continuation are lent by the native host, not completed by queueing effects alone.",
     "Full profession window opening and remote nocked-ammo/chain/miss visuals are separate owners. Basic ordinary unit/self casts do not require those paths.",
     "Source source trace diagnostics are not copied into the new runtime; no shipping behavior depends on them."

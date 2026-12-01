@@ -117,6 +117,7 @@ pub(super) struct SharedState {
     pub auto_loot: super::loot::AutoLootByte,
     pub spell_stages: std::collections::VecDeque<(u64, super::spells::ladder::CastStage)>,
     pub caster_outdoors: Option<bool>,
+    pub bar_unit_outdoors: Option<(u64, bool)>,
     pub combat_presentation: super::combat_presentation::CombatPresentation,
     pub spell_body: super::spell_fx_body::SpellBodyState,
     pub selection: super::selection::Selection,

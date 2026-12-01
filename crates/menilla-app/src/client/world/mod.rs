@@ -53,6 +53,13 @@ pub trait WorldHost {
     fn caster_outdoors(&self, _objects: &menilla_session::world::ObjectWorld) -> Option<bool> {
         None
     }
+    fn unit_outdoors(
+        &self,
+        _guid: u64,
+        _record: &menilla_session::world::ObjectRecord,
+    ) -> Option<bool> {
+        None
+    }
     fn reputation_debt(
         &mut self,
         _debt: &super::ReputationDebt,

@@ -685,6 +685,7 @@ impl ClientHost {
         self.run_cast_stage(
             script,
             Some(CastStage::CursorSend {
+                reread_word: true,
                 now: Instant::now(),
             }),
             &mut mark,

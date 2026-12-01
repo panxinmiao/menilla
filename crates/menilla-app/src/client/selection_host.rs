@@ -170,7 +170,7 @@ impl SelectionSeam for Seam<'_> {
             let mark = super::group::stamp().wrapping_add(1);
             let stage = self
                 .facts
-                .with_cast_context(self.catalogs, may_cast, |ctx| {
+                .with_caster_context(self.catalogs, may_cast, self.spells.targeting.caster(), |ctx| {
                     self.spells.bind_cursor(
                         guid,
                         may_cast,
@@ -246,6 +246,8 @@ impl ClientHost {
             sheaths,
             game_time,
             caster_outdoors,
+            bar_unit_outdoors,
+            pet,
             ui_clock,
             loot,
             loot_latch,
@@ -283,6 +285,8 @@ impl ClientHost {
             cvars,
             game_time,
             outdoors: *caster_outdoors,
+            bar_unit_outdoors: *bar_unit_outdoors,
+            pet,
             selected,
             engaged,
             loot_guid: loot.source(),

@@ -57,6 +57,7 @@ fn context<'a>(objects: &'a ObjectWorld, spells: &'a Spells) -> ladder::CastCont
     ladder::CastContext {
         spells: Some(spells),
         objects,
+        actor: Some(42),
         caster: validator::CasterState {
             fields: &objects.object(42).unwrap().fields,
             guid: Some(42),

@@ -159,6 +159,38 @@ fn installed_pointer_reads_actual_relations_loot_ranges_refused_nearest_and_allo
     }
     assert_eq!(cursor(false, 30.864).as_deref(), Some("Pickup"));
     assert_eq!(cursor(false, 30.865).as_deref(), Some("UnablePickup"));
+    // The same friendly unit is under the mouse. The player's spell is in range;
+    // a pet across the field cannot reach it, while it can reach itself.
+    {
+        const PET: u64 = 0x44;
+        const LESSER_HEAL: u32 = 2050;
+        let mut pet = create(
+            PET,
+            EntityKind::Unit,
+            &[(2, 9), (22, 100), (28, 100), (35, 1)],
+        );
+        if let SessionEvent::ObjectCreate { position, .. } = &mut pet {
+            *position = [100., 0., 0.];
+        }
+        let mut s = shared.borrow_mut();
+        s.objects.apply(&pet).unwrap();
+        s.spell_state.pending.fill_record();
+        s.spell_state
+            .targeting
+            .enter_as(LESSER_HEAL, CastCommit::Spell, 0x100, false);
+        assert_eq!(cast_on_hover(&s, &catalogs, UNIT), Some(true));
+        let commit = CastCommit::Pet { caster: PET };
+        s.spell_state.pending.fill_unit_record();
+        s.spell_state.bind_record_target(
+            LESSER_HEAL,
+            commit,
+            benilla_protocol::messages::UseItemTarget::SelfImplicit,
+        );
+        s.spell_state.targeting.enter_as(LESSER_HEAL, commit, 0x100, false);
+        assert_eq!(cast_on_hover(&s, &catalogs, UNIT), Some(false));
+        assert_eq!(cast_on_hover(&s, &catalogs, PET), Some(true));
+        s.spell_state.targeting.clear();
+    }
     // Real descriptor/template eligibility remains independent of being a
     // useful cursor and of the physical press pick's refused-unit barrier.
     let object = create(GO, EntityKind::GameObject, &[(2, 0x21), (3, 7), (21, 5)]);

@@ -39,7 +39,12 @@ fn tags(client: &Client, engine: &Engine, guid: u64) -> Vec<u32> {
     );
     tags
 }
-fn record(client: &mut Client, engine: &Engine, pixel: [f32; 2], event: WindowEvent) {
+pub(in crate::native) fn record(
+    client: &mut Client,
+    engine: &Engine,
+    pixel: [f32; 2],
+    event: WindowEvent,
+) {
     let now = client.virtual_elapsed.as_secs_f32();
     let world = client.world.as_ref().unwrap();
     let ui = client.session.world_ui.as_mut().unwrap();

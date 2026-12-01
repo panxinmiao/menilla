@@ -17,6 +17,81 @@ pub(crate) struct Harness {
     pub(crate) commands: Receiver<ClientCommand>,
 }
 
+pub(crate) const ACTIVE_PET: u64 = 0xf140_0000_0000_0042;
+
+/// Queue the player and summoned unit descriptors, then the server's packed pet-bar slots.
+pub(crate) fn send_active_pet(
+    session: &NativeSession,
+    h: &Harness,
+    position: [f32; 3],
+    bar: &[u32],
+) -> u64 {
+    use super::{casting_integration_tests::send, inventory_integration_tests::values};
+    use benilla_protocol::{
+        messages::{ObjectType, PetSpells},
+        EntityKind, ObjectFields,
+    };
+    let me = session.objects().active_player().expect("active player");
+    let faction = session
+        .objects()
+        .object(me)
+        .unwrap()
+        .fields
+        .unit_faction_template()
+        .unwrap();
+    send(
+        h,
+        values(
+            me,
+            &[(8, ACTIVE_PET as u32), (9, (ACTIVE_PET >> 32) as u32)],
+        ),
+    );
+    send(
+        h,
+        SessionEvent::ObjectCreate {
+            guid: ACTIVE_PET,
+            kind: EntityKind::Unit,
+            display_id: Some(607),
+            position,
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[
+                (2, 9),
+                (3, 113),
+                (12, me as u32),
+                (13, (me >> 32) as u32),
+                (22, 100),
+                (23, 1000),
+                (28, 100),
+                (29, 1000),
+                (34, 10),
+                (35, faction),
+                (46, 0x30),
+                (131, 607),
+                (139, 57),
+            ])
+            .into_created(ObjectType::Unit),
+        },
+    );
+    send(h, SessionEvent::ObjectUpdateEnd);
+    if !bar.is_empty() {
+        let mut spells = PetSpells {
+            pet_guid: ACTIVE_PET,
+            ..Default::default()
+        };
+        for (entry, &packed) in spells.bar.iter_mut().zip(bar) {
+            *entry = packed.into();
+        }
+        send(h, SessionEvent::PetSpells(Box::new(spells)));
+    }
+    ACTIVE_PET
+}
+
 pub(crate) fn transport() -> (NetHandles, Harness) {
     let (events, event_rx) = crossbeam_channel::unbounded();
     let (login_tx, login) = crossbeam_channel::unbounded();

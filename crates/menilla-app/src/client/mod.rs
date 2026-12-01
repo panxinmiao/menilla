@@ -500,6 +500,7 @@ impl NativeSession {
             auto_loot: Default::default(),
             spell_stages: Default::default(),
             caster_outdoors: None,
+            bar_unit_outdoors: None,
             combat_presentation: Default::default(),
             spell_body: Default::default(),
             selection: Default::default(),
@@ -1256,7 +1257,11 @@ impl NativeSession {
         self.shared.borrow_mut().spell_state.world_load();
         self.forget_freed_inventory();
         self.shared.borrow_mut().combat_presentation.world_cut();
-        self.shared.borrow_mut().caster_outdoors = None;
+        {
+            let mut shared = self.shared.borrow_mut();
+            shared.caster_outdoors = None;
+            shared.bar_unit_outdoors = None;
+        }
         self.names_watch.clear();
         for notice in &notices {
             bindings.object_notice(notice, self.world_ui.as_mut());
@@ -1672,12 +1677,24 @@ impl NativeSession {
         }
         self.shared.borrow_mut().world_elapsed = elapsed.as_secs_f64();
         let outdoors_started = clock();
-        let outdoors = bindings.caster_outdoors(&self.shared.borrow().objects);
+        let (player_outdoors, bar_unit_outdoors) = {
+            let shared = self.shared.borrow();
+            // The two casters may stand on opposite sides of a WMO entrance.
+            let guid = shared.pet.guid();
+            let bar_unit = shared.objects.object(guid)
+                .and_then(|unit| bindings.unit_outdoors(guid, unit))
+                .map(|outdoors| (guid, outdoors));
+            (bindings.caster_outdoors(&shared.objects), bar_unit)
+        };
+        {
+            let mut shared = self.shared.borrow_mut();
+            if let Some(outdoors) = player_outdoors {
+                shared.caster_outdoors = Some(outdoors);
+            }
+            shared.bar_unit_outdoors = bar_unit_outdoors;
+        }
         measure!(CasterOutdoors, outdoors_started);
         let glue_load_started = clock();
-        if let Some(outdoors) = outdoors {
-            self.shared.borrow_mut().caster_outdoors = Some(outdoors);
-        }
         if let Some(screen) = self.pending_glue_load.take() {
             self.install_glue(screen)?;
         }

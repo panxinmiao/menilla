@@ -10,8 +10,7 @@ use super::{
         host::{SelectionVm, Signalled},
     },
     selection_host::audience,
-    spells::SpellEffect,
-    ClientHost, HostAction, SharedState,
+    ClientHost, SharedState,
 };
 use benilla_formats::SpellDisplay;
 use benilla_protocol::{
@@ -399,10 +398,12 @@ impl ClientHost {
             ScriptCall::PetAction(slot) => {
                 let entry = self.shared.borrow().pet.slot(*slot);
                 if let Some(entry) = entry {
-                    self.pet_press(script, entry);
+                    self.pet_press(script, entry, None);
                 }
             }
-            ScriptCall::PetOrder(packed) => self.pet_press(script, PetActionEntry::from(*packed)),
+            ScriptCall::PetOrder(packed) => {
+                self.pet_press(script, PetActionEntry::from(*packed), None)
+            }
             ScriptCall::CastPetSpell { spell_id, on_self } => {
                 self.pet_book_cast(script, *spell_id, *on_self)
             }
@@ -412,13 +413,13 @@ impl ClientHost {
         true
     }
 
-    fn pet_press(&mut self, script: &mut UiScript, entry: PetActionEntry) {
+    fn pet_press(&mut self, script: &mut UiScript, entry: PetActionEntry, passed: Option<u64>) {
         let id = entry.action();
         let (pet_guid, mut target_guid) = {
             let mut s = self.shared.borrow_mut();
             let Some(fields) = usable_pet(&s) else { return };
             let pet_guid = s.pet.guid();
-            let selected = s.selection.guid.unwrap_or(0);
+            let target = passed.or(s.selection.guid);
             if entry.is_spell() {
                 let Some(spell) = self.pet_spell(id) else {
                     return;
@@ -430,11 +431,10 @@ impl ClientHost {
                     });
                     return;
                 }
-                // The source takes these presses through the unit-caster TryCast ladder.
+                // 0x4bd378 transfers the press and its target to TryCast before the bar's GCD.
                 if spell.allows_client_targeting() || possessing(&s) {
-                    s.actions.push(HostAction::Spell(SpellEffect::Boundary(
-                        "pet unit-caster TryCast",
-                    )));
+                    drop(s);
+                    self.pet_cast_here(script, id, pet_guid, target.filter(|&guid| guid != 0));
                     return;
                 }
                 let super::spells::SpellState {
@@ -444,14 +444,14 @@ impl ClientHost {
                 } = &mut s.spell_state;
                 pet_cooldowns.start_gcd(id, spell, Instant::now(), modifiers);
             }
-            (pet_guid, selected)
+            (pet_guid, target.unwrap_or(0))
         };
         if entry.is_spell() {
             self.replay_cooldowns(script, None);
         }
         let repaint = match entry.kind() {
             PET_ACT_COMMAND if id == PET_COMMAND_ATTACK => {
-                let Some(target) = self.pet_attack_target(script) else {
+                let Some(target) = self.pet_attack_pick(script, pet_guid, passed) else {
                     return;
                 };
                 target_guid = target;
@@ -490,10 +490,31 @@ impl ClientHost {
         }
     }
 
-    fn pet_attack_target(&mut self, script: &mut UiScript) -> Option<u64> {
+    // 0x6e51de validates StartAttack with the unit caster, then the bar's Attack
+    // dispatcher validates the selected target again at 0x4bd40d.
+    pub(super) fn pet_cast_attack_tail(&mut self, script: &mut UiScript, caster: u64, guid: u64) {
+        let Some(target) = self.pet_attack_pick(script, caster, Some(guid)) else {
+            return;
+        };
+        if self.shared.borrow().pet.guid() == caster {
+            let attack = PET_COMMAND_ATTACK | (u32::from(PET_ACT_COMMAND) << 24);
+            self.pet_press(script, PetActionEntry::from(attack), Some(target));
+        }
+    }
+
+    pub(super) fn pet_attack_pick(
+        &mut self,
+        script: &mut UiScript,
+        caster: u64,
+        passed: Option<u64>,
+    ) -> Option<u64> {
         let refusal = {
             let s = self.shared.borrow();
-            combat::actor_refusal(pet(&s), s.objects.active_player())
+            let actor = s.objects.object(caster).filter(|object| object.is_unit());
+            combat::actor_refusal(
+                actor.map(|object| &object.fields),
+                s.objects.active_player(),
+            )
         };
         if let Some(key) = refusal {
             host::display_key(script, &self.shared, key);
@@ -502,7 +523,7 @@ impl ClientHost {
         }
         let mut at = Signalled::capture(self);
         let debt = self.selection_step(true, |c, history, _, now, range, projection| {
-            c.pick_for_attack(None, true, now, history, range, projection)
+            c.pick_for_attack(passed, true, now, history, range, projection)
         });
         self.finish_casts(script);
         selection::host::settle(self, script, &mut at, debt);

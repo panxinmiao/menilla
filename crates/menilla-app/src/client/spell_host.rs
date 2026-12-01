@@ -61,15 +61,43 @@ impl ClientHost {
             &crossbeam_channel::Sender<menilla_session::ClientCommand>,
         ) -> R,
     ) -> Option<R> {
+        self.with_cast_actor(permitted, None, run)
+    }
+
+    pub(super) fn with_cursor_context<R>(
+        &mut self,
+        permitted: bool,
+        run: impl FnOnce(
+            &mut spells::SpellState,
+            &spells::ladder::CastContext<'_>,
+            &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+        ) -> R,
+    ) -> Option<R> {
+        let caster = self.shared.borrow().spell_state.targeting.caster();
+        self.with_cast_actor(permitted, caster, run)
+    }
+
+    fn with_cast_actor<R>(
+        &mut self,
+        permitted: bool,
+        unit: Option<u64>,
+        run: impl FnOnce(
+            &mut spells::SpellState,
+            &spells::ladder::CastContext<'_>,
+            &crossbeam_channel::Sender<menilla_session::ClientCommand>,
+        ) -> R,
+    ) -> Option<R> {
         // No Lua executes while the state is lent. The actual record is restored
         // before any signal point, including a nested call's live reads.
         let mut s = self.shared.borrow_mut();
         let mut state = std::mem::take(&mut s.spell_state);
-        let result = super::spell_facts::ActualFacts::from_state(&s).with_cast_context(
-            &self.catalogs,
-            permitted,
-            |ctx| run(&mut state, ctx, &s.commands),
-        );
+        let mut facts = super::spell_facts::ActualFacts::from_state(&s);
+        if let Some(caster) = unit {
+            facts.engaged = s.attack.engaged(caster);
+        }
+        let result = facts.with_caster_context(&self.catalogs, permitted, unit, |ctx| {
+            run(&mut state, ctx, &s.commands)
+        });
         s.spell_state = state;
         result
     }
@@ -105,6 +133,21 @@ impl ClientHost {
             })
             .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
+    }
+    pub(super) fn pet_cast_here(
+        &mut self,
+        script: &mut UiScript,
+        id: u32,
+        caster: u64,
+        target: Option<u64>,
+    ) {
+        let mut mark = self.report_mark();
+        let stage = self
+            .with_cast_actor(true, Some(caster), |state, ctx, commands| {
+                state.start_pet_attempt(id, caster, target, false, ctx, commands, Instant::now())
+            })
+            .flatten();
+        self.run_cast_stage(script, stage, &mut mark, true);
     }
     /// Source SendAtObject is the ordinary ladder with its caller-bound GUID
     /// pair. It never resolves that GameObject as the selected unit.
@@ -190,6 +233,7 @@ impl ClientHost {
         self.run_cast_stage(
             script,
             sent.then_some(CastStage::CursorSend {
+                reread_word: false,
                 now: Instant::now(),
             }),
             &mut mark,
@@ -218,10 +262,20 @@ impl ClientHost {
     ) {
         let target = {
             let shared = self.shared.borrow();
-            let own = shared.objects.active_player().and_then(|guid| shared.objects.object(guid));
-            shared.objects.object(corpse.guid)
-                .filter(|record| record.allocation == corpse.allocation
-                    && record.fields.created_as() == Some(benilla_protocol::messages::ObjectType::Corpse))
+            let own = shared
+                .spell_state
+                .targeting
+                .caster()
+                .or_else(|| shared.objects.active_player())
+                .and_then(|guid| shared.objects.object(guid));
+            shared
+                .objects
+                .object(corpse.guid)
+                .filter(|record| {
+                    record.allocation == corpse.allocation
+                        && record.fields.created_as()
+                            == Some(benilla_protocol::messages::ObjectType::Corpse)
+                })
                 .and_then(|record| {
                     let (_, _, word) = shared.spell_state.targeting.pending()?;
                     let friendly = super::relations::corpse_friendly(
@@ -234,9 +288,11 @@ impl ClientHost {
         };
         let Some(target) = target else { return };
         let mut mark = self.report_mark();
-        let stage = self.with_spell_context(may_cast, |state, ctx, _| {
-            state.bind_corpse_cursor(corpse.guid, target, ctx, Instant::now())
-        }).flatten();
+        let stage = self
+            .with_cursor_context(may_cast, |state, ctx, _| {
+                state.bind_corpse_cursor(corpse.guid, target, ctx, Instant::now())
+            })
+            .flatten();
         self.run_cast_stage(script, stage, &mut mark, may_cast);
     }
 
@@ -250,27 +306,58 @@ impl ClientHost {
         loop {
             selection::host::point(self, script, mark);
             let Some(current) = stage else { break };
+            let caster = current.caster(&self.shared.borrow().spell_state);
             match current {
                 CastStage::AttackToggle => {
                     self.attack_at(script, None, true, permitted);
                     stage = None;
                 }
                 CastStage::AttackPick(attempt) => {
-                    let mut at = Signalled::capture(self);
-                    let owed = self.selection_step(permitted, |c, h, _, now, range, projection| {
-                        c.pick_for_attack(attempt.attack_guid, true, now, h, range, projection)
-                    });
-                    selection::host::settle(self, script, &mut at, owed);
-                    stage = self
-                        .with_spell_context(permitted, |state, ctx, commands| {
-                            state.attempt_after_pick(attempt, ctx, commands)
-                        })
-                        .flatten();
+                    if let Some(caster) = caster {
+                        let Some(guid) = self.pet_attack_pick(script, caster, attempt.attack_guid)
+                        else {
+                            return;
+                        };
+                        // The pick can run Lua. Repeat TryCast's pre-pick rungs against the live
+                        // unit and slot, then continue at the target the validator settled.
+                        stage = self
+                            .with_cast_actor(permitted, Some(caster), |state, ctx, commands| {
+                                state.start_pet_attempt(
+                                    attempt.spell_id,
+                                    caster,
+                                    Some(guid),
+                                    true,
+                                    ctx,
+                                    commands,
+                                    Instant::now(),
+                                )
+                            })
+                            .flatten();
+                    } else {
+                        let mut at = Signalled::capture(self);
+                        let owed =
+                            self.selection_step(permitted, |c, h, _, now, range, projection| {
+                                c.pick_for_attack(
+                                    attempt.attack_guid,
+                                    true,
+                                    now,
+                                    h,
+                                    range,
+                                    projection,
+                                )
+                            });
+                        selection::host::settle(self, script, &mut at, owed);
+                        stage = self
+                            .with_spell_context(permitted, |state, ctx, commands| {
+                                state.attempt_after_pick(attempt, ctx, commands)
+                            })
+                            .flatten();
+                    }
                 }
                 CastStage::AutoRepeatStop { .. } => {
                     self.stop_attack_here(script);
                     stage = self
-                        .with_spell_context(permitted, |state, ctx, commands| {
+                        .with_cast_actor(permitted, caster, |state, ctx, commands| {
                             state.resume(current, ctx, commands)
                         })
                         .flatten();
@@ -287,15 +374,16 @@ impl ClientHost {
                             .as_ref()
                             .and_then(|sp| sp.catalog.get(attempt.spell_id))
                             .is_some_and(|d| d.initiates_auto_attack());
-                        let already = s
-                            .objects
-                            .active_player()
+                        let already = caster
+                            .or_else(|| s.objects.active_player())
                             .is_none_or(|me| s.attack.engaged(me));
                         (initiates && !already)
                             .then_some(attempt.attack_guid)
                             .flatten()
                     };
-                    if let Some(guid) = target {
+                    if let Some((unit, guid)) = caster.zip(target) {
+                        self.pet_cast_attack_tail(script, unit, guid);
+                    } else if let Some(guid) = target {
                         let mut at = Signalled::capture(self);
                         let owed = self.selection_step(permitted, |c, _, _, _, _, _| {
                             c.owing(|c| c.start_cast_attack(guid, attempt.control_lost))
@@ -303,14 +391,14 @@ impl ClientHost {
                         selection::host::settle(self, script, &mut at, owed);
                     }
                     stage = self
-                        .with_spell_context(permitted, |state, ctx, commands| {
+                        .with_cast_actor(permitted, caster, |state, ctx, commands| {
                             state.resume(CastStage::AttackTail(attempt), ctx, commands)
                         })
                         .flatten();
                 }
                 _ => {
                     stage = self
-                        .with_spell_context(permitted, |state, ctx, commands| {
+                        .with_cast_actor(permitted, caster, |state, ctx, commands| {
                             state.resume(current, ctx, commands)
                         })
                         .flatten()
@@ -464,7 +552,7 @@ impl ClientHost {
                 let mut mark = self.report_mark();
                 let guid = self.token_guid(token);
                 let stage = self
-                    .with_spell_context(true, |state, ctx, commands| {
+                    .with_cursor_context(true, |state, ctx, commands| {
                         if let Some(guid) = guid {
                             state.bind_cursor(guid, true, ctx, commands, Instant::now())
                         } else {
@@ -540,13 +628,18 @@ impl ClientHost {
         script.set_location_pick_armed(s.spell_state.targeting.wants_location());
         // The cursor UI admits exactly the held units which the live binder accepts.
         let units = super::spell_facts::ActualFacts::from_state(&s)
-            .with_cast_context(&self.catalogs, true, |ctx| {
-                s.objects
-                    .objects()
-                    .map(|(guid, _)| guid)
-                    .filter(|&g| s.spell_state.can_target_cursor(g, ctx))
-                    .collect::<Vec<_>>()
-            })
+            .with_caster_context(
+                &self.catalogs,
+                true,
+                s.spell_state.targeting.caster(),
+                |ctx| {
+                    s.objects
+                        .objects()
+                        .map(|(guid, _)| guid)
+                        .filter(|&g| s.spell_state.can_target_cursor(g, ctx))
+                        .collect::<Vec<_>>()
+                },
+            )
             .unwrap_or_default();
         script.set_spell_targetable_units(units);
     }

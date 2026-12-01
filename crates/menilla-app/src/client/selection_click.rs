@@ -401,7 +401,7 @@ impl ClientHost {
                 if valid {
                     let mark = super::group::stamp().wrapping_add(1);
                     let stage = self
-                        .with_spell_context(may_cast, |state, ctx, commands| {
+                        .with_cursor_context(may_cast, |state, ctx, commands| {
                             state.bind_cursor(
                                 object.guid,
                                 may_cast,

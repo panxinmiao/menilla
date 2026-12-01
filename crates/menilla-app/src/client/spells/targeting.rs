@@ -66,6 +66,9 @@ impl SpellTargeting {
     pub(crate) fn shown(&self) -> bool {
         self.0.as_ref().is_some_and(|t| t.shown)
     }
+    pub(crate) fn caster(&self) -> Option<u64> {
+        self.0.and_then(|target| target.commit.unit_caster())
+    }
     pub(crate) fn pending(&self) -> Option<(u32, CastCommit, u16)> {
         self.0.as_ref().map(|t| (t.spell, t.commit, t.word))
     }

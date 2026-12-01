@@ -158,13 +158,59 @@ fn winner(s: &SharedState, c: &ClientCatalogs, pick: TargetPickOutcome) -> Optio
     }
     Some(guid)
 }
+
+/// The picked object takes precedence over the ground verdict (0x4828d0).
+/// Unlike ray admission, the cast cursor grades the object from the record's caster.
+fn cast_on_hover(s: &SharedState, c: &ClientCatalogs, guid: u64) -> Option<bool> {
+    let (id, commit, word) = s.spell_state.targeting.pending()?;
+    let object = s.objects.object(guid)?;
+    let ObjectBody::World { kind, .. } = object.body else {
+        return None;
+    };
+    match kind {
+        EntityKind::GameObject if word & 0x4800 != 0 => {
+            Some(super::super::gameobjects::can_target_pending(s, c, guid))
+        }
+        EntityKind::Player | EntityKind::Unit if s.spell_state.targeting.wants_unit() => Some(
+            ActualFacts::from_state(s)
+                .with_caster_context(c, true, commit.unit_caster(), |ctx| {
+                    s.spell_state.can_target_cursor(guid, ctx)
+                })
+                .unwrap_or(false),
+        ),
+        EntityKind::Corpse if word & 0x8600 != 0 => Some(
+            ActualFacts::from_state(s)
+                .with_caster_context(c, true, commit.unit_caster(), |ctx| {
+                    let friendly = relations::corpse_friendly(
+                        &object.fields,
+                        Some(&c.factions),
+                        Some(ctx.caster.fields),
+                    );
+                    super::super::spells::targeting::corpse_bind(word, &object.fields, friendly)
+                        .is_some()
+                        && ctx
+                            .spells
+                            .and_then(|spells| spells.catalog.get(id))
+                            .is_none_or(|d| {
+                                ctx.corpse_range_refusal(d, guid, &s.spell_state.modifiers)
+                                    .is_none()
+                            })
+                })
+                .unwrap_or(false),
+        ),
+        _ => None,
+    }
+}
+
 fn read(host: &ClientHost, hovered: Option<u64>, shift: bool, dist_sq: Option<f32>) -> Facts {
     let s = host.shared.borrow();
+    let targeting = s.spell_state.targeting.shown();
     let selected = s
         .selection
         .lit
         .and_then(|o| identity(&s, o.guid).filter(|live| live.allocation == o.allocation));
     let stem = hovered
+        .filter(|_| !targeting)
         .and_then(|guid| {
             let object = s.objects.object(guid)?;
             let distance = dist_sq?;
@@ -191,7 +237,7 @@ fn read(host: &ClientHost, hovered: Option<u64>, shift: bool, dist_sq: Option<f3
         stem,
         hovered: hovered.and_then(|g| identity(&s, g)),
         selected,
-        targeting: s.spell_state.targeting.shown(),
+        targeting,
         reticle: None,
     }
 }
@@ -479,7 +525,7 @@ fn frame_impl(
         )?;
         Some(me.translation.distance_squared(target.translation))
     });
-    let hover = read(&ui.host, hovered, shift, dist_sq).hovered;
+    let hover = hovered.and_then(|guid| identity(&ui.host.shared.borrow(), guid));
     ui.host.shared.borrow_mut().hover_guid = hover.map(|o| o.guid);
     let unit = {
         let s = ui.host.shared.borrow();
@@ -551,19 +597,15 @@ fn frame_impl(
     if let Some(world) = world.filter(|_| !looking && !covered && !over_ui) {
         facts.reticle =
             ground_point.and_then(|point| location_preview(&ui.host, world, engine, point));
-        if facts.targeting
-            && ui
-                .host
-                .shared
-                .borrow()
-                .spell_state
-                .targeting
-                .wants_location()
-        {
-            facts.stem = stemmed(
-                "Cast",
-                facts.reticle.is_none_or(|preview| !preview.acceptable),
-            );
+    }
+    if facts.targeting && !covered && !over_ui {
+        let shared = ui.host.shared.borrow();
+        let able = hovered
+            .and_then(|guid| cast_on_hover(&shared, &ui.host.catalogs, guid))
+            .unwrap_or_else(|| facts.reticle.is_some_and(|preview| preview.acceptable));
+        facts.stem = stemmed("Cast", !able);
+        if let Some(preview) = &mut facts.reticle {
+            preview.acceptable = able;
         }
     }
     #[cfg(all(

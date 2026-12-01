@@ -455,8 +455,7 @@ pub(crate) fn can_target_pending(
         return false;
     }
     let caster_guid = commit.unit_caster().or(s.objects.active_player());
-    let caster = caster_guid;
-    let Some((caster, go)) = caster
+    let Some((caster, go)) = caster_guid
         .and_then(|g| s.objects.object(g))
         .zip(s.objects.object(guid))
     else {
@@ -483,9 +482,8 @@ pub(crate) fn can_target_pending(
             .and_then(|g| facts.range_unit(g))
             .unwrap_or(benilla_formats::RangeUnit::still(1.5))
     };
-    let attack_target = caster
-        .fields
-        .unit_target()
+    let attack_target = caster_guid
+        .and_then(|g| s.attack.attack_target(g))
         .and_then(|g| facts.range_unit(g));
     let (min, max) = s
         .spell_state

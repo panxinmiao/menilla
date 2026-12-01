@@ -1,15 +1,15 @@
 //! Original stock pet bar/book with real DBCs and ordered server packets.
 use super::*;
 use crate::client::{
-    casting_integration_tests::{lua, pump, send, setup, ENEMY, ME},
+    casting_integration_tests::{lua, pump, send, setup, world_click, ENEMY, ME},
     inventory_integration_tests::values,
+    selection_click::ClickPick,
+    tests::{send_active_pet, Harness, ACTIVE_PET as PET},
 };
-use benilla_protocol::{
-    messages::{ObjectType, PetMode, PetSpellCooldown, PET_ACT_DISABLED, PET_STATE_BAR_DISABLED},
-    EntityKind,
+use benilla_protocol::messages::{
+    PetMode, PetSpellCooldown, UseItemTarget, PET_ACT_DISABLED, PET_STATE_BAR_DISABLED,
 };
 
-const PET: u64 = 0xf140_0000_0000_0042;
 const CLAW: u32 = 16827;
 const STAY: u32 = (PET_ACT_COMMAND as u32) << 24;
 const FOLLOW: u32 = STAY | PET_COMMAND_FOLLOW;
@@ -23,50 +23,8 @@ const CLAW_ON: u32 = CLAW_OFF | 0x4000_0000;
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); original pet action bar and MemoryNet"]
 fn installed_active_pet_orders_autocast_cooldown_and_teardown() {
     let (mut session, h, mut t) = setup();
-    let faction = session
-        .objects()
-        .object(ME)
-        .unwrap()
-        .fields
-        .unit_faction_template()
-        .unwrap();
-    send(
-        &h,
-        values(
-            ME,
-            &[(8, PET as u32), (9, (PET >> 32) as u32), (36, 0x0301)],
-        ),
-    );
-    send(
-        &h,
-        SessionEvent::ObjectCreate {
-            guid: PET,
-            kind: EntityKind::Unit,
-            display_id: Some(607),
-            position: [0., 1., 0.],
-            orientation: 0.,
-            scale: 1.,
-            speeds: None,
-            mover: None,
-            transport_progress: None,
-            transport: None,
-            spline: None,
-            fields: ObjectFields::from_pairs(&[
-                (2, 9),
-                (3, 113),
-                (12, ME as u32),
-                (22, 100),
-                (28, 100),
-                (34, 10),
-                (35, faction),
-                (46, 0x30),
-                (131, 607),
-                (139, 57),
-            ])
-            .into_created(ObjectType::Unit),
-        },
-    );
-    send(&h, SessionEvent::ObjectUpdateEnd);
+    send(&h, values(ME, &[(36, 0x0301)])); // Human hunter.
+    send_active_pet(&session, &h, [0., 1., 0.], &[]);
     pump(&mut session, &mut t);
     lua::<()>(
         &mut session,
@@ -232,4 +190,224 @@ fn installed_active_pet_orders_autocast_cooldown_and_teardown() {
         &mut session,
         "return not PetHasActionBar() and not GetPetActionInfo(7) and not HasPetSpells()"
     ));
+}
+
+fn possess(h: &Harness) {
+    send(
+        h,
+        values(
+            ME,
+            &[
+                (6, PET as u32),
+                (7, (PET >> 32) as u32),
+                (8, 0),
+                (9, 0),
+                (712, PET as u32),
+                (713, (PET >> 32) as u32),
+            ],
+        ),
+    );
+    send(
+        h,
+        values(PET, &[(10, ME as u32), (12, 0), (46, UNIT_FLAG_POSSESSED)]),
+    );
+    send(h, SessionEvent::ObjectUpdateEnd);
+}
+
+fn spell_button(id: u32) -> u32 {
+    ((PET_ACT_DISABLED as u32) << 24) | id
+}
+
+#[test]
+#[ignore = "requires installed FrameXML and Spell.dbc via MYTH_WOW_DATA; MemoryNet"]
+fn installed_pet_targeted_ground_spell_cancels_and_casts_at_the_clicked_point() {
+    // This real 5875 Flamestrike has AttributesEx4 0x20 on an ordinary pet bar.
+    const FLAMESTRIKE: u32 = 11829;
+    const RAIN_OF_FIRE: u32 = 19474;
+    let (mut session, h, mut t) = setup();
+    send_active_pet(
+        &session,
+        &h,
+        [0., 1., 0.],
+        &[spell_button(FLAMESTRIKE), spell_button(RAIN_OF_FIRE)],
+    );
+    pump(&mut session, &mut t);
+    h.commands.try_iter().for_each(drop);
+
+    assert!(lua::<bool>(
+        &mut session,
+        "ClearTarget(); CastPetAction(1); return SpellIsTargeting() == 1"
+    ));
+    lua::<()>(&mut session, "SpellStopTargeting()");
+    assert!(!lua::<bool>(&mut session, "return SpellIsTargeting() == 1"));
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(sent.is_empty(), "a cancelled pet aim sent {sent:?}");
+
+    assert!(lua::<bool>(
+        &mut session,
+        "CastPetAction(1); return SpellIsTargeting() == 1"
+    ));
+    // BindLocation signals after binding the point and before it decides to send.
+    // A callback can start another pet action and leave a new cursor in that word.
+    lua::<()>(
+        &mut session,
+        r#"
+        local frame = CreateFrame('Frame')
+        frame:RegisterEvent('CURRENT_SPELL_CAST_CHANGED')
+        frame:SetScript('OnEvent', function()
+            if not SpellIsTargeting() then
+                frame:UnregisterEvent('CURRENT_SPELL_CAST_CHANGED')
+                SpellStopCasting()
+                CastPetAction(2)
+            end
+        end)
+    "#,
+    );
+    let click = |session: &mut _, point| {
+        world_click(
+            session,
+            ClickPick {
+                world_point: Some(point),
+                world_distance: 8.,
+                ..Default::default()
+            },
+        )
+    };
+    click(&mut session, [5., 7., 3.]);
+    assert!(
+        lua::<bool>(&mut session, "return SpellIsTargeting() == 1"),
+        "the callback's cursor must stay up"
+    );
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [ClientCommand::CancelCast {
+                spell_id: FLAMESTRIKE
+            }]
+        ),
+        "only the callback's explicit cancellation may go out: {sent:?}"
+    );
+    let replacement_point = [7., 5., 2.];
+    click(&mut session, replacement_point);
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(
+        matches!(sent.as_slice(), [ClientCommand::PetCastSpell {
+        caster_guid: PET, spell_id: RAIN_OF_FIRE, target: UseItemTarget::Dest(dest)
+    }] if *dest == replacement_point),
+        "{sent:?}"
+    );
+    assert!(!lua::<bool>(&mut session, "return SpellIsTargeting() == 1"));
+}
+
+#[test]
+#[ignore = "requires installed FrameXML and Spell.dbc via MYTH_WOW_DATA; MemoryNet"]
+fn installed_possessed_unit_validates_its_own_range_and_starts_its_gcd_in_lua() {
+    // This assisting spell excludes its own caster (AttributesEx 0x80000), has
+    // a 40 yd maximum range, and puts category 133 on a 1500 ms GCD.
+    const NORTHSPRING: u32 = 11014;
+    let (mut session, h, mut t) = setup();
+    send_active_pet(&session, &h, [70., 0., 0.], &[spell_button(NORTHSPRING)]);
+    possess(&h);
+    pump(&mut session, &mut t);
+    lua::<()>(
+        &mut session,
+        "SetCVar('autoSelfCast', '0'); TargetByName('Cast target', 1)",
+    );
+    h.commands.try_iter().for_each(drop);
+
+    let (aiming, enemy, owner) = lua::<(bool, bool, bool)>(
+        &mut session,
+        r#"
+        CastPetAction(1)
+        return SpellIsTargeting() == 1, SpellCanTargetUnit('target') == 1, SpellCanTargetUnit('player') == 1
+    "#,
+    );
+    assert_eq!((aiming, enemy, owner), (true, false, false));
+    lua::<()>(&mut session, "SpellTargetUnit('player')");
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(
+        sent.is_empty(),
+        "the owner was out of the controlled unit's range: {sent:?}"
+    );
+
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: PET,
+            position: [1., 0., 0.],
+            orientation: 0.,
+        },
+    );
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut t);
+    h.commands.try_iter().for_each(drop);
+    let (owner, enemy, duration, enable, player_gcd) = lua::<(bool, bool, f64, i32, f64)>(
+        &mut session,
+        r#"
+        SpellStopTargeting()
+        CastPetAction(1)
+        local owner = SpellCanTargetUnit('player') == 1
+        local enemy = SpellCanTargetUnit('target') == 1
+        assert(UnitExists('pet') and not SpellCanTargetUnit('pet'))
+        SpellTargetUnit('player')
+        local _, duration, enable = GetPetActionCooldown(1)
+        local _, player_gcd = GetActionCooldown(1)
+        return owner, enemy, duration, enable, player_gcd
+    "#,
+    );
+    assert_eq!(
+        (owner, enemy, duration, enable, player_gcd),
+        (true, false, 1.5, 1, 0.)
+    );
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [ClientCommand::PetCastSpell {
+                caster_guid: PET,
+                spell_id: NORTHSPRING,
+                target: UseItemTarget::Unit(ME)
+            }]
+        ),
+        "{sent:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires installed FrameXML and Spell.dbc via MYTH_WOW_DATA; MemoryNet"]
+fn installed_possessed_area_attack_orders_the_original_enemy_after_the_spell() {
+    // Crowd Pummel starts an attack, but its implicit area effect carries no unit target.
+    const CROWD_PUMMEL: u32 = 10887;
+    let (mut session, h, mut t) = setup();
+    send_active_pet(
+        &session,
+        &h,
+        [9., 0., 0.],
+        &[spell_button(CROWD_PUMMEL), ATTACK],
+    );
+    possess(&h);
+    pump(&mut session, &mut t);
+    lua::<()>(&mut session, "TargetByName('Cast target', 1)");
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(&mut session, "CastPetAction(1)");
+    let sent: Vec<_> = h.commands.try_iter().collect();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                ClientCommand::PetCastSpell {
+                    caster_guid: PET,
+                    spell_id: CROWD_PUMMEL,
+                    target: UseItemTarget::SelfImplicit
+                },
+                ClientCommand::PetAction {
+                    pet_guid: PET,
+                    packed: ATTACK,
+                    target_guid: ENEMY
+                }
+            ]
+        ),
+        "{sent:?}"
+    );
 }

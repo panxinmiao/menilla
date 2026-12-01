@@ -1,14 +1,13 @@
 use super::*;
 use crate::client::{
-    casting_integration_tests::{lua, pump, send, setup, ME},
+    casting_integration_tests::{lua, pump, send, setup, world_click as click, ME},
     selection::ObjectRef,
-    selection_click::{ClickContext, ClickPick},
+    selection_click::ClickPick,
 };
 use benilla_protocol::{
     messages::{GroupMemberEntry, ObjectType},
     EntityKind, ObjectFields,
 };
-use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
 
 #[test]
 #[ignore = "requires installed MPQs; stock Map frames and MemoryNet"]
@@ -124,24 +123,6 @@ fn installed_native_guard_directions_replace_and_expire_on_arrival() {
     pump(&mut session, &mut t);
     session.minimap_guide_frame([195., 0., 0.], [0.; 3]);
     assert!(session.shared.borrow().minimap.marker.is_none());
-}
-
-fn click(session: &mut NativeSession, pick: ClickPick) {
-    let ui = session.world_ui.as_mut().unwrap();
-    ui.host.seat_click_context(ClickContext {
-        now: 1.,
-        frame_travel: Some([0.; 2]),
-        ..Default::default()
-    });
-    ui.script.host_out(|script| {
-        ui.host.click_call(
-            script,
-            &ScriptCall::WorldClick(ClickCall::Arm(ClickMode::Select)),
-            Some(&mut |_, _| Some(pick)),
-        );
-        ui.host
-            .click_call(script, &ScriptCall::WorldClick(ClickCall::Release), None);
-    });
 }
 
 const BLIZZARD: u32 = 10;

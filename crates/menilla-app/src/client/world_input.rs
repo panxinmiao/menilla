@@ -105,6 +105,8 @@ pub(super) fn facts(
     let f = &object.fields;
     let (kind, admitted, selectable) = match kind {
         EntityKind::Unit | EntityKind::Player => {
+            // The ray filters candidates against SelfPlayer (0x480610); the cursor
+            // then grades the hit against the caster recorded by the spell (0x6e6460).
             let targeting = &shared.spell_state.targeting;
             let picks_self = targeting.picks_self(catalogs.spells.as_ref().map(|s| &s.catalog));
             let excluded = !picks_self
