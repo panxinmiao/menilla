@@ -22,6 +22,14 @@ use menilla_session::ClientCommand;
 use std::{cell::RefCell, rc::Rc};
 
 impl super::NativeSession {
+    pub(crate) fn cached_item_display(&self, entry: u32) -> Option<u32> {
+        self.shared
+            .borrow()
+            .casting_items
+            .held(entry)
+            .map(|item| item.display_info_id)
+    }
+
     /// Realm changes also replace the VM's templates and the renderer's appearance records.
     pub(super) fn load_item_templates(
         &mut self,

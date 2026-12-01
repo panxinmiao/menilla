@@ -5,6 +5,7 @@ mod combat_fx;
 mod combat_text;
 mod cover;
 mod creature_audio;
+mod cursor_audio;
 mod death_loot;
 mod display;
 mod frame;
@@ -306,6 +307,7 @@ struct Client {
     melee_audio: melee_audio::MeleeAudioBindings,
     sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
+    cursor_audio: cursor_audio::CursorAudio,
     previous_coinage: Option<u32>,
     zone_audio: zone_audio::ZoneAudioFacts,
     zone_frame: Option<crate::sound::zone::ZoneFrame>,
@@ -488,6 +490,7 @@ impl Client {
             melee_audio,
             sheath_audio,
             packet_audio: Default::default(),
+            cursor_audio: Default::default(),
             previous_coinage: None,
             zone_audio,
             zone_frame: None,
@@ -1691,6 +1694,7 @@ impl Client {
                     .source_zone_lua(request, self.virtual_elapsed.as_secs_f64());
             }
         }
+        self.play_cursor_gestures();
         self.play_coinage_change();
         self.audio
             .source_zone_lua_tick(self.virtual_elapsed.as_secs_f64());

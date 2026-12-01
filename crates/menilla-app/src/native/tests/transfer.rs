@@ -912,6 +912,10 @@ mod exploration_sound;
 mod equip_sound;
 #[path = "coin_sound.rs"]
 mod coin_sound;
+#[path = "cursor_sound.rs"]
+mod cursor_sound;
+#[path = "merchant_cursor_sound.rs"]
+mod merchant_cursor_sound;
 #[path = "addon_media.rs"]
 mod addon_media;
 #[path = "blob_shadow.rs"]
