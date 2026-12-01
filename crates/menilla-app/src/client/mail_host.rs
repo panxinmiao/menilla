@@ -1,6 +1,6 @@
 //! The native mailbox over stock MailFrame Lua and the shared 1.12 mail packets.
 use super::{
-    casting_inventory::{count_of, InventoryScope},
+    casting_inventory::{count_of, InventoryScope, InventoryWait},
     host::{self, SharedState},
     inventory::{items::RollCatalogs, live::LiveItem},
     npc_text,
@@ -64,6 +64,8 @@ pub(super) struct Mailbox {
     bodies: QueryCache<u32, String>,
     waits: Vec<Wait>,
     pending: pending::MailPending,
+    stationery: Vec<StationeryView>,
+    awaited_papers: Vec<u32>,
 }
 impl Mailbox {
     fn wait(&mut self, key: Wait) {
@@ -84,15 +86,23 @@ impl Mailbox {
         })
     }
 
-    fn detach(&mut self) {
-        self.guid = None;
+    pub(super) fn free_callbacks(&mut self) {
         self.waits.clear();
+    }
+
+    fn world_enter(&mut self) {
+        self.guid = None;
+        self.rows.clear();
+        self.pending.on_query_sent();
+    }
+
+    /// A lost connection retires its queries. UI reload and world transfer
+    /// keep the original connection and the item-text store (0x4acb10).
+    pub(super) fn reset(&mut self) {
+        self.world_enter();
+        self.free_callbacks();
         self.bodies.clear_pending();
         self.pending = Default::default();
-    }
-    pub(super) fn reset(&mut self) {
-        self.detach();
-        self.rows.clear();
     }
 }
 
@@ -134,12 +144,15 @@ fn package_view(row: &PackageRow) -> PackageView {
     }
 }
 
-fn stationery(s: &SharedState, c: &ClientCatalogs) -> Vec<StationeryView> {
+/// Rebuild the picker's list at 0x4ad970. Other getters use the last list,
+/// including the cost of a selected paper if the backpack changed since.
+fn rebuild_stationery(s: &mut SharedState, c: &ClientCatalogs) {
+    let Some(catalog) = &c.mail.paper else { return };
     let mut paper = Vec::new();
     let Some(player) = s.objects.active_player().and_then(|g| s.objects.object(g)) else {
-        return paper;
+        return;
     };
-    for row in c.mail.paper.iter().flat_map(StationeryCatalog::rows) {
+    for row in catalog.rows() {
         let carried = count_of(
             &player.fields,
             &s.objects,
@@ -152,31 +165,47 @@ fn stationery(s: &SharedState, c: &ClientCatalogs) -> Vec<StationeryView> {
         let Some(t) = s.casting_items.template(row.item, 0, Ask::Read) else {
             continue;
         };
-        paper.push(StationeryView {
-            id: row.id,
-            name: t.name.clone(),
-            icon: LiveItem::record(
-                row.item,
-                ItemRoll::default(),
-                &s.casting_items,
-                c.item_displays.as_ref(),
-                roll_catalogs(s, c),
-            )
-            .texture()
-            .unwrap_or_default(),
-            cost: (!carried).then_some(t.buy_price),
-            texture: row.texture.clone(),
-        });
+        let order = (
+            !carried,
+            t.buy_price as i32,
+            t.name.to_ascii_lowercase(),
+            row.id,
+        );
+        paper.push((
+            order,
+            StationeryView {
+                id: row.id,
+                name: t.name.clone(),
+                icon: LiveItem::record(
+                    row.item,
+                    ItemRoll::default(),
+                    &s.casting_items,
+                    c.item_displays.as_ref(),
+                    roll_catalogs(s, c),
+                )
+                .texture()
+                .unwrap_or_default(),
+                cost: (!carried).then_some(t.buy_price),
+                texture: row.texture.clone(),
+            },
+        ));
     }
-    paper.sort_by_cached_key(|p| {
-        (
-            p.cost.is_some(),
-            p.cost.unwrap_or(0) as i32,
-            p.name.to_ascii_lowercase(),
-            p.id,
-        )
-    });
-    paper
+    paper.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    s.mail.stationery = paper.into_iter().map(|(_, view)| view).collect();
+}
+
+pub(super) fn stationery_answer(s: &mut SharedState, c: &ClientCatalogs, entry: u32) {
+    if let Some(i) = s
+        .mail
+        .awaited_papers
+        .iter()
+        .position(|&paper| paper == entry)
+    {
+        s.mail.awaited_papers.swap_remove(i);
+        if s.mail.awaited_papers.is_empty() {
+            rebuild_stationery(s, c);
+        }
+    }
 }
 
 fn body_text(
@@ -422,6 +451,15 @@ fn ask_record(s: &mut SharedState, key: Wait) {
 
 impl ClientHost {
     pub(super) fn mail_read_live(&self, ask: &mut LiveAsk<'_>) -> bool {
+        if ask.answer(|q: &StationeryQuery| {
+            let mut s = self.shared.borrow_mut();
+            if q.rebuild && s.mail.awaited_papers.is_empty() {
+                rebuild_stationery(&mut s, &self.catalogs);
+            }
+            Some(s.mail.stationery.clone())
+        }) {
+            return true;
+        }
         let s = self.shared.borrow();
         let c = &self.catalogs;
         ask.answer(|_: &MailBoxQuery| {
@@ -432,7 +470,6 @@ impl ClientHost {
         }) || ask
             .answer(|q: &MailRowQuery| Some(s.mail.rows.get(q.index).map(|e| row(&s, c, e, q))))
             || ask.answer(|_: &NewMailQuery| Some(s.mail.pending.has_new_mail()))
-            || ask.answer(|_: &StationeryQuery| Some(stationery(&s, c)))
             || ask.answer(|q: &StationeryTextureQuery| {
                 Some(
                     c.mail
@@ -483,8 +520,8 @@ impl ClientHost {
 
     pub(super) fn mail_world_enter(&mut self, script: Option<&mut UiScript>) {
         let mut s = self.shared.borrow_mut();
-        s.mail.reset();
-        let _ = s.commands.send(ClientCommand::QueryNextMailTime);
+        s.mail.world_enter();
+        s.mail.awaited_papers.clear();
         for row in self
             .catalogs
             .mail
@@ -492,9 +529,19 @@ impl ClientHost {
             .iter()
             .flat_map(StationeryCatalog::rows)
         {
-            s.casting_items
-                .template(row.item, 0, Ask::Event(&s.commands));
+            if s.casting_items
+                .template(row.item, 0, Ask::Event(&s.commands))
+                .is_none()
+            {
+                s.casting_items
+                    .wait_for(row.item, InventoryWait::Stationery);
+                s.mail.awaited_papers.push(row.item);
+            }
         }
+        if s.mail.awaited_papers.is_empty() {
+            rebuild_stationery(&mut s, &self.catalogs);
+        }
+        let _ = s.commands.send(ClientCommand::QueryNextMailTime);
         drop(s);
         if let Some(script) = script {
             script.reset_mail_world_state();
@@ -511,7 +558,8 @@ impl ClientHost {
         if s.interaction_guid == s.mail.guid && s.mail.guid.is_some() {
             s.interaction_guid = None;
         }
-        s.mail.detach();
+        s.mail.guid = None;
+        s.casting_items.cancel_waits(InventoryWait::Stationery);
     }
 
     pub(super) fn mail_call(
@@ -749,7 +797,7 @@ impl ClientHost {
                             !ignored
                         });
                     }
-                    if let Some(paper) = stationery(&s, &self.catalogs).first() {
+                    if let Some(paper) = s.mail.stationery.first() {
                         for mail in &mut mails {
                             if (mail.stationery as i32) <= 0 {
                                 mail.stationery = paper.id;

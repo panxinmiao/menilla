@@ -320,6 +320,14 @@ impl NativeSession {
                 self.combat_log_item_answered(answer.entry, kind, answer.known);
                 return;
             }
+            if answer.callback == super::casting_inventory::InventoryWait::Stationery {
+                super::mail_host::stationery_answer(
+                    &mut self.shared.borrow_mut(),
+                    &self.catalogs,
+                    answer.entry,
+                );
+                return;
+            }
             if answer.callback == super::casting_inventory::InventoryWait::ItemCooldown {
                 let mut shared = self.shared.borrow_mut();
                 let SharedState {

@@ -16,6 +16,123 @@ const ITEM_ENTRY: u32 = 9_610_011;
 const CARRIED: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x6110;
 const SENDER: u64 = 0x1212;
 
+fn create_mailbox(h: &crate::client::tests::Harness) {
+    send(
+        h,
+        SessionEvent::GameObjectInfo {
+            entry: ENTRY,
+            type_id: 19,
+            display_id: 0,
+            name: "Mailbox".into(),
+            data: [0; 24],
+        },
+    );
+    send(
+        h,
+        SessionEvent::ObjectCreate {
+            guid: MAILBOX,
+            kind: EntityKind::GameObject,
+            display_id: None,
+            position: [0.5, 0., 0.],
+            orientation: 0.,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[(2, 0x21), (3, ENTRY), (14, 1), (21, 19), (22, 1)])
+                .into_created(ObjectType::GameObject),
+        },
+    );
+}
+
+#[test]
+#[ignore = "requires installed Stationery.dbc and stock MailFrame; MemoryNet"]
+fn installed_mail_stationery_picker_and_postage_follow_the_last_completed_list() {
+    let (mut session, h, mut time) = setup();
+    let rows = session.catalogs.mail.paper.as_ref().unwrap().rows();
+    let basic = rows.iter().find(|p| p.flags & 1 != 0).unwrap().item;
+    let mut optional = rows.iter().filter(|p| p.flags == 0).map(|p| p.item);
+    let cheap = optional.next().unwrap();
+    let expensive = optional.next().unwrap();
+    let others: Vec<_> = rows
+        .iter()
+        .map(|p| p.item)
+        .filter(|p| ![basic, cheap, expensive].contains(p))
+        .collect();
+    assert!(!others.is_empty());
+
+    for (entry, name, price) in [
+        (basic, "Plain Paper", 15),
+        (cheap, "Zebra Paper", 2),
+        (expensive, "Amber Paper", 20),
+    ] {
+        let mut paper = info(&session, name);
+        paper.buy_price = price;
+        template(&h, entry, paper);
+    }
+    let me = session.objects().active_player().unwrap();
+    send(&h, values(me, &[(1176, 100)]));
+    create_mailbox(&h);
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut time);
+    let mailbox = ObjectRef::of(MAILBOX, session.objects().object(MAILBOX).unwrap());
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|vm| ui.host.use_gameobject_here(vm, mailbox, true));
+    lua::<()>(
+        &mut session,
+        "MailFrameTab2:Click(); assert(SendMailFrame:IsVisible())",
+    );
+    assert!(
+        !lua::<bool>(&mut session, "return StationeryPopupButton1:IsShown() == 1"),
+        "the picker waits for all paper records, including refusals"
+    );
+    for entry in others {
+        send(&h, SessionEvent::ItemTemplate { entry, info: None });
+    }
+    pump(&mut session, &mut time);
+    assert_eq!(
+        lua::<String>(&mut session, "return (GetStationeryInfo(1))"),
+        "Plain Paper",
+        "the last answer rebuilds the list before the next count"
+    );
+    lua::<()>(&mut session, "MailFrameTab1:Click()");
+    pump(&mut session, &mut time);
+    lua::<()>(&mut session, "MailFrameTab2:Click()");
+    pump(&mut session, &mut time);
+    let selected: (bool, String, i32, String, i32) = lua(&mut session,
+        "local n,_,p = GetStationeryInfo(1); return SendMailFrame:IsVisible()==1, n, p, GetSelectedStationeryTexture() or '', GetSendMailPrice()");
+    assert_eq!(
+        selected,
+        (true, "Plain Paper".into(), 15, "STATIONERYTEST".into(), 45)
+    );
+
+    let mut slots = Vec::new();
+    for (i, entry) in [basic, cheap, expensive].into_iter().enumerate() {
+        let guid = CARRIED + i as u64;
+        send(&h, item(guid, entry, 1, false, &[]));
+        put_guid(&mut slots, 532 + 2 * i as u16, guid);
+    }
+    send(&h, values(me, &slots));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut time);
+    assert_eq!(
+        lua::<i32>(&mut session, "return GetSendMailPrice()"),
+        45,
+        "bag changes alone do not change the displayed postage"
+    );
+    lua::<()>(&mut session, "MailFrameTab1:Click()");
+    pump(&mut session, &mut time);
+    lua::<()>(&mut session, "MailFrameTab2:Click()");
+    pump(&mut session, &mut time);
+    assert_eq!(lua::<(String,String,String,i32)>(&mut session,
+        "return StationeryPopupButton1Name:GetText(), StationeryPopupButton2Name:GetText(), StationeryPopupButton3Name:GetText(), GetSendMailPrice()"),
+        ("Zebra Paper".into(), "Plain Paper".into(), "Amber Paper".into(), 30));
+    session.shutdown().unwrap();
+}
+
 #[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); no account, GPU or external server"]
 fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() {
@@ -33,39 +150,23 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
         .unwrap()
         .item;
     template(&h, paper, info(&session, "Test Paper"));
+    for row in session.catalogs.mail.paper.as_ref().unwrap().rows() {
+        if row.item != paper {
+            send(
+                &h,
+                SessionEvent::ItemTemplate {
+                    entry: row.item,
+                    info: None,
+                },
+            );
+        }
+    }
     template(&h, ITEM_ENTRY, info(&session, "Test Parcel"));
     send(&h, item(CARRIED, ITEM_ENTRY, 2, false, &[]));
     let mut slots = vec![(1176, 15_000)];
     put_guid(&mut slots, 532, CARRIED);
     send(&h, values(guids, &slots));
-    send(
-        &h,
-        SessionEvent::GameObjectInfo {
-            entry: ENTRY,
-            type_id: 19,
-            display_id: 0,
-            name: "Mailbox".into(),
-            data: [0; 24],
-        },
-    );
-    send(
-        &h,
-        SessionEvent::ObjectCreate {
-            guid: MAILBOX,
-            kind: EntityKind::GameObject,
-            display_id: None,
-            position: [0.5, 0., 0.],
-            orientation: 0.,
-            scale: 1.,
-            speeds: None,
-            mover: None,
-            transport_progress: None,
-            transport: None,
-            spline: None,
-            fields: ObjectFields::from_pairs(&[(2, 0x21), (3, ENTRY), (14, 1), (21, 19), (22, 1)])
-                .into_created(ObjectType::GameObject),
-        },
-    );
+    create_mailbox(&h);
     send(&h, SessionEvent::ObjectUpdateEnd);
     pump(&mut session, &mut time);
     send(&h, SessionEvent::NextMailTime { seconds: 0.0 });
@@ -160,6 +261,30 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
         }
     )));
     assert!(commands.iter().any(|cmd| matches!(cmd, ClientCommand::ItemTextQuery { text_id: 517, key } if *key == mail_text_key(42))));
+    // Reload while the body's reply is still travelling on the world connection.
+    lua::<()>(&mut session, "ReloadUI()");
+    pump(&mut session, &mut time);
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|s| ui.host.use_gameobject_here(s, mailbox, true));
+    mails[0].checked |= READ;
+    send(
+        &h,
+        SessionEvent::MailList {
+            mails: mails.clone(),
+        },
+    );
+    pump(&mut session, &mut time);
+    lua::<()>(
+        &mut session,
+        "MailItem1Button:Click(); assert(OpenMailFrame:IsVisible())",
+    );
+    assert!(
+        !h.commands
+            .try_iter()
+            .any(|cmd| matches!(cmd, ClientCommand::ItemTextQuery { text_id: 517, .. })),
+        "a reopened letter joins the original body query across ReloadUI"
+    );
     send(
         &h,
         SessionEvent::MailItemText {
@@ -169,7 +294,7 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
     );
     pump(&mut session, &mut time);
     assert_eq!(
-        lua::<String>(&mut session, "return (GetInboxText(1))"),
+        lua::<String>(&mut session, "return OpenMailBodyText:GetText()"),
         "Test body"
     );
 
@@ -262,4 +387,34 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
     send(&h, SessionEvent::NextMailTime { seconds: -86400.0 });
     pump(&mut session, &mut time);
     assert!(lua::<bool>(&mut session, "return HasNewMail() == nil"));
+
+    // Disconnect retires unanswered text lookups. A different realm cannot
+    // reuse the first realm's answer, even for the same numeric text id.
+    request_body(&mut session.shared.borrow_mut(), 518, mail_text_key(43));
+    assert!(session.shared.borrow().mail.bodies.is_pending(518));
+    send(
+        &h,
+        SessionEvent::Disconnected {
+            reason: "mail fixture".into(),
+            end: benilla_protocol::SessionEnd::Lost,
+        },
+    );
+    pump(&mut session, &mut time);
+    let mut shared = session.shared.borrow_mut();
+    assert!(!shared.mail.bodies.is_pending(518));
+    assert_eq!(
+        shared.mail.bodies.get(517).map(String::as_str),
+        Some("Test body")
+    );
+    assert!(session.item_text_file.realm().is_some());
+    session
+        .item_text_file
+        .load_realm("Another realm", &mut shared.mail)
+        .unwrap();
+    assert!(shared.mail.bodies.get(517).is_none());
+    request_body(&mut shared, 517, mail_text_key(42));
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|cmd| matches!(cmd, ClientCommand::ItemTextQuery { text_id: 517, .. })));
 }

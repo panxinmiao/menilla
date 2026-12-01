@@ -211,6 +211,7 @@ impl NativeSession {
             shared.quest_log.free_store_callbacks();
             shared.quest_lines.free_store_callbacks();
             shared.quest_share.free_store_callbacks();
+            shared.mail.free_callbacks();
             shared.loot.free_store_callbacks();
             shared.group.free_store_callbacks();
             shared.trade.free_store_callbacks();
