@@ -1177,6 +1177,8 @@ impl Client {
         // Observe its live registry now, before either loading or world update.
         if let Some(world) = self.world.as_mut() {
             world.set_client_farclip(self.session.world_farclip())?;
+            let (ghost, ffx) = self.session.player_lighting_state();
+            world.set_player_lighting_state(ghost, ffx);
         }
         if let (Some(loading), Some(world)) = (&mut self.loading, &mut self.world) {
             let started = Instant::now();

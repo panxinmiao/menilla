@@ -810,6 +810,25 @@ impl NativeSession {
             .unwrap_or(350.)
             .clamp(177., 777.)
     }
+
+    /// Screen-wide death effects belong to SelfPlayer, including while possessing another body.
+    pub(crate) fn player_lighting_state(&self) -> (bool, menilla_world::environment::ffx::FfxSwitches) {
+        use menilla_world::environment::ffx::FfxSwitches;
+
+        let shared = self.shared.borrow();
+        let ghost = shared
+            .objects
+            .active_player()
+            .and_then(|guid| shared.objects.object(guid))
+            .is_some_and(|player| player.fields.player_is_ghost());
+        let enabled = |name| shared.cvars.flag(name).unwrap_or(true);
+        let ffx = FfxSwitches {
+            master: enabled("ffx"),
+            glow: enabled("ffxGlow"),
+            death: enabled("ffxDeath"),
+        };
+        (ghost, ffx)
+    }
     /// The live server-synced clock, including its unset-night state.
     pub fn game_time_minute(&self) -> u32 {
         self.shared.borrow().game_time.minute_of_day()

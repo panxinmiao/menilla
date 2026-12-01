@@ -355,6 +355,38 @@ impl ResidencyEnvironment<'_> {
 }
 
 impl Atmosphere {
+    /// The DBC ghost sky is independent of resident WMO skyboxes. Load it at first selection.
+    pub(crate) fn prepare_ghost_sky(
+        &mut self,
+        engine: &mut Engine,
+        chain: &mut Chain,
+        path: &str,
+        lights: Arc<SourceLightBindings>,
+    ) -> Result<()> {
+        let skyboxes = &mut self.sky.skyboxes;
+        if skyboxes.ghost_request.as_deref() == Some(path) {
+            return Ok(());
+        }
+        if !skyboxes.has(path) {
+            let data = load_skybox_assets(chain, &[path.to_owned()]);
+            data.validate_transport()?;
+            let scene = engine
+                .scene_manager
+                .active_scene_mut()
+                .context("missing world sky scene")?;
+            skyboxes.append(scene, &data, lights);
+            self.sky_missing.extend(
+                data.missing
+                    .iter()
+                    .map(|m| format!("{}: {}", m.path, m.reason)),
+            );
+            self.sky_missing.sort();
+            self.sky_missing.dedup();
+        }
+        skyboxes.ghost_request = Some(path.to_owned());
+        Ok(())
+    }
+
     pub fn set_source_config(
         &mut self,
         config: crate::runtime::source_environment_config::SourceEnvironmentConfig,
@@ -863,7 +895,7 @@ impl Atmosphere {
             Some(catalog),
             map,
             menilla_assets::myth_to_wow(eye + origin),
-            false,
+            light.ghost,
             wmo_weight,
         );
         self.sky.sync(
@@ -950,7 +982,7 @@ impl Atmosphere {
             world_live: light.is_some(),
             zone_glow: light.map(|l| l.zone_glow),
             glue: GlueFfx::default(),
-            ghost: false,
+            ghost: light.is_some_and(|sample| sample.ghost),
             drunk_fraction: 0.,
             eye_liquid: verdict.map(|v| v.liquid.submersion),
             elapsed_ms: (now * 1000.) as u64,
@@ -1187,6 +1219,7 @@ impl Atmosphere {
             })
             .collect();
         serde_json::json!({"celestial":self.sky.celestial.diagnostics(scene),
+            "visible_skybox":self.sky.skyboxes.visible_path(scene),
             "liquid":liquid,"ffx_uniform":self.frame.uniform})
     }
 

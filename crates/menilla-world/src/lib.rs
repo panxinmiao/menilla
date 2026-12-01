@@ -200,6 +200,7 @@ pub struct WorldView {
     source_config: runtime::source_environment_config::SourceEnvironmentConfig,
     options: ViewOptions,
     world_time: Option<WorldTime>,
+    player_ghost: bool,
     consumed_world_time: Option<WorldTime>,
     chain: Chain,
     map_tiles: Option<MapTiles>,
@@ -469,6 +470,7 @@ impl WorldView {
             },
             options,
             world_time: None,
+            player_ghost: false,
             consumed_world_time: None,
             chain,
             map_tiles,
@@ -718,6 +720,16 @@ impl WorldView {
     /// Consume the session's already sampled clock; this never ticks or repairs it.
     pub fn set_world_time(&mut self, time: WorldTime) {
         self.world_time = Some(time);
+    }
+
+    pub fn set_player_lighting_state(&mut self, ghost: bool, ffx: environment::ffx::FfxSwitches) {
+        self.player_ghost = ghost;
+        if self.source_config.ffx != ffx {
+            self.source_config.ffx = ffx;
+            if let Some(atmosphere) = &mut self.atmosphere {
+                atmosphere.set_source_config(self.source_config);
+            }
+        }
     }
     /// The time sample used by the latest completed light publication.
     pub fn consumed_world_time(&self) -> Option<WorldTime> {
@@ -1221,7 +1233,7 @@ impl WorldView {
                 minute_f: time.minute_f,
                 submersion: verdict.liquid.submersion,
                 eye_z: camera_wow[2],
-                ghost: false,
+                ghost: self.player_ghost,
                 sky_density: self
                     .atmosphere
                     .as_ref()
@@ -1244,6 +1256,16 @@ impl WorldView {
             self.wall_seconds
         };
         if let Some(atmosphere) = &mut self.atmosphere {
+            if self.player_ghost {
+                if let Some(path) = self.light_catalog.ghost_skybox(self.map_id, camera_wow) {
+                    atmosphere.prepare_ghost_sky(
+                        engine,
+                        &mut self.chain,
+                        path,
+                        self.lights.bindings(),
+                    )?;
+                }
+            }
             let ground = self
                 .rooms
                 .ground_query()

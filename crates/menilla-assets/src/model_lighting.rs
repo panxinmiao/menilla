@@ -141,6 +141,8 @@ pub struct ResolvedClouds {
 /// Model consumers' subset of WowLighting; no guessed neutral ambient or PBR lights.
 #[derive(Clone, Copy, Debug)]
 pub struct ResolvedModelLighting {
+    /// The player flag that selected the light bands also selects the skybox and world FFX.
+    pub ghost: bool,
     pub sky: ResolvedSky,
     pub clouds: ResolvedClouds,
     /// Same-sample authored LightFloatBand glow, before source FFX quantization.
@@ -216,6 +218,7 @@ pub fn resolve_model_lighting(
         .ocean_depth_factors(input.eye_z)
         .unwrap_or((1.0, 1.0));
     ResolvedModelLighting {
+        ghost: input.ghost,
         sky: ResolvedSky {
             sky: atmo.sky,
             fog_color: atmo.fog_color,

@@ -85,6 +85,7 @@ fn light() -> ResolvedModelLighting {
         end: 350.,
     };
     ResolvedModelLighting {
+        ghost: false,
         sky: ResolvedSky {
             sky: [[0.1; 3]; 5],
             fog_color: [0.1; 3],

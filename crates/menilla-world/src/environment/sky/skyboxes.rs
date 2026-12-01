@@ -26,6 +26,7 @@ pub struct SourceSkyboxes {
     resources: SkyResources,
     parts: Vec<Part>,
     frozen: bool,
+    pub(crate) ghost_request: Option<String>,
 }
 impl SourceSkyboxes {
     #[cfg(test)]
@@ -48,8 +49,24 @@ impl SourceSkyboxes {
         lights: Arc<SourceLightBindings>,
         frozen: bool,
     ) -> Self {
-        let mut resources = SkyResources::new(assets);
-        let mut parts = vec![];
+        let mut skyboxes = Self {
+            resources: SkyResources::new(assets),
+            parts: Vec::new(),
+            frozen,
+            ghost_request: None,
+        };
+        skyboxes.append(scene, data, lights);
+        skyboxes
+    }
+
+    pub(crate) fn append(
+        &mut self,
+        scene: &mut Scene,
+        data: &SkyAssets,
+        lights: Arc<SourceLightBindings>,
+    ) {
+        let resources = &mut self.resources;
+        let parts = &mut self.parts;
         for (path, model) in &data.skyboxes {
             for (index, sub) in model.batches.iter().enumerate() {
                 let positions = sub
@@ -113,11 +130,12 @@ impl SourceSkyboxes {
                 });
             }
         }
-        Self {
-            resources,
-            parts,
-            frozen,
-        }
+    }
+    pub(crate) fn visible_path(&self, scene: &Scene) -> Option<&str> {
+        self.parts
+            .iter()
+            .find(|p| scene.node(p.node).is_some_and(|n| n.visible))
+            .map(|p| p.path.as_str())
     }
     pub fn has(&self, path: &str) -> bool {
         self.parts.iter().any(|p| p.path == path)

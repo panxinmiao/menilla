@@ -910,6 +910,8 @@ mod ground_reticle;
 mod selection_ring;
 #[path = "weather.rs"]
 mod weather;
+#[path = "ghost_light.rs"]
+mod ghost_light;
 #[path = "water_foam.rs"]
 mod water_foam;
 #[path = "exploration_sound.rs"]
