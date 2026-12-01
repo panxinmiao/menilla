@@ -1,9 +1,9 @@
 //! Pinned631 creature_anim/lod.rs: park pose work, preserving animation clocks.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::ActorFacingFrame;
+use super::{ActorFacingFrame, ActorState};
 use crate::{runtime::source_visibility::live_world, WorldView};
 use anyhow::{Context, Result};
-use menilla_assets::source_wmo_portal::Frustum;
+use menilla_assets::source_wmo_portal::{Frustum, SourceGroundQuery};
 use myth::prelude::*;
 #[derive(Clone, Copy)]
 struct Switches {
@@ -51,6 +51,41 @@ fn sphere_visible(frustum: &Frustum, center: Vec3, radius: f32) -> bool {
         .iter()
         .take(5)
         .all(|plane| plane.normal_d().dot(center.extend(1.)) + radius >= 0.)
+}
+
+impl ActorState {
+    /// Sample the unit's feet once. A seated rider inherits the mount's stance
+    /// through its attachment; a mount without a seat leaves both rigs grounded.
+    fn conform_to_ground(
+        &mut self,
+        scene: &mut Scene,
+        ground: Option<&SourceGroundQuery>,
+        origin: Vec3,
+        dt: f32,
+    ) -> Result<()> {
+        let seated = self.mount.visual.as_ref().is_some_and(|mount| mount.seated);
+        let body = self.root.zip(self.conform.as_mut()).filter(|_| !seated);
+        let mount = self
+            .mount
+            .visual
+            .as_mut()
+            .and_then(|mount| mount.conform.as_mut().map(|conform| (mount.root, conform)));
+        if body.is_none() && mount.is_none() {
+            return Ok(());
+        }
+        let normal = if let Some(ground) = ground.filter(|_| !self.lod.parked) {
+            let feet =
+                live_world(scene, self.entity).context("terrain conform unit transform missing")?;
+            let probe = Vec3::from(feet.translation) + origin + 2. * Vec3::Y;
+            ground.cast_decal_hit(probe, 6.).map(|hit| hit.normal)
+        } else {
+            None
+        };
+        for (root, conform) in body.into_iter().chain(mount) {
+            conform.sync(scene, root, normal, dt, self.lod.parked)?;
+        }
+        Ok(())
+    }
 }
 impl WorldView {
     /// Same-frame room query/publication has settled; runs before the single
@@ -134,15 +169,8 @@ impl WorldView {
                         .set_pose_evaluation_enabled(evaluate_imported_pose);
                 }
             }
-            if let (Some(mount), Some(ground)) = (&mut actor.mount.visual, ground.as_deref()) {
-                mount.conform_to_ground(
-                    scene,
-                    actor.entity,
-                    ground,
-                    self.origin,
-                    dt,
-                    actor.lod.parked,
-                )?;
+            if !flags.no_mount_tilt {
+                actor.conform_to_ground(scene, ground.as_deref(), self.origin, dt)?;
             }
         }
         Ok(())

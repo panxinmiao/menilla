@@ -85,6 +85,7 @@ impl WorldView {
                 driver: None,
                 sheath: None,
                 pose: None,
+                conform: None,
                 decoded: None,
                 pick_model: None,
                 locomotion: super::locomotion::Locomotion::new(input.orientation),
@@ -143,6 +144,7 @@ impl WorldView {
             actor.model_key = None;
             actor.driver = None;
             actor.pose = None;
+            actor.conform = None;
             actor.decoded = None;
             actor.pick_model = None;
             actor.status = ActorStatus::NoDisplay;
@@ -222,6 +224,7 @@ impl WorldView {
                         actor.gameobject_animation = None;
                         actor.driver = None;
                         actor.pose = None;
+                        actor.conform = None;
                         actor.decoded = None;
                         actor.pick_model = None;
                         actor.status = ActorStatus::NoDisplay;
@@ -577,6 +580,7 @@ impl WorldView {
             .set_scale(1.);
         let mut driver = None;
         let mut pose = None;
+        let mut conform = None;
         let mut go_animation = None;
         let installed = (|| {
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
@@ -659,6 +663,9 @@ impl WorldView {
                     // transitions and driver here. The first real driver pass
                     // is next frame; dt=0 is still a pass (death/RNG/edges).
                     handle.seed_source_driver_clock(self.seconds, !input.fields.unit_is_dead());
+                    conform = crate::runtime::source_conform::TerrainConform::for_pose(
+                        scene, root, &decoded, &handle,
+                    )?;
                     #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                     {
                         self.diagnostic_update_phase_times[13] += source_pose_started.elapsed();
@@ -746,6 +753,7 @@ impl WorldView {
         actor.driver = driver;
         actor.gameobject_animation = go_animation;
         actor.pose = pose;
+        actor.conform = conform;
         actor.pick_model = Some(prepared.picking.clone());
         actor.decoded = Some(decoded);
         if actor.driver.is_some() {

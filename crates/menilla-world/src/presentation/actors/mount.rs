@@ -6,7 +6,6 @@ use crate::{
         actor_pose::{ActorPoseHandle, ActorPoseSource, CameraFrame},
         source_conform::TerrainConform,
         source_creature_animation::{CreatureFrame, SourceCreatureAnimation},
-        source_visibility::live_world,
     },
     ModelEntry, WorldView,
 };
@@ -15,7 +14,6 @@ use menilla_assets::{
     material_animation::ModelAnimationKind,
     source_attachments::SourceEndpoints,
     source_creature_animation::{select, AnimRng, MovementState, Request, Wielded},
-    source_wmo_portal::SourceGroundQuery,
     PublishedModel,
 };
 use myth::prelude::*;
@@ -39,12 +37,12 @@ pub(super) struct MountVisual {
     pub source: Arc<source::PreparedModel>,
     pub model: PublishedModel,
     pub scale: f32,
-    seated: bool,
+    pub(super) seated: bool,
     driver: Option<SourceCreatureAnimation>,
     pub pose: Option<ActorPoseHandle>,
     pub lod: RigLod,
     pub endpoints: Option<SourceEndpoints>,
-    conform: Option<TerrainConform>,
+    pub(super) conform: Option<TerrainConform>,
 }
 
 impl MountState {
@@ -224,7 +222,7 @@ impl WorldView {
     fn install_mount_visual(
         &mut self,
         engine: &mut Engine,
-        actor: &ActorState,
+        actor: &mut ActorState,
         key: String,
         source: Arc<source::PreparedModel>,
         published: Option<PublishedModel>,
@@ -314,16 +312,7 @@ impl WorldView {
                 self.rooms.actor_pose_admission(root),
             )?;
             handle.seed_source_driver_clock(self.seconds, true);
-            let mode = source
-                .decoded
-                .source_info
-                .as_ref()
-                .map_or(0, |info| info.terrain_tilt);
-            if mode != 0 {
-                let tilt = TerrainConform::attach(scene, root, mode)?;
-                handle.set_conform_carrier(Some(tilt.carrier()));
-                conform = Some(tilt);
-            }
+            conform = TerrainConform::for_pose(scene, root, &source.decoded, &handle)?;
             pose = Some(handle);
             self.effects.order_after_pose(scene, root)?;
             let points = SourceEndpoints::from_prepared_or_else(
@@ -366,6 +355,9 @@ impl WorldView {
         })();
         let seated = match installed {
             Ok(Some(seat)) => {
+                if let Some(body) = &mut actor.conform {
+                    body.level_for_seat(scene);
+                }
                 scene.attach(actor.body_seat, seat);
                 scene
                     .edit_node(actor.body_seat)
@@ -395,30 +387,6 @@ impl WorldView {
 }
 
 impl MountVisual {
-    /// Conform the mount's bones and everything riding its authored seat.
-    /// The rider unit and the mount's model root retain their world yaw.
-    pub(super) fn conform_to_ground(
-        &mut self,
-        scene: &mut Scene,
-        host: NodeHandle,
-        ground: &SourceGroundQuery,
-        origin: Vec3,
-        dt: f32,
-        parked: bool,
-    ) -> Result<()> {
-        let Some(conform) = &mut self.conform else {
-            return Ok(());
-        };
-        let normal = if parked {
-            None
-        } else {
-            let feet = live_world(scene, host).context("mount conform rider transform missing")?;
-            let probe = Vec3::from(feet.translation) + origin + 2. * Vec3::Y;
-            ground.cast_decal_hit(probe, 6.).map(|hit| hit.normal)
-        };
-        conform.sync(scene, self.root, normal, dt, parked)
-    }
-
     pub(super) fn route_request(&mut self, request: Request) {
         if let (Some(driver), Request::Emote { anim_id, .. }) = (&mut self.driver, request) {
             if select::route_mounted(anim_id).mount {

@@ -293,6 +293,215 @@ fn check_installed_slope(
     assert!(rotation(horse).angle_between(Quat::IDENTITY) < 1e-4);
     let ancestors = std::iter::successors(Some(seat), |&node| scene.node(node)?.parent());
     assert!(ancestors.into_iter().any(|node| node == carrier));
+    view.update_client_actor_pose(engine, rider).unwrap();
+    check_unmounted_displays_on_slope(view, engine, feet, n);
+}
+
+fn check_unmounted_displays_on_slope(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    feet: Vec3,
+    normal: Vec3,
+) {
+    use benilla_protocol::{field::FIELD_UNIT_DISPLAYID, messages::ObjectType};
+    const CREATURE: u64 = 0x43;
+    // Face obliquely to the slope so pitch-only and pitch plus roll are distinguishable.
+    let yaw = normal.x.atan2(normal.z) + std::f32::consts::FRAC_PI_4;
+    let facing = Quat::from_rotation_y(yaw);
+    let local_normal = facing.inverse() * normal;
+    let pitch = Quat::from_rotation_x(local_normal.z.atan2(local_normal.y));
+    let mut previous = None;
+    // Installed M2 flags: Wolf = 1, Crab = 3, Kobold = 0.
+    for (display, expected_up) in [
+        (161, facing * pitch * Vec3::Y),
+        (342, normal),
+        (26, Vec3::Y),
+    ] {
+        let fields = ObjectFields::from_pairs(&[
+            (0, CREATURE as u32),
+            (2, 9),
+            (4, 1f32.to_bits()),
+            (22, 100),
+            (28, 100),
+            (FIELD_UNIT_DISPLAYID, display),
+        ])
+        .into_created(ObjectType::Unit);
+        let creature = ActorInput {
+            guid: CREATURE,
+            kind: EntityKind::Unit,
+            fields: &fields,
+            position_wow: menilla_assets::myth_to_wow(feet),
+            orientation: yaw,
+        };
+        let change = if let Some(old) = previous {
+            ActorChange::Field {
+                index: FIELD_UNIT_DISPLAYID,
+                old,
+                new: display,
+            }
+        } else {
+            view.begin_client_actor_entity(
+                engine,
+                creature,
+                crate::effects::client::Owner {
+                    guid: CREATURE,
+                    allocation: 1,
+                },
+            )
+            .unwrap();
+            ActorChange::Create
+        };
+        let ActorStatus::Ready(body) = view.observe_client_actor(engine, creature, change).unwrap()
+        else {
+            panic!("installed creature display {display} must publish");
+        };
+        previous = Some(display);
+        tick(view, engine, creature, MovementState::default());
+        let entity = view.client_actor_entity(CREATURE).unwrap();
+        let scene = engine.scene_manager.active_scene().unwrap();
+        let movement = scene.world_transform(entity).unwrap();
+        assert!(Vec3::from(movement.translation).abs_diff_eq(feet - view.origin, 1e-3));
+        assert!(movement
+            .to_scale_rotation_translation()
+            .1
+            .abs_diff_eq(facing, 1e-4));
+        // Inspect the live frame that drives the first M2 bone's skinning, independent
+        // of the bone's authored animation and of the implementation's carrier handle.
+        let rig = scene.animation_mixers.get(body).unwrap().rig();
+        let bone = *rig
+            .bones
+            .iter()
+            .find(|&&node| scene.name(node) == Some("m2_bone_0"))
+            .unwrap();
+        let frame = scene.node(bone).unwrap().parent().unwrap();
+        let actual_up = scene
+            .world_transform(frame)
+            .unwrap()
+            .transform_vector3(Vec3::Y)
+            .normalize();
+        assert!(
+            actual_up.abs_diff_eq(expected_up, 1e-3),
+            "unmounted display {display}: root-bone frame up {actual_up:?}, expected {expected_up:?}"
+        );
+        if display == 161 {
+            check_wolf_slope_pixels(view, engine, creature, frame, feet, facing);
+            let mut mounted_fields = fields.clone();
+            mounted_fields.merge(ObjectFields::from_pairs(&[(
+                FIELD_UNIT_MOUNTDISPLAYID,
+                HORSE_DISPLAY,
+            )]));
+            for (old, new, fields) in [
+                (0, HORSE_DISPLAY, &mounted_fields),
+                (HORSE_DISPLAY, 0, &fields),
+            ] {
+                let input = ActorInput { fields, ..creature };
+                let change = ActorChange::Field {
+                    index: FIELD_UNIT_MOUNTDISPLAYID,
+                    old,
+                    new,
+                };
+                assert_eq!(
+                    view.observe_client_actor(engine, input, change).unwrap(),
+                    ActorStatus::Ready(body)
+                );
+                tick(view, engine, input, MovementState::default());
+                let scene = engine.scene_manager.active_scene().unwrap();
+                let up = |node| {
+                    scene
+                        .world_transform(node)
+                        .unwrap()
+                        .transform_vector3(Vec3::Y)
+                        .normalize()
+                };
+                if new != 0 {
+                    let rider_seat = view.client_actors.actors[&CREATURE].body_seat;
+                    assert!(
+                        up(frame).abs_diff_eq(up(rider_seat), 1e-3),
+                        "a flagged rider must inherit the mount seat without a second pitch"
+                    );
+                } else {
+                    assert!(
+                        up(frame).abs_diff_eq(expected_up, 1e-3),
+                        "dismount must restore the wolf's own ground pitch immediately"
+                    );
+                }
+                assert!(up(entity).abs_diff_eq(Vec3::Y, 1e-4));
+            }
+        }
+    }
+}
+
+fn check_wolf_slope_pixels(
+    view: &mut WorldView,
+    engine: &mut Engine,
+    creature: ActorInput<'_>,
+    bone_frame: NodeHandle,
+    feet: Vec3,
+    facing: Quat,
+) {
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    let original_camera = scene.node(view.camera.node).unwrap().transform.clone();
+    let eye = feet + 4. * (facing * Vec3::X) + 1.6 * Vec3::Y;
+    scene
+        .edit_node(view.camera.node)
+        .set_position_vec(eye - view.origin)
+        .look_at(feet + Vec3::Y - view.origin);
+    let camera = scene.node(view.camera.node).unwrap().transform.rotation;
+    let tilt = scene.node(bone_frame).unwrap().transform.rotation;
+    view.set_client_camera(engine, menilla_assets::myth_to_wow(eye), camera)
+        .unwrap();
+    view.update(engine, 0.).unwrap();
+    engine.update(0.);
+    let tilted = render(view, engine);
+    engine
+        .scene_manager
+        .active_scene_mut()
+        .unwrap()
+        .edit_node(bone_frame)
+        .set_rotation(Quat::IDENTITY);
+    engine.update(0.);
+    let level = render(view, engine);
+    let out_of_view = ActorInput {
+        position_wow: menilla_assets::myth_to_wow(feet + Vec3::Y * 100.),
+        ..creature
+    };
+    view.update_client_actor_pose(engine, out_of_view).unwrap();
+    view.update(engine, 0.).unwrap();
+    engine.update(0.);
+    let background = render(view, engine);
+    // Compare the silhouette in two poses against the same empty hillside, with the clock frozen.
+    let differs = |a: &[u8], b: &[u8]| a[..3].iter().zip(b).any(|(a, b)| a.abs_diff(*b) > 8);
+    let (mut on_slope, mut on_level, mut changed) = (0, 0, 0);
+    for ((slope, flat), empty) in tilted
+        .chunks_exact(4)
+        .zip(level.chunks_exact(4))
+        .zip(background.chunks_exact(4))
+    {
+        let slope_visible = differs(slope, empty);
+        let flat_visible = differs(flat, empty);
+        on_slope += usize::from(slope_visible);
+        on_level += usize::from(flat_visible);
+        changed += usize::from(slope_visible != flat_visible);
+    }
+    assert!(
+        on_slope > 100 && on_level > 100,
+        "wolf pixel coverage: {on_slope} tilted, {on_level} flat"
+    );
+    assert!(
+        changed > 8,
+        "tilting the wolf changed only {changed} silhouette pixels"
+    );
+    eprintln!("wolf silhouette: {on_slope} tilted, {on_level} flat, {changed} pixels changed");
+    view.update_client_actor_pose(engine, creature).unwrap();
+    let scene = engine.scene_manager.active_scene_mut().unwrap();
+    scene.edit_node(bone_frame).set_rotation(tilt);
+    view.set_client_camera(
+        engine,
+        menilla_assets::myth_to_wow(original_camera.position + view.origin),
+        original_camera.rotation,
+    )
+    .unwrap();
+    engine.update(0.);
 }
 
 #[test]

@@ -38,6 +38,30 @@ pub struct TerrainConform {
     up: Option<Vec3>,
 }
 impl TerrainConform {
+    pub(crate) fn for_pose(
+        scene: &mut Scene,
+        root: NodeHandle,
+        model: &menilla_assets::DecodedModel,
+        pose: &super::actor_pose::ActorPoseHandle,
+    ) -> Result<Option<Self>> {
+        let mode = model
+            .source_info
+            .as_ref()
+            .map_or(0, |info| info.terrain_tilt);
+        if mode == 0 {
+            return Ok(None);
+        }
+        let conform = Self::attach(scene, root, mode)?;
+        pose.set_conform_carrier(Some(conform.carrier));
+        Ok(Some(conform))
+    }
+
+    /// A seated rider inherits the mount's slope through attachment 0.
+    pub(crate) fn level_for_seat(&mut self, scene: &mut Scene) {
+        self.up = None;
+        scene.edit_node(self.carrier).set_rotation(Quat::IDENTITY);
+    }
+
     pub fn carrier(&self) -> NodeHandle {
         self.carrier
     }

@@ -225,6 +225,7 @@ impl ActorState {
             driver: None,
             sheath: None,
             pose: None,
+            conform: None,
             decoded: None,
             pick_model: None,
             locomotion: locomotion::Locomotion::new(input.orientation),
