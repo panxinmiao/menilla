@@ -2958,7 +2958,6 @@ impl NativeSession {
                         shared.tabard = Default::default();
                         shared.names.insert_player(*self_guid, name.clone(), None);
                         shared.social.clear_session();
-                        let _ = shared.commands.send(menilla_session::ClientCommand::FriendListRequest);
                     }
                     self.account_data.borrow_mut().reset();
                     self.billing = *billing;

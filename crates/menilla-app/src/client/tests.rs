@@ -458,6 +458,10 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
     ));
     assert!(session.entry_load_pending());
     assert!(session.world_ui.is_none());
+    assert!(
+        harness.commands.is_empty(),
+        "the pre-create login edge does not request a friend or world-state refresh"
+    );
     harness
         .events
         .send(SessionEvent::PlayedTime {
@@ -606,30 +610,29 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
             .unwrap(),
         "PLAYER_LOGIN:100,PLAYER_ENTERING_WORLD:100"
     );
-    assert!(matches!(
-        harness.commands.try_recv().unwrap(),
-        ClientCommand::NameQuery { guid: 0x43 }
-    ));
-    assert!(matches!(
-        harness.commands.try_recv().unwrap(),
-        ClientCommand::SetActiveMover { guid: 0x42 }
-    ));
-    assert!(matches!(
-        harness.commands.try_recv().unwrap(),
-        ClientCommand::RequestRaidInfo
-    ));
-    assert!(matches!(
-        harness.commands.try_recv().unwrap(),
-        ClientCommand::GmTicketGet
-    ));
-    assert!(matches!(
-        harness.commands.try_recv().unwrap(),
-        ClientCommand::QueryTime
-    ));
-    assert!(
-        harness.commands.is_empty(),
-        "peer name, mover claim, stock UI requests, then the quest-log clock query keep source entry order"
-    );
+    let entry_commands: Vec<_> = harness.commands.try_iter().collect();
+    let [
+        ClientCommand::NameQuery { guid: 0x43 },
+        ClientCommand::SetActiveMover { guid: 0x42 },
+        ClientCommand::RequestRaidInfo,
+        ClientCommand::GmTicketGet,
+        ClientCommand::QueryTime,
+        paper_commands @ ..,
+        ClientCommand::QueryNextMailTime,
+        ClientCommand::BattlefieldStatusRequest,
+        ClientCommand::MeetingStoneStatusQuery,
+    ] = entry_commands.as_slice() else {
+        panic!("unexpected world-entry command sequence: {entry_commands:?}");
+    };
+    // The five items in build 5875's Stationery.dbc, in row order.
+    let stationery = [8164, 9311, 18154, 21140, 22058];
+    assert_eq!(paper_commands.len(), stationery.len());
+    for (command, expected) in paper_commands.iter().zip(stationery) {
+        assert!(
+            matches!(command, ClientCommand::ItemQuery { entry, guid: 0 } if *entry == expected),
+            "expected stationery item {expected}, got {command:?}"
+        );
+    }
     ui.script
         .hosted(&mut ui.host, |script| {
             script.run("DeleteGMTicket(); GetGMTicket(); GetGMStatus(); GetGMTicket()")
@@ -647,6 +650,8 @@ fn installed_glue_controls_drive_the_native_session_and_keep_logout_link() {
         ),
         "source ticket verbs send synchronously in call order without coalescing"
     );
+    // The window releases the map-loading cover after entry. This fixture owns that edge.
+    session.set_interface_covered(false);
     ui_reload::assert_installed_round_trip(&mut session, &harness, &mut elapsed);
     let before_logout =
         super::world_time_tests::assert_world_packets(&mut session, &harness, &mut elapsed);
