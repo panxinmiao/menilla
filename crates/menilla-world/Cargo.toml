@@ -12,6 +12,10 @@ path = "src/lib.rs"
 name = "backend_compare"
 required-features = ["ui"]
 
+[[example]]
+name = "macos_stock_cursor"
+required-features = ["ui"]
+
 [lints]
 workspace = true
 
@@ -27,7 +31,7 @@ rdg-profile = ["myth/rdg_bench_support"]
 frame_timeline = ["myth/frame_timeline"]
 # Native scene kernels only; source callbacks and the compositor keep their order.
 parallel-scene = ["myth/parallel_transforms", "myth/parallel_animation"]
-ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys"]
+ui = ["dep:benilla-ui", "dep:winit", "menilla-assets/ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys", "dep:windows-sys", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:image"]
 audio = ["dep:menilla-audio", "dep:benilla-ui", "dep:wasm-bindgen", "dep:wasm-bindgen-futures", "dep:js-sys", "dep:web-sys"]
 dev = ["benilla-formats/dev", "menilla-assets/dev"]
 
@@ -70,6 +74,12 @@ rayon = "=1.12.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"], optional = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { version = "0.5", optional = true }
+objc2-app-kit = { version = "0.2", features = ["NSCursor", "NSImage", "NSView", "NSWindow", "NSResponder"], optional = true }
+objc2-foundation = { version = "0.2", features = ["NSData", "NSGeometry"], optional = true }
+image = { workspace = true, optional = true }
 
 [dev-dependencies]
 pollster.workspace = true

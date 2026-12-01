@@ -1,5 +1,7 @@
 //! Source cursor pictures/hotspot and Myth platform output; the host selects its verbs.
 mod capture;
+#[cfg(target_os = "macos")]
+mod native_macos;
 #[cfg(windows)]
 mod native_windows;
 mod payload;

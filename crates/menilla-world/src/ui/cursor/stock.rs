@@ -121,6 +121,8 @@ pub struct StockCursor {
     hidden: bool,
     software: bool,
     last_visible: Option<bool>,
+    #[cfg(target_os = "macos")]
+    native_macos: Option<super::native_macos::NativeCursors>,
     #[cfg(windows)]
     native: Option<super::native_windows::NativeCursors>,
     #[cfg(windows)]
@@ -140,6 +142,8 @@ impl StockCursor {
             hidden: false,
             software: true,
             last_visible: None,
+            #[cfg(target_os = "macos")]
+            native_macos: None,
             #[cfg(windows)]
             native: None,
             #[cfg(windows)]
@@ -226,6 +230,20 @@ impl StockCursor {
         let Some(window) = window.as_any().downcast_ref::<winit::window::Window>() else {
             return;
         };
+        let inside = self.focused && self.position.is_some();
+        #[cfg(target_os = "macos")]
+        {
+            if self.native_macos.is_none() {
+                self.native_macos = super::native_macos::NativeCursors::new(window);
+            }
+            if let Some(native) = &mut self.native_macos {
+                let picture = self.current.as_deref().and_then(|key| {
+                    self.images.get(key).map(|image| (key, image.size, image.rgba.as_slice()))
+                });
+                self.software = native.present(inside, self.hidden, picture);
+                return;
+            }
+        }
         #[cfg(windows)]
         {
             if !self.native_attempted {
@@ -261,7 +279,6 @@ impl StockCursor {
                 }
             }
         }
-        let inside = self.focused && self.position.is_some();
         let visible = !inside || (!self.hidden && !(self.software && self.current.is_some()));
         if self.last_visible != Some(visible) {
             window.set_cursor_visible(visible);
