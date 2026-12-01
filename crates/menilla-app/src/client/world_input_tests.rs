@@ -242,6 +242,7 @@ fn input_with_readiness(
                 frame_travel: Some([0.; 2]),
             },
             world_query_ready,
+            Some(event),
             &mut trace,
         )
     });
@@ -567,6 +568,7 @@ fn installed_stock_input_latches_actual_posed_pick_across_camera_move_and_empty_
                 frame_travel: Some([0.; 2]),
             },
             false,
+            None,
             &mut |_, _| panic!("movement cannot query unready geometry"),
         );
         assert_eq!(

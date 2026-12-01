@@ -16,6 +16,7 @@ use menilla_world::{
 use myth::prelude::Engine;
 pub(crate) use selection_click::ClickContext;
 use std::rc::Rc;
+use winit::event::{MouseButton, WindowEvent};
 pub(crate) mod pointer;
 
 impl selection::TabProjection for ClientProjection {
@@ -254,6 +255,7 @@ pub(crate) fn dispatch(
     cursor: Option<[f32; 2]>,
     size: (u32, u32),
     context: selection_click::ClickContext,
+    event: Option<&WindowEvent>,
 ) -> bool {
     let projection = world.client_camera_projection(engine, size);
     let catalogs = host.catalogs.clone();
@@ -265,6 +267,7 @@ pub(crate) fn dispatch(
         cursor,
         context,
         world.client_pick_ready(),
+        event,
         &mut |shared, ray| {
             world.client_pick_ray(engine, cache, ray, pick_guids(shared), |g| {
                 facts(shared, &catalogs, g)
@@ -275,6 +278,11 @@ pub(crate) fn dispatch(
 
 fn pick_guids(shared: &SharedState) -> impl Iterator<Item = u64> + '_ {
     shared.objects.listed_guids().iter().copied()
+}
+
+fn object_mouseover(shared: &SharedState, catalogs: &ClientCatalogs, guid: u64) -> bool {
+    shared.spell_state.targeting.active()
+        || super::gameobjects::pick_policy(shared, catalogs, guid).is_some_and(|p| p.0)
 }
 
 /// The scoped input path takes a live ray tracer, never a cached hover. A
@@ -289,6 +297,7 @@ fn dispatch_trace(
     cursor: Option<[f32; 2]>,
     context: ClickContext,
     world_query_ready: bool,
+    event: Option<&WindowEvent>,
     trace: &mut dyn FnMut(&SharedState, PickRay) -> anyhow::Result<PickOutcome>,
 ) -> bool {
     let catalogs = host.catalogs.clone();
@@ -352,6 +361,23 @@ fn dispatch_trace(
         pick.ray = Some(menilla_assets::myth_to_wow(ray.direction));
         Some(pick)
     };
+    // PointerFeed::world_pick uses the published unit and GameObject slots,
+    // then the world occlusion distance. Both edges route a held payload.
+    if matches!(event, Some(WindowEvent::MouseInput { button: MouseButton::Left, .. }))
+        && script.cursor_payload().is_some()
+    {
+        let shared = host.shared.borrow();
+        let world_pick = match pick(&shared, None) {
+            Some(hit) if hit.unit.is_some()
+                || hit.object.is_some_and(|guid| object_mouseover(&shared, &catalogs, guid)) =>
+            {
+                WorldPick::Object
+            }
+            Some(hit) if hit.world_distance.is_finite() => WorldPick::Terrain,
+            _ => WorldPick::Nothing,
+        };
+        script.set_world_pick(world_pick);
+    }
     let consumed = script.hosted(
         &mut InputHost {
             host,

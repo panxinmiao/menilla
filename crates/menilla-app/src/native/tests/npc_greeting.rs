@@ -123,6 +123,108 @@ pub(super) fn merchant_fixture() -> (Client, Engine, Duration, Harness, [f32; 3]
 }
 
 #[test]
+#[ignore = "requires installed Northshire, stock FrameXML and a headless GPU; MemoryNet"]
+fn installed_item_on_model_selects_the_npc_and_ground_confirms_deletion() {
+    const ITEM: u64 = ((benilla_protocol::guid::HIGH_ITEM as u64) << 48) | 0x711;
+    const ENTRY: u32 = 2589;
+    let (mut client, mut engine, mut elapsed, harness, position) = merchant_fixture();
+    for event in [
+        SessionEvent::ItemTemplate {
+            entry: ENTRY,
+            info: Some(Box::new(crate::client::tests::item_info("Linen Cloth"))),
+        },
+        SessionEvent::ItemCreate {
+            guid: ITEM,
+            container: false,
+            fields: ObjectFields::from_pairs(&[
+                (0, ITEM as u32),
+                (1, (ITEM >> 32) as u32),
+                (2, 3),
+                (3, ENTRY),
+                (6, 0x42),
+                (8, 0x42),
+                (14, 1),
+            ])
+            .into_created(ObjectType::Item),
+        },
+        SessionEvent::ObjectValues {
+            guid: 0x42,
+            fields: ObjectFields::from_pairs(&[(532, ITEM as u32), (533, (ITEM >> 32) as u32)]),
+        },
+        SessionEvent::ObjectUpdateEnd,
+    ] {
+        harness.events.send(event).unwrap();
+    }
+    step(&mut client, &mut engine, &mut elapsed);
+    let ui = client.session.world_ui.as_mut().unwrap();
+    ui.script
+        .hosted(&mut ui.host, |s| {
+            s.run(
+                r#"
+        local watch = CreateFrame("Frame")
+        watch:RegisterEvent("DELETE_ITEM_CONFIRM")
+        DropConfirms = 0
+        watch:SetScript("OnEvent", function() DropConfirms = DropConfirms + 1 end)
+        PickupContainerItem(0, 1)
+        assert(CursorHasItem() and not UnitExists("target"))
+    "#,
+            )
+        })
+        .unwrap();
+    let target = installed_world::unit_pixel(&mut client, &engine, NPC, position);
+    let (w, h) = engine.size();
+    let ground = [w as f32 * 0.5, h as f32 * 0.63];
+    let world = client.world.as_ref().unwrap();
+    let ground_ray = world
+        .client_pick_screen(&engine, &mut client.picking, ground, (w, h), [], |_| None)
+        .unwrap();
+    assert!(ground_ray.world_distance.is_some());
+    for (pixel, expected_confirms) in [(target, 0), (ground, 1)] {
+        client.cursor = Some(pixel);
+        installed_world::record(
+            &mut client,
+            &engine,
+            pixel,
+            WindowEvent::CursorMoved {
+                device_id: DeviceId::dummy(),
+                position: winit::dpi::PhysicalPosition::new(
+                    f64::from(pixel[0]),
+                    f64::from(pixel[1]),
+                ),
+            },
+        );
+        click(&mut client, &engine, pixel, MouseButton::Left);
+        step(&mut client, &mut engine, &mut elapsed);
+        let ui = client.session.world_ui.as_mut().unwrap();
+        let (held, confirms) = ui
+            .script
+            .hosted(&mut ui.host, |s| {
+                s.eval::<(bool, i32)>("return CursorHasItem() == 1, DropConfirms")
+            })
+            .unwrap();
+        let selected = client.pointer.facts.selected.map(|r| r.guid);
+        eprintln!("Northshire click {pixel:?}: selected={selected:?} held={held} delete_confirms={confirms}");
+        assert_eq!(
+            (selected, held, confirms),
+            (Some(NPC), true, expected_confirms)
+        );
+        capture(
+            &client,
+            &mut engine,
+            if expected_confirms == 0 {
+                "item-click-model"
+            } else {
+                "item-click-ground"
+            },
+        );
+    }
+    assert!(!harness
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::DestroyItem { .. })));
+}
+
+#[test]
 #[ignore = "requires installed MYTH_WOW_DATA, WOW_NOSOUND=1, and headless Metal/GPU; MemoryNet"]
 fn installed_npc_click_cycle_and_vendor_greetings_play_at_the_speaker() {
     assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));

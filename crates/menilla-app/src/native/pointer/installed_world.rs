@@ -66,6 +66,7 @@ pub(in crate::native) fn record(
             Some(pixel),
             engine.size(),
             context,
+            Some(&event),
         )
     });
     assert!(ui.script.errors().is_empty(), "{:?}", ui.script.errors());

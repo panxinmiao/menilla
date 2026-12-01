@@ -135,8 +135,7 @@ fn winner(s: &SharedState, c: &ClientCatalogs, pick: TargetPickOutcome) -> Optio
             let PickKey::Object(guid) = go.key else {
                 return false;
             };
-            s.spell_state.targeting.active()
-                || super::super::gameobjects::pick_policy(s, c, guid).is_some_and(|p| p.0)
+            super::object_mouseover(s, c, guid)
         })
         .filter(|go| pick.unit.is_none_or(|unit| go.distance < unit.distance));
     if let Some(go) = go {

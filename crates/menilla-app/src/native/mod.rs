@@ -1549,6 +1549,7 @@ impl Client {
                         inspect: false,
                         frame_travel: Some([0.; 2]),
                     },
+                    None,
                 );
                 Self::finish_pick_world_retirement(
                     Some(&mut *world), &self.picking, retained_pick_world, &mut self.profile,
@@ -2473,6 +2474,7 @@ impl AppHandler for NativeClient {
                         cursor,
                         size,
                         context,
+                        Some(event),
                     )
                 },
             );
