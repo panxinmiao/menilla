@@ -125,7 +125,7 @@ fn installed_chat_channels_keep_confirmed_slots_and_release_lines_in_packet_orde
             .name(1)
             .unwrap()
     );
-    session.set_service_area(Some(12)); // Elwynn Forest, the zone name comes from the installed locale.
+    session.commit_zone_text(Some(12), None, None, true); // Elwynn Forest, in the installed locale.
     pump(&mut session, &mut elapsed);
     let initial: Vec<_> = harness
         .commands
@@ -296,7 +296,7 @@ fn installed_chat_channels_keep_confirmed_slots_and_release_lines_in_packet_orde
     ));
     assert_eq!(lua::<i64>(&mut session, "return CHAT_WHISPER"), 1);
     let westfall = session.catalogs.areas.get(40).unwrap().name.clone();
-    session.set_service_area(Some(40));
+    session.commit_zone_text(Some(40), None, None, true);
     pump(&mut session, &mut elapsed);
     let packets = harness.commands.try_iter().collect::<Vec<_>>();
     assert!(

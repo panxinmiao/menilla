@@ -1,6 +1,6 @@
 use benilla_protocol::{
-    messages::{channel_notice, ChannelNoticeTail},
     SessionEvent,
+    messages::{ChannelNoticeTail, channel_notice},
 };
 use menilla_session::ClientCommand;
 
@@ -27,6 +27,7 @@ fn installed_chat_defense_broadcast_uses_confirmed_channels_and_the_attacked_are
         .pattern
         .clone();
     session.set_service_area(Some(GOLDSHIRE));
+    session.commit_zone_text(Some(GOLDSHIRE), None, None, true);
     pump(&mut session, &mut elapsed);
     let initial: Vec<_> = harness
         .commands
@@ -146,7 +147,7 @@ fn installed_chat_defense_broadcast_uses_confirmed_channels_and_the_attacked_are
             local_name.clone(),
             world_name.clone(),
             world_name.clone(),
-            world_name
+            world_name.clone()
         ]
     );
     let visible = lua::<usize>(&mut session, "return ChatFrame1:GetNumMessages()");
@@ -178,6 +179,45 @@ fn installed_chat_defense_broadcast_uses_confirmed_channels_and_the_attacked_are
     "#
         ),
         (22, 23, "held defense notice".to_owned())
+    );
+
+    // The live underfoot area chooses the audience at receipt, even before a zone poll.
+    send(&harness, defense(GOLDSHIRE, "now outside"));
+    pump(&mut session, &mut elapsed);
+    assert_eq!(
+        lua::<(usize, u32)>(
+            &mut session,
+            "return table.getn(DEFENSE_TRACE), DEFENSE_TRACE[8][3]"
+        ),
+        (8, 23)
+    );
+
+    session.set_interface_covered(true);
+    session.set_service_area(Some(GOLDSHIRE));
+    send(&harness, defense(GOLDSHIRE, "held through a zone poll"));
+    pump(&mut session, &mut elapsed);
+    session.set_service_area(Some(WESTFALL));
+    session.commit_zone_text(Some(WESTFALL), None, None, true);
+    session.set_interface_covered(false);
+    pump(&mut session, &mut elapsed);
+    // Pinned broadcast.rs retains each raw recipient name. feed.rs::deliver_before
+    // stamps it at display, after the zone walk renamed LocalDefense (edit.rs::stamp_channel).
+    assert_eq!(
+        lua::<usize>(&mut session, "return table.getn(DEFENSE_TRACE)"),
+        10
+    );
+    let local = lua::<(String, String, u32, u32)>(
+        &mut session,
+        "local row = DEFENSE_TRACE[9] return row[1], row[2], row[3], row[4]",
+    );
+    assert_eq!(local, ("held through a zone poll".into(), local_name, 0, 0));
+    let world = lua::<(String, String, u32, u32)>(
+        &mut session,
+        "local row = DEFENSE_TRACE[10] return row[1], row[5], row[3], row[6]",
+    );
+    assert_eq!(
+        world,
+        ("held through a zone poll".into(), world_name, 23, 9)
     );
 }
 #[test]

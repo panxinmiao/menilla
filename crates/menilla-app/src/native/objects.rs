@@ -318,6 +318,10 @@ impl control::DeckContacts for DeckContacts<'_> {
 }
 
 impl WorldHost for Presentation<'_> {
+    fn cinematic_playing(&self) -> bool {
+        self.cinematic.playing()
+    }
+
     fn mount_special(&mut self, guid: u64) {
         if let Some(world) = self.world.as_mut() {
             world.queue_client_mount_flourish(guid);

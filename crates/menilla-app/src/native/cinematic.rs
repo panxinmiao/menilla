@@ -111,6 +111,10 @@ impl Cinematic {
         self.playing.is_some()
     }
 
+    pub fn blocks_zone_channels(&self) -> bool {
+        self.playing() || self.queued.is_some()
+    }
+
     pub fn has_frame_work(&self) -> bool {
         self.playing()
             || self.queued.is_some()

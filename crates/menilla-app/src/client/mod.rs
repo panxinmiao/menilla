@@ -132,6 +132,7 @@ mod talent_host;
 mod minimap_host;
 mod world_dialog;
 mod world_map;
+pub(crate) mod zone_text;
 mod world_services;
 mod wdb;
 mod trainer;
@@ -345,6 +346,7 @@ pub struct NativeSession {
     camera_pose_file: Option<PathBuf>,
     login_camera_pitch: Option<f32>,
     scoped_camera_aura: Option<u32>,
+    pub(crate) zone_text: zone_text::ZoneState,
 }
 
 impl NativeSession {
@@ -470,6 +472,7 @@ impl NativeSession {
             binder: None,
             respec: Default::default(),
             service_area: None,
+            committed_zone: None,
             trainer: Default::default(),
             taxi: Default::default(),
             world_states: Default::default(),
@@ -583,6 +586,7 @@ impl NativeSession {
             camera_pose_file: None,
             login_camera_pitch: None,
             scoped_camera_aura: None,
+            zone_text: Default::default(),
         };
         session
             .controller()
@@ -1115,7 +1119,7 @@ impl NativeSession {
                                 } else {
                                     (None, true)
                                 };
-                                chat_reader.borrow_mut().register_with(
+                                let restored = chat_reader.borrow_mut().register_with(
                                     script,
                                     chat_realm,
                                     chat_name,
@@ -1127,6 +1131,9 @@ impl NativeSession {
                                     &chat_catalogs.chat_channels,
                                     |script, restored| chat::restore(script, &reader_shared, restored),
                                 );
+                                if restored.is_some() {
+                                    chat::walk_zone_channels(script, &reader_shared, &chat_catalogs);
+                                }
                                 if !writable {
                                     chat_reader.borrow_mut().inhibit_failed_read();
                                 }
@@ -1160,6 +1167,9 @@ impl NativeSession {
                 .combat_presentation
                 .queue_fx_notice(combat_presentation::PresentationDebt::CombatTextFont { font });
         }
+        self.zone_text.install_vm(&mut ui.script, if reloading { None } else {
+            self.cache_identity.realm_type().and_then(|ty| self.catalogs.realms.row_pvp(ty))
+        });
         self.world_ui = Some(ui);
         self.pending_entry_load = false;
         Ok(())
@@ -1444,6 +1454,8 @@ impl NativeSession {
         self.shared.borrow_mut().tutorials.world_leave();
         self.account_data.borrow_mut().reset();
         let mut shared = self.shared.borrow_mut();
+        shared.committed_zone = None;
+        self.zone_text.committed_real.clear();
         shared.binder = None;
         shared.respec = Default::default();
         shared.service_area = None;
@@ -2387,12 +2399,15 @@ impl NativeSession {
                         benilla_ui::script::origin::within(
                             benilla_ui::script::origin::Origin::Allowed("net::handlers::call"),
                             || {
-                                self.chat_reader.borrow_mut().settled_with(
+                                let restored = self.chat_reader.borrow_mut().settled_with(
                                     script,
                                     text.as_deref(),
                                     &self.catalogs.chat_channels,
                                     |script, restored| chat::restore(script, &self.shared, restored),
                                 );
+                                if restored.is_some() {
+                                    chat::walk_zone_channels(script, &self.shared, &self.catalogs);
+                                }
                             },
                         )
                     });
@@ -2620,6 +2635,10 @@ impl NativeSession {
                     }
                     if let Some(n) = guild_host::field_notice(notice, &shared.objects) {
                         combat_places.push(((n.index, true), relation_host::FieldNotice::Guild(n)));
+                        if matches!(notice, ObjectNotice::Field { guid, index: 191, .. }
+                            if Some(*guid) == shared.objects.self_guid()) {
+                            combat_places.push(((191, true), relation_host::FieldNotice::RecruitmentCascade));
+                        }
                     }
                     if let Some((index, event)) = player_interaction::honor_watch(notice, &shared.objects) {
                         combat_places.push(((index, true), relation_host::FieldNotice::PlayerHonor(event)));
@@ -2706,6 +2725,10 @@ impl NativeSession {
                             .into_iter()
                             .map(|n| (group::stamp(), relation_host::FieldNotice::Name(n))),
                     );
+                    if matches!(notice, ObjectNotice::CreateHook(guid)
+                        if Some(*guid) == shared.objects.self_guid()) {
+                        self.name_lane.push((group::stamp(), relation_host::FieldNotice::RecruitmentCascade));
+                    }
                 }
                 if let ObjectNotice::SelfArrival(guid) = notice {
                     self.shared.borrow_mut().quest_relations_changed = true;
@@ -2831,6 +2854,7 @@ impl NativeSession {
                     self.shared.borrow_mut().objects.begin(*self_guid);
                     {
                         let mut shared = self.shared.borrow_mut();
+                        shared.chat_channels.live = true;
                         shared.names.clear_world_session();
                         shared.name_guilds = Default::default();
                         shared.guild = Default::default();

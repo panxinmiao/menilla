@@ -23,6 +23,7 @@ pub enum RelationNotice {
     Tutorial(u32),
     PetAttack(bool),
     PetNameTimestamp(u64),
+    TaxiLanded,
 }
 
 /// Source RefreshReaction: self/summon/charm, then the active player's sorted
@@ -121,6 +122,9 @@ pub(crate) fn notice(notice: &ObjectNotice, objects: &ObjectWorld) -> Vec<Relati
     if index == 46 {
         if let Some((old, new)) = notify.edge(index) {
             let flipped = old ^ new;
+            if objects.self_guid() == Some(guid) && old & !new & 0x0010_0000 != 0 {
+                out.push(RelationNotice::TaxiLanded);
+            }
             if flipped & 0x4080 != 0 {
                 out.extend(refresh(objects, guid));
             }

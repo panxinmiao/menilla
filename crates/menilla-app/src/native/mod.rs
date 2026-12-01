@@ -306,6 +306,7 @@ struct Client {
     sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
     zone_audio: zone_audio::ZoneAudioFacts,
+    zone_frame: Option<crate::sound::zone::ZoneFrame>,
     weather: weather::WeatherVisual,
     transports: transport_state::Transports,
     motion: Option<crate::client::BodyMotionWorld>,
@@ -466,6 +467,7 @@ impl Client {
             sheath_audio,
             packet_audio: Default::default(),
             zone_audio,
+            zone_frame: None,
             weather,
             transports,
             motion: None,
@@ -621,6 +623,7 @@ impl Client {
         }
         if edges.ended {
             self.camera.invalidate_follow_history();
+            self.session.walk_zone_channels_afoot();
         }
         for command in edges.commands { self.session.cinematic_command(command); }
         self.cinematic.sync_narration(&mut self.audio);
@@ -1639,6 +1642,29 @@ impl Client {
         self.glue.update(engine, script, standing.as_ref(), dt)?;
         self.profile
             .record("glue_scene_update", glue_update_started.elapsed());
+        // The area poll counts logical ticks, after their packets and terrain updates.
+        // An extra render must neither advance the poll nor repeat the spatial query.
+        let zone_poll = self.session.zone_text.poll_due();
+        self.zone_frame = self.world.as_ref().filter(|_| !self.fx_waiting_for_world).map(
+            |world| {
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                let started = Instant::now();
+                let (frame, interior) = self.zone_audio.frame(
+                    world, &self.session, &self.maps, self.virtual_elapsed.as_secs_f64(),
+                    self.cover.active, self.cinematic.playing(),
+                );
+                self.session.set_service_area(frame.location.area);
+                if zone_poll {
+                    self.session.commit_zone_text(
+                        frame.location.area, interior, self.zone_audio.wmo_areas(),
+                        !self.cinematic.blocks_zone_channels(),
+                    );
+                }
+                #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
+                self.profile.record("spell_fx/zone_resolve", started.elapsed());
+                frame
+            },
+        );
         self.audio.source_world_hold(self.cover.active);
         if let Some(ui) = self.session.active_ui_mut() {
             self.audio.sync_source_cvars(&ui.script, focused);
@@ -1779,23 +1805,10 @@ impl Client {
             self.profile
                 .record("spell_fx/packet_audio", packet_audio_started.elapsed());
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-            let zone_resolve_started = Instant::now();
-            let zone_frame = self.zone_audio.frame(
-                engine,
-                world,
-                &self.session,
-                &self.maps,
-                self.virtual_elapsed.as_secs_f64(),
-                self.cover.active,
-                self.cinematic.playing(),
-            );
-            self.session.set_service_area(zone_frame.location.area);
-            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
-            self.profile
-                .record("spell_fx/zone_resolve", zone_resolve_started.elapsed());
-            #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let zone_output_started = Instant::now();
-            self.audio.source_zone_frame(zone_frame);
+            if let Some(frame) = self.zone_frame.take() {
+                self.audio.source_zone_frame(frame);
+            }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             self.profile
                 .record("spell_fx/zone_output", zone_output_started.elapsed());

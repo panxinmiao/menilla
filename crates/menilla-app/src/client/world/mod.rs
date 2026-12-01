@@ -20,6 +20,8 @@ pub struct RetiringDriverFacts {
 pub trait WorldHost {
     fn mount_special(&mut self, _guid: u64) {}
 
+    fn cinematic_playing(&self) -> bool { false }
+
     /// Actual component handoff before rendering the matching deactivate
     /// notice. Default hosts have no surviving scene Entity and drop it.
     fn deactivating_motion(

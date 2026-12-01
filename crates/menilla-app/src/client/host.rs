@@ -92,6 +92,7 @@ pub(super) struct SharedState {
     pub(super) binder: Option<u64>,
     pub(super) respec: super::respec::Respec,
     pub(super) service_area: Option<u32>,
+    pub(super) committed_zone: Option<u32>,
     pub(super) trainer: super::trainer::TrainerOpen,
     pub(super) taxi: super::taxi::TaxiState,
     pub world_states: super::npc_text::WorldStates,
@@ -851,6 +852,13 @@ impl CallHost for ClientHost {
                 item: shared.spell_state.targeting.wants_item(),
                 location: shared.spell_state.targeting.wants_location(),
             })
+        }) || ask.answer(|_: &benilla_ui::script::PlayerFactionMasksQuery| {
+            let masks = shared.objects.active_player()
+                .and_then(|guid| shared.objects.object(guid))
+                .and_then(|own| own.fields.unit_faction_template())
+                .and_then(|id| self.catalogs.factions.template(id))
+                .map(|row| (row.friend_group_mask, row.enemy_group_mask));
+            Some(masks)
         }) || ask.answer(|_: &benilla_ui::script::GameTimeQuery| {
             Some((shared.game_time.hour(), shared.game_time.minute()))
         }) {

@@ -59,6 +59,10 @@ impl CacheIdentity {
         self.realm.as_ref().map(|realm| realm.name.as_str())
     }
 
+    pub(super) fn realm_type(&self) -> Option<u32> {
+        self.realm.as_ref().map(|realm| realm.realm_type)
+    }
+
     /// At the successful Outgoing::Renamed applier's existing roster mutation,
     /// after its old-row/files check. Raw CharRenamed alone does not apply this.
     pub(crate) fn rename(&mut self, guid: u64, name: &str) {

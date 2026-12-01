@@ -33,8 +33,8 @@ pub(crate) struct ChannelState {
     /// `ChatChannels.dbc`: it composes the auto-join names and names a slot's row by its id.
     /// Empty without an install.
     pub channels: benilla_formats::ChatChannelsCatalog,
-    pub zone: Option<u32>,
-    pub guild_id: Option<u32>,
+    pub live: bool,
+    pub walked: bool,
     pub recruitment_owed: bool,
     pub dirty: bool,
     /// The `ZONECHANNELS` mask, the reference's `ds:0xb6e5e0`, bit `1 << (ChannelID - 1)`: seeded
@@ -203,9 +203,9 @@ impl ChannelState {
         }
         self.joined.clear();
         self.defense_channel = false;
-        self.zone = None;
-        self.guild_id = None;
-        self.recruitment_owed = true;
+        self.live = false;
+        self.walked = false;
+        self.recruitment_owed = false;
         self.instances = [0; MAX_CHANNELS];
     }
 

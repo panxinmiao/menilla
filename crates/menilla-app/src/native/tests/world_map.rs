@@ -15,10 +15,18 @@ fn installed_native_world_map_binding_draws_the_player_arrow() {
     // from the actual streamed terrain, with no injected world-state area.
     engine.resize(1280, 720);
     client.resize((1280, 720));
-    step(&mut client, &mut engine, &mut elapsed);
+    for _ in 0..10 {
+        step(&mut client, &mut engine, &mut elapsed);
+    }
+    let northshire = client.session.catalogs.areas.name(9).unwrap().to_owned();
     {
         let ui = client.session.world_ui.as_mut().unwrap();
         ui.script.hosted(&mut ui.host, |s| {
+            let (area, label) = s.eval::<(String, String)>(
+                "return GetMinimapZoneText(), MinimapZoneText:GetText()"
+            ).unwrap();
+            assert_eq!(area, northshire, "area from the actual Northshire terrain");
+            assert_eq!(label, northshire, "stock minimap's displayed zone");
             assert_eq!(
                 s.eval::<String>("return GetBindingAction('M')").unwrap(),
                 "TOGGLEWORLDMAP"

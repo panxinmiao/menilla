@@ -1130,8 +1130,7 @@ fn recruitment_plan(shared: &SharedState, catalogs: &ClientCatalogs) -> Recruitm
     };
     let channels = &shared.chat_channels;
     let zone = shared
-        .service_area
-        .and_then(|area| catalogs.areas.top_zone(area))
+        .committed_zone
         .and_then(|zone| catalogs.areas.get(zone));
     let Some(zone) = zone.filter(|_| channels.zone_mask.is_some()) else {
         return RecruitmentPlan::Retry;
@@ -1181,13 +1180,10 @@ pub(super) fn seed_vm(script: &mut UiScript, shared: &SharedState, catalogs: &Cl
         );
     }
     shared.chat_channels.mirror_into(script);
-    let zone = shared
-        .service_area
-        .and_then(|area| catalogs.areas.top_zone(area));
-    seed_zone(script, catalogs, zone);
+    seed_zone(script, catalogs, shared.committed_zone);
 }
 
-fn seed_zone(script: &mut UiScript, catalogs: &ClientCatalogs, zone: Option<u32>) {
+pub(super) fn seed_zone(script: &mut UiScript, catalogs: &ClientCatalogs, zone: Option<u32>) {
     let row = zone.and_then(|id| catalogs.areas.get(id));
     script.set_zone_channel_catalog(channels::zone_channel_catalog(
         &catalogs.chat_channels,
@@ -1206,16 +1202,66 @@ pub(super) fn restore(
     {
         let mut state = shared.borrow_mut();
         let channels = &mut state.chat_channels;
-        if channels.zone_mask.is_none() {
-            channels.zone_mask = Some(restored.zone_mask);
-            channels.deferred_joins.clone_from(&restored.deferred_joins);
-            channels.zone = None;
-        }
-        channels.recruitment_owed = true;
+        channels.zone_mask = Some(restored.zone_mask);
+        channels.deferred_joins.clone_from(&restored.deferred_joins);
+        channels.ended_custom = None;
     }
-    if restored.guild_recruitment_line && script.guild_recruitment_mode() == 1 {
-        let spent = script.run_guild_recruitment_cascade();
-        shared.borrow_mut().chat_channels.recruitment_owed = !spent;
+    if restored.guild_recruitment_line {
+        run_recruitment(script, shared);
+    }
+}
+
+fn run_recruitment(script: &mut UiScript, shared: &RefCell<SharedState>) {
+    if script.guild_recruitment_mode() == 1 && !script.run_guild_recruitment_cascade() {
+        shared.borrow_mut().chat_channels.recruitment_owed = true;
+    }
+}
+
+/// 0x49a210, including the recruitment retry after the wire and slot updates.
+/// The caller owns the distinct commit, taxi, cinematic-end and file-ready gates.
+pub(super) fn walk_zone_channels(
+    script: &mut UiScript,
+    shared: &Rc<RefCell<SharedState>>,
+    catalogs: &ClientCatalogs,
+) {
+    let mut full = false;
+    {
+        let mut state = shared.borrow_mut();
+        let Some(row) = state.committed_zone.and_then(|id| catalogs.areas.get(id)) else {
+            return;
+        };
+        let SharedState { commands, chat_channels: channels, .. } = &mut *state;
+        if !channels.live || channels.zone_mask.is_none() {
+            return;
+        }
+        let steps = channels::run_walk(
+            channels, &row.name, row.flags, channels::city_word(&catalogs.areas), &mut full,
+        );
+        if !row.name.is_empty() {
+            channels.deferred_joins.clear();
+        }
+        if !steps.is_empty() {
+            channels.mirror_into(script);
+        }
+        for step in steps {
+            let command = match step {
+                channels::WalkStep::Join(name) => ClientCommand::JoinChannel {
+                    name, password: String::new(),
+                },
+                channels::WalkStep::Leave(name) => ClientCommand::LeaveChannel { name },
+                _ => continue,
+            };
+            let _ = commands.send(command);
+        }
+        channels.walked = true;
+    }
+    if full {
+        super::host::display_key(script, shared, "ERR_TOO_MANY_CHAT_CHANNELS");
+    }
+    let verb_owed = script.take_guild_recruitment_cascade();
+    let pending = std::mem::take(&mut shared.borrow_mut().chat_channels.recruitment_owed);
+    if pending || verb_owed {
+        run_recruitment(script, shared);
     }
 }
 
@@ -1270,90 +1316,30 @@ impl NativeSession {
     pub(super) fn chat_frame(&mut self) {
         let display = self.arrived && !self.interface_covered;
         self.release_chat(None, display);
-        if !display || self.state != super::ClientState::InWorld {
-            return;
-        }
-        let Some(ui) = &mut self.world_ui else {
-            return;
-        };
-        let (zone, guild_id, eligible, ready) = {
+    }
+
+    /// EndCinematic and the area poll both require a player on foot. The taxi
+    /// clear's own watcher already observed the falling edge at its packet place.
+    pub(crate) fn walk_zone_channels_afoot(&mut self) {
+        let afoot = {
             let state = self.shared.borrow();
-            let player = state
-                .objects
-                .active_player()
-                .and_then(|guid| state.objects.object(guid));
-            let zone = state
-                .service_area
-                .and_then(|area| self.catalogs.areas.top_zone(area));
-            (
-                zone,
-                player.map(|record| record.fields.player_guild_id()),
-                player.is_some_and(|record| record.fields.unit_flags() & 0x0010_0000 == 0),
-                state.chat_channels.zone_mask.is_some(),
-            )
+            state.objects.active_player().and_then(|guid| state.objects.object(guid))
+                .is_some_and(|record| record.fields.unit_flags() & 0x0010_0000 == 0)
         };
-        if !eligible || !ready {
-            return;
+        if afoot {
+            self.walk_zone_channels();
         }
-        let Some((zone, row)) =
-            zone.and_then(|zone| self.catalogs.areas.get(zone).map(|row| (zone, row)))
-        else {
-            return;
-        };
-        if row.name.is_empty() {
-            return;
+    }
+
+    pub(super) fn walk_zone_channels(&mut self) {
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.hosted(&mut ui.host, |s| walk_zone_channels(s, &self.shared, &self.catalogs));
         }
-        let mut full = false;
-        let (walk, owed) = {
-            let mut state = self.shared.borrow_mut();
-            let commands = state.commands.clone();
-            let channels = &mut state.chat_channels;
-            let walk = channels.zone != Some(zone);
-            if walk {
-                channels.zone = Some(zone);
-                let steps = channels::run_walk(
-                    channels,
-                    &row.name,
-                    row.flags,
-                    channels::city_word(&self.catalogs.areas),
-                    &mut full,
-                );
-                channels.deferred_joins.clear();
-                for step in steps {
-                    let command = match step {
-                        channels::WalkStep::Join(name) => ClientCommand::JoinChannel {
-                            name,
-                            password: String::new(),
-                        },
-                        channels::WalkStep::Leave(name) => ClientCommand::LeaveChannel { name },
-                        _ => continue,
-                    };
-                    let _ = commands.send(command);
-                }
-                channels.mirror_into(&mut ui.script);
-            }
-            let guild_changed = channels.guild_id != guild_id;
-            channels.guild_id = guild_id;
-            let mode_owed = ui.script.take_guild_recruitment_cascade();
-            let owed = walk || guild_changed || mode_owed;
-            if guild_changed || mode_owed {
-                channels.recruitment_owed = true;
-            }
-            (walk, owed && channels.recruitment_owed)
-        };
-        if walk {
-            seed_zone(&mut ui.script, &self.catalogs, Some(zone));
-        }
-        if full {
-            ui.script.hosted(&mut ui.host, |script| {
-                super::host::display_key(script, &self.shared, "ERR_TOO_MANY_CHAT_CHANNELS");
-            });
-        }
-        if owed && ui.script.guild_recruitment_mode() == 1 {
-            let spent = ui
-                .script
-                .hosted(&mut ui.host, UiScript::run_guild_recruitment_cascade);
-            self.shared.borrow_mut().chat_channels.recruitment_owed = !spent;
+    }
+
+    pub(super) fn run_guild_recruitment(&mut self) {
+        if let Some(ui) = &mut self.world_ui {
+            ui.script.hosted(&mut ui.host, |s| run_recruitment(s, &self.shared));
         }
     }
 

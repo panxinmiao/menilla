@@ -4,13 +4,10 @@ use crate::{
     client::{ClientState, NativeSession},
     sound::zone::ZoneFrame,
 };
-use benilla_formats::{self as bf, Chain, MapCatalog};
+use benilla_formats::{self as bf, Chain, MapCatalog, WmoAreaCatalog};
 use benilla_protocol::SessionEvent;
-use menilla_world::{
-    sound::rooms::{AudioLocation, Rooms},
-    WorldView,
-};
-use myth::prelude::Engine;
+use menilla_assets::source_wmo_portal::WmoInteriorKeys;
+use menilla_world::{sound::rooms::AudioLocation, WorldView};
 
 /// CurrentArea's retained answer, independent of the music scheduler's entry cache.
 #[derive(Default)]
@@ -40,7 +37,7 @@ impl AreaHold {
 }
 
 pub(super) struct ZoneAudioFacts {
-    rooms: Option<Rooms>,
+    rooms: Option<WmoAreaCatalog>,
     area: AreaHold,
     weather_bed: u32,
     failures: Vec<String>,
@@ -49,8 +46,7 @@ impl ZoneAudioFacts {
     pub fn new(chain: &mut Chain) -> Self {
         // Source missing WmoAreas leaves CurrentInterior empty; it does not
         // prevent the client or the terrain AreaTable chain from running.
-        let rooms = bf::load_wmo_area_catalog(chain)
-            .and_then(|catalog| Rooms::new(&serde_json::Value::Null, catalog));
+        let rooms = bf::load_wmo_area_catalog(chain);
         let (rooms, failures) = match rooms {
             Ok(rooms) => (Some(rooms), vec![]),
             Err(error) => {
@@ -83,14 +79,13 @@ impl ZoneAudioFacts {
     }
     pub fn frame(
         &mut self,
-        _engine: &Engine,
         world: &WorldView,
         session: &NativeSession,
         maps: &MapCatalog,
         now: f64,
         cover: bool,
         cinematic: bool,
-    ) -> ZoneFrame {
+    ) -> (ZoneFrame, Option<WmoInteriorKeys>) {
         let objects = session.objects();
         let own = objects
             .active_player()
@@ -100,20 +95,22 @@ impl ZoneAudioFacts {
         // Only the screen-wide ghost flag above belongs to SelfPlayer.
         let body = objects
             .mover()
-            .or(objects.active_player())
+            .filter(|_| !objects.control_lost)
             .and_then(|guid| objects.object(guid))
-            .and_then(|record| record.pose());
+            .and_then(|record| record.pose())
+            .or_else(|| own.and_then(|record| record.pose()));
         let in_world = session.state == ClientState::InWorld && body.is_some();
         let feet = body.map(|pose| menilla_assets::wow_to_myth(pose.position));
         let environment = feet.and_then(|feet| world.client_zone_audio_environment(feet));
-        let area_room = self
-            .rooms
-            .as_ref()
-            .and_then(|rooms| rooms.row(environment.and_then(|frame| frame.area_interior)));
-        let listener_room = self
-            .rooms
-            .as_ref()
-            .and_then(|rooms| rooms.row(environment.and_then(|frame| frame.listener_interior)));
+        let area_interior = environment.and_then(|frame| frame.area_interior);
+        let room = |keys: Option<WmoInteriorKeys>| {
+            let keys = keys?;
+            self.rooms
+                .as_ref()?
+                .resolve(keys.wmo_id, keys.name_set, keys.group_area_id)
+        };
+        let area_room = room(area_interior);
+        let listener_room = room(environment.and_then(|frame| frame.listener_interior));
         let map = world.client_map_id();
         let found = if world.is_one_object_map() {
             // CWorld::GetAreaID one-object arm uses Map.dbc field19 directly.
@@ -127,23 +124,29 @@ impl ZoneAudioFacts {
         };
         let settled = session.controller().borrow().world_settled();
         let area = self.area.sample(map, in_world, settled, found);
-        ZoneFrame {
-            now,
-            // Source zone_audio reads lighting::GameClock after resolve,
-            // including the cold noon fallback, rather than the raw clock.
-            minute: world.consumed_world_time().unwrap_or_default().minute as u16,
-            location: AudioLocation {
-                area,
-                interior: listener_room.as_ref().map(Into::into),
+        (
+            ZoneFrame {
+                now,
+                // Source zone_audio reads lighting::GameClock after resolve,
+                // including the cold noon fallback, rather than the raw clock.
+                minute: world.consumed_world_time().unwrap_or_default().minute as u16,
+                location: AudioLocation {
+                    area,
+                    interior: listener_room.as_ref().map(Into::into),
+                },
+                ghost,
+                submerged: world.camera_submerged(),
+                weather_bed: self.weather_bed,
+                area_indoors: area_interior.is_some(),
+                world_hold: cover,
+                music_suppressed: cinematic,
+                in_world,
             },
-            ghost,
-            submerged: world.camera_submerged(),
-            weather_bed: self.weather_bed,
-            area_indoors: environment.is_some_and(|frame| frame.area_interior.is_some()),
-            world_hold: cover,
-            music_suppressed: cinematic,
-            in_world,
-        }
+            area_interior,
+        )
+    }
+    pub fn wmo_areas(&self) -> Option<&WmoAreaCatalog> {
+        self.rooms.as_ref()
     }
     pub fn diagnostics(&self) -> serde_json::Value {
         serde_json::json!({

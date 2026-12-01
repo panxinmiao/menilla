@@ -21,6 +21,7 @@ pub(super) enum FieldNotice {
     TradePurse,
     PlayerHonor(&'static str),
     Guild(super::guild_host::FieldNotice),
+    RecruitmentCascade,
     Merchant(super::merchant::Notice),
     Npc(super::npc_session::FieldEffect),
     TrainerPass,
@@ -134,6 +135,10 @@ impl NativeSession {
                 }
                 return;
             }
+            FieldNotice::RecruitmentCascade => {
+                self.run_guild_recruitment();
+                return;
+            }
             FieldNotice::PlayerHonor(event) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.hosted(&mut ui.host, |s| {
@@ -220,6 +225,11 @@ impl NativeSession {
             return;
         };
         match notice {
+            RelationNotice::TaxiLanded => {
+                if !bindings.cinematic_playing() {
+                    self.walk_zone_channels();
+                }
+            }
             RelationNotice::Colour(guid) => self
                 .shared
                 .borrow_mut()
