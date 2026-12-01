@@ -61,6 +61,7 @@ pub(super) enum Wait {
 pub(super) struct Mailbox {
     pub(super) guid: Option<u64>,
     rows: Vec<MailListEntry>,
+    listed_subjects: HashMap<u32, String>,
     bodies: QueryCache<u32, String>,
     waits: Vec<Wait>,
     pending: pending::MailPending,
@@ -93,6 +94,7 @@ impl Mailbox {
     fn world_enter(&mut self) {
         self.guid = None;
         self.rows.clear();
+        self.listed_subjects.clear();
         self.pending.on_query_sent();
     }
 
@@ -232,6 +234,19 @@ fn body_text(
     ))
 }
 
+/// A template available at list time produces a subject even if the format is empty.
+fn auction_subject(
+    s: &SharedState,
+    c: &ClientCatalogs,
+    notice: invoice::AuctionSubject,
+    ask: Ask<'_>,
+    format: impl FnOnce(&'static str) -> String,
+) -> Option<String> {
+    let template = s.casting_items.template(notice.entry, 0, ask)?;
+    let name = roll_catalogs(s, c).name(&template.name, notice.random_property as u32);
+    Some(format(invoice::subject_key(notice.result)?).replace("%s", &name))
+}
+
 fn row(
     s: &SharedState,
     c: &ClientCatalogs,
@@ -287,12 +302,16 @@ fn row(
         .then(|| invoice::parse_subject(&e.subject))
         .flatten();
     let subject = if auction_mail {
-        auction
-            .and_then(|a| {
-                Some(
-                    text(invoice::subject_key(a.result)?)?
-                        .replace("%s", &item(a.entry, a.random_property as u32).name()?),
-                )
+        s.mail
+            .listed_subjects
+            .get(&e.message_id)
+            .cloned()
+            .or_else(|| {
+                auction.and_then(|a| {
+                    auction_subject(s, c, a, Ask::Read, |key| {
+                        text(key).unwrap_or_default().to_owned()
+                    })
+                })
             })
             .unwrap_or_default()
     } else {
@@ -749,6 +768,7 @@ fn apply_result(
             }
             mail_action::RETURNED | mail_action::DELETED => {
                 s.mail.rows.remove(i);
+                s.mail.listed_subjects.remove(&mail_id);
                 false
             }
             mail_action::MADE_PERMANENT => {
@@ -782,9 +802,7 @@ impl ClientHost {
                         mails.retain(|entry| {
                             let ignored = entry.message_type == mail_message_type::NORMAL
                                 && entry.checked & (RETURNED | COD_PAYMENT) == 0
-                                && entry
-                                    .sender_guid
-                                    .is_some_and(|g| s.is_ignored_player(g));
+                                && entry.sender_guid.is_some_and(|g| s.is_ignored_player(g));
                             if ignored {
                                 let mail_id = entry.message_id;
                                 let command = if entry.item.is_some() || entry.money != 0 {
@@ -804,24 +822,42 @@ impl ClientHost {
                             }
                         }
                     }
-                    if s.cvars.flag("profanityFilter").unwrap_or(true) {
-                        for mail in &mut mails {
-                            if mail.message_type != mail_message_type::AUCTION {
+                    let filter = s.cvars.flag("profanityFilter").unwrap_or(true);
+                    s.mail.listed_subjects.clear();
+                    for mail in &mut mails {
+                        if mail.message_type != mail_message_type::AUCTION {
+                            if filter {
                                 s.chat_filters.mask(&mut mail.subject);
                             }
+                            continue;
+                        }
+                        let Some(notice) =
+                            invoice::parse_subject(&mail.subject).filter(|a| a.entry != 0)
+                        else {
+                            continue;
+                        };
+                        let subject = auction_subject(
+                            &s,
+                            &self.catalogs,
+                            notice,
+                            Ask::Event(&s.commands),
+                            |key| {
+                                script
+                                    .as_deref()
+                                    .map(|vm| vm.global_text(key))
+                                    .unwrap_or_default()
+                            },
+                        );
+                        if let Some(mut subject) = subject {
+                            if filter {
+                                s.chat_filters.mask(&mut subject);
+                            }
+                            s.mail.listed_subjects.insert(mail.message_id, subject);
+                        } else {
+                            s.mail.wait(Wait::Item(notice.entry));
                         }
                     }
                     s.mail.rows = mails;
-                    let auction_entries: Vec<_> = s
-                        .mail
-                        .rows
-                        .iter()
-                        .filter(|m| m.message_type == mail_message_type::AUCTION)
-                        .filter_map(|m| invoice::parse_subject(&m.subject).map(|a| a.entry))
-                        .collect();
-                    for entry in auction_entries {
-                        ask_record(&mut s, Wait::Item(entry));
-                    }
                     if let Some(script) = script.as_deref_mut() {
                         script.mail_request_resolved();
                     }

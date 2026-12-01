@@ -48,6 +48,97 @@ fn create_mailbox(h: &crate::client::tests::Harness) {
 }
 
 #[test]
+#[ignore = "requires installed MailFrame; MemoryNet"]
+fn installed_auction_mail_subjects_follow_item_availability_at_list_time() {
+    let (mut session, h, mut time) = setup();
+    let late = ITEM_ENTRY + 1;
+    template(&h, ITEM_ENTRY, info(&session, "twat cloth"));
+    create_mailbox(&h);
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut time);
+    let mailbox = ObjectRef::of(MAILBOX, session.objects().object(MAILBOX).unwrap());
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|vm| ui.host.use_gameobject_here(vm, mailbox, true));
+    lua::<()>(
+        &mut session,
+        "SetCVar('profanityFilter','1'); assert(InboxFrame:IsVisible())",
+    );
+
+    let mails: Vec<_> = [ITEM_ENTRY, late]
+        .into_iter()
+        .enumerate()
+        .map(|(i, entry)| MailListEntry {
+            message_id: i as u32 + 1,
+            message_type: mail_message_type::AUCTION,
+            sender_guid: None,
+            sender_id: Some(1),
+            subject: format!("{entry}:0:1"),
+            item_text_id: 0,
+            package: 0,
+            stationery: 62,
+            item: None,
+            money: 0,
+            cod: 0,
+            checked: READ,
+            expire_days: 10.,
+            mail_template_id: 0,
+        })
+        .collect();
+    send(
+        &h,
+        SessionEvent::MailList {
+            mails: mails.clone(),
+        },
+    );
+    pump(&mut session, &mut time);
+    let labels = "return MailItem1Subject:GetText() or '', MailItem2Subject:GetText() or ''";
+    let (early, pending): (String, String) = lua(&mut session, labels);
+    assert_eq!(pending, "");
+    assert!(
+        early.contains("cloth") && !early.contains("twat"),
+        "listed subject: {early}"
+    );
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::ItemQuery {entry, ..} if *entry == late))
+            .count(),
+        1
+    );
+
+    lua::<()>(
+        &mut session,
+        "AUCTION_WON_MAIL_SUBJECT='First %s'; InboxFrame_Update()",
+    );
+    assert_eq!(
+        lua::<(String, String)>(&mut session, labels),
+        (early.clone(), String::new())
+    );
+    template(&h, late, info(&session, "twat wool"));
+    pump(&mut session, &mut time);
+    assert_eq!(
+        lua::<(String, String)>(&mut session, labels),
+        (early.clone(), "First twat wool".into())
+    );
+    lua::<()>(
+        &mut session,
+        "SetCVar('profanityFilter','0'); AUCTION_WON_MAIL_SUBJECT='Second %s'; InboxFrame_Update()",
+    );
+    assert_eq!(
+        lua::<(String, String)>(&mut session, labels),
+        (early, "Second twat wool".into())
+    );
+    send(&h, SessionEvent::MailList { mails });
+    pump(&mut session, &mut time);
+    assert_eq!(
+        lua::<(String, String)>(&mut session, labels),
+        ("Second twat cloth".into(), "Second twat wool".into())
+    );
+    session.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "requires installed Stationery.dbc and stock MailFrame; MemoryNet"]
 fn installed_mail_stationery_picker_and_postage_follow_the_last_completed_list() {
     let (mut session, h, mut time) = setup();
