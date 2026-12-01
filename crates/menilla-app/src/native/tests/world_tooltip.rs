@@ -55,6 +55,65 @@ fn tip(client: &Client) -> (bool, String) {
     ).unwrap()
 }
 
+pub(super) fn verify_pick_during_collision_publication(
+    client: &mut Client,
+    engine: &mut Engine,
+    elapsed: &mut Duration,
+    harness: &Harness,
+) {
+    super::gameobject_animation::spawn_northshire_chest(client, engine, elapsed, harness, 259);
+    hover(client, engine, elapsed, PickKey::Object(CHEST));
+    let before = client.pointer.diagnostics();
+    let old_pick = client.picking.publication().unwrap();
+
+    // Stop between a GO's actual retirement and the next collision publication.
+    // The cursor is still over exactly the pixels that showed the chest.
+    let world = client.world.as_mut().unwrap();
+    assert!(world.retire_client_actor(engine, CHEST));
+    assert!(!world.client_pick_ready());
+    client
+        .pointer
+        .frame(
+            engine,
+            Some(world),
+            client.session.active_ui_mut(),
+            &mut client.picking,
+            client.cursor,
+            false,
+            false,
+            true,
+        )
+        .unwrap();
+    assert_eq!(client.picking.publication(), Some(old_pick));
+    assert_eq!(client.pointer.diagnostics(), before);
+    let mouseover = |client: &Client| {
+        client.session.world_ui.as_ref().unwrap().script.world_mouseover()
+    };
+    assert_eq!(mouseover(client), Some(CHEST));
+
+    let world = client.world.as_mut().unwrap();
+    crate::native::objects::refresh_motion_world(
+        engine,
+        world,
+        &mut client.motion,
+        &client.session.catalogs,
+    )
+    .unwrap();
+    assert!(world.client_pick_ready());
+    client.render(engine).unwrap();
+    // Retiring this chest changes dynamic collision and the target under the
+    // cursor. The resident terrain which occludes the ray keeps its own revision.
+    assert_eq!(client.picking.publication(), Some(old_pick));
+    assert_ne!(client.pointer.facts.hovered.map(|o| o.guid), Some(CHEST));
+    assert_ne!(mouseover(client), Some(CHEST));
+    harness
+        .events
+        .send(SessionEvent::ObjectDestroyed(CHEST))
+        .unwrap();
+    harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    step(client, engine, elapsed);
+}
+
 #[test]
 #[ignore = "requires installed Northshire, stock cursor BLPs and a headless GPU; MemoryNet"]
 fn installed_lootable_wolf_shows_the_pouch_at_the_body_and_sends_loot_on_right_click() {

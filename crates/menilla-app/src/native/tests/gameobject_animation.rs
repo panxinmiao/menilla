@@ -12,6 +12,17 @@ pub(super) fn chest_fixture(display: u32, size: (u32, u32)) -> (Client, Engine, 
         label: "Elwynn chest",
     };
     let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture_at_size(start, None, [], size);
+    spawn_northshire_chest(&mut client, &mut engine, &mut elapsed, &harness, display);
+    (client, engine, elapsed, harness)
+}
+
+pub(super) fn spawn_northshire_chest(
+    client: &mut Client,
+    engine: &mut Engine,
+    elapsed: &mut Duration,
+    harness: &Harness,
+    display: u32,
+) {
     harness
         .events
         .send(SessionEvent::ObjectCreate {
@@ -40,9 +51,9 @@ pub(super) fn chest_fixture(display: u32, size: (u32, u32)) -> (Client, Engine, 
         .unwrap();
     harness.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
     wait(
-        &mut client,
-        &mut engine,
-        &mut elapsed,
+        client,
+        engine,
+        elapsed,
         "chest actor",
         |client| {
             client
@@ -53,8 +64,6 @@ pub(super) fn chest_fixture(display: u32, size: (u32, u32)) -> (Client, Engine, 
                 .is_some()
         },
     );
-
-    (client, engine, elapsed, harness)
 }
 
 fn chest_enabled(client: &Client, engine: &Engine, clip: &str) -> bool {

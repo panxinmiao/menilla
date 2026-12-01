@@ -217,7 +217,7 @@ fn same_map(
     harness: &Harness,
     destination: Destination,
     counter: u32,
-) -> (usize, bool) {
+) -> bool {
     phase(client, "begin-near", destination);
     // The original failure required a real cursor: a cursor-less fixture never
     // entered the hover picker while streaming replaced its resident snapshot.
@@ -351,7 +351,7 @@ fn same_map(
     );
     phase(client, "ready-near", destination);
     capture(client, engine, destination.label);
-    (guarded_partial, progress_shown)
+    progress_shown
 }
 fn worldport(
     client: &mut Client,
@@ -1093,7 +1093,7 @@ fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
     });
     equip_before_worldport(&mut client, &mut engine, &mut elapsed, &harness, &mut create);
     let transfer_start = Instant::now();
-    let (_, progress_shown) = same_map(
+    let progress_shown = same_map(
         &mut client,
         &mut engine,
         &mut elapsed,
@@ -1399,6 +1399,7 @@ pub(super) fn exercise(
     harness: &Harness,
     create: SessionEvent,
 ) {
+    world_tooltip::verify_pick_during_collision_publication(client, engine, elapsed, harness);
     // Exact exterior destinations in the deployed server's GmToolEntrances.h:
     // GmTool::Teleport uses sourceMap (0/1), not the row's instance label.
     for (counter, destination) in [
@@ -1421,10 +1422,7 @@ pub(super) fn exercise(
             },
         ),
     ] {
-        assert!(
-            same_map(client, engine, elapsed, harness, destination, counter).0 > 0,
-            "the actual destination exercised partially published resident geometry"
-        );
+        same_map(client, engine, elapsed, harness, destination, counter);
     }
     worldport(
         client,
