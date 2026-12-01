@@ -213,6 +213,8 @@ pub(in crate::client) struct Filters {
     spam: PatternList,
     // One rotating token index across the bound chat display inputs.
     mask_index: std::cell::Cell<usize>,
+    // The dl=1 callers share masked text (and misses) by exact original spelling, 0x4a1c4f.
+    cache: std::cell::RefCell<std::collections::HashMap<String, Option<String>>>,
 }
 
 impl Filters {
@@ -227,11 +229,27 @@ impl Filters {
             profanity: PatternList::compile(&profanity, "chat profanity filter"),
             spam: PatternList::compile(&spam, "chat spam filter"),
             mask_index: std::cell::Cell::new(0),
+            cache: Default::default(),
         }
     }
 
     pub(super) fn is_spam(&self, text: &str) -> bool {
         self.spam.any(&ascii_lower(text))
+    }
+
+    pub(in crate::client) fn mask_cached(&self, text: &mut String) {
+        if text.is_empty() {
+            return;
+        }
+        if let Some(hit) = self.cache.borrow().get(text.as_str()) {
+            if let Some(masked) = hit {
+                text.clone_from(masked);
+            }
+            return;
+        }
+        let original = text.clone();
+        let masked = self.mask(text).then(|| text.clone());
+        self.cache.borrow_mut().insert(original, masked);
     }
 
     /// Source list order and the rotating byte mask.

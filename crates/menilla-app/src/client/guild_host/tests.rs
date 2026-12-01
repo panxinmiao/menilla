@@ -20,6 +20,105 @@ const PEER: u64 = 0x83;
 const GUILD: u32 = 8;
 const PETITION: u32 = 44;
 
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA, stock FrameXML and ChatProfanity.dbc; MemoryNet"]
+fn installed_guild_notes_follow_the_filter_at_first_read_and_ranks_reuse_masked_text() {
+    let (mut s, h, mut t) = setup();
+    let mut identity = GuildQueryResponse {
+        guild_id: GUILD,
+        name: "Northshire".into(),
+        ..Default::default()
+    };
+    identity.rank_names[0] = "twat".into(); // A word-boundary entry in ChatProfanity.dbc.
+    send(&h, SessionEvent::GuildQueryResponse(identity));
+    send(&h, values(ME, &[(191, GUILD)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    let roster = || {
+        SessionEvent::GuildRoster(GuildRoster {
+            rank_rights: vec![0xffff],
+            members: vec![GuildRosterMember {
+                guid: ME,
+                name: "Nativeprobe".into(),
+                public_note: "twat".into(),
+                officer_note: "twat".into(),
+                presence: guild_presence::ONLINE,
+                class: 8,
+                level: 10,
+                ..Default::default()
+            }],
+            ..Default::default()
+        })
+    };
+    lua::<()>(
+        &mut s,
+        r#"
+        assert(not GuildFrame:IsVisible())
+        SetCVar("profanityFilter", "0")
+        function ReadGuildNotes()
+            local _, rank, _, _, _, _, note, officer = GetGuildRosterInfo(1)
+            return rank, note, officer
+        end
+    "#,
+    );
+    send(&h, roster());
+    pump(&mut s, &mut t);
+    let (rank, note, officer): (String, String, String) = lua(
+        &mut s,
+        r#"
+        assert(GetNumGuildMembers() == 1)
+        SetCVar("profanityFilter", "1")
+        ToggleFriendsFrame(3)
+        assert(GuildFrame:IsVisible() and GuildFrameButton1Name:GetText() == "Nativeprobe")
+        return ReadGuildNotes()
+    "#,
+    );
+    assert_ne!(rank, "twat", "installed profanity word must be masked");
+    assert_eq!(
+        (&note, &officer),
+        (&rank, &rank),
+        "the first row read masks both notes"
+    );
+    let ranks: (String, String) = lua(
+        &mut s,
+        r#"
+        local _, unitRank = GetGuildInfo("player")
+        return GuildControlGetRankName(1), unitRank
+    "#,
+    );
+    assert_eq!(ranks, (rank.clone(), rank.clone()));
+
+    let retained: (String, String, String) = lua(
+        &mut s,
+        r#"
+        SetCVar("profanityFilter", "0")
+        SortGuildRoster("note")
+        SetGuildRosterShowOffline(1)
+        local _, note, officer = ReadGuildNotes()
+        GuildRosterSetPublicNote(1, note)
+        GuildRosterSetOfficerNote(1, officer)
+        GuildRosterSetPublicNote(1, "Changed")
+        return ReadGuildNotes()
+    "#,
+    );
+    assert_eq!(retained, ("twat".into(), rank.clone(), rank));
+    let edits: Vec<_> = h
+        .commands
+        .try_iter()
+        .filter_map(|c| match c {
+            ClientCommand::GuildSetPublicNote { name, note } => Some((false, name, note)),
+            ClientCommand::GuildSetOfficerNote { name, note } => Some((true, name, note)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(edits, [(false, "Nativeprobe".into(), "Changed".into())]);
+    send(&h, roster());
+    pump(&mut s, &mut t);
+    let fresh: (String, String, String) = lua(&mut s, "return ReadGuildNotes()");
+    assert_eq!(fresh, ("twat".into(), "twat".into(), "twat".into()));
+    s.shutdown().unwrap();
+}
+
 fn show_list() -> SessionEvent {
     SessionEvent::PetitionShowList(PetitionShowList {
         npc: REGISTRAR,

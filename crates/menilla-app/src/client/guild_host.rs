@@ -18,7 +18,10 @@ use benilla_ui::{
     strings::{fill, Arg},
 };
 use menilla_session::ClientCommand;
-use std::{cell::RefCell, collections::HashMap};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashMap,
+};
 
 mod lines;
 pub(super) mod petition;
@@ -35,7 +38,10 @@ pub(super) struct Guild {
     info: String,
     rights: Vec<u32>,
     online: usize,
+    // Raw wire order is the starting order for every CRT sort, including ties.
     rows: Vec<RosterRow>,
+    ordered: OnceCell<Vec<RosterRow>>,
+    filter_notes: OnceCell<bool>,
     sort: SortStack,
     show_offline: bool,
     allow_roster: f64,
@@ -58,7 +64,7 @@ impl Guild {
     pub(super) fn world_enter(&mut self) {
         self.allow_roster = 0.0;
         self.rights.clear();
-        self.rows.clear();
+        self.replace_rows(Vec::new());
         self.online = 0;
         self.sort = SortStack::default();
         self.show_offline = false;
@@ -68,13 +74,35 @@ impl Guild {
         self.rights.get(rank as usize).copied().unwrap_or_default()
     }
 
-    fn row(&self, index: i64) -> Option<&RosterRow> {
-        self.rows.get(usize::try_from(index.checked_sub(1)?).ok()?)
+    fn replace_rows(&mut self, rows: Vec<RosterRow>) {
+        self.rows = rows;
+        self.ordered.take();
+        self.filter_notes.take();
     }
+}
 
-    fn sort(&mut self) {
-        self.sort.order(&mut self.rows, self.show_offline);
-    }
+/// The first ordered read of a roster fixes both notes under the current filter
+/// (0x4d09d0). A sort reuses that result from the exact-text mask cache.
+fn ordered(s: &SharedState) -> &[RosterRow] {
+    let g = &s.guild;
+    g.ordered.get_or_init(|| {
+        let mut rows = g.rows.clone();
+        let filter_notes = g
+            .filter_notes
+            .get_or_init(|| s.cvars.flag("profanityFilter").unwrap_or(true));
+        if *filter_notes {
+            for row in &mut rows {
+                s.chat_filters.mask_cached(&mut row.info.note);
+                s.chat_filters.mask_cached(&mut row.info.officer_note);
+            }
+        }
+        g.sort.order(&mut rows, g.show_offline);
+        rows
+    })
+}
+
+fn row_at(s: &SharedState, index: i64) -> Option<&RosterRow> {
+    ordered(s).get(usize::try_from(index.checked_sub(1)?).ok()?)
 }
 
 #[derive(Debug)]
@@ -154,10 +182,10 @@ pub(super) fn handles(event: &SessionEvent) -> bool {
 }
 
 impl ClientHost {
-    fn guild_mask(&self, text: &mut String) {
+    fn guild_mask_cached(&self, text: &mut String) {
         let shared = self.shared.borrow();
         if shared.cvars.flag("profanityFilter").unwrap_or(true) {
-            shared.chat_filters.mask(text);
+            shared.chat_filters.mask_cached(text);
         }
     }
 
@@ -194,22 +222,26 @@ impl ClientHost {
                 g.online
             }),
             GuildRead::Member { index, named, .. } => {
-                let mut row = g.row(index).map(|r| r.info.clone());
-                if named {
-                    if let Some(record) = identity(&s, own_id, IdentityWaiter::Roster) {
-                        if let Some(row) = &mut row {
-                            row.rank = rank_name(record, row.rank_index);
-                            self.guild_mask(&mut row.rank);
-                        }
-                    } else {
-                        row = None;
+                let record = if named {
+                    let Some(record) = identity(&s, own_id, IdentityWaiter::Roster) else {
+                        return GuildAnswer::Member(None);
+                    };
+                    Some(record)
+                } else {
+                    None
+                };
+                GuildAnswer::Member(row_at(&s, index).map(|r| {
+                    let mut info = r.info.clone();
+                    if let Some(record) = record {
+                        info.rank = rank_name(record, info.rank_index);
+                        self.guild_mask_cached(&mut info.rank);
                     }
-                }
-                GuildAnswer::Member(row)
+                    info
+                }))
             }
-            GuildRead::GuidAt { index, .. } => GuildAnswer::Guid(g.row(index).map(|r| r.guid)),
+            GuildRead::GuidAt { index, .. } => GuildAnswer::Guid(row_at(&s, index).map(|r| r.guid)),
             GuildRead::RowOf { guid, .. } => {
-                GuildAnswer::Row(g.rows.iter().position(|r| r.guid == guid))
+                GuildAnswer::Row(ordered(&s).iter().position(|r| r.guid == guid))
             }
             GuildRead::RankCount => GuildAnswer::Count(g.rights.len()),
             GuildRead::RankName(rank) => {
@@ -217,7 +249,7 @@ impl ClientHost {
                     .then(|| {
                         let mut name =
                             rank_name(identity(&s, own_id, IdentityWaiter::Roster)?, rank);
-                        self.guild_mask(&mut name);
+                        self.guild_mask_cached(&mut name);
                         Some(name)
                     })
                     .flatten();
@@ -246,7 +278,7 @@ impl ClientHost {
         };
         let rank_index = f.player_guild_rank();
         let mut rank_name = rank_name(record, rank_index);
-        self.guild_mask(&mut rank_name);
+        self.guild_mask_cached(&mut rank_name);
         UnitGuildRead::Named(UnitGuild {
             name: record.name.clone(),
             rank_name,
@@ -278,7 +310,7 @@ impl ClientHost {
             GuildCall::SetInfoText(text) => ClientCommand::GuildInfoText { text },
             GuildCall::SetPublicNote { index, note } => {
                 let shared = self.shared.borrow();
-                let Some(row) = shared.guild.row(i64::from(index)) else {
+                let Some(row) = row_at(&shared, i64::from(index)) else {
                     return;
                 };
                 if row.info.note == note {
@@ -291,7 +323,7 @@ impl ClientHost {
             }
             GuildCall::SetOfficerNote { index, note } => {
                 let shared = self.shared.borrow();
-                let Some(row) = shared.guild.row(i64::from(index)) else {
+                let Some(row) = row_at(&shared, i64::from(index)) else {
                     return;
                 };
                 if row.info.officer_note == note {
@@ -326,7 +358,7 @@ impl ClientHost {
                 let populated = {
                     let mut shared = self.shared.borrow_mut();
                     shared.guild.show_offline = script.guild_show_offline() != 0;
-                    shared.guild.sort();
+                    shared.guild.ordered.take();
                     !shared.guild.rows.is_empty()
                 };
                 if populated {
@@ -338,7 +370,7 @@ impl ClientHost {
                 {
                     let mut shared = self.shared.borrow_mut();
                     shared.guild.sort.select(SortField::parse(&field));
-                    shared.guild.sort();
+                    shared.guild.ordered.take();
                 }
                 self.guild_signal(script, "GUILD_ROSTER_UPDATE", vec![]);
                 return;
@@ -349,14 +381,12 @@ impl ClientHost {
     }
 
     fn install_roster(&mut self, mut roster: GuildRoster) {
-        self.guild_mask(&mut roster.motd);
-        self.guild_mask(&mut roster.info);
+        self.guild_mask_cached(&mut roster.motd);
+        self.guild_mask_cached(&mut roster.info);
         let online = roster.members.iter().filter(|row| row.is_online()).count();
         let mut rows = Vec::with_capacity(roster.members.len());
-        for mut row in roster.members {
+        for row in roster.members {
             let is_online = row.is_online();
-            self.guild_mask(&mut row.public_note);
-            self.guild_mask(&mut row.officer_note);
             rows.push(RosterRow {
                 guid: row.guid,
                 last_online_days: row.last_online_days,
@@ -391,13 +421,12 @@ impl ClientHost {
             });
         }
         let mut shared = self.shared.borrow_mut();
-        shared.guild.rows = rows;
+        shared.guild.replace_rows(rows);
         shared.guild.online = online;
         shared.guild.motd = roster.motd;
         shared.guild.info = roster.info;
         roster.rank_rights.truncate(GUILD_RANKS_MAX_COUNT);
         shared.guild.rights = roster.rank_rights;
-        shared.guild.sort();
     }
 
     fn guild_signal(&mut self, script: &mut UiScript, event: &str, args: Vec<ScriptValue>) {
@@ -561,7 +590,12 @@ impl ClientHost {
                             .first_mut()
                             .map(std::mem::take)
                             .unwrap_or_default();
-                        self.guild_mask(&mut motd);
+                        {
+                            let s = self.shared.borrow();
+                            if s.cvars.flag("profanityFilter").unwrap_or(true) {
+                                s.chat_filters.mask(&mut motd);
+                            }
+                        }
                         self.guild_signal(vm, "GUILD_MOTD", vec![ScriptValue::Str(motd)]);
                     } else if let Some(line) = lines::event_line(&notice, announce) {
                         self.guild_line(vm, line);
