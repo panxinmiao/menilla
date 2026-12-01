@@ -898,6 +898,8 @@ mod stable;
 mod world_map;
 #[path = "world_tooltip.rs"]
 mod world_tooltip;
+#[path = "raid_roster.rs"]
+mod raid_roster;
 #[path = "gameobject_animation.rs"]
 mod gameobject_animation;
 #[path = "missile_log.rs"]

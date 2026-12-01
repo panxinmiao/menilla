@@ -39,7 +39,12 @@ fn selections(harness: &tests::Harness) -> Vec<u64> {
         })
         .collect()
 }
-fn create(guid: u64, kind: EntityKind, faction: u32, position: [f32; 3]) -> SessionEvent {
+pub(super) fn create(
+    guid: u64,
+    kind: EntityKind,
+    faction: u32,
+    position: [f32; 3],
+) -> SessionEvent {
     let player = kind == EntityKind::Player;
     SessionEvent::ObjectCreate {
         guid,

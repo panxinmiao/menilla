@@ -104,6 +104,25 @@ fn installed_social_friends_ignore_who_and_lfg_follow_wire_and_vm_order() {
         "SetSelectedFriend(1); return GetFriendInfo(1)",
     );
     assert_eq!(info, ("Zoltan".into(), 21, class, zone.clone(), 1, tag));
+    lua::<()>(
+        &mut session,
+        r#"
+        ToggleFriendsFrame(1)
+        assert(FriendsListFrame:IsVisible())
+        assert(string.find(FriendsFrameFriendButton1ButtonTextNameLocation:GetText(), "Zoltan"))
+        FriendsFrameFriendButton1:Click()
+        FriendsFrameGroupInviteButton:Click()
+    "#,
+    );
+    let invites: Vec<_> = harness
+        .commands
+        .try_iter()
+        .filter_map(|c| match c {
+            ClientCommand::GroupInvite { name } => Some(name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invites, ["Zoltan"]);
     send(&harness, status(friend_result::OFFLINE, ONLINE));
     pump(&mut session, &mut elapsed);
     let selected: (u32, String) = lua(
@@ -191,7 +210,10 @@ fn installed_social_friends_ignore_who_and_lfg_follow_wire_and_vm_order() {
     assert_eq!(lines.len(), 2);
     assert!(lines[0].contains("Alva") && lines[0].contains(&zone));
 
-    lua::<()>(&mut session, "SetWhoToUI(1)");
+    lua::<()>(
+        &mut session,
+        "FriendsFrameTab2:Click(); assert(WhoFrame:IsVisible())",
+    );
     send(
         &harness,
         SessionEvent::WhoResults(WhoResults {
@@ -201,6 +223,25 @@ fn installed_social_friends_ignore_who_and_lfg_follow_wire_and_vm_order() {
         }),
     );
     pump(&mut session, &mut elapsed);
+    let clicked: String = lua(
+        &mut session,
+        r#"
+        assert(WhoFrameButton2:IsVisible())
+        local name = WhoFrameButton2Name:GetText()
+        WhoFrameButton2:Click()
+        WhoFrameAddFriendButton:Click()
+        return name
+    "#,
+    );
+    let added: Vec<_> = harness
+        .commands
+        .try_iter()
+        .filter_map(|c| match c {
+            ClientCommand::AddFriend { name } => Some(name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(added, [clicked]);
     let who: (u32, u32, String) = lua(&mut session, "SortWho('level'); local kept,total = GetNumWhoResults(); return kept,total,(GetWhoInfo(1))");
     assert_eq!(who, (2, 8, "Alva".into()));
     assert!(lua::<Vec<String>>(&mut session, "return SocialTrace").contains(&"who:2".into()));

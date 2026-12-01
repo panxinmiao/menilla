@@ -905,7 +905,7 @@ impl CallHost for ClientHost {
         }) {
             return true;
         }
-        if super::group_host::read_live(&shared, &self.catalogs, None, ask)
+        if super::group_host::read_live(&shared, &self.catalogs, ask)
             || ask.answer(|_: &benilla_ui::script::by_name::HeldCandidatesQuery| {
                 let audience = super::selection_host::audience(&shared, &self.catalogs);
                 Some(super::selection::by_name::live_candidates(&audience))
@@ -975,6 +975,12 @@ impl CallHost for ClientHost {
                 .held_reaction(query.guid, query.player)
                 .unwrap_or(0);
             state.player_reaction = relations.player_reaction(query.guid).unwrap_or(0);
+            state.raid_target = shared.group.raid_target_index(query.guid);
+            state.tooltip.party = super::group::party_record(
+                super::group_host::as_of(&shared),
+                query.guid,
+                Some(&self.catalogs.areas),
+            );
             Some(if state.has_object {
                 UnitStateAnswer::Held(state)
             } else {

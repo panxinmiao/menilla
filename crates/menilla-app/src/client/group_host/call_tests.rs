@@ -1,7 +1,7 @@
 //! MemoryNet and installed FrameXML exercises for the native party host.
 
 use benilla_protocol::{
-    messages::{GroupLootInfo, GroupMemberEntry, RaidInstanceEntry},
+    messages::{GroupLootInfo, GroupMemberEntry, PartyMemberStatsInfo, RaidInstanceEntry},
     EntityKind, SessionEvent,
 };
 use menilla_session::ClientCommand;
@@ -38,13 +38,10 @@ fn roster(raid: bool, leader: u64) -> SessionEvent {
     }
 }
 
-#[test]
-#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and MemoryNet"]
-fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_replies() {
-    let (mut s, h, mut t) = setup();
+fn stream_peers(s: &crate::client::NativeSession, h: &crate::client::tests::Harness) {
     let fields = s.objects().object(ME).unwrap().fields.clone();
     send(
-        &h,
+        h,
         SessionEvent::ObjectCreate {
             guid: HELD,
             kind: EntityKind::Player,
@@ -60,10 +57,10 @@ fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_rep
             fields,
         },
     );
-    send(&h, SessionEvent::ObjectUpdateEnd);
+    send(h, SessionEvent::ObjectUpdateEnd);
     for (guid, name) in [(HELD, "Localpeer"), (REMOTE, "Remotepeer")] {
         send(
-            &h,
+            h,
             SessionEvent::PlayerName {
                 guid,
                 name: name.into(),
@@ -73,6 +70,13 @@ fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_rep
             },
         );
     }
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and MemoryNet"]
+fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_replies() {
+    let (mut s, h, mut t) = setup();
+    stream_peers(&s, &h);
     send(&h, SessionEvent::TutorialFlags(vec![0; 32]));
     send(&h, roster(false, ME));
     pump(&mut s, &mut t);
@@ -152,6 +156,147 @@ fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_rep
             [ClientCommand::SetRaidTarget { icon: 7, guid: 0 }]
         ),
         "{commands:?}",
+    );
+
+    lua::<()>(
+        &mut s,
+        r#"
+        TargetUnit("party1")
+        assert(TargetFrame:IsVisible() and UnitIsUnit("target", "raid1"))
+        assert(not TargetRaidTargetIcon:IsShown())
+        MarkTrace = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("RAID_TARGET_UPDATE")
+        f:SetScript("OnEvent", function()
+            local mark = GetRaidTargetIndex("raid1") or 0
+            table.insert(MarkTrace, mark .. "/" .. (TargetRaidTargetIcon:IsVisible() and 1 or 0))
+        end)
+    "#,
+    );
+    send(
+        &h,
+        SessionEvent::RaidTargetSet {
+            icon: 7,
+            guid: HELD,
+        },
+    );
+    send(
+        &h,
+        SessionEvent::RaidTargetList {
+            entries: vec![(7, REMOTE)],
+        },
+    );
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return MarkTrace"),
+        ["8/1", "0/0"]
+    );
+}
+
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock RaidUI and MemoryNet"]
+fn installed_raid_rows_and_party_tooltips_follow_member_zone_sources() {
+    const GOLDSHIRE: u32 = 87;
+    const ELWYNN: u32 = 12;
+    const WESTFALL: u32 = 40;
+    const STORMWIND: u32 = 1519;
+    let (mut s, h, mut t) = setup();
+    stream_peers(&s, &h);
+    send(&h, roster(true, ME));
+    send(
+        &h,
+        SessionEvent::PartyMemberStats {
+            guid: REMOTE,
+            full: false,
+            info: Box::new(PartyMemberStatsInfo {
+                zone: Some(STORMWIND as u16),
+                ..Default::default()
+            }),
+        },
+    );
+    pump(&mut s, &mut t);
+    let zone = |id| s.catalogs.areas.name(id).unwrap().to_owned();
+    let (elwynn, westfall, stormwind) = (zone(ELWYNN), zone(WESTFALL), zone(STORMWIND));
+    assert_eq!(s.catalogs.areas.top_zone(GOLDSHIRE), Some(ELWYNN));
+    s.set_service_area(Some(GOLDSHIRE));
+    s.commit_zone_text(Some(GOLDSHIRE), None, None, false);
+    lua::<()>(
+        &mut s,
+        r#"
+        ToggleFriendsFrame(4)
+        assert(RaidFrame:IsVisible() and RaidGroupButton1Name:GetText() == "Localpeer")
+        function RosterZone(i)
+            local _,_,_,_,_,_,zone = GetRaidRosterInfo(i)
+            return zone or ""
+        end
+        function MemberTooltipLastLine(button)
+            this = button
+            button:GetScript("OnEnter")()
+            this = nil
+            assert(GameTooltip:IsVisible())
+            return getglobal("GameTooltipTextLeft" .. GameTooltip:NumLines()):GetText()
+        end
+    "#,
+    );
+    let zones = |s: &mut crate::client::NativeSession| {
+        lua::<(String, String, String)>(s, "return RosterZone(1), RosterZone(2), RosterZone(3)")
+    };
+    assert_eq!(
+        zones(&mut s),
+        (elwynn.clone(), stormwind.clone(), elwynn.clone())
+    );
+    for status in [0, benilla_protocol::messages::member_status::ONLINE] {
+        send(
+            &h,
+            SessionEvent::PartyMemberStats {
+                guid: HELD,
+                full: false,
+                info: Box::new(PartyMemberStatsInfo {
+                    status: Some(status),
+                    ..Default::default()
+                }),
+            },
+        );
+        pump(&mut s, &mut t);
+        assert_eq!(
+            lua::<(bool, bool)>(
+                &mut s,
+                r#"
+            return MemberTooltipLastLine(RaidGroupButton1) == PLAYER_OFFLINE,
+                MemberTooltipLastLine(PartyMemberFrame1) == PLAYER_OFFLINE
+        "#
+            ),
+            (status == 0, status == 0)
+        );
+    }
+
+    // The body has crossed the border before the next tenth-frame zone-text commit.
+    s.set_service_area(Some(WESTFALL));
+    assert_eq!(
+        zones(&mut s),
+        (westfall.clone(), stormwind.clone(), westfall.clone())
+    );
+    h.commands.try_iter().for_each(drop);
+    send(&h, SessionEvent::ObjectsRemoved(vec![HELD]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert_eq!(zones(&mut s), (elwynn.clone(), stormwind, westfall));
+    assert_eq!(
+        lua::<(String, String)>(
+            &mut s,
+            "return MemberTooltipLastLine(RaidGroupButton1), MemberTooltipLastLine(PartyMemberFrame1)"
+        ),
+        (elwynn.clone(), elwynn),
+    );
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|command| matches!(
+                command,
+                ClientCommand::RequestPartyMemberStats { guid: HELD }
+            ))
+            .count(),
+        2
     );
 }
 

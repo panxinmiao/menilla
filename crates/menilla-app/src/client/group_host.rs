@@ -65,7 +65,7 @@ fn line_text(script: &UiScript, line: &GroupLine) -> String {
     fill(&script.global_text(line.key), &args)
 }
 
-fn as_of(shared: &SharedState) -> GroupAsOf<'_> {
+pub(super) fn as_of(shared: &SharedState) -> GroupAsOf<'_> {
     shared
         .group_view
         .as_ref()
@@ -77,7 +77,6 @@ fn as_of(shared: &SharedState) -> GroupAsOf<'_> {
 pub(super) fn read_live(
     shared: &SharedState,
     catalogs: &ClientCatalogs,
-    area: Option<u32>,
     ask: &mut LiveAsk<'_>,
 ) -> bool {
     let group = as_of(shared);
@@ -120,7 +119,7 @@ pub(super) fn read_live(
             master_looter,
             loot_threshold: u32::from(loot.threshold),
         })
-    }) || ask.answer(|q: &RaidRowQuery| Some(raid_row(shared, catalogs, group, area, q.0)))
+    }) || ask.answer(|q: &RaidRowQuery| Some(raid_row(shared, catalogs, group, q.0)))
         || ask.answer(|q: &MemberQuery| {
             let rank = (q.0 != 0)
                 .then(|| cells.raid.iter().find(|r| r.guid == q.0).map(|r| r.rank))
@@ -202,7 +201,6 @@ fn raid_row(
     shared: &SharedState,
     catalogs: &ClientCatalogs,
     group: GroupAsOf<'_>,
-    area: Option<u32>,
     index: usize,
 ) -> Option<RaidMemberInfo> {
     use benilla_protocol::messages::{member_status, PartyMemberStatsInfo};
@@ -217,7 +215,8 @@ fn raid_row(
         .objects
         .active_player()
         .and_then(|g| shared.objects.object(g).map(|o| (g, &o.fields)));
-    let our_zone = || own.and(area).and_then(zone_name);
+    // Held raid rows read the viewer's area underfoot at the time of the Lua call.
+    let our_zone = || own.and(shared.service_area).and_then(zone_name);
     let make = |name: String, level, zone, online, ninth, class: Option<u8>| {
         let class = class.and_then(|c| {
             catalogs

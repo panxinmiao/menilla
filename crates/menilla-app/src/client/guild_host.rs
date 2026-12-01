@@ -47,6 +47,7 @@ pub(super) struct Guild {
 enum IdentityWaiter {
     Roster,
     Unit(u64),
+    Members,
 }
 
 impl Guild {
@@ -477,16 +478,16 @@ impl ClientHost {
     pub(super) fn guild_packet(&mut self, script: Option<&mut UiScript>, event: SessionEvent) {
         match event {
             SessionEvent::GuildQueryResponse(record) => {
+                let guild_id = record.guild_id;
                 let (landed, waiters) = {
                     let mut shared = self.shared.borrow_mut();
-                    let id = record.guild_id;
                     let landed = !record.name.is_empty();
                     if landed {
-                        shared.name_guilds.insert(id, record);
+                        shared.name_guilds.insert(guild_id, record);
                     } else {
-                        shared.name_guilds.refuse(id);
+                        shared.name_guilds.refuse(guild_id);
                     }
-                    let waiters = shared.guild.identity_waiters.borrow_mut().remove(&id);
+                    let waiters = shared.guild.identity_waiters.borrow_mut().remove(&guild_id);
                     (landed, waiters)
                 };
                 if let (true, Some(script), Some(waiters)) = (landed, script, waiters) {
@@ -496,12 +497,25 @@ impl ClientHost {
                                 self.guild_signal(script, "GUILD_ROSTER_UPDATE", vec![])
                             }
                             IdentityWaiter::Unit(guid) => {
-                                for token in script.unit_tokens_of(guid) {
-                                    self.guild_signal(
-                                        script,
-                                        "PLAYER_GUILD_UPDATE",
-                                        vec![ScriptValue::Str(token)],
-                                    );
+                                script.hosted(self, |s| signal_guild_unit(s, guid));
+                            }
+                            IdentityWaiter::Members => {
+                                let members: Vec<_> = {
+                                    let s = self.shared.borrow();
+                                    s.objects
+                                        .listed_guids()
+                                        .iter()
+                                        .copied()
+                                        .filter(|&guid| {
+                                            s.objects.object(guid).is_some_and(|o| {
+                                                o.fields.created_as() == Some(ObjectType::Player)
+                                                    && o.fields.player_guild_id() == guild_id
+                                            })
+                                        })
+                                        .collect()
+                                };
+                                for guid in members {
+                                    refresh_guild_tag(script, self, guid);
                                 }
                             }
                         }
@@ -605,17 +619,31 @@ impl ClientHost {
     }
 }
 
-pub(super) struct FieldNotice {
-    pub(super) index: u16,
-    guid: u64,
-    guild_id: u32,
-    stamp: u32,
+pub(super) enum FieldNotice {
+    Tag(u64),
+    Rank,
+    Timestamp { guild_id: u32, stamp: u32 },
+}
+
+fn signal_guild_unit(script: &mut UiScript, guid: u64) {
+    for token in script.unit_tokens_of(guid) {
+        script.fire_event("PLAYER_GUILD_UPDATE", vec![ScriptValue::Str(token)]);
+    }
+}
+
+/// RefreshGuildTag (0x5e08e0), including the bare tabard event for players with no unit token.
+fn refresh_guild_tag(script: &mut UiScript, host: &mut ClientHost, guid: u64) {
+    script.hosted(host, |s| {
+        s.gate_nameplate(guid);
+        s.fire_event("TABARD_CANSAVE_CHANGED", vec![]);
+        signal_guild_unit(s, guid);
+    });
 }
 
 pub(super) fn field_notice(
     notice: &menilla_session::world::ObjectNotice,
     objects: &menilla_session::world::ObjectWorld,
-) -> Option<FieldNotice> {
+) -> Option<(u16, FieldNotice)> {
     use menilla_session::world::ObjectNotice;
     let (guid, index, notify) = match notice {
         ObjectNotice::Field {
@@ -636,15 +664,19 @@ pub(super) fn field_notice(
         return None;
     }
     let f = &objects.object(guid)?.fields;
-    if f.object_type() != Some(ObjectType::Player) {
+    if f.created_as() != Some(ObjectType::Player) {
         return None;
     }
-    Some(FieldNotice {
-        index,
-        guid,
-        guild_id: f.player_guild_id(),
-        stamp: f.player_guild_timestamp(),
-    })
+    let notice = match index {
+        191 => FieldNotice::Tag(guid),
+        192 => FieldNotice::Rank,
+        197 => FieldNotice::Timestamp {
+            guild_id: f.player_guild_id(),
+            stamp: f.player_guild_timestamp(),
+        },
+        _ => unreachable!(),
+    };
+    Some((index, notice))
 }
 
 impl ClientHost {
@@ -653,23 +685,24 @@ impl ClientHost {
         script: Option<&mut UiScript>,
         notice: FieldNotice,
     ) {
-        let FieldNotice {
-            guid,
-            index,
-            guild_id,
-            stamp,
-        } = notice;
-        if index == 197 {
-            let mut s = self.shared.borrow_mut();
-            if guild_id != 0 && s.guild.stamps.insert(guild_id, stamp) != Some(stamp) {
-                s.guild.identity_waiters.borrow_mut().remove(&guild_id);
-                s.name_guilds.evict(guild_id);
-                let _ = identity(&s, guild_id, IdentityWaiter::Unit(guid));
+        match notice {
+            FieldNotice::Tag(guid) => {
+                if let Some(script) = script {
+                    refresh_guild_tag(script, self, guid);
+                }
             }
-        }
-        if let Some(script) = script {
-            for token in script.unit_tokens_of(guid) {
-                self.guild_signal(script, "PLAYER_GUILD_UPDATE", vec![ScriptValue::Str(token)]);
+            FieldNotice::Rank => {
+                if let Some(script) = script {
+                    self.guild_signal(script, "PLAYER_GUILD_UPDATE", vec![]);
+                }
+            }
+            FieldNotice::Timestamp { guild_id, stamp } => {
+                let mut s = self.shared.borrow_mut();
+                if guild_id != 0 && s.guild.stamps.insert(guild_id, stamp) != Some(stamp) {
+                    s.guild.identity_waiters.borrow_mut().remove(&guild_id);
+                    s.name_guilds.evict(guild_id);
+                    identity(&s, guild_id, IdentityWaiter::Members);
+                }
             }
         }
     }

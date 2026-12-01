@@ -32,6 +32,132 @@ fn show_list() -> SessionEvent {
 }
 
 #[test]
+#[ignore = "requires installed MYTH_WOW_DATA, stock FrameXML and MemoryNet"]
+fn installed_guild_membership_and_rank_changes_refresh_the_stock_panel() {
+    use crate::client::{
+        casting_integration_tests::world_click, selection_click::ClickPick,
+        selection_integration_tests::create,
+    };
+    use benilla_protocol::EntityKind;
+
+    let (mut s, h, mut t) = setup();
+    let guild_record = |name: &str| {
+        let mut r = GuildQueryResponse {
+            guild_id: GUILD,
+            name: name.into(),
+            ..Default::default()
+        };
+        r.rank_names[0] = "Master".into();
+        r.rank_names[1] = "Member".into();
+        SessionEvent::GuildQueryResponse(r)
+    };
+    send(&h, guild_record("Northshire"));
+    send(&h, values(ME, &[(191, GUILD)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    send(
+        &h,
+        SessionEvent::GuildRoster(GuildRoster {
+            rank_rights: vec![0xffff, 0],
+            members: vec![GuildRosterMember {
+                guid: ME,
+                name: "Nativeprobe".into(),
+                presence: guild_presence::ONLINE,
+                class: 8,
+                level: 10,
+                ..Default::default()
+            }],
+            ..Default::default()
+        }),
+    );
+    pump(&mut s, &mut t);
+    lua::<()>(
+        &mut s,
+        r#"
+        ShowUIPanel(FriendsFrame)
+        FriendsFrameTab3:Click()
+        assert(GuildFrame:IsVisible() and FriendsFrameTitleText:GetText() == "Northshire")
+        assert(GuildFrameControlButton:IsEnabled() == 1 and GuildFrameButton1Name:GetText() == "Nativeprobe")
+        GuildUpdates = {}
+        local spy = CreateFrame("Frame")
+        spy:RegisterEvent("TABARD_CANSAVE_CHANGED")
+        spy:RegisterEvent("PLAYER_GUILD_UPDATE")
+        spy:SetScript("OnEvent", function()
+            table.insert(GuildUpdates, event .. ":" .. tostring(arg1))
+        end)
+    "#,
+    );
+    send(&h, values(ME, &[(192, 1)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(&mut s, "return GuildFrameControlButton:IsEnabled() == 0 and GuildFrameAddMemberButton:IsEnabled() == 0"));
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return GuildUpdates"),
+        ["PLAYER_GUILD_UPDATE:nil"]
+    );
+
+    lua::<()>(&mut s, "HideUIPanel(FriendsFrame); GuildUpdates = {}");
+    send(&h, create(PEER, EntityKind::Player, 1, [2., 0., 0.]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return GuildUpdates"),
+        ["TABARD_CANSAVE_CHANGED:nil"]
+    );
+    let mut pick = ClickPick::default();
+    pick.seat_unit(&s.shared.borrow(), PEER);
+    world_click(&mut s, pick);
+    lua::<()>(&mut s, "GuildUpdates = {}");
+    send(&h, values(PEER, &[(191, GUILD)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return GuildUpdates"),
+        ["TABARD_CANSAVE_CHANGED:nil", "PLAYER_GUILD_UPDATE:target"]
+    );
+
+    lua::<()>(&mut s, "GuildUpdates = {}");
+    h.commands.try_iter().for_each(drop);
+    for guid in [PEER, ME] {
+        send(&h, values(guid, &[(197, 9)]));
+        send(&h, SessionEvent::ObjectUpdateEnd);
+    }
+    pump(&mut s, &mut t);
+    assert!(lua::<Vec<String>>(&mut s, "return GuildUpdates").is_empty());
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::GuildQuery { guild_id: GUILD }))
+            .count(),
+        1
+    );
+    send(&h, guild_record("Northshire renamed"));
+    pump(&mut s, &mut t);
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return GuildUpdates"),
+        [
+            "TABARD_CANSAVE_CHANGED:nil",
+            "PLAYER_GUILD_UPDATE:player",
+            "TABARD_CANSAVE_CHANGED:nil",
+            "PLAYER_GUILD_UPDATE:target",
+        ]
+    );
+    assert!(lua::<bool>(
+        &mut s,
+        r#"return GetGuildInfo("target") == "Northshire renamed""#
+    ));
+    lua::<()>(
+        &mut s,
+        "ShowUIPanel(FriendsFrame); FriendsFrameTab3:Click(); assert(GuildFrame:IsVisible())",
+    );
+    send(&h, values(ME, &[(191, 0)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    assert!(lua::<bool>(&mut s, "return FriendsFrameTab3.isDisabled == 1 and FriendsFrame.selectedTab == 1 and not GuildFrame:IsVisible()"));
+    s.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock FrameXML and memory transport"]
 fn installed_guild_charter_roster_and_tabard_follow_server_state() {
     let (mut s, h, mut t) = setup();
@@ -191,6 +317,14 @@ fn installed_guild_charter_roster_and_tabard_follow_server_state() {
         &mut s,
         "return IsInGuild()==1 and IsGuildLeader()==1"
     ));
+    // The stock tabard listener reads GetGuildInfo("player") as soon as the guild id changes.
+    assert_eq!(
+        h.commands
+            .try_iter()
+            .filter(|c| matches!(c, ClientCommand::GuildQuery { guild_id: GUILD }))
+            .count(),
+        1
+    );
     lua::<()>(&mut s, "GuildRoster(); GuildRoster()");
     assert_eq!(
         h.commands
@@ -220,7 +354,7 @@ fn installed_guild_charter_roster_and_tabard_follow_server_state() {
         &mut s,
         "return GetNumGuildMembers()==1 and GetGuildRosterInfo(1)==nil"
     ));
-    assert!(h
+    assert!(!h
         .commands
         .try_iter()
         .any(|c| matches!(c, ClientCommand::GuildQuery { guild_id: GUILD })));

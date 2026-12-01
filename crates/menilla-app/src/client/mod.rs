@@ -1231,6 +1231,7 @@ impl NativeSession {
                 objects,
                 names,
                 commands,
+                committed_zone,
                 attack,
                 sheaths,
                 worn,
@@ -1242,7 +1243,7 @@ impl NativeSession {
                 group,
                 objects,
                 names,
-                None,
+                *committed_zone,
                 unknown.as_deref(),
                 commands,
             );
@@ -2040,6 +2041,7 @@ impl NativeSession {
                     group,
                     names,
                     commands,
+                    committed_zone,
                     selection,
                     casting_items,
                     attack,
@@ -2068,7 +2070,7 @@ impl NativeSession {
                             objects,
                             names,
                             guid,
-                            None,
+                            *committed_zone,
                             unknown.as_deref(),
                             commands,
                             true,
@@ -2699,8 +2701,8 @@ impl NativeSession {
                     if let Some(index) = bank_host::bank_slot_change(notice, &shared.objects) {
                         combat_places.push(((index, true), relation_host::FieldNotice::BankBagSlots));
                     }
-                    if let Some(n) = guild_host::field_notice(notice, &shared.objects) {
-                        combat_places.push(((n.index, true), relation_host::FieldNotice::Guild(n)));
+                    if let Some((index, n)) = guild_host::field_notice(notice, &shared.objects) {
+                        combat_places.push(((index, true), relation_host::FieldNotice::Guild(n)));
                         if matches!(notice, ObjectNotice::Field { guid, index: 191, .. }
                             if Some(*guid) == shared.objects.self_guid()) {
                             combat_places.push(((191, true), relation_host::FieldNotice::RecruitmentCascade));
@@ -2791,9 +2793,16 @@ impl NativeSession {
                             .into_iter()
                             .map(|n| (group::stamp(), relation_host::FieldNotice::Name(n))),
                     );
-                    if matches!(notice, ObjectNotice::CreateHook(guid)
-                        if Some(*guid) == shared.objects.self_guid()) {
-                        self.name_lane.push((group::stamp(), relation_host::FieldNotice::RecruitmentCascade));
+                    if let ObjectNotice::CreateHook(guid) = notice {
+                        if shared.objects.object(*guid).is_some_and(|object| {
+                            object.fields.created_as() == Some(benilla_protocol::messages::ObjectType::Player)
+                        }) {
+                            let tag = guild_host::FieldNotice::Tag(*guid);
+                            self.name_lane.push((group::stamp(), relation_host::FieldNotice::Guild(tag)));
+                            if Some(*guid) == shared.objects.self_guid() {
+                                self.name_lane.push((group::stamp(), relation_host::FieldNotice::RecruitmentCascade));
+                            }
+                        }
                     }
                 }
                 if let ObjectNotice::SelfArrival(guid) = notice {
