@@ -1,25 +1,29 @@
 {
   "schema": 1,
   "upstream": "https://github.com/samwhosung/benilla",
-  "commit": "03b99f4942a3f0f83497a9dfdc705d7a3c07a8d3",
+  "commit": "63167449d89a65dfc4f62400cacb1bbf54d9f1ff",
   "license": "MIT OR Apache-2.0",
   "sources": [
     {
       "path": "crates/benilla-app/src/ui_tooltip/mod.rs",
-      "sha256": "449c6b2ba8fb669a18a0237f0514c3ce1d32a679ae437ff3fb8d0c110ad1b551"
+      "sha256": "910328f1ac0e7c0d8906e916450b23bd5ea6b9e6930450fa66486d685cc4a01b"
     },
     {
-      "path": "crates/benilla-app/src/vplates.rs",
-      "sha256": "ac92d141713368119f6174848d087973c6463c78c4f0b3716d2fa251b3e21de4"
+      "path": "crates/benilla-app/src/field_watch.rs",
+      "sha256": "3a4edeec3d87d96dccfc942a76fc2c7f75164e3508154ff235aa78992c8fa11a"
+    },
+    {
+      "path": "crates/benilla-app/src/ui_unit/field_events.rs",
+      "sha256": "b44eb5dc4e97ea5e54ecb4af0e3e2faaa431b5864aef0776d08bfad6d41019ab"
     },
     {
       "path": "crates/benilla-ui/src/script/mouseover.rs",
-      "sha256": "ca715bf9893b7037312fe8fe28bfbbaac6c8f7e18b306d38d72b144ec54ce795"
+      "sha256": "85e3680dba80755032fc2433ab1c0dee0af4a588353ccd57ab6cca119fecb04d"
     },
     {
       "path": "crates/benilla-ui/src/script/tooltip_unit.rs",
-      "sha256": "caf57ed37d5a378cc85bfe3df0a2864585168c03082d5c3217f1e9fa20c1419d"
+      "sha256": "3ce50a07bcc522dffaca48caad450bef0adfb44813531542c39438f64bb22809"
     }
   ],
-  "boundary": "Unit-only world hover over actual host UnitState and UNIT_FIELD_TARGET facts. Preserve publish/change check, seat, token push, line-key rebuild and empty teardown; fixed lines_view excludes health/max-health/power/max-power. Existing VM owns tooltip construction, UPDATE_MOUSEOVER_UNIT, fading and GUID health watcher. No fabricated corpse/GameObject/server facts, selection or combat policy."
+  "boundary": "The world pick publishes the GUID, seats the target chain on entry and pushes the current mouseover snapshot. A new unit runs the default anchor, tooltip builder and UPDATE_MOUSEOVER_UNIT. Name and skinnable callbacks rebuild the displayed unit by GUID at the packet. The existing VM owns fading and the health watcher. GameObject and corpse picks use their respective VM builders on a changed GUID."
 }

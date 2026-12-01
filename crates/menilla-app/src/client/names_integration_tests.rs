@@ -421,7 +421,7 @@ fn installed_native_names_commit_at_packet_places_and_use_raw_roster_cache_ident
     assert!(frame
         .unbound_names
         .contains(&NameDebt::BattlefieldAnswered { guid: PEER }));
-    assert!(frame
+    assert!(!frame
         .unbound_names
         .contains(&NameDebt::TooltipUnit { guid: PET }));
     let ui = session.world_ui.as_mut().unwrap();

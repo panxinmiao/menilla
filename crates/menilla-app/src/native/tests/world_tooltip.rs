@@ -1,4 +1,4 @@
-//! Ray-pick a chest and a dead player's model through WorldFrame, using the installed UI.
+//! Ray-pick a merchant, a chest and a dead player's model through the installed UI's WorldFrame.
 use super::{
     gameobject_animation::{chest_fixture, CHEST},
     *,
@@ -53,6 +53,94 @@ fn tip(client: &Client) -> (bool, String) {
     client.session.world_ui.as_ref().unwrap().script.eval(
         "return GameTooltip:IsVisible() and true or false, GameTooltipTextLeft1:GetText() or ''",
     ).unwrap()
+}
+
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; stock FrameXML and MemoryNet"]
+fn installed_stationary_unit_hover_refreshes_without_reanchoring() {
+    use super::npc_greeting::{merchant_fixture, NPC};
+    let (mut client, mut engine, mut elapsed, wire, _) = merchant_fixture();
+    hover(&mut client, &mut engine, &mut elapsed, PickKey::Unit(NPC));
+    let pixel = client.cursor;
+    let ui = client.session.world_ui.as_mut().unwrap();
+    let unknown = ui
+        .script
+        .hosted(&mut ui.host, |s| {
+            s.eval::<String>(
+                r#"
+        assert(GameTooltip:IsVisible() and UnitName("mouseover") == UNKNOWNOBJECT)
+        assert(GameTooltipTextLeft1:GetText() == UNKNOWNOBJECT)
+        HoverTrace = {}
+        local anchor = GameTooltip:GetScript("OnTooltipSetDefaultAnchor")
+        GameTooltip:SetScript("OnTooltipSetDefaultAnchor", function()
+            table.insert(HoverTrace, "anchor")
+            if anchor then anchor() end
+        end)
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("PLAYER_XP_UPDATE")
+        f:RegisterEvent("UNIT_NAME_UPDATE")
+        f:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+        f:SetScript("OnEvent", function()
+            if event ~= "UNIT_NAME_UPDATE" or arg1 == "mouseover" then
+                table.insert(HoverTrace, event .. ":" .. UnitName("mouseover") .. ":"
+                    .. (GameTooltipTextLeft1:GetText() or ""))
+            end
+        end)
+        return UNKNOWNOBJECT
+    "#,
+            )
+        })
+        .unwrap();
+    let xp = |amount| {
+        wire.events
+            .send(SessionEvent::ObjectValues {
+                guid: 0x42,
+                fields: ObjectFields::from_pairs(&[(716, amount)]),
+            })
+            .unwrap();
+        wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    };
+    capture(&client, &mut engine, "unit-before-name");
+    xp(10);
+    wire.events
+        .send(SessionEvent::CreatureName {
+            entry: 38,
+            name: Some("北郡商人".into()),
+            subname: Some("杂货商".into()),
+            creature_type: Some(7),
+            pet_family: 0,
+            rank: 0,
+            type_flags: 0,
+            pet_spell_list: 0,
+            display_id: 793,
+            civilian: false,
+            racial_leader: false,
+        })
+        .unwrap();
+    xp(20);
+    step(&mut client, &mut engine, &mut elapsed);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(client.cursor, pixel);
+    assert_eq!(client.pointer.facts.hovered.map(|o| o.guid), Some(NPC));
+    capture(&client, &mut engine, "unit-after-name");
+    assert_eq!(tip(&client), (true, "北郡商人".into()));
+    let (trace, subtitle): (Vec<String>, String) = client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .script
+        .eval("return HoverTrace, GameTooltipTextLeft2:GetText()")
+        .unwrap();
+    assert_eq!(
+        trace,
+        [
+            format!("PLAYER_XP_UPDATE:{unknown}:{unknown}"),
+            "UNIT_NAME_UPDATE:北郡商人:北郡商人".into(),
+            "PLAYER_XP_UPDATE:北郡商人:北郡商人".into(),
+        ]
+    );
+    assert_eq!(subtitle, "杂货商");
 }
 
 #[test]

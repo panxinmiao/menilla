@@ -10,18 +10,7 @@ pub struct UnitHover {
 
 #[derive(Default)]
 pub struct WorldHover {
-    last_lines: Option<UnitState>,
     published: bool,
-}
-
-fn lines_view(state: &UnitState) -> UnitState {
-    UnitState {
-        health: 0,
-        max_health: 0,
-        power: 0,
-        max_power: 0,
-        ..state.clone()
-    }
 }
 
 /// Publish actual health for the tooltip's GUID watcher, including a fading old hover.
@@ -56,16 +45,16 @@ impl WorldHover {
             script.publish_world_mouseover(None);
             return;
         };
-        let key = lines_view(&unit);
         let changed = script.publish_world_mouseover(Some(unit.guid));
         if changed {
             script.seat_world_mouseover_unit(unit.guid, target);
         }
         script.set_unit("mouseover", Some(unit));
         self.published = true;
-        if changed || self.last_lines.as_ref() != Some(&key) {
+        // Only a new hover runs the default anchor and UPDATE_MOUSEOVER_UNIT (0x492983).
+        // An existing unit's name and skinnable callbacks rebuild its tooltip at the packet.
+        if changed {
             script.world_tooltip_unit("mouseover");
-            self.last_lines = Some(key);
         }
     }
 }
@@ -149,7 +138,7 @@ mod tests {
     }
 
     #[test]
-    fn hover_publishes_before_notification_and_updates_lines_without_health_rebuilds() {
+    fn held_hover_keeps_its_anchor_and_event_while_the_unit_callbacks_update_it() {
         let (mut script, mut hover) = (script(), WorldHover::default());
         let mut state = unit();
         publish_unit(&mut script, state.guid, Some(state.clone()));
@@ -185,6 +174,8 @@ mod tests {
             (1, 1, 30)
         );
         state.name = Some("Timber Wolf".into());
+        publish_unit(&mut script, state.guid, Some(state.clone()));
+        assert!(script.tooltip_unit_refresh(state.guid));
         hover.sync(
             &mut script,
             Some(UnitHover {
@@ -194,9 +185,11 @@ mod tests {
         );
         assert_eq!(
             script
-                .eval::<(u32, String)>("return builds, seen_name")
+                .eval::<(u32, u32, String, String)>(
+                    "return builds, events, GameTooltipTextLeft1:GetText(), UnitName('mouseover')"
+                )
                 .unwrap(),
-            (2, "Timber Wolf".into())
+            (1, 1, "Timber Wolf".into(), "Timber Wolf".into())
         );
         assert!(script.take_errors().is_empty());
     }

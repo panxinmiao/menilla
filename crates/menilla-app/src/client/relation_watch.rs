@@ -141,6 +141,10 @@ pub(crate) fn notice(notice: &ObjectNotice, objects: &ObjectWorld) -> Vec<Relati
             }) {
                 out.push(RelationNotice::PetAttack(new & 0x800 != 0));
             }
+            // The skinnable edge refreshes the shown unit before the type's aura signal.
+            if flipped & 0x0400_0000 != 0 {
+                out.push(RelationNotice::Tooltip(guid));
+            }
         }
     }
     if index == 140 && notify.edge(index).is_some() {

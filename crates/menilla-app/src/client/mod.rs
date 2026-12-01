@@ -1545,6 +1545,10 @@ impl NativeSession {
                 .hosted(&mut ui.host, |script| script.release_nameplate(guid));
             return;
         }
+        if let (NameDebt::TooltipUnit { guid }, Some(ui)) = (debt, &mut self.world_ui) {
+            world_tooltip::refresh_unit_tooltip(ui, guid);
+            return;
+        }
         if let NameDebt::BattlefieldAnswered { guid } = debt {
             if self.shared.borrow().battlefield.wants_name(guid) {
                 self.item_lane.push((group::stamp(), relation_host::PacketNotice::BattlefieldName(guid)));

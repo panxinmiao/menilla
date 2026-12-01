@@ -8,7 +8,8 @@ use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
 use menilla_session::ClientCommand;
 use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
 
-const NPC: u64 = 0xf130_0000_2600_0001;
+pub(super) const NPC: u64 = 0xf130_0000_2600_0001;
+const PLAYER_POSITION: [f32; 3] = [-8949.95, -132.493, 83.5312];
 // CreatureDisplayInfo 793 references NPCSounds 50 in the 5875 installation.
 const HELLO: u32 = 5977;
 const GOODBYE: u32 = 5978;
@@ -64,13 +65,10 @@ fn finish_line(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration)
     assert!(greetings(client, engine).is_empty());
 }
 
-#[test]
-#[ignore = "requires installed MYTH_WOW_DATA, WOW_NOSOUND=1, and headless Metal/GPU; MemoryNet"]
-fn installed_npc_click_cycle_and_vendor_greetings_play_at_the_speaker() {
-    assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+pub(super) fn merchant_fixture() -> (Client, Engine, Duration, Harness, [f32; 3]) {
     let start = Destination {
         map: 0,
-        position: [-8949.95, -132.493, 83.5312],
+        position: PLAYER_POSITION,
         orientation: 0.,
         label: "Northshire merchant voices",
     };
@@ -121,6 +119,16 @@ fn installed_npc_click_cycle_and_vendor_greetings_play_at_the_speaker() {
                 .is_some()
         },
     );
+    (client, engine, elapsed, harness, position)
+}
+
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA, WOW_NOSOUND=1, and headless Metal/GPU; MemoryNet"]
+fn installed_npc_click_cycle_and_vendor_greetings_play_at_the_speaker() {
+    assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+    let (mut client, mut engine, mut elapsed, harness, position) = merchant_fixture();
+    let [x, y, z] = PLAYER_POSITION;
+    let send = |event| harness.events.send(event).unwrap();
     let pixel = installed_world::unit_pixel(&mut client, &engine, NPC, position);
     client.cursor = Some(pixel);
     installed_world::record(

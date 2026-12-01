@@ -23,10 +23,12 @@ The keyboard's declined frame/EditBox walk continues to the original registered
 binding body, with the source one-modifier fallback and press-time release latch.
 `prepare_render` completes model streaming and builds the painter snapshot.
 `publish_world_unit` feeds actual GUID snapshots and the existing tooltip health
-watcher; `sync_world_hover` publishes the picked unit, seats its target chain and
-pushes `mouseover` before the source tooltip builder. Only line-affecting facts
-rebuild it; leaving clears the token without a fabricated unit event. Applications
-supply real picks/relations and retain selection authority.
+watcher. `sync_world_hover` publishes the picked GUID and pushes the current
+`mouseover` snapshot. Entering a unit seats its target chain, runs the default
+tooltip anchor and fires the mouseover event. While the pointer stays on the
+unit, the native client's name and skinnable callbacks refresh the displayed
+unit by GUID inside the packet. Leaving clears the token. Applications supply
+the world picks and relations and retain selection authority.
 `wire` composites after source world FFX and before the one final gamma decode;
 egui is only the viewer's separate debug surface. The source TTF metrics, kerning,
 markup, glyph cells and text quads share a single cache for measure and draw.

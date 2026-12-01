@@ -1,4 +1,4 @@
-//! World object and corpse hover text at the stock builders (0x52aa20, 0x52aef0).
+//! World tooltip callbacks and the object and corpse builders (0x52aa20, 0x52aef0).
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 use super::{
     casting_inventory::InventoryWait,
@@ -12,6 +12,23 @@ use benilla_ui::script::{
     live::LiveAsk, CorpsePlateQuery, KeyedArg, ObjectPlate, ObjectPlateQuery, TooltipText,
     TooltipTint,
 };
+use menilla_world::ui::StockUi;
+
+/// The notice looks up the held unit (`0x491a1a`), then RefreshTooltipForUnit checks
+/// GameTooltip's remembered GUID, including when the tooltip was set by a unit frame.
+pub(super) fn refresh_unit_tooltip(ui: &mut StockUi<ClientHost>, guid: u64) {
+    if ui
+        .host
+        .shared
+        .borrow()
+        .objects
+        .object(guid)
+        .is_some_and(|object| object.is_unit())
+    {
+        ui.script
+            .hosted(&mut ui.host, |script| script.tooltip_unit_refresh(guid));
+    }
+}
 
 impl ClientHost {
     pub(super) fn world_plate_read(&self, ask: &mut LiveAsk<'_>) -> bool {

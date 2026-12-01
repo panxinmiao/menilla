@@ -85,6 +85,133 @@ fn named(guid: u64, name: &str) -> SessionEvent {
 }
 
 #[test]
+#[ignore = "requires installed MYTH_WOW_DATA; stock FrameXML and MemoryNet, no GPU"]
+fn installed_native_unit_tooltip_rebuilds_at_its_packet() {
+    use super::casting_integration_tests::{send, setup, world_click};
+    use benilla_protocol::field::{FIELD_UNIT_FLAGS, FIELD_UNIT_HEALTH};
+    const SKINNABLE: u32 = 0x0400_0000;
+    let (mut session, harness, mut elapsed) = setup();
+    send(&harness, create(NPC, EntityKind::Unit, 14, [2., 0., 0.]));
+    send(&harness, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut elapsed);
+    let mut pick = super::selection_click::ClickPick::default();
+    pick.seat_unit(&session.shared.borrow(), NPC);
+    world_click(&mut session, pick);
+    let unknown: String = lua(
+        &mut session,
+        r#"
+        GameTooltip:SetOwner(TargetFrame, "ANCHOR_NONE")
+        assert(GameTooltip:SetUnit("target"))
+        assert(UnitName("target") == UNKNOWNOBJECT and GameTooltipTextLeft1:GetText() == UNKNOWNOBJECT)
+        PlateTrace = {}
+        local previous = GameTooltip:GetScript("OnTooltipCleared")
+        GameTooltip:SetScript("OnTooltipCleared", function()
+            table.insert(PlateTrace, "clear")
+            if previous then previous() end
+        end)
+        local watch = CreateFrame("Frame")
+        watch:RegisterEvent("UNIT_HEALTH")
+        watch:RegisterEvent("UNIT_NAME_UPDATE")
+        watch:RegisterEvent("UPDATE_MOUSEOVER_UNIT")
+        watch:SetScript("OnEvent", function()
+            if event == "UPDATE_MOUSEOVER_UNIT" then
+                table.insert(PlateTrace, event)
+            elseif arg1 == "target" then
+                local title = GameTooltipTextLeft1:GetText() or ""
+                for i = 2, GameTooltip:NumLines() do
+                    if getglobal("GameTooltipTextLeft"..i):GetText() == UNIT_SKINNABLE then
+                        title = title .. " | " .. UNIT_SKINNABLE
+                    end
+                end
+                table.insert(PlateTrace, event .. ":" .. UnitName("target") .. ":" .. title)
+            end
+        end)
+        return UNKNOWNOBJECT
+        "#,
+    );
+    let value = |index, word| {
+        send(
+            &harness,
+            SessionEvent::ObjectValues {
+                guid: NPC,
+                fields: ObjectFields::from_pairs(&[(index, word)]),
+            },
+        );
+        send(&harness, SessionEvent::ObjectUpdateEnd);
+    };
+    value(FIELD_UNIT_HEALTH, 70);
+    send(
+        &harness,
+        SessionEvent::CreatureName {
+            entry: ENTRY,
+            name: Some("Timber Wolf".into()),
+            subname: None,
+            creature_type: Some(1),
+            pet_family: 0,
+            rank: 0,
+            type_flags: 0,
+            pet_spell_list: 0,
+            display_id: 49,
+            civilian: false,
+            racial_leader: false,
+        },
+    );
+    value(FIELD_UNIT_HEALTH, 40);
+    value(FIELD_UNIT_FLAGS, SKINNABLE);
+    value(FIELD_UNIT_HEALTH, 30);
+    value(FIELD_UNIT_FLAGS, SKINNABLE);
+    value(FIELD_UNIT_HEALTH, 25);
+    value(FIELD_UNIT_FLAGS, 0);
+    value(FIELD_UNIT_HEALTH, 20);
+    pump(&mut session, &mut elapsed);
+    let (trace, skin, owns): (Vec<String>, String, bool) = lua(
+        &mut session,
+        "return PlateTrace, UNIT_SKINNABLE, GameTooltip:IsOwned(TargetFrame) and true or false",
+    );
+    assert_eq!(
+        trace,
+        [
+            format!("UNIT_HEALTH:{unknown}:{unknown}"),
+            "clear".into(),
+            "UNIT_NAME_UPDATE:Timber Wolf:Timber Wolf".into(),
+            "UNIT_HEALTH:Timber Wolf:Timber Wolf".into(),
+            "clear".into(),
+            format!("UNIT_HEALTH:Timber Wolf:Timber Wolf | {skin}"),
+            format!("UNIT_HEALTH:Timber Wolf:Timber Wolf | {skin}"),
+            "clear".into(),
+            "UNIT_HEALTH:Timber Wolf:Timber Wolf".into(),
+        ]
+    );
+    assert!(owns, "a packet refresh keeps the target frame's anchor");
+
+    lua::<()>(&mut session, "GameTooltip:Hide(); PlateTrace = {}");
+    value(FIELD_UNIT_FLAGS, SKINNABLE);
+    pump(&mut session, &mut elapsed);
+    assert!(lua::<bool>(
+        &mut session,
+        "return not GameTooltip:IsShown() and table.getn(PlateTrace) == 0"
+    ));
+    lua::<()>(
+        &mut session,
+        r#"
+        GameTooltip:SetOwner(PlayerFrame, "ANCHOR_NONE")
+        assert(GameTooltip:SetUnit("player"))
+        PlateTrace = {}
+    "#,
+    );
+    value(FIELD_UNIT_FLAGS, 0);
+    pump(&mut session, &mut elapsed);
+    assert!(lua::<bool>(
+        &mut session,
+        r#"
+        return GameTooltip:IsOwned(PlayerFrame) and GameTooltipTextLeft1:GetText() == UnitName("player")
+            and table.getn(PlateTrace) == 0
+    "#
+    ));
+    session.shutdown().unwrap();
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); headless, no GPU/network/account"]
 fn installed_native_selection_relations_reputation_are_live_and_nested_calls_send_in_order() {
     let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA"));

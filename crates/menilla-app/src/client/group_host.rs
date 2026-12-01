@@ -523,6 +523,10 @@ impl NativeSession {
                     });
                     handled = true;
                 }
+                GroupEffect::Field(GroupFieldNotice::TooltipUnit { guid }) => {
+                    super::world_tooltip::refresh_unit_tooltip(ui, *guid);
+                    handled = true;
+                }
                 _ => {}
             }
         }
