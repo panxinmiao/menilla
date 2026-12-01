@@ -424,6 +424,59 @@ impl ClientHost {
         }
         None
     }
+    /// Both the unit-frame drop and the model click cast Feed Pet as the player,
+    /// then bind the food from the held seat after the attempt's listeners.
+    pub(super) fn feed_pet_here(&mut self, script: &mut UiScript, guid: u64, may_cast: bool) {
+        let Some(held) = script.cursor_item() else {
+            return;
+        };
+        let (spell_id, food) = {
+            let s = self.shared.borrow();
+            if guid == 0 || guid != s.pet.guid() {
+                return;
+            }
+            let (Some(pet), Some(me), Some(id)) = (
+                s.objects.object(guid),
+                s.objects.active_player(),
+                s.action_state.learned.feed_pet,
+            ) else {
+                return;
+            };
+            if pet.fields.unit_pet_number() == 0
+                || pet.fields.unit_created_by() != Some(me)
+                || self
+                    .catalogs
+                    .spells
+                    .as_ref()
+                    .and_then(|sp| sp.catalog.get(id))
+                    .is_none()
+            {
+                return;
+            }
+            let Some(food) = s.objects.object(me).and_then(|player| {
+                let slot = u8::try_from(held.slot.saturating_sub(1)).unwrap_or(0);
+                inventory::slot_guid(&player.fields, held.bag, slot, &s.objects)
+            }) else {
+                return;
+            };
+            (id, food)
+        };
+        self.try_cast_here(script, spell_id, false, may_cast);
+        let pending = {
+            let s = self.shared.borrow();
+            let cursor = &s.spell_state.targeting;
+            cursor
+                .pending()
+                .filter(|(id, _, _)| *id == spell_id && cursor.wants_item())
+        };
+        if let Some((id, commit, _)) = pending {
+            self.commit_item_target(script, id, commit, food);
+            script.clear_cursor_payload();
+            self.inventory_sync_locks(script);
+            script.signal_point(self);
+        }
+    }
+
     fn commit_item_target(
         &mut self,
         script: &mut UiScript,

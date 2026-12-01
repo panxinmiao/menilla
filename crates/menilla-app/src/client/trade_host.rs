@@ -17,7 +17,6 @@ use super::{
     host::{self, SharedState},
     query_cache::Ask,
     relations::RelUnit,
-    selection::ObjectRef,
     spells::ladder::CastStage,
     ClientHost, HostAction,
 };
@@ -197,13 +196,13 @@ impl ClientHost {
                 return Some(Box::new(|_| {}));
             }
             ScriptCall::DropItemOnUnit(token) => {
-                if !matches!(script.cursor_payload(), Some(CursorPayload::Item(_))) {
-                    return Some(Box::new(|_| {}));
-                }
-                // Keep non-trade targets at their existing owner boundary.
-                let guid = self.token_guid(token)?;
-                if !self.trade_drop_on_unit(script, guid) {
-                    return None;
+                if script.cursor_item().is_some() {
+                    if let Some(guid) = self.token_guid(token) {
+                        self.trade_drop_on_unit(script, guid);
+                    }
+                    if let Some(guid) = self.token_guid(token) {
+                        self.feed_pet_here(script, guid, call.may_cast());
+                    }
                 }
                 return Some(Box::new(|_| {}));
             }
@@ -305,19 +304,18 @@ impl ClientHost {
         }
     }
 
-    /// Left world and nameplate clicks reach the trade leg after the ordinary
-    /// targeting test. The armed pick must still refer to the same player.
-    pub(super) fn trade_world_click(&mut self, script: &mut UiScript, pick: ObjectRef) -> bool {
+    /// Both model and nameplate clicks test the spell cursor before the select
+    /// can bind it (0x492668).
+    pub(super) fn trade_world_click(&mut self, script: &mut UiScript, guid: u64) {
         let dead = {
             let s = self.shared.borrow();
-            let player = s
-                .objects
-                .object(pick.guid)
-                .is_some_and(|o| o.allocation == pick.allocation && is_player(&o.fields));
-            if !player {
-                return false;
+            let Some(me) = player_fields(&s) else { return };
+            if s.spell_state.targeting.active()
+                || !s.objects.object(guid).is_some_and(|o| is_player(&o.fields))
+            {
+                return;
             }
-            player_fields(&s).is_some_and(|p| p.is_dead_or_ghost())
+            me.is_dead_or_ghost()
         };
         let held = match script.cursor_payload() {
             Some(CursorPayload::Item(_)) => {
@@ -327,19 +325,18 @@ impl ClientHost {
             _ => false,
         };
         if !held {
-            return false;
+            return;
         }
         let refusal = self.with_inventory_reads(script, |ui| ui.trade_click_refusal());
         if let Some(key) = refusal.or(dead.then_some("ERR_PLAYER_DEAD")) {
             host::display_key(script, &self.shared, key);
             script.signal_point(self);
         } else {
-            self.trade_offer_or_initiate(script, pick.guid, true);
+            self.trade_offer_or_initiate(script, guid, true);
         }
-        true
     }
 
-    fn trade_drop_on_unit(&mut self, script: &mut UiScript, guid: u64) -> bool {
+    fn trade_drop_on_unit(&mut self, script: &mut UiScript, guid: u64) {
         let allowed = {
             let s = self.shared.borrow();
             let (Some(me), Some(other), Some(own_guid)) = (
@@ -347,10 +344,10 @@ impl ClientHost {
                 s.objects.object(guid),
                 s.objects.active_player(),
             ) else {
-                return false;
+                return;
             };
             if !is_player(&other.fields) {
-                return false;
+                return;
             }
             guid != own_guid
                 && s.relations(&self.catalogs).get().can_cooperate(
@@ -361,7 +358,6 @@ impl ClientHost {
         if allowed {
             self.trade_offer_or_initiate(script, guid, false);
         }
-        true
     }
 
     fn trade_offer_or_initiate(&mut self, script: &mut UiScript, guid: u64, report_busy: bool) {

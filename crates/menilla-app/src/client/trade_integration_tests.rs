@@ -15,6 +15,89 @@ const CLOTH: u32 = 9_620_001;
 const PEER_CLOTH: u32 = 9_620_002;
 const STACK: u64 = ((guid::HIGH_ITEM as u64) << 48) | 0x6201;
 
+#[test]
+#[ignore = "requires installed MPQs (MYTH_WOW_DATA); original PetFrame and MemoryNet"]
+fn installed_backpack_food_feeds_the_pet_from_its_frame_and_world_model() {
+    use super::{
+        casting_integration_tests::world_click, selection_click::ClickPick, tests::send_active_pet,
+    };
+    const FEED_PET: u32 = 6991;
+    const JERKY: u32 = 117;
+    for frame in [true, false] {
+        let (mut session, h, mut elapsed) = setup();
+        let pet = send_active_pet(&session, &h, [1., 0., 0.], &[0]);
+        let mut player = vec![(36, 0x0301)];
+        put_guid(&mut player, 532, STACK);
+        send(&h, values(ME, &player));
+        template(&h, JERKY, info(&session, "Tough Jerky"));
+        send(&h, item(STACK, JERKY, 2, false, &[]));
+        send(&h, SessionEvent::SpellLearned { spell_id: FEED_PET });
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        pump(&mut session, &mut elapsed);
+        assert_eq!(
+            session.shared.borrow().action_state.learned.feed_pet,
+            Some(FEED_PET)
+        );
+        assert!(lua::<bool>(
+            &mut session,
+            "PickupContainerItem(0,1); PetFrame_OnClick('LeftButton'); return CursorHasItem() == 1"
+        ));
+        assert!(!h
+            .commands
+            .try_iter()
+            .any(|c| matches!(c, ClientCommand::CastSpellItem { .. })));
+
+        let mut creator = Vec::new();
+        put_guid(&mut creator, 14, ME);
+        send(&h, values(pet, &creator));
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        pump(&mut session, &mut elapsed);
+        h.commands.try_iter().for_each(drop);
+        lua::<()>(
+            &mut session,
+            r#"
+            local listener = CreateFrame("Frame")
+            listener:RegisterEvent("CURRENT_SPELL_CAST_CHANGED")
+            listener:SetScript("OnEvent", function()
+                if FoodHeldAtCast == nil then FoodHeldAtCast = CursorHasItem() == 1 end
+            end)
+        "#,
+        );
+        if frame {
+            lua::<()>(&mut session, "PetFrame_OnClick('LeftButton')");
+        } else {
+            let mut pick = ClickPick {
+                unit_distance: 1.,
+                ..Default::default()
+            };
+            pick.seat_unit(&session.shared.borrow(), pet);
+            world_click(&mut session, pick);
+        }
+        let wire: Vec<_> = h.commands.try_iter().collect();
+        let casts: Vec<_> = wire
+            .iter()
+            .filter_map(|c| match c {
+                ClientCommand::CastSpellItem {
+                    spell_id,
+                    item_guid,
+                } => Some((*spell_id, *item_guid)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(casts, [(FEED_PET, STACK)], "frame={frame}, wire={wire:?}");
+        assert!(lua::<bool>(
+            &mut session,
+            "return FoodHeldAtCast and not CursorHasItem()"
+        ));
+        if !frame {
+            assert!(lua::<bool>(
+                &mut session,
+                "return UnitIsUnit('target','pet') == 1"
+            ));
+        }
+    }
+}
+
 fn peer(faction: u32) -> SessionEvent {
     SessionEvent::ObjectCreate {
         guid: PEER,
@@ -310,4 +393,77 @@ fn installed_trade_peer_offer_accept_mutation_and_cancel_follow_wire_order() {
     ));
     assert!(!session.shared.borrow().inventory.locks.contains(&STACK));
     assert_eq!(session.shared.borrow().interaction_guid, None);
+
+    // A model click with coins held asks to trade before selecting the peer.
+    let mut pick = super::selection_click::ClickPick {
+        unit_distance: 3.,
+        ..Default::default()
+    };
+    pick.seat_unit(&session.shared.borrow(), PEER);
+    // A standing friendly spell gets the click first: holding coins at that
+    // point must never start a trade.
+    send(
+        &h,
+        SessionEvent::SpellBook {
+            spell_ids: vec![133, 168, 1459, 6603],
+            cooldowns: vec![],
+        },
+    );
+    pump(&mut session, &mut t);
+    let buff = &session
+        .catalogs
+        .spells
+        .as_ref()
+        .unwrap()
+        .catalog
+        .get(1459)
+        .unwrap()
+        .name;
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .lua()
+        .globals()
+        .set("TradeTestBuff", buff.clone())
+        .unwrap();
+    ui.script
+        .hosted(&mut ui.host, |script| {
+            script.run_binding("SetCVar('autoSelfCast','0'); ClearTarget(); CastSpellByName(TradeTestBuff); PickupPlayerMoney(30)")
+        })
+        .unwrap();
+    assert_eq!(
+        lua::<(bool, u32)>(
+            &mut session,
+            "return SpellIsTargeting() == 1, GetCursorMoney()"
+        ),
+        (true, 30)
+    );
+    h.commands.try_iter().for_each(drop);
+    super::casting_integration_tests::world_click(&mut session, pick);
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::InitiateTrade { .. })));
+    lua::<()>(&mut session, "SpellStopTargeting(); ClearTarget()");
+    h.commands.try_iter().for_each(drop);
+    super::casting_integration_tests::world_click(&mut session, pick);
+    let wire: Vec<_> = h
+        .commands
+        .try_iter()
+        .filter(|c| {
+            matches!(
+                c,
+                ClientCommand::InitiateTrade { .. } | ClientCommand::SetSelection { .. }
+            )
+        })
+        .collect();
+    assert!(
+        matches!(
+            wire.as_slice(),
+            [
+                ClientCommand::InitiateTrade { target: PEER },
+                ClientCommand::SetSelection { guid: PEER }
+            ]
+        ),
+        "{wire:?}"
+    );
 }

@@ -340,7 +340,7 @@ impl ClientHost {
         self.left_pick(script, pick, true, click.may_cast);
     }
     fn left_pick(&mut self, script: &mut UiScript, pick: ClickPick, plate: bool, may_cast: bool) {
-        let (charmed, targeting, deselect) = {
+        let (charmed, deselect) = {
             let shared = self.shared.borrow();
             let own = shared
                 .objects
@@ -348,7 +348,6 @@ impl ClientHost {
                 .and_then(|guid| shared.objects.object(guid));
             (
                 own.is_some_and(|object| object.fields.unit_charmed_by().is_some()),
-                shared.spell_state.targeting.active(),
                 shared
                     .cvars
                     .get("deselectOnClick")
@@ -358,14 +357,29 @@ impl ClientHost {
         if !plate && charmed {
             return;
         }
-        if !targeting {
-            if let Some(unit) = pick.unit {
-                if self.trade_world_click(script, unit) {
-                    return;
-                }
-            }
+        if let Some(unit) = pick.unit.filter(|u| {
+            self.shared
+                .borrow()
+                .objects
+                .object(u.guid)
+                .is_some_and(|o| o.allocation == u.allocation)
+        }) {
+            self.trade_world_click(script, unit.guid);
+            self.feed_pet_here(script, unit.guid, may_cast);
         }
-        if !plate && script.cursor_payload().is_some() && pick.unit.is_some() {
+        // Item and money drops run before the ordinary select, even when the
+        // trade leaves the payload held. Cast listeners can change targeting.
+        let targeting = self.shared.borrow().spell_state.targeting.active();
+        if !plate
+            && pick.unit.is_some()
+            && script.cursor_payload().is_some_and(|p| {
+                !matches!(
+                    p,
+                    benilla_ui::script::CursorPayload::Item(_)
+                        | benilla_ui::script::CursorPayload::Money(_)
+                )
+            })
+        {
             self.click_boundary(ClickBoundary::PayloadSelect {
                 guid: pick.unit.map(|unit| unit.guid),
             });
