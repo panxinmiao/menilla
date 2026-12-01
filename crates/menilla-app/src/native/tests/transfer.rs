@@ -1033,6 +1033,44 @@ fn transfer_fixture_at_size(
 }
 
 #[test]
+#[ignore = "requires installed WoW 1.12.1 Data and a headless GPU; MemoryNet"]
+fn installed_native_daylight_and_stock_clock_follow_server_time() {
+    let start = Destination {
+        map: 0,
+        position: [-8949.95, -132.49, 83.53],
+        orientation: 0.,
+        label: "Northshire daylight",
+    };
+    let (mut client, mut engine, mut elapsed, harness, _) =
+        transfer_fixture_at_size(start, None, [], (960, 640));
+    for (hour, minute, icon_left) in [(5, 29, 0.5), (5, 30, 0.), (20, 59, 0.), (21, 0, 0.5)] {
+        harness
+            .events
+            .send(SessionEvent::GameTimeSet {
+                time: benilla_protocol::WowTime {
+                    hour,
+                    minute,
+                    ..benilla_protocol::WowTime::UNSET
+                },
+            })
+            .unwrap();
+        step(&mut client, &mut engine, &mut elapsed);
+        let lit = client.world.as_ref().unwrap().consumed_world_time().unwrap();
+        let ui = client.session.world_ui.as_mut().unwrap();
+        let shown: (i32, i32, f64) = ui
+            .script
+            .hosted(&mut ui.host, |script| {
+                script.eval("assert(GameTimeFrame:IsVisible()); local h,m=GetGameTime(); \
+                             return h,m,(GameTimeTexture:GetTexCoord())")
+            })
+            .unwrap();
+        assert_eq!(shown, (hour, minute, icon_left));
+        assert_eq!(lit.minute, (hour * 60 + minute) as u32);
+    }
+    super::world_time_probe::verify(&mut client, &mut engine, &harness, &mut elapsed);
+}
+
+#[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; channels only"]
 fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
     use menilla_session::{ClientCommand, MoveKind};
