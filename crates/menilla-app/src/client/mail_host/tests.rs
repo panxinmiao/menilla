@@ -459,6 +459,7 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
     assert!(lua::<bool>(&mut session, "return GetSendMailItem() == nil"));
 
     mails[0].item = None;
+    let letter = mails[0].clone();
     send(&h, SessionEvent::ReceivedMail { seconds: 0.0 });
     send(&h, SessionEvent::MailList { mails });
     pump(&mut session, &mut time);
@@ -478,6 +479,72 @@ fn installed_mailbox_click_read_cod_send_and_pending_mail_follow_packet_order() 
     send(&h, SessionEvent::NextMailTime { seconds: -86400.0 });
     pump(&mut session, &mut time);
     assert!(lua::<bool>(&mut session, "return HasNewMail() == nil"));
+
+    // A list already on the wire can arrive after the player closes the mailbox.
+    send(
+        &h,
+        SessionEvent::IgnoreList {
+            guids: vec![SENDER],
+        },
+    );
+    let late_mail = |id, subject: &str, checked, money| MailListEntry {
+        message_id: id,
+        subject: subject.into(),
+        checked,
+        money,
+        cod: 0,
+        ..letter.clone()
+    };
+    send(
+        &h,
+        SessionEvent::MailList {
+            mails: vec![
+                late_mail(51, "Empty letter", 0, 0),
+                late_mail(52, "Enclosed money", 0, 10),
+                late_mail(53, "Returned parcel", RETURNED, 0),
+                late_mail(54, "COD payment", COD_PAYMENT, 10),
+            ],
+        },
+    );
+    pump(&mut session, &mut time);
+    let replies: Vec<_> = h
+        .commands
+        .try_iter()
+        .filter(|cmd| {
+            matches!(
+                cmd,
+                ClientCommand::MailDelete { .. } | ClientCommand::MailReturnToSender { .. }
+            )
+        })
+        .collect();
+    assert!(
+        matches!(
+            replies.as_slice(),
+            [
+                ClientCommand::MailDelete {
+                    mailbox: 0,
+                    mail_id: 51
+                },
+                ClientCommand::MailReturnToSender {
+                    mailbox: 0,
+                    mail_id: 52
+                },
+            ]
+        ),
+        "late list replies: {replies:?}"
+    );
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|vm| ui.host.use_gameobject_here(vm, mailbox, true));
+    pump(&mut session, &mut time);
+    assert_eq!(
+        lua::<(u32, String, bool)>(
+            &mut session,
+            "return GetInboxNumItems(), MailItem1Subject:GetText(), \
+             MailItem2Subject:GetText() == format(COD_PAYMENT, 'COD payment')"
+        ),
+        (2, "Returned parcel".into(), true)
+    );
 
     // Disconnect retires unanswered text lookups. A different realm cannot
     // reuse the first realm's answer, even for the same numeric text id.

@@ -798,23 +798,23 @@ impl ClientHost {
             let mut s = self.shared.borrow_mut();
             let answer = match event {
                 SessionEvent::MailList { mut mails } => {
-                    if let Some(mailbox) = s.mail.guid {
-                        mails.retain(|entry| {
-                            let ignored = entry.message_type == mail_message_type::NORMAL
-                                && entry.checked & (RETURNED | COD_PAYMENT) == 0
-                                && entry.sender_guid.is_some_and(|g| s.is_ignored_player(g));
-                            if ignored {
-                                let mail_id = entry.message_id;
-                                let command = if entry.item.is_some() || entry.money != 0 {
-                                    ClientCommand::MailReturnToSender { mailbox, mail_id }
-                                } else {
-                                    ClientCommand::MailDelete { mailbox, mail_id }
-                                };
-                                let _ = s.commands.send(command);
-                            }
-                            !ignored
-                        });
-                    }
+                    // The list reply uses the mailbox at arrival (0x4ad4e3), even after a close.
+                    let mailbox = s.mail.guid.unwrap_or(0);
+                    mails.retain(|entry| {
+                        let ignored = entry.message_type == mail_message_type::NORMAL
+                            && entry.checked & (RETURNED | COD_PAYMENT) == 0
+                            && entry.sender_guid.is_some_and(|g| s.is_ignored_player(g));
+                        if ignored {
+                            let mail_id = entry.message_id;
+                            let command = if entry.item.is_some() || entry.money != 0 {
+                                ClientCommand::MailReturnToSender { mailbox, mail_id }
+                            } else {
+                                ClientCommand::MailDelete { mailbox, mail_id }
+                            };
+                            let _ = s.commands.send(command);
+                        }
+                        !ignored
+                    });
                     if let Some(paper) = s.mail.stationery.first() {
                         for mail in &mut mails {
                             if (mail.stationery as i32) <= 0 {
