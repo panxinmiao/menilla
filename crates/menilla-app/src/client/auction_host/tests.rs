@@ -38,6 +38,95 @@ fn row(id: u32, owner: u64, bid: u32) -> AuctionListEntry {
 }
 
 #[test]
+#[ignore = "requires installed stock AuctionUI and MemoryNet"]
+fn installed_auction_reopen_preserves_only_item_callbacks_outside_the_replaced_page() {
+    let (mut session, h, mut t) = setup();
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: AUCTIONEER,
+            position: [1., 0., 0.],
+            orientation: 0.,
+        },
+    );
+    let hello = || {
+        send(
+            &h,
+            SessionEvent::AuctionHello {
+                auctioneer: AUCTIONEER,
+                house_id: 1,
+            },
+        )
+    };
+    let page = |entries: &[u32]| {
+        send(
+            &h,
+            SessionEvent::AuctionListResult {
+                auctions: entries
+                    .iter()
+                    .map(|&entry| AuctionListEntry {
+                        item_entry: entry,
+                        ..row(entry, ME, 0)
+                    })
+                    .collect(),
+                total_count: entries.len() as u32,
+            },
+        )
+    };
+    hello();
+    pump(&mut session, &mut t);
+    lua::<()>(
+        &mut session,
+        r#"
+        assert(AuctionFrame:IsVisible() and IsAddOnLoaded("Blizzard_AuctionUI"))
+        auctionUpdates = 0
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+        f:SetScript("OnEvent", function() auctionUpdates = auctionUpdates + 1 end)
+    "#,
+    );
+    page(&[ENTRY]);
+    page(&[ENTRY + 1]);
+    template(&h, ENTRY, info(&session, "Superseded ring"));
+    pump(&mut session, &mut t);
+    assert_eq!(
+        lua::<u32>(&mut session, "return auctionUpdates"),
+        0,
+        "replacing a page cancels the template wait on the superseded row"
+    );
+
+    lua::<()>(&mut session, "HideUIPanel(AuctionFrame)");
+    hello();
+    pump(&mut session, &mut t);
+    template(&h, ENTRY + 2, info(&session, "Cached ring"));
+    page(&[ENTRY + 2, ENTRY + 3]);
+    pump(&mut session, &mut t);
+    assert_eq!(lua::<u32>(&mut session, "return auctionUpdates"), 0);
+    template(&h, ENTRY + 1, info(&session, "Ring from the earlier visit"));
+    pump(&mut session, &mut t);
+    let after_old_reply = lua::<(u32, bool)>(
+        &mut session,
+        r#"
+        return auctionUpdates, BrowseButton1Name:GetText() == "Cached ring" or BrowseButton2Name:GetText() == "Cached ring"
+    "#,
+    );
+    assert_eq!(
+        after_old_reply,
+        (1, true),
+        "the earlier visit's outstanding answer refreshes the reopened browse tab"
+    );
+    template(&h, ENTRY + 3, info(&session, "Fresh ring"));
+    pump(&mut session, &mut t);
+    assert_eq!(lua::<u32>(&mut session, "return auctionUpdates"), 2);
+    assert!(lua::<bool>(
+        &mut session,
+        r#"
+        return BrowseButton1Name:GetText() == "Fresh ring" or BrowseButton2Name:GetText() == "Fresh ring"
+    "#
+    ));
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock AuctionUI and memory transport"]
 fn installed_auction_search_bid_sell_cancel_and_range_close_follow_packet_order() {
     let (mut session, h, mut t) = setup();

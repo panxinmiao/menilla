@@ -184,7 +184,14 @@ impl ClientHost {
         {
             let mut s = self.shared.borrow_mut();
             let callback = InventoryWait::AuctionPage(list);
-            s.casting_items.cancel_waits(callback);
+            // 0x4cc812 cancels waits for the rows still on the page being
+            // replaced. A fresh greeting emptied the rows but kept their callbacks.
+            let previous = &s.auction.lists[list];
+            if previous.pending != 0 {
+                for row in &previous.rows {
+                    s.casting_items.cancel_wait(row.item_entry, callback);
+                }
+            }
             let mut pending = 0;
             for entry in &rows {
                 if entry.item_entry != 0

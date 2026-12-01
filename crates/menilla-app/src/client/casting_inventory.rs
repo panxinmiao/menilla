@@ -117,6 +117,12 @@ impl CastingInventory {
             .unwrap_or_else(|e| e.into_inner())
             .retain(|(_, callback)| *callback != kind);
     }
+    pub(crate) fn cancel_wait(&self, entry: u32, kind: InventoryWait) {
+        self.callbacks
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|&waiting| waiting != (entry, kind));
+    }
     /// Lookup callbacks remain registration ordered. Failure callbacks have
     /// dedupe flag zero; bar record callbacks explicitly use wait_once.
     pub(crate) fn wait_for(&self, entry: u32, callback: InventoryWait) {
