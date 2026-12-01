@@ -13,6 +13,8 @@ mod frame_worker;
 mod greeting;
 mod hard_landing;
 mod hold;
+#[cfg(target_os = "macos")]
+mod macos_bundle;
 mod melee_audio;
 mod model_events;
 mod money;
@@ -193,6 +195,8 @@ pub fn run(build: BuildId) -> AppExit {
     }
 }
 fn execute(options: Options, build: BuildId) -> Result<()> {
+    #[cfg(target_os = "macos")]
+    let options = macos_bundle::resolve(options)?;
     anyhow::ensure!(
         options.seconds.is_finite() && (0.0..=60.).contains(&options.seconds),
         "--seconds must be 0..60"
