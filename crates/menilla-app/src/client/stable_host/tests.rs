@@ -28,9 +28,9 @@ fn row(pet_number: u32, name: &str, slot: u8) -> StabledPet {
     }
 }
 
-fn creature() -> SessionEvent {
+fn creature(entry: u32, display_id: u32) -> SessionEvent {
     SessionEvent::CreatureName {
-        entry: BOAR_ENTRY,
+        entry,
         name: Some("Stonetusk boar".into()),
         subname: None,
         creature_type: Some(1),
@@ -38,7 +38,7 @@ fn creature() -> SessionEvent {
         rank: 0,
         type_flags: 0,
         pet_spell_list: 0,
-        display_id: BOAR_DISPLAY,
+        display_id,
         civilian: false,
         racial_leader: false,
     }
@@ -50,6 +50,87 @@ fn list(num_stable_slots: u8, pets: Vec<StabledPet>) -> SessionEvent {
         num_stable_slots,
         pets,
     }
+}
+
+#[test]
+#[ignore = "requires installed MPQs; PetStableFrame and MemoryNet"]
+fn installed_stable_current_slot_swaps_until_the_pet_bar_is_cleared() {
+    let (mut session, h, mut t) = setup();
+    const LISTED_DISPLAY: u32 = 193;
+    let mut listed = row(CURRENT, "Spar", 0);
+    listed.creature_entry = 524;
+    send(
+        &h,
+        SessionEvent::ObjectMove {
+            guid: MASTER,
+            position: [1., 0., 0.],
+            orientation: 0.,
+        },
+    );
+    crate::client::tests::send_active_pet(&session, &h, [1., 0., 0.], &[0]);
+    send(&h, creature(BOAR_ENTRY, BOAR_DISPLAY));
+    send(&h, creature(listed.creature_entry, LISTED_DISPLAY));
+    send(&h, list(1, vec![listed, row(OTHER, "Snout", 1)]));
+    pump(&mut session, &mut t);
+
+    // UnitExists("pet") follows the player's field. The stable's drop onto
+    // the current slot follows the pet bar, which the next packet clears.
+    send(&h, values(ME, &[(8, 0), (9, 0)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut t);
+    let drop_pet = |session: &mut crate::client::NativeSession| {
+        lua::<()>(
+            session,
+            r#"
+            assert(PetStableFrame:IsVisible(), "stable closed")
+            assert(not UnitExists("pet"), "summon still resolves")
+            PickupStablePet(PetStableStabledPet1:GetID())
+            PetStableCurrentPet:Click()
+        "#,
+        );
+        h.commands
+            .try_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    ClientCommand::StableSwapPet { .. } | ClientCommand::UnstablePet { .. }
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let commands = drop_pet(&mut session);
+    assert!(
+        matches!(
+            commands.as_slice(),
+            [ClientCommand::StableSwapPet {
+                npc: MASTER,
+                pet_number: OTHER
+            }]
+        ),
+        "the bar still has an active pet: {commands:?}"
+    );
+    let preview = |session: &mut crate::client::NativeSession| {
+        lua::<()>(session, "PetStableCurrentPet:Click()");
+        let ui = session.world_ui.as_ref().unwrap();
+        ui.script
+            .character_pane(ui.script.frame_handle("PetStableModel").unwrap())
+            .unwrap()
+            .display
+    };
+    assert_eq!(preview(&mut session), BOAR_DISPLAY);
+    send(&h, SessionEvent::PetSpells(Box::default()));
+    pump(&mut session, &mut t);
+    assert!(
+        matches!(
+            drop_pet(&mut session).as_slice(),
+            [ClientCommand::UnstablePet {
+                npc: MASTER,
+                pet_number: OTHER
+            }]
+        ),
+        "the server has now cleared the bar"
+    );
+    assert_eq!(preview(&mut session), LISTED_DISPLAY);
 }
 
 #[test]
@@ -129,7 +210,7 @@ fn installed_stable_buy_stable_unstable_swap_and_range_close_follow_packets() {
             and name=="Snout" and level==10
     "#
     ));
-    send(&h, creature());
+    send(&h, creature(BOAR_ENTRY, BOAR_DISPLAY));
     pump(&mut session, &mut t);
     assert!(lua::<bool>(
         &mut session,

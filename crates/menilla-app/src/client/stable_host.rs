@@ -134,9 +134,10 @@ fn view(s: &SharedState, c: &ClientCatalogs) -> StableView {
             diet,
         });
     }
-    let pet = controlled_pet(s);
-    let live_pet_display = pet
-        .and_then(|guid| s.objects.object(guid))
+    // The current slot and its drop verb use the last SMSG_PET_SPELLS guid.
+    // The player's summon field can change before the server clears that bar.
+    let pet = s.pet.guid();
+    let live_pet_display = s.objects.object(pet)
         .and_then(|r| r.fields.object_entry())
         .and_then(|entry| s.names.creature_record(entry))
         .map(|r| r.display_id);
@@ -149,7 +150,7 @@ fn view(s: &SharedState, c: &ClientCatalogs) -> StableView {
                 .and_then(|prices| prices.next_slot_price(s.stable.num_stable_slots))
                 .unwrap_or(0),
             slots,
-            has_live_pet: pet.is_some(),
+            has_live_pet: pet != 0,
         }),
         live_pet_display,
     }
