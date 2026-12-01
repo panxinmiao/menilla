@@ -119,7 +119,15 @@ fn installed_weapon_skill_changes_repaint_the_open_ranged_attack_row() {
         .iter()
         .all(|e| e == "UNIT_INVENTORY_CHANGED:player"));
 
-    // Multiple changed words in a weapon slot fire its watch once.
+    // Each slot recomputes its inventory alerts before its weapon signals, once per block.
+    lua::<()>(
+        &mut s,
+        r#"
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("UPDATE_INVENTORY_ALERTS")
+        f:SetScript("OnEvent",function() table.insert(combatSkillEvents,event) end)
+        "#,
+    );
     let main = FIELD_PLAYER_VISIBLE_ITEM_1_CREATOR + 12 * 15;
     let off = main + 12;
     let weapons = [
@@ -134,9 +142,12 @@ fn installed_weapon_skill_changes_repaint_the_open_ranged_attack_row() {
         events,
         [
             "UNIT_INVENTORY_CHANGED:player",
+            "UPDATE_INVENTORY_ALERTS",
             "UNIT_ATTACK:player",
             "SPELLS_CHANGED:",
+            "UPDATE_INVENTORY_ALERTS",
             "UNIT_ATTACK:player",
+            "UPDATE_INVENTORY_ALERTS",
             "UNIT_RANGED_ATTACK_POWER:player",
             "SPELLS_CHANGED:",
         ]

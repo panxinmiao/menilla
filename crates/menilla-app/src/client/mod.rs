@@ -2786,7 +2786,19 @@ impl NativeSession {
                         );
                     }
                     combat_places.extend(death_places);
-                    combat_places.sort_by_key(|(place, _)| *place);
+                    combat_places.sort_by_key(|(place, notice)| {
+                        use inventory::watch::{ItemNotice, Run};
+                        // At the same visible slot, 0x5dee30 recounts items and
+                        // recomputes alerts before signalling the weapon change.
+                        let visible_run = matches!(
+                            notice,
+                            relation_host::FieldNotice::Inventory(inventory::Notice::Run(Run {
+                                notice: Some(ItemNotice::Visible { .. }),
+                                ..
+                            }))
+                        );
+                        (*place, !visible_run)
+                    });
                     self.name_lane
                         .extend(combat_places.into_iter().map(|(_, n)| (group::stamp(), n)));
                     self.name_lane.extend(
