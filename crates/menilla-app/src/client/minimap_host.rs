@@ -214,17 +214,14 @@ impl ClientHost {
     }
 
     pub(super) fn minimap_world_enter(&mut self, script: &mut UiScript) {
-        let cleared = {
-            let mut shared = self.shared.borrow_mut();
-            shared.minimap.seen = None;
-            shared.minimap.expires = None;
-            shared.minimap.rim_vm = 0;
-            shared.minimap.marker.take().is_some()
-        };
+        // 0x6d8fb0 clears the guard record silently. The original deadline
+        // still re-selects the displayed map once in the minimap update.
+        let mut shared = self.shared.borrow_mut();
+        shared.minimap.marker = None;
+        shared.minimap.seen = None;
+        shared.minimap.rim_vm = 0;
+        drop(shared);
         script.clear_quest_blip();
-        if cleared {
-            self.world_map_landmarks_changed(script);
-        }
     }
 }
 

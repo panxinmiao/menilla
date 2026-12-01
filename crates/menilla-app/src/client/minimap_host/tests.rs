@@ -290,6 +290,88 @@ fn installed_native_guard_directions_replace_and_expire_on_arrival() {
 }
 
 #[test]
+#[ignore = "requires installed MPQs; original map API, ReloadUI and MemoryNet"]
+fn installed_guard_direction_reload_clears_silently_and_keeps_the_deadline() {
+    use crate::client::{ClientHost, StockUi, WorldHost};
+
+    struct ReloadObserver;
+    impl WorldHost for ReloadObserver {
+        fn ui_reloaded(&mut self, ui: &mut StockUi<ClientHost>) {
+            let observe = r#"
+                mapUpdates = 0
+                local f = CreateFrame('Frame')
+                f:RegisterEvent('WORLD_MAP_UPDATE')
+                f:SetScript('OnEvent', function() mapUpdates = mapUpdates + 1 end)
+            "#;
+            ui.script
+                .hosted(&mut ui.host, |s| s.run(observe))
+                .unwrap();
+        }
+    }
+
+    let (mut session, h, mut t) = setup();
+    session.set_service_area(Some(12));
+    session.commit_zone_text(Some(12), None, None, false);
+    send(
+        &h,
+        SessionEvent::WorldStates {
+            scope: Some((0, 12)),
+            states: vec![],
+        },
+    );
+    pump(&mut session, &mut t);
+    let guide_on_map = r#"
+        SetMapToCurrentZone()
+        assert(GetMapInfo() == 'Elwynn')
+        for i = 1, GetNumMapLandmarks() do
+            if GetMapLandmarkInfo(i) == 'Northshire guide' then return true end
+        end
+        return false
+    "#;
+    let reload = |session: &mut NativeSession, t: &mut Duration| {
+        lua::<()>(session, "ReloadUI()");
+        *t += Duration::from_millis(10);
+        let frame = session
+            .pump_with_world_host(*t, 0.01, &mut ReloadObserver)
+            .unwrap();
+        assert!(frame.errors.is_empty(), "{:?}", frame.errors);
+        lua::<u32>(session, "return mapUpdates")
+    };
+    assert!(!lua::<bool>(&mut session, guide_on_map));
+    let ordinary_updates = reload(&mut session, &mut t);
+    send(
+        &h,
+        SessionEvent::GossipPoi(GossipPoi {
+            pos: [-8947.34, -132.493],
+            icon: 6,
+            flags: 99,
+            data: 0,
+            name: "Northshire guide".into(),
+        }),
+    );
+    pump(&mut session, &mut t);
+    let expires = t + Duration::from_secs(480);
+    assert!(lua::<bool>(&mut session, guide_on_map));
+    assert_eq!(
+        reload(&mut session, &mut t),
+        ordinary_updates,
+        "marker clear signalled during reload"
+    );
+    assert!(!lua::<bool>(&mut session, guide_on_map));
+    lua::<()>(&mut session, "mapUpdates = 0");
+
+    t = expires - Duration::from_millis(20);
+    for expected in [0, 1, 1] {
+        pump(&mut session, &mut t);
+        assert_eq!(
+            lua::<u32>(&mut session, "return mapUpdates"),
+            expected,
+            "at {t:?}"
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires installed AreaPOI.dbc and stock Minimap models"]
 fn installed_northshire_landmark_arrows_keep_their_bearings_until_the_mask_returns() {
     let (mut session, h, mut t) = setup();
