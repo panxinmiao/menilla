@@ -55,6 +55,8 @@ pub struct ClientCatalogs {
     pub chat_languages: Option<benilla_formats::Languages>,
     pub default_languages: Option<benilla_formats::DefaultLanguages>,
     pub creature_types: Option<benilla_formats::CreatureTypeTable>,
+    pub(super) armor_school: Option<u8>,
+    pub(super) creature_spells: Option<benilla_formats::CreatureSpellData>,
     /// The source installs the family resource only when both original tables load.
     pub pet_families: Option<(
         benilla_formats::CreatureFamilies,
@@ -178,6 +180,13 @@ impl ClientCatalogs {
                     None
                 }
             },
+            armor_school: benilla_formats::load_armor_school(chain)
+                .inspect_err(|error| log::warn!("Resistances.dbc: {error:#}"))
+                .ok()
+                .flatten(),
+            creature_spells: benilla_formats::load_creature_spell_data(chain)
+                .inspect_err(|error| log::warn!("CreatureSpellData.dbc: {error:#}"))
+                .ok(),
             pet_families: match (
                 benilla_formats::load_creature_families(chain),
                 benilla_formats::load_pet_food_names(chain),

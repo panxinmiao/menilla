@@ -4,6 +4,8 @@ use super::*;
 use benilla_protocol::{guid, messages::ObjectType, EntityKind, ObjectFields};
 use menilla_session::ClientCommand;
 
+mod tooltip_details;
+
 const ME: u64 = 0x42;
 const A: u64 = 0x43;
 const B: u64 = 0x44;

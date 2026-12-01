@@ -3,6 +3,7 @@
 pub(super) mod battlefield;
 pub mod motion;
 pub(super) mod reads;
+mod tooltip;
 use super::ClientCatalogs;
 use super::ClientHost;
 use benilla_protocol::SessionEvent;
@@ -390,26 +391,10 @@ pub(super) fn live_state(
             .unit_race()
             .and_then(|race| catalogs.race_teams.get(&race).copied())
             .unwrap_or(-1),
-        tooltip: benilla_ui::script::UnitTooltipFacts {
-            health: object.fields.unit_health().unwrap_or(0),
-            ..Default::default()
-        },
         ..Default::default()
     };
     state.set_object(UnitObject::read(&reads::DescriptorRead(&object.fields)));
-    if !state.is_player {
-        if let Some(record) = object
-            .fields
-            .object_entry()
-            .filter(|&entry| entry != 0)
-            .and_then(|entry| names.creature_record(entry))
-        {
-            state.subtitle = record.subname.clone();
-            state.rank = super::names::gated_rank(Some(record), Some(&object.fields));
-            state.civilian = record.civilian;
-            state.racial_leader = record.racial_leader;
-        }
-    }
+    tooltip::enrich(&mut state, &object.fields, objects, catalogs, names);
     state
 }
 
