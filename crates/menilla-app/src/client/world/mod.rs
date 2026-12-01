@@ -394,6 +394,20 @@ pub(super) fn live_state(
         ..Default::default()
     };
     state.set_object(UnitObject::read(&reads::DescriptorRead(&object.fields)));
+    // UnitFactionGroup (0x516630) uses the live template's side bits; race only sets pvp_team.
+    if let Some(template) = object
+        .fields
+        .unit_faction_template()
+        .and_then(|id| catalogs.factions.template(id))
+    {
+        let side = template.group_mask & 6;
+        state.faction_group = catalogs
+            .factions
+            .faction_group_internal_name(side)
+            .map(str::to_owned);
+        state.faction_group_localized = catalogs.factions.faction_group_name(side).map(str::to_owned);
+    }
+    state.is_pvp_ffa = super::relations::pvp_free_for_all(guid, &object.fields, objects);
     tooltip::enrich(&mut state, &object.fields, objects, catalogs, names);
     state
 }

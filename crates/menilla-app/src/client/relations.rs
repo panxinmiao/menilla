@@ -147,6 +147,27 @@ impl RelUnit {
 /// a guid it does not hold, or holds as anything but a unit.
 pub(crate) trait UnitLookup {
     fn unit(&self, guid: u64) -> Option<RelUnit>;
+
+    /// 0x606170 takes the held charmer, else the creator, else the unit itself.
+    fn controller(&self, unit: &RelUnit) -> Option<RelUnit> {
+        let player = match unit.owner() {
+            0 => *unit,
+            owner => self.unit(owner)?,
+        };
+        player.is_player.then_some(player)
+    }
+}
+
+/// UnitIsPVPFreeForAll (0x516540) reads the controlling player's flag only for
+/// a player-controlled unit. An unresolved charmer still takes precedence over its creator.
+pub(super) fn pvp_free_for_all(guid: u64, fields: &ObjectFields, objects: &ObjectWorld) -> bool {
+    if fields.unit_flags() & UNIT_FLAG_PLAYER_CONTROLLED == 0 {
+        return false;
+    }
+    let units = StoreLookup::new(|owner| objects.object(owner).map(|r| &r.fields));
+    units
+        .controller(&RelUnit::of(guid, fields))
+        .is_some_and(|player| player.player_flags & PLAYER_FLAGS_FFA_PVP != 0)
 }
 
 /// The lookup over any reader of a guid's descriptor, the unit typemask applied: a caller's own
@@ -204,13 +225,7 @@ impl Relations<'_> {
     /// unit itself when neither is set (`0x6061bf`), and only when that object is a player
     /// (`0x6061c6`). An owner the object manager does not hold answers none.
     pub(crate) fn controller(&self, unit: &RelUnit) -> Option<RelUnit> {
-        let owner = unit.owner();
-        let object = if owner == 0 {
-            *unit
-        } else {
-            self.units.unit(owner)?
-        };
-        object.is_player.then_some(object)
+        self.units.controller(unit)
     }
 
     /// `0x4e7f70` (through `0x4918d0`): a nonzero guid that is the active player's or one of the
