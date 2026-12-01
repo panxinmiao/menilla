@@ -40,9 +40,10 @@ events without OnUpdate, layout, hover or drawing; a replacement VM receives
 the process clock before its XML OnLoad callbacks.
 `WorldView::load_client_at` receives that virtual clock before attaching models;
 subsequent packet hooks, animation and material phases share it without adding
-the frame delta again. This is animation time, not a completed server time-of-day
-binding; the world's current configured minute still needs its actual TimeSpeed
-consumer.
+the frame delta again. For time of day, the native update passes the session's
+world-time snapshot to the world before lighting is evaluated. The installed
+[world-time check](world_time.rs) exercises a server `TimeSpeed` change within
+the same displayed minute.
 Self movement writes the same `ObjectWorld` pose consumed by Lua, presentation
 and the wire emitter. Resident ADT/WMO/M2 geometry supplies collision, body-room
 liquid decisions, camera clipping and minimap ground queries.
@@ -186,15 +187,13 @@ directory. `MYTH_WOW_DATA` identifies its read-only Data directory.
 
 ## Remaining full-client work
 
-The executable is not yet a complete gameplay replacement. The source spell,
-action, aura and window arrival cascades, selection/picking/relations, inventory,
-combat/quest/social handlers, complete query caches, channel ownership, all
-macro/layout VM readers/writers and durable chat channel/write ownership
-(`client/ACCOUNT-DATA-PROVENANCE.json`), addon discovery and per-addon persistence,
-floating-name chat-bubble suppression and the optimistic local AFK mirror, and full mouse modes
-still need their actual owners. Per-actor presentation limitations are listed
-in `menilla-world/src/presentation/actors/PROVENANCE.json`; Glue limitations are
-in `client/GLUE-SCENE-PROVENANCE.json`.
+The next gameplay change connects the
+pet action bar to the unit-caster targeting path. The remaining disk query
+caches cover item templates and NPC dialog text. For individual entry points,
+see the [account data](../client/ACCOUNT-DATA-PROVENANCE.json),
+[profile AddOns](../client/stock_addons/PROVENANCE.json),
+[actor presentation](../../../menilla-world/src/presentation/actors/PROVENANCE.json)
+and [Glue scene](../client/GLUE-SCENE-PROVENANCE.json) records.
 
 `unbound_events`, `unbound_arrivals`, `unbound_departures`, `unbound_motion`,
 `unbound_names` and `unbound_actions` remain visible in the session/audit. An unimplemented Lua
