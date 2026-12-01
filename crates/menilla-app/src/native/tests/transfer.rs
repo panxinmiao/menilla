@@ -910,6 +910,8 @@ mod water_foam;
 mod exploration_sound;
 #[path = "equip_sound.rs"]
 mod equip_sound;
+#[path = "coin_sound.rs"]
+mod coin_sound;
 #[path = "addon_media.rs"]
 mod addon_media;
 #[path = "blob_shadow.rs"]

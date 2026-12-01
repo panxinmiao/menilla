@@ -13,6 +13,7 @@ mod hard_landing;
 mod hold;
 mod melee_audio;
 mod model_events;
+mod money;
 mod movie;
 #[cfg(feature = "test-support")]
 mod motion_probe;
@@ -305,6 +306,7 @@ struct Client {
     melee_audio: melee_audio::MeleeAudioBindings,
     sheath_audio: sheath::SheathAudio,
     packet_audio: packet_audio::PacketAudio,
+    previous_coinage: Option<u32>,
     zone_audio: zone_audio::ZoneAudioFacts,
     zone_frame: Option<crate::sound::zone::ZoneFrame>,
     weather: weather::WeatherVisual,
@@ -344,6 +346,26 @@ struct Client {
     engine_update_started: Option<Instant>,
 }
 impl Client {
+    fn play_item_gesture(&mut self, display_id: u32, gesture: ItemGesture) {
+        let (Some(displays), Some(sounds)) = (
+            &self.session.catalogs.item_displays,
+            &self.item_group_sounds,
+        ) else {
+            return;
+        };
+        let group = displays.get(display_id).map_or(0, |row| row.group_sounds);
+        let Some(kit) = sounds.kit(group, gesture) else {
+            return;
+        };
+        if let Err(error) = self.audio.source_play_kit(
+            kit,
+            None,
+            menilla_audio::Bus::Sfx,
+            Default::default(),
+        ) {
+            log::debug!("item {gesture:?} sound {kit}: {error:#}");
+        }
+    }
     /// Called only after the query/UI callback returned and released its read
     /// borrows. An unchanged lease is just an extra Arc and is dropped locally.
     fn finish_pick_world_retirement(
@@ -466,6 +488,7 @@ impl Client {
             melee_audio,
             sheath_audio,
             packet_audio: Default::default(),
+            previous_coinage: None,
             zone_audio,
             zone_frame: None,
             weather,
@@ -888,28 +911,17 @@ impl Client {
                 HostAction::SoundKit(kit) => {
                     self.audio.play_kit(kit)?;
                 }
+                HostAction::Loot(crate::client::LootEffect::CoinSound) => {
+                    self.audio.play_coin_sound();
+                }
+                HostAction::Loot(crate::client::LootEffect::PickupSound { display_id }) => {
+                    self.play_item_gesture(display_id, ItemGesture::Pickup);
+                }
                 HostAction::Inventory(cue) => {
                     let display_id = cue.auto_equip_display_id();
-                    let (Some(displays), Some(sounds)) = (
-                        &self.session.catalogs.item_displays,
-                        &self.item_group_sounds,
-                    ) else {
-                        continue;
-                    };
-                    let group = displays.get(display_id).map_or(0, |row| row.group_sounds);
                     // The synthetic SetCursorItem then ClearCursor plays both gestures.
                     for gesture in [ItemGesture::Pickup, ItemGesture::PutDown] {
-                        let Some(kit) = sounds.kit(group, gesture) else {
-                            continue;
-                        };
-                        if let Err(error) = self.audio.source_play_kit(
-                            kit,
-                            None,
-                            menilla_audio::Bus::Sfx,
-                            Default::default(),
-                        ) {
-                            log::debug!("auto-equip {gesture:?} sound {kit}: {error:#}");
-                        }
+                        self.play_item_gesture(display_id, gesture);
                     }
                 }
                 HostAction::MessageSound(row) => {
@@ -1053,6 +1065,7 @@ impl Client {
                     self.model_events.clear();
                     self.melee_audio.clear();
                     self.packet_audio.clear();
+                    self.previous_coinage = None;
                     self.audio.source_clear_units();
                     self.audio.source_zone_leave();
                     self.zone_audio.leave_world();
@@ -1678,6 +1691,7 @@ impl Client {
                     .source_zone_lua(request, self.virtual_elapsed.as_secs_f64());
             }
         }
+        self.play_coinage_change();
         self.audio
             .source_zone_lua_tick(self.virtual_elapsed.as_secs_f64());
         self.audio.glue_frame(

@@ -9,6 +9,7 @@ use benilla_protocol::{
 };
 use menilla_session::ClientCommand;
 
+mod coin_sweep;
 mod dressup;
 mod item_templates;
 

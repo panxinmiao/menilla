@@ -143,7 +143,8 @@ fn place_candidates(candidates: &[u64], group: &GroupState) -> Vec<Option<u64>> 
 
 impl Window {
     fn has_coin(&self) -> bool {
-        self.gold > 0
+        // Both take and auto-loot test the signed money cell for a positive amount.
+        (self.gold as i32) > 0
     }
 
     /// No money above 0 and no row left: the second half of `LootHasContents` (`0x4c2a9c`-
@@ -1260,6 +1261,7 @@ pub enum LootEffect {
         operation: &'static str,
     },
     Error(&'static str),
+    CoinSound,
     PickupSound {
         display_id: u32,
     },

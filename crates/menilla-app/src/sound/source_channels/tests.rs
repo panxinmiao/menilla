@@ -22,6 +22,39 @@ fn energy(pcm: &[[f32; 2]]) -> f64 {
         .map(|p| f64::from(p[0]).powi(2) + f64::from(p[1]).powi(2))
         .sum()
 }
+
+#[test]
+#[ignore = "requires installed MPQs and WOW_NOSOUND=1; isolated coin PCM"]
+fn installed_coin_uses_the_sfx_volume_and_suppresses_overlapping_playback() {
+    let mut audio = audio();
+    let mut script = benilla_ui::script::UiScript::new().unwrap();
+    script.register_cvars([("SoundVolume", "1"), ("MasterVolume", "1")]);
+    let frames = audio.status().sample_rate as usize;
+    for volume in [1, 0] {
+        script
+            .run(&format!("SetCVar('SoundVolume','{volume}')"))
+            .unwrap();
+        audio.sync_source_cvars(&script, true);
+        audio.capture_model_pcm(frames / 4).unwrap(); // let the volume change settle
+        let before = audio.stats().played;
+        audio.play_coin_sound();
+        audio.play_coin_sound();
+        assert_eq!(audio.stats().played, before + 1);
+        let channel = audio.source_channels.channels.values().next().unwrap();
+        assert_eq!(
+            (channel.kit, channel.category, channel.position),
+            (895, Bus::Sfx, None)
+        );
+        let power = energy(&audio.capture_model_pcm(frames).unwrap());
+        if volume == 0 {
+            assert!(power < 0.000001, "muted coin energy {power}");
+        } else {
+            assert!(power > 0.01, "audible coin energy {power}");
+        }
+        audio.update(0.);
+    }
+}
+
 fn owners() -> (SourceSoundOwner, SourceSoundOwner) {
     let mut scenes = SceneManager::new(AssetServer::new());
     let a = scenes.create_scene();

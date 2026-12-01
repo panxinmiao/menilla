@@ -226,8 +226,10 @@ impl LootSteps<'_> {
         }
         match self.loot.window.action_at(row) {
             Some(LootAction::Money) => {
+                // The coin row plays kit 895 before asking the server (0x4c2840).
+                self.effects.push(LootEffect::CoinSound);
                 // `CMSG_LOOT_MONEY` while the player's loot target is held (`0x4c2847` →
-                // `0x5ea8c6`). The coin sound is the coinage watcher's (`crate::sound`).
+                // `0x5ea8c6`).
                 if self.latch.0.is_some() {
                     let _ = self.net.send(ClientCommand::LootMoney);
                 }
@@ -419,8 +421,7 @@ impl LootSteps<'_> {
     /// (`0x4c1ffc` → `0x5ea8c6`), and once a session for money above 0 (`0x4c2008`, `0x4c2015`)
     /// the money line, which a party (`0x4c2030`) or a raid (`0x4c203d`) skips, added in place
     /// (`0x4c2170` → `AddChatLine 0x49a870`), whose listeners run before the rows
-    /// ([`Then::SweepRows`]). Its early coin (`0x4c201b`-`0x4c2020`) is not played
-    /// (`crate::sound`'s money module). Then the rows.
+    /// ([`Then::SweepRows`]). The early coin (`0x4c2020`) precedes the party and raid checks.
     pub(super) fn sweep(&mut self, script: &mut UiScript, flag: bool) {
         if self.loot.records_pending(&self.items) {
             return;
@@ -434,13 +435,16 @@ impl LootSteps<'_> {
             if self.latch.0.is_some() {
                 let _ = self.net.send(ClientCommand::LootMoney);
             }
-            let grouped = self.group.party_slots().next().is_some_and(|m| m.guid != 0)
-                || self.group.raid_held();
-            if !self.loot.coin_line_shown && window.has_coin() && !grouped {
-                self.effects
-                    .push(LootEffect::Money(money_line(script, window.gold)));
-                self.loot.then.push(Then::SweepRows { flag });
-                return;
+            if !self.loot.coin_line_shown && window.has_coin() {
+                self.effects.push(LootEffect::CoinSound);
+                let grouped = self.group.party_slots().next().is_some_and(|m| m.guid != 0)
+                    || self.group.raid_held();
+                if !grouped {
+                    self.effects
+                        .push(LootEffect::Money(money_line(script, window.gold)));
+                    self.loot.then.push(Then::SweepRows { flag });
+                    return;
+                }
             }
         }
         self.sweep_rows(script, 1, false, flag);

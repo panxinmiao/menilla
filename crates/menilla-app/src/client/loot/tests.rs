@@ -45,6 +45,17 @@ fn fixed_coin_layout_keeps_gaps_and_close_keeps_rows_but_getter_count_zero() {
     );
 }
 #[test]
+fn a_negative_money_cell_keeps_the_row_but_has_no_coins_to_take() {
+    let mut loot = LootState::default();
+    loot.open(7, loot_type::CORPSE, u32::MAX, vec![item(0, 2589)]);
+    assert!(loot.window.coin_slot);
+    assert!(loot.window.action_at(1).is_none());
+    assert!(matches!(
+        loot.window.action_at(2),
+        Some(LootAction::Item { .. })
+    ));
+}
+#[test]
 fn copier_waits_for_real_template_answers_and_cleared_row_releases_source_deviation() {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mut items = Items::default();

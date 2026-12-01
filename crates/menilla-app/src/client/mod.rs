@@ -170,6 +170,7 @@ pub use catalogs::ClientCatalogs;
 pub use group::{GroupDebt, GroupEffect, GroupFieldNotice};
 use host::SharedState;
 pub use host::{ClientHost, HostAction};
+pub(crate) use loot::LootEffect;
 pub use names::{NameDebt, NameSignal};
 pub use policy::{ClientState, Environment, PolicyExit};
 use policy::{LoginPolicy, PolicyEffects};

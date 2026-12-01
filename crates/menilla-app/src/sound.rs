@@ -150,6 +150,15 @@ impl ViewerAudio {
     pub fn play_kit(&mut self, id: u32) -> Result<Option<VoiceId>> {
         self.play_kit_lane(id, Bus::Ui, None, false, false)
     }
+    /// The stock loot click and purse watcher play the same 2D SFX kit.
+    pub(crate) fn play_coin_sound(&mut self) {
+        let Some(kit) = self.catalog.interface_sound("LOOTWINDOWCOINSOUND") else {
+            return;
+        };
+        if let Err(error) = self.source_play_kit(kit.id, None, Bus::Sfx, Default::default()) {
+            log::debug!("coin sound: {error:#}");
+        }
+    }
     fn play_kit_lane(
         &mut self,
         id: u32,
