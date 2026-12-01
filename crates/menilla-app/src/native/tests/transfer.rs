@@ -896,6 +896,8 @@ mod tabard;
 mod stable;
 #[path = "world_map.rs"]
 mod world_map;
+#[path = "world_tooltip.rs"]
+mod world_tooltip;
 #[path = "gameobject_animation.rs"]
 mod gameobject_animation;
 #[path = "missile_log.rs"]

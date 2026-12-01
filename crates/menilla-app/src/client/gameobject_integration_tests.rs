@@ -8,6 +8,7 @@ use super::{
 use benilla_protocol::{messages::ObjectType, EntityKind, ObjectFields};
 use benilla_ui::script::{ClickCall, ClickMode, ScriptCall};
 use menilla_session::ClientCommand;
+mod world_plates;
 const ENTRY: u32 = 9_500_001;
 const GO: u64 =
     ((benilla_protocol::guid::HIGH_GAMEOBJECT as u64) << 48) | ((ENTRY as u64) << 24) | 1;

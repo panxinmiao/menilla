@@ -308,6 +308,14 @@ impl NativeSession {
             return;
         }
         if let CombatNotice::ItemAnswer(answer) = &notice {
+            if answer.callback == super::casting_inventory::InventoryWait::LockKey {
+                if let Some(ui) = self.world_ui.as_mut().filter(|_| answer.known) {
+                    // OnLockKeyItem rebuilds the object currently held by GameTooltip (0x52ad10).
+                    ui.script
+                        .hosted(&mut ui.host, UiScript::tooltip_object_refresh);
+                }
+                return;
+            }
             if let super::casting_inventory::InventoryWait::CombatLog(kind) = answer.callback {
                 self.combat_log_item_answered(answer.entry, kind, answer.known);
                 return;

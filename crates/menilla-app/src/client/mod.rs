@@ -133,6 +133,7 @@ mod talent_host;
 mod minimap_host;
 mod world_dialog;
 mod world_map;
+mod world_tooltip;
 pub(crate) mod zone_text;
 mod world_services;
 mod wdb;
@@ -1532,6 +1533,13 @@ impl NativeSession {
         bindings: &mut impl WorldHost,
         output: &mut SessionFrame,
     ) {
+        if debt == NameDebt::CorpsePlate {
+            if let Some(ui) = &mut self.world_ui {
+                ui.script
+                    .hosted(&mut ui.host, UiScript::tooltip_corpse_refresh);
+            }
+            return;
+        }
         if let (NameDebt::PlateRelease { guid }, Some(ui)) = (debt, &mut self.world_ui) {
             ui.script
                 .hosted(&mut ui.host, |script| script.release_nameplate(guid));

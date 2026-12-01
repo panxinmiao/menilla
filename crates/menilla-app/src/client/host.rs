@@ -849,6 +849,7 @@ impl CallHost for ClientHost {
             || self.player_interaction_live(ask)
             || self.summon_read_live(ask)
             || self.world_map_live(ask)
+            || self.world_plate_read(ask)
             || self.world_services_read(ask)
             || self.pet_read_live(ask)
             || self.battlefield_live(ask)

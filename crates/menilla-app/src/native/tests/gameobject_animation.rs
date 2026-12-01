@@ -2,16 +2,16 @@
 use super::*;
 use benilla_protocol::{ObjectFields, field::FIELD_GAMEOBJECT_STATE};
 
-const CHEST: u64 = 0xF110_0000_0000_0071;
+pub(super) const CHEST: u64 = 0xF110_0000_0000_0071;
 
-fn chest_fixture(display: u32) -> (Client, Engine, Duration, Harness) {
+pub(super) fn chest_fixture(display: u32, size: (u32, u32)) -> (Client, Engine, Duration, Harness) {
     let start = Destination {
         map: 0,
         position: [-8949.95, -132.493, 83.5312],
         orientation: 0.,
         label: "Elwynn chest",
     };
-    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture(start);
+    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture_at_size(start, None, [], size);
     harness
         .events
         .send(SessionEvent::ObjectCreate {
@@ -78,7 +78,7 @@ fn chest_enabled(client: &Client, engine: &Engine, clip: &str) -> bool {
 #[test]
 #[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; MemoryNet"]
 fn installed_gameobject_chest_plays_wire_open_and_close_before_their_rest_poses() {
-    let (mut client, mut engine, mut elapsed, harness) = chest_fixture(1);
+    let (mut client, mut engine, mut elapsed, harness) = chest_fixture(1, (512, 384));
     let model_root = client
         .world
         .as_ref()
@@ -132,7 +132,7 @@ fn installed_gameobject_chest_plays_wire_open_and_close_before_their_rest_poses(
 #[ignore = "requires installed MYTH_WOW_DATA and a headless GPU; MemoryNet"]
 fn installed_gameobject_prediction_and_custom_animation_use_the_live_chest() {
     // TreasureChest01.m2 authors Open/Close, both rests and Custom0/1.
-    let (mut client, mut engine, mut elapsed, harness) = chest_fixture(259);
+    let (mut client, mut engine, mut elapsed, harness) = chest_fixture(259, (512, 384));
     let send = |event| harness.events.send(event).unwrap();
     let player = client.session.objects().active_player().unwrap();
     let spell_go = |caster, spell_id| SessionEvent::SpellGo {

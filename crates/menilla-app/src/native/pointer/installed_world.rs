@@ -4,6 +4,7 @@ use super::super::Client;
 use crate::client::{tests::Harness, world_input};
 use benilla_protocol::{EntityKind, ObjectFields, SessionEvent, messages::ObjectType};
 use menilla_assets::surface_material::WowSurfaceMaterial;
+use menilla_world::runtime::source_picking::PickKey;
 use myth::prelude::*;
 use std::time::Duration;
 use winit::{
@@ -75,21 +76,33 @@ pub(in crate::native) fn unit_pixel(
     guid: u64,
     position: [f32; 3],
 ) -> [f32; 2] {
+    target_pixel(client, engine, PickKey::Unit(guid), position)
+}
+
+pub(in crate::native) fn target_pixel(
+    client: &mut Client,
+    engine: &Engine,
+    key: PickKey,
+    position: [f32; 3],
+) -> [f32; 2] {
     let world = client.world.as_ref().unwrap();
     let projection = world.client_camera_projection(engine, engine.size()).unwrap();
     let ui = client.session.world_ui.as_ref().unwrap();
-    [0.4, 0.8, 1.2, 1.5].into_iter().find_map(|height| {
+    [0.4, 0.8, 1.2, 1.5, 0.12].into_iter().find_map(|height| {
         let mut aim = position;
         aim[2] += height;
         let pixel = projection.screen_wow(aim)?;
         if ui.hit_test_pixel(pixel) {
             return None;
         }
-        let hit = world_input::pointer::pick_at(engine, world, &ui.host, &mut client.picking, pixel)
-            .unwrap()?.unit?;
-        (hit.key == menilla_world::runtime::source_picking::PickKey::Unit(guid) && !hit.refused)
-            .then_some(pixel)
-    }).expect("WorldFrame ray must reach the specified unit's posed model")
+        let hits = world_input::pointer::pick_at(engine, world, &ui.host, &mut client.picking, pixel)
+            .unwrap()?;
+        let hit = match key {
+            PickKey::Unit(_) => hits.unit?,
+            PickKey::Object(_) => hits.object?,
+        };
+        (hit.key == key && !hit.refused).then_some(pixel)
+    }).expect("WorldFrame ray must reach the specified model")
 }
 
 pub(crate) fn verify(
