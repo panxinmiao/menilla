@@ -9,6 +9,8 @@ use benilla_protocol::{
 };
 use menilla_session::ClientCommand;
 
+mod item_templates;
+
 #[test]
 #[ignore = "requires installed FrameXML and ItemSet.dbc via MYTH_WOW_DATA; MemoryNet only"]
 fn installed_item_set_tooltip_reuses_persisted_member_names() {

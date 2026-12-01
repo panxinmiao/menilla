@@ -127,7 +127,6 @@ impl CreatureStoreFile {
 
     /// Call at the SavedAnswer packet place, ahead of its decoded CreatureName.
     /// `true` identifies this owner's opcode, even when the body is too short.
-    /// The other seven source SavedAnswer families deliberately remain unbound.
     pub(crate) fn keep_answer(&mut self, event: &SessionEvent) -> bool {
         let SessionEvent::SavedAnswer { opcode, body } = event else {
             return false;

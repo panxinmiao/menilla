@@ -2,6 +2,8 @@
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
 mod codec;
+#[cfg(test)]
+mod tests;
 
 use super::{query_cache::QueryCache, state::StateStore};
 use anyhow::{Context, Result};
@@ -38,6 +40,10 @@ pub(super) struct WdbFile<C> {
 }
 
 impl<C: SavedCache> WdbFile<C> {
+    pub(super) fn realm(&self) -> Option<&str> {
+        self.realm.as_deref()
+    }
+
     pub(crate) fn new(state: StateStore, locale: Locale) -> Self {
         Self {
             state,

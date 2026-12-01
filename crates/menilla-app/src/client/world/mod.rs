@@ -137,6 +137,8 @@ pub trait WorldHost {
     /// The source item-template cache survives a map cut. Bootstrap the new
     /// renderer's visual cache before its first destination create callback.
     fn cached_item_template(&mut self, _entry: u32, _info: &benilla_protocol::ItemInfo) {}
+    /// Realm selection replaces both answered and refused visual records.
+    fn clear_cached_item_templates(&mut self) {}
     fn control_frame(
         &mut self,
         _objects: &mut menilla_session::world::ObjectWorld,

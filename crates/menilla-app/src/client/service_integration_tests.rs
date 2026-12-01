@@ -251,6 +251,115 @@ fn menu(id: u32, coded: bool) -> SessionEvent {
         quests: vec![],
     }
 }
+
+#[test]
+#[ignore = "requires installed FrameXML via MYTH_WOW_DATA; two client processes and MemoryNet"]
+fn installed_gossip_frame_reuses_npc_text_after_restart() {
+    use super::casting_integration_tests::setup_with_state;
+    use benilla_protocol::messages::{opcode::SMSG_NPC_TEXT_UPDATE, parse_server, NPC_TEXT_BLOCKS};
+
+    const TEXT_ID: u32 = 9_500_127;
+    fn queries(h: &tests::Harness) -> Vec<(u32, u64)> {
+        h.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                ClientCommand::NpcTextQuery { text_id, guid } => Some((text_id, guid)),
+                _ => None,
+            })
+            .collect()
+    }
+    fn check_window(s: &mut NativeSession, greeting: &str) {
+        let (visible, text, row): (bool, String, String) = lua(
+            s,
+            "return GossipFrame:IsVisible() and true or false,
+                    GossipGreetingText:GetText(), GossipTitleButton1:GetText()",
+        );
+        assert!(visible);
+        assert_eq!(text, greeting);
+        assert_eq!(row, "Browse");
+    }
+
+    tests::run_cache_restarts(|launch, store| {
+        let (mut s, h, mut t) = setup_with_state(Some(store.to_path_buf()));
+        service_npc(&s, &h, 0.5, gameobjects::npc::flags::GOSSIP);
+        send(&h, menu(TEXT_ID, false));
+        pump(&mut s, &mut t);
+        if launch == 0 {
+            assert_eq!(queries(&h), [(TEXT_ID, ENEMY)]);
+            assert!(!lua::<bool>(
+                &mut s,
+                "return GossipFrame:IsVisible() and true or false"
+            ));
+
+            // Zero weights select the first nonempty block of the NPC's gender.
+            let mut body = TEXT_ID.to_le_bytes().to_vec();
+            for block in 0..NPC_TEXT_BLOCKS {
+                body.extend_from_slice(&0f32.to_le_bytes());
+                if block == 0 {
+                    body.extend_from_slice(b"Welcome, $N.");
+                }
+                body.push(0);
+                if block == NPC_TEXT_BLOCKS - 1 {
+                    body.extend_from_slice(b"Safe travels, $N.");
+                }
+                body.push(0);
+                body.extend_from_slice(&[0; 28]); // Language and three delay/emote pairs.
+            }
+            let packet = parse_server(SMSG_NPC_TEXT_UPDATE, &body).unwrap();
+            for event in menilla_session::io::inbound(
+                SMSG_NPC_TEXT_UPDATE,
+                benilla_protocol::decode(packet),
+                body,
+            ) {
+                send(&h, event);
+            }
+            pump(&mut s, &mut t);
+        }
+        check_window(&mut s, "Welcome, Nativeprobe.");
+        assert!(queries(&h).is_empty());
+        binding(&mut s, "CloseGossip()");
+        send(&h, values(ENEMY, &[(36, 1 << 16)]));
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        send(&h, menu(TEXT_ID, false));
+        pump(&mut s, &mut t);
+        check_window(&mut s, "Safe travels, Nativeprobe.");
+        assert!(queries(&h).is_empty());
+
+        if launch == 1 {
+            binding(&mut s, "CloseGossip()");
+            send(
+                &h,
+                SessionEvent::CharacterList {
+                    characters: vec![tests::character()],
+                    realm: Some(benilla_protocol::RealmInfo {
+                        name: "Other Realm".into(),
+                        address: "localhost:8085".into(),
+                        realm_type: 0,
+                        flags: 0,
+                        population: 1.0,
+                        characters: 1,
+                        category: 1,
+                        id: 2,
+                    }),
+                    cause: benilla_protocol::RosterCause::Unasked,
+                    epoch: 0,
+                    generation: 0,
+                },
+            );
+            pump(&mut s, &mut t);
+            send(&h, menu(TEXT_ID, false));
+            pump(&mut s, &mut t);
+            assert_eq!(queries(&h), [(TEXT_ID, ENEMY)]);
+            assert!(!lua::<bool>(
+                &mut s,
+                "return GossipFrame:IsVisible() and true or false"
+            ));
+        }
+        s.shutdown().unwrap();
+        assert!(store.join("cache/Realm/npccache.bin").is_file());
+    });
+}
+
 #[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); real Lua/input harness, no external server"]
 fn installed_gossip_waits_for_text_expands_real_identity_and_preserves_latch_close_order() {

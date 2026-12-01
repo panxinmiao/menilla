@@ -1045,6 +1045,9 @@ impl WorldView {
     pub fn cache_client_item(&mut self, entry: u32, item: &ItemInfo) {
         self.client_actors.cache_item(entry, item);
     }
+    pub fn clear_client_item_cache(&mut self) {
+        self.client_actors.items.clear();
+    }
     /// The source refusal callback decrements its pending ask and draws without that slot.
     pub fn cache_client_item_missing(&mut self, entry: u32) {
         self.client_actors.items.insert(

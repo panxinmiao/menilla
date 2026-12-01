@@ -29,15 +29,19 @@ fn page(h: &Harness, page_id: u32, text: &str, next_page_id: u32) {
     );
 }
 
+fn readable_templates(session: &super::super::NativeSession, h: &Harness) {
+    let mut book = info(session, "Field Notes");
+    book.page_text = 7001;
+    template(h, BOOK_ENTRY, book);
+    template(h, LETTER_ENTRY, info(session, "Sealed Letter"));
+}
+
 fn install_readables(
     session: &mut super::super::NativeSession,
     h: &Harness,
     elapsed: &mut std::time::Duration,
 ) {
-    let mut book = info(session, "Field Notes");
-    book.page_text = 7001;
-    template(h, BOOK_ENTRY, book);
-    template(h, LETTER_ENTRY, info(session, "Sealed Letter"));
+    readable_templates(session, h);
     send(h, item(BOOK, BOOK_ENTRY, 1, false, &[]));
     send(
         h,
@@ -398,6 +402,10 @@ fn installed_item_text_cache_reuses_books_and_letters_on_next_launch() {
         },
     );
     pump(&mut session, &mut elapsed);
+    pump(&mut session, &mut elapsed);
+    // The new realm must establish which page the book opens from its own item template.
+    assert!(session.shared.borrow().casting_items.held(BOOK_ENTRY).is_none());
+    readable_templates(&session, &h);
     pump(&mut session, &mut elapsed);
     h.commands.try_iter().for_each(drop);
     lua::<()>(&mut session, "CloseItemText(); UseContainerItem(0, 1)");

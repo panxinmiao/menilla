@@ -187,9 +187,10 @@ directory. `MYTH_WOW_DATA` identifies its read-only Data directory.
 
 ## Remaining full-client work
 
-The pet bar now carries its caster through
-target selection and sends. The next disk query caches cover item templates
-and NPC dialog text. For individual entry points,
+All eight Benilla query caches now persist
+original server replies. On a same-realm restart the stock tooltip uses the saved
+item template, and the gossip frame selects a greeting from the saved NPC text
+blocks when a fresh menu arrives. For individual entry points,
 see the [account data](../client/ACCOUNT-DATA-PROVENANCE.json),
 [profile AddOns](../client/stock_addons/PROVENANCE.json),
 [actor presentation](../../../menilla-world/src/presentation/actors/PROVENANCE.json)

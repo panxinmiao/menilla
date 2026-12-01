@@ -10,6 +10,40 @@ pub(crate) fn item_info(name: &str) -> benilla_protocol::ItemInfo {
     super::item_use::tests::info(name)
 }
 
+/// Run the calling test in two successive processes sharing only the on-disk profile.
+pub(crate) fn run_cache_restarts(run: impl FnOnce(usize, &std::path::Path)) {
+    use std::{env, fs, path::PathBuf, process::Command};
+
+    const LAUNCH: &str = "MENILLA_TEST_CACHE_LAUNCH";
+    const PROFILE: &str = "MENILLA_TEST_CACHE_PROFILE";
+    if let (Ok(launch), Some(profile)) = (env::var(LAUNCH), env::var_os(PROFILE)) {
+        run(launch.parse().unwrap(), &PathBuf::from(profile));
+        return;
+    }
+
+    let profile =
+        env::temp_dir().join(format!("menilla-cache-restart-{:016x}", rand::random::<u64>()));
+    fs::create_dir(&profile).unwrap();
+    let thread = std::thread::current();
+    let test = thread.name().expect("libtest test name");
+    for launch in ["0", "1"] {
+        let output = Command::new(env::current_exe().unwrap())
+            .args(["--exact", test, "--include-ignored", "--nocapture"])
+            .env(LAUNCH, launch)
+            .env(PROFILE, &profile)
+            .output()
+            .expect("start fresh client test process");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "{test}, launch {launch}, profile {}:\n{stdout}\n{stderr}",
+            profile.display()
+        );
+    }
+    fs::remove_dir_all(profile).unwrap();
+}
+
 pub(crate) struct Harness {
     pub(crate) events: Sender<SessionEvent>,
     pub(crate) login: Receiver<LoginRequest>,

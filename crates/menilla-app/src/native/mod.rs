@@ -743,6 +743,7 @@ impl Client {
             real_delta,
             ui_frame,
             &mut objects::Presentation {
+                item_asks: &mut self.item_asks,
                 engine,
                 world: &mut self.world,
                 world_load: &mut self.loading,

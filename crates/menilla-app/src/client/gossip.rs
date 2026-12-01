@@ -1,7 +1,10 @@
 //! Pinned631 gossip cells, greeting cache and live menu derivation.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
-use super::query_cache::QueryCache;
-use benilla_protocol::messages::{select_greeting, GossipOption, NpcTextBlock};
+use super::{query_cache::QueryCache, wdb::SavedCache};
+use benilla_protocol::{
+    messages::{opcode, select_greeting, GossipOption, NpcTextBlock},
+    SessionEvent,
+};
 use benilla_ui::script::{GossipMenu, GossipOptionView, GossipQuestRow};
 /// The open gossip menu, plus the NPC-text records by id, which outlive it. The cache holds whole
 /// records: the reference draws the greeting afresh at each open, from the NPC's gender and a roll.
@@ -19,7 +22,7 @@ pub(crate) struct GossipState {
     /// because `GetGossipAvailableQuests` and `GetGossipActiveQuests` return `(title, level)`
     /// pairs, walked in twos by stock `GossipFrame.lua` (lines 66 and 90).
     pub(crate) quests: Vec<(u32, u32, u32, String)>,
-    /// The NPC-text store (`0xc0e264`), which [`crate::wdb`] saves; the menu sends its own query.
+    /// The NPC-text store (`0xc0e264`); the menu sends its own query.
     records: QueryCache<u32, Vec<NpcTextBlock>>,
     /// The drawn record had no line for the NPC's gender: the close core is owed.
     missing_text: bool,
@@ -35,16 +38,7 @@ impl GossipState {
         self.records.get(text_id).map(Vec::as_slice)
     }
 
-    /// The NPC-text store, the one [`crate::wdb`] saves.
-    pub(crate) fn record_store(&self) -> &QueryCache<u32, Vec<NpcTextBlock>> {
-        &self.records
-    }
-
-    pub(crate) fn record_store_mut(&mut self) -> &mut QueryCache<u32, Vec<NpcTextBlock>> {
-        &mut self.records
-    }
-
-    pub(crate) fn remember_record(&mut self, text_id: u32, blocks: Vec<NpcTextBlock>) {
+    fn remember_record(&mut self, text_id: u32, blocks: Vec<NpcTextBlock>) {
         self.records.insert(text_id, blocks);
     }
 
@@ -130,6 +124,27 @@ impl GossipState {
         std::mem::take(&mut self.drawn)
             .then(|| self.greeting.clone())
             .flatten()
+    }
+}
+
+impl SavedCache for GossipState {
+    const FILE: &'static str = "npccache.bin";
+    const TAG: u32 = 0x574e_5043;
+    const ANSWER: u16 = opcode::SMSG_NPC_TEXT_UPDATE;
+    type Record = Vec<NpcTextBlock>;
+
+    fn store(&self) -> &QueryCache<u32, Self::Record> {
+        &self.records
+    }
+
+    fn store_mut(&mut self) -> &mut QueryCache<u32, Self::Record> {
+        &mut self.records
+    }
+
+    fn install(&mut self, answer: SessionEvent) {
+        if let SessionEvent::NpcGreeting { text_id, blocks } = answer {
+            self.remember_record(text_id, blocks);
+        }
     }
 }
 

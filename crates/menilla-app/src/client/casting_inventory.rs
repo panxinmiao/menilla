@@ -5,10 +5,11 @@
 use super::{
     chat::combat_events::records,
     query_cache::{Ask, QueryCache},
+    wdb::SavedCache,
 };
 use benilla_formats::{ItemSubClassCatalog, SpellDisplay};
 use benilla_protocol::{
-    messages::ItemInfo,
+    messages::{opcode, ItemInfo},
     ObjectFields, SessionEvent,
 };
 use crossbeam_channel::Sender;
@@ -30,6 +31,32 @@ pub(crate) struct CastingInventory {
     refusal: Mutex<Option<refusal::RefusalWalk>>,
     landed: Vec<InventoryLanded>,
 }
+
+impl SavedCache for CastingInventory {
+    const FILE: &'static str = "itemcache.bin";
+    const TAG: u32 = 0x5749_4442;
+    const ANSWER: u16 = opcode::SMSG_ITEM_QUERY_SINGLE_RESPONSE;
+    type Record = ItemInfo;
+
+    fn store(&self) -> &QueryCache<u32, ItemInfo> {
+        &self.templates
+    }
+
+    fn store_mut(&mut self) -> &mut QueryCache<u32, ItemInfo> {
+        &mut self.templates
+    }
+
+    fn install(&mut self, answer: SessionEvent) {
+        if let SessionEvent::ItemTemplate {
+            entry,
+            info: Some(info),
+        } = answer
+        {
+            self.templates.insert(entry, *info);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InventoryWait {
     CastFailure { spell: u32, reason: u8 },

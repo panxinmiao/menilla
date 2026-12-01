@@ -186,6 +186,7 @@ fn refresh_motion_world_profiled(
 pub(super) struct Presentation<'a> {
     pub engine: &'a mut Engine,
     pub world: &'a mut Option<WorldView>,
+    pub item_asks: &'a mut std::collections::HashSet<u32>,
     pub motion: &'a mut Option<BodyMotionWorld>,
     pub catalogs: &'a std::rc::Rc<ClientCatalogs>,
     pub transports: &'a mut super::transport_state::Transports,
@@ -551,6 +552,12 @@ impl WorldHost for Presentation<'_> {
     fn cached_item_template(&mut self, entry: u32, info: &benilla_protocol::ItemInfo) {
         if let Some(world) = self.world.as_mut() {
             world.cache_client_item(entry, info);
+        }
+    }
+    fn clear_cached_item_templates(&mut self) {
+        self.item_asks.clear();
+        if let Some(world) = self.world.as_mut() {
+            world.clear_client_item_cache();
         }
     }
     fn control_frame(

@@ -21,6 +21,41 @@ use benilla_ui::script::{
 use menilla_session::ClientCommand;
 use std::{cell::RefCell, rc::Rc};
 
+impl super::NativeSession {
+    /// Realm changes also replace the VM's templates and the renderer's appearance records.
+    pub(super) fn load_item_templates(
+        &mut self,
+        realm: &str,
+        bindings: &mut impl super::world::WorldHost,
+    ) -> anyhow::Result<()> {
+        if self.item_template_file.realm() == Some(realm) {
+            return Ok(());
+        }
+        if self.item_template_file.realm().is_some() {
+            if let Some(ui) = self.world_ui.as_mut() {
+                for entry in self.shared.borrow().casting_items.cached_template_ids() {
+                    ui.script.drop_item_template(entry);
+                }
+            }
+            bindings.clear_cached_item_templates();
+        }
+        let result = self.item_template_file.load_realm(
+            realm,
+            &mut self.shared.borrow_mut().casting_items,
+        );
+        let shared = self.shared.borrow();
+        for entry in shared.casting_items.cached_template_ids() {
+            if let Some(info) = shared.casting_items.held(entry) {
+                bindings.cached_item_template(entry, info);
+                if let Some(ui) = self.world_ui.as_mut() {
+                    ui.host.seat_item_record(&mut ui.script, entry);
+                }
+            }
+        }
+        result
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum InventoryBoundary {
     AutoEquipSound { display_id: u32 },
