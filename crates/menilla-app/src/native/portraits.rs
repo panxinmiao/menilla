@@ -1,15 +1,18 @@
 //! Native 631 portrait booths: real source model stills, independent source
 //! light/pose, all 14 tokens, clean GUID/display cache handover and mark drain.
 use crate::client::{
-    portraits::{PortraitSubject, UnseenPortrait},
     NativeSession,
+    portraits::{PortraitSubject, UnseenPortrait},
 };
 use anyhow::{Context, Result};
-use benilla_ui::script::CharacterPaneFrame;
-use menilla_assets::ui::{portraits::SLOTS, RetainedTextureView, ServicePreview};
+use benilla_ui::{script::CharacterPaneFrame, widget::FrameHandle};
+use menilla_assets::{
+    source_creature_animation::AnimRng,
+    ui::{RetainedTextureView, ServicePreview, portraits::SLOTS},
+};
 use menilla_world::{
-    presentation::preview::{ActorPreview, PreviewContext, PreviewKind, StockBodyView},
     WorldView,
+    presentation::preview::{ActorPreview, PreviewContext, PreviewKind, StockBodyView},
 };
 use myth::{
     assets::SceneHandle,
@@ -161,7 +164,73 @@ impl Booth {
         self.preview.as_ref().is_some_and(ActorPreview::settled)
     }
 }
+/// Answers from the last render enter after the UI paint that armed this frame's turns.
+#[derive(Default)]
+struct PaneAnswers {
+    session: u64,
+    built: Vec<(FrameHandle, u64)>,
+    missed: Vec<(FrameHandle, u64)>,
+    finished: Vec<(FrameHandle, u64, u64)>,
+}
+
+impl PaneAnswers {
+    fn deliver(&mut self, script: &mut benilla_ui::script::UiScript) {
+        for (h, build) in self.built.drain(..) {
+            script.character_copy_built(h, build);
+        }
+        for (h, build) in self.missed.drain(..) {
+            script.character_copy_missed(h, build);
+        }
+        for (h, build, serial) in self.finished.drain(..) {
+            script.character_arm_finished(h, build, serial);
+        }
+        self.session = script.session();
+    }
+}
+
+/// All copies step on the real frame clock in the VM's pane order, sharing the world RNG.
+struct PaneFrame<'a> {
+    context: PreviewContext,
+    delta: f32,
+    now: f64,
+    answers: &'a mut PaneAnswers,
+}
+
+impl PaneFrame<'_> {
+    fn draw(
+        &mut self,
+        engine: &Engine,
+        preview: &mut ActorPreview,
+        pane: &CharacterPaneFrame,
+        build: u64,
+        spawned: bool,
+        rng: &mut AnimRng,
+    ) -> Result<Option<RetainedTextureView>> {
+        if spawned && pane.pending && pane.builds == build {
+            self.answers.built.push((pane.handle, build));
+        }
+        let Some(copy) = pane.copy.filter(|copy| copy.build <= build) else {
+            return Ok(None);
+        };
+        if !spawned {
+            if let Some(serial) = preview.step_pane_arm(copy.arm, self.now, rng) {
+                self.answers
+                    .finished
+                    .push((pane.handle, copy.build, serial));
+            }
+        }
+        preview.set_context(self.context);
+        preview.render(engine, pane.facing, self.delta)?;
+        Ok(preview.retained_view())
+    }
+}
+
+fn wants_copy(pane: &CharacterPaneFrame) -> bool {
+    pane.pending || (!pane.file && pane.copy.is_some())
+}
+
 struct UnitPanePreview {
+    handle: FrameHandle,
     preview: ActorPreview,
     look: Look,
     build: u64,
@@ -176,14 +245,6 @@ enum UnitPane {
 }
 
 impl UnitPane {
-    fn name(self) -> &'static str {
-        match self {
-            Self::Character => "CharacterModelFrame",
-            Self::Inspect => "InspectModelFrame",
-            Self::Tabard => "TabardModel",
-        }
-    }
-
     fn bind(
         self,
         ui: &mut menilla_world::ui::StockUi<crate::client::ClientHost>,
@@ -198,6 +259,7 @@ impl UnitPane {
 }
 
 pub(super) struct Portraits {
+    pane_answers: PaneAnswers,
     character: Option<UnitPanePreview>,
     inspect: Option<UnitPanePreview>,
     tabard: Option<UnitPanePreview>,
@@ -214,6 +276,7 @@ pub(super) struct Portraits {
 impl Default for Portraits {
     fn default() -> Self {
         Self {
+            pane_answers: Default::default(),
             character: None,
             inspect: None,
             tabard: None,
@@ -310,6 +373,7 @@ impl Portraits {
         }));
     }
     pub fn invalidate_ui(&mut self) {
+        self.pane_answers = Default::default();
         self.character = None;
         self.tabard = None;
         self.inspect = None;
@@ -395,23 +459,59 @@ impl Portraits {
         context: PreviewContext,
         delta: f32,
     ) -> Result<()> {
-        let panes = session
-            .world_ui
-            .as_ref()
-            .map(|ui| ui.script.character_panes())
-            .unwrap_or_default();
-        for (kind, stored) in [
-            (UnitPane::Character, &mut self.character),
-            (UnitPane::Inspect, &mut self.inspect),
-            (UnitPane::Tabard, &mut self.tabard),
-        ] {
-            let pane = panes.iter().find(|pane| {
-                pane.name.as_deref() == Some(kind.name()) && !pane.file && pane.guid != 0
-            });
-            Self::sync_guid_pane(stored, engine, world, session, context, delta, kind, pane)?;
+        let now = session.ui_frame().elapsed.as_secs_f64();
+        if let Some(ui) = &mut session.world_ui {
+            if self.pane_answers.session != ui.script.session() {
+                self.invalidate_ui();
+            }
+            self.pane_answers.deliver(&mut ui.script);
+            let panes = ui.script.character_panes();
+            for (kind, stored) in [
+                (UnitPane::Character, &mut self.character),
+                (UnitPane::Inspect, &mut self.inspect),
+                (UnitPane::Tabard, &mut self.tabard),
+            ] {
+                if stored.as_ref().is_some_and(|cached| {
+                    !panes
+                        .iter()
+                        .any(|p| p.handle == cached.handle && wants_copy(p))
+                }) {
+                    *stored = None;
+                    kind.bind(ui, None);
+                }
+            }
+            if !panes
+                .iter()
+                .any(|p| p.name.as_deref() == Some("PetStableModel") && wants_copy(p))
+            {
+                self.stable_model.clear(ui);
+            }
+            self.dressup.prepare(engine, world, session, &panes);
+            let mut frame = PaneFrame {
+                context,
+                delta,
+                now,
+                answers: &mut self.pane_answers,
+            };
+            for pane in panes.iter().filter(|p| wants_copy(p)) {
+                let (kind, stored) = match pane.name.as_deref() {
+                    Some("CharacterModelFrame") => (UnitPane::Character, &mut self.character),
+                    Some("InspectModelFrame") => (UnitPane::Inspect, &mut self.inspect),
+                    Some("TabardModel") => (UnitPane::Tabard, &mut self.tabard),
+                    Some("PetStableModel") => {
+                        self.stable_model
+                            .sync(engine, world, session, pane, &mut frame)?;
+                        continue;
+                    }
+                    _ => {
+                        self.dressup
+                            .sync_pane(engine, world, session, pane, &mut frame)?;
+                        continue;
+                    }
+                };
+                Self::sync_guid_pane(stored, engine, world, session, &mut frame, kind, pane)?;
+            }
         }
-        self.stable_model.sync(engine, session, context, delta)?;
-        self.dressup.sync(engine, world, session, &panes, context, delta)?;
         // Added VisualAttached / late Equipment settlement is observed only
         // after the real visuals phase has published the current body.
         {
@@ -539,43 +639,39 @@ impl Portraits {
     fn sync_guid_pane(
         stored: &mut Option<UnitPanePreview>,
         engine: &Engine,
-        world: &WorldView,
+        world: &mut WorldView,
         session: &mut NativeSession,
-        context: PreviewContext,
-        delta: f32,
+        frame: &mut PaneFrame<'_>,
         kind: UnitPane,
-        pane: Option<&CharacterPaneFrame>,
+        pane: &CharacterPaneFrame,
     ) -> Result<()> {
-        let source = pane.and_then(|pane| {
-            let allocation = session.objects().object(pane.guid)?.allocation;
+        let allocation = session.objects().object(pane.guid).map(|o| o.allocation);
+        if pane.pending && pane.guid != 0 && allocation.is_none() {
+            frame.answers.missed.push((pane.handle, pane.builds));
+        }
+        let source = allocation.and_then(|allocation| {
             let unit = UnitKey::current(world, pane.guid, allocation)?;
-            let actor = world.client_actor_portrait(unit.guid)?;
-            Some((pane, unit, actor))
+            Some((unit, world.client_actor_portrait(unit.guid)?))
         });
-        let Some((pane, unit, actor)) = source else {
-            *stored = None;
-            if let Some(ui) = &mut session.world_ui {
-                kind.bind(ui, None);
-            }
-            return Ok(());
-        };
         let character_aspect = session
             .world_ui
             .as_ref()
             .filter(|_| kind == UnitPane::Character)
             .map(|ui| ui.source_screen().aspect);
-        let rebuild = stored.as_ref().is_none_or(|cached| {
-            cached.look.unit != unit
-                || cached.look.key != actor.key
-                || cached.build != pane.builds
-                || cached.character_aspect != character_aspect
-        });
-        if rebuild {
-            kind.bind(
-                session.world_ui.as_mut().expect("the character pane's VM"),
-                None,
-            );
-            *stored = None;
+        let mut spawned = false;
+        if let Some((unit, actor)) = source.filter(|(unit, actor)| {
+            let fresh = pane.pending
+                && stored
+                    .as_ref()
+                    .is_none_or(|cached| cached.build < pane.builds);
+            fresh
+                || stored.as_ref().is_some_and(|cached| {
+                    cached.build == pane.builds
+                        && (cached.look.unit != *unit
+                            || cached.look.key != actor.key
+                            || cached.character_aspect != character_aspect)
+                })
+        }) {
             let mut preview = if let Some(aspect) = character_aspect {
                 let path = benilla_formats::m2_file_name(&actor.model.path)
                     .context("player body is not an M2 model")?;
@@ -591,11 +687,12 @@ impl Portraits {
             } else {
                 ActorPreview::empty(engine, PreviewKind::CharacterPane)?
             };
-            if !preview.set_model(engine, actor.model, None, Some(actor.decoded.clone()))? {
+            if !preview.set_pane_model(engine, actor.model, actor.decoded.clone())? {
                 return Ok(());
             }
             preview.enable_retained_output();
             *stored = Some(UnitPanePreview {
+                handle: pane.handle,
                 preview,
                 look: Look {
                     unit,
@@ -604,16 +701,24 @@ impl Portraits {
                 build: pane.builds,
                 character_aspect,
             });
+            spawned = true;
         }
-        let cached = stored.as_mut().expect("loaded unit pane");
-        cached.preview.set_context(context);
-        cached.preview.render(engine, pane.facing, delta)?;
-        let ui = session.world_ui.as_mut().expect("the character pane's VM");
-        let view = cached.preview.retained_view();
-        if (rebuild || pane.pending) && view.is_some() {
-            ui.script.character_copy_built(pane.handle, pane.builds);
-        }
-        kind.bind(ui, view);
+        let view = if let Some(cached) = stored {
+            frame.draw(
+                engine,
+                &mut cached.preview,
+                pane,
+                cached.build,
+                spawned,
+                world.client_animation_rng(),
+            )?
+        } else {
+            None
+        };
+        kind.bind(
+            session.world_ui.as_mut().expect("the character pane's VM"),
+            view,
+        );
         Ok(())
     }
 }

@@ -440,11 +440,10 @@ impl<H: UiHost> StockUi<H> {
                     );
                 }
             }
-            QuadContent::ModelPane { model, .. }
+            QuadContent::ModelPane { model: None, .. }
                 if owner == "CharacterModelFrame"
-                    || (model.is_none()
-                        && (owner == "InspectModelFrame"
-                            || menilla_assets::ui::ServicePreview::for_frame(&owner).is_some())) =>
+                    || owner == "InspectModelFrame"
+                    || menilla_assets::ui::ServicePreview::for_frame(&owner).is_some() =>
             {
                 if pass == DrawPass::Input {
                     return;

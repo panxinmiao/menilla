@@ -4,16 +4,14 @@ use anyhow::{ensure, Context, Result};
 use benilla_formats::{AnimDataCatalog, PlayableAnim};
 use serde_json::Value;
 
-/// Preserve the source selector directory without serializing raw curves in JSON.
-/// `animations` is the caller's already parsed full sequence directory.
-pub fn publish_animation_selection_metadata(
-    chain: &mut benilla_formats::Chain,
+/// Prepare the sequence directory used by unit animation and by UI model copies.
+pub(crate) fn publish_sequence_directory(
+    catalog: Result<AnimDataCatalog>,
     bytes: &[u8],
     animations: &[benilla_formats::ModelAnimation],
     model: &mut crate::DecodedModel,
 ) -> Result<()> {
     use serde_json::json;
-    let catalog = benilla_formats::load_anim_data_catalog(chain);
     let (policy, available, diagnostic) = match catalog {
         Ok(catalog) => (
             (0u16..208)
@@ -47,6 +45,20 @@ pub fn publish_animation_selection_metadata(
     model.metadata["source_animation_selection"] = json!({"version":1,"status":"ready",
         "playable_animation_lookup":benilla_formats::parse_m2_playable_animation_lookup(bytes)?,
         "catalog_available":available,"catalog_error":diagnostic,"policy":policy,"sequences":rows});
+    Ok(())
+}
+
+/// Preserve the source selector directory without serializing raw curves in JSON.
+/// `animations` is the caller's already parsed full sequence directory.
+pub fn publish_animation_selection_metadata(
+    chain: &mut benilla_formats::Chain,
+    bytes: &[u8],
+    animations: &[benilla_formats::ModelAnimation],
+    model: &mut crate::DecodedModel,
+) -> Result<()> {
+    use serde_json::json;
+    let catalog = benilla_formats::load_anim_data_catalog(chain);
+    publish_sequence_directory(catalog, bytes, animations, model)?;
     let skeleton = benilla_formats::parse_m2_skeleton(bytes)?;
     let points = benilla_formats::parse_m2_attachments(bytes)?;
     let shoulder = |hand| -> Option<usize> {

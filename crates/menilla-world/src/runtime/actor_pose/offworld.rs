@@ -1,4 +1,7 @@
 //! A UI model's idle source pose, sampled from its owning view's existing clock.
+#[cfg(feature = "ui")]
+pub(crate) mod pane;
+
 use crate::runtime::{
     pose::{self, EquipmentPose},
     wow_material_animation::SceneClock,
@@ -267,6 +270,10 @@ impl BoundPose {
             global_time,
             None,
         )?;
+        self.write_joints(scene, &models)
+    }
+
+    fn write_joints(&self, scene: &mut Scene, models: &[Mat4]) -> Result<()> {
         let basis = pose::math::basis();
         let inverse = basis.inverse();
         for (index, &node) in self.joints.iter().enumerate() {

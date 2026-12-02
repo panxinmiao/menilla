@@ -1206,6 +1206,26 @@ pub fn decode_model(
     skins: &[Option<String>],
     placed_doodad: bool,
 ) -> Result<crate::DecodedModel> {
+    decode_model_with_catalog(chain, path, skins, placed_doodad, None)
+}
+
+/// Decode a creature display whose UI copy can play sequences requested by FrameXML.
+pub fn decode_pane_display(
+    chain: &mut Chain,
+    path: &str,
+    skins: &[Option<String>],
+) -> Result<crate::DecodedModel> {
+    let catalog = benilla_formats::load_anim_data_catalog(chain);
+    decode_model_with_catalog(chain, path, skins, false, Some(catalog))
+}
+
+fn decode_model_with_catalog(
+    chain: &Chain,
+    path: &str,
+    skins: &[Option<String>],
+    placed_doodad: bool,
+    pane_catalog: Option<Result<benilla_formats::AnimDataCatalog>>,
+) -> Result<crate::DecodedModel> {
     let (meshes, skeleton, animations, idle, globals, source) =
         read_model_source(chain, path, skins)?;
     let has_rig = !placed_doodad || doodad_needs_rig(&skeleton, &animations, idle, &globals);
@@ -1236,6 +1256,11 @@ pub fn decode_model(
     let resolved = benilla_formats::m2_file_name(path);
     if let Some(resolved) = resolved {
         let bytes = chain.read(&resolved)?;
+        if let Some(catalog) = pane_catalog {
+            crate::source_creature_animation::publish_sequence_directory(
+                catalog, &bytes, &animations, &mut decoded,
+            )?;
+        }
         let light = crate::decoded::model_lighting_metadata(&bytes, &skeleton);
         decoded
             .metadata

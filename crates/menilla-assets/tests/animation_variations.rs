@@ -4,6 +4,41 @@ use menilla_assets::source_creature_animation::{
 };
 
 #[test]
+#[ignore = "requires the installed stable pet display and AnimationData.dbc"]
+fn stable_display_keeps_its_models_playable_fallback() {
+    let mut chain = benilla_formats::Chain::open(&benilla_formats::wow_data().unwrap()).unwrap();
+    let display = benilla_formats::load_creature_catalog(&mut chain)
+        .unwrap()
+        .model(607)
+        .unwrap();
+    let path = benilla_formats::m2_file_name(&display.model_path).unwrap();
+    let bytes = chain.read(&path).unwrap();
+    let lookup = benilla_formats::parse_m2_playable_animation_lookup(&bytes).unwrap();
+    let clips = benilla_formats::parse_m2_animations(&bytes);
+    let (requested, baked) = lookup
+        .iter()
+        .enumerate()
+        .find(|(id, row)| {
+            row.resolved_id as usize != *id && clips.iter().any(|clip| clip.anim_id == row.resolved_id)
+        })
+        .expect("a playable fallback in the real boar M2");
+
+    let model = menilla_assets::decode_pane_display(&mut chain, &display.model_path, &display.textures)
+        .unwrap();
+    let prepared = PreparedAnimations::from_metadata(&model.metadata, false).unwrap();
+    let catalog = prepared.catalog.as_ref().expect("AnimationData.dbc");
+    let resolved = prepared.animations.resolve(requested as u16, catalog);
+    assert_eq!(
+        (resolved.id, resolved.dir_flags),
+        (baked.resolved_id, baked.dir_flags)
+    );
+    let selected = prepared.animations.pick_variation(resolved.id, 0).unwrap();
+    assert!(clips.iter().any(|clip| {
+        clip.seq_index == selected.seq_index && clip.anim_id == baked.resolved_id
+    }));
+}
+
+#[test]
 #[ignore = "requires the installed HumanMale M2 and AnimationData.dbc"]
 fn installed_body_uses_authored_variation_links_in_the_rig_and_prepared_selector() {
     let mut chain = benilla_formats::Chain::open(&benilla_formats::wow_data().unwrap()).unwrap();

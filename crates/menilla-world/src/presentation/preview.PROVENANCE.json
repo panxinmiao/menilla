@@ -10,5 +10,14 @@
   },
   "binding": "One shared retained output target, per-view source lighting/FFX, camera and model replacement. Typed decoded actors use canonical offworld pose/material owners; raw viewer publications retain their existing runtime adapter. Both enter the same render/output pipeline.",
   "game_boundary": "catalog, form/appearance selection and preparation transactions only",
-  "framing": "Existing full-yaw indexed posed body fit retained once in provider; handheld exclusions preserve the accepted appearance fit."
+  "framing": "Existing full-yaw indexed posed body fit retained once in provider; handheld exclusions preserve the accepted appearance fit.",
+  "character_copy_animation": {
+    "upstream": "010f9e49b96c96a4612bd456380e38f2f2074656",
+    "sources": [
+      "crates/benilla-app/src/portrait/panes.rs",
+      "crates/benilla-app/src/ui_panes.rs",
+      "crates/benilla-ui/src/script/modelframe.rs"
+    ],
+    "binding": "The native app feeds build, miss and arm-end answers back to the originating UI and copy. The Myth preview samples primary and fading poses independently and uses the selected track for animated materials."
+  }
 }

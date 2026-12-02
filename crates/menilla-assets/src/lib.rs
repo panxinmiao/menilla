@@ -44,7 +44,7 @@ pub mod terrain_packing;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod trace;
 pub use model::{
-    decode_model, load_character_model, load_doodad_model_with_lighting, load_model,
+    decode_model, decode_pane_display, load_character_model, load_doodad_model_with_lighting, load_model,
     load_model_with_lighting, load_model_with_skins, publish_appearance,
     publish_decoded_appearance, publish_decoded_appearance_source, publish_decoded_model,
     publish_model, publish_model_scoped, publish_model_scoped_source, publish_prepared_wmo,

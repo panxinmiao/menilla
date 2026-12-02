@@ -1,8 +1,14 @@
 //! PetStableModel is a display copy, independent of the live actor and of other panes.
-use crate::client::NativeSession;
+use super::PaneFrame;
+use crate::client::{ClientHost, NativeSession};
 use anyhow::{Context, Result};
-use menilla_assets::{ui::ServicePreview, DecodedModel, PublishedModel};
-use menilla_world::presentation::preview::{ActorPreview, PreviewContext, StockBodyView};
+use benilla_ui::{script::CharacterPaneFrame, widget::FrameHandle};
+use menilla_assets::{DecodedModel, PublishedModel, ui::ServicePreview};
+use menilla_world::{
+    WorldView,
+    presentation::preview::{ActorPreview, StockBodyView},
+    ui::StockUi,
+};
 use myth::prelude::Engine;
 use std::sync::Arc;
 
@@ -11,6 +17,7 @@ const PANE_SIZE: [u32; 2] = [626, 446];
 
 #[derive(Default)]
 pub(super) struct StableModel {
+    handle: Option<FrameHandle>,
     current: Option<View>,
     unavailable: Option<u32>,
 }
@@ -25,39 +32,42 @@ struct View {
 }
 
 impl StableModel {
+    pub(super) fn clear(&mut self, ui: &mut StockUi<ClientHost>) {
+        ui.set_service_preview(ServicePreview::Stable, None);
+        *self = Self::default();
+    }
+
     pub(super) fn sync(
         &mut self,
         engine: &Engine,
+        world: &mut WorldView,
         session: &mut NativeSession,
-        context: PreviewContext,
-        delta: f32,
+        pane: &CharacterPaneFrame,
+        frame: &mut PaneFrame<'_>,
     ) -> Result<()> {
-        let pane = session.world_ui.as_ref().and_then(|ui| {
-            let handle = ui.script.frame_handle("PetStableModel")?;
-            let pane = ui.script.character_panes().into_iter().find(|pane| {
-                pane.handle == handle
-                    && !pane.file
-                    && pane.display != 0
-                    && (pane.pending || pane.copy.is_some())
-            })?;
-            Some((pane, ui.source_screen().aspect))
-        });
-        let Some((pane, aspect)) = pane else {
-            if let Some(ui) = &mut session.world_ui {
-                ui.set_service_preview(ServicePreview::Stable, None);
-            }
-            *self = Self::default();
-            return Ok(());
-        };
-        if self
-            .current
+        if self.handle != Some(pane.handle) {
+            self.clear(session.world_ui.as_mut().expect("stable pane VM"));
+            self.handle = Some(pane.handle);
+        }
+        let aspect = session
+            .world_ui
             .as_ref()
-            .is_none_or(|b| b.display != pane.display || b.aspect != aspect)
+            .expect("stable pane VM")
+            .source_screen()
+            .aspect;
+        if pane.display != 0
+            && self.unavailable != Some(pane.display)
+            && (pane.pending
+                || self
+                    .current
+                    .as_ref()
+                    .is_some_and(|v| v.build == Some(pane.builds)))
+            && self
+                .current
+                .as_ref()
+                .is_none_or(|b| b.display != pane.display || b.aspect != aspect)
         {
-            if self.unavailable == Some(pane.display) {
-                return Ok(());
-            }
-            match View::load(engine, session, pane.display, aspect) {
+            match View::load(engine, session, world.chain_mut(), pane.display, aspect) {
                 Ok(built) => {
                     self.unavailable = None;
                     self.current = Some(built);
@@ -65,34 +75,50 @@ impl StableModel {
                 Err(err) => {
                     log::warn!("PetStableModel display {}: {err:#}", pane.display);
                     self.unavailable = Some(pane.display);
-                    return Ok(());
                 }
             }
         }
-        let view = self.current.as_mut().expect("loaded stable display");
-        let rebuild = view.build != Some(pane.builds);
-        if rebuild
-            && !view
-                .preview
-                .set_model(engine, &view.model, None, Some(view.decoded.clone()))?
-        {
+        let Some(view) = self.current.as_mut() else {
             return Ok(());
-        }
-        view.preview.set_context(context);
-        view.preview.render(engine, pane.facing, delta)?;
-        let ui = session.world_ui.as_mut().expect("PetStableModel's VM");
-        ui.set_service_preview(ServicePreview::Stable, view.preview.retained_view());
-        if rebuild {
-            ui.script.character_copy_built(pane.handle, pane.builds);
+        };
+        let spawned =
+            pane.display == view.display && view.build != Some(pane.builds) && pane.builds != 0;
+        if spawned {
+            if !view
+                .preview
+                .set_pane_model(engine, &view.model, view.decoded.clone())?
+            {
+                return Ok(());
+            }
             view.build = Some(pane.builds);
+        }
+        if let Some(build) = view.build {
+            let target = frame.draw(
+                engine,
+                &mut view.preview,
+                pane,
+                build,
+                spawned,
+                world.client_animation_rng(),
+            )?;
+            session
+                .world_ui
+                .as_mut()
+                .expect("PetStableModel's VM")
+                .set_service_preview(ServicePreview::Stable, target);
         }
         Ok(())
     }
 }
 
 impl View {
-    fn load(engine: &Engine, session: &NativeSession, display: u32, aspect: f32) -> Result<Self> {
-        let chain = session.chain();
+    fn load(
+        engine: &Engine,
+        session: &NativeSession,
+        chain: &mut benilla_formats::Chain,
+        display: u32,
+        aspect: f32,
+    ) -> Result<Self> {
         let source = session
             .catalogs
             .creatures
@@ -101,11 +127,10 @@ impl View {
         let model_path =
             benilla_formats::m2_file_name(&source.model_path).context("not an M2 model")?;
         let bytes = chain.read(&model_path)?;
-        let decoded = Arc::new(menilla_assets::decode_model(
-            &chain,
+        let decoded = Arc::new(menilla_assets::decode_pane_display(
+            chain,
             &source.model_path,
             &source.textures,
-            false,
         )?);
         let bounds = decoded
             .source_info

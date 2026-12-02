@@ -189,6 +189,17 @@ decoding, short group loot tails, the active-player create flag, the GC fix for
 
 The native renderer uses Myth and its own headless Metal path.
 
+The native character, inspect, dressing-room, stable and tabard panes play
+FrameXML's requested animation on their own model copy. Addon-created character
+panes use the same path. Each request resolves against the model's playable
+animation table and AnimationData fallback, then uses its authored variations,
+replay count and blend time. At the end of that window the next UI update returns
+the current copy to Stand. Replacing or hiding a copy invalidates its outstanding
+completion. Lua `OnAnimFinished` belongs to the separate file-model path.
+Setting a file on the paper doll releases its character preview. The native
+file renderer currently draws unlit orthographic panes and reports unsupported
+custom lighting, fog or perspective.
+
 ## Unified native/Web consumer
 
 The game now resolves the canonical formats/Lua/UI family and Myth backend crates from this checkout. Browser runtime and the reusable per-file host are owned here; see [Web ownership](WEB.md). Native parser/UI semantics retain the fixed baseline, with separately documented browser/transport metadata extensions. This supersedes older statements that all engine-free source files remain byte-identical.

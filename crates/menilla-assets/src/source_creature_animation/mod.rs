@@ -21,6 +21,7 @@ pub use driver::run_ground_frame_with_sheath;
 pub use driver::{run_ground_frame, Frame, Request};
 pub use driver_helpers::oneshot_is_live;
 use driver_helpers::*;
+pub(crate) use model::publish_sequence_directory;
 pub use model::{
     find_resolved, pick_linked_variation, publish_animation_selection_metadata, ModelAnimations, ModelClip, Variation,
     PreparedAnimations, ResolvedAnim,

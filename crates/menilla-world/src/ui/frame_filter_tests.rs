@@ -1,5 +1,37 @@
 use super::*;
 
+#[test]
+#[ignore = "requires installed MYTH_WOW_DATA and stock PaperDollFrame"]
+fn a_file_replacing_the_stock_character_copy_releases_its_reserved_view() {
+    let data = std::env::var_os("MYTH_WOW_DATA").expect("set MYTH_WOW_DATA");
+    let chain = Arc::new(Chain::open(std::path::Path::new(&data)).unwrap());
+    let mut ui = ViewerUi::new(chain, 960., 640.).unwrap();
+    ui.script
+        .run(r#"
+            ShowUIPanel(CharacterFrame)
+            CharacterFrame_ShowSubFrame("PaperDollFrame")
+        "#)
+        .unwrap();
+    ui.script.resolve();
+    ui.rebuild();
+    assert!(ui.character_rect.is_some());
+
+    ui.script
+        .run(r#"CharacterModelFrame:SetModel("Interface\\Minimap\\MinimapArrow.mdx")"#)
+        .unwrap();
+    ui.rebuild();
+    let frame = ui.script.frame_handle("CharacterModelFrame").unwrap();
+    assert!(ui.script.extract().iter().any(|q| matches!(&q.content,
+        QuadContent::ModelPane { handle, model: Some(path), .. }
+            if *handle == frame && path == r"Interface\Minimap\MinimapArrow.mdx"
+    )));
+    assert!(
+        ui.character_rect.is_none(),
+        "a file must release the old paper-doll view"
+    );
+    assert!(!ui.draws.iter().any(|draw| draw.texture == CHARACTER_PREVIEW_TEXTURE));
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "requires installed stock FrameXML and fonts (MYTH_WOW_DATA), and a headless GPU"]

@@ -167,6 +167,8 @@ pub struct ActorPreview {
     decoded: Option<Arc<menilla_assets::DecodedModel>>,
     framing_dirty: bool,
     material_clock: crate::runtime::wow_material_animation::SceneClock,
+    #[cfg(feature = "ui")]
+    pane_player: Option<crate::runtime::actor_pose::offworld::pane::PanePlayer>,
     kind: PreviewKind,
     clock: SharedSceneClock,
     seconds: f64,
@@ -263,6 +265,8 @@ impl ActorPreview {
             decoded: None,
             framing_dirty: false,
             material_clock: crate::runtime::wow_material_animation::SceneClock::local(),
+            #[cfg(feature = "ui")]
+            pane_player: None,
             kind,
             clock: SharedSceneClock::default(),
             seconds: 0.,
@@ -305,6 +309,28 @@ impl ActorPreview {
         portrait: Option<crate::runtime::actor_pose::PreparedPortraitCamera>,
         decoded: Option<Arc<menilla_assets::DecodedModel>>,
     ) -> Result<bool> {
+        self.install_model(engine, model, portrait, decoded, false)
+    }
+
+    /// Install the live copy a stock PlayerModel, DressUpModel or TabardModel built.
+    #[cfg(feature = "ui")]
+    pub fn set_pane_model(
+        &mut self,
+        engine: &Engine,
+        model: &PublishedModel,
+        decoded: Arc<menilla_assets::DecodedModel>,
+    ) -> Result<bool> {
+        self.install_model(engine, model, None, Some(decoded), true)
+    }
+
+    fn install_model(
+        &mut self,
+        engine: &Engine,
+        model: &PublishedModel,
+        portrait: Option<crate::runtime::actor_pose::PreparedPortraitCamera>,
+        decoded: Option<Arc<menilla_assets::DecodedModel>>,
+        _play_pane_arms: bool,
+    ) -> Result<bool> {
         let Some(prefab) = engine.assets.prefabs.get(model.handle) else {
             return Ok(false);
         };
@@ -345,6 +371,8 @@ impl ActorPreview {
             self.scene.edit_node(root).set_scale(view.root_scale);
         }
         let clock = crate::runtime::wow_material_animation::SceneClock::local();
+        #[cfg(feature = "ui")]
+        let mut pane_player = None;
         let installed = if let Some(decoded) = decoded.as_ref() {
             let idle = decoded.metadata["clips"]["idle"]
                 .as_str()
@@ -354,14 +382,20 @@ impl ActorPreview {
                         .map(|clip| clip.name.as_str())
                 })
                 .unwrap_or("idle");
-            crate::runtime::actor_pose::offworld::install(
-                &mut self.scene,
-                root,
-                decoded,
-                idle,
-                &clock,
-            )
-            .and_then(|_| {
+            let install_idle = |scene: &mut Scene| {
+                crate::runtime::actor_pose::offworld::install(scene, root, decoded, idle, &clock)
+            };
+            #[cfg(feature = "ui")]
+            let pose = if _play_pane_arms {
+                crate::runtime::actor_pose::offworld::pane::install(
+                    &mut self.scene, root, decoded, idle, &clock,
+                ).map(|player| pane_player = player)
+            } else {
+                install_idle(&mut self.scene)
+            };
+            #[cfg(not(feature = "ui"))]
+            let pose = install_idle(&mut self.scene);
+            pose.and_then(|_| {
                 crate::runtime::wow_material_animation::install_with_lighting(
                     &mut self.scene,
                     &engine.assets,
@@ -413,6 +447,10 @@ impl ActorPreview {
             && decoded.is_some()
             && self.stock_body.is_none();
         self.decoded = decoded;
+        #[cfg(feature = "ui")]
+        {
+            self.pane_player = pane_player;
+        }
         self.material_clock = clock;
         self.camera = camera;
         self.camera_world = camera_world;
@@ -473,6 +511,17 @@ impl ActorPreview {
         sample["settled"] = serde_json::json!(self.settled());
         sample
     }
+    /// Apply this copy's engine arm before rendering. Its end answers that serial once.
+    #[cfg(feature = "ui")]
+    pub fn step_pane_arm(
+        &mut self,
+        arm: benilla_ui::widget::PaneArm,
+        now: f64,
+        rng: &mut menilla_assets::source_creature_animation::AnimRng,
+    ) -> Option<u64> {
+        self.pane_player.as_mut()?.step(arm, now, self.material_clock.now(), rng)
+    }
+
     pub fn render(&mut self, engine: &Engine, facing: f32, dt: f32) -> Result<()> {
         if let Some(prepared) = self.prepare_render(engine, facing, dt) {
             prepared.render()?;
@@ -521,9 +570,19 @@ impl ActorPreview {
         } else {
             dt.clamp(0., 0.1)
         };
-        self.seconds += dt as f64;
-        self.clock.set(self.seconds);
+        self.seconds += f64::from(dt);
         self.material_clock.advance(dt);
+        #[cfg(feature = "ui")]
+        if let Some(player) = self.pane_player.as_mut() {
+            if let Some(age) = player.age() {
+                // The pose, equipment material reader and global tracks share this pane clock.
+                self.seconds = age;
+                self.material_clock.set_local_time(age);
+            } else {
+                player.idle_at(self.material_clock.now());
+            }
+        }
+        self.clock.set(self.seconds);
         if self.kind == PreviewKind::CharacterPane {
             self.scene
                 .edit_node(root)

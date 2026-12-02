@@ -270,6 +270,20 @@ fn installed_native_stock_backpack_ctrl_click_fits_robe_and_resets_to_worn_shirt
         "the stock rotate button turns the visible copy"
     );
 
+    // The dressed copy plays its own arm independently of the live equipped actor.
+    stock(&mut client, "DressUpModel:SetRotation(0); DressUpModel:SetSequenceTime(1, 60000)");
+    let expiring = client.session.world_ui.as_ref().unwrap().script
+        .character_pane(handle).unwrap().copy.unwrap();
+    assert_eq!(expiring.arm.anim_id, 1);
+    for _ in 0..2 {
+        step_with_clocks(&mut client, &mut engine, &mut elapsed, Duration::ZERO, 0.);
+    }
+    let standing = client.session.world_ui.as_ref().unwrap().script
+        .character_pane(handle).unwrap().copy.unwrap();
+    assert_eq!(standing.build, expiring.build);
+    assert_eq!(standing.arm.anim_id, 0);
+    assert!(standing.arm.serial > expiring.arm.serial && standing.arm.blend);
+
     stock(&mut client, "HideUIPanel(DressUpFrame)");
     step(&mut client, &mut engine, &mut elapsed);
     let ui = client.session.world_ui.as_ref().unwrap();

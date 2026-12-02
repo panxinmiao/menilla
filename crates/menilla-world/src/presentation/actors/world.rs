@@ -1107,6 +1107,10 @@ impl WorldView {
     pub fn seed_client_animation_rng(&mut self, seed: u32) {
         self.client_actors.rng.seed(seed);
     }
+    /// A pane copy rolls its animations from the same sequence as the actors it mirrors.
+    pub fn client_animation_rng(&mut self) -> &mut AnimRng {
+        &mut self.client_actors.rng
+    }
     /// Explicit camera projection from the source camera owner, without free-fly integration.
     pub fn set_client_camera(
         &mut self,

@@ -45,6 +45,10 @@ impl SceneClock {
     pub fn advance(&self, dt: f32) {
         *self.0.lock().expect("material clock poisoned") += f64::from(dt);
     }
+    #[cfg(feature = "ui")]
+    pub(crate) fn set_local_time(&self, seconds: f64) {
+        *self.0.lock().expect("material clock poisoned") = seconds;
+    }
     pub fn now(&self) -> f64 {
         self.2.as_ref().map_or_else(
             || *self.0.lock().expect("material clock poisoned"),
