@@ -21,6 +21,15 @@ pub(crate) use prepare::{PreparedStaticCollision, PreparedStaticOverlay, StaticC
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "collision_cache_tests.rs"]
 mod tests;
+
+/// Benilla's drive_go_collision gates door and button hulls on READY; the
+/// server can omit both a door's zero type and its open (ACTIVE) state.
+pub(super) fn gameobject_solid(input: super::ActorInput<'_>) -> bool {
+    input.kind == benilla_protocol::EntityKind::GameObject
+        && (!matches!(input.fields.gameobject_type_id(), 0 | 1)
+            || input.fields.gameobject_state() == Some(1))
+}
+
 impl WorldView {
     pub fn client_collision_revision(&self) -> u64 {
         self.collision_revision
@@ -435,7 +444,7 @@ impl WorldView {
     ) -> Vec<(GoCollisionKey<'a>, &'a str, Option<GoCollisionPose>)> {
         let mut sources = Vec::new();
         for (&guid, actor) in &self.client_actors.actors {
-            if actor.kind != benilla_protocol::EntityKind::GameObject {
+            if !actor.gameobject_solid {
                 continue;
             }
             let (Some(root), Some(model)) = (actor.root, actor.model_key.as_ref()) else {

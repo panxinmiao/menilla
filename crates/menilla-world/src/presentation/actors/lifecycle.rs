@@ -222,6 +222,7 @@ impl ActorState {
             status: ActorStatus::NoDisplay,
             scale: ScaleEase::new(source::scale(input)),
             transport_rotation: None,
+            gameobject_solid: false,
             gameobject_animation: None,
             driver: None,
             sheath: None,

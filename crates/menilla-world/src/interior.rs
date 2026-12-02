@@ -374,6 +374,14 @@ struct ModelBindingResources {
     retained: RwLock<Option<RetainedWmoCache>>,
     carrier_prop: Option<CarrierPropLight>,
 }
+/// GameObjects sample indoor light by containment; other wire bodies use a down-ray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoomBodyKind {
+    Unit,
+    GameObject,
+    /// The timetable owns the deck's visibility while it travels between maps.
+    AnchoredTransport,
+}
 struct ModelBinding {
     root: NodeHandle,
     resources: Box<ModelBindingResources>,
@@ -402,7 +410,7 @@ struct ModelBinding {
     // Install a new source group after the current point-light pass. Rebinding before
     // publication can supersede this assignment or leave the explicit groups in place.
     prop_groups_pending: bool,
-    entity: bool,
+    entity: Option<RoomBodyKind>,
     source_pose: bool,
     body_alpha: Option<f32>,
     body_tint: Option<[u8; 3]>,
@@ -1307,7 +1315,7 @@ impl WorldRooms {
             prop_illumination: None,
             release_prop_probe: false,
             prop_groups_pending: false,
-            entity: false,
+            entity: None,
             source_pose: false,
             body_alpha: None,
             body_tint: None,
@@ -1426,8 +1434,11 @@ impl WorldRooms {
     }
     /// The caller identifies a real WorldUnit; animation or a filename never infers this role.
     pub fn set_entity(&mut self, root: NodeHandle) {
+        self.set_body_kind(root, RoomBodyKind::Unit);
+    }
+    pub(crate) fn set_body_kind(&mut self, root: NodeHandle, kind: RoomBodyKind) {
         if let Some(binding) = self.binding_mut(root) {
-            binding.entity = true;
+            binding.entity = Some(kind);
             binding.writer_memo.invalidate();
         }
         self.refresh_retained_wmo_index(root);
@@ -1849,7 +1860,7 @@ impl WorldRooms {
             let Some(binding) = self.bindings.get(index).filter(|binding| binding.root == root) else {
                 continue;
             };
-            if binding.entity
+            if binding.entity.is_some()
                 || binding.prop.is_some()
                 || binding.resources.model.has_rig
                 || !binding.resources.model.clips.is_empty()
@@ -2096,7 +2107,7 @@ impl WorldRooms {
             let mut phase = profiling.then(Instant::now);
             if counting {
                 profile.bindings += 1;
-                profile.entities += u64::from(binding.entity);
+                profile.entities += u64::from(binding.entity.is_some());
             }
             #[cfg(feature = "scene-profile")]
             let mut classification_phase = if classification
@@ -2195,7 +2206,7 @@ impl WorldRooms {
                 profile.classification_no_authored_bounds +=
                     u64::from(!binding.has_authored_bounds);
                 profile.classification_pure_static_rows += u64::from(
-                    !binding.entity
+                    binding.entity.is_none()
                         && !binding.source_pose
                         && !binding.has_authored_bounds
                         && !binding.has_effect_geometry
@@ -2213,7 +2224,7 @@ impl WorldRooms {
             }
             #[cfg(feature = "scene-profile")]
             profile.classification_checkpoint(&mut classification_phase, 2);
-            if binding.entity {
+            if let Some(kind) = binding.entity {
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_entities += 1;
@@ -2224,8 +2235,9 @@ impl WorldRooms {
                     binding.body.as_ref(),
                     self.generation,
                 )?;
+                let visibility_bound = (kind != RoomBodyKind::AnchoredTransport).then_some(&bound);
                 entity_visible = body_visibility
-                    .body(claim.room(), &absolute, Some(&bound))
+                    .body(claim.room(), &absolute, visibility_bound)
                     .unwrap_or(true);
                 binding.body = Some(claim);
                 let first = binding.parts.first().map_or(FirstPart::None, |p| {
@@ -2240,7 +2252,7 @@ impl WorldRooms {
                         environment,
                         &EntityLightFrame {
                             world_from_local: absolute,
-                            containment: false,
+                            containment: kind != RoomBodyKind::Unit,
                             body_center: Some(center),
                             first_part: first,
                             has_lit_emitters: binding.has_lit_emitters,
@@ -2348,7 +2360,7 @@ impl WorldRooms {
             if binding.adt_shade.is_some() {
                 applied = Some(AppliedLaw::Exterior);
                 placed_shade = Some(0);
-            } else if !binding.entity && applied.is_none() && binding.has_authored_bounds {
+            } else if binding.entity.is_none() && applied.is_none() && binding.has_authored_bounds {
                 #[cfg(feature = "scene-profile")]
                 if classification_phase.is_some() {
                     profile.classification_ground += 1;
@@ -2375,7 +2387,7 @@ impl WorldRooms {
                 shade: applied.map(|a| match a {
                     AppliedLaw::Exterior => binding.adt_shade.unwrap_or(ShadeSelector::Lit).value(),
                     AppliedLaw::Matte => ShadeSelector::Matte.value(),
-                    AppliedLaw::Bake(_) if binding.entity => ShadeSelector::Rig.value(),
+                    AppliedLaw::Bake(_) if binding.entity.is_some() => ShadeSelector::Rig.value(),
                     AppliedLaw::Bake(_) => ShadeSelector::Lit.value(),
                 }),
                 shade_byte: placed_shade.unwrap_or_else(|| binding.ground.byte()),
@@ -2383,8 +2395,8 @@ impl WorldRooms {
                 body_tint: binding.body_tint,
                 despawn: binding.despawn_alpha.is_some(),
                 despawn_constant: None,
-                placed: !binding.entity,
-                steady_interior_prop: !binding.entity
+                placed: binding.entity.is_none(),
+                steady_interior_prop: binding.entity.is_none()
                     && (binding.prop.is_some() || binding.resources.carrier_prop.is_some())
                     && slot.is_some(),
             };
@@ -2444,7 +2456,7 @@ impl WorldRooms {
                         .piece(
                             binding.placement.zip(binding.groups.as_deref()),
                             PieceLane::Model,
-                            !binding.entity,
+                            binding.entity.is_none(),
                             &absolute,
                             Some(&bound),
                         )
@@ -2460,7 +2472,7 @@ impl WorldRooms {
                     let verdict = visibility.piece(
                         binding.placement.zip(groups),
                         PieceLane::Model,
-                        !binding.entity,
+                        binding.entity.is_none(),
                         &absolute,
                         part.bound.as_ref(),
                     );
@@ -2541,7 +2553,7 @@ impl WorldRooms {
             }
             if let Some(admission) = &binding.admission {
                 // The source LOD owner can change this separate atomic after us.
-                admission.set_pose_admitted(any || binding.entity);
+                admission.set_pose_admitted(any || binding.entity.is_some());
                 if !reuse_writer && binding.early_assets.is_none() {
                     admission.set_many(
                         binding
@@ -2553,7 +2565,9 @@ impl WorldRooms {
                 }
             }
             if let Some(mixer) = scene.animation_mixers.get_mut(binding.root) {
-                mixer.set_pose_evaluation_enabled(!binding.source_pose && (any || binding.entity));
+                mixer.set_pose_evaluation_enabled(
+                    !binding.source_pose && (any || binding.entity.is_some()),
+                );
             }
             drop(gates);
             if let Some(t) = phase {
@@ -2674,7 +2688,7 @@ fn refresh_retained_wmo_index(
     index: usize,
     binding: &ModelBinding,
 ) {
-    let possible = !binding.entity
+    let possible = binding.entity.is_none()
         && binding.prop.is_none()
         && !binding.resources.model.has_rig
         && binding.resources.model.clips.is_empty()
@@ -4271,7 +4285,7 @@ impl WorldRooms {
         }).map(myth::scene::camera::Frustum::from_matrix);
         for binding in &self.bindings {
             add(&mut counts, "loaded_bindings", 1);
-            if binding.entity { add(&mut counts, "excluded_entity_bindings", 1); continue; }
+            if binding.entity.is_some() { add(&mut counts, "excluded_entity_bindings", 1); continue; }
             let Some((placement, doodad_index)) = binding.prop else {
                 add(&mut counts, if binding.placement.is_some() { "excluded_wmo_group_bindings" }
                     else { "excluded_adt_or_other_placement_bindings" }, 1);

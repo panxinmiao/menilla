@@ -135,6 +135,7 @@ pub(crate) struct ActorState {
     scale: ScaleEase,
     /// Current timetable rotation in the render basis for this GO allocation.
     transport_rotation: Option<Quat>,
+    gameobject_solid: bool,
     gameobject_animation: Option<Box<gameobject_animation::GameObjectAnimation>>,
     driver: Option<crate::runtime::source_creature_animation::SourceCreatureAnimation>,
     worn_visibility: [Option<bool>; 2],

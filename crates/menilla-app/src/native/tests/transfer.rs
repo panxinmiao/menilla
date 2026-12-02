@@ -902,6 +902,10 @@ mod world_tooltip;
 mod raid_roster;
 #[path = "gameobject_animation.rs"]
 mod gameobject_animation;
+#[path = "deadmines_door.rs"]
+mod deadmines_door;
+#[path = "door_model_visibility.rs"]
+mod door_model_visibility;
 #[path = "missile_log.rs"]
 mod missile_log;
 #[path = "ground_reticle.rs"]

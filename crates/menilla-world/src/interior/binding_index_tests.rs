@@ -64,14 +64,14 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     assert_eq!(middle.placement, Some(PlacementId(7)));
     assert_eq!(middle.groups.as_deref(), Some([2, 5].as_slice()));
     assert_eq!(
-        (middle.entity, middle.body_alpha, middle.body_tint),
+        (middle.entity.is_some(), middle.body_alpha, middle.body_tint),
         (true, Some(0.4), Some([1, 2, 3]))
     );
     assert!(!rooms
         .actor_pose_admission(roots[1])
         .unwrap()
         .pose_admitted());
-    assert!(!rooms.binding(roots[2]).unwrap().entity);
+    assert!(rooms.binding(roots[2]).unwrap().entity.is_none());
     // Removing an earlier root compacts the Vec. Subsequent targeted writes
     // must still reach the middle/tail rather than their former numeric slot.
     let stale_parts: BTreeSet<_> = rooms.binding(roots[0]).unwrap()
@@ -109,7 +109,7 @@ fn root_registration_redress_compaction_and_generation_reuse_keep_distinct_room_
     rooms.set_entity(roots[0]);
     rooms.set_actor_body_visual(roots[0], Some(0.2), Some([9; 3]));
     assert!(rooms.binding(roots[0]).is_none());
-    assert!(!rooms.binding(replacement).unwrap().entity);
+    assert!(rooms.binding(replacement).unwrap().entity.is_none());
     assert_eq!(rooms.binding(replacement).unwrap().body_alpha, None);
     // Retired handles from the removed generation cannot clear/write the
     // fresh binding, even when its allocator slot is reused.

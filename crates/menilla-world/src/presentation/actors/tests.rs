@@ -1,4 +1,30 @@
 use super::*;
+
+#[test]
+fn only_doors_and_buttons_lose_their_hull_when_the_server_opens_them() {
+    use benilla_protocol::field::FIELD_GAMEOBJECT_STATE;
+
+    let solid = |words: &[(u16, u32)]| {
+        let fields = ObjectFields::from_pairs(words);
+        collision::gameobject_solid(ActorInput {
+            guid: 1,
+            kind: EntityKind::GameObject,
+            fields: &fields,
+            position_wow: [0.; 3],
+            orientation: 0.,
+        })
+    };
+    // VMaNGOS can omit both zero words on a door seen already open.
+    assert!(!solid(&[]));
+    assert!(solid(&[(FIELD_GAMEOBJECT_STATE, 1)]));
+    assert!(!solid(&[(FIELD_GAMEOBJECT_STATE, 2)]));
+    let type_id = 21; // GAMEOBJECT_TYPE_ID
+    assert!(solid(&[(type_id, 1), (FIELD_GAMEOBJECT_STATE, 1)]));
+    assert!(!solid(&[(type_id, 1), (FIELD_GAMEOBJECT_STATE, 0)]));
+    assert!(solid(&[(type_id, 3), (FIELD_GAMEOBJECT_STATE, 0)])); // chest
+    assert!(solid(&[(type_id, 15)])); // moving transport
+}
+
 #[test]
 fn scale_retarget_starts_from_the_shown_scale_and_lands_at_two_seconds() {
     let mut scale = ScaleEase::new(1.);

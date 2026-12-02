@@ -1,4 +1,5 @@
 use super::*;
+use crate::interior::RoomBodyKind;
 use crate::runtime::{
     actor_pose::{ActorPoseSource, CameraFrame},
     source_creature_animation::SourceCreatureAnimation,
@@ -81,6 +82,7 @@ impl WorldView {
                 status: ActorStatus::NoDisplay,
                 scale: ScaleEase::new(source::scale(input)),
                 transport_rotation: None,
+                gameobject_solid: false,
                 gameobject_animation: None,
                 driver: None,
                 worn_visibility: [None; 2],
@@ -210,6 +212,13 @@ impl WorldView {
             desired => Ok(desired),
         });
         let previous_root = actor.root;
+        let solid = collision::gameobject_solid(input);
+        if actor.gameobject_solid != solid {
+            actor.gameobject_solid = solid;
+            if previous_root.is_some() {
+                self.note_go_collision_change(input.guid, "state");
+            }
+        }
         let result = desired.and_then(|desired| {
             match desired {
                 source::Desired::Empty => {
@@ -592,13 +601,22 @@ impl WorldView {
                 &engine.assets,
                 root,
                 &key,
-                if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
-                    ModelAnimationKind::Unit
+                if input.kind == EntityKind::GameObject {
+                    ModelAnimationKind::GameObject
                 } else {
-                    ModelAnimationKind::PlacedDoodad
+                    ModelAnimationKind::Unit
                 },
                 instance_parts,
             )?;
+            // publish_world_units registers every wire body, including doors and corpses.
+            let room_kind = match input.kind {
+                EntityKind::GameObject if actor.transport_rotation.is_some() => {
+                    RoomBodyKind::AnchoredTransport
+                }
+                EntityKind::GameObject => RoomBodyKind::GameObject,
+                _ => RoomBodyKind::Unit,
+            };
+            self.rooms.set_body_kind(root, room_kind);
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             {
                 self.diagnostic_update_phase_times[10] += runtime_started.elapsed();
@@ -618,7 +636,6 @@ impl WorldView {
                 self.diagnostic_update_phase_times[11] += equipment_started.elapsed();
             }
             if matches!(input.kind, EntityKind::Unit | EntityKind::Player) {
-                self.rooms.set_entity(root);
                 if let Some(rig) = decoded
                     .source_rig
                     .as_ref()
@@ -832,11 +849,14 @@ impl WorldView {
         }
         let rotation = menilla_assets::coords::wow_rotation(rotation_wow);
         self.write_client_pose(engine, guid, position_wow, rotation, true)?;
-        self.client_actors
+        let actor = self
+            .client_actors
             .actors
             .get_mut(&guid)
-            .expect("current transport game object")
-            .transport_rotation = Some(rotation);
+            .expect("current transport game object");
+        if let (None, Some(root)) = (actor.transport_rotation.replace(rotation), actor.root) {
+            self.rooms.set_body_kind(root, RoomBodyKind::AnchoredTransport);
+        }
         Ok(true)
     }
 
