@@ -5,7 +5,7 @@ use std::sync::{Arc, Weak};
 use menilla_assets::{
     source_creature_animation::AnimRng,
     source_gameobject::{remap_missing, resolve_rest, rest_animation, RestingAnimation},
-    PreparedRig,
+    PreparedRig, PublishedModel,
 };
 use myth::animation::{AnimationMixer, LoopMode};
 use parking_lot::Mutex;
@@ -31,21 +31,22 @@ impl Sequences {
             .get(usize::from(id))
             .is_some_and(|&slot| slot != u16::MAX)
     }
+}
 
-    pub(super) fn seat(&self, state: u32, mixer: &mut AnimationMixer, rig: &PreparedRig) {
-        let Some(rest) = self.rests.get(state as usize).copied().flatten() else {
-            return;
-        };
-        if let Some(action) = rest
-            .slot
-            .and_then(|slot| rig.names.get(&slot))
-            .and_then(|name| mixer.action(name))
-        {
-            action
-                .play()
-                .set_loop_mode(LoopMode::Once)
-                .set_time(0.)
-                .set_time_scale(if rest.frozen { 0. } else { 1. });
+/// Benilla's arm_sequence_clock starts every GameObject on the model's idle.
+/// An object without a state handler keeps this clip for its whole lifetime.
+pub(super) fn seed_idle(model: &PublishedModel, mixer: &mut AnimationMixer) {
+    if let Some(clip) = model
+        .clips
+        .iter()
+        .find(|clip| Some(clip.sequence) == model.idle_sequence)
+    {
+        if let Some(action) = mixer.action(&clip.name) {
+            action.play().set_loop_mode(if clip.looping {
+                LoopMode::Loop
+            } else {
+                LoopMode::Once
+            });
         }
     }
 }

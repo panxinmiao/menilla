@@ -720,29 +720,26 @@ impl WorldView {
                     }
                 }
             } else if input.kind == EntityKind::GameObject {
-                use super::gameobject_animation::{GameObjectAnimation, Sequences, handles};
+                use super::gameobject_animation::{GameObjectAnimation, Sequences, handles, seed_idle};
                 use std::sync::Arc;
 
-                let path = &self.models[&key].model.path;
-                let state = input.fields.gameobject_state().unwrap_or(0);
-                let sequences = if let Some(ancillary) = &prepared.ancillary {
-                    ancillary.go_animations.clone()
-                } else if let Some(file) = benilla_formats::m2_file_name(path) {
-                    Some(Arc::new(Sequences::read(&self.chain.read(&file)?)?))
-                } else {
-                    None
-                };
-                if let (Some(sequences), Some(rig), Some(mixer)) = (
-                    sequences,
-                    decoded.source_rig.as_ref(),
-                    scene.animation_mixers.get_mut(root),
-                ) {
+                let model = &self.models[&key].model;
+                if let Some(mixer) = scene.animation_mixers.get_mut(root) {
+                    seed_idle(model, mixer);
                     if handles(input.fields.gameobject_type_id()) {
-                        go_animation = Some(Box::new(GameObjectAnimation::new(
-                            sequences, state, mixer, rig, &mut self.client_actors.rng,
-                        )));
-                    } else {
-                        sequences.seat(state, mixer, rig);
+                        let sequences = if let Some(ancillary) = &prepared.ancillary {
+                            ancillary.go_animations.clone()
+                        } else if let Some(file) = benilla_formats::m2_file_name(&model.path) {
+                            Some(Arc::new(Sequences::read(&self.chain.read(&file)?)?))
+                        } else {
+                            None
+                        };
+                        if let (Some(sequences), Some(rig)) = (sequences, decoded.source_rig.as_ref()) {
+                            let state = input.fields.gameobject_state().unwrap_or(0);
+                            go_animation = Some(Box::new(GameObjectAnimation::new(
+                                sequences, state, mixer, rig, &mut self.client_actors.rng,
+                            )));
+                        }
                     }
                 }
             }

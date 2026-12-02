@@ -1,49 +1,14 @@
 use super::*;
+use super::gameobject_animation::world_object;
 use benilla_protocol::{
     events::decode,
-    messages::{self, opcode, ObjectType},
-    EntityKind, ObjectFields,
+    messages::{self, opcode},
 };
 
 // ClassicDB z2815: two real objects in map 229, their spawn positions and display rows.
 const EGG: u64 = 0xF110_0000_0000_0000 | (175124 << 24) | 2290098;
 const EGG_POS: [f32; 3] = [83.9541, -315.109, 91.4341];
 const CHEST: u64 = 0xF110_0000_0000_0000 | (175382 << 24) | 2290287;
-
-fn object(guid: u64, pos: [f32; 3], facing: f32, display: u32, kind: u32) -> SessionEvent {
-    let (sin, cos) = (facing * 0.5).sin_cos();
-    SessionEvent::ObjectCreate {
-        guid,
-        kind: EntityKind::GameObject,
-        display_id: Some(display),
-        position: pos,
-        orientation: facing,
-        scale: 1.,
-        speeds: None,
-        mover: None,
-        transport_progress: None,
-        transport: None,
-        spline: None,
-        fields: ObjectFields::from_pairs(&[
-            (0, guid as u32),
-            (1, (guid >> 32) as u32),
-            (2, 0x21),
-            (3, ((guid >> 24) & 0xFFFFFF) as u32),
-            (4, 1f32.to_bits()),
-            (8, display),
-            (12, sin.to_bits()),
-            (13, cos.to_bits()),
-            (14, 1),
-            (15, pos[0].to_bits()),
-            (16, pos[1].to_bits()),
-            (17, pos[2].to_bits()),
-            (18, facing.to_bits()),
-            (21, kind),
-            (24, 100),
-        ])
-        .into_created(ObjectType::GameObject),
-    }
-}
 
 fn send_guid(wire: &Harness, op: u16, guid: u64) {
     let packet = messages::parse_server(op, &guid.to_le_bytes()).unwrap();
@@ -68,8 +33,8 @@ fn installed_rookery_egg_plays_its_hatch_through_the_destroy_packet() {
         orientation: 0.,
         label: "Upper Blackrock Spire rookery",
     });
-    let egg = object(EGG, EGG_POS, -0.541051, 3891, 6);
-    let chest = object(CHEST, [67.1283, -297.421, 91.4255], -0.0349063, 1387, 3);
+    let egg = world_object(EGG, EGG_POS, -0.541051, 3891, 6);
+    let chest = world_object(CHEST, [67.1283, -297.421, 91.4255], -0.0349063, 1387, 3);
     wire.events.send(egg.clone()).unwrap();
     wire.events.send(chest).unwrap();
     wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();

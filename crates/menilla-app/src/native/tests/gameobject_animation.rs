@@ -1,8 +1,143 @@
 //! Confirmed GAMEOBJECT_STATE transitions through the real native actor mixer.
 use super::*;
-use benilla_protocol::{ObjectFields, field::FIELD_GAMEOBJECT_STATE};
+use benilla_protocol::{
+    field::FIELD_GAMEOBJECT_STATE, messages::ObjectType, EntityKind, ObjectFields,
+};
+
+pub(super) fn world_object(
+    guid: u64,
+    pos: [f32; 3],
+    facing: f32,
+    display: u32,
+    kind: u32,
+) -> SessionEvent {
+    let (sin, cos) = (facing * 0.5).sin_cos();
+    SessionEvent::ObjectCreate {
+        guid,
+        kind: EntityKind::GameObject,
+        display_id: Some(display),
+        position: pos,
+        orientation: facing,
+        scale: 1.,
+        speeds: None,
+        mover: None,
+        transport_progress: None,
+        transport: None,
+        spline: None,
+        fields: ObjectFields::from_pairs(&[
+            (0, guid as u32),
+            (1, (guid >> 32) as u32),
+            (2, 0x21),
+            (3, ((guid >> 24) & 0xFFFFFF) as u32),
+            (4, 1f32.to_bits()),
+            (8, display),
+            (12, sin.to_bits()),
+            (13, cos.to_bits()),
+            (14, 1),
+            (15, pos[0].to_bits()),
+            (16, pos[1].to_bits()),
+            (17, pos[2].to_bits()),
+            (18, facing.to_bits()),
+            (21, kind),
+            (24, 100),
+        ])
+        .into_created(ObjectType::GameObject),
+    }
+}
 
 pub(super) const CHEST: u64 = 0xF110_0000_0000_0071;
+
+#[test]
+#[ignore = "requires installed Deadmines and TreasureChest01 M2; Metal, MemoryNet"]
+fn installed_smites_chest_keeps_its_model_idle_without_a_state_handler() {
+    // ClassicDB z2815, map 36. This chest-shaped prop is GENERIC (type 5).
+    let guid = 0xF110_0000_0000_0000 | (144111 << 24) | 3600020;
+    let pos = [2.69086, -781.633, 9.76985];
+    let (mut client, mut engine, mut elapsed, wire, _) = transfer_fixture(Destination {
+        map: 36,
+        position: [pos[0] + 4., pos[1], pos[2]],
+        orientation: 2.33874,
+        label: "Mr. Smite's Chest",
+    });
+    wire.events
+        .send(world_object(guid, pos, 2.33874, 259, 5))
+        .unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "Mr. Smite's Chest",
+        |c| c.world.as_ref().unwrap().client_actor_root(guid).is_some(),
+    );
+    // The M2 maps id 0 to Closed (147, slot 3), a looping 133 ms clip.
+    // File slot 0 is Open, and the ACTIVE state's rest is Opened (149).
+    let idle_clock = |c: &Client, engine: &Engine| {
+        let root = c.world.as_ref().unwrap().client_actor_root(guid).unwrap();
+        let mixer = engine
+            .scene_manager
+            .active_scene()
+            .unwrap()
+            .animation_mixers
+            .get(root)
+            .unwrap();
+        let idle = mixer.get_action("anim_147_seq_3").unwrap();
+        assert!(idle.enabled && idle.weight > 0.);
+        (idle.playback_instance(), idle.completed_cycles())
+    };
+    let active_state = || SessionEvent::ObjectValues {
+        guid,
+        fields: ObjectFields::from_pairs(&[(FIELD_GAMEOBJECT_STATE, 0)]),
+    };
+    let instance = idle_clock(&client, &engine).0;
+    wire.events.send(active_state()).unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    for _ in 0..12 {
+        step(&mut client, &mut engine, &mut elapsed);
+    }
+    let (current, cycles) = idle_clock(&client, &engine);
+    assert_eq!(current, instance);
+    assert!(
+        cycles >= 2,
+        "the decorative chest's idle ended after {cycles} cycles"
+    );
+
+    // Stream the same model back with ACTIVE already set when it becomes visible.
+    wire.events
+        .send(SessionEvent::ObjectDestroyed(guid))
+        .unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "prop removed",
+        |c| c.world.as_ref().unwrap().client_actor_root(guid).is_none(),
+    );
+    wire.events
+        .send(world_object(guid, pos, 2.33874, 259, 5))
+        .unwrap();
+    wire.events.send(active_state()).unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "active prop streamed in",
+        |c| c.world.as_ref().unwrap().client_actor_root(guid).is_some(),
+    );
+    assert_eq!(
+        client
+            .session
+            .objects()
+            .object(guid)
+            .unwrap()
+            .fields
+            .gameobject_state(),
+        Some(0)
+    );
+    idle_clock(&client, &engine);
+}
 
 pub(super) fn chest_fixture(display: u32, size: (u32, u32)) -> (Client, Engine, Duration, Harness) {
     let start = Destination {

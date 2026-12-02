@@ -126,6 +126,15 @@
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
   },
+  "loader_idle": {
+    "source": [
+      "crates/benilla-app/src/entities/attach/mod.rs::arm_sequence_clock",
+      "crates/benilla-assets/src/model/anims.rs::ModelAnimations::idle_clip",
+      "crates/benilla-app/src/go_anim.rs::go_animates"
+    ],
+    "behavior": "At model attachment, the GameObject starts on the model's resolved idle or first playable file clip, using its authored loop bit. Only a type with a state handler replaces this seed with its state arm.",
+    "fixture": "installed_smites_chest_keeps_its_model_idle_without_a_state_handler, Deadmines entry 144111, type 5, display 259. TreasureChest01 maps Stand to its 133 ms Closed loop (slot 3). The clock continues through a state change, and the same idle is armed when the object streams in ACTIVE."
+  },
   "native_despawn_animation": {
     "source": [
       "crates/benilla-app/src/go_anim.rs",
