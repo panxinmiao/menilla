@@ -84,6 +84,7 @@ fn installed_profile_addon_media_reaches_texture_font_and_mixer() {
                     r#"
                 assert(IsAddOnLoaded("MediaProbe"))
                 assert(MenillaMediaFont:GetStringWidth() > 0)
+                PlaySoundFile("Sound\\Interface\\MissingMediaProbe.wav")
                 PlaySoundFile("Interface\\AddOns\\MediaProbe\\Media\\Missing.wav")
                 PlaySoundFile("Interface\\AddOns\\MediaProbe\\Media\\Pulse.wav")
                 PlayMusic("INTERFACE\\Addons\\MEDIAprobe\\MEDIA\\PULSE.WAV")
@@ -137,6 +138,57 @@ fn installed_profile_addon_media_reaches_texture_font_and_mixer() {
         pcm.iter().flatten().any(|sample| sample.abs() > 0.01),
         "the decoded add-on audio contributes PCM"
     );
+}
+
+#[test]
+#[ignore = "requires installed read-only MPQs and WOW_NOSOUND=1; isolated UI sound PCM"]
+fn installed_sound_kit_and_file_honor_loose_replacements() {
+    use benilla_ui::script::SoundRequest;
+    assert_eq!(std::env::var("WOW_NOSOUND").as_deref(), Ok("1"));
+    let data = PathBuf::from(std::env::var_os("MYTH_WOW_DATA").expect("installed resources"));
+    let profile = Profile::new();
+    let overlay = profile.0.join("Data");
+    let archives_only = profile.0.join("unmodified/Data");
+    std::fs::create_dir_all(&archives_only).unwrap();
+    let mut chain = benilla_formats::Chain::open(&data).unwrap();
+    let catalog = benilla_formats::load_sound_kit_catalog(&mut chain).unwrap();
+    let coin = catalog.interface_sound("LOOTWINDOWCOINSOUND").unwrap();
+    let mut muted = wav();
+    muted[44..].fill(0);
+    // A player can replace an individual effect with a silent WAV under Data.
+    for (file, _) in &coin.files {
+        let path = overlay.join(file.replace('\\', "/").to_ascii_lowercase());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, &muted).unwrap();
+    }
+    for (install, expect_sound) in [(&archives_only, true), (&overlay, false)] {
+        let mut audio = crate::sound::ViewerAudio::from_chain_at(
+            benilla_formats::Chain::open(&data).unwrap(),
+            install,
+        )
+        .unwrap();
+        for request in [
+            SoundRequest::KitName(coin.name.clone()),
+            SoundRequest::File(coin.files[0].0.clone()),
+        ] {
+            assert!(audio.play_request(request).unwrap().is_some());
+            let pcm = audio
+                .capture_model_pcm(audio.status().sample_rate as usize)
+                .unwrap();
+            let peak = pcm
+                .iter()
+                .flatten()
+                .copied()
+                .map(f32::abs)
+                .fold(0., f32::max);
+            assert_eq!(
+                peak > 0.01,
+                expect_sound,
+                "coin PCM peak {peak} in {install:?}"
+            );
+            audio.update(0.);
+        }
+    }
 }
 
 fn blp(rgb: [u8; 3]) -> Vec<u8> {

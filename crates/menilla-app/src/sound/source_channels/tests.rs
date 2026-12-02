@@ -23,6 +23,44 @@ fn energy(pcm: &[[f32; 2]]) -> f64 {
         .sum()
 }
 
+impl ViewerAudio {
+    pub(crate) fn cached_kit_clip(&self, kit: u32) -> Option<menilla_audio::ClipId> {
+        self.catalog
+            .get(kit)?
+            .files
+            .iter()
+            .find_map(|(file, _)| self.clips.get(&file.to_ascii_lowercase()).copied())
+    }
+}
+
+#[test]
+#[ignore = "requires installed MPQs and WOW_NOSOUND=1; real PCM across a map change"]
+fn installed_sound_cache_releases_old_pcm_after_the_last_voice() {
+    let mut audio = audio();
+    let coin = audio.catalog.get(895).unwrap().files[0].0.clone();
+    let menu = audio.catalog.interface_sound("igMainMenuOpen").unwrap().files[0]
+        .0
+        .clone();
+    let old = audio.clip(&coin).unwrap();
+    let idle = audio.clip(&menu).unwrap();
+    let voice = audio.play_file(&coin).unwrap();
+    audio.evict_map_clips();
+    assert!(audio.engine.clip_info(idle).is_none());
+    assert!(audio.engine.clip_info(old).is_some());
+    assert!(audio.engine.is_playing(voice));
+    let next = audio.clip(&coin).unwrap();
+    assert_ne!(old, next, "next map reads the file afresh");
+    assert_eq!(audio.stats().loaded_clips, 2);
+    let frames = audio.status().sample_rate as usize;
+    assert!(energy(&audio.capture_model_pcm(frames).unwrap()) > 0.01);
+    audio.update(0.);
+    assert!(audio.engine.clip_info(old).is_none());
+    assert!(audio.engine.clip_info(next).is_some());
+    assert_eq!(audio.stats().loaded_clips, 1);
+    audio.evict_map_clips();
+    assert_eq!(audio.stats().decoded_bytes, 0);
+}
+
 #[test]
 #[ignore = "requires installed MPQs and WOW_NOSOUND=1; isolated coin PCM"]
 fn installed_coin_uses_the_sfx_volume_and_suppresses_overlapping_playback() {

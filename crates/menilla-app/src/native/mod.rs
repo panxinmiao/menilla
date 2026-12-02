@@ -935,10 +935,12 @@ impl Client {
                 HostAction::Glue(request) if self.audio.glue_request(&request) => {}
                 HostAction::SoundCue(cue) => {
                     self.audio
-                        .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                        .play_ui_sound(benilla_ui::script::SoundRequest::KitName(cue.into()));
                 }
                 HostAction::SoundKit(kit) => {
-                    self.audio.play_kit(kit)?;
+                    if let Err(error) = self.audio.play_kit(kit) {
+                        log::debug!("UI sound kit {kit}: {error:#}");
+                    }
                 }
                 HostAction::Loot(crate::client::LootEffect::CoinSound) => {
                     self.audio.play_coin_sound();
@@ -957,7 +959,7 @@ impl Client {
                     if usize::from(row.type_tag) == benilla_formats::VOCAL_UI_LINES {
                         if let Some(cue) = row.sound {
                             self.audio
-                                .play_request(benilla_ui::script::SoundRequest::KitName(cue.into()))?;
+                                .play_ui_sound(benilla_ui::script::SoundRequest::KitName(cue.into()));
                         }
                     } else {
                         let enabled = self.session.cvar("EnableErrorSpeech")
@@ -1728,7 +1730,7 @@ impl Client {
         if let Some(ui) = self.session.active_ui_mut() {
             self.audio.sync_source_cvars(&ui.script, focused);
             for request in ui.take_sounds() {
-                self.audio.play_request(request)?;
+                self.audio.play_ui_sound(request);
             }
             for request in ui.take_music() {
                 self.audio

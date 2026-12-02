@@ -1189,6 +1189,49 @@ fn installed_native_gnomeregan_back_door_near_teleport_resumes_walking() {
 }
 
 #[test]
+#[ignore = "requires installed read-only MPQs, a headless GPU and WOW_NOSOUND=1"]
+fn installed_sound_cache_survives_aborted_and_same_map_transfers() {
+    let start = Destination {
+        map: 0,
+        position: [-8949.95, -132.493, 83.5312],
+        orientation: 0.,
+        label: "sound cache before a transfer",
+    };
+    let (mut client, mut engine, mut elapsed, harness, _) = transfer_fixture(start);
+    // Presentation clears the audio loading gate on the first revealed frame.
+    step(&mut client, &mut engine, &mut elapsed);
+    client.audio.play_coin_sound();
+    let coin = client.audio.cached_kit_clip(895).expect("decoded coin");
+    let send = |event| harness.events.send(event).unwrap();
+    send(SessionEvent::TransferPending {
+        map_id: 1,
+        transport_entry: None,
+        from_map: None,
+    });
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(client.audio.cached_kit_clip(895), Some(coin));
+    send(SessionEvent::TransferAborted { reason: 1 });
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(client.audio.cached_kit_clip(895), Some(coin));
+
+    for (map_id, position) in [(0, start.position), (1, [1814.99, -4419.23, -18.8151])] {
+        send(SessionEvent::Worldport {
+            map_id,
+            position,
+            orientation: 0.,
+            needs_ack: true,
+        });
+        step(&mut client, &mut engine, &mut elapsed);
+        step(&mut client, &mut engine, &mut elapsed);
+        assert_eq!(client.world.as_ref().unwrap().client_map_id(), map_id);
+        assert_eq!(
+            client.audio.cached_kit_clip(895),
+            (map_id == start.map).then_some(coin)
+        );
+    }
+}
+
+#[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; channels only"]
 fn installed_native_hearth_worldport_reveals_bound_destination() {
     let (mut client, mut engine, mut elapsed, harness, mut create) =

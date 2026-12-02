@@ -56,9 +56,7 @@ impl StreamSource for GlueStreamSource {
         }
         if let Some(file) = self.install.get().resolve(name, LooseOpen::Index) {
             // A loose entry's failed open does not fall through to an archive.
-            return file
-                .read()
-                .with_context(|| format!("loose glue music {name}"));
+            return file.read().with_context(|| format!("loose audio {name}"));
         }
         chain.read(name)
     }

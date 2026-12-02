@@ -30,6 +30,8 @@ pub struct ViewerAudio {
     engine: AudioEngine,
     catalog: SoundKitCatalog,
     clips: HashMap<String, ClipId>,
+    retired_clips: Vec<ClipId>,
+    finished_at_clip_reap: u64,
     remaining: HashMap<u32, Vec<u32>>,
     rng: u32,
     active: Vec<(VoiceId, String, u32)>,
@@ -112,6 +114,8 @@ impl ViewerAudio {
             engine,
             catalog,
             clips: HashMap::new(),
+            retired_clips: Vec::new(),
+            finished_at_clip_reap: 0,
             remaining: HashMap::new(),
             rng: 0x9e37_79b9,
             active: Vec::new(),
@@ -151,6 +155,12 @@ impl ViewerAudio {
 
     pub fn play_kit(&mut self, id: u32) -> Result<Option<VoiceId>> {
         self.play_kit_lane(id, Bus::Ui, None, false, false)
+    }
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-client"))]
+    pub(crate) fn play_ui_sound(&mut self, request: SoundRequest) {
+        if let Err(error) = self.play_request(request) {
+            log::debug!("UI sound: {error:#}");
+        }
     }
     /// The stock loot click and purse watcher play the same 2D SFX kit.
     pub(crate) fn play_coin_sound(&mut self) {
@@ -199,7 +209,8 @@ impl ViewerAudio {
             return Ok(clip);
         }
         let bytes = self
-            .read_audio_file(path)
+            .stream_source
+            .read(&self.chain, path)
             .with_context(|| format!("reading audio {path}"))?;
         let clip = self
             .engine
@@ -214,20 +225,12 @@ impl ViewerAudio {
             .context("PlaySoundFile channel refused")
     }
 
-    fn read_audio_file(&self, path: &str) -> Result<Vec<u8>> {
-        if AddonFiles::is_addon_path(path) {
-            self.stream_source.read(&self.chain, path)
-        } else {
-            self.chain.read(path)
-        }
-    }
-
     pub fn music_request(&mut self, request: MusicRequest) -> Result<()> {
         if let Some(voice) = self.music.take() {
             self.engine.stop_voice_fade(voice, Duration::from_secs(4));
         }
         if let MusicRequest::Play(path) = request {
-            let bytes: Arc<[u8]> = self.read_audio_file(&path)?.into();
+            let bytes: Arc<[u8]> = self.stream_source.read(&self.chain, &path)?.into();
             let stream = PreparedStream::from_bytes(bytes)?;
             self.music = Some(self.engine.play_stream(
                 stream,
@@ -295,6 +298,25 @@ impl ViewerAudio {
     pub fn update(&mut self, dt: f32) {
         self.engine.update(dt);
         self.reap();
+        if !self.retired_clips.is_empty()
+            && self.engine.stats().finished != self.finished_at_clip_reap
+        {
+            self.unload_retired_clips();
+        }
+    }
+
+    /// A new map decodes its own samples. Voices still playing keep their old PCM until EOF.
+    #[cfg(any(test, all(not(target_arch = "wasm32"), feature = "native-client")))]
+    pub(crate) fn evict_map_clips(&mut self) {
+        self.retired_clips
+            .extend(self.clips.drain().map(|(_, clip)| clip));
+        self.unload_retired_clips();
+    }
+
+    fn unload_retired_clips(&mut self) {
+        self.finished_at_clip_reap = self.engine.stats().finished;
+        self.retired_clips
+            .retain(|&clip| !self.engine.unload_clip(clip));
     }
 
     /// Consume the stock GlueXML verbs separately from world PlayMusic.

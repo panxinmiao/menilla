@@ -246,7 +246,6 @@ impl Presentation<'_> {
         self.hard_landings.clear();
         self.packet_audio.clear();
         self.audio.source_zone_hold();
-        self.zone_audio.world_loaded(destination.map_id);
         self.loading = true;
         self.world_load.take();
         self.retiring.clear();
@@ -295,6 +294,9 @@ impl Presentation<'_> {
         world.begin_client_actor_frame();
         *self.world = Some(world);
         *self.world_load = load;
+        if self.zone_audio.world_loaded(destination.map_id) {
+            self.audio.evict_map_clips();
+        }
         crate::client::transfer_trace::event(
             "SCENE_CREATED",
             format_args!(

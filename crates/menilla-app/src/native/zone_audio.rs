@@ -16,10 +16,12 @@ struct AreaHold {
     area: Option<u32>,
 }
 impl AreaHold {
-    fn map_loaded(&mut self, map: u32) {
+    fn map_loaded(&mut self, map: u32) -> bool {
         if self.map.replace(map).is_some_and(|old| old != map) {
             self.area = None;
+            return true;
         }
+        false
     }
     fn sample(&mut self, map: u32, body: bool, settled: bool, found: Option<u32>) -> Option<u32> {
         // terrain_stream/queries.rs::update_current_area: no body clears; a
@@ -57,7 +59,16 @@ impl ZoneAudioFacts {
         };
         Self {
             rooms,
-            area: AreaHold::default(),
+            // CurrentMap starts on Azeroth unless a capture selects another map.
+            area: AreaHold {
+                map: Some(
+                    std::env::var("WOW_MAP")
+                        .ok()
+                        .and_then(|value| value.trim().parse().ok())
+                        .unwrap_or(0),
+                ),
+                area: None,
+            },
             weather_bed: 0,
             failures,
         }
@@ -68,9 +79,9 @@ impl ZoneAudioFacts {
             self.weather_bed = *sound_id;
         }
     }
-    pub fn world_loaded(&mut self, map: u32) {
-        self.area.map_loaded(map);
+    pub fn world_loaded(&mut self, map: u32) -> bool {
         // WeatherAmbience has no leave-world reset in pinned sound/weather.rs.
+        self.area.map_loaded(map)
     }
     pub fn leave_world(&mut self) {
         // update_current_area's no-body arm clears only the answer, before
