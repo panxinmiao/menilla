@@ -67,6 +67,12 @@ impl NativeSession {
                         ));
                     }
                 }
+                if objects.object(guid).is_some_and(|unit| unit.is_unit()) {
+                    items.push((
+                        group::stamp(),
+                        relation_host::PacketNotice::Field(relation_host::FieldNotice::UnitGone(guid)),
+                    ));
+                }
                 let me = objects
                     .self_guid()
                     .map(|guid| (guid, objects.object(guid).map(|o| &o.fields)));
@@ -161,6 +167,7 @@ impl NativeSession {
         }
         {
             let s = self.shared.borrow();
+            token_watches(notice, &s, &mut combat_places);
             combat_places.extend(
                 quest_log::watch::notice(notice, &s.objects)
                     .into_iter()
@@ -357,5 +364,67 @@ impl NativeSession {
         let mut shared = self.shared.borrow_mut();
         let SharedState { group, objects, .. } = &mut *shared;
         self.group_lane.extend(group.take_debts(objects));
+    }
+}
+
+// PostInit and EndReactivation update this unit's own tokens. OnCharmOrSummonChanged
+// updates the held old and new units of both GUID fields on the active player or a member.
+fn token_watches(
+    notice: &ObjectNotice,
+    shared: &SharedState,
+    places: &mut Vec<((u16, bool), relation_host::FieldNotice)>,
+) {
+    let mut update = |guid, index| {
+        if shared
+            .objects
+            .object(guid)
+            .is_some_and(|unit| unit.is_unit())
+        {
+            places.push((
+                (index, false),
+                relation_host::FieldNotice::UnitTokenUpdate(guid),
+            ));
+        }
+    };
+    let (guid, index, notify) = match notice {
+        ObjectNotice::CreateHook(guid) | ObjectNotice::ReactivatedEnd(guid) => {
+            update(*guid, 0);
+            return;
+        }
+        ObjectNotice::Field {
+            guid,
+            kind,
+            index,
+            notify,
+            ..
+        }
+        | ObjectNotice::FieldVisit {
+            guid,
+            kind,
+            index,
+            notify,
+            ..
+        } if *kind == benilla_protocol::messages::ObjectType::Player
+            && (6..10).contains(index)
+            && notify.first_changed_visit(6..10) == Some(*index)
+            && (shared.objects.self_guid() == Some(*guid)
+                || shared.group.party_or_raid_member(*guid)) =>
+        {
+            (*guid, *index, notify)
+        }
+        _ => return,
+    };
+    if let Some(player) = shared.objects.object(guid) {
+        for (lo, now) in [
+            (6, player.fields.unit_charm()),
+            (8, player.fields.unit_summon()),
+        ] {
+            let now = now.unwrap_or(0);
+            let word = |at, value| notify.edge(at).map_or(value, |(old, _)| old);
+            let old = u64::from(word(lo, now as u32))
+                | (u64::from(word(lo + 1, (now >> 32) as u32)) << 32);
+            update(old, index);
+            update(now, index);
+        }
     }
 }

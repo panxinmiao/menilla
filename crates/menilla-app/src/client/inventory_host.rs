@@ -792,9 +792,11 @@ impl ClientHost {
                     vec![ScriptValue::Str("player".into())],
                 ),
                 watch::FieldNotice::Signal { guid, id: _ } => {
-                    for token in script.unit_tokens_of(guid) {
-                        script.fire_event("UNIT_INVENTORY_CHANGED", vec![ScriptValue::Str(token)]);
-                    }
+                    script.hosted(self, |s| {
+                        for token in s.unit_tokens_of(guid) {
+                            s.fire_event("UNIT_INVENTORY_CHANGED", vec![ScriptValue::Str(token)]);
+                        }
+                    });
                 }
             }
             script.signal_point(self);

@@ -173,6 +173,22 @@ are separate operations. Review source diffs, update only mechanisms affected by
 that update, then change the pin and rerun the viewer. Do not rewrite adaptation
 provenance to the new revision without actually porting its changed algorithm.
 
+### Benilla 0.3.1 on Myth
+
+The update from `63167449` through `010f9e49` brings in 40 upstream commits.
+The shared format, protocol, Lua and FrameXML crates supply palettized BLP mip
+decoding, short group loot tails, the active-player create flag, the GC fix for
+`ipairs`, and EditBox font justification.
+
+| Upstream change | Native client path |
+| --- | --- |
+| World entry and object identity | The existing entry cover starts from character selection and waits for the player's create. A self-flagged create carrying an unknown GUID also transfers the player identity used by FrameXML and movement control. A live or released GUID keeps its existing identity. |
+| Movement and streamed geometry | Idle units fall from their received position after arrival or the end of a walking path. Their fall pauses while the swept box lacks collision data. Older collision snapshots observe incoming WMO bounds and MCRF doodad references. Transport M2s can hold their current chunk until the model attaches. Swimming uses the camera and water surface to level pitch. The overhanging-riser fix was already present. |
+| Animation, picking and names | The native unit, doodad, game-object and carrier selectors follow the M2 variation chain. Recasting an active channel retains its looping animation. Overhead names pick up the login's `UNIT_NAME_FONT`. An old world pick clears under a mouse-enabled UI window. Flag-0x08 hit filtering was already present in native model picking. |
+| Script host and chat | Field notices follow linked unit tokens, and live reads dispatch by query family. Held chat lines keep their original order when a subset is released. Chat language labels come from the client's locale. Released object reuse already uses an indexed table. |
+
+The native renderer uses Myth and its own headless Metal path.
+
 ## Unified native/Web consumer
 
 The game now resolves the canonical formats/Lua/UI family and Myth backend crates from this checkout. Browser runtime and the reusable per-file host are owned here; see [Web ownership](WEB.md). Native parser/UI semantics retain the fixed baseline, with separately documented browser/transport metadata extensions. This supersedes older statements that all engine-free source files remain byte-identical.

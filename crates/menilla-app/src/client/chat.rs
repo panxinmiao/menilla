@@ -1720,11 +1720,7 @@ impl NativeSession {
                 .catalogs
                 .chat_languages
                 .as_ref()
-                .and_then(|rows| {
-                    rows.names()
-                        .find(|&(id, _)| id == language && language != 0)
-                        .map(|(_, name)| name)
-                })
+                .and_then(|rows| rows.name(language))
                 .unwrap_or_default()
                 .to_owned(),
             channel: message.channel.clone().unwrap_or_default(),

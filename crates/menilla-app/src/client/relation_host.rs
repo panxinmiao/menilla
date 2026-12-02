@@ -8,6 +8,8 @@ use benilla_ui::script::{
 };
 
 pub(super) enum FieldNotice {
+    UnitTokenUpdate(u64),
+    UnitGone(u64),
     FarSight(super::far_sight::FarSightNotice),
     Death(super::death::Notice),
     Portrait(u64),
@@ -81,6 +83,22 @@ impl NativeSession {
         output: &mut SessionFrame,
     ) {
         let notice = match notice {
+            FieldNotice::UnitTokenUpdate(guid) => {
+                if self.objects().object(guid).is_some_and(|unit| unit.is_unit()) {
+                    if let Some(ui) = &mut self.world_ui {
+                        ui.script.hosted(&mut ui.host, |s| {
+                            s.unit_token_flags(guid, benilla_ui::script::TokenChange::Update)
+                        });
+                    }
+                }
+                return;
+            }
+            FieldNotice::UnitGone(guid) => {
+                if let Some(ui) = &mut self.world_ui {
+                    ui.script.hosted(&mut ui.host, |s| s.nameplate_unit_gone(guid));
+                }
+                return;
+            }
             FieldNotice::FarSight(notice) => {
                 if let Some(ui) = &mut self.world_ui {
                     ui.script.host_out(|script| {

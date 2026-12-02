@@ -619,7 +619,7 @@ impl NativeSession {
                     .object(*unit)
                     .is_some_and(|r| r.allocation == *allocation)
                 {
-                    combat_presentation.reap(objects, *unit, *spell_id, false);
+                    combat_presentation.reap(objects, *unit, *spell_id);
                 }
             }
             self.shared.borrow_mut().actions.push(action);
@@ -803,18 +803,19 @@ impl ClientHost {
                                 object.fields.unit_max_health().unwrap_or(0),
                             )
                         });
-                    script.unit_health_watchers(
-                        guid,
-                        benilla_ui::script::HealthWatch {
-                            bar: vital.map(|(health, max)| (health as i32 as f32, max as i32 as f32)),
-                            tooltip: vital.filter(|_| event == "UNIT_HEALTH"),
-                        },
-                        signal,
-                    );
+                    script.hosted(self, |s| {
+                        s.unit_health_watchers(
+                            guid,
+                            benilla_ui::script::HealthWatch {
+                                bar: vital.map(|(health, max)| (health as i32 as f32, max as i32 as f32)),
+                                tooltip: vital.filter(|_| event == "UNIT_HEALTH"),
+                            },
+                            signal,
+                        )
+                    });
                 } else {
-                    signal(script);
+                    script.hosted(self, signal);
                 }
-                script.signal_point(self);
             }
             N::Died { guid } => {
                 let (own, latched) = {
@@ -881,12 +882,13 @@ impl ClientHost {
     pub(super) fn deliver_aura(&mut self, script: &mut UiScript, n: auras::AuraNotice) {
         match n {
             auras::AuraNotice::Unit { guid, bridge } => {
-                if !bridge || script.unit_has_field_watchers(guid) {
-                    for token in script.unit_tokens_of(guid) {
-                        script.fire_event("UNIT_AURA", vec![ScriptValue::Str(token)]);
+                script.hosted(self, |s| {
+                    if !bridge || s.unit_has_field_watchers(guid) {
+                        for token in s.unit_tokens_of(guid) {
+                            s.fire_event("UNIT_AURA", vec![ScriptValue::Str(token)]);
+                        }
                     }
-                }
-                script.signal_point(self);
+                });
             }
             auras::AuraNotice::PlayerRebuild => {
                 let snapshot = {

@@ -73,6 +73,68 @@ fn stream_peers(s: &crate::client::NativeSession, h: &crate::client::tests::Harn
 }
 
 #[test]
+#[ignore = "requires installed MPQs; stock pet and player field notifications"]
+fn installed_unit_fields_follow_token_links_across_pet_changes_and_release() {
+    use crate::client::inventory_integration_tests::values;
+    use crate::client::selection_integration_tests::create;
+    const PET: u64 = 0xF140_0000_0000_1234;
+    let (mut session, h, mut t) = setup();
+    let linked = |s: &crate::client::NativeSession, guid| {
+        s.world_ui
+            .as_ref()
+            .unwrap()
+            .script
+            .unit_has_field_watchers(guid)
+    };
+    assert!(
+        linked(&session, ME),
+        "the player create linked its field watches"
+    );
+    let pet = || create(PET, EntityKind::Unit, 1, [1., 0., 0.]);
+    send(&h, pet());
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut t);
+    assert!(!linked(&session, PET));
+    lua::<()>(
+        &mut session,
+        r#"
+        PetLevels = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("UNIT_LEVEL")
+        f:SetScript("OnEvent", function()
+            if arg1 == "pet" then table.insert(PetLevels, UnitLevel("pet")) end
+        end)
+    "#,
+    );
+    for (owner, level, expect) in [(PET, 12, true), (0, 13, false), (PET, 14, true)] {
+        send(
+            &h,
+            values(ME, &[(8, owner as u32), (9, (owner >> 32) as u32)]),
+        );
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        send(&h, values(PET, &[(34, level)]));
+        send(&h, SessionEvent::ObjectUpdateEnd);
+        pump(&mut session, &mut t);
+        assert_eq!(linked(&session, PET), expect);
+    }
+    assert_eq!(lua::<Vec<u32>>(&mut session, "return PetLevels"), [12, 14]);
+    send(&h, SessionEvent::ObjectsRemoved(vec![PET]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut t);
+    assert!(
+        !linked(&session, PET),
+        "release unlinks the old unit's watchers"
+    );
+    send(&h, pet());
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut t);
+    assert!(
+        linked(&session, PET),
+        "reactivation reads the owner's live pet GUID"
+    );
+}
+
+#[test]
 #[ignore = "requires installed MPQs (MYTH_WOW_DATA); stock Lua and MemoryNet"]
 fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_replies() {
     let (mut s, h, mut t) = setup();

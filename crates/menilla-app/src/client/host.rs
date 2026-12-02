@@ -1,5 +1,5 @@
 //! The application's synchronous source VM host, shared with its session pump.
-use std::{cell::RefCell, rc::Rc};
+use std::{any::TypeId, cell::RefCell, collections::HashMap, rc::Rc};
 
 use benilla_ui::script::{CallHost, CallTail, ScriptCall, UiScript};
 use menilla_world::ui::{nameplates::SourceHostState, UiHost};
@@ -188,6 +188,7 @@ impl SharedState {
 /// Session host for the existing stock UI renderer. It supplies no synthetic
 /// player, target, object, inventory or gameplay state.
 pub struct ClientHost {
+    live_routes: HashMap<TypeId, LiveReader>,
     pub(super) shared: Rc<RefCell<SharedState>>,
     source: SourceHostState,
     unavailable: u64,
@@ -308,6 +309,7 @@ impl ClientHost {
     pub(super) fn new(shared: Rc<RefCell<SharedState>>, catalogs: Rc<ClientCatalogs>) -> Self {
         Self {
             shared,
+            live_routes: HashMap::new(),
             source: SourceHostState::default(),
             unavailable: 0,
             catalogs,
@@ -830,41 +832,61 @@ impl CallHost for ClientHost {
         true
     }
     fn read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
-        use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
-        if self.chat_read_live(ask)
-            || self.social_read_live(ask)
-            || self.guild_live(ask)
-            || self.gossip_read_live(ask)
-            || self.binder_read_live(ask)
-            || self.respec_read_live(ask)
-            || self.progression_read_live(ask)
-            || self.trainer_read_live(ask)
-            || self.taxi_read_live(ask)
-            || self.death_read_live(ask)
-            || self.quest_giver_read_live(ask)
-            || self.quest_log_read_live(ask)
-            || self.item_text_live(ask)
-            || self.mail_read_live(ask)
-            || self.merchant_read_live(ask)
-            || self.auction_read_live(ask)
-            || self.stable_read_live(ask)
-            || self.bank_read_live(ask)
-            || self.trade_read_live(ask)
-            || self.profession_read_live(ask)
-            || self.inventory_read_live(ask)
-            || self.read_action_live(ask)
-            || self.aura_read_live(ask)
-            || self.loot_read_live(ask)
-            || self.player_interaction_live(ask)
-            || self.summon_read_live(ask)
-            || self.world_map_live(ask)
-            || self.world_plate_read(ask)
-            || self.world_services_read(ask)
-            || self.pet_read_live(ask)
-            || self.battlefield_live(ask)
-        {
+        let question = ask.question();
+        if let Some(&reader) = self.live_routes.get(&question) {
+            return reader(self, ask);
+        }
+        // Some families, including inventory, appear only when a player is held.
+        // Keep probing an unanswered type until its owner first claims it.
+        if let Some(reader) = LIVE_READERS.iter().copied().find(|reader| reader(self, ask)) {
+            self.live_routes.insert(question, reader);
             return true;
         }
+        false
+    }
+}
+
+// Each getter type has one reader. Cache the function, never its answer, so callbacks
+// continue to see the world and the UI state at the point of each Lua call.
+type LiveReader = fn(&mut ClientHost, &mut benilla_ui::script::live::LiveAsk<'_>) -> bool;
+const LIVE_READERS: &[LiveReader] = &[
+    |host, ask| host.chat_read_live(ask),
+    |host, ask| host.social_read_live(ask),
+    |host, ask| host.guild_live(ask),
+    |host, ask| host.gossip_read_live(ask),
+    |host, ask| host.binder_read_live(ask),
+    |host, ask| host.respec_read_live(ask),
+    |host, ask| host.progression_read_live(ask),
+    |host, ask| host.trainer_read_live(ask),
+    |host, ask| host.taxi_read_live(ask),
+    |host, ask| host.death_read_live(ask),
+    |host, ask| host.quest_giver_read_live(ask),
+    |host, ask| host.quest_log_read_live(ask),
+    |host, ask| host.item_text_live(ask),
+    |host, ask| host.mail_read_live(ask),
+    |host, ask| host.merchant_read_live(ask),
+    |host, ask| host.auction_read_live(ask),
+    |host, ask| host.stable_read_live(ask),
+    |host, ask| host.bank_read_live(ask),
+    |host, ask| host.trade_read_live(ask),
+    |host, ask| host.profession_read_live(ask),
+    |host, ask| host.inventory_read_live(ask),
+    |host, ask| host.read_action_live(ask),
+    |host, ask| host.aura_read_live(ask),
+    |host, ask| host.loot_read_live(ask),
+    |host, ask| host.player_interaction_live(ask),
+    |host, ask| host.summon_read_live(ask),
+    |host, ask| host.world_map_live(ask),
+    |host, ask| host.world_plate_read(ask),
+    |host, ask| host.world_services_read(ask),
+    |host, ask| host.pet_read_live(ask),
+    |host, ask| host.battlefield_live(ask),
+    ClientHost::core_read_live,
+];
+
+impl ClientHost {
+    fn core_read_live(&mut self, ask: &mut benilla_ui::script::live::LiveAsk<'_>) -> bool {
+        use benilla_ui::script::{UnitHeld, UnitHeldQuery, UnitStateAnswer, UnitStateQuery};
         let shared = self.shared.borrow();
         if ask.answer(|_: &benilla_ui::script::ScreenModesQuery| {
             shared.display.modes(&shared.cvars)

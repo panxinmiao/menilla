@@ -306,3 +306,54 @@ fn installed_chat_channels_keep_confirmed_slots_and_release_lines_in_packet_orde
         "zone walk should leave then join without renumbering: {packets:?}"
     );
 }
+
+#[test]
+#[ignore = "requires installed original chat frame and a MemoryNet name reply"]
+fn installed_chat_keeps_the_newest_64_monster_subject_waits_in_order() {
+    use crate::client::casting_integration_tests::{lua, pump, send, setup};
+    use benilla_protocol::messages as m;
+    let (mut s, h, mut time) = setup();
+    s.set_interface_covered(false);
+    lua::<()>(
+        &mut s,
+        r#"
+        MonsterLines = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("CHAT_MSG_MONSTER_SAY")
+        f:SetScript("OnEvent", function() table.insert(MonsterLines, arg1) end)
+    "#,
+    );
+    let subject = 0x2031;
+    for n in 0..65 {
+        send(
+            &h,
+            SessionEvent::Chat(m::ChatMessage {
+                chat_type: m::CHAT_MSG_MONSTER_SAY,
+                sender_guid: 0xf130_0000_0000_0011,
+                sender_name: Some("Guide".into()),
+                target_guid: subject,
+                language: 0,
+                channel: None,
+                text: format!("{n} $N"),
+                chat_tag: 0,
+            }),
+        );
+    }
+    pump(&mut s, &mut time);
+    assert!(lua::<Vec<String>>(&mut s, "return MonsterLines").is_empty());
+    send(
+        &h,
+        SessionEvent::PlayerName {
+            guid: subject,
+            name: "Visitor".into(),
+            race: 1,
+            class: 8,
+            gender: 0,
+        },
+    );
+    pump(&mut s, &mut time);
+    assert_eq!(
+        lua::<Vec<String>>(&mut s, "return MonsterLines"),
+        (1..65).map(|n| format!("{n} Visitor")).collect::<Vec<_>>()
+    );
+}

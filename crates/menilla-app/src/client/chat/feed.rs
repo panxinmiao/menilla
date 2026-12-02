@@ -1,7 +1,7 @@
 //! Native packet-place chat events, from Benilla ui_chat/event.rs, feed.rs and roster.rs.
 //! Copyright (c) 2026 Sam. SPDX-License-Identifier: MIT OR Apache-2.0.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use benilla_protocol::messages::{self, channel_notice, ChannelNoticeTail, ChatMessage};
 use benilla_ui::script::{ScriptValue, UiScript};
@@ -115,10 +115,18 @@ pub(super) struct Held {
     waiting: [u64; 2],
 }
 
+impl Held {
+    fn waits_for_subject(&self) -> bool {
+        self.waiting[1] != 0 && matches!(self.packet, Packet::Message(_))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Feed {
     pub(in crate::client) xp_awarded: BTreeMap<u64, u64>,
-    held: Vec<Held>,
+    held: BTreeMap<u64, Held>,
+    subject_waits: BTreeSet<u64>,
+    next_held: u64,
     rosters: BTreeMap<u32, Roster>,
 }
 
@@ -168,7 +176,19 @@ impl Feed {
         if waiting == [0, 0] && (display || !line.packet.needs_display()) {
             Some(line)
         } else {
-            self.held.push(line);
+            let seq = self.next_held;
+            self.next_held += 1;
+            if line.waits_for_subject() {
+                // Benilla bounds monster and battleground $-subject callbacks whose
+                // name may never arrive. Other held lines keep their own places.
+                if self.subject_waits.len() >= 64 {
+                    if let Some(oldest) = self.subject_waits.pop_first() {
+                        self.held.remove(&oldest);
+                    }
+                }
+                self.subject_waits.insert(seq);
+            }
+            self.held.insert(seq, line);
             None
         }
     }
@@ -177,30 +197,31 @@ impl Feed {
     /// position through repeated answer scans, including those waiting on two names.
     pub(super) fn release(&mut self, answer: Option<u64>, frame: u32, display: bool) -> Vec<Held> {
         let mut ready = Vec::new();
-        let mut remaining = Vec::with_capacity(self.held.len());
-        for mut line in self.held.drain(..) {
+        if answer.is_none() && self.held.len() == self.subject_waits.len() {
+            return ready;
+        }
+        let released = self.held.extract_if(.., |seq, line| {
             if let Some(answer) = answer {
+                if line.waiting[1] == answer && line.waits_for_subject() {
+                    self.subject_waits.remove(seq);
+                }
                 for guid in &mut line.waiting {
                     if *guid == answer {
                         *guid = 0;
                     }
                 }
             }
-            let macro_wait = line.waiting[1] != 0 && matches!(line.packet, Packet::Message(_));
-            let expired = !macro_wait && frame.wrapping_sub(line.deadline) < u32::MAX / 2;
-            if !display
-                && matches!(line.packet, Packet::TextEmote { .. })
-                && (line.waiting[0] == 0 || expired)
-            {
-                continue;
-            }
-            if (line.waiting == [0, 0] || expired) && (display || !line.packet.needs_display()) {
+            let expired =
+                !line.waits_for_subject() && frame.wrapping_sub(line.deadline) < u32::MAX / 2;
+            let hidden_emote = !display && matches!(line.packet, Packet::TextEmote { .. });
+            (hidden_emote && (line.waiting[0] == 0 || expired))
+                || ((line.waiting == [0, 0] || expired) && (display || !line.packet.needs_display()))
+        });
+        for (_, line) in released {
+            if display || !matches!(line.packet, Packet::TextEmote { .. }) {
                 ready.push(line);
-            } else {
-                remaining.push(line);
             }
         }
-        self.held = remaining;
         ready
     }
 

@@ -206,11 +206,13 @@ impl ClientHost {
     ) {
         match notice {
             quest_log::watch::Notice::Bridge(guid) => {
-                if script.unit_has_field_watchers(guid) {
-                    for unit in script.unit_tokens_of(guid) {
-                        script.fire_event("UNIT_QUEST_LOG_CHANGED", vec![ScriptValue::Str(unit)]);
+                script.hosted(self, |s| {
+                    if s.unit_has_field_watchers(guid) {
+                        for unit in s.unit_tokens_of(guid) {
+                            s.fire_event("UNIT_QUEST_LOG_CHANGED", vec![ScriptValue::Str(unit)]);
+                        }
                     }
-                }
+                });
             }
             quest_log::watch::Notice::Accepted(id) => self.quest_accepted_here(script, id),
             quest_log::watch::Notice::LfgTypes => script.fire_event("UPDATE_LFG_TYPES", vec![]),
