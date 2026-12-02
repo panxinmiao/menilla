@@ -325,8 +325,10 @@ pub struct RenderSubmesh {
     pub no_depth_write: bool,
     /// M2 render flag `0x08`: drawn over everything.
     pub no_depth_test: bool,
-    /// M2 texture unit flag `0x08`. The unit still draws, but the scene ray skips its
-    /// triangles (`test cl,0x8` at `0x70902f`).
+    /// M2 texture unit flag `0x08` (texUnit `+0x00`): drawn, but out of the scene ray's hit test,
+    /// which skips such a unit in modes 1 and 2 (`test cl,0x8` at `0x70902f` in `0x7089c0`). The
+    /// battleground banners' aura glows (`ParticleEmitters\Aura*.m2`, units `0x18`) carry it, so
+    /// the pick reaches the banner inside them.
     #[serde(default)]
     pub no_hit_test: bool,
     pub fog_policy: FogPolicy,

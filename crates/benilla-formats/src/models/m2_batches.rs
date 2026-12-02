@@ -288,7 +288,8 @@ fn separable_billboard_bones(
     separable
 }
 
-/// Texture unit flag `0x08` skips this batch in the scene ray (`0x70902f`).
+/// Texture unit flag `0x08`: the scene ray skips the unit (`0x70902f`), see
+/// [`RenderSubmesh::no_hit_test`].
 const TEX_UNIT_NO_HIT_TEST: u16 = 0x08;
 
 /// An in-memory M2 as render submeshes; `dir` resolves texture paths, `skins` fill `Monster1/2/3`.

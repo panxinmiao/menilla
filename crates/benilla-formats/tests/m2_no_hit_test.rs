@@ -1,4 +1,6 @@
-//! The texture unit's 0x08 is the scene ray's hit-test exclusion (0x70902f).
+//! Texture unit flag 0x08 is `no_hit_test`: the scene ray skips such a unit (`0x70902f`). Arathi
+//! Basin's neutral banner aura glow (units `0x18`) carries it on every batch, so the pick reaches
+//! the banner inside it; the banner itself (units `0x10`) stays hit-tested.
 
 use benilla_formats::{load_m2_mesh, open_chain};
 
@@ -13,8 +15,8 @@ fn the_banner_aura_glow_is_out_of_the_hit_test() {
     .expect("load AuraYellowVeryTall");
     assert!(!aura.is_empty());
     assert!(
-        aura.iter().all(|submesh| submesh.no_hit_test),
-        "all aura glow texture units carry flag 0x08"
+        aura.iter().all(|s| s.no_hit_test),
+        "every batch of the aura glow carries unit flag 0x08"
     );
 
     let banner = load_m2_mesh(
@@ -24,7 +26,7 @@ fn the_banner_aura_glow_is_out_of_the_hit_test() {
     .expect("load BattlefieldBannerHordeLarge");
     assert!(!banner.is_empty());
     assert!(
-        banner.iter().all(|submesh| !submesh.no_hit_test),
-        "the banner itself stays in the hit test"
+        banner.iter().all(|s| !s.no_hit_test),
+        "the banner's batches stay in the hit test"
     );
 }

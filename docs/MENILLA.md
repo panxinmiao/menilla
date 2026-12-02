@@ -1,7 +1,7 @@
 # Menilla
 
 Menilla is the Myth backend fork of benilla, pinned at
-[`63167449d89a65dfc4f62400cacb1bbf54d9f1ff`](https://github.com/samwhosung/benilla/commit/63167449d89a65dfc4f62400cacb1bbf54d9f1ff).
+[`010f9e49b96c96a4612bd456380e38f2f2074656`](https://github.com/samwhosung/benilla/commit/010f9e49b96c96a4612bd456380e38f2f2074656).
 `UPSTREAM.json` records the baseline. Retain upstream copyright and licenses.
 
 ```text

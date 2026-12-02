@@ -15,6 +15,9 @@ workspace = true
 default = ["dev"]
 dev = []
 asset-trace = []
+# `test_support`: what other crates' tests build a catalog with
+# (`GameObjectCatalog::from_paths`). Only their dev-dependencies enable it.
+test-support = []
 
 [dependencies]
 anyhow.workspace = true
