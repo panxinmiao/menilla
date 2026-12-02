@@ -34,6 +34,53 @@ pub struct AudioEnvironmentFrame {
 }
 
 impl PreparedEnvironment {
+    /// Benilla world_point::nearest_liquid_per_class scans all resident ADT and WMO
+    /// footprints around the embodied player, independent of camera/room ownership.
+    pub fn nearby_liquid_sounds(&self, wow: [f32; 3]) -> [Option<(u8, [f32; 3])>; 4] {
+        const RADIUS: f32 = 9.;
+        let [x, y, z] = wow;
+        let mut best: [Option<(f32, usize, u8, [f32; 3])>; 4] = [None; 4];
+        let mut visit = |i: usize| {
+            let liquid = &self.liquids[i];
+            if liquid.xy_bounds().is_none() {
+                return;
+            }
+            let point = liquid.nearest_point_wow(x, y);
+            let d = (point[0] - x).powi(2) + (point[1] - y).powi(2) + (point[2] - z).powi(2);
+            let nibble = self.liquid_sound_nibbles[i];
+            let slot = &mut best[(nibble & 3) as usize];
+            if d <= RADIUS * RADIUS
+                && slot.is_none_or(|(distance, index, ..)| (d, i) < (distance, index))
+            {
+                *slot = Some((d, i, nibble, point));
+            }
+        };
+        // The full 18-yard search square fits within a cell width (33 1/3 yd),
+        // so its corners cover every touched bucket. Preserve source order on ties.
+        let corners = [
+            [x - RADIUS, y - RADIUS],
+            [x + RADIUS, y - RADIUS],
+            [x - RADIUS, y + RADIUS],
+            [x + RADIUS, y + RADIUS],
+        ];
+        if let [Some(a), Some(b), Some(c), Some(d)] =
+            corners.map(|[cx, cy]| self.liquid_index.over(cx, cy))
+        {
+            let buckets = [a, b, c, d];
+            for (i, bucket) in buckets.iter().enumerate() {
+                if !buckets[..i]
+                    .iter()
+                    .any(|other| std::ptr::eq(*other, *bucket))
+                {
+                    bucket.iter().copied().for_each(&mut visit);
+                }
+            }
+        } else {
+            (0..self.liquids.len()).for_each(visit);
+        }
+        best.map(|hit| hit.map(|(_, _, nibble, point)| (nibble, point)))
+    }
+
     /// Consume the actual same-frame body claim. No camera-room substitution,
     /// no movement cadence, no collider-distance approximation.
     pub fn sample_audio_environment(

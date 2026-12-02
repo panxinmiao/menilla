@@ -17,6 +17,8 @@ pub use menilla_world::sound::browser;
 pub(crate) mod body_events;
 mod error_speech;
 mod model_events;
+#[cfg(all(feature = "native-client", not(target_arch = "wasm32")))]
+pub(crate) mod liquid_loop;
 pub(crate) mod source_channels;
 pub(crate) mod zone;
 pub use menilla_world::sound::music;

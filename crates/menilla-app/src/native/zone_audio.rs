@@ -136,6 +136,7 @@ impl ZoneAudioFacts {
                 },
                 ghost,
                 submerged: world.camera_submerged(),
+                body_wow: body.map(|pose| pose.position),
                 weather_bed: self.weather_bed,
                 area_indoors: area_interior.is_some(),
                 world_hold: cover,

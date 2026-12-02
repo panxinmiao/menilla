@@ -25,6 +25,7 @@ pub(crate) struct ZoneFrame {
     pub location: AudioLocation,
     pub ghost: bool,
     pub submerged: bool,
+    pub body_wow: Option<[f32; 3]>,
     pub weather_bed: u32,
     pub area_indoors: bool,
     pub world_hold: bool,

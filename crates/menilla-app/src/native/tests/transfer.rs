@@ -914,6 +914,8 @@ mod deadmines_powder;
 mod door_model_visibility;
 #[path = "missile_log.rs"]
 mod missile_log;
+#[path = "play_spell_visual.rs"]
+mod play_spell_visual;
 #[path = "ground_reticle.rs"]
 mod ground_reticle;
 #[path = "selection_ring.rs"]
@@ -924,6 +926,8 @@ mod weather;
 mod ghost_light;
 #[path = "water_foam.rs"]
 mod water_foam;
+#[path = "liquid_sound.rs"]
+mod liquid_sound;
 #[path = "exploration_sound.rs"]
 mod exploration_sound;
 #[path = "equip_sound.rs"]

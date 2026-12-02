@@ -316,6 +316,7 @@ struct Client {
     cursor_audio: cursor_audio::CursorAudio,
     previous_coinage: Option<u32>,
     zone_audio: zone_audio::ZoneAudioFacts,
+    liquid_loops: crate::sound::liquid_loop::LiquidLoops,
     zone_frame: Option<crate::sound::zone::ZoneFrame>,
     weather: weather::WeatherVisual,
     transports: transport_state::Transports,
@@ -456,6 +457,7 @@ impl Client {
         let melee_audio = melee_audio::MeleeAudioBindings::new(&mut chain);
         let sheath_audio = sheath::SheathAudio::new(&mut chain);
         let zone_audio = zone_audio::ZoneAudioFacts::new(&mut chain);
+        let liquid_loops = crate::sound::liquid_loop::LiquidLoops::new(&mut chain);
         let cinematic = cinematic::Cinematic::new(&mut chain);
         let transports = transport_state::Transports::load(&mut chain);
         let camera = camera::FollowCamera::new(session.camera_rig());
@@ -501,6 +503,7 @@ impl Client {
             cursor_audio: Default::default(),
             previous_coinage: None,
             zone_audio,
+            liquid_loops,
             zone_frame: None,
             weather,
             transports,
@@ -577,6 +580,7 @@ impl Client {
                 self.melee_audio.clear();
                 // PacketAudio is already cut synchronously by world_loaded;
                 // destination packets may follow the same header in this FIFO.
+                self.liquid_loops.clear(&mut self.audio);
                 self.audio.source_clear_units();
                 // Landing receipts were cut synchronously in world_loaded.
                 // This delayed FIFO may already have destination-world edges.
@@ -1081,6 +1085,7 @@ impl Client {
                     self.melee_audio.clear();
                     self.packet_audio.clear();
                     self.previous_coinage = None;
+                    self.liquid_loops.clear(&mut self.audio);
                     self.audio.source_clear_units();
                     self.audio.source_zone_leave();
                     self.zone_audio.leave_world();
@@ -1843,6 +1848,7 @@ impl Client {
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let zone_output_started = Instant::now();
             if let Some(frame) = self.zone_frame.take() {
+                self.liquid_loops.frame(&mut self.audio, world, frame, self.virtual_delta);
                 self.audio.source_zone_frame(frame);
             }
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]

@@ -66,6 +66,7 @@ pub struct PreparedEnvironment {
     instances: Vec<(PlacementId, WmoPortalInstance)>,
     liquids: Vec<WaterChunkInfo>,
     foam_keys: Vec<Option<FoamSurfaceId>>,
+    liquid_sound_nibbles: Vec<u8>,
     liquid_index: LiquidIndex,
     terrain: super::terrain::TerrainIndex,
     footprints: Vec<super::lighting::FootprintIndex>,
@@ -165,7 +166,9 @@ impl PreparedEnvironment {
         let mut instances = Vec::new();
         let mut liquids = Vec::new();
         let mut foam_keys = Vec::new();
+        let mut liquid_sound_nibbles = Vec::new();
         for l in &raw.adt_liquids {
+            liquid_sound_nibbles.push(l.mesh.sound_nibble);
             foam_keys.push(l.mesh.positions.first().map(|p| {
                 FoamSurfaceId::Terrain(p.map(f32::to_bits), l.mesh.kind as u8)
             }));
@@ -200,6 +203,7 @@ impl PreparedEnvironment {
                         group: gi as u16,
                     });
                     let pool = WmoPool::new(owner, &transform, g.bounds.as_ref());
+                    liquid_sound_nibbles.push(liquid.sound_nibble);
                     foam_keys.push(Some(FoamSurfaceId::Wmo(p.id, gi as u16)));
                     liquids.push(source_liquid::wet_footprint(
                         liquid,
@@ -249,6 +253,7 @@ impl PreparedEnvironment {
             instances,
             liquids,
             foam_keys,
+            liquid_sound_nibbles,
             liquid_index,
             terrain,
             footprints,

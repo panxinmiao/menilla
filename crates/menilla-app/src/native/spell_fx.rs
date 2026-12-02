@@ -210,7 +210,7 @@ impl SpellFxBindings {
                     .as_ref()
                     .and_then(|v| spell_visual::kit_borrowed(v, *kit_id, Stage::Cast))
                 else {
-                    return false;
+                    return true; // Source consumes unknown kit IDs without playing an effect.
                 };
                 self.configure_chain(session, 0, &kit);
                 self.runtime.queue(Command::KitPush {

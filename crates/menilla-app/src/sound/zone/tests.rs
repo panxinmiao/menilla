@@ -15,6 +15,7 @@ fn frame(now: f64) -> ZoneFrame {
         },
         ghost: false,
         submerged: false,
+        body_wow: None,
         weather_bed: 0,
         area_indoors: false,
         world_hold: false,

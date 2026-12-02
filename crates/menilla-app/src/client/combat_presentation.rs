@@ -690,6 +690,22 @@ impl CombatPresentation {
     /// effect. Feed once at packet ingress, not again from the frame renderer.
     pub(crate) fn event(&mut self, event: &SessionEvent, objects: &ObjectWorld) -> bool {
         match event {
+            SessionEvent::PlaySpellVisual { unit, kit_id } => {
+                // Capture the live allocation before later packets can release
+                // or rebind the GUID. RenderEntityBind/Release share this FIFO.
+                let owner = objects.object(*unit).map(|record| Owner {
+                    guid: *unit,
+                    allocation: record.allocation,
+                });
+                if let Some(owner) = owner.filter(|owner| self.entities.contains_key(owner)) {
+                    self.debts.push_back(PresentationDebt::KitPush {
+                        unit: owner.guid,
+                        allocation: owner.allocation,
+                        kit_id: *kit_id,
+                        at: super::group::stamp(),
+                    });
+                }
+            }
             SessionEvent::AttackerState(raw) => {
                 let mut swing = raw.clone();
                 let victim = objects.object(swing.victim).filter(|r| r.is_unit());
@@ -954,6 +970,35 @@ mod tests {
         create(&mut o, VICTIM);
         o.apply(&SessionEvent::ObjectUpdateEnd);
         o
+    }
+    #[test]
+    fn direct_kit_before_the_reactivated_actor_binds_is_consumed_silently() {
+        let mut objects = objects();
+        let allocation = objects.object(VICTIM).unwrap().allocation;
+        let mut p = CombatPresentation::default();
+        let mut scene = myth::prelude::Scene::new();
+        p.queue_fx_notice(PresentationDebt::RenderEntityBind {
+            unit: VICTIM,
+            allocation,
+            entity: scene.create_node(),
+        });
+        for notice in objects
+            .apply(&SessionEvent::ObjectsRemoved(vec![VICTIM]))
+            .unwrap()
+        {
+            p.notice(&notice);
+        }
+        create(&mut objects, VICTIM);
+        assert_eq!(objects.object(VICTIM).unwrap().allocation, allocation);
+        p.take_debts();
+        assert!(p.event(
+            &SessionEvent::PlaySpellVisual {
+                unit: VICTIM,
+                kit_id: 1064,
+            },
+            &objects,
+        ));
+        assert!(p.take_debts().is_empty());
     }
     #[test]
     fn previous_arrival_animation_precedes_current_packets_and_current_recompute_wins() {

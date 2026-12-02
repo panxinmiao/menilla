@@ -119,6 +119,10 @@ impl WorldView {
     pub fn is_one_object_map(&self) -> bool {
         self.map_tiles.is_none()
     }
+    pub fn client_nearby_liquid_sounds(&self, wow: [f32; 3]) -> [Option<(u8, [f32; 3])>; 4] {
+        self.rooms.prepared().map_or([None; 4], |env| env.nearby_liquid_sounds(wow))
+    }
+
     /// Same camera verdict consumed by the environment, never the body's water depth.
     pub fn camera_submerged(&self) -> bool {
         self.rooms

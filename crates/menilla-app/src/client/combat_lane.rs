@@ -174,7 +174,7 @@ impl NativeSession {
             ));
         }
         // Presentation has its own actual packet requests, never health authority.
-        combat_presentation.event(event, objects);
+        let presentation = combat_presentation.event(event, objects);
         self.combat_lane.extend(
             combat_presentation
                 .take_melee_feedback()
@@ -200,7 +200,7 @@ impl NativeSession {
             self.combat_lane
                 .push((super::group::stamp(), CombatNotice::Feedback(event.clone())));
         }
-        cast || action || aura || item || time || feedback || has_floating || level_up
+        cast || action || aura || item || time || feedback || has_floating || level_up || presentation
     }
     pub(super) fn combat_object_notice(
         &mut self,
