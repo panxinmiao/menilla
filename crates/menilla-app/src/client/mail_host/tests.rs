@@ -49,6 +49,79 @@ fn create_mailbox(h: &crate::client::tests::Harness) {
 
 #[test]
 #[ignore = "requires installed MailFrame; MemoryNet"]
+fn installed_send_mail_attachment_refreshes_when_its_template_arrives() {
+    let (mut session, h, mut time) = setup();
+    let me = session.objects().active_player().unwrap();
+    let mut slots = vec![];
+    put_guid(&mut slots, 532, CARRIED);
+    send(&h, item(CARRIED, ITEM_ENTRY, 3, false, &[]));
+    send(&h, values(me, &slots));
+    create_mailbox(&h);
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut session, &mut time);
+    let mailbox = ObjectRef::of(MAILBOX, session.objects().object(MAILBOX).unwrap());
+    let ui = session.world_ui.as_mut().unwrap();
+    ui.script
+        .host_out(|vm| ui.host.use_gameobject_here(vm, mailbox, true));
+    lua::<()>(
+        &mut session,
+        r#"
+        MailFrameTab_OnClick(2)
+        assert(SendMailFrame:IsVisible())
+        PickupContainerItem(0, 1)
+        ClickSendMailItemButton()
+        assert(SendMailSubjectEditBox:GetText() == "")
+        assert(SendMailCODButton:IsEnabled() == 0)
+        MailAttachmentUpdates = 0
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("MAIL_SEND_INFO_UPDATE")
+        f:SetScript("OnEvent", function() MailAttachmentUpdates = MailAttachmentUpdates + 1 end)
+        "#,
+    );
+    // A refusal drops the original wait; each later read registers its own callback
+    // while the cache coalesces their wire queries.
+    send(
+        &h,
+        SessionEvent::ItemTemplate {
+            entry: ITEM_ENTRY,
+            info: None,
+        },
+    );
+    pump(&mut session, &mut time);
+    h.commands.try_iter().for_each(drop);
+    lua::<()>(
+        &mut session,
+        r#"
+        assert(MailAttachmentUpdates == 0)
+        MailFrameTab_OnClick(1)
+        MailFrameTab_OnClick(2)
+        GetSendMailItem()
+        "#,
+    );
+    let owners: Vec<_> = h
+        .commands
+        .try_iter()
+        .filter_map(|c| match c {
+            ClientCommand::ItemQuery {
+                entry: ITEM_ENTRY,
+                guid,
+            } => Some(guid),
+            _ => None,
+        })
+        .collect();
+    template(&h, ITEM_ENTRY, info(&session, "Parcel"));
+    pump(&mut session, &mut time);
+    let shown: (String, String, u32, u32) = lua(
+        &mut session,
+        "return SendMailSubjectEditBox:GetText(), SendMailPackageButtonCount:GetText(), SendMailCODButton:IsEnabled(), MailAttachmentUpdates",
+    );
+    assert_eq!(shown, ("Parcel (3)".into(), "3".into(), 1, 2));
+    assert_eq!(owners, [0]);
+    session.shutdown().unwrap();
+}
+
+#[test]
+#[ignore = "requires installed MailFrame; MemoryNet"]
 fn installed_auction_mail_subjects_follow_item_availability_at_list_time() {
     let (mut session, h, mut time) = setup();
     let late = ITEM_ENTRY + 1;

@@ -81,6 +81,7 @@ pub(crate) enum InventoryWait {
     CooldownQuery,
     Merchant,
     Stationery,
+    SendMail,
     Trade,
     AuctionPage(usize),
     AuctionMessage,

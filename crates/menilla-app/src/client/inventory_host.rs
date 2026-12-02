@@ -745,6 +745,13 @@ impl ClientHost {
             W::AuctionPage(_) | W::AuctionMessage | W::AuctionSell => {
                 self.auction_item_landed(script, answer);
             }
+            W::SendMail => {
+                if answer.known {
+                    script.fire_event("MAIL_SEND_INFO_UPDATE", vec![]);
+                    script.signal_point(self);
+                }
+                return true;
+            }
             W::Trade => {
                 if answer.known {
                     script.fire_event("TRADE_UPDATE", vec![]);

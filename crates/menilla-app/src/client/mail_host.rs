@@ -588,6 +588,23 @@ impl ClientHost {
     ) -> Option<CallTail> {
         match call {
             ScriptCall::Mail(call) => self.apply_mail_call(script, call.clone()),
+            ScriptCall::RecordAsk(RecordAsk::SendMailItem(guid)) => {
+                let s = self.shared.borrow();
+                if let Some(entry) = s
+                    .objects
+                    .object(*guid)
+                    .and_then(|o| o.fields.object_entry())
+                {
+                    // GetSendMailItem (0x4ae604) registers one callback per read,
+                    // passing guid 0 even though it used the object to find the entry.
+                    if s.casting_items
+                        .template(entry, 0, Ask::Event(&s.commands))
+                        .is_none()
+                    {
+                        s.casting_items.wait_for(entry, InventoryWait::SendMail);
+                    }
+                }
+            }
             ScriptCall::RecordAsk(RecordAsk::Mail { mail_id, lookup }) => {
                 record_ask(
                     &mut self.shared.borrow_mut(),
