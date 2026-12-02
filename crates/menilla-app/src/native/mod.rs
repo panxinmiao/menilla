@@ -668,6 +668,51 @@ impl Client {
         self.cinematic.sync_narration(&mut self.audio);
     }
 
+    fn world_host<'a>(
+        &'a mut self,
+        engine: &'a mut Engine,
+        catalogs: &'a std::rc::Rc<crate::client::ClientCatalogs>,
+        mouse: crate::client::control::MouseHandoff,
+    ) -> (&'a mut NativeSession, objects::Presentation<'a>) {
+        let loading = self.loading.is_some() || self.transports.arrival_pending();
+        let bindings = objects::Presentation {
+            item_asks: &mut self.item_asks,
+            engine,
+            world: &mut self.world,
+            world_load: &mut self.loading,
+            data: &self.data,
+            maps: &self.maps,
+            virtual_seconds: self.virtual_elapsed.as_secs_f64(),
+            retiring: &mut self.retiring_motions,
+            portraits: &mut self.portraits,
+            death_loot: &mut self.death_loot,
+            camera: &mut self.camera,
+            minimap_environment: &mut self.minimap_environment,
+            spell_consequences: &mut self.spell_consequences,
+            packet_audio: &mut self.packet_audio,
+            zone_audio: &mut self.zone_audio,
+            weather: &mut self.weather,
+            audio: &mut self.audio,
+            cinematic: &mut self.cinematic,
+            hard_landings: &mut self.hard_landings,
+            transports: &mut self.transports,
+            catalogs,
+            motion: &mut self.motion,
+            errors: &mut self.errors,
+            controller: self.session.controller(),
+            clock: crate::client::control::ControlClock {
+                now_secs: self.virtual_elapsed.as_secs_f32(),
+                delta: Duration::from_secs_f32(self.virtual_delta),
+            },
+            mouse,
+            control_frame_time: None,
+            transport_profile: None,
+            empty_scene: self.empty_scene,
+            loading,
+        };
+        (&mut self.session, bindings)
+    }
+
     fn update(
         &mut self,
         engine: &mut Engine,
@@ -767,7 +812,6 @@ impl Client {
         self.was_focused = focused;
         let session_started = Instant::now();
         let mut glue_entry = self.session.state != ClientState::InWorld;
-        let loading = self.loading.is_some() || self.transports.arrival_pending();
         let catalogs = self.session.catalogs.clone();
         let profiling_session = self.profile.enabled();
         let mut control_frame_time = (profiling_session
@@ -776,46 +820,15 @@ impl Client {
         let mut session_profile =
             profiling_session.then(crate::client::pump_profile::PumpProfile::default);
         let mut transport_profile = profiling_session.then(objects::TransportFrameProfile::default);
-        let frame = self.session.pump_with_ui_frame_profiled(
+        let (session, mut bindings) = self.world_host(engine, &catalogs, mouse);
+        bindings.control_frame_time = control_frame_time.as_mut();
+        bindings.transport_profile = transport_profile.as_mut();
+        let frame = session.pump_with_ui_frame_profiled(
             ui_frame.elapsed,
             dt,
             real_delta,
             ui_frame,
-            &mut objects::Presentation {
-                item_asks: &mut self.item_asks,
-                engine,
-                world: &mut self.world,
-                world_load: &mut self.loading,
-                data: &self.data,
-                maps: &self.maps,
-                virtual_seconds: self.virtual_elapsed.as_secs_f64(),
-                retiring: &mut self.retiring_motions,
-                portraits: &mut self.portraits,
-                death_loot: &mut self.death_loot,
-                camera: &mut self.camera,
-                minimap_environment: &mut self.minimap_environment,
-                spell_consequences: &mut self.spell_consequences,
-                packet_audio: &mut self.packet_audio,
-                zone_audio: &mut self.zone_audio,
-                weather: &mut self.weather,
-                audio: &mut self.audio,
-                cinematic: &mut self.cinematic,
-                hard_landings: &mut self.hard_landings,
-                transports: &mut self.transports,
-                catalogs: &catalogs,
-                motion: &mut self.motion,
-                errors: &mut self.errors,
-                controller,
-                clock: crate::client::control::ControlClock {
-                    now_secs: self.virtual_elapsed.as_secs_f32(),
-                    delta: Duration::from_secs_f32(dt),
-                },
-                mouse,
-                control_frame_time: control_frame_time.as_mut(),
-                transport_profile: transport_profile.as_mut(),
-                empty_scene: self.empty_scene,
-                loading,
-            },
+            &mut bindings,
             menilla_world::ui::StockUi::tick_before_render,
             session_profile.as_mut(),
         )?;
@@ -1481,6 +1494,14 @@ impl Client {
                 .stream_load_progress()
                 .is_some_and(|progress| !progress.complete);
             world.update_at_with_weather(engine, dt, real_now, Some(self.weather.state()))?;
+            // The GO drivers just retired or replaced their one-shots. Complete
+            // pending releases before this frame's picking and presentation.
+            let finished = self.session.finished_gameobject_plays();
+            if !finished.is_empty() {
+                let (session, mut bindings) = self.world_host(engine, &catalogs, mouse);
+                session.release_finished_gameobjects(finished, &mut bindings);
+            }
+            let world = self.world.as_mut().expect("object release keeps the map");
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
             let water_started = Instant::now();
             #[cfg(any(feature = "test-support", feature = "rdg-profile"))]

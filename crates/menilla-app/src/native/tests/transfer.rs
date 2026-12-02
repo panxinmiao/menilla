@@ -912,6 +912,8 @@ mod deadmines_goblins;
 mod deadmines_powder;
 #[path = "door_model_visibility.rs"]
 mod door_model_visibility;
+#[path = "rookery_egg.rs"]
+mod rookery_egg;
 #[path = "missile_log.rs"]
 mod missile_log;
 #[path = "play_spell_visual.rs"]

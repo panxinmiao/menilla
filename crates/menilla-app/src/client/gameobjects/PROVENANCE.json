@@ -75,7 +75,7 @@
     "limits": "No real account/server, new GPU/OS click, visual GO animation or full-client acceptance claimed by these source/CPU checks."
   },
   "remaining_boundaries": [
-    "Despawn and object-release holds, Spawn on update type 3, GAMEOBJECT_ANIMPROGRESS and GameObject animation-event sound callbacks remain separate. Door and button collision continues to follow the wire state.",
+    "Spawn on update type 3, GAMEOBJECT_ANIMPROGRESS and GameObject animation-event sound callbacks remain separate. Door and button collision continues to follow the wire state.",
     "Click-to-Move GameObject approach/arrival is a typed debt. Because no walk starts, an out-of-range click retains ERR_USE_TOO_FAR. No invented travel success or fake distance is used.",
     "Mailbox use reaches the stock mail window locally. Its MAIL_SHOW listener requests the inbox. Readable text enters the stock item-text window, while meeting-stone use keeps its typed local window request.",
     "Complete questgiver panels/markers/status-query reask/field teardown, trainer old-close/list request, binder/spirit healer gates/events, spirit-guide adoption and source talk animation/vocal consumers remain separate owner nodes. Basic Gossip/ListInventory and other pure service send arms are real commands.",
@@ -125,6 +125,14 @@
     ],
     "engine_revision": "295629b3fda98c2d6569464daf541d9457c767e3",
     "note": "Composition digests only; historical acceptance scopes are unchanged."
+  },
+  "native_despawn_animation": {
+    "source": [
+      "crates/benilla-app/src/go_anim.rs",
+      "crates/benilla-app/src/net/objects/update.rs"
+    ],
+    "behavior": "Opcode 0x215 requests authored id 157 on the slot shared with Custom0..3. Release and destroy consult the model at that packet. The actual transient play keeps the allocation live until its clock ends. A create, values, movement or near block can cancel its pending release. A completed Despawn retains its terminal pose.",
+    "validation_selector": "installed_rookery_egg_plays_its_hatch_through_the_destroy_packet"
   },
   "native_wire_animation": {
     "behavior": "Seed rest directly from the first live descriptor at M2 attachment. The pinned handler types play Open, Close, Destroy and Rebuild for their corresponding wire state edges, resolving authored variations through the animation RNG. A completed window arms the current state's rest. Existing GameObject collision follows the wire independently.",

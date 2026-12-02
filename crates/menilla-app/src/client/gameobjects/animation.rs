@@ -1,4 +1,4 @@
-//! Pinned open-lock, loot-source, reset and custom GameObject animation lanes.
+//! Pinned GameObject animation requests and release at the end of an authored play.
 use super::strategy::ResolvedState;
 use crate::client::{ClientHost, NativeSession, host::SharedState, selection::ObjectRef};
 use benilla_protocol::{SessionEvent, messages::ObjectType};
@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub(crate) struct Animations {
     attached: BTreeMap<u64, (ObjectRef, GameObjectAnimationHandle)>,
+    // A small list of transient plays, in the order release was requested.
+    releasing: Vec<ObjectRef>,
     opens: Vec<ObjectRef>,
     loot_source: Option<ObjectRef>,
 }
@@ -32,6 +34,7 @@ impl Animations {
     pub(crate) fn notice(&mut self, notice: &ObjectNotice) {
         if let ObjectNotice::Released(guid) | ObjectNotice::Destroyed(guid) = *notice {
             self.attached.remove(&guid);
+            self.releasing.retain(|object| object.guid != guid);
         }
     }
 
@@ -62,11 +65,52 @@ impl Animations {
                 }
                 true
             }
+            SessionEvent::GameObjectDespawnAnim { guid } => {
+                if let Some(handle) =
+                    object_ref(objects, guid).and_then(|object| self.handle(object))
+                {
+                    handle.despawn();
+                }
+                true
+            }
             _ => false,
         }
     }
 
+    pub(crate) fn hold_at_release(&mut self, guid: u64, record: &ObjectRecord) -> bool {
+        let object = ObjectRef::of(guid, record);
+        let holding = self.handle(object).is_some_and(GameObjectAnimationHandle::will_hold);
+        if holding && !self.releasing.contains(&object) {
+            self.releasing.push(object);
+        }
+        holding
+    }
+
+    /// Take only the plays the actual driver has finished or replaced.
+    pub(crate) fn finished_releases(&mut self) -> Vec<ObjectRef> {
+        let mut finished = Vec::new();
+        self.releasing.retain(|object| {
+            let playing = self.attached.get(&object.guid).is_some_and(|(identity, handle)| {
+                identity == object && handle.holds()
+            });
+            if !playing {
+                finished.push(*object);
+            }
+            playing
+        });
+        finished
+    }
+
     fn settle(&mut self, objects: &ObjectWorld, loot_source: Option<u64>) {
+        // A later values, create, movement or near block can cancel a pending
+        // release while the same clip is still playing.
+        for &identity in &self.releasing {
+            if let Some(handle) = self.handle(identity) {
+                handle.set_release_pending(objects.object(identity.guid).is_some_and(|r| {
+                    r.allocation == identity.allocation && r.release_pending()
+                }));
+            }
+        }
         for object in std::mem::take(&mut self.opens) {
             if object_ref(objects, object.guid) == Some(object) {
                 if let Some(handle) = self.handle(object) {

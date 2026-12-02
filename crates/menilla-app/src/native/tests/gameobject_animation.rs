@@ -243,6 +243,7 @@ fn installed_gameobject_prediction_and_custom_animation_use_the_live_chest() {
     step(&mut client, &mut engine, &mut elapsed);
     assert_eq!(facts(&client), (1, Some(146)));
 
+    let allocation = client.session.objects().object(CHEST).unwrap().allocation;
     send(SessionEvent::ObjectDestroyed(CHEST));
     send(SessionEvent::GameObjectCustomAnim {
         guid: CHEST,
@@ -250,5 +251,13 @@ fn installed_gameobject_prediction_and_custom_animation_use_the_live_chest() {
     });
     send(SessionEvent::ObjectUpdateEnd);
     step(&mut client, &mut engine, &mut elapsed);
+    // Closing still pins the chest at the destroy packet. The following
+    // Custom0 therefore reaches the same model and replaces the closing play.
+    assert_eq!(facts(&client), (1, Some(153)));
+    assert_eq!(client.session.objects().object(CHEST).unwrap().allocation, allocation);
+    for _ in 0..27 {
+        step(&mut client, &mut engine, &mut elapsed);
+    }
     assert!(client.session.objects().object(CHEST).is_none());
+    assert_eq!(client.session.objects().released(CHEST).unwrap().allocation, allocation);
 }

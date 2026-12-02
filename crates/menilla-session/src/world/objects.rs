@@ -33,6 +33,9 @@ pub struct ObjectRecord {
     /// Canonical allocation identity. Re-listing/reactivation never changes it.
     pub allocation: u64,
     holds: u32,
+    /// The model's play hold sampled at the last release request. Independent
+    /// owners can acquire or relinquish counted holds during the same play.
+    play_hold: bool,
     release_pending: bool,
 }
 
@@ -70,6 +73,10 @@ impl NotifyContext {
     }
 }
 impl ObjectRecord {
+    pub fn release_pending(&self) -> bool {
+        self.release_pending
+    }
+
     pub fn is_unit(&self) -> bool {
         matches!(
             self.fields.object_type(),
@@ -345,13 +352,44 @@ impl ObjectWorld {
         guid: u64,
         before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
     ) -> Vec<ObjectNotice> {
-        let release = self.live.get_mut(&guid).is_some_and(|r| {
+        if let Some(r) = self.live.get_mut(&guid) {
             r.holds = r.holds.saturating_sub(1);
-            r.holds == 0 && r.release_pending
-        });
+        }
+        self.release_if_ready(guid, before_deactivate)
+    }
+
+    /// The animation driver has finished its play on this live allocation.
+    /// A subsequent values, create, movement or near block may already have
+    /// cancelled the pending release while the clip continued.
+    pub fn release_after_play_observed(
+        &mut self,
+        guid: u64,
+        allocation: u64,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
+    ) -> Vec<ObjectNotice> {
+        let Some(r) = self
+            .live
+            .get_mut(&guid)
+            .filter(|r| r.allocation == allocation)
+        else {
+            return Vec::new();
+        };
+        r.play_hold = false;
+        self.release_if_ready(guid, before_deactivate)
+    }
+
+    fn release_if_ready(
+        &mut self,
+        guid: u64,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
+    ) -> Vec<ObjectNotice> {
         let mut notices = Vec::new();
-        if release {
-            self.release(guid, &mut notices, before_deactivate);
+        if self
+            .live
+            .get(&guid)
+            .is_some_and(|r| r.release_pending && r.holds == 0 && !r.play_hold)
+        {
+            self.release_unheld(guid, &mut notices, before_deactivate);
         }
         notices
     }
@@ -411,21 +449,33 @@ impl ObjectWorld {
         self.pass.reactivated.push(guid);
         out.push(ObjectNotice::Reactivated(guid));
     }
-    fn release(
+    fn defer_release(
+        &mut self,
+        guid: u64,
+        play_holds: &mut dyn FnMut(u64, &ObjectRecord) -> bool,
+    ) -> bool {
+        let Some(r) = self.live.get_mut(&guid) else {
+            return false;
+        };
+        r.play_hold = play_holds(guid, r);
+        if r.holds > 0 || r.play_hold {
+            r.release_pending = true;
+            return true;
+        }
+        false
+    }
+    fn release_unheld(
         &mut self,
         guid: u64,
         out: &mut Vec<ObjectNotice>,
         before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
     ) {
-        if self.live.get(&guid).is_some_and(|r| r.holds > 0) {
-            self.live.get_mut(&guid).unwrap().release_pending = true;
-            return;
-        }
         if !self.live.contains_key(&guid) {
             return;
         }
         before_deactivate(self, guid);
         let mut r = self.remove_listed(guid);
+        r.release_pending = false;
         if let Some(handoff) = super::motion::MotionHandoff::take(guid, &mut r, self.motion_origin)
         {
             self.deactivated_motion.push(handoff);
@@ -492,6 +542,7 @@ impl ObjectWorld {
                 listed: 0,
                 allocation: self.next_allocation,
                 holds: 0,
+                play_hold: false,
                 release_pending: false,
             };
             self.insert_listed(guid, r);
@@ -536,6 +587,25 @@ impl ObjectWorld {
         event: &SessionEvent,
         now: std::time::Instant,
         world: Option<&dyn super::motion::MotionWorld>,
+        before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
+    ) -> Option<Vec<ObjectNotice>> {
+        self.apply_at_with_play_holds(
+            event,
+            now,
+            world,
+            &mut |_, r| r.play_hold,
+            before_deactivate,
+        )
+    }
+
+    /// During each release lookup, sample the model's current or pending
+    /// one-shot at this packet's place, ahead of its animation drive.
+    pub fn apply_at_with_play_holds(
+        &mut self,
+        event: &SessionEvent,
+        now: std::time::Instant,
+        world: Option<&dyn super::motion::MotionWorld>,
+        play_holds: &mut dyn FnMut(u64, &ObjectRecord) -> bool,
         before_deactivate: &mut dyn FnMut(&ObjectWorld, u64),
     ) -> Option<Vec<ObjectNotice>> {
         let mut out = Vec::new();
@@ -637,22 +707,22 @@ impl ObjectWorld {
             SessionEvent::ObjectsRemoved(guids) => {
                 // Source 0x465f10: ordinary guids first, except our own player;
                 // then 0x465f75's first-pass guids, with no self exception.
-                for guid in guids.iter().filter(|g| !guid::first_pass(**g)) {
-                    if self.self_guid == Some(*guid) {
-                        continue;
+                let me = self.self_guid;
+                let ordinary = guids
+                    .iter()
+                    .copied()
+                    .filter(|&g| !guid::first_pass(g) && Some(g) != me);
+                let ahead = guids.iter().copied().filter(|&g| guid::first_pass(g));
+                for guid in ordinary.chain(ahead) {
+                    if !self.defer_release(guid, play_holds) {
+                        self.release_unheld(guid, &mut out, before_deactivate);
                     }
-                    self.release(*guid, &mut out, before_deactivate);
-                }
-                for guid in guids.iter().filter(|g| guid::first_pass(**g)) {
-                    self.release(*guid, &mut out, before_deactivate);
                 }
             }
             SessionEvent::ObjectDestroyed(guid) => {
                 if self.take_released(*guid).is_some() {
                     out.push(ObjectNotice::Destroyed(*guid));
-                } else if self.live.get(guid).is_some_and(|r| r.holds > 0) {
-                    self.live.get_mut(guid).unwrap().release_pending = true;
-                } else if self.live.contains_key(guid) {
+                } else if !self.defer_release(*guid, play_holds) && self.live.contains_key(guid) {
                     before_deactivate(self, *guid);
                     let mut record = self.remove_listed(*guid);
                     if let Some(handoff) =
@@ -963,6 +1033,100 @@ mod lifecycle_observer_tests {
             spline: None,
             fields: ObjectFields::from_pairs(&fields).into_created(ObjectType::Player),
         });
+    }
+
+    fn remove_with_play(
+        world: &mut ObjectWorld,
+        event: &SessionEvent,
+        playing: bool,
+    ) -> Vec<ObjectNotice> {
+        world
+            .apply_at_with_play_holds(
+                event,
+                std::time::Instant::now(),
+                None,
+                &mut |_, _| playing,
+                &mut |_, _| assert!(!playing, "a held removal must not deactivate"),
+            )
+            .unwrap()
+    }
+
+    #[test]
+    fn animation_and_counted_holds_release_only_after_both_finish() {
+        for play_ends_first in [true, false] {
+            let mut world = ObjectWorld::default();
+            create(&mut world, 8, None);
+            let allocation = world.object(8).unwrap().allocation;
+            assert!(world.hold(8));
+            assert!(
+                remove_with_play(&mut world, &SessionEvent::ObjectDestroyed(8), true).is_empty()
+            );
+            assert!(world.object(8).unwrap().release_pending());
+            let mut seen = Vec::new();
+            let mut observe = |w: &ObjectWorld, guid| {
+                seen.push((guid, w.object(guid).unwrap().allocation));
+            };
+            let released = if play_ends_first {
+                assert!(
+                    world
+                        .release_after_play_observed(8, allocation, &mut observe)
+                        .is_empty()
+                );
+                world.unhold_observed(8, &mut observe)
+            } else {
+                assert!(world.unhold_observed(8, &mut observe).is_empty());
+                world.release_after_play_observed(8, allocation, &mut observe)
+            };
+            assert_eq!(released, [ObjectNotice::Released(8)]);
+            assert_eq!(seen, [(8, allocation)]);
+            assert_eq!(world.released(8).unwrap().allocation, allocation);
+            assert!(!world.released(8).unwrap().release_pending());
+            assert_eq!(
+                world.apply(&SessionEvent::ObjectDestroyed(8)).unwrap(),
+                [ObjectNotice::Destroyed(8)]
+            );
+        }
+    }
+
+    #[test]
+    fn lookup_cancels_the_release_and_a_later_packet_resamples_the_play() {
+        let mut world = ObjectWorld::default();
+        create(&mut world, 8, None);
+        let old = world.object(8).unwrap().allocation;
+        let away = SessionEvent::ObjectsRemoved(vec![8]);
+        assert!(remove_with_play(&mut world, &away, true).is_empty());
+        world.apply(&SessionEvent::ObjectValues {
+            guid: 8,
+            fields: ObjectFields::from_pairs(&[(22, 15)]),
+        });
+        assert!(!world.object(8).unwrap().release_pending());
+        assert!(
+            world
+                .release_after_play_observed(8, old, &mut |_, _| panic!())
+                .is_empty()
+        );
+        assert_eq!(world.object(8).unwrap().fields.unit_health(), Some(15));
+
+        // The second destroy sees the one-shot overwritten by an unplayable
+        // request, even before the frame driver has polled its completion.
+        assert!(remove_with_play(&mut world, &away, true).is_empty());
+        assert_eq!(
+            remove_with_play(&mut world, &SessionEvent::ObjectDestroyed(8), false),
+            [ObjectNotice::Destroyed(8)]
+        );
+        create(&mut world, 8, None);
+        let replacement = world.object(8).unwrap().allocation;
+        assert_ne!(old, replacement);
+        assert!(remove_with_play(&mut world, &away, true).is_empty());
+        assert!(
+            world
+                .release_after_play_observed(8, old, &mut |_, _| panic!())
+                .is_empty()
+        );
+        assert_eq!(
+            world.release_after_play_observed(8, replacement, &mut |_, _| {}),
+            [ObjectNotice::Released(8)]
+        );
     }
 
     #[test]
