@@ -904,6 +904,10 @@ mod raid_roster;
 mod gameobject_animation;
 #[path = "deadmines_door.rs"]
 mod deadmines_door;
+#[path = "deadmines_goblins.rs"]
+mod deadmines_goblins;
+#[path = "deadmines_powder.rs"]
+mod deadmines_powder;
 #[path = "door_model_visibility.rs"]
 mod door_model_visibility;
 #[path = "missile_log.rs"]

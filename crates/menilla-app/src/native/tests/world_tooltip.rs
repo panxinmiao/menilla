@@ -12,7 +12,12 @@ use winit::{
     event::{DeviceId, WindowEvent},
 };
 
-fn hover(client: &mut Client, engine: &mut Engine, elapsed: &mut Duration, key: PickKey) {
+pub(super) fn hover(
+    client: &mut Client,
+    engine: &mut Engine,
+    elapsed: &mut Duration,
+    key: PickKey,
+) {
     let guid = match key {
         PickKey::Unit(g) | PickKey::Object(g) => g,
     };

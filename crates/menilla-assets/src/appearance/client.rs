@@ -93,8 +93,10 @@ pub fn prepare(
     path: &str,
     request: &ClientAppearanceRequest,
 ) -> Result<NativeAppearance> {
+    // CreatureDisplayInfoExtra also dresses NPC races outside the character
+    // creation list, including goblins with a baked body atlas.
     ensure!(
-        (1..=8).contains(&request.race) && request.sex <= 1,
+        request.race != 0 && request.sex <= 1,
         "invalid source character race/sex"
     );
     let file = benilla_formats::m2_file_name(path).context("character model is not M2")?;

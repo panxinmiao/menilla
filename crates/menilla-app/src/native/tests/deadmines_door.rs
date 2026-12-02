@@ -321,3 +321,181 @@ fn installed_deadmines_factory_door_shows_its_wire_pose_and_enters_already_open(
         "the warrior must pass the initially open door"
     );
 }
+
+#[test]
+#[ignore = "requires installed Deadmines map, working lever model and stock UI; Metal, MemoryNet"]
+fn installed_factory_lever_sends_use_and_moves_the_door_only_on_reply() {
+    use super::world_tooltip::hover;
+    use crate::native::pointer::installed_world::record;
+    use menilla_session::ClientCommand;
+    use menilla_world::runtime::source_picking::PickKey;
+    use winit::event::{DeviceId, ElementState, MouseButton, WindowEvent};
+
+    // VMaNGOS spawn 26188 runs OPEN_DOOR on 30533, behind Rhahk'Zor's gate.
+    // The original realm returns a lockless BUTTON with a three-second reset.
+    const LEVER: u64 = 0xf110_0000_0000_0000 | (101831 << 24) | 26188;
+    const LEVER_AT: [f32; 3] = [-188.136, -460.313, 54.5591];
+    let (mut client, mut engine, mut elapsed, wire, _) = transfer_fixture(Destination {
+        map: 36,
+        position: [-191.4, -461.3, 54.5],
+        orientation: 0.294,
+        label: "Factory lever on the far side of the gate",
+    });
+    spawn_door(&mut client, &mut engine, &mut elapsed, &wire, 1);
+    wire.events
+        .send(SessionEvent::ObjectCreate {
+            guid: LEVER,
+            kind: EntityKind::GameObject,
+            display_id: Some(295),
+            position: LEVER_AT,
+            orientation: 1.72788,
+            scale: 1.,
+            speeds: None,
+            mover: None,
+            transport_progress: None,
+            transport: None,
+            spline: None,
+            fields: ObjectFields::from_pairs(&[
+                (2, 0x21),
+                (3, 101831),
+                (4, 1f32.to_bits()),
+                (8, 295),
+                (12, 0.760406f32.to_bits()),
+                (13, 0.649448f32.to_bits()),
+                (FIELD_GAMEOBJECT_STATE, 1),
+                (15, LEVER_AT[0].to_bits()),
+                (16, LEVER_AT[1].to_bits()),
+                (17, LEVER_AT[2].to_bits()),
+                (18, 1.72788f32.to_bits()),
+                (21, 1),
+            ])
+            .into_created(ObjectType::GameObject),
+        })
+        .unwrap();
+    let mut data = [0; 24];
+    data[2] = 196608;
+    wire.events
+        .send(SessionEvent::GameObjectInfo {
+            entry: 101831,
+            type_id: 1,
+            display_id: 295,
+            name: "门轴".into(),
+            data,
+        })
+        .unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    wait(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        "lever on the wall",
+        |c| {
+            c.world
+                .as_ref()
+                .is_some_and(|w| w.client_actor_root(LEVER).is_some() && w.client_pick_ready())
+        },
+    );
+    hover(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        PickKey::Object(LEVER),
+    );
+    let tooltip: String = client
+        .session
+        .world_ui
+        .as_ref()
+        .unwrap()
+        .script
+        .eval("return GameTooltipTextLeft1:GetText()")
+        .unwrap();
+    assert_eq!(tooltip, "门轴");
+    assert_eq!(client.pointer.diagnostics()["picture"], "Interact");
+    capture(&client, &mut engine, "factory-lever-hover");
+    let state = |c: &Client, guid| {
+        c.session
+            .objects()
+            .object(guid)
+            .unwrap()
+            .fields
+            .gameobject_state()
+    };
+    let click = |client: &mut Client, engine: &Engine| {
+        let pixel = client.cursor.unwrap();
+        for state in [ElementState::Pressed, ElementState::Released] {
+            record(
+                client,
+                engine,
+                pixel,
+                WindowEvent::MouseInput {
+                    device_id: DeviceId::dummy(),
+                    state,
+                    button: MouseButton::Right,
+                },
+            );
+        }
+    };
+    click(&mut client, &engine);
+    step(&mut client, &mut engine, &mut elapsed);
+    let uses = || {
+        wire.commands
+            .try_iter()
+            .filter_map(|command| match command {
+                ClientCommand::GameObjUse { guid } => Some(guid),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(uses(), [LEVER]);
+    assert_eq!(state(&client, DOOR), Some(1));
+    // The server puts the button in use and separately opens its associated door.
+    wire.events
+        .send(SessionEvent::ObjectValues {
+            guid: LEVER,
+            fields: ObjectFields::from_pairs(&[(9, 1), (FIELD_GAMEOBJECT_STATE, 0)]),
+        })
+        .unwrap();
+    set_door_state(&wire, 0);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(state(&client, LEVER), Some(0));
+    assert_eq!(state(&client, DOOR), Some(0));
+    let arm = |guid| {
+        let owner = menilla_world::effects::client::Owner {
+            guid,
+            allocation: client.session.objects().object(guid).unwrap().allocation,
+        };
+        client
+            .world
+            .as_ref()
+            .unwrap()
+            .client_gameobject_animation(owner)
+            .unwrap()
+    };
+    let lever_arm = arm(LEVER);
+    let door_arm = arm(DOOR);
+    advance(&mut client, &mut engine, &mut elapsed, 90);
+    assert_eq!(lever_arm.facts(), Some((0, Some(149))));
+    assert_eq!(door_arm.facts(), Some((0, Some(149))));
+    capture(&client, &mut engine, "factory-lever-used");
+    // The button resets independently. A player can use it again with the gate open.
+    wire.events
+        .send(SessionEvent::ObjectValues {
+            guid: LEVER,
+            fields: ObjectFields::from_pairs(&[(9, 0), (FIELD_GAMEOBJECT_STATE, 1)]),
+        })
+        .unwrap();
+    wire.events.send(SessionEvent::ObjectUpdateEnd).unwrap();
+    advance(&mut client, &mut engine, &mut elapsed, 90);
+    assert_eq!(lever_arm.facts(), Some((1, Some(147))));
+    assert_eq!(door_arm.facts(), Some((0, Some(149))));
+    hover(
+        &mut client,
+        &mut engine,
+        &mut elapsed,
+        PickKey::Object(LEVER),
+    );
+    assert!(uses().is_empty());
+    click(&mut client, &engine);
+    step(&mut client, &mut engine, &mut elapsed);
+    assert_eq!(uses(), [LEVER]);
+}
