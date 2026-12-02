@@ -438,6 +438,7 @@ mod tests {
                     move_speed: 2.5,
                     blend_time: 0.,
                     frequency: 32768,
+                    variation_next: None,
                     replay: (0, 0),
                     clip_name: format!("{id}"),
                 })

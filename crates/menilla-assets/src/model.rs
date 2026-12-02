@@ -2157,6 +2157,7 @@ mod doodad_rig_tests {
             bounds_min: [-1.; 3],
             bounds_max: [1.; 3],
             frequency: 1,
+            variation_next: None,
             min_replay: 0,
             max_replay: 0,
             bones: vec![],
@@ -2229,7 +2230,7 @@ mod source_form_admission_tests {
     fn clip(id: u16, index: usize) -> ModelAnimation {
         ModelAnimation { anim_id:id, seq_index:index, start_ms:0, end_ms:1000, duration:1.,
             looping:true, move_speed:0., blend_time:0., bounds_center:[0.;3], bounds_radius:1.,
-            bounds_min:[-1.;3], bounds_max:[1.;3], frequency:1, min_replay:0, max_replay:0,
+            bounds_min:[-1.;3], bounds_max:[1.;3], frequency:1, variation_next:None, min_replay:0, max_replay:0,
             bones:vec![], events:vec![] }
     }
     fn identity_channel(clip: &mut ModelAnimation) {

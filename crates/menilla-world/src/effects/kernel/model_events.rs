@@ -33,6 +33,7 @@ mod tests {
             bounds_min: [0.; 3],
             bounds_max: [0.; 3],
             frequency: 1,
+            variation_next: None,
             min_replay: 1,
             max_replay: 1,
             bones: vec![],

@@ -26,6 +26,7 @@ fn model(upper: bool) -> ModelAnimations {
                 move_speed: if id == 5 { 7. } else { 2.5 },
                 blend_time: 0.2,
                 frequency: 32768,
+                variation_next: None,
                 replay: (0, 0),
                 clip_name: format!("seq{i}"),
             })

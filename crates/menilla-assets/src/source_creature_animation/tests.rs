@@ -11,6 +11,7 @@ fn clip(id: u16, node: usize, upper: bool) -> ModelClip {
         move_speed: if id == 5 { 7. } else { 2.5 },
         blend_time: 0.2,
         frequency: 32768,
+        variation_next: None,
         replay: (0, 0),
         clip_name: format!("seq{node}"),
     }
@@ -278,6 +279,7 @@ fn matches_318_independently_executed_pinned_source_cases() {
                         .map(|(i, w)| {
                             let mut c = clip(16, i, false);
                             c.frequency = w.as_u64().unwrap() as u16;
+                            c.variation_next = Some(i + 1);
                             c
                         })
                         .collect(),

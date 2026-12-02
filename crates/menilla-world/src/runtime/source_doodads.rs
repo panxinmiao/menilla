@@ -94,16 +94,13 @@ impl Source {
         self.tier() != DoodadTier::Static || self.arms_for_sound()
     }
     fn pick_variation(&self, id: u16, roll: u16) -> Option<&benilla_formats::ModelAnimation> {
-        let mut roll = i32::from(roll);
-        let mut head = None;
-        for clip in self.animations.iter().filter(|c| c.anim_id == id) {
-            head.get_or_insert(clip.as_ref());
-            if roll < i32::from(clip.frequency) {
-                return Some(clip);
-            }
-            roll -= i32::from(clip.frequency);
-        }
-        head
+        menilla_assets::source_creature_animation::pick_linked_variation(
+            &self.animations,
+            id,
+            || roll,
+            |clip| clip.as_ref().into(),
+        )
+        .map(AsRef::as_ref)
     }
 }
 impl Clock {

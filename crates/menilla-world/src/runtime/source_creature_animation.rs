@@ -817,6 +817,7 @@ mod tests {
                 bounds_min: [-1.; 3],
                 bounds_max: [1.; 3],
                 frequency: 32768,
+                variation_next: None,
                 min_replay: 2,
                 max_replay: 2,
                 bones: (0..2)

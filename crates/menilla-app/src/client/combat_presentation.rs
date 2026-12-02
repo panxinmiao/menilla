@@ -147,6 +147,7 @@ pub(crate) enum PresentationDebt {
 }
 #[derive(Clone, Copy, Debug)]
 struct Hold {
+    channel: bool,
     spell_id: u32,
     anim_id: u16,
 }
@@ -574,16 +575,25 @@ impl CombatPresentation {
             .and_then(|k| k.positive_anim())
         {
             self.unit(objects, unit).unwrap().hold = Some(Hold {
+                channel: false,
                 spell_id: id,
                 anim_id,
             });
         }
     }
-    pub(crate) fn reap(&mut self, objects: &ObjectWorld, unit: u64, id: u32, force: bool) {
+    pub(crate) fn reap(&mut self, objects: &ObjectWorld, unit: u64, id: u32) {
+        self.stop_hold(objects, unit, id, false);
+    }
+    fn stop_hold(&mut self, objects: &ObjectWorld, unit: u64, id: u32, include_channel: bool) {
         let Some(state) = self.unit(objects, unit) else {
             return;
         };
-        if state.hold.is_some_and(|h| h.spell_id == id) {
+        // Fail/Reap spare the channel kit (0x614179). GO applies its own
+        // channel gate before the spell-keyed stop, including auto-repeat.
+        if state
+            .hold
+            .is_some_and(|h| h.spell_id == id && (include_channel || !h.channel))
+        {
             state.hold = None;
         }
         self.debts.push_back(PresentationDebt::StopHold {
@@ -597,7 +607,7 @@ impl CombatPresentation {
             allocation: objects.object(unit).map_or(0, |r| r.allocation),
             at: super::group::stamp(),
             spell_id: id,
-            force,
+            force: false,
         });
     }
     fn go(
@@ -620,10 +630,10 @@ impl CombatPresentation {
                 .object(unit)
                 .is_some_and(|r| r.fields.unit_channel_spell() != 0);
         if !channel {
-            self.reap(objects, unit, id, false);
+            self.stop_hold(objects, unit, id, true);
         }
         if let Some(repeat) = auto_repeat {
-            self.reap(objects, unit, repeat, false);
+            self.stop_hold(objects, unit, repeat, true);
         }
         if spells
             .and_then(|s| s.catalog.get(id))
@@ -669,7 +679,7 @@ impl CombatPresentation {
                 self.start(objects, unit, spell_id, spells, visuals, weapon_visual)
             }
             SpellEffect::AbortCasting { unit, spell_id } => {
-                self.reap(objects, unit, spell_id, false)
+                self.reap(objects, unit, spell_id)
             }
             SpellEffect::Go {
                 caster, spell_id, ..
@@ -760,7 +770,7 @@ impl CombatPresentation {
                 }
             }
             SessionEvent::SpellFailedOther { caster, spell_id } => {
-                self.reap(objects, *caster, *spell_id, false)
+                self.reap(objects, *caster, *spell_id)
             }
             SessionEvent::CastResult {
                 spell_id,
@@ -768,7 +778,7 @@ impl CombatPresentation {
                 ..
             } => {
                 if let Some(unit) = objects.active_player() {
-                    self.reap(objects, unit, *spell_id, false);
+                    self.reap(objects, unit, *spell_id);
                 }
             }
             SessionEvent::SpellGo { .. } => self.debts.push_back(PresentationDebt::SpellGoFx(
@@ -819,6 +829,7 @@ impl CombatPresentation {
                     .and_then(|k| k.positive_anim())
                 {
                     self.unit(objects, guid)?.hold = Some(Hold {
+                        channel: true,
                         spell_id: channel,
                         anim_id,
                     });
@@ -1473,6 +1484,61 @@ mod tests {
             None
         );
     }
+    #[test]
+    #[ignore = "requires installed original Fishing Spell and SpellVisualKit tables"]
+    fn installed_fishing_recast_preserves_the_channel_pose_until_the_field_clears() {
+        use benilla_protocol::field::FIELD_UNIT_CHANNEL_SPELL;
+        const FISHING: u32 = 7620;
+        let mut chain =
+            benilla_formats::Chain::open(&benilla_formats::wow_data().unwrap()).unwrap();
+        let spells = Spells::load(&mut chain).unwrap();
+        let visuals = benilla_formats::load_spell_visual_catalog(&mut chain).unwrap();
+        let expected = visuals.kit(830).unwrap().positive_anim().unwrap();
+        let mut objects = objects();
+        let mut p = CombatPresentation::default();
+        let poll = |p: &mut CombatPresentation, objects: &ObjectWorld| {
+            p.frame(
+                objects,
+                ATTACKER,
+                false,
+                Some(&spells),
+                Some(&visuals),
+                &NameCache::default(),
+            )
+            .unwrap()
+            .cast_hold
+        };
+        let set_channel = |o: &mut ObjectWorld, spell| {
+            o.apply(&SessionEvent::ObjectValues {
+                guid: ATTACKER,
+                fields: ObjectFields::from_pairs(&[(FIELD_UNIT_CHANNEL_SPELL, spell)]),
+            });
+            o.apply(&SessionEvent::ObjectUpdateEnd);
+        };
+        set_channel(&mut objects, FISHING);
+        assert_eq!(poll(&mut p, &objects), Some(expected));
+        p.event(
+            &SessionEvent::SpellFailedOther {
+                caster: ATTACKER,
+                spell_id: FISHING,
+            },
+            &objects,
+        );
+        p.reap(&objects, ATTACKER, FISHING);
+        p.go(
+            &objects,
+            ATTACKER,
+            FISHING,
+            Some(&spells),
+            Some(&visuals),
+            None,
+            None,
+        );
+        assert_eq!(poll(&mut p, &objects), Some(expected));
+        set_channel(&mut objects, 0);
+        assert_eq!(poll(&mut p, &objects), None);
+    }
+
     #[test]
     fn channel_poll_emits_unstamped_cuts_before_replacement_and_spares_another_cast_hold() {
         let mut o = objects();

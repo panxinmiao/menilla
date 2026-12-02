@@ -22,7 +22,7 @@ pub use driver::{run_ground_frame, Frame, Request};
 pub use driver_helpers::oneshot_is_live;
 use driver_helpers::*;
 pub use model::{
-    find_resolved, publish_animation_selection_metadata, ModelAnimations, ModelClip,
+    find_resolved, pick_linked_variation, publish_animation_selection_metadata, ModelAnimations, ModelClip, Variation,
     PreparedAnimations, ResolvedAnim,
 };
 pub use rng::AnimRng;

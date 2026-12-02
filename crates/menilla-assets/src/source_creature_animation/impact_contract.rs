@@ -17,6 +17,7 @@ fn model(masked: bool) -> ModelAnimations {
                 move_speed: 0.,
                 blend_time: 0.,
                 frequency: 32768,
+                variation_next: None,
                 replay: (0, 0),
                 clip_name: format!("seq{node}"),
             })

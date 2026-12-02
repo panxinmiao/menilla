@@ -40,7 +40,7 @@ pub fn publish_animation_selection_metadata(
                 .unwrap_or("");
             json!({"animation_id":clip.anim_id,"sequence_index":clip.seq_index,
             "duration":clip.duration,"looping":clip.looping,"move_speed":clip.move_speed,
-            "blend_time":clip.blend_time,"frequency":clip.frequency,
+            "blend_time":clip.blend_time,"frequency":clip.frequency,"variation_next":clip.variation_next,
             "replay":[clip.min_replay,clip.max_replay],"clip_name":name})
         })
         .collect::<Vec<_>>();
@@ -105,6 +105,7 @@ pub struct ModelClip {
     pub move_speed: f32,
     pub blend_time: f32,
     pub frequency: u16,
+    pub variation_next: Option<usize>,
     pub replay: (u32, u32),
     pub clip_name: String,
 }
@@ -172,12 +173,23 @@ impl PreparedAnimations {
                 move_speed: number("move_speed")?,
                 blend_time: number("blend_time")?,
                 frequency: u16::try_from(u("frequency")?)?,
+                variation_next: serde_json::from_value(row["variation_next"].clone())?,
                 replay: (
                     u32::try_from(replay[0].as_u64().context("replay min missing")?)?,
                     u32::try_from(replay[1].as_u64().context("replay max missing")?)?,
                 ),
                 clip_name: row["clip_name"].as_str().unwrap_or("").to_owned(),
             });
+        }
+        // Models prepared before the file links were published used file order.
+        for (i, row) in rows.iter().enumerate() {
+            if row.get("variation_next").is_none() {
+                let id = clips[i].anim_id;
+                clips[i].variation_next = clips[i + 1..]
+                    .iter()
+                    .find(|clip| clip.anim_id == id)
+                    .map(|clip| clip.seq_index);
+            }
         }
         let catalog = if value["catalog_available"].as_bool() == Some(true) {
             Some(AnimDataCatalog::from_rows(
@@ -218,6 +230,58 @@ impl PreparedAnimations {
     }
 }
 
+/// M2Sequence slot, identifier, roll weight and variationNext file slot.
+#[derive(Clone, Copy)]
+pub struct Variation {
+    pub slot: usize,
+    pub id: u16,
+    pub weight: u16,
+    pub next: Option<usize>,
+}
+
+impl From<&benilla_formats::ModelAnimation> for Variation {
+    fn from(clip: &benilla_formats::ModelAnimation) -> Self {
+        Self {
+            slot: clip.seq_index,
+            id: clip.anim_id,
+            weight: clip.frequency,
+            next: clip.variation_next,
+        }
+    }
+}
+
+/// Walk the file links, including jumps over unlinked clips of the same id.
+/// A culled zero-length slot ends the walk. A cycle cannot outlive the directory.
+pub fn pick_linked_variation<T>(
+    clips: &[T],
+    id: u16,
+    roll: impl FnOnce() -> u16,
+    row: impl Fn(&T) -> Variation,
+) -> Option<&T> {
+    let head = clips.iter().find(|clip| row(clip).id == id)?;
+    let mut current = head;
+    let mut roll = i32::from(roll());
+    for _ in 0..clips.len() {
+        let info = row(current);
+        if roll < i32::from(info.weight) {
+            return Some(current);
+        }
+        roll -= i32::from(info.weight);
+        let Some(slot) = info.next else { break };
+        // A dense directory can address the slot directly. Prepared subsets keep
+        // the original file slots even when some clips have not been published.
+        let Some(next) = clips
+            .get(slot)
+            .filter(|c| row(c).slot == slot)
+            .or_else(|| clips.iter().find(|c| row(c).slot == slot))
+        else {
+            break;
+        };
+        current = next;
+    }
+    Some(head)
+}
+
 impl ModelAnimations {
     pub fn find(&self, anim_id: u16) -> Option<&ModelClip> {
         self.clips.iter().find(|c| c.anim_id == anim_id)
@@ -225,16 +289,17 @@ impl ModelAnimations {
 
     /// Exact source weighted chain: exhausted/zero-weight tails retain head.
     pub fn pick_variation(&self, anim_id: u16, roll: u16) -> Option<&ModelClip> {
-        let mut roll = i32::from(roll);
-        let mut head = None;
-        for c in self.clips.iter().filter(|c| c.anim_id == anim_id) {
-            head.get_or_insert(c);
-            if roll < i32::from(c.frequency) {
-                return Some(c);
-            }
-            roll -= i32::from(c.frequency);
-        }
-        head
+        pick_linked_variation(
+            &self.clips,
+            anim_id,
+            || roll,
+            |c| Variation {
+                slot: c.seq_index,
+                id: c.anim_id,
+                weight: c.frequency,
+                next: c.variation_next,
+            },
+        )
     }
 
     pub fn resolve(&self, requested: u16, catalog: &AnimDataCatalog) -> ResolvedAnim {

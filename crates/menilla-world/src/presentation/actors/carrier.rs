@@ -6,7 +6,7 @@ use benilla_formats::{Chain, CollisionMesh, WmoDoodad};
 use menilla_assets::{
     environment_data::{PlacementId, SourceTransform, WmoPlacement},
     material_animation::{carrier_blend_action_name, ModelAnimationKind},
-    source_creature_animation::AnimRng,
+    source_creature_animation::{pick_linked_variation, AnimRng, Variation},
     source_prop_light::PropLight,
     source_world_lights::{PreparedWmoLighting, StaticM2LightInput},
     DecodedModel, PublishedModel,
@@ -153,12 +153,11 @@ impl super::ClientActors {
 
 #[derive(Clone, Copy)]
 struct Clip {
-    id: u16,
+    variation: Variation,
     base: ActionHandle,
     twin: ActionHandle,
     duration: f32,
     blend: f32,
-    frequency: u16,
     replay: (u32, u32),
 }
 
@@ -207,7 +206,7 @@ impl Host {
             (None, None) => Some(STAND),
             (None, Some(arm)) if now >= arm.until => {
                 completed = true;
-                match arm.clip.id {
+                match arm.clip.variation.id {
                     ACCELERATE => Some(CRUISE),
                     DECELERATE => Some(STAND),
                     STAND | CRUISE => None,
@@ -239,16 +238,7 @@ impl Host {
     }
 
     fn variation(&self, id: u16, rng: &mut AnimRng) -> Option<Clip> {
-        let mut clips = self.clips.iter().copied().filter(|clip| clip.id == id);
-        let first = clips.next()?;
-        let mut roll = i32::from(rng.draw());
-        for clip in std::iter::once(first).chain(clips) {
-            if roll < i32::from(clip.frequency) {
-                return Some(clip);
-            }
-            roll -= i32::from(clip.frequency);
-        }
-        Some(first)
+        pick_linked_variation(&self.clips, id, || rng.draw(), |c| c.variation).copied()
     }
 
     fn arm(
@@ -476,12 +466,11 @@ impl WorldView {
                 let twin =
                     mixer.add_action_named(carrier_blend_action_name(source.seq_index), copy);
                 clips.push(Clip {
-                    id: source.anim_id,
+                    variation: source.as_ref().into(),
                     base,
                     twin,
                     duration: source.duration,
                     blend: source.blend_time.max(0.),
-                    frequency: source.frequency,
                     replay: (source.min_replay, source.max_replay),
                 });
             }
@@ -853,7 +842,7 @@ mod tests {
         let playing = |view: &WorldView, engine: &Engine, id| {
             let (node, active) = host(view);
             let arm = active.expect("current sail sequence");
-            assert_eq!(arm.clip.id, id);
+            assert_eq!(arm.clip.variation.id, id);
             let scene = engine.scene_manager.active_scene().unwrap();
             let action = scene
                 .animation_mixers

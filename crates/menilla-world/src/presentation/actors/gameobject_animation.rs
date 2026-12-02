@@ -338,15 +338,13 @@ impl Driver {
                 window.kind = WindowKind::Settled;
             }
         }
-        let mut roll = i32::from(rng.draw());
-        let family = || rig.animations.iter().filter(|clip| clip.anim_id == id);
-        let choice = family()
-            .find(|clip| {
-                let hits = roll < i32::from(clip.frequency);
-                roll -= i32::from(clip.frequency);
-                hits
-            })
-            .or_else(|| family().next());
+        let roll = rng.draw();
+        let choice = menilla_assets::source_creature_animation::pick_linked_variation(
+            &rig.animations,
+            id,
+            || roll,
+            |clip| clip.as_ref().into(),
+        );
         let Some(clip) = choice.or_else(|| {
             // Keep the existing published rest-slot fallback for rows whose
             // playable-id directory resolves to a different animation family.

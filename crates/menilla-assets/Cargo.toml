@@ -15,6 +15,10 @@ path = "src/lib.rs"
 name = "wmo_camera_rooms"
 path = "tests/wmo_camera_rooms.rs"
 
+[[test]]
+name = "animation_variations"
+path = "tests/animation_variations.rs"
+
 [lints]
 workspace = true
 
