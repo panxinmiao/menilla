@@ -123,6 +123,19 @@ fn installed_death_dialogs_use_canonical_packets_timers_names_and_exact_reclaim_
     assert_eq!(lua::<f32>(&mut s, "return P13.deadTimer"), 360.);
     assert_eq!(lua::<u32>(&mut s, "return P13.deadCursor"), 10);
     assert_eq!(lua::<u32>(&mut s, "return GetCursorMoney()"), 0);
+    lua::<()>(
+        &mut s,
+        r#"
+        local shown = {}
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("UI_ERROR_MESSAGE")
+        f:SetScript("OnEvent", function() table.insert(shown, arg1) end)
+        ShowUIPanel(MerchantFrame)
+        assert(not MerchantFrame:IsVisible())
+        assert(ERR_PLAYER_DEAD ~= "" and shown[1] == ERR_PLAYER_DEAD)
+        f:UnregisterEvent("UI_ERROR_MESSAGE")
+        "#,
+    );
     assert!(lua::<bool>(
         &mut s,
         "return StaticPopup_Visible('DEATH') ~= nil"

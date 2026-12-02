@@ -84,7 +84,14 @@ fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_rep
 
     lua::<()>(
         &mut s,
-        "InviteByName('Newpeer'); AcceptGroup(); DeclineGroup(); InviteToParty('party1');          UninviteFromParty('party1'); PromoteToPartyLeader('party1'); SetLootMethod('group', 3);          SetLootThreshold(4); ConvertToRaid(); LeaveParty(); RequestRaidInfo();          assert(GetNumPartyMembers()==2); assert(GetNumRaidMembers()==0);",
+        r#"
+        InviteByName('Newpeer'); AcceptGroup(); DeclineGroup(); InviteToParty('party1')
+        UninviteFromParty('party1')
+        SlashCmdList.UNINVITE(' Remotepeer ')
+        PromoteToPartyLeader('party1'); SetLootMethod('group', 3); SetLootThreshold(4)
+        ConvertToRaid(); LeaveParty(); RequestRaidInfo()
+        assert(GetNumPartyMembers()==2); assert(GetNumRaidMembers()==0)
+        "#,
     );
     let commands: Vec<_> = h.commands.try_iter().collect();
     assert!(
@@ -97,13 +104,14 @@ fn installed_party_and_raid_calls_send_in_lua_order_without_inventing_server_rep
                 ClientCommand::TutorialFlag { id: 0x11 },
                 ClientCommand::GroupInvite { name: invite },
                 ClientCommand::GroupUninvite { name: kick },
+                ClientCommand::GroupUninvite { name: slash_kick },
                 ClientCommand::GroupSetLeader { guid: HELD },
                 ClientCommand::LootMethod { method: 3, master: 0, threshold: 3 },
                 ClientCommand::LootMethod { method: 2, master: HELD, threshold: 4 },
                 ClientCommand::GroupRaidConvert,
                 ClientCommand::GroupLeave,
                 ClientCommand::RequestRaidInfo,
-            ] if new == "Newpeer" && invite == "Localpeer" && kick == invite
+            ] if new == "Newpeer" && invite == "Localpeer" && kick == invite && slash_kick == "Remotepeer"
         ),
         "{commands:?}",
     );

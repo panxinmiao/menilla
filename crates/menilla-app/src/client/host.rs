@@ -227,14 +227,14 @@ pub(super) fn display_line(
 ) {
     use benilla_ui::{messages::MsgKind, script::ScriptValue};
     let record = benilla_ui::messages::by_key(key);
-    if text.is_empty() {
-        return;
-    }
     if let Some(record) = record {
         shared
             .borrow_mut()
             .actions
             .push(HostAction::MessageSound(record));
+    }
+    if text.is_empty() {
+        return;
     }
     let event = match record.map_or(MsgKind::Error, |r| r.kind) {
         MsgKind::Info => "UI_INFO_MESSAGE",
@@ -632,6 +632,10 @@ impl CallHost for ClientHost {
             self.emote_here(script, request);
             return Some(Box::new(|_| {}));
         }
+        if let ScriptCall::DisplayError(key) = &call {
+            display_key(script, &self.shared, key);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::SendChat(send) = &call {
             if self.send_chat_here(script, send.clone()) {
                 return Some(Box::new(|_| {}));
@@ -663,6 +667,7 @@ impl CallHost for ClientHost {
         let command = match &call {
             ScriptCall::Pvp(benilla_ui::script::PvpCall::Toggle) => Some(ClientCommand::TogglePvp),
             ScriptCall::RequestTimePlayed => Some(ClientCommand::PlayedTime),
+            ScriptCall::Uninvite(name) => Some(ClientCommand::GroupUninvite { name: name.clone() }),
             ScriptCall::AddonMessage(send) => Some(ClientCommand::AddonMessage {
                 distribution: send.distribution,
                 text: send.text.clone(),
