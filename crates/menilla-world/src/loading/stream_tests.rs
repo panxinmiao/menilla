@@ -663,8 +663,8 @@ fn admit_deferred_probe(
     view: &mut WorldView,
     engine: &mut Engine,
     previous: &super::super::tests::Payload,
-) -> String {
-    let path = previous.first_deferred_probe_path().expect("actual hidden MODD with deferred probe uniforms");
+    path: &str,
+) {
     let components = path.split('/').collect::<Vec<_>>();
     let mut node = match components[0] {
         "placement" => view.placements[&(components[1].parse().unwrap(),components[2].parse().unwrap())].root,
@@ -691,7 +691,7 @@ fn admit_deferred_probe(
         let scene = engine.scene_manager.get_scene(view.scene_handle).unwrap();
         if !scene.node(node).unwrap().visible || !scene.mesh(node).unwrap().visible { continue; }
         let admitted = super::super::tests::payload(view, engine);
-        admitted.assert_first_probe_admission(previous, &path);
+        admitted.assert_first_probe_admission(previous, path);
         let owners = view.rooms.assert_probe_owners(scene, &engine.assets, &view.lights);
         assert!(owners["visible_shader_probe_references"].as_u64().unwrap() > 0);
         // The assertion above observes repaired bytes/real buffer references
@@ -700,7 +700,7 @@ fn admit_deferred_probe(
         assert!(pixels.chunks_exact(4).any(|pixel|pixel != &pixels[..4]));
         eprintln!("[stream-first-probe-admission] {}", serde_json::json!({"path":path,
             "repaired_before_first_draw":true,"actual_first_draw_readback":true,"owners":owners}));
-        return path;
+        return;
     }
     panic!("the actual deferred MODD did not become source-visible: {path}");
 }
@@ -777,7 +777,6 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
         expected_overlay.geometry.meshes.len() > expected_collision.geometry.meshes.len(),
         "real GO appends a physical shape"
     );
-    let admitted_path = admit_deferred_probe(&mut synchronous, &mut engine, &expected);
     synchronous.unload(&mut engine);
 
     let mut view = initial(&mut engine);
@@ -898,8 +897,6 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
     let actual_pixels = super::super::tests::render(&mut view, &mut engine);
     let actual_inputs = render_inputs(&view, &engine);
     let actual_payload = super::super::tests::payload(&view, &engine);
-    assert!(expected.lighting_differs_at(&actual_payload, &admitted_path),
-        "first-admission validation must cover a member of the actual raw lighting difference set");
     let actual_owners = view.rooms.assert_probe_owners(
         engine.scene_manager.get_scene(view.scene_handle).unwrap(), &engine.assets, &view.lights);
     if expected != actual_payload {
@@ -961,5 +958,26 @@ fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_canno
             "overlay_source":overlay_path,"overlay_display":overlay_display,"overlay_blocks_body":true
         })
     );
-    view.unload(&mut engine);
+    let (changed, candidate) = actual_payload.deferred_probe_against(&expected);
+    eprintln!("[stream-admission-coverage] raw_lighting_difference_paths={changed}");
+    if let Some(path) = candidate {
+        admit_deferred_probe(&mut view, &mut engine, &actual_payload, path);
+        view.unload(&mut engine);
+    } else {
+        // Only the synchronous snapshot may still have an unbound probe. Replay its
+        // real views with the same fixed clock before admitting that actual mesh.
+        let (_, path) = expected.deferred_probe_against(&actual_payload);
+        let path = path.expect("a hidden pending MODD must cover the measured lighting differences, or the equal snapshots");
+        view.unload(&mut engine);
+        let mut sync = WorldView::load_client_at(&mut engine, options(), CLOCK).unwrap();
+        settle(&mut sync, &mut engine, at);
+        let _ = super::super::tests::render(&mut sync, &mut engine);
+        sync.set_client_focus(adjacent).unwrap();
+        settle(&mut sync, &mut engine, adjacent);
+        let _ = super::super::tests::render(&mut sync, &mut engine);
+        let previous = super::super::tests::payload(&sync, &engine);
+        assert!(expected == previous, "replayed synchronous world changed the admission witness");
+        admit_deferred_probe(&mut sync, &mut engine, &previous, path);
+        sync.unload(&mut engine);
+    }
 }

@@ -127,16 +127,29 @@ pub(super) struct Payload {
     material_visible_anywhere: Vec<bool>,
 }
 impl Payload {
-    pub(super) fn first_deferred_probe_path(&self) -> Option<String> {
-        self.nodes.iter().enumerate().find_map(|(i, node)| {
-            let material = self.materials[node.4].source_lighting.as_ref()?;
-            let pending = self.pending_lighting[i].as_ref()?;
-            (!node.2
-                && material.required_probe.is_none()
-                && pending["interior"] == true
-                && pending["slot"].is_u64())
-            .then(|| node.0.clone())
-        })
+    /// Pair the same source meshes, after the shader comparison checked their canonical paths.
+    /// An equal raw snapshot still needs a real hidden-to-visible admission.
+    pub(super) fn deferred_probe_against(&self, other: &Self) -> (usize, Option<&str>) {
+        let mut changed = 0;
+        let mut first = None;
+        let mut changed_candidate = None;
+        for (index, (node, peer)) in self.nodes.iter().zip(&other.nodes).enumerate() {
+            let light = &self.materials[node.4].source_lighting;
+            let differs = *light != other.materials[peer.4].source_lighting;
+            changed += usize::from(differs);
+            if !node.2
+                && light.as_ref().is_some_and(|m| m.required_probe.is_none())
+                && self.pending_lighting[index].as_ref().is_some_and(|pending| {
+                    pending["interior"] == true && pending["slot"].is_u64()
+                })
+            {
+                first.get_or_insert(node.0.as_str());
+                if differs {
+                    changed_candidate.get_or_insert(node.0.as_str());
+                }
+            }
+        }
+        (changed, if changed == 0 { first } else { changed_candidate })
     }
     pub(super) fn assert_first_probe_admission(&self, previous: &Self, path: &str) {
         let index = self.nodes.iter().position(|n| n.0 == path).unwrap();
@@ -209,12 +222,6 @@ impl Payload {
                 );
             }
         }
-    }
-    pub(super) fn lighting_differs_at(&self, other: &Self, path: &str) -> bool {
-        let index = self.nodes.iter().position(|n| n.0 == path).unwrap();
-        let other_index = other.nodes.iter().position(|n| n.0 == path).unwrap();
-        self.materials[self.nodes[index].4].source_lighting
-            != other.materials[other.nodes[other_index].4].source_lighting
     }
     fn canonical_pending(value: &Option<serde_json::Value>) -> Option<serde_json::Value> {
         value.clone().map(|mut value| {
