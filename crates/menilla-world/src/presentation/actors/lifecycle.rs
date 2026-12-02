@@ -222,6 +222,7 @@ impl ActorState {
             status: ActorStatus::NoDisplay,
             scale: ScaleEase::new(source::scale(input)),
             transport_rotation: None,
+            unloaded_transport: None,
             gameobject_solid: false,
             gameobject_animation: None,
             driver: None,
@@ -270,6 +271,7 @@ impl WorldView {
             let rebound = actor.owner != Some(owner);
             if actor.owner.is_some_and(|previous| previous != owner) {
                 actor.transport_rotation = None;
+                actor.unloaded_transport = None;
             }
             actor.owner = Some(owner);
             if rebound && actor.committed_display().is_some() {
@@ -508,6 +510,7 @@ impl WorldView {
         };
         self.client_actors.entity_index.remove(&actor.entity);
         actor.pending_display = false; // refresh_live_display excludes DespawnFade.
+        actor.unloaded_transport = None;
         actor.pending_display_row = None;
         actor.pending_attach = false;
         actor.preparing = None;

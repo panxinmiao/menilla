@@ -345,6 +345,7 @@ impl super::ClientActors {
                     actor.mount.failed = true;
                     log::warn!("mount display {}: {error:#}", actor.mount.display);
                 } else {
+                    actor.unloaded_transport = None;
                     self.errors.insert(finished.ticket.guid, format!("{error:#}"));
                 }
             }
@@ -487,6 +488,7 @@ impl crate::WorldView {
         for actor in self.client_actors.actors.values_mut() {
             actor.preparing = None;
             actor.mount.preparing = None;
+            actor.unloaded_transport = None;
         }
     }
 }

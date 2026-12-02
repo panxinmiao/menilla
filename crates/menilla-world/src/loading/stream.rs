@@ -674,6 +674,7 @@ impl ClientWorldStream {
         let Some(mut tile) = view.tiles.remove(&location) else {
             return;
         };
+        view.gather_readiness.retire_tile(location);
         view.rooms.remove_tile(&tile.source);
         view.forget_client_sound_terrain(&tile.source);
         self.root_release = Some(RootRelease::terrain(tile.root));

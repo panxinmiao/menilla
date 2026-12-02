@@ -29,6 +29,8 @@ pub(crate) struct StaticCollisionInputs {
     epoch: u64,
     origin: Vec3,
     one_object: bool,
+    readiness: menilla_movement::GatherReadiness,
+    generation: u64,
     sources: Vec<Source>,
     dynamic: Option<DynamicBodies>,
 }
@@ -122,7 +124,8 @@ impl StaticCollisionInputs {
             self.one_object,
             shapes,
         )?;
-        let world = Arc::new(menilla_movement::BodyWorld::new(&geometry)?);
+        let world = Arc::new(menilla_movement::BodyWorld::new(&geometry)?
+            .with_gather_readiness(self.readiness, self.generation));
         let resident_ground = Arc::new(SourceGroundQuery::with_body_hulls(source.clone(), &[]));
         let ground_query = SourceGroundQuery::with_body_overlay(resident_ground, &ground);
         let body = StaticBody {
@@ -232,6 +235,8 @@ impl WorldView {
             epoch: self.client_static_collision_revision,
             origin: self.origin,
             one_object: self.map_tiles.is_none(),
+            readiness: self.gather_readiness.clone(),
+            generation: self.gather_readiness.generation(),
             sources,
             dynamic: self.current_go_collision_snapshot(engine),
         })

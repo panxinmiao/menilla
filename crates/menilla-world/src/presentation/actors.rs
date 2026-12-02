@@ -115,6 +115,32 @@ impl ScaleEase {
         self.sample()
     }
 }
+/// A transport doodad holds its current chunk until its model attaches or fails.
+/// The registration belongs to this actor allocation, including while a load is in flight.
+struct UnloadedTransport {
+    guid: u64,
+    readiness: menilla_movement::GatherReadiness,
+    chunk: Option<(i32, i32)>,
+}
+
+impl UnloadedTransport {
+    fn place(&mut self, position_wow: [f32; 3]) {
+        let chunk = menilla_movement::GatherReadiness::chunk(position_wow[0], position_wow[1]);
+        if self.chunk != Some(chunk) {
+            self.readiness.set_transport(self.guid, Some(position_wow));
+            self.chunk = Some(chunk);
+        }
+    }
+}
+
+impl Drop for UnloadedTransport {
+    fn drop(&mut self) {
+        if self.chunk.is_some() {
+            self.readiness.set_transport(self.guid, None);
+        }
+    }
+}
+
 pub(crate) struct ActorState {
     /// A real scene node with the source NetEntity's lifetime. Body replacement
     /// changes only its M2 child; Kept reactivation creates a different node.
@@ -135,6 +161,7 @@ pub(crate) struct ActorState {
     scale: ScaleEase,
     /// Current timetable rotation in the render basis for this GO allocation.
     transport_rotation: Option<Quat>,
+    unloaded_transport: Option<UnloadedTransport>,
     gameobject_solid: bool,
     gameobject_animation: Option<Box<gameobject_animation::GameObjectAnimation>>,
     driver: Option<crate::runtime::source_creature_animation::SourceCreatureAnimation>,

@@ -385,6 +385,8 @@ pub struct BodyWorld {
     resident: bool,
     resident_bounds: Option<[[f32; 2]; 2]>,
     terrain: Option<crate::residency::TerrainResidency>,
+    gather: crate::GatherReadiness,
+    static_generation: u64,
     world_origin_wow: [f32; 2],
     fingerprint: u64,
     publication: u64,
@@ -467,6 +469,8 @@ impl BodyWorld {
         Ok(Self {
             layers: vec![layer],
             resident_layers: None,
+            gather: Default::default(),
+            static_generation: 0,
             resident: geometry.resident,
             resident_bounds: geometry.resident_bounds,
             terrain: geometry.terrain_tiles.as_ref().map(|tiles| {
@@ -477,6 +481,24 @@ impl BodyWorld {
             publication: next_publication(),
             preparation,
         })
+    }
+    /// Bind this immutable hull snapshot to the streaming state of its own scene.
+    pub fn with_gather_readiness(
+        mut self,
+        readiness: crate::GatherReadiness,
+        generation: u64,
+    ) -> Self {
+        self.gather = readiness;
+        self.static_generation = generation;
+        self
+    }
+    /// World-space gather used before accepting another unit's idle fall step.
+    pub fn gather_ready(&self, min: [f32; 3], max: [f32; 3], mask: u32) -> bool {
+        let [x, y] = self.world_origin_wow;
+        self.terrain_resident([y - max[1], x - max[0]], [y - min[1], x - min[0]])
+            && self.gather.ready(
+                self.terrain.as_ref(), self.static_generation, min, max, mask,
+            )
     }
     pub fn preparation_stats(&self) -> BodyPreparation {
         self.preparation
@@ -620,6 +642,8 @@ impl BodyWorld {
         Arc::new(Self {
             layers,
             resident_layers,
+            gather: self.gather.clone(),
+            static_generation: self.static_generation,
             resident: self.resident,
             resident_bounds: self.resident_bounds,
             terrain: self.terrain.clone(),
@@ -692,7 +716,7 @@ impl BodyWorld {
             && self
                 .terrain
                 .as_ref()
-                .is_none_or(|r| r.box_resident(min, max))
+                .is_none_or(|r| self.gather.terrain_ready(r, min, max))
     }
 }
 

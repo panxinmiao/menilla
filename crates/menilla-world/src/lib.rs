@@ -207,6 +207,7 @@ pub struct WorldView {
     tiles: BTreeMap<(u32, u32), TileResident>,
     #[cfg(not(target_arch = "wasm32"))]
     terrain_textures: terrain_textures::TerrainTexturePrewarm,
+    gather_readiness: menilla_movement::GatherReadiness,
     failed_tiles: BTreeSet<(u32, u32)>,
     failed_placements: BTreeSet<(bool, u32)>,
     placements: BTreeMap<(bool, u32), PlacedObject>,
@@ -477,6 +478,7 @@ impl WorldView {
             tiles: BTreeMap::new(),
             #[cfg(not(target_arch = "wasm32"))]
             terrain_textures: Default::default(),
+            gather_readiness: Default::default(),
             failed_tiles: BTreeSet::new(),
             failed_placements: BTreeSet::new(),
             placements: BTreeMap::new(),

@@ -6,7 +6,110 @@ use crate::runtime::{
 };
 use benilla_protocol::{EntityKind, ObjectFields};
 use menilla_movement::{BodyWorld, Capsule, Vec3 as BodyVec3};
-use std::time::Instant;
+use std::time::{Duration, Instant};
+
+#[test]
+#[ignore = "requires installed WoW MPQs and a headless GPU; real Mesa elevator model"]
+fn installed_unloaded_transport_holds_only_its_current_chunk_until_attachment_or_failure() {
+    use crate::presentation::actors::prepare::ActorPreparation;
+    use menilla_movement::BodyGeometry;
+
+    let data = benilla_formats::wow_data().expect("installed WoW Data");
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(128, 128, None)).unwrap();
+    let mut view = WorldView::load_client_at(
+        &mut engine,
+        crate::ViewOptions {
+            data,
+            ..Default::default()
+        },
+        100.,
+    )
+    .unwrap();
+    let a = [10., 10., 20.];
+    let b = [110., 10., 30.];
+    let mut geometry = BodyGeometry::flat_floor(150.);
+    geometry.terrain_tiles = Some(vec![[31, 31]]);
+    let body = BodyWorld::new(&geometry).unwrap().with_gather_readiness(
+        view.gather_readiness.clone(),
+        view.gather_readiness.generation(),
+    );
+    let ready = |p| body.gather_ready(p, p, 0xf00000);
+    assert!(ready(a) && ready(b));
+    let fields = |kind, display| {
+        ObjectFields::from_pairs(&[
+            (2, 0x21),
+            (4, 1f32.to_bits()),
+            (8, display),
+            (13, 1f32.to_bits()),
+            (21, kind),
+        ])
+    };
+    let guid = 0xf120_0000_0000_0001;
+    let input = |fields, position_wow| ActorInput {
+        guid,
+        kind: EntityKind::GameObject,
+        fields,
+        position_wow,
+        orientation: 0.,
+    };
+    let lift = fields(11, 360); // Mesa Elevator, ElevatorCar.mdx
+    let mobile_lift = fields(15, 360);
+    let ship = fields(15, 3015); // TransportShip.wmo
+    let door = fields(0, 360);
+
+    // Force an actual asynchronous open failure, keeping the display DBC from the install.
+    view.client_actors.preparation = Some(
+        ActorPreparation::start(std::env::temp_dir().join("menilla-absent-transport-model-data"))
+            .unwrap(),
+    );
+    view.observe_client_actor(&mut engine, input(&lift, a), ActorChange::Create)
+        .unwrap();
+    assert!(!ready(a) && ready(b));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !ready(a) {
+        assert!(Instant::now() < deadline, "failed transport stayed pending");
+        view.poll_client_actor_preparation().unwrap();
+        std::thread::yield_now();
+    }
+    assert_eq!(view.client_actor_preparation_stats().failed, 1);
+    view.remove_client_actor(&mut engine, guid);
+    view.cancel_client_actor_preparation();
+    view.enable_client_actor_preparation().unwrap();
+
+    for fields in [&ship, &door] {
+        view.observe_client_actor(&mut engine, input(fields, a), ActorChange::Create)
+            .unwrap();
+        assert!(ready(a), "only transport doodads register a chunk");
+        view.remove_client_actor(&mut engine, guid);
+    }
+    view.observe_client_actor(&mut engine, input(&mobile_lift, a), ActorChange::Create)
+        .unwrap();
+    assert!(!ready(a));
+    view.retire_client_actor(&mut engine, guid);
+    assert!(
+        ready(a),
+        "the entity stops holding the chunk when it retires"
+    );
+    view.observe_client_actor(&mut engine, input(&lift, a), ActorChange::Create)
+        .unwrap();
+    assert!(!ready(a) && ready(b));
+    view.update_client_transport_pose(&mut engine, guid, b, Quat::IDENTITY.to_array())
+        .unwrap();
+    assert!(ready(a) && !ready(b));
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while view.client_actor_root(guid).is_none() {
+        assert!(Instant::now() < deadline, "real elevator did not attach");
+        view.poll_client_actor_preparation().unwrap();
+        view.finish_client_actor_frame(&mut engine, &[input(&lift, b)])
+            .unwrap();
+        std::thread::yield_now();
+    }
+    assert!(
+        ready(b),
+        "the installed elevator no longer blocks gathering"
+    );
+}
 
 #[test]
 #[ignore = "requires installed read-only WoW MPQs and a headless GPU; real transport ship"]

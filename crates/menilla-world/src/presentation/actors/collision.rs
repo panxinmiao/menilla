@@ -301,7 +301,8 @@ impl WorldView {
                 self.map_tiles.is_none(),
                 shapes,
             )?;
-            let world = Arc::new(menilla_movement::BodyWorld::new(&geometry)?);
+            let world = Arc::new(menilla_movement::BodyWorld::new(&geometry)?
+                .with_gather_readiness(self.gather_readiness.clone(), self.gather_readiness.generation()));
             let resident_ground = self
                 .rooms
                 .ground_query()

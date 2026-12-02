@@ -82,6 +82,7 @@ impl WorldView {
                 status: ActorStatus::NoDisplay,
                 scale: ScaleEase::new(source::scale(input)),
                 transport_rotation: None,
+                unloaded_transport: None,
                 gameobject_solid: false,
                 gameobject_animation: None,
                 driver: None,
@@ -113,6 +114,19 @@ impl WorldView {
                 }
             }
             actor.publish_ready = true;
+            if input.kind == EntityKind::GameObject
+                && matches!(input.fields.gameobject_type_id(), 11 | 15)
+                && actor.root.is_none()
+                && catalogs.gameobjects.model_path(actor.display.unwrap_or(0)).is_some_and(|path| {
+                    path.rsplit_once('.').is_none_or(|(_, ext)| !ext.eq_ignore_ascii_case("wmo"))
+                })
+            {
+                actor.unloaded_transport.get_or_insert_with(|| UnloadedTransport {
+                    guid: input.guid,
+                    readiness: self.gather_readiness.clone(),
+                    chunk: None,
+                });
+            }
         }
         if !actor.publish_ready {
             self.client_actors.actors.insert(input.guid, actor);
@@ -383,6 +397,11 @@ impl WorldView {
             }
             Ok(actor.status.clone())
         });
+        if result.is_err() || actor.root.is_some() || (actor.preparing.is_none() && !actor.pending_attach) {
+            actor.unloaded_transport = None;
+        } else if let Some(transport) = &mut actor.unloaded_transport {
+            transport.place(input.position_wow);
+        }
         match &result {
             Ok(_) => {
                 self.client_actors.errors.remove(&input.guid);
@@ -865,7 +884,7 @@ impl WorldView {
         rotation: Quat,
         reset_display: bool,
     ) -> Result<bool> {
-        let Some(actor) = self.client_actors.actors.get(&guid) else {
+        let Some(actor) = self.client_actors.actors.get_mut(&guid) else {
             return Ok(false);
         };
         let root = actor.entity;
@@ -874,6 +893,9 @@ impl WorldView {
             .get_scene_mut(self.scene_handle)
             .context("client scene removed")?;
         let position = menilla_assets::wow_to_myth(position_wow) - self.origin;
+        if let Some(transport) = &mut actor.unloaded_transport {
+            transport.place(position_wow);
+        }
         let changed = scene
             .node(root)
             .is_some_and(|n| n.transform.position != position || n.transform.rotation != rotation);

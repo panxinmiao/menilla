@@ -88,6 +88,7 @@ impl WorldView {
                         no_effect_doodad: [false; 64],
                         impassable: false,
                         liquids: vec![],
+                        doodad_uids: vec![],
                     })
                     .collect(),
             ),

@@ -10,6 +10,8 @@ pub mod room_column;
 pub mod swim;
 pub mod mover;
 mod residency;
+mod gather;
+pub use gather::GatherReadiness;
 mod velocity_project;
 pub use collision::{BodyAudience, BodyGeometry, BodyMesh, BodyShape, BodyWorld, Capsule};
 pub use parry3d::math::Vec3;

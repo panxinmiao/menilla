@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 pub(super) struct Catalogs {
     pub creatures: CreatureCatalog,
-    gameobjects: GameObjectCatalog,
+    pub(super) gameobjects: GameObjectCatalog,
     races: CharCreateCatalog,
 }
 impl Catalogs {

@@ -4,8 +4,6 @@
 const GRID_ORIGIN: f32 = 17066.666;
 /// The tile grid's extent, `0x7ffab0`: a mapped coordinate must lie below it.
 const GRID_SPAN: f32 = 34133.332;
-/// Cells per yard, `0x810ae4`: eight cells to a chunk, sixteen chunks to a tile.
-const CELLS_PER_YARD: f32 = 0.24;
 
 /// The tiles whose terrain the mover's world query may gather, as of the last stream stage.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -62,6 +60,15 @@ impl TerrainResidency {
     /// `0x6aadfa` and a null chunk at `0x6aae1f`), and the box must lie on the grid (`0x6aa967`,
     /// `0x6aa98c`). benilla loads whole tiles, so a chunk is loaded when its tile is resident.
     pub fn box_resident(&self, min: [f32; 2], max: [f32; 2]) -> bool {
+        self.box_resident_or(min, max, |_| false)
+    }
+
+    pub(crate) fn box_resident_or(
+        &self,
+        min: [f32; 2],
+        max: [f32; 2],
+        extra: impl Fn((i32, i32)) -> bool,
+    ) -> bool {
         if self.one_object {
             return true;
         }
@@ -77,13 +84,9 @@ impl TerrainResidency {
         if !(hi[0] < GRID_SPAN && hi[1] < GRID_SPAN) {
             return false;
         }
-        // `0x6aa9b4`: the product stored as a float, less 0.5 on the x87 stack and `fistp`'d to
-        // nearest-even, then `>> 3` to the chunk (`0x6aaa23`) and `>> 4` to the tile (`0x6aaddc`).
-        let cell = |v: f32| (f64::from(v * CELLS_PER_YARD) - 0.5).round_ties_even() as i32;
-        let tile = |v: f32| (cell(v) >> 3) >> 4;
-        // Rows run along x and columns along y; the tile key is (column, row).
-        let (row0, row1) = (tile(lo[0]), tile(hi[0]));
-        let (col0, col1) = (tile(lo[1]), tile(hi[1]));
-        (row0..=row1).all(|row| (col0..=col1).all(|col| self.tile(col, row)))
+        let (col0, row0) = crate::GatherReadiness::chunk(max[0], max[1]);
+        let (col1, row1) = crate::GatherReadiness::chunk(min[0], min[1]);
+        let (row0, row1, col0, col1) = (row0 >> 4, row1 >> 4, col0 >> 4, col1 >> 4);
+        (row0..=row1).all(|row| (col0..=col1).all(|col| self.tile(col, row) || extra((col, row))))
     }
 }

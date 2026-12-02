@@ -109,6 +109,7 @@ enum Prepared {
         location: (u32, u32),
         source: String,
         chunks: Vec<benilla_formats::ChunkMesh>,
+        buildings: Vec<(u32, [[f32; 3]; 2])>,
         terrain: PublishedTerrainTile,
     },
     Model {
@@ -466,6 +467,7 @@ impl ClientWorldLoad {
             Prepared::Plan(total) => self.progress.total = total,
             Prepared::FailedTile { location, error } => {
                 view.failed_tiles.insert(location);
+                view.gather_readiness.fail_tile(location);
                 view.record_error(error);
                 self.progress.ready += 1;
             }
@@ -473,9 +475,31 @@ impl ClientWorldLoad {
                 location,
                 source,
                 chunks,
+                buildings,
                 terrain,
             } => {
                 self.touched_tiles.insert(location);
+                if self.streaming {
+                    // Static WMO roots, props and tile hulls become collidable in one publication.
+                    // An old snapshot must still wait for an incoming cross-tile building.
+                    let registered = |key| {
+                        view.placements.contains_key(&key) || view.failed_placements.contains(&key)
+                    };
+                    let buildings = buildings.into_iter()
+                        .filter(|(id, _)| !registered((true, *id)))
+                        .collect();
+                    let half = benilla_formats::CHUNK_SIZE * 0.5;
+                    let doodads = chunks.iter().filter_map(|chunk| {
+                        let p = chunk.positions.first()?;
+                        let ids: Vec<_> = chunk.doodad_uids.iter().copied()
+                            .filter(|id| !registered((false, *id))).collect();
+                        (!ids.is_empty()).then(|| (
+                            menilla_movement::GatherReadiness::chunk(p[0] - half, p[1] - half),
+                            ids,
+                        ))
+                    }).collect();
+                    view.gather_readiness.admit_tile(location, buildings, doodads);
+                }
                 #[cfg(any(feature = "test-support", feature = "rdg-profile"))]
                 let room_started = Instant::now();
                 view.rooms.add_tile(&source, &chunks);
@@ -588,6 +612,7 @@ impl ClientWorldLoad {
                                 .contains_key(&p.path.to_ascii_lowercase()) =>
                     {
                         view.failed_placements.insert(p.identity());
+                        view.gather_readiness.fail_placement(p.wmo, p.id);
                         view.record_error(format!(
                             "{} {}: {error:#}",
                             if p.wmo { "MODF" } else { "MDDF" },
@@ -1006,6 +1031,7 @@ fn prepare_resources(
         publisher.send(Prepared::Terrain {
             location,
             source,
+            buildings: tile.wmos.iter().map(|w| (w.unique_id, w.bounds)).collect(),
             chunks: tile.chunks,
             terrain,
         })?;

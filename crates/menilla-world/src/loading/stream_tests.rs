@@ -706,6 +706,39 @@ fn admit_deferred_probe(
 }
 
 #[test]
+#[ignore = "requires installed MYTH_WOW_DATA and a headless GPU"]
+fn installed_idle_fall_waits_for_the_new_tile_collision_snapshot() {
+    let mut engine = Engine::default();
+    pollster::block_on(engine.init_headless(64, 64, None)).unwrap();
+    let mut view = initial(&mut engine);
+    let at = options().anchor_wow;
+    settle(&mut view, &mut engine, at);
+    let body = view.client_prepared_body_world().unwrap();
+    let next = [at[0], at[1] - 2. * benilla_formats::TILE_SIZE, at[2]];
+    let tile = benilla_formats::world_to_tile(next[0], next[1]);
+    let can_fall = |body: &menilla_movement::BodyWorld, p| body.gather_ready(p, p, 0x102111);
+    assert!(can_fall(&body, at));
+    assert!(!can_fall(&body, next));
+    view.set_client_focus(next).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(180);
+    loop {
+        view.update(&mut engine, 0.).unwrap();
+        engine.update(0.);
+        if view.tiles.contains_key(&tile) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "new terrain prefab did not arrive");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert!(!can_fall(&body, next));
+    settle(&mut view, &mut engine, next);
+    let published = view.client_prepared_body_world().unwrap();
+    assert!(can_fall(&published, next));
+    assert!(!can_fall(&body, next), "old snapshot still lacks the new hulls");
+    view.unload(&mut engine);
+}
+
+#[test]
 #[ignore = "requires installed read-only MYTH_WOW_DATA and a headless GPU; actual source-window-exterior ADTs"]
 fn installed_same_world_boundary_matches_sync_and_invalidated_partial_tile_cannot_revive() {
     let mut engine = Engine::default();
