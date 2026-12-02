@@ -471,16 +471,17 @@ impl SelfController {
         self.stand_pending = Some(state);
         true
     }
-    /// Change standing posture during a synchronous stock UI call.
-    pub(crate) fn emote_posture(
+    /// SetStandState (0x5ed430): None if refused, otherwise whether the
+    /// prediction changed to a posture that leaves looting and attacking.
+    pub(crate) fn set_stand_state(
         &mut self,
         fields: &benilla_protocol::ObjectFields,
-        move_flags: u32,
         precast: bool,
         state: u8,
         sender: &Sender<ClientCommand>,
-    ) -> bool {
+    ) -> Option<bool> {
         const ON_TAXI: u32 = 0x10_0000;
+        let move_flags = self.wire.move_flags;
         if fields.unit_mount_display_id() != 0
             || fields.unit_flags() & ON_TAXI != 0
             || fields.unit_is_dead()
@@ -490,12 +491,12 @@ impl SelfController {
             || (state != 0 && move_flags & (f::ANY_MOVE | f::SWIMMING) != 0)
             || (state == 3 && move_flags & (f::TURN_LEFT | f::TURN_RIGHT) != 0)
         {
-            return false;
+            return None;
         }
         let _ = sender.send(ClientCommand::StandStateChange {
             state: u32::from(state),
         });
-        self.apply_stand_state(state, fields.unit_stand_state()) && state != 0
+        Some(self.apply_stand_state(state, fields.unit_stand_state()) && state != 0)
     }
 
     /// The idle timer uses the active player even when a different body is controlled.

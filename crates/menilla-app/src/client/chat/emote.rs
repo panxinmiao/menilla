@@ -72,25 +72,9 @@ impl ClientHost {
             (guid, move_flags)
         };
 
-        self.stow_for_emote(guid);
+        self.stow_now(guid);
         if let Some(state @ (0 | 1 | 3 | 8)) = posture {
-            let leave = {
-                let shared = self.shared.borrow();
-                shared.objects.object(guid).is_some_and(|object| {
-                    shared.controller.borrow_mut().emote_posture(
-                        &object.fields,
-                        move_flags,
-                        shared.spell_state.precasts.contains_key(&guid),
-                        state as u8,
-                        &shared.commands,
-                    )
-                })
-            };
-            if leave {
-                self.loot_move_here(script);
-                self.stop_attack_here(script);
-                self.stow_for_emote(guid);
-            }
+            self.set_posture_here(script, guid, state as u8);
         } else if let Some(anim_id) = anim {
             play_while_moving(&mut self.shared.borrow_mut(), guid, move_flags, anim_id);
         }
@@ -116,26 +100,6 @@ impl ClientHost {
         let _ = shared
             .commands
             .send(ClientCommand::TextEmote { text_id, target });
-    }
-
-    fn stow_for_emote(&mut self, guid: u64) {
-        let mut shared = self.shared.borrow_mut();
-        let SharedState {
-            sheaths, objects, ..
-        } = &mut *shared;
-        let Some(input) = sheaths.input(objects, guid, &self.catalogs.classes, false) else {
-            return;
-        };
-        if input
-            .unit
-            .borrow_mut()
-            .committed
-            .set_now(0, input.descriptor, input.ranged_allowed)
-        {
-            let _ = shared
-                .commands
-                .send(ClientCommand::SetSheathed { state: 0 });
-        }
     }
 
     pub(crate) fn text_emote_ignored(&self, guid: u64) -> bool {

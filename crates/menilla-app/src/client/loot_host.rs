@@ -169,6 +169,12 @@ impl ClientHost {
             script.signal_point(self);
         }
     }
+    pub(in crate::client) fn loot_stand_here(&mut self, script: &mut UiScript) {
+        let depth = self.with_loot(script, |steps, script| steps.close_for_stand_here(script));
+        while self.with_loot(script, |steps, script| steps.then_past(script, depth)) {
+            self.loot_point(script);
+        }
+    }
     pub(crate) fn loot_move_without_vm(&mut self) {
         if loot_target_held(&self.shared.borrow().loot_latch) {
             self.loot_precast_end_without_vm(true);

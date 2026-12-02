@@ -513,6 +513,10 @@ impl CallHost for ClientHost {
             self.control_effects_here(script, output.effects);
             return Some(Box::new(|_| {}));
         }
+        if let ScriptCall::Posture(benilla_ui::script::PostureCall::SitOrStand) = &call {
+            self.sit_or_stand_here(script);
+            return Some(Box::new(|_| {}));
+        }
         if let ScriptCall::Input(input) = &call {
             if self.camera_binding(*input) {
                 return Some(Box::new(|_| {}));

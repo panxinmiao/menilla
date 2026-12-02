@@ -662,6 +662,131 @@ fn right_click_lootable_corpse(s: &mut NativeSession, h: &tests::Harness, t: &mu
 }
 
 #[test]
+#[ignore = "requires installed Bindings.xml and LootFrame; MemoryNet"]
+fn installed_x_binding_changes_posture_inside_the_call() {
+    use benilla_protocol::{
+        field::{FIELD_UNIT_BYTES_1, FIELD_UNIT_MOUNTDISPLAYID},
+        messages::loot_type,
+    };
+    use menilla_assets::source_creature_animation::move_flags;
+
+    let (mut s, h, mut t) = setup();
+    s.set_interface_covered(false);
+    right_click_lootable_corpse(&mut s, &h, &mut t);
+    send(
+        &h,
+        SessionEvent::LootResponse {
+            guid: ENEMY,
+            loot_type: loot_type::CORPSE,
+            gold: 15,
+            items: vec![],
+        },
+    );
+    send(
+        &h,
+        SessionEvent::AttackStart {
+            attacker: ME,
+            victim: ENEMY,
+        },
+    );
+    pump(&mut s, &mut t);
+    {
+        let mut shared = s.shared.borrow_mut();
+        let SharedState {
+            objects, sheaths, ..
+        } = &mut *shared;
+        let input = sheaths
+            .input(objects, ME, &s.catalogs.classes, false)
+            .unwrap();
+        input.unit.borrow_mut().committed.set_now(1, 0, true);
+    }
+    h.commands.try_iter().for_each(drop);
+    s.controller().borrow_mut().wire.move_flags = move_flags::FORWARD;
+    lua::<()>(
+        &mut s,
+        "RunBinding(GetBindingAction('X')); assert(LootFrame:IsShown())",
+    );
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::StandStateChange { .. })));
+    s.controller().borrow_mut().wire.move_flags = 0;
+    lua::<()>(
+        &mut s,
+        r#"
+        assert(LootFrame:IsShown())
+        assert(GetBindingAction("X") == "SITORSTAND")
+        local f = CreateFrame("Frame")
+        f:RegisterEvent("LOOT_CLOSED")
+        f:SetScript("OnEvent", function() RandomRoll(1, 1) end)
+        RunBinding(GetBindingAction("X"))
+        assert(not LootFrame:IsShown())
+        RunBinding(GetBindingAction("X"))
+        RandomRoll(2, 2)
+    "#,
+    );
+    let sent = h
+        .commands
+        .try_iter()
+        .filter(|c| {
+            matches!(
+                c,
+                ClientCommand::StandStateChange { .. }
+                    | ClientCommand::LootRelease { .. }
+                    | ClientCommand::AttackStop
+                    | ClientCommand::SetSheathed { .. }
+                    | ClientCommand::RandomRoll { .. }
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        matches!(
+            sent.as_slice(),
+            [
+                ClientCommand::StandStateChange { state: 1 },
+                ClientCommand::LootRelease { guid: ENEMY },
+                ClientCommand::RandomRoll { min: 1, max: 1 },
+                // Releasing the selected corpse stops combat (0x493a08); the posture
+                // leave then issues its own stop (0x5f07e7) while still engaged.
+                ClientCommand::AttackStop,
+                ClientCommand::AttackStop,
+                ClientCommand::SetSheathed { state: 0 },
+                ClientCommand::StandStateChange { state: 1 },
+                ClientCommand::RandomRoll { min: 2, max: 2 },
+            ]
+        ),
+        "{sent:?}"
+    );
+    assert_eq!(s.controller().borrow().stand_state(0), 1);
+
+    // The descriptor now says seated. A mount still rejects standing up.
+    send(
+        &h,
+        values(
+            ME,
+            &[(FIELD_UNIT_BYTES_1, 1), (FIELD_UNIT_MOUNTDISPLAYID, 42)],
+        ),
+    );
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    lua::<()>(&mut s, "RunBinding(GetBindingAction('X'))");
+    assert!(!h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::StandStateChange { .. })));
+    send(&h, values(ME, &[(FIELD_UNIT_MOUNTDISPLAYID, 0)]));
+    send(&h, SessionEvent::ObjectUpdateEnd);
+    pump(&mut s, &mut t);
+    s.controller().borrow_mut().wire.move_flags = move_flags::FORWARD;
+    lua::<()>(&mut s, "RunBinding(GetBindingAction('X'))");
+    assert!(h
+        .commands
+        .try_iter()
+        .any(|c| matches!(c, ClientCommand::StandStateChange { state: 0 })));
+    assert_eq!(s.controller().borrow().stand_state(1), 0);
+}
+
+#[test]
 #[ignore = "requires installed FrameXML via MYTH_WOW_DATA; MemoryNet only"]
 fn installed_server_posture_closes_loot_at_the_sit_packet() {
     use benilla_protocol::messages::{CHAT_MSG_MONSTER_SAY, ChatMessage, loot_type};

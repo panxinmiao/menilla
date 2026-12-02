@@ -168,6 +168,62 @@ impl Notice {
 }
 
 impl ClientHost {
+    pub(super) fn sit_or_stand_here(&mut self, script: &mut UiScript) {
+        let (guid, state) = {
+            let shared = self.shared.borrow();
+            let Some(guid) = shared.objects.active_player() else {
+                return;
+            };
+            let Some(player) = shared.objects.object(guid) else {
+                return;
+            };
+            // SitOrStand (0x48b947) selects its argument from the descriptor,
+            // even while a previous local prediction awaits the server echo.
+            (guid, u8::from(player.fields.unit_stand_state() == 0))
+        };
+        self.set_posture_here(script, guid, state);
+    }
+
+    pub(super) fn set_posture_here(&mut self, script: &mut UiScript, guid: u64, state: u8) {
+        let leave = {
+            let shared = self.shared.borrow();
+            let Some(player) = shared.objects.object(guid) else {
+                return;
+            };
+            let mut controller = shared.controller.borrow_mut();
+            controller.set_stand_state(
+                &player.fields,
+                shared.spell_state.precasts.contains_key(&guid),
+                state,
+                &shared.commands,
+            )
+        };
+        let Some(leave) = leave else { return };
+        if leave {
+            self.loot_stand_here(script);
+            self.stop_attack_here(script);
+        }
+        // Loot and combat listeners can change posture before the setter's
+        // final weapon stow (0x6127cc). Read the committed state again.
+        let stow = {
+            let shared = self.shared.borrow();
+            let Some(guid) = shared.objects.active_player() else {
+                return;
+            };
+            let Some(player) = shared.objects.object(guid) else {
+                return;
+            };
+            let state = shared
+                .controller
+                .borrow()
+                .stand_state(player.fields.unit_stand_state());
+            (!matches!(state, 0 | 2)).then_some(guid)
+        };
+        if let Some(guid) = stow {
+            self.stow_now(guid);
+        }
+    }
+
     pub(super) fn player_interaction_live(&self, ask: &mut LiveAsk<'_>) -> bool {
         let s = self.shared.borrow();
         ask.answer(|q: &UnitReachQuery| Some(self.inspect_reach(&s, q.0)))

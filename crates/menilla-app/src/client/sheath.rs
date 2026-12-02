@@ -50,6 +50,26 @@ impl Sheaths {
     }
 }
 impl ClientHost {
+    pub(super) fn stow_now(&mut self, guid: u64) {
+        let mut shared = self.shared.borrow_mut();
+        let super::host::SharedState {
+            sheaths, objects, ..
+        } = &mut *shared;
+        let Some(input) = sheaths.input(objects, guid, &self.catalogs.classes, false) else {
+            return;
+        };
+        if input
+            .unit
+            .borrow_mut()
+            .committed
+            .set_now(0, input.descriptor, input.ranged_allowed)
+        {
+            let _ = shared
+                .commands
+                .send(menilla_session::ClientCommand::SetSheathed { state: 0 });
+        }
+    }
+
     pub(super) fn toggle_sheath_here(&mut self) {
         let mut s = self.shared.borrow_mut();
         let Some(guid) = s.objects.active_player() else {
