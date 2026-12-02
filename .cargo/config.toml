@@ -1,6 +1,3 @@
-# The default run loop uses the standalone Myth viewer. The Bevy reference viewer
-# remains a separate executable with its upstream WOW_* environment interface.
 [alias]
 play = "run --release -p menilla-worldview --bin menilla-worldview --"
 viewer = "run --release -p menilla-worldview --bin menilla-worldview --"
-bevy-viewer = "run --release -p benilla-worldview --bin benilla-worldview --"

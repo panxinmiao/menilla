@@ -36,7 +36,7 @@ benilla-m2 = { path = "../benilla-m2" }
 menilla-movement = { path = "../menilla-movement" }
 myth.workspace = true
 glam.workspace = true
-wgpu = "29.0.4"
+wgpu.workspace = true
 image.workspace = true
 bytemuck.workspace = true
 log = "0.4"

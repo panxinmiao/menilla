@@ -4,7 +4,7 @@
 # `--workspace`. Without nextest the unit-test run has run them already, so this does nothing.
 #
 #   scripts/doc-tests.sh --workspace
-#   scripts/doc-tests.sh benilla-ui benilla-app
+#   scripts/doc-tests.sh benilla-ui menilla-app
 set -euo pipefail
 cargo nextest --version >/dev/null 2>&1 || exit 0
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

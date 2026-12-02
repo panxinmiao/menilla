@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The in-loop verify: fmt everywhere, clippy and test on the changed crates and their dependents.
 # Each scoped suite runs once; the second pass without the install (`test-no-install`) is the
-# land's alone, in scripts/gates.sh. A change reaching `benilla-app` also runs the player build's
-# schedule-shape tests, the part of the land's `player-tests` a dev-build round cannot see.
+# land's alone, in scripts/gates.sh. Changes reaching menilla-app also exercise the
+# native-client feature set used by the shipping launcher.
 #
-# The change set is the fork point against main plus staged, unstaged and untracked files. A path
+# The change set is the fork point against the tracked branch plus staged, unstaged and untracked files. A path
 # under crates/<dir>/ scopes that package, docs/ and *.md scope nothing, and any other path runs
 # scripts/gates.sh, the workspace-wide chain run at land.
 # CHECK_FULL=1 goes straight to gates.sh.
@@ -15,7 +15,7 @@ set -uo pipefail
 # Check the checkout you stand in when it is one of this repo, else this file's (as gates.sh does).
 here="$(cd "$(dirname "$0")/.." && pwd)"
 root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
-[ -n "$root" ] && [ -f "$root/scripts/check.sh" ] || root="$here"
+[ -n "$root" ] && [ -f "$root/crates/menilla/Cargo.toml" ] || root="$here"
 cd "$root" || exit 1
 
 if [ "${CHECK_FULL:-}" = "1" ]; then
@@ -23,13 +23,13 @@ if [ "${CHECK_FULL:-}" = "1" ]; then
 fi
 
 # ── The round's change set ───────────────────────────────────────────────────────────────────────
-base="$(git merge-base HEAD main 2>/dev/null || git rev-parse HEAD)"
+base="$(git merge-base HEAD '@{upstream}' 2>/dev/null || git rev-parse HEAD)"
 changed="$( { git diff --name-only "$base" HEAD 2>/dev/null
               git diff --name-only HEAD 2>/dev/null
               git ls-files --others --exclude-standard 2>/dev/null; } | sort -u )"
 
 if [ -z "$changed" ]; then
-    echo "check: no changes against main and a clean tree — nothing to verify"
+    echo "check: no changes against the tracked branch and a clean tree — nothing to verify"
     exit 0
 fi
 
@@ -115,18 +115,13 @@ run() {
 
 run fmt cargo fmt --all -- --check
 run clippy cargo clippy $pflags --all-targets -- -D warnings
-# The player build (no `dev` feature) is linted on its own: the run above sees only the dev set.
-case " $pkgs " in *" benilla-app "* | *" benilla "*)
-    run player-clippy cargo clippy -p benilla -p benilla-app --no-default-features -- -D warnings ;;
-esac
 # Every test binary runs whatever another fails (`scripts/unit-tests.sh`), and the doctests after.
 run test env BENILLA_SKIP_LOG="$skips" "$root/scripts/unit-tests.sh" $pflags
-# The player build's schedule, whose systems differ from the dev set's, checked by the tests that
-# read its shape alone; the land's `player-tests` runs the rest of that build's suite.
-case " $pkgs " in *" benilla-app "*)
-    run player-schedule env BENILLA_SKIP_LOG="$skips" "$root/scripts/unit-tests.sh" \
-        -p benilla-app --no-default-features --lib -- \
-        vm_pass:: game_plugins::schedule_tests:: script_calls::tests::every_ lanes::guard_tests:: ;;
+# The shipping launcher enables native-client without the dev feature.
+case " $pkgs " in *" menilla-app "* | *" menilla "*)
+    run player-clippy cargo clippy --locked -p menilla --no-default-features -- -D warnings
+    run player-tests env BENILLA_SKIP_LOG="$skips" "$root/scripts/unit-tests.sh" \
+        --locked -p menilla-app --no-default-features --features native-client --lib ;;
 esac
 # shellcheck disable=SC2086 # one word per package
 run doctest "$root/scripts/doc-tests.sh" $pkgs

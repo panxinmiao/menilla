@@ -10,28 +10,12 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 authors = ["sam <samuv.eth@gmail.com>"]
 
-# A version two crates share is pinned in `[workspace.dependencies]`; feature additions stay per
-# crate. `image` stays per-crate: its consumers differ on default features, and a member cannot
-# turn off default features that a workspace entry enables.
-# `too_many_arguments` is off: a Bevy system's parameter list is its dependency declaration.
 [workspace.lints.clippy]
 too_many_arguments = "allow"
 
 [workspace.dependencies]
 anyhow = "1.0.102"
-# The original Bevy crates retain upstream's wgpu generation. Myth backend crates
-# declare wgpu 29 directly, matching the sibling engine.
-wgpu = "27"
-bevy = { version = "0.18.1", default-features = false, features = [
-    "default_app",
-    "default_platform",
-    "2d_bevy_render",
-    "3d_bevy_render",
-    "ui_api",
-    "ui_bevy_render",
-    "scene",
-    "picking",
-] }
+wgpu = "29.0.4"
 myth = { package = "myth-engine", path = "../myth-engine-game-support", default-features = false, features = ["winit", "egui", "driver_pipeline_cache"] }
 glam = { version = "0.32.1", features = ["serde"] }
 serde = { version = "1", features = ["derive", "rc"] }
@@ -45,14 +29,7 @@ env_logger = "0.11"
 clap = { version = "4.6.1", features = ["derive"] }
 sha1 = "0.10.6"
 
-[patch.crates-io]
-# The pinned upstream backend's patches; version 27 only affects Bevy's wgpu,
-# while Myth continues to resolve registry wgpu 29.
-kira = { path = "third_party/kira" }
-alsa = { path = "third_party/alsa-0.9" }
-wgpu-hal = { path = "third_party/wgpu-hal" }
-
-# Dependencies at opt-level 3 in dev: at opt-level 0, avian/parry collision drops a run to <1 fps.
+# Keep collision and rendering dependencies optimized in development builds.
 [profile.dev.package."*"]
 opt-level = 3
 # One codegen unit each, since `lto = "off"` below drops the ThinLTO that inlines across a crate's
@@ -65,13 +42,8 @@ codegen-units = 1
 [profile.dev.package.benilla-movie]
 opt-level = 3
 
-# Our crates at opt-level 1: Bevy's generic hot paths monomorphize into them, and at opt-level 0
-# Stormwind drops from a pinned 60 fps to ~45.
 [profile.dev]
 opt-level = 1
-# No ThinLTO: above opt-level 0 rustc runs it over a crate's own codegen units by default, and an
-# incremental rebuild redoes it whole: 19 s of a one-line `benilla-app` edit's 25 s, and half its
-# 5.3 GB. Off, our crates cost +0.7 cpu_ms (+6 %) at the leg pin.
 lto = "off"
 
 # No debuginfo trimming: `debug = "line-tables-only"` measures no recurring win on macOS + sccache.
@@ -84,9 +56,7 @@ inherits = "release"
 lto = "fat"
 codegen-units = 1
 
-# `release` plus incremental, run as `cargo play`: under `release` a one-line edit to
-# `benilla-app` costs 2m47s. Incremental applies to workspace members only, so dependencies stay
-# sccache-cacheable; it changes codegen, so it lives here and not in the measured `release`.
+# Incremental release builds for development. Dependencies remain cacheable.
 [profile.play]
 inherits = "release"
 incremental = true

@@ -45,7 +45,7 @@ benilla-protocol = { path = "../benilla-protocol" }
 menilla-movement = { path = "../menilla-movement" }
 benilla-m2 = { path = "../benilla-m2" }
 serde_json = "1"
-wgpu = "29.0.4"
+wgpu.workspace = true
 bytemuck.workspace = true
 log = "0.4"
 parking_lot = "0.12"

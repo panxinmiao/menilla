@@ -1,5 +1,5 @@
 name: Bug report
-description: Something benilla gets wrong, or does differently from 1.12.1.
+description: Something Menilla gets wrong, or does differently from 1.12.1.
 body:
   - type: textarea
     id: what
@@ -21,5 +21,5 @@ body:
     id: build
     attributes:
       label: Build and setup
-      description: The `benilla build` line from the start of the terminal output, your OS, and the server you play on.
-      placeholder: "benilla build 0.2.0 · 64cca13 · 2026-09-24 · release, macOS 15, vmangos"
+      description: The Menilla commit or build version, your OS, and the server you play on.
+      placeholder: "git rev-parse --short HEAD, release build, macOS, VMaNGOS"

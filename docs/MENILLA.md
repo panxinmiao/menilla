@@ -17,14 +17,13 @@ shader, animation and audio implementations were extracted with file hashes in
 crate's `crates/menilla-audio/UPSTREAM.json`. Old adapted algorithms retain their original revision;
 updating the workspace baseline does not imply those ports gained new upstream fixes.
 
-The full-client migration retains this shared-source pin while adapting the complete
-application. Synchronous Lua calls, live reads and per-packet callbacks keep their
-source order.
+Synchronous Lua calls, live reads and per-packet callbacks keep their source order.
 
 ## Source and runtime boundary
 
-Format parsers, MPQ patch chain, Lua interpreter, FrameXML/UI core and protocol
-sources remain in their original crates. The `menilla-*` crates contain the Myth implementation:
+Format parsers, the MPQ patch chain, Lua interpreter, FrameXML/UI core and protocol
+remain in their original engine-independent crates. The `menilla-*` crates provide
+the client and Myth integration.
 
 | Crate | Myth responsibility |
 | --- | --- |
@@ -40,8 +39,8 @@ to read portrait demand, clickable text and model file requests before the world
 This host entry uses the same clipping, texture batch ordering and extraction code as
 `UiScript::extract`. The paint step still extracts the complete UI after late widget edits.
 
-`menilla-worldview` composes the Myth crates through `menilla-app`, with no server
-or game.
+The `menilla` executable runs the networked client. `menilla-worldview` composes
+the same Myth crates for offline inspection.
 
 Audio device/mixer/voice lifecycle is incubated in `crates/menilla-audio`, using
 the licensed custom Kira under `third_party/kira`. It is outside Myth Engine's
@@ -50,12 +49,9 @@ and Lua requests for the Myth viewer remain in `menilla-app`.
 
 ## Build and run
 
-Rust 1.98.1, the sibling `../myth-engine-game-support` on branch `game-support`,
-and user-provided 1.12.1 MPQs are required. `UPSTREAM.json` records the validated
-engine commit. In this workspace the sibling is a junction to
-`[local path]`; on another machine clone that branch into the same relative
-slot and check out the recorded revision for reproduction. The former
-`../myth-engine` migration worktree is preserved as a reference.
+Use Rust 1.98.1, the Myth Engine at `../myth-engine-game-support` and your own
+1.12.1 MPQs. A symlink or junction can point Cargo at your existing engine
+checkout. For a reproducible build use the `release/0.4.0` revision recorded in `UPSTREAM.json`.
 
 ```powershell
 cargo build --release --locked -j 4 -p menilla-worldview --bin menilla-worldview
@@ -167,11 +163,9 @@ authoritative rather than inheriting the workspace pin.
 
 ## Upstream updates
 
-Keep the fixed commit in `UPSTREAM.json`, and compare fork changes to that exact
-commit, never to a moving branch. Fetching upstream and choosing a new baseline
-are separate operations. Review source diffs, update only mechanisms affected by
-that update, then change the pin and rerun the viewer. Do not rewrite adaptation
-provenance to the new revision without actually porting its changed algorithm.
+Review upstream changes from the recorded baseline to the candidate commit. Apply shared-source changes
+to Menilla and port relevant behavior to Myth. Update `UPSTREAM.json` and each
+affected mechanism's provenance when its changes have been validated.
 
 ### Benilla 0.3.1 on Myth
 

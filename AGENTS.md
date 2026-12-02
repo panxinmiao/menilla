@@ -1,23 +1,6 @@
-# benilla
+# Menilla
 
-A from-scratch World of Warcraft 1.12.1 client in Rust and Bevy. The reference client is the
-spec: benilla is a faithful, modern implementation of it, not a place to get creative.
-
-Read, in this order:
-
-1. `docs/METHOD.md` — the rules and how we work. Binding for every session.
-2. `docs/MAP.md` — what is built right now, generated from the code. Orient here before
-   touching anything.
-3. `docs/CONTRIBUTING.md` — what gets in and how a change is judged.
-
-What the real client does comes from [benilla-re](https://github.com/samwhosung/benilla-re), the
-reverse engineering of 1.12.1, before you build: clone it beside this repo and grep it, or look an
-address up at `https://samwhosung.github.io/benilla-re/?0x5e6853`. `docs/CONTRIBUTING.md`, "The
-reference", says how to read it and what to do when it has a gap.
-
-The rest of the root is code and data: `crates/` the workspace, `reference/` benilla-re's
-tables vendored at a pinned commit, which the tests check against, `scripts/` the gates and
-instruments, `third_party/` vendored code.
+This is the Myth Engine client for World of Warcraft 1.12.1. The stock client defines the behavior to reproduce. Start with the [development method](docs/METHOD.md), [workspace map](docs/MAP.md) and [contribution guide](docs/CONTRIBUTING.md). The pinned tables in `reference/` identify the client addresses and data used to check the implementation.
 
 @docs/METHOD.md
 
@@ -27,12 +10,12 @@ Use scoped headless and background checks. Test substantial rendering changes in
 
 ## Menilla fork contract
 
-This checkout is the user-authorized Myth backend fork, pinned by `UPSTREAM.json`.
-Read `docs/MENILLA.md` for the fork's active boundary and commands.
+Read `docs/MENILLA.md` for the runtime boundary. `UPSTREAM.json` records the
+Benilla baseline, reference branch and engine revision.
 
-- Keep engine-independent upstream crates byte-for-byte unless a demonstrated
-  backend requirement actually needs a separately documented change.
-- Put Myth bindings in the `menilla-*` crates. Keep shared formats, protocol, Lua and UI engine-independent.
+- Preserve engine-independent formats, protocol, Lua, UI and data tools in their
+  shared crates. Put Myth integration in `menilla-*`.
+- Keep Bevy, bevy_egui and Avian outside Menilla's build, dev and test graphs.
 - Preserve synchronous script calls, live getters and per-packet notification order.
   A shared-source upgrade does not upgrade every extracted Myth algorithm: retain
   each mechanism's actual provenance until its changed behavior is ported.
@@ -45,9 +28,9 @@ Read `docs/MENILLA.md` for the fork's active boundary and commands.
   source behavior and client bindings belong here. Preserve user-owned engine work.
 - Keep MPQs and the installation read-only; write all output to the repo's `out/`
   or an explicit path outside the installation. Never bundle original assets.
-- First deliver a standalone native world viewer. Its MPQ decoding, animation,
-  actual GPU image and input must be checked before changing the working game's
-  dependency graph. A partial viewer is not full engine/backend parity.
+- Exercise the native client or the standalone viewer through the entry point
+  affected by the change. Validate MPQ decoding, rendered output or input when
+  the changed behavior depends on it.
 - Run scoped checks once per completed change. Do not grow an open-ended reverse
   engineering or fixture project. Report build, CPU, GPU and OS-input separately.
 - Tautological and change-detector unit tests are not useful. Add behavioral tests

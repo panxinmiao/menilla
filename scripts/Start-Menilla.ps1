@@ -19,8 +19,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $menillaRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
+$workspaceRoot = $menillaRoot
 $menillaPackage = 'menilla-worldview'
-$menillaExe = Join-Path $menillaRoot "target\release\$menillaPackage.exe"
+$menillaExe = Join-Path $workspaceRoot "target\release\$menillaPackage.exe"
 if (-not (Test-Path -LiteralPath $menillaExe -PathType Leaf)) { throw "Run scripts/Build-Menilla.ps1 -Backend $Backend first." }
 if (-not $Data) { $Data = $env:WOW_DATA }
 if (-not $Data -or -not (Test-Path -LiteralPath $Data)) { throw 'Pass -Data with your read-only WoW Data directory or MPQ.' }
@@ -44,7 +45,7 @@ $menillaStamp = "$Backend-$(Get-Date -Format 'yyyyMMdd-HHmmss-fff')"
 # An interactive viewer: its window is the requested work surface.
 $menillaStartParameters = @{
     FilePath = $menillaExe
-    WorkingDirectory = $menillaRoot
+    WorkingDirectory = $workspaceRoot
     WindowStyle = 'Normal'
     PassThru = $true
     RedirectStandardOutput = Join-Path $menillaLogs "$menillaStamp.stdout.log"

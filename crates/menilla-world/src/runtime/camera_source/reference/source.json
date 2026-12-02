@@ -3,53 +3,43 @@
   "files": [
     {
       "path": "crates/benilla-app/src/player/camera.rs",
-      "sha256": "8707b9f2237803db30a6112d43de8dfd0b26375118d7229ffe3c2a3d89b3c6ec",
-      "frozen": "crates__benilla-app__src__player__camera.rs"
+      "sha256": "8707b9f2237803db30a6112d43de8dfd0b26375118d7229ffe3c2a3d89b3c6ec"
     },
     {
       "path": "crates/benilla-app/src/player/camera_zoom.rs",
-      "sha256": "959ee9dd4782eaaf75839dd492f4220b50ec464bbab0c44f29d7298a33261880",
-      "frozen": "crates__benilla-app__src__player__camera_zoom.rs"
+      "sha256": "959ee9dd4782eaaf75839dd492f4220b50ec464bbab0c44f29d7298a33261880"
     },
     {
       "path": "crates/benilla-app/src/player/camera_channel.rs",
-      "sha256": "f4a341c897990e3653b2a6023bafb906b995fb64e650fc33ed202a0c9b6f08f6",
-      "frozen": "crates__benilla-app__src__player__camera_channel.rs"
+      "sha256": "f4a341c897990e3653b2a6023bafb906b995fb64e650fc33ed202a0c9b6f08f6"
     },
     {
       "path": "crates/benilla-app/src/player/camera_water.rs",
-      "sha256": "081098397220a37dac205126300d94154afb640bcb4599bc2a3ca3dfc81fe458",
-      "frozen": "crates__benilla-app__src__player__camera_water.rs"
+      "sha256": "081098397220a37dac205126300d94154afb640bcb4599bc2a3ca3dfc81fe458"
     },
     {
       "path": "crates/benilla-app/src/player/camera_dynamics.rs",
-      "sha256": "73da10f075bdc34784016d7c39c51815c33cbecedfa15cf2923ea15d1a27ca98",
-      "frozen": "crates__benilla-app__src__player__camera_dynamics.rs"
+      "sha256": "73da10f075bdc34784016d7c39c51815c33cbecedfa15cf2923ea15d1a27ca98"
     },
     {
       "path": "crates/benilla-app/src/player/state.rs",
-      "sha256": "786418ceea3d522ce0f7d9a6c9b23834c835eea3c4561d7947057d5aa3352380",
-      "frozen": "crates__benilla-app__src__player__state.rs"
+      "sha256": "786418ceea3d522ce0f7d9a6c9b23834c835eea3c4561d7947057d5aa3352380"
     },
     {
       "path": "crates/benilla-app/src/player/body_pose.rs",
-      "sha256": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39",
-      "frozen": "crates__benilla-app__src__player__body_pose.rs"
+      "sha256": "e0f9659aeb7d56c4b1d00f33fa1d674ffe07fec2557732b0aace737db2588e39"
     },
     {
       "path": "crates/benilla-world/src/collision.rs",
-      "sha256": "b15b47c48e963e3cded0f37aba8009fd4c400e698cc71ca194b42e700055b2c7",
-      "frozen": "crates__benilla-world__src__collision.rs"
+      "sha256": "b15b47c48e963e3cded0f37aba8009fd4c400e698cc71ca194b42e700055b2c7"
     },
     {
       "path": "crates/benilla-world/src/collision/one_sided.rs",
-      "sha256": "320474bcea90f48a523f8677f55421d748f1a58dd325fed075a0596f7e941b95",
-      "frozen": "crates__benilla-world__src__collision__one_sided.rs"
+      "sha256": "320474bcea90f48a523f8677f55421d748f1a58dd325fed075a0596f7e941b95"
     },
     {
       "path": "crates/benilla-world/src/model_fade.rs",
-      "sha256": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c",
-      "frozen": "crates__benilla-world__src__model_fade.rs"
+      "sha256": "8c811b5882f3786fed6294d3a05fe83cf8dbbffce0a7efb0ce8f1dd607056d0c"
     }
   ]
 }

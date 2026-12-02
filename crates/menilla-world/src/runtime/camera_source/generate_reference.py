@@ -1,8 +1,16 @@
-"""Execute frozen upstream camera channels and seat functions independently; no Myth linked.
-The geometry backend is an injected distance oracle here, not a collision parity claim.
+"""Regenerate the camera fixture from the pinned commit in the Benilla reference history.
+
+Set BENILLA_REFERENCE_ROOT or pass --source to select a different Git checkout.
+The geometry backend supplies prescribed collision distances to the upstream camera.
 """
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
-import hashlib,json,subprocess,tempfile,tarfile,os,re
+import subprocess
+import tarfile
+import tempfile
 ROOT=Path(__file__).resolve().parent
 REF=ROOT/'reference'
 def item(t,mark):
@@ -10,9 +18,19 @@ def item(t,mark):
  while n:n+=(t[i]=='{')-(t[i]=='}');i+=1
  return t[a:i]
 def main():
- manifest=json.loads((REF/'source.json').read_text());sources={}
+ parser = argparse.ArgumentParser(description=__doc__)
+ reference = Path(os.environ.get('BENILLA_REFERENCE_ROOT', ROOT.parents[5]/'benilla-reference'))
+ parser.add_argument('--source', type=Path, default=reference, help='Git checkout containing the pinned upstream sources')
+ parser.add_argument('--output', type=Path, default=ROOT/'reference.json', help='destination for the generated fixture')
+ args = parser.parse_args()
+ manifest = json.loads((REF/'source.json').read_text())
+ sources = {}
  for row in manifest['files']:
-  raw=(REF/row['frozen']).read_bytes();assert hashlib.sha256(raw).hexdigest()==row['sha256'];sources[row['path']]=raw.decode()
+  blob = f"{manifest['commit']}:{row['path']}"
+  raw = subprocess.check_output(['git', '-C', str(args.source), 'show', blob])
+  if hashlib.sha256(raw).hexdigest() != row['sha256']:
+   raise SystemExit(f'Unexpected source hash for {blob}')
+  sources[row['path']] = raw.decode('utf-8')
  def src(name):return sources['crates/benilla-app/src/player/'+name+'.rs']
  channel=src('camera_channel').split('#[cfg(test)]')[0]
  while channel.rstrip().splitlines()[-1].startswith('///'):channel='\n'.join(channel.rstrip().splitlines()[:-1])+'\n'
@@ -81,12 +99,17 @@ pub struct CameraControl{pub distance:f32,pub target_distance:f32,collision_dist
    program+='println!("{:?}",[pose.translation.x,pose.translation.y,pose.translation.z,pose.rotation.x,pose.rotation.y,pose.rotation.z,pose.rotation.w,rig.collision_distance,rig.self_fade_alpha,rig.pivot.probe().0,rig.smart_pivot.bias(),rig.distance].map(f32::to_bits));\n'
   program+='}\n'
  program+='}}}\nfn main(){player::camera::run();}'
- archive=next((Path.home() / ".cargo" / "registry").glob('cache/*/glam-0.30.10.crate'))
- assert hashlib.sha256(archive.read_bytes()).hexdigest()=='19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9'
- scratch=ROOT.parents[4]/'artifacts/source-camera/tmp';scratch.mkdir(parents=True,exist_ok=True)
- with tempfile.TemporaryDirectory(dir=scratch,prefix='oracle-',ignore_cleanup_errors=True) as temp:
+ cargo_home = Path(os.environ.get('CARGO_HOME', Path.home()/'.cargo'))
+ archive = next((cargo_home/'registry/cache').glob('*/glam-0.30.10.crate'), None)
+ if archive is None:
+  raise SystemExit('The reference generator requires glam-0.30.10 in the Cargo cache (cargo info glam@0.30.10)')
+ if hashlib.sha256(archive.read_bytes()).hexdigest() != '19fc433e8437a212d1b6f1e68c7824af3aed907da60afa994e7f542d18d12aa9':
+  raise SystemExit(f'Unexpected glam archive hash for {archive}')
+ with tempfile.TemporaryDirectory(prefix='camera-oracle-') as temp:
   d=Path(temp)
-  with tarfile.open(archive)as tar:tar.extractall(d,filter='data')
+  # This exact, hash-verified crates.io archive contains only ordinary files.
+  with tarfile.open(archive) as tar:
+   tar.extractall(d)
   lib=d/'libglam.rlib';subprocess.run(['rustc','--crate-name','glam','--crate-type','rlib','--edition=2021','--cfg','feature="std"','-C','opt-level=1',str(d/'glam-0.30.10/src/lib.rs'),'-o',str(lib)],check=True)
   (d/'oracle.rs').write_text(program);exe=d/'oracle.exe'
   subprocess.run(['rustc','--edition=2024','--extern','glam='+str(lib),'-A','warnings','-C','opt-level=1',str(d/'oracle.rs'),'-o',str(exe)],check=True)
@@ -94,6 +117,6 @@ pub struct CameraControl{pub distance:f32,pub target_distance:f32,collision_dist
   for case in cases:
    for f in case['frames']:f['expected_bits']=json.loads(next(lines))
   assert next(lines,None)is None
- (ROOT/'reference.json').write_text(json.dumps(dict(source=manifest,oracle='Frozen original source camera channels + seat_on_subject + seat_camera; injected collision distances; no Myth implementation linked',program_sha256=hashlib.sha256(program.encode()).hexdigest(),cases=cases),indent=2)+'\n')
+ args.output.write_text(json.dumps(dict(source=manifest,oracle='Frozen original source camera channels + seat_on_subject + seat_camera; injected collision distances; no Myth implementation linked',program_sha256=hashlib.sha256(program.encode()).hexdigest(),cases=cases),indent=2)+'\n', encoding='utf-8')
  print(f'{len(cases)} scenarios / {sum(len(c["frames"])for c in cases)} source updates')
 if __name__=='__main__':main()

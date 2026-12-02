@@ -11,5 +11,5 @@ workspace = true
 [dependencies]
 bytemuck.workspace = true
 anyhow.workspace = true
-wgpu = "29.0.4"
+wgpu.workspace = true
 myth.workspace = true

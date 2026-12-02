@@ -186,13 +186,14 @@ mod tests {
         }
     }
 
-    /// benilla's own launchers stamp the checkout, the folder a dev build always used.
+    /// A Menilla dev build uses its workspace root as the launcher project directory.
     #[test]
     fn a_launcher_in_this_checkout_stamps_the_checkout() {
         let shim = Path::new(env!("CARGO_MANIFEST_DIR"))
             .parent()
             .unwrap()
-            .join("benilla");
+            .join("menilla");
+        assert!(shim.join("Cargo.toml").is_file());
         let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
             .ancestors()
             .nth(2)

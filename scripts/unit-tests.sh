@@ -5,7 +5,7 @@
 # warm tree, M4 Max); else `cargo test`. nextest runs no doctests: `scripts/doc-tests.sh` does.
 #
 #   scripts/unit-tests.sh --workspace
-#   scripts/unit-tests.sh -p benilla-app --no-default-features --lib
+#   scripts/unit-tests.sh -p menilla-app --no-default-features --features native-client --lib
 set -euo pipefail
 if cargo nextest --version >/dev/null 2>&1; then
     exec cargo nextest run --no-fail-fast --no-tests=pass "$@"

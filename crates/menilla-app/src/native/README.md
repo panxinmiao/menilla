@@ -2,9 +2,7 @@
 
 The `menilla` executable composes the source session with Myth's one native
 window and update/render loop. It reads the installed MPQs; local configuration
-uses an explicit state directory outside that installation. The upstream
-comparison crates remain in this workspace until the remaining gameplay owners
-are ported. They are not the backend of this executable.
+uses an explicit state directory outside that installation.
 
 From the workspace root, build with `cargo build -p menilla`. For a bounded
 native startup check, run `cargo run -p menilla -- --data D:/WoW/Data --check 2

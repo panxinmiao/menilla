@@ -5,7 +5,7 @@ It runs `cargo doc` over the whole workspace (a full doc build, minutes on a col
 rustdoc's unresolved-link warnings and fails on a `crate::`, `super::`, `self::` or
 `Self::` path whose leaf name is declared nowhere: the item is gone. Every other warning is a
 convention here, not rot (a private module named through its parent, another crate's module
-named with `crate::`, a bare name for an unimported bevy type).
+named with `crate::`, a bare name for an unimported type).
 
     scripts/doc-links.py            # the gate: exit 1 on any dead-target link
     scripts/doc-links.py --report   # + the benign counts
@@ -67,7 +67,7 @@ def main() -> int:
     dead, benign = [], 0
     for target, path, line in found:
         # Only a `crate::`/`super::`/`self::`/`Self::` path asserts a local item; a bare name may
-        # be a bevy type not imported for linking (`SystemParam`), which is not rot.
+        # be an external type not imported for linking, which is not rot.
         if not re.match(r"^(crate|super|self|Self)::", target):
             benign += 1
             continue

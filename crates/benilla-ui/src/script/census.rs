@@ -162,7 +162,7 @@ fn site() -> String {
         .lines()
         .filter_map(|l| l.trim().strip_prefix("at "))
         .map(|at| at.replace('\\', "/"))
-        .filter(|at| at.starts_with("./src/") || at.contains("benilla-app/src/"))
+        .filter(|at| at.starts_with("./src/") || at.contains("menilla-app/src/"))
         .take(3)
         .map(|at| under_src(&at))
         .collect();
